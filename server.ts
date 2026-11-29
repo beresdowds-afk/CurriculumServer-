@@ -115,6 +115,14 @@ import { createAiAdvisorAndPlatformAdminRouter } from './server/ai/advisorAndAdm
 import { createCbtLockdownRouter } from './server/cbt/routes';
 import { createBursaryRouter } from './server/bursary/routes';
 import { createParentWardRouter } from './server/parentWard/routes';
+import { createProvisioningReadinessRouter } from './server/features/provisioningReadinessRoutes';
+import { createCentralStorageRouter } from './server/storage/routes';
+import { createCustomDomainRouter } from './server/domains/routes';
+import { createPaymentConnectivityRouter } from './server/paymentConnectivity/routes';
+import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/routes';
+import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
+import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
+import { createQaRouter } from './server/qa/routes';
 import {
   hashInvitationToken,
   hashPassword,
@@ -7530,7 +7538,15 @@ app.use(
   }),
   createCbtLockdownRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createBursaryRouter({ getPool: getOptionalPool, authorizationMiddleware }),
-  createParentWardRouter({ getPool: getOptionalPool, authorizationMiddleware })
+  createParentWardRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createProvisioningReadinessRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createCentralStorageRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createCustomDomainRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createPaymentConnectivityRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createSchoolFinanceAccountingRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createIndependentLogisticsRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createHybridEdgeSyncRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createQaRouter({ getPool: getOptionalPool, authorizationMiddleware })
 );
 
 // -------------------------------------------------------------

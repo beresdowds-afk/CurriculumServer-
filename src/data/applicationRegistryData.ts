@@ -237,71 +237,100 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
   {
     featureId: 'feat_logistics_gate_security',
     name: 'Gate Security & Guardian Pickup',
-    description: 'Server-authorized guardian pickup and gate event management.',
+    description: 'Independent server-authorized gate checkpoints, verified guardian pickup passes, scrypt-PIN redemption, incident escalation, and Parent-Ward Hub integration.',
     applicationAssociation: 'app_curriculum_flow',
-    dependencies: ['feat_school_administration_identity', 'feat_student_registration'],
-    requiredPermissions: ['logistics.gate.manage', 'logistics.guardians.manage'],
-    apiDependencies: ['/api/v1/logistics/gate', '/api/v1/logistics/pickup-passes'],
-    databaseRequirements: ['production.logistics_guardians', 'production.logistics_gate_events'],
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['logistics.gate.read', 'logistics.gate.manage', 'logistics.guardians.manage', 'logistics.audit.read'],
+    apiDependencies: ['/api/v1/logistics/gate', '/api/v1/logistics/pickup-passes', '/api/v1/logistics/independent/gate'],
+    databaseRequirements: [
+      'production.logistics_gate_locations',
+      'production.logistics_guardians',
+      'production.logistics_pickup_passes',
+      'production.logistics_gate_events',
+      'production.logistics_gate_incidents'
+    ],
     storageRequirements: [],
-    configOptions: { pickupRequiresPin: true, pickupReusablePasses: false },
+    configOptions: { templateId: 'gate-security-guardian-pickup', templateVersion: '1.0.0', pickupRequiresPin: true, pickupReusablePasses: false },
     version: '1.0.0',
-    availabilityStatus: 'beta',
-    honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented']
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
   },
   {
     featureId: 'feat_logistics_elibrary',
     name: 'Digital Library',
-    description: 'Durable school-owned resource metadata and review lifecycle; file delivery requires a storage adapter.',
+    description: 'Independent school digital library integrated with Central Storage Services, MIME/size/checksum enforcement, malware-scan verification gate, versioning, and role/class visibility.',
     applicationAssociation: 'app_curriculum_flow',
-    dependencies: ['feat_school_administration_identity', 'feat_student_registration'],
-    requiredPermissions: ['logistics.library.read', 'logistics.library.manage'],
-    apiDependencies: ['/api/v1/logistics/library'],
-    databaseRequirements: ['production.logistics_library_resources'],
-    storageRequirements: ['production_storage_adapter_for_library_files'],
-    configOptions: {},
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['logistics.library.read', 'logistics.library.manage', 'logistics.library.storage.manage'],
+    apiDependencies: ['/api/v1/logistics/library', '/api/v1/logistics/independent/library'],
+    databaseRequirements: [
+      'production.logistics_library_resources',
+      'production.logistics_library_resource_versions',
+      'production.logistics_library_storage_configurations'
+    ],
+    storageRequirements: ['central_storage_entitlement_digital_library'],
+    configOptions: { templateId: 'digital-library', templateVersion: '1.0.0' },
     version: '1.0.0',
-    availabilityStatus: 'beta',
-    honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented']
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
   },
   {
     featureId: 'feat_logistics_boarding_house',
     name: 'Boarding House Management',
-    description: 'Hostel capacity, bed allocations, student movement, exeats, roll calls, and dining records.',
+    description: 'Independent hostel buildings/rooms/beds with double-allocation prevention, curfew roll-calls, multi-stage exeats with gate handoff, and dining/dietary controls.',
     applicationAssociation: 'app_curriculum_flow',
-    dependencies: ['feat_school_administration_identity', 'feat_student_registration'],
-    requiredPermissions: ['logistics.hostel.manage', 'logistics.exeat.approve', 'logistics.dining.manage'],
-    apiDependencies: ['/api/v1/logistics/hostels', '/api/v1/logistics/exeats', '/api/v1/logistics/dining'],
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['logistics.hostel.read', 'logistics.hostel.manage', 'logistics.exeat.approve', 'logistics.dining.manage', 'logistics.dietary.manage'],
+    apiDependencies: ['/api/v1/logistics/hostel', '/api/v1/logistics/exeats', '/api/v1/logistics/dining', '/api/v1/logistics/independent/boarding'],
     databaseRequirements: [
       'production.logistics_hostel_beds',
-      'production.logistics_bed_allocations',
+      'production.logistics_hostel_allocations',
+      'production.logistics_hostel_curfew_roll_calls',
       'production.logistics_exeats',
       'production.logistics_dining_attendance'
     ],
     storageRequirements: [],
-    configOptions: { boardingSchool: true, hostelCapacity: 0 },
+    configOptions: { templateId: 'boarding-house-management', templateVersion: '1.0.0', boardingSchool: true, hostelCapacity: 200 },
     version: '1.0.0',
-    availabilityStatus: 'beta',
-    honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented']
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
   },
   {
     featureId: 'feat_logistics_transportation',
     name: 'School Transport',
-    description: 'School-owned or outsourced vehicle, driver, route, trip, and passenger records.',
+    description: 'Independent fleet, drivers, route stops, passenger manifests, maintenance logs, and optional authenticated Traccar GPS geofencing & deviation alerts.',
     applicationAssociation: 'app_curriculum_flow',
-    dependencies: ['feat_school_administration_identity', 'feat_student_registration'],
-    requiredPermissions: ['logistics.transport.manage'],
-    apiDependencies: ['/api/v1/logistics/transport', '/api/v1/logistics/trips'],
-    databaseRequirements: ['production.logistics_vehicles', 'production.logistics_routes', 'production.logistics_trips'],
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['logistics.transport.read', 'logistics.transport.manage', 'logistics.gps.read', 'logistics.gps.manage'],
+    apiDependencies: ['/api/v1/logistics/transport', '/api/v1/logistics/independent/transport'],
+    databaseRequirements: [
+      'production.logistics_vehicles',
+      'production.logistics_routes',
+      'production.logistics_route_stops',
+      'production.logistics_trips',
+      'production.logistics_gps_telemetry'
+    ],
     storageRequirements: [],
-    configOptions: { transportOwnership: 'outsourced' },
+    configOptions: { templateId: 'school-transport', templateVersion: '1.0.0', transportOwnership: 'school_owned' },
     version: '1.0.0',
-    availabilityStatus: 'beta',
-    honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented']
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
   },
   {
     featureId: 'feat_student_registration',
@@ -352,19 +381,36 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
   },
   {
     featureId: 'feat_bursary_billing',
-    name: 'Bursary & Fee Installment Management',
-    description: 'School finance template under development; school payment and accounting workflows are not yet operational.',
+    name: 'School Finance & Accounting',
+    description: 'Complete school finance accounting, Chart of Accounts, immutable double-entry ledger, expenses, payroll, disbursements, and financial statements; live PSP collection requires verified Payment Provider Connectivity.',
     applicationAssociation: 'app_curriculum_flow',
-    dependencies: ['feat_student_registration'],
-    requiredPermissions: ['manage_bursary'],
-    apiDependencies: ['/api/v1/bursary/invoices'],
-    databaseRequirements: ['invoices_table', 'transactions_table'],
-    storageRequirements: ['receipt_pdf_bucket'],
-    configOptions: { templateId: 'school-finance', templateVersion: '0.1.0' },
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'school_finance.policies.read',
+      'school_finance.settlement.approve',
+      'school_finance.accounting.read',
+      'school_finance.accounting.post',
+      'school_finance.expenses.manage',
+      'school_finance.payroll.manage',
+      'school_finance.statements.read'
+    ],
+    apiDependencies: ['/api/v1/school-finance', '/api/v1/school-finance-accounting'],
+    databaseRequirements: [
+      'school_finance.fee_policies',
+      'school_finance.settlement_account_requests',
+      'school_finance.chart_of_accounts',
+      'school_finance.journal_entries',
+      'school_finance.journal_lines',
+      'school_finance.expenses',
+      'school_finance.payroll_runs',
+      'school_finance.disbursements'
+    ],
+    storageRequirements: ['optional_financial_receipt_archival'],
+    configOptions: { templateId: 'school-finance-v1', templateVersion: '1.0.0', draftIntentTemplateVersion: '0.1.0' },
     version: '2.0.0',
     availabilityStatus: 'beta',
     honestyStatus: 'partial_stub',
-    readiness: ['designed', 'implemented']
+    readiness: ['designed', 'implemented', 'database_migrated', 'api_operational', 'authorization_verified', 'acceptance_tested']
   },
   {
     featureId: 'feat_biometric_attendance',
@@ -731,6 +777,116 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
       'acceptance_tested',
       'provisionable',
       'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_quality_assurance',
+    name: 'Quality Assurance Verification Engine',
+    description: 'Independent read-only QA execution engine for school instances and platform releases with real verification suites, severity & blocker classification, and immutable PostgreSQL history.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['qa.runs.read', 'qa.runs.execute'],
+    apiDependencies: ['/api/v1/qa/runs', '/api/v1/qa/suites'],
+    databaseRequirements: ['production.qa_execution_runs', 'production.qa_check_results'],
+    storageRequirements: [],
+    configOptions: { templateId: 'quality-assurance-engine', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_central_storage_services',
+    name: 'Central Storage Services',
+    description: 'Centralized tenant-isolated object & document storage entitlements, GCS/Drive allocations, quota enforcement, checksum/malware verification, credential rotation, and approval-gated decommission.',
+    applicationAssociation: 'app_curriculum_server',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['central_storage.read', 'central_storage.manage', 'central_storage.objects.write', 'central_storage.decommission.approve'],
+    apiDependencies: ['/api/v1/central-storage/entitlement', '/api/v1/central-storage/allocations', '/api/v1/central-storage/objects'],
+    databaseRequirements: [
+      'production.central_storage_entitlements',
+      'production.central_storage_allocations',
+      'production.central_storage_objects',
+      'production.central_storage_audit_events'
+    ],
+    storageRequirements: ['gcs_uniform_bucket_isolation', 'aes_256_gcm_credential_vault'],
+    configOptions: { templateId: 'central-storage-services', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_custom_domain_whitelabel',
+    name: 'Custom Domain and White-label',
+    description: 'Versioned registrar adapter architecture, DNS TXT ownership verification, propagation & managed HTTPS TLS checks, verified domain-to-instance routing, and school white-label branding.',
+    applicationAssociation: 'app_curriculum_server',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['domains.read', 'domains.manage', 'whitelabel.manage'],
+    apiDependencies: ['/api/v1/domains', '/api/v1/domains/branding'],
+    databaseRequirements: [
+      'production.custom_domain_bindings',
+      'production.custom_domain_dns_records',
+      'production.whitelabel_branding_profiles',
+      'production.custom_domain_audit_events'
+    ],
+    storageRequirements: [],
+    configOptions: { templateId: 'custom-domain-whitelabel', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_hybrid_edge_synchronisation',
+    name: 'Hybrid Edge Synchronisation',
+    description: 'Cryptographically bound school edge-node provisioning, HMAC-authenticated offline mutation queues, idempotent replay, versioned conflict resolution, tombstones, and sync checkpoints.',
+    applicationAssociation: 'app_curriculum_server',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['edge_sync.read', 'edge_sync.nodes.manage', 'edge_sync.sync.execute', 'edge_sync.conflicts.resolve'],
+    apiDependencies: ['/api/v1/edge-sync/nodes', '/api/v1/edge-sync/push', '/api/v1/edge-sync/pull', '/api/v1/edge-sync/conflicts'],
+    databaseRequirements: [
+      'production.edge_sync_nodes',
+      'production.edge_sync_mutations',
+      'production.edge_sync_conflicts',
+      'production.edge_sync_checkpoints'
+    ],
+    storageRequirements: [],
+    configOptions: { templateId: 'hybrid-edge-synchronisation', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_payment_provider_connectivity',
+    name: 'Payment Provider Connectivity',
+    description: 'Centralized PIAM-governed payment provider onboarding, Secret Manager tenant credential lifecycle, CIPA signed contract dispatch, live provider adapters, and billing-payments synchronization.',
+    applicationAssociation: 'app_curriculum_server',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: ['payment_connectivity.read', 'payment_connectivity.provision', 'payment_connectivity.manage'],
+    apiDependencies: ['/api/v1/payment-connectivity/providers', '/api/v1/payment-connectivity/dispatch', '/internal/v1/payment-provider-accounts'],
+    databaseRequirements: ['billing.payment_provider_accounts', 'billing.payment_provider_provisioning_ops'],
+    storageRequirements: ['gcp_secret_manager_tenant_scoped_secrets'],
+    configOptions: { templateId: 'payment-provider-connectivity', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
     ]
   }
 ];

@@ -1296,6 +1296,259 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'atomic_single_use_pickup_pass_scrypt_pin_and_emergency_release_audit'
     ],
     state: 'ready'
+  },
+  {
+    id: 'provisioning_readiness_engine',
+    description: 'Authoritative 12-dimension provisioning readiness evaluator, dependency graph/cycle/conflict resolver, and durable 17-state feature provisioning orchestrator with narrow human-approval gates.',
+    routes: [
+      { method: 'GET', path: exact('/provisioning-readiness/features', '/provisioning-readiness/runs') },
+      { method: 'GET', path: /^\/provisioning-readiness\/features\/[a-z0-9_]+$/ },
+      { method: 'POST', path: exact('/provisioning-readiness/plan', '/provisioning-readiness/runs') },
+      { method: 'POST', path: new RegExp(`^/provisioning-readiness/runs/${uuid}/(?:approve|execute|rollback)$`, 'i') }
+    ],
+    requiredRepositories: ['FeatureProvisioningOrchestrator', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 41, 47],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_provisioning_orchestrator',
+      permissions: ['features.lifecycle.read', 'features.lifecycle.manage']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/features/provisioningReadiness.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'authoritative_12_dimension_readiness_evaluation',
+      'dependency_graph_cycle_and_conflict_resolution',
+      'durable_17_state_orchestrator_with_idempotency_and_rollback'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'central_storage_services',
+    description: 'Multi-tenant Central Storage Services with isolated GCS/Drive allocations, AES-256-GCM credential vaulting, quota/MIME/checksum/malware scan enforcement, backup verification, and approval-gated decommissioning.',
+    routes: [
+      { method: 'GET', path: exact('/central-storage/entitlement', '/central-storage/objects') },
+      { method: 'GET', path: new RegExp(`^/central-storage/objects/${uuid}/download-authorization$`, 'i') },
+      { method: 'PUT', path: exact('/central-storage/entitlement') },
+      { method: 'POST', path: exact('/central-storage/entitlement/decommission', '/central-storage/allocations', '/central-storage/objects') },
+      { method: 'POST', path: new RegExp(`^/central-storage/allocations/${uuid}/(?:rotate-credentials|suspend|restore|verify-backup)$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/central-storage/objects/${uuid}/(?:scan-result|archive)$`, 'i') }
+    ],
+    requiredRepositories: ['CentralStorageService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 47],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission',
+      permissions: [
+        'central_storage.read',
+        'central_storage.manage',
+        'central_storage.objects.write',
+        'central_storage.decommission.approve'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/storage/centralStorage.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'forced_rls_tenant_storage_entitlements_and_quotas',
+      'aes_256_gcm_credential_vaulting_and_malware_download_gate'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'custom_domain_whitelabel',
+    description: 'Custom Domain & White-label engine with fail-closed registrar adapters, cryptographic DNS TXT ownership verification, HTTPS TLS activation gates, anti-hijack global uniqueness, and school branding profiles.',
+    routes: [
+      { method: 'GET', path: exact('/domains', '/domains/branding') },
+      { method: 'PUT', path: exact('/domains/branding') },
+      { method: 'POST', path: exact('/domains', '/domains/availability') },
+      { method: 'POST', path: new RegExp(`^/domains/${uuid}/(?:verify-dns|verify-tls|activate|suspend|release)$`, 'i') }
+    ],
+    requiredRepositories: ['CustomDomainService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 48],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission',
+      permissions: ['domains.read', 'domains.manage', 'whitelabel.manage']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/domains/customDomain.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'dns_txt_ownership_and_https_tls_activation_db_check',
+      'global_active_domain_uniqueness_preventing_cross_tenant_hijack'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'payment_provider_connectivity',
+    description: 'Payment Provider Connectivity control-plane and tenant status APIs enforcing PIAM approval, tenant-scoped Secret Manager references, signed CIPA contracts, and live provider verification adapters.',
+    routes: [
+      { method: 'GET', path: exact('/payment-connectivity/providers', '/payment-connectivity/operations') },
+      { method: 'POST', path: exact('/payment-connectivity/dispatch') }
+    ],
+    requiredRepositories: ['PaymentConnectivityService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 49],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_piam_approval',
+      permissions: [
+        'payment_connectivity.read',
+        'payment_connectivity.provision',
+        'payment_connectivity.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/paymentConnectivity/paymentConnectivity.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'piam_approval_and_signed_cipa_contract_dispatch',
+      'live_http_provider_adapters_with_zero_synthetic_references'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'school_finance_accounting',
+    description: 'School Finance General Ledger & Accounting (Chart of Accounts, immutable balanced double-entry journals, reversal-only corrections, expense/payroll/disbursement segregation of duties, and Trial Balance/Income Statement/Balance Sheet reports) strictly separated from platform billing.',
+    routes: [
+      { method: 'GET', path: exact('/school-finance-accounting/accounts', '/school-finance-accounting/journals') },
+      { method: 'GET', path: /^\/school-finance-accounting\/statements\/(?:trial_balance|income_statement|balance_sheet)$/ },
+      { method: 'POST', path: exact(
+        '/school-finance-accounting/accounts',
+        '/school-finance-accounting/accounts/seed-default',
+        '/school-finance-accounting/journals',
+        '/school-finance-accounting/expenses',
+        '/school-finance-accounting/payroll',
+        '/school-finance-accounting/disbursements'
+      ) },
+      { method: 'POST', path: new RegExp(`^/school-finance-accounting/journals/${uuid}/reverse$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/school-finance-accounting/expenses/${uuid}/approve$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/school-finance-accounting/payroll/${uuid}/approve$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/school-finance-accounting/disbursements/${uuid}/authorize$`, 'i') }
+    ],
+    requiredRepositories: ['SchoolFinanceAccountingService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 49],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_segregation_of_duties',
+      permissions: [
+        'school_finance.accounting.read',
+        'school_finance.accounting.post',
+        'school_finance.expenses.manage',
+        'school_finance.expenses.approve',
+        'school_finance.payroll.manage',
+        'school_finance.payroll.approve',
+        'school_finance.statements.read'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/schoolFinance/schoolFinanceAccounting.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'immutable_double_entry_debit_equals_credit_ledger',
+      'strict_school_finance_vs_platform_billing_schema_separation'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'independent_logistics_extensions',
+    description: 'Independent provisioning extensions for Gate Security handoff, Digital Library Central Storage quota, Boarding House night curfew roll-calls, and School Transport HMAC replay-protected telemetry & geofencing.',
+    routes: [
+      { method: 'GET', path: exact('/logistics/independent/gate/readiness', '/logistics/independent/library/quota', '/logistics/independent/boarding/roll-calls') },
+      { method: 'POST', path: exact('/logistics/independent/gate/handoff', '/logistics/independent/boarding/roll-calls', '/logistics/independent/transport/telemetry/ingest') }
+    ],
+    requiredRepositories: ['IndependentLogisticsService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 47, 50],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission',
+      permissions: [
+        'logistics.gate.read',
+        'logistics.gate.manage',
+        'logistics.library.read',
+        'logistics.hostel.read',
+        'logistics.hostel.manage',
+        'logistics.gps.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/logistics/independentLogistics.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'independent_logistics_feature_isolation_and_curfew_roll_calls',
+      'hmac_replay_protected_transport_telemetry_and_geofence_alerts'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'hybrid_edge_synchronisation',
+    description: 'Hybrid Edge Synchronisation engine with cryptographic tenant-bound edge nodes, credential rotation/revocation, idempotent offline mutation push, optimistic concurrency conflict detection/resolution, tombstones, and incremental checkpoint pull.',
+    routes: [
+      { method: 'GET', path: exact('/edge-sync/nodes', '/edge-sync/pull', '/edge-sync/conflicts', '/edge-sync/health') },
+      { method: 'POST', path: exact('/edge-sync/nodes', '/edge-sync/push') },
+      { method: 'POST', path: new RegExp(`^/edge-sync/nodes/${uuid}/(?:rotate|revoke)$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/edge-sync/conflicts/${uuid}/resolve$`, 'i') }
+    ],
+    requiredRepositories: ['HybridEdgeSyncService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 48],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_edge_node_hmac',
+      permissions: [
+        'edge_sync.read',
+        'edge_sync.nodes.manage',
+        'edge_sync.sync.execute',
+        'edge_sync.conflicts.resolve'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/edgeSync/hybridEdgeSync.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'cryptographic_edge_node_identity_and_revocation',
+      'idempotent_offline_push_conflict_resolution_and_tombstones'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'quality_assurance_engine',
+    description: 'Persistent, immutable, read-only Quality Assurance verification engine executing real database, Forced-RLS, capability, RBAC, storage, domain/TLS, edge-sync, and accounting invariant suites with release-blocker classification.',
+    routes: [
+      { method: 'GET', path: exact('/qa/suites', '/qa/runs') },
+      { method: 'GET', path: new RegExp(`^/qa/runs/${uuid}$`, 'i') },
+      { method: 'POST', path: exact('/qa/runs') }
+    ],
+    requiredRepositories: ['QaExecutionEngine', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 50],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission',
+      permissions: ['qa.runs.read', 'qa.runs.execute']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/qa/qaExecutionEngine.test.ts',
+      'server/features/remediatedFeaturesRls.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'read_only_server_verification_suites_with_immutable_persistence',
+      'zero_fabricated_client_pass_results'
+    ],
+    state: 'ready'
   }
 ];
 

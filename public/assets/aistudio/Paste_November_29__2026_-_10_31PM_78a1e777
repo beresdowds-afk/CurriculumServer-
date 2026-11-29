@@ -1,0 +1,1486 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Server — Complete Provisioning Readiness Remediation for Features 20–25 and 33–36
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Target application: Curriculum Server and Curriculum Flow
+Target outcome: Bring all ten identified features to independently verified, production-grade provisioning readiness.
+Implementation approach: Audited, incremental, backward-compatible engineering with automated acceptance testing.
+Deployment policy: Work on a dedicated feature branch and submit a Pull Request. Do not commit directly to "main".
+
+---
+
+1. MISSION
+
+Act as the principal software architect, senior backend engineer, cloud infrastructure engineer, database architect, security engineer and production-readiness auditor for Curriculum Server.
+
+Your assignment is to investigate, complete, integrate, test and prepare the following ten features for real school-instance provisioning.
+
+Features requiring remediation
+
+No.| Feature| Application ownership
+20| School Finance| Curriculum Flow
+21| Gate Security and Guardian Pickup| Curriculum Flow
+22| Digital Library| Curriculum Flow
+23| Boarding House Management| Curriculum Flow
+24| School Transport| Curriculum Flow
+25| Quality Assurance| Curriculum Flow
+33| Custom Domain and White-label| Curriculum Server
+34| Hybrid Edge Synchronisation| Curriculum Server
+35| Central Storage Services| Curriculum Server
+36| Payment Provider Connectivity| Curriculum Server
+
+The mission is to eliminate the actual engineering blockers preventing these features from being independently provisioned into school instances.
+
+This is an implementation assignment, not a documentation-only exercise.
+
+Do not simply:
+
+- Change feature statuses to "ready".
+- Change "provisionable: false" to "true".
+- Add placeholder APIs.
+- Create mock provider integrations and describe them as production integrations.
+- Create templates without executable provisioning workflows.
+- Declare acceptance tests successful without executing them.
+- Duplicate existing engines or introduce competing provisioning architectures.
+
+Every feature must have working implementation, configuration, dependency resolution, security controls, provisioning integration and independent acceptance evidence.
+
+---
+
+2. MANDATORY PHASE ZERO — REPOSITORY DISCOVERY
+
+Before editing any file, perform a complete read-only inspection.
+
+Inspect the current "main" branch and establish its actual HEAD commit.
+
+Investigate:
+
+1. Application feature registry.
+2. Reusable feature template registry.
+3. Feature discovery engine.
+4. Template discovery and compatibility engine.
+5. Curriculum Feature Intelligence and Provisioning Readiness Engine, if already implemented.
+6. Central provisioning orchestration engine.
+7. Production capability registry and capability gates.
+8. School-instance provisioning workflow.
+9. Database provisioning and migration automation.
+10. School-specific authentication and IAM.
+11. Central IAM and PIAM approval boundaries.
+12. Storage and database management services.
+13. Domain management and DNS architecture.
+14. Payment provider provisioning.
+15. Logistics and GPS/telemetry services.
+16. PWA and offline synchronisation.
+17. Quality Assurance interfaces and backend.
+18. Existing acceptance and integration tests.
+19. Cloud Run deployment specifications and runtime identities.
+
+Search for existing implementations before creating replacements.
+
+Produce an inventory identifying:
+
+- Existing implementation.
+- Existing implementation location.
+- Current registration status.
+- Current dependencies.
+- Existing acceptance tests.
+- Missing functionality.
+- Conflicting implementations.
+- Duplicate functionality.
+- Missing provisioning integration.
+- Production infrastructure dependencies.
+
+Mandatory registry reconciliation
+
+Investigate the inconsistency between:
+
+"src/data/applicationRegistryData.ts"
+
+and:
+
+"server/capabilities/productionCapabilityRegistry.ts"
+
+In particular, investigate why "campus_logistics" can be marked "ready" while its child features are registered as "partial_stub".
+
+Establish one authoritative readiness decision across feature registration, production capability registration and provisioning execution.
+
+A parent bundle must not automatically confer readiness on its child features.
+
+Do not proceed with architectural modifications until this inventory has been produced and reviewed internally.
+
+---
+
+3. COMMON IMPLEMENTATION REQUIREMENTS
+
+All ten features must comply with the following requirements.
+
+3.1 Independent school-instance ownership
+
+Curriculum Flow does not operate a shared pool of school staff, students, guardians or operational records.
+
+Every provisioned school instance must have its own:
+
+- PostgreSQL database or independently isolated database boundary as specified by the existing architecture.
+- Database migrations.
+- School-owned records.
+- Document and file storage allocation.
+- Instance-specific authentication.
+- Roles and permissions.
+- Audit records.
+- Feature configurations.
+- Integration credentials.
+- Operational lifecycle.
+
+Never introduce shared school staff or student identity infrastructure.
+
+Central IAM is restricted to verification of authorised Curriculum Server control-plane administrators and the applicable proprietor, principal and ICT approval identities.
+
+Users must still authenticate separately into each school instance.
+
+3.2 Tenant isolation
+
+Every school-owned database operation must use the established trusted tenant transaction context.
+
+Requirements:
+
+- No reliance on client-supplied tenant IDs as proof of authority.
+- Forced RLS wherever required by the existing database security architecture.
+- Tenant-specific storage paths or buckets.
+- Tenant-specific integration credentials.
+- Tenant-scoped webhook processing.
+- Tenant-scoped telemetry.
+- Tenant-scoped offline synchronisation.
+- No cross-school record access.
+- No shared operational records between school instances.
+
+Implement cross-tenant negative acceptance tests.
+
+3.3 Reusable feature templates
+
+Every independently provisionable feature must have:
+
+- Unique feature ID.
+- Unique template ID.
+- Explicit template version.
+- Feature ownership.
+- Required dependencies.
+- Optional dependencies.
+- Database requirements.
+- Storage requirements.
+- Authentication requirements.
+- Permission requirements.
+- Infrastructure requirements.
+- External integration requirements.
+- Configuration validation.
+- Provisioning instructions.
+- Rollback instructions.
+- Health checks.
+- Acceptance tests.
+- Production readiness requirements.
+
+Templates must be reusable across different school instances without copying operational data or credentials between schools.
+
+3.4 Provisioning engine integration
+
+Every feature must integrate with the existing provisioning orchestration engine.
+
+The provisioning lifecycle must support:
+
+"DISCOVER → SELECT → COMPATIBILITY_CHECK → VALIDATE → PLAN → APPROVAL → PROVISION → MIGRATE → CONFIGURE → VERIFY → ACTIVATE"
+
+Additional states must support:
+
+- Blocked.
+- Failed.
+- Retry pending.
+- Rollback pending.
+- Suspended.
+- Decommissioned.
+
+Provisioning operations must be durable, idempotent, auditable and recoverable.
+
+Human approval must be required for new GCP project creation and other explicitly approval-controlled financial or privileged operations.
+
+Do not introduce unnecessary manual approval requirements for ordinary school-instance provisioning.
+
+3.5 Security and IAM
+
+Use the existing dedicated runtime identities.
+
+Do not grant broad project-level IAM roles merely to make an integration work.
+
+For every new IAM grant, document:
+
+1. Exact principal.
+2. Business purpose.
+3. Exact permission.
+4. Resource scope.
+5. Temporary or permanent classification.
+6. Verification procedure.
+
+Do not apply unapproved production IAM changes.
+
+Use Workload Identity Federation for GitHub Actions where applicable. Do not introduce user refresh tokens into GitHub Secrets.
+
+3.6 Database migrations
+
+All database changes must:
+
+- Use the established migration framework.
+- Be forward-compatible.
+- Be idempotent where the migration framework requires it.
+- Preserve existing school data.
+- Include appropriate indexes and constraints.
+- Include RLS policies.
+- Include rollback or documented forward-recovery procedures.
+- Be executed through the existing database provisioning automation.
+
+Use ".sh" scripts for database and infrastructure automation where appropriate.
+
+Do not introduce a second independent migration framework.
+
+---
+
+4. FEATURE-SPECIFIC IMPLEMENTATION
+
+FEATURE 20 — SCHOOL FINANCE
+
+Feature ID: "feat_bursary_billing"
+Existing template: "school-finance"
+Current status: Draft / not provisionable.
+
+Bring School Finance to complete production readiness.
+
+A. Complete financial accounting
+
+Implement a real school financial subsystem with:
+
+1. Chart of accounts.
+2. Double-entry accounting ledger.
+3. Student fee accounts.
+4. Fee schedules.
+5. Invoices.
+6. Receipts.
+7. Discounts and exemptions.
+8. Outstanding balances.
+9. Payment allocations.
+10. Refunds.
+11. Reconciliation.
+12. Expenses.
+13. Payroll and authorised disbursements.
+14. Financial statements.
+15. Audit and financial reporting.
+
+Every financial posting must balance.
+
+Posted financial records must be immutable. Corrections must use auditable reversal or adjustment entries.
+
+Do not treat the central audit ledger as a school financial general ledger.
+
+B. School payment collection
+
+Implement school-owned provider account onboarding for:
+
+- Paystack.
+- Flutterwave.
+- OPay.
+- Interswitch.
+- Approved bank-transfer providers.
+
+Provider capabilities must be enabled individually based on verified provider support.
+
+Implement:
+
+- Principal settlement-account proposal.
+- Proprietor approval.
+- Provider KYC and merchant onboarding.
+- Account verification.
+- Tenant-specific credentials.
+- Webhook registration.
+- Webhook signature verification.
+- Payment verification.
+- Settlement confirmation.
+- Refund verification.
+- Idempotent payment processing.
+- Settlement reconciliation.
+
+The proprietor must approve the school's settlement account.
+
+PIAM approval must not substitute for proprietor approval.
+
+C. Separate school finance from platform billing
+
+The school's payment accounts must never be confused with Curriculum Server subscription payments.
+
+Maintain separate:
+
+- Financial ledgers.
+- Provider accounts.
+- Settlement accounts.
+- Credentials.
+- Webhooks.
+- Reconciliation records.
+- Reporting.
+
+Do not reuse synthetic payment profiles from "serverPaymentEngine.ts".
+
+D. Complete the provisioning integration
+
+Implement the full workflow between:
+
+- School Finance template.
+- Payment Provider Connectivity.
+- Payment provider provisioner.
+- Secret Manager.
+- "curriculum-billing-payments".
+- School Finance database repositories.
+
+Complete the missing provider-account synchronisation endpoint and the CIPA dispatch/signing integration.
+
+The Cloud Run Job must have an executable image and verified deployment configuration.
+
+E. Acceptance
+
+Execute official provider sandbox tests for each enabled provider.
+
+Test:
+
+- Successful payments.
+- Failed payments.
+- Duplicate webhooks.
+- Invalid signatures.
+- Refunds.
+- Settlement.
+- Reconciliation.
+- Credential rotation.
+- Provider suspension.
+- Tenant isolation.
+
+Completion requirement: School Finance must remain disabled until all mandatory financial controls and acceptance evidence are verified.
+
+---
+
+FEATURE 21 — GATE SECURITY AND GUARDIAN PICKUP
+
+Feature ID: "feat_logistics_gate_security"
+Current status: "partial_stub".
+
+Complete the entire gate-security operational lifecycle.
+
+A. Guardian management
+
+Implement and verify:
+
+- Guardian registration.
+- Guardian identity verification.
+- Guardian-to-student relationships.
+- Multiple authorised guardians.
+- Delegated pickup persons.
+- Revocation of guardian authority.
+- Student-specific pickup permissions.
+
+B. Secure pickup
+
+Complete:
+
+- PIN-protected QR pickup passes.
+- Short-lived pass generation.
+- Pass expiry.
+- Pass revocation.
+- Atomic pass redemption.
+- Duplicate scan prevention.
+- Replay protection.
+- Emergency release.
+- Immutable pickup audit records.
+
+A pass must only authorise the correct student at the correct school instance.
+
+C. Gate operations
+
+Complete:
+
+- Gate locations.
+- Gate officer assignments.
+- Gate officer permissions.
+- Gate-terminal authentication.
+- Scan verification.
+- Entry and exit records.
+- Security incident management.
+- Incident escalation.
+- Emergency procedures.
+
+D. Integrations
+
+Integrate with:
+
+- School-specific authentication.
+- Parent-Ward Security Hub.
+- Student registration.
+- School messaging and notification services.
+- Guardian communication preferences.
+
+Avoid duplicating existing Parent-Ward Security Hub logic.
+
+E. Acceptance
+
+Test the complete lifecycle from guardian registration to verified student pickup.
+
+Include unauthorised pickup, expired pass, replay, duplicate scan, revoked guardian and cross-school access tests.
+
+---
+
+FEATURE 22 — DIGITAL LIBRARY
+
+Feature ID: "feat_logistics_elibrary"
+Current status: "partial_stub".
+
+Complete the Digital Library as an independently provisionable school-owned service.
+
+A. Library functionality
+
+Implement and verify:
+
+- Library resource catalogue.
+- Book and document registration.
+- Subject and class classification.
+- Resource upload.
+- Version management.
+- Publication workflow.
+- Student and staff visibility.
+- Search and discovery.
+- Reading and download.
+- Resource access history.
+- Usage analytics.
+- Resource withdrawal.
+- Archiving.
+
+B. Storage integration
+
+Use the existing:
+
+- "LogisticsLibraryStorageService".
+- Google Cloud Storage adapter.
+- Google Drive adapter.
+- Central Storage Services.
+
+Support the existing storage strategies:
+
+- Private Drive.
+- Platform Storage.
+- Hybrid.
+
+Do not create a second storage management architecture.
+
+C. Production requirements
+
+Implement and verify:
+
+- School-specific storage allocation.
+- Production bucket and folder provisioning.
+- Credential management.
+- Secure upload.
+- Secure download.
+- Content checksum verification.
+- File-size limits.
+- MIME validation.
+- Malware scanning or an explicitly verified scanning integration.
+- Storage quotas.
+- Version retention.
+- Backup and recovery.
+- Storage health checks.
+
+Never expose private storage credentials to browser clients.
+
+D. Acceptance
+
+Test the entire upload-to-publication-to-download lifecycle.
+
+Verify that a student in School A cannot retrieve a private resource belonging to School B.
+
+---
+
+FEATURE 23 — BOARDING HOUSE MANAGEMENT
+
+Feature ID: "feat_logistics_boarding_house"
+Current status: "partial_stub".
+
+Complete boarding operations as an independently provisionable feature.
+
+A. Accommodation management
+
+Implement:
+
+- Hostel and boarding-house registration.
+- Building management.
+- Room management.
+- Bed allocation.
+- Capacity management.
+- Occupancy monitoring.
+- Student allocation.
+- Transfers.
+- Vacating.
+- Allocation history.
+
+Prevent double allocation of occupied beds.
+
+B. Boarding student lifecycle
+
+Implement:
+
+- Boarding admission.
+- Check-in.
+- Check-out.
+- Roll-call.
+- Attendance.
+- Night curfew.
+- Absence management.
+- Medical or emergency escalation references.
+- Parent/guardian notifications.
+
+C. Exeat management
+
+Complete:
+
+- Student exeat request.
+- Approval hierarchy.
+- Departure verification.
+- Authorised pickup.
+- Return verification.
+- Overdue return alerts.
+- Exeat audit history.
+
+Integrate with Gate Security and Guardian Pickup.
+
+D. Dining and welfare
+
+Complete:
+
+- Dining schedules.
+- Dining attendance.
+- Meal entitlements.
+- Dietary restrictions.
+- Approved dietary exceptions.
+- Dining usage records.
+
+E. Acceptance
+
+Test:
+
+- Admission.
+- Bed allocation.
+- Capacity enforcement.
+- Room transfer.
+- Exeat approval.
+- Departure.
+- Return.
+- Roll-call.
+- Curfew.
+- Dining attendance.
+
+All records must remain within the relevant school database.
+
+---
+
+FEATURE 24 — SCHOOL TRANSPORT
+
+Feature ID: "feat_logistics_transportation"
+Current status: "partial_stub".
+
+Complete the transport management and telemetry lifecycle.
+
+A. Transport operations
+
+Implement and verify:
+
+- Vehicle registration.
+- Driver registration.
+- Driver verification.
+- Vehicle capacity.
+- Vehicle maintenance.
+- Route creation.
+- Route stops.
+- Student-route allocation.
+- Passenger management.
+- Trip scheduling.
+- Trip assignment.
+- Trip commencement.
+- Trip completion.
+- Trip cancellation.
+- Transport incidents.
+
+B. Central vehicle telemetry
+
+Use the existing central telemetry architecture.
+
+Do not create independent Traccar or EMQX infrastructure for every school.
+
+The central telemetry service must support isolated school ownership.
+
+Each vehicle must have:
+
+- School ownership.
+- Verified device binding.
+- Provider reference.
+- Device credentials.
+- Device health.
+- Last-seen information.
+- Location history.
+- Telemetry status.
+
+C. GPS and geofencing
+
+Complete:
+
+- Authenticated telemetry ingestion.
+- Device verification.
+- Location validation.
+- Replay protection.
+- Geofence creation.
+- School-specific geofence configuration.
+- Route deviation detection.
+- Arrival detection.
+- Departure detection.
+- Vehicle movement events.
+- Emergency alerts.
+
+Support the existing Traccar integration and other approved providers through versioned adapters.
+
+D. Guardian communication
+
+Integrate verified events with the school's provisioned messaging infrastructure.
+
+Support notifications for:
+
+- Trip commencement.
+- Vehicle arrival.
+- Student boarding.
+- Student alighting.
+- Route deviation.
+- Emergency incidents.
+
+Do not send notifications from unverified telemetry events.
+
+E. Acceptance
+
+Use real provider sandbox or test-device telemetry.
+
+Test device binding, location updates, invalid signatures, replay attempts, route deviation, geofence entry/exit, provider outage and cross-school isolation.
+
+---
+
+FEATURE 25 — QUALITY ASSURANCE
+
+Current position: Interface exists; independent feature registration and backend readiness remain unverified.
+
+Establish Quality Assurance as a fully provisionable feature.
+
+A. Independent registration
+
+Create a unique feature registration, reusable template and version.
+
+Define:
+
+- Feature ownership.
+- Dependencies.
+- Database requirements.
+- Storage requirements.
+- Permissions.
+- API contracts.
+- Configuration schema.
+- Provisioning lifecycle.
+- Acceptance requirements.
+
+Do not confuse the existing "/quality-assurance" interface with the execution engine.
+
+B. QA execution engine
+
+Implement a school-instance QA engine capable of verifying:
+
+1. Database connectivity.
+2. Migration status.
+3. Database schema integrity.
+4. RLS enforcement.
+5. Tenant isolation.
+6. Authentication configuration.
+7. Authorisation.
+8. API health.
+9. Feature availability.
+10. Storage connectivity.
+11. Storage access isolation.
+12. External provider connectivity.
+13. Notification services.
+14. Offline synchronisation.
+15. Domain and HTTPS configuration.
+16. Background jobs.
+17. Application readiness.
+
+C. Feature-specific test suites
+
+The QA engine must discover installed features and execute their registered acceptance suites.
+
+Examples:
+
+- School Finance: financial balancing and provider integration.
+- Gate Security: guardian verification and pickup lifecycle.
+- Digital Library: file access and storage isolation.
+- Boarding House: allocation and exeat lifecycle.
+- Transport: vehicle and telemetry verification.
+- Custom Domain: DNS and HTTPS verification.
+- Hybrid Sync: offline conflict and replay protection.
+
+D. Reporting
+
+Implement:
+
+- Test execution records.
+- Pass/fail results.
+- Severity classification.
+- Blocker identification.
+- Evidence references.
+- Execution history.
+- Retest workflow.
+- Instance readiness reports.
+
+QA must not automatically modify production configuration to force a passing result.
+
+E. Acceptance
+
+Test QA against deliberately misconfigured and correctly configured school instances.
+
+Verify that it detects actual failures rather than merely reporting that a service is running.
+
+---
+
+FEATURE 33 — CUSTOM DOMAIN AND WHITE-LABEL
+
+Ownership: Curriculum Server.
+
+Complete the domain provisioning architecture.
+
+A. Domain lifecycle
+
+Implement:
+
+- Domain availability checks.
+- Domain ownership verification.
+- Registrar account management.
+- Domain registration.
+- Domain renewal.
+- DNS configuration.
+- DNS verification.
+- HTTPS certificate provisioning.
+- Certificate renewal.
+- Domain-to-instance binding.
+- Domain suspension.
+- Domain release.
+- Rollback.
+
+B. Registrar integration
+
+Implement a versioned registrar adapter architecture.
+
+Each provider must have:
+
+- Actual API integration.
+- Authentication.
+- Domain search.
+- Registration.
+- DNS management.
+- Renewal.
+- Status verification.
+- Error handling.
+- Rate-limit handling.
+- Idempotency.
+
+Do not treat registrar simulation as live registration.
+
+If production credentials or commercial approval are unavailable, implement the adapter contract and sandbox tests, but report live integration as externally blocked.
+
+C. White-label configuration
+
+Complete school-specific:
+
+- Logo.
+- School name.
+- Colours.
+- Branding.
+- Favicon.
+- Email presentation.
+- Login presentation.
+- Landing page.
+- Custom domain.
+- Public metadata.
+
+Branding must not compromise central platform security or instance authentication.
+
+D. Provisioning integration
+
+Integrate domain configuration into the school-instance provisioning workflow.
+
+Domain activation must occur only after successful DNS and HTTPS verification.
+
+E. Acceptance
+
+Test a complete domain lifecycle, including domain verification, DNS propagation, HTTPS, routing, reassignment, failure recovery and tenant isolation.
+
+---
+
+FEATURE 34 — HYBRID EDGE SYNCHRONISATION
+
+Ownership: Curriculum Server.
+
+Complete the offline and edge synchronisation architecture.
+
+A. Edge provisioning
+
+Implement a reusable edge-node provisioning contract.
+
+Each edge node must have:
+
+- Unique identity.
+- School-instance ownership.
+- Authentication credentials.
+- Supported capabilities.
+- Version information.
+- Synchronisation configuration.
+- Device status.
+- Credential rotation.
+- Revocation.
+
+B. Offline operations
+
+Complete:
+
+- Durable offline mutation queue.
+- Local mutation identifiers.
+- Ordered synchronisation.
+- Acknowledgements.
+- Retry management.
+- Idempotent replay.
+- Conflict detection.
+- Conflict resolution.
+- Tombstone handling.
+- Synchronisation checkpoints.
+- Failure recovery.
+
+C. Tenant security
+
+Every edge node must be cryptographically associated with its authorised school instance.
+
+Reject:
+
+- Client-controlled tenant switching.
+- Cross-school mutations.
+- Replayed operations.
+- Expired credentials.
+- Revoked edge identities.
+- Unsupported synchronisation versions.
+
+D. Synchronisation engine
+
+Implement:
+
+- Initial synchronisation.
+- Incremental synchronisation.
+- Batch submission.
+- Server acknowledgements.
+- Conflict reporting.
+- Resynchronisation.
+- Offline recovery.
+- Health monitoring.
+
+The architecture must support intermittent connectivity without losing acknowledged records or creating duplicate operations.
+
+E. Acceptance
+
+Test:
+
+- Extended offline operation.
+- Interrupted uploads.
+- Interrupted downloads.
+- Duplicate submission.
+- Conflicting edits.
+- Device revocation.
+- Credential rotation.
+- Network recovery.
+- Cross-tenant attacks.
+
+Do not mark Hybrid Edge Synchronisation ready based solely on existing PWA queue functionality.
+
+---
+
+FEATURE 35 — CENTRAL STORAGE SERVICES
+
+Ownership: Curriculum Server.
+
+Complete Central Storage Services as an independently provisionable infrastructure service.
+
+A. Service registration
+
+Create or complete the central storage service registration and reusable provisioning contract.
+
+Support:
+
+- Google Cloud Storage.
+- Google Drive.
+- Approved hybrid storage configurations.
+
+B. Storage provisioning
+
+Implement:
+
+- School storage entitlement.
+- Storage allocation.
+- Bucket provisioning.
+- Folder provisioning.
+- Access-policy configuration.
+- Tenant-specific service credentials.
+- Storage quota allocation.
+- Capacity monitoring.
+- Storage health checks.
+- Backup configuration.
+- Retention policies.
+
+C. Security
+
+Ensure:
+
+- No cross-school object access.
+- No public exposure of private school records.
+- No browser-exposed service credentials.
+- Least-privilege access.
+- Audited administrative operations.
+- Secure credential rotation.
+- Verified deletion and retention policies.
+
+D. Service consumption
+
+Make Central Storage Services consumable by:
+
+- Digital Library.
+- School Finance.
+- School administration.
+- Student records.
+- Academic records.
+- Report cards.
+- Examination services.
+- Other approved provisionable features.
+
+Features must request storage entitlements through the central storage service rather than independently creating infrastructure.
+
+E. Lifecycle
+
+Implement:
+
+- Provision.
+- Configure.
+- Verify.
+- Allocate.
+- Expand.
+- Suspend.
+- Restore.
+- Decommission.
+
+Storage decommissioning must respect retention requirements and require appropriate approval before irreversible deletion.
+
+F. Acceptance
+
+Test automated provisioning, allocation, upload, retrieval, quota enforcement, tenant isolation, credential rotation, backup and recovery.
+
+---
+
+FEATURE 36 — PAYMENT PROVIDER CONNECTIVITY
+
+Ownership: Curriculum Server.
+
+Complete the payment-provider connectivity and provisioning service independently of the School Finance user interface.
+
+A. Provider adapter architecture
+
+Implement versioned provider adapters for:
+
+- Paystack.
+- Flutterwave.
+- OPay.
+- Interswitch.
+- Approved bank-transfer providers.
+
+Provider-specific features must be independently enabled.
+
+Do not claim that a provider is operational merely because its adapter implements an interface.
+
+B. Provider lifecycle
+
+Implement:
+
+1. Provider discovery.
+2. Provider compatibility.
+3. Merchant onboarding.
+4. KYC evidence.
+5. Merchant account verification.
+6. Settlement verification.
+7. Credential intake.
+8. Secret Manager storage.
+9. Webhook registration.
+10. Signature verification.
+11. Provider health checks.
+12. Credential rotation.
+13. Suspension.
+14. Revocation.
+15. Account disconnection.
+
+C. Security
+
+Preserve the existing signed provisioning contract architecture.
+
+Credentials must never appear in:
+
+- Logs.
+- Browser configuration.
+- Provisioning request payloads.
+- Ordinary database records.
+- Unencrypted environment variables.
+
+Use tenant-specific Secret Manager resources.
+
+Preserve the PIAM approval boundary and proprietor approval for school settlement accounts.
+
+D. Complete missing execution chain
+
+Investigate and complete:
+
+- CIPA dispatch/signing.
+- Executable Cloud Run Job image.
+- Provider adapter registration.
+- Billing-payments provider-account synchronisation endpoint.
+- Runtime authentication.
+- Secret Manager access.
+- Idempotent execution.
+- Retry handling.
+- Provider verification.
+- Production health monitoring.
+
+The provisioner must not create synthetic merchant references or fabricate provider verification evidence.
+
+E. Acceptance
+
+Use official provider sandboxes and approved merchant test accounts.
+
+Test successful onboarding, rejection, missing KYC, incorrect settlement account, invalid webhook, duplicate operation, credential rotation, provider outage and revocation.
+
+A provider must remain unavailable for provisioning until its actual adapter and required provider verification have passed acceptance.
+
+---
+
+5. FEATURE DEPENDENCY AND COMPATIBILITY MANAGEMENT
+
+Update the Feature Intelligence and Provisioning Readiness Engine to understand all ten features.
+
+Establish these dependencies:
+
+Feature| Mandatory dependency
+School Finance| School Administration, Payment Provider Connectivity, Central Storage where required
+Gate Security| School Administration, Student Registration, school authentication, Parent-Ward Security Hub
+Digital Library| School Administration, Central Storage
+Boarding House| School Administration, Student Registration, Gate Security where enabled
+School Transport| School Administration, Student Registration, Central Telemetry
+Quality Assurance| School Instance, feature registry, test execution infrastructure
+Custom Domain| Domain Manager, DNS, HTTPS infrastructure
+Hybrid Edge Sync| School Instance, authentication, synchronisation infrastructure
+Central Storage| Storage manager, provider adapter, secure credential infrastructure
+Payment Connectivity| PIAM, Secret Manager, provider adapters, billing synchronisation
+
+These are initial architectural dependency requirements. Reconcile them against actual source code and avoid introducing artificial dependencies.
+
+The engine must support:
+
+- Mandatory dependencies.
+- Optional dependencies.
+- Version compatibility.
+- Capability conflicts.
+- Resource conflicts.
+- Provider compatibility.
+- Missing dependency detection.
+- Circular dependency detection.
+- Installation order.
+- Dependency failure propagation.
+
+For example, enabling GPS geofencing must require a provisioned transport capability and verified telemetry provider.
+
+A school that does not subscribe to transport must not be forced to provision GPS infrastructure.
+
+---
+
+6. AUTHORITATIVE PROVISIONING READINESS MODEL
+
+Implement one authoritative readiness evaluation contract.
+
+Every feature must be evaluated against:
+
+Dimension| Required evidence
+Registration| Independent feature registration
+Template| Validated reusable template
+Backend| Operational implementation
+Database| Applied migrations and verified schema
+Security| Authentication, authorisation and tenant isolation
+Dependencies| All mandatory dependencies ready
+Storage| Verified storage allocation
+Integrations| Verified external services
+Infrastructure| Required infrastructure operational
+Acceptance| Passed mandatory acceptance tests
+Provisioning| Executed provisioning workflow
+Health| Production readiness checks passed
+
+Use these statuses:
+
+"UNREGISTERED"
+
+"DRAFT"
+
+"IMPLEMENTED"
+
+"PARTIAL"
+
+"BLOCKED"
+
+"READY_WITH_OPTIONS"
+
+"READY"
+
+"PROVISIONING"
+
+"PROVISIONED"
+
+"FAILED"
+
+"SUSPENDED"
+
+"DECOMMISSIONED"
+
+The readiness engine must distinguish implementation readiness from an already provisioned instance.
+
+A feature cannot become "READY" because a developer manually changed a status field.
+
+Every readiness decision must reference:
+
+- Evidence ID.
+- Evidence type.
+- Test result.
+- Source version.
+- Verification timestamp.
+- Relevant environment.
+- Expiry or revalidation policy where applicable.
+
+Missing evidence must result in "BLOCKED" or "UNVERIFIED", not an assumed pass.
+
+---
+
+7. AUTOMATED ACCEPTANCE TESTING
+
+Create a comprehensive acceptance suite covering all ten features.
+
+The suite must include:
+
+A. Unit tests
+
+- Configuration validation.
+- Dependency resolution.
+- Provider adapter validation.
+- State transitions.
+- Idempotency.
+- Error handling.
+
+B. Database integration tests
+
+- Migrations.
+- RLS.
+- Tenant isolation.
+- Database constraints.
+- Transaction integrity.
+- Restricted-role execution.
+
+C. Service integration tests
+
+- API workflows.
+- Storage services.
+- Payment integrations.
+- DNS and domain services.
+- Telemetry.
+- Offline synchronisation.
+- Notifications.
+
+D. End-to-end provisioning tests
+
+Simulate provisioning a new school instance with:
+
+1. School Administration.
+2. Gate Security.
+3. Digital Library.
+4. Boarding House.
+5. Transport.
+6. Quality Assurance.
+7. Custom Domain.
+8. Hybrid Edge Synchronisation.
+9. Central Storage.
+10. Payment Connectivity.
+11. School Finance.
+
+Verify that the provisioning engine:
+
+- Discovers the features.
+- Checks compatibility.
+- Identifies dependencies.
+- Generates a provisioning plan.
+- Requests required approvals.
+- Creates resources.
+- Applies migrations.
+- Configures services.
+- Runs acceptance tests.
+- Verifies readiness.
+- Activates eligible features.
+
+Also test a school instance that selects only a subset of features.
+
+Do not require every school to purchase or provision every feature.
+
+E. Negative acceptance
+
+Intentionally introduce:
+
+- Missing storage credentials.
+- Invalid provider configuration.
+- Failed DNS verification.
+- Missing migration.
+- Invalid tenant identity.
+- Revoked edge credentials.
+- Failed payment webhook.
+- Unverified GPS device.
+- Failed database permission check.
+
+Verify that the readiness engine identifies the failure and prevents activation.
+
+---
+
+8. INFRASTRUCTURE AND DEPLOYMENT
+
+Inspect the current GCP deployment architecture before making infrastructure changes.
+
+Use existing deployment identities and infrastructure automation wherever possible.
+
+Implement or update:
+
+- Database provisioning scripts.
+- Migration scripts.
+- Cloud Run Job specifications.
+- Storage provisioning scripts.
+- Domain provisioning contracts.
+- Secret Manager integration.
+- Health checks.
+- Readiness checks.
+- Monitoring.
+- Logging.
+- Deployment configuration.
+
+Do not perform unapproved production IAM changes.
+
+Do not create production resources merely to make tests pass.
+
+Provide a separate deployment and activation plan for infrastructure requiring external credentials, commercial provider accounts or human approval.
+
+---
+
+9. IMPLEMENTATION EXECUTION ORDER
+
+Execute the work in small, verifiable phases.
+
+Do not attempt a single massive rewrite.
+
+Phase 0 — Discovery and architecture reconciliation
+
+Produce the source-code inventory and dependency map.
+
+No code changes.
+
+Phase 1 — Central Storage Services
+
+Complete feature registration, entitlement, storage provisioning and verification.
+
+Phase 2 — Custom Domain and White-label
+
+Complete registrar adapters, DNS, TLS and instance routing.
+
+Phase 3 — Payment Provider Connectivity
+
+Complete provider adapters, dispatch, Secret Manager lifecycle and execution integration.
+
+Phase 4 — Gate Security and Guardian Pickup
+
+Complete security lifecycle and acceptance.
+
+Phase 5 — Digital Library
+
+Complete storage integration and resource lifecycle.
+
+Phase 6 — Boarding House Management
+
+Complete boarding operations and cross-feature acceptance.
+
+Phase 7 — School Transport
+
+Complete transport lifecycle, central telemetry and geofencing.
+
+Phase 8 — Hybrid Edge Synchronisation
+
+Complete edge provisioning, tenant security and conflict resolution.
+
+Phase 9 — Quality Assurance
+
+Complete the independent feature registration and automated QA execution engine.
+
+Phase 10 — School Finance
+
+Complete the financial subsystem and integrate verified payment connectivity.
+
+Phase 11 — Provisioning readiness integration
+
+Integrate all ten features with the authoritative Feature Intelligence and Provisioning Readiness Engine.
+
+Phase 12 — Full system acceptance
+
+Run the combined school-instance provisioning test and all regression tests.
+
+Phases may be reordered where actual dependencies require it, but mandatory dependencies must be completed before dependent features are activated.
+
+---
+
+10. STRICT DEVELOPMENT RULES
+
+1. Preserve working implementations.
+2. Inspect before replacing.
+3. Do not duplicate existing engines.
+4. Do not create parallel feature registries.
+5. Do not bypass the existing provisioning orchestration engine.
+6. Do not bypass PIAM approval.
+7. Do not introduce shared school operational databases.
+8. Do not introduce shared school staff or student identities.
+9. Do not hardcode production credentials.
+10. Do not use synthetic data as production acceptance evidence.
+11. Do not mark unverified integrations ready.
+12. Do not disable existing security controls.
+13. Do not weaken RLS.
+14. Do not make broad IAM grants.
+15. Do not silently modify unrelated features.
+16. Do not break existing school-instance provisioning.
+17. Do not remove existing migrations or rewrite migration history.
+18. Do not deploy directly to production without approval.
+19. Do not merge directly into "main".
+20. Do not claim completion without test evidence.
+
+When external infrastructure or credentials are unavailable, implement the actual adapter and provisioning integration as far as possible, then identify the precise external blocker. Never fabricate a successful production verification.
+
+---
+
+11. REQUIRED DELIVERABLES
+
+Produce the following:
+
+Deliverable A — Repository remediation report
+
+Record:
+
+- Initial implementation state.
+- Actual blockers.
+- Files modified.
+- Conflicts resolved.
+- Existing functionality preserved.
+
+Deliverable B — Ten completed reusable feature templates
+
+Every feature must have a versioned, validated template with complete provisioning contracts.
+
+Deliverable C — Provisioning engine integration
+
+All ten features must be discoverable, dependency-aware and compatible with the existing provisioning architecture.
+
+Deliverable D — Database and infrastructure automation
+
+Provide migration and infrastructure provisioning scripts with safe execution and verification.
+
+Deliverable E — Provider and integration adapters
+
+Provide actual provider adapters, configuration contracts, security and integration tests.
+
+Deliverable F — Acceptance test suite
+
+Provide executable unit, integration, security, negative and end-to-end acceptance tests.
+
+Deliverable G — Readiness evidence report
+
+Produce a machine-readable and human-readable report for each feature.
+
+Deliverable H — Deployment instructions
+
+Document the exact production prerequisites, environment variables, secrets, IAM requirements and external approvals.
+
+Deliverable I — Pull Request
+
+Submit all completed work on a dedicated branch with a clear implementation summary, test evidence and unresolved external dependencies.
+
+---
+
+12. FINAL ACCEPTANCE CRITERIA
+
+The assignment is complete only when all ten features meet these conditions:
+
+- Independently registered.
+- Reusable template available.
+- Configuration validation working.
+- Dependencies declared.
+- Database requirements satisfied.
+- School-specific security verified.
+- Required infrastructure provisionable.
+- External integrations operational or explicitly identified as externally blocked.
+- Provisioning workflow integrated.
+- Rollback and recovery implemented.
+- Acceptance tests passed.
+- QA evidence available.
+- Readiness status generated by the authoritative engine.
+
+Use the following final report:
+
+Feature| Template| Backend| Security| Dependencies| Acceptance| Provisioning| Final status
+School Finance| | | | | | | 
+Gate Security| | | | | | | 
+Digital Library| | | | | | | 
+Boarding House| | | | | | | 
+School Transport| | | | | | | 
+Quality Assurance| | | | | | | 
+Custom Domain| | | | | | | 
+Hybrid Edge Sync| | | | | | | 
+Central Storage| | | | | | | 
+Payment Connectivity| | | | | | | 
+
+Use only evidence-backed statuses.
+
+The final report must distinguish:
+
+1. Code implementation completed.
+2. Automated acceptance passed.
+3. Production infrastructure configured.
+4. Live external integration verified.
+5. Feature independently provisionable.
+
+These are separate achievements.
+
+FINAL DIRECTIVE
+
+Your objective is to make these ten features genuine, reusable, independently provisionable production capabilities of Curriculum Server and Curriculum Flow.
+
+Do not merely make the repository appear ready.
+
+Make the provisioning engine capable of discovering each feature, determining its dependencies, preparing its infrastructure, provisioning its resources, verifying its security, executing its acceptance tests and activating it for the correct school instance.
+
+Preserve the existing architecture and eliminate duplication, inconsistencies and competing readiness definitions.
+
+Begin with Phase 0. Produce the discovery report before modifying code. Then execute the implementation phases incrementally, with verified results at every stage.

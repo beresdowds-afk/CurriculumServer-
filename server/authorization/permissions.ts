@@ -165,7 +165,42 @@ export const PERMISSIONS = {
   parentHubPickupPassesIssue: 'parent_hub.pickup_passes.issue',
   parentHubPickupPassesRevoke: 'parent_hub.pickup_passes.revoke',
   parentHubGateVerify: 'parent_hub.gate.verify',
-  parentHubEmergencyReleaseExecute: 'parent_hub.emergency_release.execute'
+  parentHubEmergencyReleaseExecute: 'parent_hub.emergency_release.execute',
+
+  // Central Storage Services (Feature 35)
+  centralStorageRead: 'central_storage.read',
+  centralStorageManage: 'central_storage.manage',
+  centralStorageObjectsWrite: 'central_storage.objects.write',
+  centralStorageDecommissionApprove: 'central_storage.decommission.approve',
+
+  // Custom Domain & White-label (Feature 33)
+  domainsRead: 'domains.read',
+  domainsManage: 'domains.manage',
+  whitelabelManage: 'whitelabel.manage',
+
+  // Hybrid Edge Synchronisation (Feature 34)
+  edgeSyncRead: 'edge_sync.read',
+  edgeSyncNodesManage: 'edge_sync.nodes.manage',
+  edgeSyncExecute: 'edge_sync.sync.execute',
+  edgeSyncConflictsResolve: 'edge_sync.conflicts.resolve',
+
+  // Payment Provider Connectivity (Feature 36)
+  paymentConnectivityRead: 'payment_connectivity.read',
+  paymentConnectivityProvision: 'payment_connectivity.provision',
+  paymentConnectivityManage: 'payment_connectivity.manage',
+
+  // School Finance Accounting (Feature 20)
+  schoolFinanceAccountingRead: 'school_finance.accounting.read',
+  schoolFinanceAccountingPost: 'school_finance.accounting.post',
+  schoolFinanceExpensesManage: 'school_finance.expenses.manage',
+  schoolFinanceExpensesApprove: 'school_finance.expenses.approve',
+  schoolFinancePayrollManage: 'school_finance.payroll.manage',
+  schoolFinancePayrollApprove: 'school_finance.payroll.approve',
+  schoolFinanceStatementsRead: 'school_finance.statements.read',
+
+  // Quality Assurance Execution Engine (Feature 25)
+  qaRunsRead: 'qa.runs.read',
+  qaRunsExecute: 'qa.runs.execute'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];

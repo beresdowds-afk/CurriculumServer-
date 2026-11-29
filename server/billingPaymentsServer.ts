@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AuthorizationRepository } from './authorization/authorizationRepository';
 import { createAuthorizationMiddleware } from './authorization/middleware';
@@ -1014,6 +1014,131 @@ export function createBillingPaymentsApp() {
       code: 'CLOUD_BILLING_OPERATOR_REQUIRED',
       error: 'Project billing association requires an independently authorized cloud-billing-operator operation.'
     });
+  });
+
+  app.post('/internal/v1/payment-provider-accounts', protectedBillingRateLimiter, async (req, res) => {
+    try {
+      const serverlessAuth = String(req.headers['x-serverless-authorization'] || '');
+      const expectedInternalSecret = process.env.BILLING_PAYMENTS_INTERNAL_SYNC_SECRET?.trim() || '';
+      const suppliedInternalSecret = String(req.headers['x-internal-sync-secret'] || '');
+      const hasBearer = serverlessAuth.startsWith('Bearer ') && serverlessAuth.length > 20;
+      const hasValidSharedSecret = (() => {
+        if (expectedInternalSecret.length < 32 || suppliedInternalSecret.length !== expectedInternalSecret.length) {
+          return false;
+        }
+        const a = createHash('sha256').update(suppliedInternalSecret, 'utf8').digest();
+        const b = createHash('sha256').update(expectedInternalSecret, 'utf8').digest();
+        return a.length === b.length && timingSafeEqual(a, b);
+      })();
+
+      if (!hasBearer && !hasValidSharedSecret) {
+        res.status(401).json({
+          success: false,
+          code: 'INTERNAL_AUTH_REQUIRED',
+          error: 'Authenticated Cloud Run service identity or internal sync credential is required.'
+        });
+        return;
+      }
+
+      const operationId = typeof req.body?.operationId === 'string' ? req.body.operationId.trim() : '';
+      const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim() : '';
+      const schoolId = typeof req.body?.schoolId === 'string' ? req.body.schoolId.trim() : '';
+      const provider = providerFrom(req.body?.provider);
+      const credentialSecretVersion = typeof req.body?.credentialSecretVersion === 'string'
+        ? req.body.credentialSecretVersion.trim()
+        : '';
+      const account = req.body?.providerAccount;
+
+      if (!operationId || !UUID.test(tenantId) || !UUID.test(schoolId) || !provider ||
+          !credentialSecretVersion || !account || typeof account !== 'object' ||
+          typeof account.merchantReference !== 'string' || !account.merchantReference.trim() ||
+          typeof account.accountReference !== 'string' || !account.accountReference.trim() ||
+          typeof account.webhookRegistrationReference !== 'string' || !account.webhookRegistrationReference.trim() ||
+          typeof account.providerResponseReference !== 'string' || !account.providerResponseReference.trim() ||
+          !['active', 'suspended', 'revoked'].includes(account.accountStatus)) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: 'Complete verified provider account synchronization payload is required.'
+        });
+        return;
+      }
+
+      const synchronized = await withControlPlaneTransaction(
+        pool,
+        serviceControlPlanePrincipal(),
+        async client => {
+          const upserted = await client.query(
+            `INSERT INTO billing.payment_provider_accounts (
+               tenant_id, school_id, provider, merchant_reference, account_reference,
+               subaccount_reference, settlement_account_reference, settlement_account_verified,
+               webhook_registration_reference, webhook_signature_configured, verified_capabilities,
+               credential_secret_version, account_status, healthy,
+               last_operation_id, last_provider_response_reference, synced_at, updated_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now(), now()
+             )
+             ON CONFLICT (tenant_id, school_id, provider) DO UPDATE SET
+               merchant_reference = EXCLUDED.merchant_reference,
+               account_reference = EXCLUDED.account_reference,
+               subaccount_reference = EXCLUDED.subaccount_reference,
+               settlement_account_reference = EXCLUDED.settlement_account_reference,
+               settlement_account_verified = EXCLUDED.settlement_account_verified,
+               webhook_registration_reference = EXCLUDED.webhook_registration_reference,
+               webhook_signature_configured = EXCLUDED.webhook_signature_configured,
+               verified_capabilities = EXCLUDED.verified_capabilities,
+               credential_secret_version = EXCLUDED.credential_secret_version,
+               account_status = EXCLUDED.account_status,
+               healthy = EXCLUDED.healthy,
+               last_operation_id = EXCLUDED.last_operation_id,
+               last_provider_response_reference = EXCLUDED.last_provider_response_reference,
+               synced_at = now(),
+               updated_at = now()
+             RETURNING id, tenant_id, school_id, provider, account_status, healthy, last_operation_id`,
+            [
+              tenantId,
+              schoolId,
+              provider,
+              account.merchantReference.trim(),
+              account.accountReference.trim(),
+              typeof account.subaccountReference === 'string' ? account.subaccountReference.trim() : null,
+              typeof account.settlementAccountReference === 'string' ? account.settlementAccountReference.trim() : null,
+              Boolean(account.settlementAccountVerified),
+              account.webhookRegistrationReference.trim(),
+              Boolean(account.webhookSignatureConfigured),
+              Array.isArray(account.verifiedCapabilities) ? account.verifiedCapabilities.map(String) : [],
+              credentialSecretVersion,
+              account.accountStatus,
+              Boolean(account.healthy),
+              operationId,
+              account.providerResponseReference.trim()
+            ]
+          );
+
+          await client.query(
+            `UPDATE billing.payment_provider_provisioning_ops
+             SET status = 'synchronized',
+                 provider_response_reference = $3,
+                 completed_at = now()
+             WHERE tenant_id = $1 AND operation_id = $2`,
+            [tenantId, operationId, account.providerResponseReference.trim()]
+          );
+
+          await writeAuditEvent(client, {
+            tenantId,
+            action: 'payment_provider_account_synchronized',
+            resourceId: upserted.rows[0].id,
+            correlationId: String(req.headers['x-correlation-id'] || randomUUID())
+          });
+
+          return upserted.rows[0];
+        }
+      );
+
+      res.status(200).json({ success: true, data: synchronized });
+    } catch (error) {
+      respondError(res, error);
+    }
   });
 
   app.use((req, res) => {

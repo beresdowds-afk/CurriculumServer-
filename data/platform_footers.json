@@ -1,0 +1,20 @@
+[
+  {
+    "appKey": "curriculum_server",
+    "copyrightText": "© 2026 Curriculum Server Enterprise. All rights reserved.",
+    "institutionalAddress": "Plot 14, Sovereign Cloud Avenue, Victoria Island, Lagos, Nigeria",
+    "email": "contact@curriculumserver.com.ng",
+    "phoneNumber": "+234 800 287 7428",
+    "updatedAt": "2026-11-29T21:04:49.666Z",
+    "updatedBy": "system_default"
+  },
+  {
+    "appKey": "curriculum_flow",
+    "copyrightText": "© 2026 Curriculum Flow Academic OS. All rights reserved.",
+    "institutionalAddress": "Km 12, Academic Boulevard, Ikeja GRA, Lagos State, Nigeria",
+    "email": "hello@curriculumflow.com.ng",
+    "phoneNumber": "+234 803 555 0192",
+    "updatedAt": "2026-11-29T21:04:49.666Z",
+    "updatedBy": "system_default"
+  }
+]
