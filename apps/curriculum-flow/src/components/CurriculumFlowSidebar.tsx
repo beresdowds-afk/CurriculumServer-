@@ -51,6 +51,9 @@ export type FlowNavTab =
   | 'admin_assistant_dashboard'
   | 'logistics_suite'
   | 'messaging_gateway'
+  | 'ai_curriculum_advisor'
+  | 'parent_ward_security'
+  | 'feature_governance'
   | 'quality_assurance'
   | 'user_profiles';
 
@@ -169,6 +172,18 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
               <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               {!isCollapsed && <span>Academic Analytics</span>}
             </button>
+            <button
+              onClick={() => onSelectTab('feature_governance')}
+              title={isCollapsed ? "Module Governance" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'feature_governance'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Settings className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              {!isCollapsed && <span>Module Governance</span>}
+            </button>
           </div>
         )}
 
@@ -253,6 +268,18 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             >
               <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               {!isCollapsed && <span>Adaptive Remedial Hub</span>}
+            </button>
+            <button
+              onClick={() => onSelectTab('ai_curriculum_advisor')}
+              title={isCollapsed ? "AI Curriculum Advisor" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'ai_curriculum_advisor'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              {!isCollapsed && <span>AI Curriculum Advisor</span>}
             </button>
           </div>
         )}
@@ -385,6 +412,18 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
                   <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   {!isCollapsed && <span>SMS & WhatsApp Comms</span>}
                 </button>
+                <button
+                  onClick={() => onSelectTab('parent_ward_security')}
+                  title={isCollapsed ? "Parent-Ward Security Hub" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'parent_ward_security'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Parent-Ward Security Hub</span>}
+                </button>
               </>
             )}
           </div>
@@ -428,10 +467,26 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             <button
               onClick={() => onSelectTab('parent_dashboard')}
               title={isCollapsed ? "Wards & Academic Progress" : undefined}
-              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300`}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold ${
+                activeTab === 'parent_dashboard'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               <Home className="w-4 h-4 text-indigo-600 shrink-0" />
               {!isCollapsed && <span>Wards & Academic Progress</span>}
+            </button>
+            <button
+              onClick={() => onSelectTab('parent_ward_security')}
+              title={isCollapsed ? "Ward Pickup Security Hub" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold ${
+                activeTab === 'parent_ward_security'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              {!isCollapsed && <span>Ward Pickup Security Hub</span>}
             </button>
           </div>
         )}

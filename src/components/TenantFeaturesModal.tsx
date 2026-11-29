@@ -32,6 +32,8 @@ import {
 } from 'lucide-react';
 import { OPTIONAL_FEATURE_DEFINITIONS } from '../mockCurriculumServerData';
 import { CURRICULUM_FLOW_BUNDLES, calculateBundlePricing } from '../data/bundleArchitectureData';
+import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
+import type { ReusableFeatureId } from '../../packages/shared-types/src/reusableFeatures';
 
 interface TenantFeaturesModalProps {
   tenant: TenantSchoolApp | null;
@@ -51,7 +53,7 @@ export const TenantFeaturesModal: React.FC<TenantFeaturesModalProps> = ({
   onClose,
   onSaveFeatures
 }) => {
-  const [activeTab, setActiveTab] = useState<'bundles' | 'modules'>('bundles');
+  const [activeTab, setActiveTab] = useState<'bundles' | 'reusable' | 'modules'>('bundles');
   const [licensedBundles, setLicensedBundles] = useState<Record<CurriculumFlowBundleKey, boolean>>({
     administration: true,
     teaching: true,
@@ -153,7 +155,17 @@ export const TenantFeaturesModal: React.FC<TenantFeaturesModalProps> = ({
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
             >
-              4 Core Bundles (Architectural Model)
+              Core Suites (Architectural Model)
+            </button>
+            <button
+              onClick={() => setActiveTab('reusable')}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'reusable'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              5 Reusable Feature Modules
             </button>
             <button
               onClick={() => setActiveTab('modules')}
@@ -272,6 +284,29 @@ export const TenantFeaturesModal: React.FC<TenantFeaturesModalProps> = ({
                   );
                 })}
               </div>
+            </div>
+          ) : activeTab === 'reusable' ? (
+            <div className="space-y-4">
+              <ReusableFeaturesProvisioningPanel
+                mode="selection"
+                selectedFeatures={{
+                  adaptive_remedial_engine: Boolean(features.adaptive_remedial_engine),
+                  ai_curriculum_advisor: Boolean(features.ai_curriculum_advisor),
+                  secure_cbt_lockdown: Boolean(features.secure_cbt_lockdown),
+                  bursary_psp_multi_split: Boolean(features.bursary_psp_multi_split),
+                  parent_ward_security_hub: Boolean(features.parent_ward_security_hub)
+                }}
+                onToggleFeature={(fid: ReusableFeatureId, next: boolean) =>
+                  setFeatures(prev => ({ ...prev, [fid]: next }))
+                }
+              />
+              <ReusableFeaturesProvisioningPanel
+                mode="governance"
+                instanceId={tenant.id}
+                schoolId={tenant.id}
+                title="Live 9-State Lifecycle Governance"
+                subtitle="Transition individual modules across available, installed, configured, entitled, enabled, operational, degraded, suspended, and disabled states."
+              />
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">

@@ -28,6 +28,13 @@ import { LogisticsSupportSuiteTab } from '../../../src/components/LogisticsSuppo
 import { SchoolMessagingGatewayTab } from '../../../src/components/SchoolMessagingGatewayTab';
 import { QualityAssuranceTab } from '../../../src/components/QualityAssuranceTab';
 import { UserProfilesTab } from '../../../src/components/UserProfilesTab';
+import { AdaptiveRemedialEngineWorkspace } from '../../../src/components/AdaptiveRemedialEngineWorkspace';
+import { AiCurriculumAdvisorWorkspace } from '../../../src/components/AiCurriculumAdvisorWorkspace';
+import { SecureCbtLockdownWorkspace } from '../../../src/components/SecureCbtLockdownWorkspace';
+import { BursaryMultiSplitWorkspace } from '../../../src/components/BursaryMultiSplitWorkspace';
+import { ParentWardSecurityWorkspace } from '../../../src/components/ParentWardSecurityWorkspace';
+import { PrincipalFeatureGovernanceTab } from '../../../src/components/PrincipalFeatureGovernanceTab';
+import { reusableFeaturesClient, type InstanceFeatureRecord, type ReusableFeatureId } from '../../../src/services/reusableFeaturesClient';
 
 // Modals
 import { LessonPlanModal } from '../../../src/components/LessonPlanModal';
@@ -53,7 +60,17 @@ export const CurriculumFlowApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<FlowNavTab>('command_center');
   const [schoolBrand, setSchoolBrand] = useState(INITIAL_SCHOOL_BRAND);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [instanceId, setInstanceId] = useState<string>('');
+  const [schoolId, setSchoolId] = useState<string>('');
+  const [instanceFeatures, setInstanceFeatures] = useState<InstanceFeatureRecord[]>([]);
+  const [remedialViewMode, setRemedialViewMode] = useState<'auto' | 'evidence' | 'engine'>('auto');
+  const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split'>('auto');
   const authenticatedUser: AuthenticatedSessionClaims | null = unifiedApiClient.getSchoolFlowSession();
+
+  const isReusableFeatureActive = (featureId: ReusableFeatureId): boolean => {
+    const rec = instanceFeatures.find(f => f.featureId === featureId);
+    return Boolean(rec && rec.entitled && ['enabled', 'operational', 'degraded'].includes(rec.state));
+  };
 
   // Synchronize school configuration only from an already authenticated session.
   useEffect(() => {
@@ -64,11 +81,19 @@ export const CurriculumFlowApp: React.FC = () => {
         const profile = await unifiedApiClient.getMySchool();
 
         if (isMounted && profile) {
+          const resolvedInstanceId = profile.instance?.id || '';
+          const resolvedSchoolId = profile.schoolId || '';
+          setInstanceId(resolvedInstanceId);
+          setSchoolId(resolvedSchoolId);
           setSchoolBrand(prev => ({
             ...prev,
             schoolName: profile.displayName,
             motto: profile.motto || prev.motto
           }));
+          if (resolvedInstanceId) {
+            const featRes = await reusableFeaturesClient.listInstanceFeatures(resolvedInstanceId).catch(() => ({ features: [] }));
+            if (isMounted) setInstanceFeatures(featRes.features || []);
+          }
         }
       } catch (err) {
         console.warn('Curriculum Flow authenticated school profile is unavailable:', err);
@@ -181,6 +206,12 @@ const handleHash = () => {
     setActiveTab('parent_dashboard');
   } else if (hash === 'messaging_gateway' || hash === 'messaging' || hash === 'communications') {
     setActiveTab('messaging_gateway');
+  } else if (hash === 'ai_curriculum_advisor' || hash === 'ai-advisor') {
+    setActiveTab('ai_curriculum_advisor');
+  } else if (hash === 'parent_ward_security' || hash === 'parent-security') {
+    setActiveTab('parent_ward_security');
+  } else if (hash === 'feature_governance' || hash === 'governance') {
+    setActiveTab('feature_governance');
   }
 };
 
@@ -288,15 +319,68 @@ const handleHash = () => {
             )}
 
             {(activeTab === 'question_bank' || activeTab === 'secure_examination') && (
-              <AssessmentSuiteUnavailable />
+              activeTab === 'secure_examination' && isReusableFeatureActive('secure_cbt_lockdown') && instanceId ? (
+                <SecureCbtLockdownWorkspace
+                  instanceId={instanceId}
+                  schoolId={schoolId}
+                  userRole={currentUser.role}
+                />
+              ) : (
+                <AssessmentSuiteUnavailable />
+              )
             )}
 
-            {activeTab === 'remedial_hub' && <RemedialEvidenceWorkspace />}
+            {activeTab === 'remedial_hub' && (
+              <div className="space-y-4">
+                {instanceId && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setRemedialViewMode('engine')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold ${
+                        (remedialViewMode === 'engine' || (remedialViewMode === 'auto' && isReusableFeatureActive('adaptive_remedial_engine')))
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Adaptive Remedial Engine
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRemedialViewMode('evidence')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold ${
+                        (remedialViewMode === 'evidence' || (remedialViewMode === 'auto' && !isReusableFeatureActive('adaptive_remedial_engine')))
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Class Delivery Remedial Flags
+                    </button>
+                  </div>
+                )}
+                {instanceId && (remedialViewMode === 'engine' || (remedialViewMode === 'auto' && isReusableFeatureActive('adaptive_remedial_engine'))) ? (
+                  <AdaptiveRemedialEngineWorkspace
+                    instanceId={instanceId}
+                    schoolId={schoolId}
+                    userRole={currentUser.role}
+                  />
+                ) : (
+                  <RemedialEvidenceWorkspace />
+                )}
+              </div>
+            )}
+
+            {activeTab === 'ai_curriculum_advisor' && (
+              <AiCurriculumAdvisorWorkspace
+                instanceId={instanceId}
+                schoolId={schoolId}
+                userRole={currentUser.role}
+              />
+            )}
 
             {activeTab === 'taught_assessment' && (
               <TaughtAssessmentTab currentUser={currentUser} />
             )}
-
 
             {activeTab === 'academic_records' && (
               <AcademicRecordsWorkspace />
@@ -315,7 +399,42 @@ const handleHash = () => {
             )}
 
             {activeTab === 'account_management' && (
-              <AccountManagementTab />
+              <div className="space-y-4">
+                {instanceId && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setBursaryViewMode('multi_split')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold ${
+                        (bursaryViewMode === 'multi_split' || (bursaryViewMode === 'auto' && isReusableFeatureActive('bursary_psp_multi_split')))
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Bursary PSP Multi-Split Ledger
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBursaryViewMode('policies')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold ${
+                        (bursaryViewMode === 'policies' || (bursaryViewMode === 'auto' && !isReusableFeatureActive('bursary_psp_multi_split')))
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Fee Policies & Settlement Accounts
+                    </button>
+                  </div>
+                )}
+                {instanceId && (bursaryViewMode === 'multi_split' || (bursaryViewMode === 'auto' && isReusableFeatureActive('bursary_psp_multi_split'))) ? (
+                  <BursaryMultiSplitWorkspace
+                    instanceId={instanceId}
+                    schoolId={schoolId}
+                  />
+                ) : (
+                  <AccountManagementTab />
+                )}
+              </div>
             )}
 
             {activeTab === 'teacher_dashboard' && (
@@ -351,7 +470,41 @@ const handleHash = () => {
             )}
 
             {activeTab === 'parent_dashboard' && (
-              <ParentDashboardTab />
+              <ParentDashboardTab
+                currentUser={currentUser}
+                brandProfile={schoolBrand}
+                onNavigateTab={handleSelectTab}
+              />
+            )}
+
+            {activeTab === 'parent_ward_security' && (
+              <ParentWardSecurityWorkspace
+                instanceId={instanceId}
+                schoolId={schoolId}
+                userRole={currentUser.role}
+              />
+            )}
+
+            {activeTab === 'feature_governance' && (
+              <PrincipalFeatureGovernanceTab
+                currentUser={currentUser}
+                activeTenant={{
+                  id: instanceId || 'school-instance',
+                  appId: instanceId || 'CF-SCHOOL',
+                  schoolName: schoolBrand.schoolName,
+                  schoolSlug: schoolBrand.id || 'school',
+                  principalEmail: schoolBrand.contact?.principalEmail || '',
+                  licensedBundles: {
+                    administration: true,
+                    teaching: true,
+                    assessment: true,
+                    accounts_billing: true,
+                    logistics_support: true
+                  },
+                  inAppFeatureOverrides: {}
+                } as any}
+                onNavigateTab={handleSelectTab}
+              />
             )}
 
             {activeTab === 'admin_assistant_dashboard' && (

@@ -120,7 +120,52 @@ export const PERMISSIONS = {
   messagingPreferencesManage: 'messaging.preferences.manage',
   messagingReportsRead: 'messaging.reports.read',
   messagingRetry: 'messaging.retry',
-  messagingAuditRead: 'messaging.audit.read'
+  messagingAuditRead: 'messaging.audit.read',
+
+  // Reusable Feature Lifecycle
+  featuresLifecycleRead: 'features.lifecycle.read',
+  featuresLifecycleManage: 'features.lifecycle.manage',
+
+  // 1. Adaptive Remedial Engine
+  remedialEvidenceRead: 'remedial.evidence.read',
+  remedialEvidenceWrite: 'remedial.evidence.write',
+  remedialInterventionsManage: 'remedial.interventions.manage',
+  remedialInterventionsApprove: 'remedial.interventions.approve',
+  remedialAssignmentsComplete: 'remedial.assignments.complete',
+  remedialOverrideExecute: 'remedial.override.execute',
+
+  // 2. AI Curriculum Advisor & Platform Admin
+  aiSchoolConfigManage: 'ai.school_config.manage',
+  aiPlatformAdminManage: 'ai.platform.manage',
+
+  // 3. Secure CBT Lockdown
+  cbtExamsRead: 'cbt.exams.read',
+  cbtExamsManage: 'cbt.exams.manage',
+  cbtExamsApprove: 'cbt.exams.approve',
+  cbtSessionsAttempt: 'cbt.sessions.attempt',
+  cbtInvigilateManage: 'cbt.invigilate.manage',
+  cbtMarkingManage: 'cbt.marking.manage',
+  cbtResultsPublish: 'cbt.results.publish',
+
+  // 4. Bursary PSP Multi-Split
+  bursaryFeesRead: 'bursary.fees.read',
+  bursaryFeesManage: 'bursary.fees.manage',
+  bursaryInvoicesManage: 'bursary.invoices.manage',
+  bursarySplitsManage: 'bursary.splits.manage',
+  bursarySplitsApprove: 'bursary.splits.approve',
+  bursaryPaymentsInitiate: 'bursary.payments.initiate',
+  bursaryLedgerRead: 'bursary.ledger.read',
+  bursaryReconcileManage: 'bursary.reconcile.manage',
+  bursaryRefundsManage: 'bursary.refunds.manage',
+
+  // 5. Parent-Ward Security Hub
+  parentHubWardsRead: 'parent_hub.wards.read',
+  parentHubGuardiansBind: 'parent_hub.guardians.bind',
+  parentHubPermissionsManage: 'parent_hub.permissions.manage',
+  parentHubPickupPassesIssue: 'parent_hub.pickup_passes.issue',
+  parentHubPickupPassesRevoke: 'parent_hub.pickup_passes.revoke',
+  parentHubGateVerify: 'parent_hub.gate.verify',
+  parentHubEmergencyReleaseExecute: 'parent_hub.emergency_release.execute'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];

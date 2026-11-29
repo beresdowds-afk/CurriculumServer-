@@ -154,16 +154,16 @@ export class ServerSchoolManager {
     const appId = `CF-${data.state.slice(0, 3).toUpperCase()}-${randNum}`;
 
     const enabledFeaturesMap: Record<string, boolean> = {
-      ai_curriculum_advisor: true,
+      ai_curriculum_advisor: data.enabledModules.includes('ai_curriculum_advisor'),
       adaptive_remedial_engine: data.enabledModules.includes('adaptive_remedial_engine'),
       biometric_rfid_gate: data.enabledModules.includes('biometric_rfid_gate'),
-      secure_cbt_lockdown: true,
+      secure_cbt_lockdown: data.enabledModules.includes('secure_cbt_lockdown'),
       bursary_psp_multi_split: data.enabledModules.includes('bursary_psp_multi_split'),
-      parent_ward_security_hub: true,
+      parent_ward_security_hub: data.enabledModules.includes('parent_ward_security_hub'),
       custom_domain_whitelabel: data.enabledModules.includes('custom_domain_whitelabel'),
-      hybrid_offline_sync: false,
+      hybrid_offline_sync: data.enabledModules.includes('hybrid_offline_sync'),
       whatsapp_sms_broadcast: data.enabledModules.includes('whatsapp_sms_broadcast'),
-      spanner_audit_trail: true
+      spanner_audit_trail: data.enabledModules.includes('spanner_audit_trail')
     };
 
     const newTenant: any = {

@@ -20,6 +20,7 @@ import { IIAPEControlPortal } from '../../../src/components/IIAPEControlPortal';
 import { GCPProvisioningOrchestrationConsole } from '../../../src/components/GCPProvisioningOrchestrationConsole';
 import { StorageAndDatabasePortal } from '../../../src/components/StorageAndDatabasePortal';
 import { PlatformMessagingGatewayPortal } from '../../../src/components/PlatformMessagingGatewayPortal';
+import { PlatformAiAdminTab } from '../../../src/components/PlatformAiAdminTab';
 
 // Modals
 import { ProvisionSchoolModal } from '../../../src/components/ProvisionSchoolModal';
@@ -193,6 +194,12 @@ export const CurriculumServerApp: React.FC = () => {
     hash === 'cmag'
   ) {
     setActiveTab('messaging_gateway');
+  } else if (
+    hash === 'ai-gateway' ||
+    hash === 'ai_gateway' ||
+    hash === 'ai_gateway_admin'
+  ) {
+    setActiveTab('ai_gateway_admin');
   } else if (
     hash === 'customer-portal' ||
     hash === 'customer_portal'
@@ -469,6 +476,10 @@ export const CurriculumServerApp: React.FC = () => {
 
             {activeTab === 'messaging_gateway' && (
               <PlatformMessagingGatewayPortal />
+            )}
+
+            {activeTab === 'ai_gateway_admin' && (
+              <PlatformAiAdminTab />
             )}
 
             {activeTab === 'pricing_management' && (

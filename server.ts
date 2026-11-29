@@ -109,6 +109,12 @@ import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/a
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
 import { CmagEventHooks } from './server/messaging/eventHooks';
+import { createFeaturesRouter } from './server/features/routes';
+import { createRemedialRouter } from './server/remedial/routes';
+import { createAiAdvisorAndPlatformAdminRouter } from './server/ai/advisorAndAdminRoutes';
+import { createCbtLockdownRouter } from './server/cbt/routes';
+import { createBursaryRouter } from './server/bursary/routes';
+import { createParentWardRouter } from './server/parentWard/routes';
 import {
   hashInvitationToken,
   hashPassword,
@@ -7502,6 +7508,30 @@ app.get('/api/v1/cbt/health', (_req: Request, res: Response) => {
 // MULTI-TENANT HOMEPAGE, LANDING FOOTER & GENERATOR ENGINE
 // -------------------------------------------------------------
 app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
+
+// -------------------------------------------------------------
+// REUSABLE SCHOOL FEATURES (5 INDEPENDENT PRODUCTION MODULES)
+// -------------------------------------------------------------
+const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
+app.use(
+  '/api/v1',
+  createFeaturesRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createRemedialRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    centralAiGateway: centralAiGatewayService,
+    buildGatewayCallerFromTenantReq
+  }),
+  createAiAdvisorAndPlatformAdminRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    centralAiGateway: centralAiGatewayService,
+    buildGatewayCallerFromTenantReq
+  }),
+  createCbtLockdownRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createBursaryRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createParentWardRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS

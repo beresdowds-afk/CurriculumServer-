@@ -1045,6 +1045,257 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'auto_bootstrapped_provisioned_instance_editor_workflow'
     ],
     state: 'ready'
+  },
+  {
+    id: 'reusable_features_lifecycle',
+    description: 'Authoritative reusable school feature catalog, independent bundle provisioning, and 9-state PostgreSQL lifecycle governance with immutable transition events.',
+    routes: [
+      { method: 'GET', path: exact('/features/catalog') },
+      { method: 'GET', path: /^\/features\/instances\/[A-Za-z0-9._:-]+(?:\/events)?$/ },
+      { method: 'POST', path: /^\/features\/instances\/[A-Za-z0-9._:-]+\/provision$/ },
+      { method: 'POST', path: /^\/features\/instances\/[A-Za-z0-9._:-]+\/[a-z0-9_]+\/(?:install|configure|entitle|enable|mark_operational|mark_degraded|suspend|disable|upgrade|deprovision)$/ }
+    ],
+    requiredRepositories: ['FeatureLifecycleService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 41],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_feature_lifecycle_guard',
+      permissions: ['features.lifecycle.read', 'features.lifecycle.manage']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/features/featureLifecycle.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'independent_feature_provisioning_and_9_state_lifecycle',
+      'forced_rls_and_immutable_lifecycle_transition_events'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'adaptive_remedial_engine',
+    description: 'Independent Adaptive Remedial Engine with mastery policies, evidence ingestion, gap detection, AI/manual intervention drafting with teacher approval gate, student assignments, reassessments, and audited overrides.',
+    routes: [
+      { method: 'GET', path: exact('/remedial/policy', '/remedial/gaps', '/remedial/analytics') },
+      { method: 'PUT', path: exact('/remedial/policy') },
+      { method: 'POST', path: exact('/remedial/evidence', '/remedial/interventions', '/remedial/assignments', '/remedial/reassessments') },
+      { method: 'POST', path: new RegExp(`^/remedial/interventions/${uuid}/review$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/remedial/assignments/${uuid}/complete$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/remedial/gaps/${uuid}/override$`, 'i') }
+    ],
+    requiredRepositories: ['AdaptiveRemedialService', 'FeatureLifecycleService'],
+    requiredMigrations: [8, 10, 41, 42],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'feature_entitlement_and_database_permission',
+      permissions: [
+        'remedial.evidence.read',
+        'remedial.evidence.write',
+        'remedial.interventions.manage',
+        'remedial.interventions.approve',
+        'remedial.assignments.complete',
+        'remedial.override.execute'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/remedial/remedial.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'remedial_forced_rls_and_teacher_approval_gate',
+      'central_ai_gateway_remediation_drafting_fail_closed'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'ai_curriculum_advisor',
+    description: 'Independent AI Curriculum Advisor tenant workspace for per-school AI configuration, token quota tracking, NERDC-aligned lesson/scheme drafting, and policy-gated student tutoring via Central AI Gateway.',
+    routes: [
+      { method: 'GET', path: exact('/ai-advisor/config', '/ai-advisor/usage') },
+      { method: 'PUT', path: exact('/ai-advisor/config') },
+      { method: 'POST', path: exact('/ai-advisor/curriculum-assist', '/ai-advisor/student-tutor') }
+    ],
+    requiredRepositories: ['AiAdvisorAndAdminService', 'CentralAiGatewayService', 'FeatureLifecycleService'],
+    requiredMigrations: [8, 10, 22, 41, 43],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'feature_entitlement_and_database_permission',
+      permissions: [
+        'ai.gateway.read',
+        'ai.school_config.manage',
+        'ai.curriculum.generate',
+        'ai.tutor.use'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/ai/aiAdvisorAndAdmin.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'school_ai_config_token_quota_and_minor_consent_enforcement',
+      'zero_browser_side_api_keys_gateway_only_routing'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'ai_gateway_platform_admin',
+    description: 'Curriculum Server platform-administrator AI provider configuration, fallback rules, rate limits, and global token/failure telemetry.',
+    routes: [
+      { method: 'GET', path: exact('/platform/ai/providers', '/platform/ai/usage') },
+      { method: 'PUT', path: exact('/platform/ai/providers') }
+    ],
+    requiredRepositories: ['AiAdvisorAndAdminService', 'CentralAiGatewayService'],
+    requiredMigrations: [22, 43],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'platform_administrator_ai_gateway_control_plane',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/ai/aiAdvisorAndAdmin.test.ts'],
+    readinessEvidence: ['control_plane_ai_provider_governance_and_telemetry'],
+    state: 'ready'
+  },
+  {
+    id: 'secure_cbt_lockdown',
+    description: 'Independent Secure CBT Lockdown engine with dual-approval release, randomized exam variants, single-active-session lock, server-timed autosave, lockdown incident escalation, invigilator console, and moderated result publication.',
+    routes: [
+      { method: 'GET', path: exact('/cbt/exams', '/cbt/invigilator/sessions') },
+      { method: 'POST', path: exact('/cbt/exams', '/cbt/sessions/start') },
+      { method: 'POST', path: new RegExp(`^/cbt/exams/${uuid}/approve$`, 'i') },
+      { method: 'PUT', path: new RegExp(`^/cbt/sessions/${uuid}/answers$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/cbt/sessions/${uuid}/(?:incidents|submit)$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/cbt/invigilator/sessions/${uuid}/actions$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/cbt/marking/${uuid}/publish$`, 'i') }
+    ],
+    requiredRepositories: ['SecureCbtLockdownService', 'FeatureLifecycleService'],
+    requiredMigrations: [8, 10, 41, 44],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'feature_entitlement_and_database_permission',
+      permissions: [
+        'cbt.exams.read',
+        'cbt.exams.manage',
+        'cbt.exams.approve',
+        'cbt.sessions.attempt',
+        'cbt.invigilate.manage',
+        'cbt.results.publish'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/cbt/cbtLockdown.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'single_active_session_unique_constraint_and_server_timing',
+      'dual_approval_and_immutable_lockdown_incident_audit'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'bursary_psp_multi_split',
+    description: 'Independent Bursary PSP Multi-Split engine with fee schedules, invoices, proprietor-approved split rules, Paystack/Flutterwave/OPay checkout adapters, dead-letter retries, balanced double-entry ledger, refunds, and reconciliations.',
+    routes: [
+      { method: 'GET', path: exact('/bursary/overview', '/bursary/webhooks/dead-letters') },
+      { method: 'POST', path: exact(
+        '/bursary/fee-schedules',
+        '/bursary/invoices',
+        '/bursary/allocation-rules',
+        '/bursary/payments/initialize',
+        '/bursary/reconciliation',
+        '/bursary/refunds'
+      ) },
+      { method: 'POST', path: new RegExp(`^/bursary/allocation-rules/${uuid}/approve$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/bursary/webhooks/dead-letters/${uuid}/retry$`, 'i') }
+    ],
+    requiredRepositories: ['BursaryPspMultiSplitService', 'FeatureLifecycleService'],
+    requiredMigrations: [8, 10, 29, 30, 36, 37, 41, 45],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'feature_entitlement_and_database_permission',
+      permissions: [
+        'bursary.fees.read',
+        'bursary.fees.manage',
+        'bursary.invoices.manage',
+        'bursary.splits.manage',
+        'bursary.splits.approve',
+        'bursary.payments.initiate',
+        'bursary.ledger.read',
+        'bursary.reconcile.manage',
+        'bursary.refunds.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/bursary/bursaryMultiSplit.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'double_entry_debit_equals_credit_ledger_invariant',
+      'maker_checker_allocation_approval_and_fail_closed_psp_adapters'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'bursary_psp_webhooks',
+    description: 'HMAC-SHA256 verified Paystack, Flutterwave, and OPay payment settlement webhooks with idempotent replay protection and dead-letter queueing.',
+    routes: [
+      { method: 'POST', path: /^\/bursary\/webhooks\/(?:paystack|flutterwave|opay)$/ }
+    ],
+    requiredRepositories: ['BursaryPspMultiSplitService'],
+    requiredMigrations: [29, 30, 45],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/bursary/bursaryMultiSplit.test.ts'],
+    readinessEvidence: ['hmac_sha256_psp_webhook_verification_and_idempotency'],
+    state: 'ready'
+  },
+  {
+    id: 'parent_ward_security_hub',
+    description: 'Independent Parent-Ward Security Hub with verified IAM guardian bindings, 9-permission anti-IDOR matrix, delegated pickup persons, short-lived scrypt-PIN QR passes, atomic gate redemption, and audited emergency release.',
+    routes: [
+      { method: 'GET', path: exact('/parent-ward/my-wards') },
+      { method: 'PUT', path: exact('/parent-ward/permissions') },
+      { method: 'POST', path: exact(
+        '/parent-ward/bindings',
+        '/parent-ward/delegates',
+        '/parent-ward/pickup-passes',
+        '/parent-ward/gate/redeem',
+        '/parent-ward/gate/emergency-release'
+      ) },
+      { method: 'POST', path: new RegExp(`^/parent-ward/bindings/${uuid}/revoke$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/parent-ward/pickup-passes/${uuid}/revoke$`, 'i') }
+    ],
+    requiredRepositories: ['ParentWardSecurityHubService', 'FeatureLifecycleService'],
+    requiredMigrations: [8, 9, 11, 34, 41, 46],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'feature_entitlement_and_database_permission',
+      permissions: [
+        'parent_hub.wards.read',
+        'parent_hub.guardians.bind',
+        'parent_hub.permissions.manage',
+        'parent_hub.pickup_passes.issue',
+        'parent_hub.pickup_passes.revoke',
+        'parent_hub.gate.verify',
+        'parent_hub.emergency_release.execute'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/parentWard/parentWardSecurity.test.ts',
+      'server/features/reusableFeatures.integration.test.ts'
+    ],
+    readinessEvidence: [
+      'anti_idor_verified_guardian_ward_scoping_and_9_permission_redaction',
+      'atomic_single_use_pickup_pass_scrypt_pin_and_emergency_release_audit'
+    ],
+    state: 'ready'
   }
 ];
 

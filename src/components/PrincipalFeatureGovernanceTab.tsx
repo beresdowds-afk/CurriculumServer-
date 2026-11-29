@@ -9,6 +9,7 @@ import {
   CURRICULUM_FLOW_BUNDLES, 
   calculateBundlePricing 
 } from '../data/bundleArchitectureData';
+import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
 import { 
   Layers, 
   ShieldCheck, 
@@ -79,7 +80,7 @@ export const PrincipalFeatureGovernanceTab: React.FC<PrincipalFeatureGovernanceT
     if (onUpdateTenantFeatures) onUpdateTenantFeatures(updated);
     if (onUpdateTenant) onUpdateTenant(updated);
   };
-  const [selectedBundleTab, setSelectedBundleTab] = useState<CurriculumFlowBundleKey | 'all_architecture'>('all_architecture');
+  const [selectedBundleTab, setSelectedBundleTab] = useState<CurriculumFlowBundleKey | 'all_architecture' | 'reusable_features'>('all_architecture');
   const [inAppOverrides, setInAppOverrides] = useState<Record<string, boolean>>(() => {
     return activeTenant.inAppFeatureOverrides || {
       student_record: true,
@@ -298,7 +299,26 @@ export const PrincipalFeatureGovernanceTab: React.FC<PrincipalFeatureGovernanceT
             </button>
           );
         })}
+        <button
+          onClick={() => setSelectedBundleTab('reusable_features')}
+          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
+            selectedBundleTab === 'reusable_features'
+              ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-950/50'
+              : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          5 Independent Feature Modules
+        </button>
       </div>
+
+      {selectedBundleTab === 'reusable_features' && (
+        <ReusableFeaturesProvisioningPanel
+          mode="governance"
+          instanceId={activeTenant.id}
+          schoolId={activeTenant.id}
+        />
+      )}
 
       {/* SECTION 1: ARCHITECTURAL FLOW DIAGRAM */}
       {(selectedBundleTab === 'all_architecture') && (

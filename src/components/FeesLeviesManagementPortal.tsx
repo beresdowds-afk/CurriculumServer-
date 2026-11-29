@@ -128,6 +128,7 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
   const [editingSchedule, setEditingSchedule] = useState<FeeSchedule | null>(null);
   const [isSundryOrderModalOpen, setIsSundryOrderModalOpen] = useState(false);
   const [selectedSundryPass, setSelectedSundryPass] = useState<SundryPaymentOrder | null>(null);
+  const [pendingDeleteFeeId, setPendingDeleteFeeId] = useState<string | null>(null);
   const [isBatchSyncModalOpen, setIsBatchSyncModalOpen] = useState(false);
   const [isProvisionSessionModalOpen, setIsProvisionSessionModalOpen] = useState(false);
 
@@ -248,10 +249,15 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
   const handleDeleteFeeItem = (id: string) => {
     const target = feeItems.find(f => f.id === id);
     if (!target) return;
-    if (window.confirm(`Are you sure you want to retire fee item "${target.name}"?`)) {
-      onUpdateFeeItems(feeItems.filter(f => f.id !== id));
-      showToast(`Fee item "${target.name}" removed from catalog.`);
+    if (pendingDeleteFeeId !== id) {
+      setPendingDeleteFeeId(id);
+      showToast(`Click Retire again to confirm removing fee item "${target.name}".`);
+      setTimeout(() => setPendingDeleteFeeId(prev => (prev === id ? null : prev)), 5000);
+      return;
     }
+    setPendingDeleteFeeId(null);
+    onUpdateFeeItems(feeItems.filter(f => f.id !== id));
+    showToast(`Fee item "${target.name}" removed from catalog.`);
   };
 
   // -------------------------------------------------------------

@@ -42,6 +42,9 @@ import {
   CURRICULUM_FLOW_BUNDLES, 
   calculateBundlePricing 
 } from '../data/bundleArchitectureData';
+import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
+import { REUSABLE_FEATURE_IDS, type ReusableFeatureId } from '../../packages/shared-types/src/reusableFeatures';
+import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
 
 interface ProvisionSchoolModalProps {
   isOpen: boolean;
@@ -116,17 +119,25 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
 
   // Legacy feature flags for compatibility
   const [enabledFeatures, setEnabledFeatures] = useState<Record<OptionalFeatureKey, boolean>>({
-    ai_curriculum_advisor: true,
-    adaptive_remedial_engine: true,
+    ai_curriculum_advisor: false,
+    adaptive_remedial_engine: false,
     biometric_rfid_gate: false,
-    secure_cbt_lockdown: true,
-    bursary_psp_multi_split: true,
-    parent_ward_security_hub: true,
+    secure_cbt_lockdown: false,
+    bursary_psp_multi_split: false,
+    parent_ward_security_hub: false,
     custom_domain_whitelabel: false,
     hybrid_offline_sync: false,
     whatsapp_sms_broadcast: true,
     spanner_audit_trail: true
   });
+
+  const selectedReusableFeatures: Record<ReusableFeatureId, boolean> = {
+    adaptive_remedial_engine: Boolean(enabledFeatures.adaptive_remedial_engine),
+    ai_curriculum_advisor: Boolean(enabledFeatures.ai_curriculum_advisor),
+    secure_cbt_lockdown: Boolean(enabledFeatures.secure_cbt_lockdown),
+    bursary_psp_multi_split: Boolean(enabledFeatures.bursary_psp_multi_split),
+    parent_ward_security_hub: Boolean(enabledFeatures.parent_ward_security_hub)
+  };
 
   // Messaging Gateway settings for whatsapp_sms_broadcast
   const [smsSenderId, setSmsSenderId] = useState('CurricFlow');
@@ -351,6 +362,12 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         inAppFeatureOverrides: inAppFeatureOverrides,
         bundleUpgradeRequests: [],
         enabledFeatures: enabledFeatures,
+        featureLifecycleStates: Object.fromEntries(
+          REUSABLE_FEATURE_IDS.map(fid => [fid, enabledFeatures[fid] ? 'enabled' : 'available'])
+        ) as any,
+        featureConfigurations: Object.fromEntries(
+          REUSABLE_FEATURE_IDS.filter(fid => enabledFeatures[fid]).map(fid => [fid, REUSABLE_FEATURE_CATALOG[fid].defaultSettings])
+        ),
         rateLimitReqPerMin: 1000,
         createdAt: new Date().toISOString(),
         provisionedByAdmin: 'Curriculum Server Multi-Tenant Engine',
@@ -949,6 +966,15 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* 5 Independent Reusable School Feature Modules */}
+              <ReusableFeaturesProvisioningPanel
+                mode="selection"
+                selectedFeatures={selectedReusableFeatures}
+                onToggleFeature={(fid, next) =>
+                  setEnabledFeatures(prev => ({ ...prev, [fid]: next }))
+                }
+              />
             </div>
           )}
 

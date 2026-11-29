@@ -125,20 +125,28 @@ export class EntitlementEnforcementService {
       };
     }
 
-    // 2. Check feature state
+    // 2. Check explicit tenant entitlement & feature state (no hardcoded feature bypasses)
     const isExplicitlyEnabled = Boolean(tenant.enabledFeatures && tenant.enabledFeatures[featureKey]);
-    
-    // Core features always allowed for active tenants
-    const coreDefaultFeatures: OptionalFeatureKey[] = [
-      'ai_curriculum_advisor',
-      'bursary_psp_multi_split',
-      'parent_ward_security_hub'
-    ];
+    const lifecycleEntry = tenant.featureLifecycleStates?.[featureKey];
+    const isLifecycleAllowed =
+      !lifecycleEntry ||
+      lifecycleEntry.state === 'enabled' ||
+      lifecycleEntry.state === 'operational' ||
+      lifecycleEntry.state === 'degraded';
 
-    if (coreDefaultFeatures.includes(featureKey) || isExplicitlyEnabled) {
+    if (isExplicitlyEnabled && isLifecycleAllowed) {
       return {
         allowed: true,
         featureKey,
+        upgradeRequired: false
+      };
+    }
+
+    if (isExplicitlyEnabled && !isLifecycleAllowed) {
+      return {
+        allowed: false,
+        featureKey,
+        reason: `Feature '${featureKey}' is currently '${lifecycleEntry?.state}' and cannot accept runtime execution.`,
         upgradeRequired: false
       };
     }

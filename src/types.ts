@@ -2491,6 +2491,12 @@ export interface TenantSchoolApp {
 
   // Feature flags active for this school
   enabledFeatures: Record<OptionalFeatureKey, boolean>;
+  featureLifecycleStates?: Partial<Record<OptionalFeatureKey, {
+    state: import('../packages/shared-types/src/reusableFeatures').FeatureLifecycleState;
+    configVersion: number;
+    updatedAt: string;
+  }>>;
+  featureConfigurations?: Record<string, unknown>;
   
   // API & Webhook settings
   webhookUrl?: string;

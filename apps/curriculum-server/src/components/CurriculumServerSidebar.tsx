@@ -40,6 +40,7 @@ export type ServerNavTab =
   | 'domain_management'
   | 'api_webhooks'
   | 'messaging_gateway'
+  | 'ai_gateway_admin'
   | 'pricing_management'
   | 'customer_portal'
   | 'curriculum_changes_audit'
@@ -90,6 +91,7 @@ export const CurriculumServerSidebar: React.FC<CurriculumServerSidebarProps> = (
         { id: 'domain_management' as ServerNavTab, label: 'Domains & SSL (.sch.ng)', icon: Globe },
         { id: 'api_webhooks' as ServerNavTab, label: 'API & Webhooks', icon: Radio },
         { id: 'messaging_gateway' as ServerNavTab, label: 'SMS & WhatsApp Gateway', icon: MessageSquare, badge: 'CMAG' },
+        { id: 'ai_gateway_admin' as ServerNavTab, label: 'Central AI Gateway', icon: Sparkles, badge: 'Gemini' },
         { id: 'pricing_management' as ServerNavTab, label: 'Plans & Product Offers', icon: DollarSign },
         { id: 'customer_portal' as ServerNavTab, label: 'Customer Self-Service', icon: Users },
       ]

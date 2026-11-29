@@ -30,6 +30,26 @@ import {
   MESSAGING_GATEWAY_FEATURE_TEMPLATE,
   validateMessagingGatewaySettings
 } from './messagingGatewayFeatureTemplate';
+import {
+  ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE,
+  validateAdaptiveRemedialSettings
+} from './adaptiveRemedialFeatureTemplate';
+import {
+  AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE,
+  validateAiCurriculumAdvisorSettings
+} from './aiCurriculumAdvisorFeatureTemplate';
+import {
+  SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE,
+  validateSecureCbtLockdownSettings
+} from './secureCbtLockdownFeatureTemplate';
+import {
+  BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE,
+  validateBursaryPspMultiSplitSettings
+} from './bursaryPspMultiSplitFeatureTemplate';
+import {
+  PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE,
+  validateParentWardSecurityHubSettings
+} from './parentWardSecurityHubFeatureTemplate';
 
 export const APPLICATION_CONFIGURATION_CONTRACT_VERSION = 1;
 
@@ -131,6 +151,46 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     versions: [MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateVersion],
     status: MESSAGING_GATEWAY_FEATURE_TEMPLATE.status,
     provisionable: MESSAGING_GATEWAY_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.applicationId,
+    featureId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.featureId,
+    templateId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.templateId,
+    versions: [ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.templateVersion],
+    status: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.status,
+    provisionable: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.applicationId,
+    featureId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.featureId,
+    templateId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.templateId,
+    versions: [AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.templateVersion],
+    status: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.status,
+    provisionable: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.applicationId,
+    featureId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.featureId,
+    templateId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.templateId,
+    versions: [SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.templateVersion],
+    status: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.status,
+    provisionable: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.applicationId,
+    featureId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.featureId,
+    templateId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.templateId,
+    versions: [BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.templateVersion],
+    status: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.status,
+    provisionable: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.applicationId,
+    featureId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.featureId,
+    templateId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.templateId,
+    versions: [PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.templateVersion],
+    status: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.status,
+    provisionable: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.provisionable
   }
 ];
 
@@ -273,6 +333,26 @@ export function validateApplicationInstanceConfiguration(
       if (!featureTemplate.provisionable || featureTemplate.status !== 'published') {
         errors.push('SMS & WhatsApp Communication Gateway template is registered but not provisionable.');
       }
+      continue;
+    }
+    if (featureId === ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAdaptiveRemedialSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAiCurriculumAdvisorSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateSecureCbtLockdownSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateBursaryPspMultiSplitSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateParentWardSecurityHubSettings(featureConfiguration.settings).errors);
       continue;
     }
     const logistics = validateLogisticsFeatureConfiguration(featureConfiguration.settings);

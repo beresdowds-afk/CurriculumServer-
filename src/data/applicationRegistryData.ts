@@ -450,6 +450,288 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
     version: '3.1.0',
     availabilityStatus: 'available',
     honestyStatus: 'fully_implemented'
+  },
+  {
+    featureId: 'adaptive_remedial_engine',
+    name: 'Adaptive Remedial Engine',
+    description: 'Evidence-based learning gap detection, AI/teacher intervention drafting with mandatory teacher approval, student remedial assignments, reassessment progression, and mastery analytics. Completely independent of Secure CBT Lockdown.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'remedial.evidence.read',
+      'remedial.evidence.write',
+      'remedial.interventions.manage',
+      'remedial.interventions.approve',
+      'remedial.assignments.complete',
+      'remedial.override.execute'
+    ],
+    apiDependencies: [
+      '/api/v1/remedial/evidence',
+      '/api/v1/remedial/gaps',
+      '/api/v1/remedial/interventions',
+      '/api/v1/remedial/assignments',
+      '/api/v1/remedial/reassessments',
+      '/api/v1/remedial/analytics'
+    ],
+    databaseRequirements: [
+      'production.remedial_mastery_policies',
+      'production.remedial_student_evidence',
+      'production.remedial_learning_gaps',
+      'production.remedial_interventions',
+      'production.remedial_assignments',
+      'production.remedial_reassessments',
+      'production.remedial_mastery_overrides'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'adaptive-remedial-engine',
+      templateVersion: '1.0.0',
+      masteryThresholdPercent: 70,
+      requireTeacherInterventionApproval: true,
+      independentFromCbt: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
+  },
+  {
+    featureId: 'ai_curriculum_advisor',
+    name: 'AI Curriculum Advisor',
+    description: 'Server-side Central AI Gateway pedagogical assistant for NERDC scheme of work and lesson generation, curriculum alignment diagnostics, policy-governed student tutoring, school AI policy controls, and platform AI provider/quota administration.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'ai.gateway.read',
+      'ai.curriculum.generate',
+      'ai.tutor.use',
+      'ai.school_config.manage'
+    ],
+    apiDependencies: [
+      '/api/v1/ai-advisor/config',
+      '/api/v1/ai-advisor/curriculum-assist',
+      '/api/v1/ai-advisor/student-tutor',
+      '/api/v1/ai-advisor/usage',
+      '/api/v1/platform/ai/providers',
+      '/api/v1/platform/ai/usage'
+    ],
+    databaseRequirements: [
+      'production.school_ai_configurations',
+      'control_plane.ai_platform_provider_configs',
+      'production.ai_gateway_capabilities',
+      'production.tenant_ai_entitlements',
+      'production.ai_gateway_requests',
+      'production.ai_gateway_usage_metrics',
+      'production.ai_gateway_audit_events'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'ai-curriculum-advisor',
+      templateVersion: '1.0.0',
+      curriculumStandard: 'NERDC',
+      defaultModelTier: 'standard',
+      requiresProviderCredentialsForLiveAi: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
+  },
+  {
+    featureId: 'secure_cbt_lockdown',
+    name: 'Secure CBT Lockdown',
+    description: 'Server-timed, HMAC-signed single-active candidate CBT sessions, dual-approval exam release, autosave & disconnect recovery, idempotent submission, invigilator live console, marking & moderation, and tamper-evident lockdown telemetry (with explicit managed-kiosk disclosure for OS-level enforcement). Completely independent of Adaptive Remedial Engine.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'cbt.exams.read',
+      'cbt.exams.manage',
+      'cbt.exams.approve',
+      'cbt.sessions.attempt',
+      'cbt.invigilate.manage',
+      'cbt.marking.manage',
+      'cbt.results.publish'
+    ],
+    apiDependencies: [
+      '/api/v1/cbt/exams',
+      '/api/v1/cbt/sessions',
+      '/api/v1/cbt/invigilator',
+      '/api/v1/cbt/marking',
+      '/api/v1/cbt/results'
+    ],
+    databaseRequirements: [
+      'production.cbt_exams',
+      'production.cbt_exam_approvals',
+      'production.cbt_exam_variants',
+      'production.cbt_exam_eligibility',
+      'production.cbt_candidate_sessions',
+      'production.cbt_candidate_answers',
+      'production.cbt_submissions',
+      'production.cbt_lockdown_incidents',
+      'production.cbt_invigilator_actions',
+      'production.cbt_marking_records',
+      'production.cbt_result_publications'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'secure-cbt-lockdown',
+      templateVersion: '1.0.0',
+      managedKioskRequiredForHighStakes: true,
+      independentFromRemedial: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
+  },
+  {
+    featureId: 'bursary_psp_multi_split',
+    name: 'Bursary PSP Multi-Split',
+    description: 'Fee schedules, installment plans, discounts/waivers, student invoicing, Paystack/Flutterwave multi-beneficiary split allocation rules with proprietor maker-checker approval, OPay recipient settlement capability boundary, HMAC-verified idempotent webhooks with dead-letter recovery, balanced immutable double-entry general ledger, reconciliation, refunds, and verifiable receipts.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'bursary.fees.read',
+      'bursary.fees.manage',
+      'bursary.invoices.manage',
+      'bursary.splits.manage',
+      'bursary.splits.approve',
+      'bursary.payments.initiate',
+      'bursary.ledger.read',
+      'bursary.reconcile.manage',
+      'bursary.refunds.manage'
+    ],
+    apiDependencies: [
+      '/api/v1/bursary/fee-schedules',
+      '/api/v1/bursary/invoices',
+      '/api/v1/bursary/allocation-rules',
+      '/api/v1/bursary/payments/initialize',
+      '/api/v1/bursary/webhooks',
+      '/api/v1/bursary/ledger',
+      '/api/v1/bursary/reconciliation',
+      '/api/v1/bursary/refunds',
+      '/api/v1/bursary/receipts'
+    ],
+    databaseRequirements: [
+      'school_finance.fee_schedules',
+      'school_finance.installment_plans',
+      'school_finance.fee_adjustments',
+      'school_finance.student_invoices',
+      'school_finance.invoice_line_items',
+      'school_finance.allocation_rules',
+      'school_finance.allocation_rule_approvals',
+      'school_finance.psp_transactions',
+      'school_finance.psp_split_distributions',
+      'school_finance.webhook_events',
+      'school_finance.webhook_dead_letters',
+      'school_finance.ledger_journals',
+      'school_finance.ledger_entries',
+      'school_finance.settlement_reconciliations',
+      'school_finance.refunds_and_reversals',
+      'school_finance.official_receipts'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'bursary-psp-multi-split',
+      templateVersion: '1.0.0',
+      supportedProviders: ['paystack', 'flutterwave', 'opay'],
+      requiresProviderCredentialsForLiveSplit: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
+  },
+  {
+    featureId: 'parent_ward_security_hub',
+    name: 'Parent-Ward Security Hub',
+    description: 'Verified IAM guardian identity binding, granular 9-permission ward scoping preventing IDOR, delegated pickup persons, server-signed cryptographically random QR + scrypt-PIN pickup passes, atomic single-use gate verification, audited emergency release workflow, and optional CMAG security notifications.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'parent_hub.wards.read',
+      'parent_hub.guardians.bind',
+      'parent_hub.permissions.manage',
+      'parent_hub.pickup_passes.issue',
+      'parent_hub.pickup_passes.revoke',
+      'parent_hub.gate.verify',
+      'parent_hub.emergency_release.execute'
+    ],
+    apiDependencies: [
+      '/api/v1/parent-ward/me/wards',
+      '/api/v1/parent-ward/bindings',
+      '/api/v1/parent-ward/permissions',
+      '/api/v1/parent-ward/delegates',
+      '/api/v1/parent-ward/pickup-passes',
+      '/api/v1/parent-ward/gate/verify',
+      '/api/v1/parent-ward/emergency-releases'
+    ],
+    databaseRequirements: [
+      'production.guardians',
+      'production.student_guardians',
+      'production.guardian_identity_bindings',
+      'production.guardian_ward_permissions',
+      'production.guardian_authorized_pickups',
+      'production.logistics_pickup_passes',
+      'production.logistics_gate_events',
+      'production.pickup_emergency_releases'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'parent-ward-security-hub',
+      templateVersion: '1.0.0',
+      requireVerifiedGuardianBinding: true,
+      requirePickupPin: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
   }
 ];
 
