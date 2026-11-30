@@ -335,17 +335,62 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
   {
     featureId: 'feat_student_registration',
     name: 'Student & Guardian Registration',
-    description: 'Enrolment records, guardian contact linkage, medical records, and demography tracking.',
+    description: 'School-isolated student profiles, school-unique admission number generation, validated bulk import, admission/enrolment/lifecycle transitions, revocable guardian linkage & consent governance, medical profiles, and digital IDs.',
     applicationAssociation: 'app_curriculum_flow',
     dependencies: [],
-    requiredPermissions: ['manage_students'],
-    apiDependencies: ['/api/v1/flow/students'],
-    databaseRequirements: ['students_table', 'guardians_table'],
-    storageRequirements: ['student_avatars_bucket'],
-    configOptions: { maxStudentsPerClass: 60, enableBiometricSync: true },
-    version: '2.1.0',
+    requiredPermissions: [
+      'students.read',
+      'students.create',
+      'students.update',
+      'students.admit',
+      'students.transfer',
+      'students.promote',
+      'students.graduate',
+      'admissions.read',
+      'admissions.manage',
+      'guardians.read',
+      'guardians.manage',
+      'guardians.verify',
+      'student_lifecycle.manage'
+    ],
+    apiDependencies: [
+      '/api/v1/schools/me/students',
+      '/api/v1/schools/me/students/bulk-import',
+      '/api/v1/schools/me/students/admission-number/next',
+      '/api/v1/schools/me/admissions',
+      '/api/v1/schools/me/guardians',
+      '/api/v1/schools/me/guardians/my-wards'
+    ],
+    databaseRequirements: [
+      'production.students',
+      'production.student_admissions',
+      'production.guardians',
+      'production.student_guardians',
+      'production.student_lifecycle_events',
+      'production.school_admission_sequences',
+      'production.student_import_batches'
+    ],
+    storageRequirements: ['optional_school_scoped_student_photos'],
+    configOptions: {
+      templateId: 'student-guardian-registration',
+      templateVersion: '1.0.0',
+      maxStudentsPerClass: 50,
+      autoGenerateAdmissionNumber: true,
+      enforceRevocableGuardianConsent: true
+    },
+    version: '2.2.0',
     availabilityStatus: 'available',
-    honestyStatus: 'fully_implemented'
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed',
+      'implemented',
+      'database_migrated',
+      'api_operational',
+      'authorization_verified',
+      'acceptance_tested',
+      'provisionable',
+      'production_approved'
+    ]
   },
   {
     featureId: 'feat_exam_management',
@@ -881,6 +926,168 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
     databaseRequirements: ['billing.payment_provider_accounts', 'billing.payment_provider_provisioning_ops'],
     storageRequirements: ['gcp_secret_manager_tenant_scoped_secrets'],
     configOptions: { templateId: 'payment-provider-connectivity', templateVersion: '1.0.0' },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_lesson_planning_approval',
+    name: 'Lesson Planning and Approval',
+    description: 'Independent teacher lesson plan authoring, immutable version history, submission workflow, principal/HOD approval and rejection with mandatory reasons, self-approval protection, resubmission, and school-scoped attachments.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'lesson_plans.read',
+      'lesson_plans.manage',
+      'lesson_plans.submit',
+      'lesson_plans.review',
+      'lesson_plans.approve'
+    ],
+    apiDependencies: [
+      '/api/v1/lesson-plans',
+      '/api/v1/lesson-plans/:id/submit',
+      '/api/v1/lesson-plans/:id/review',
+      '/api/v1/lesson-plans/:id/versions',
+      '/api/v1/lesson-plans/:id/reviews'
+    ],
+    databaseRequirements: [
+      'production.lesson_note_records',
+      'production.lesson_plan_versions',
+      'production.lesson_plan_review_events'
+    ],
+    storageRequirements: ['optional_school_scoped_lesson_attachments'],
+    configOptions: {
+      templateId: 'lesson-planning-approval',
+      templateVersion: '1.0.0',
+      requirePrincipalOrHodApproval: true,
+      independentFromDeliveryTracking: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_teacher_delivery_tracking',
+    name: 'Teacher Delivery Tracking',
+    description: 'Independent teacher subject-class assignments, topic delivery lifecycle tracking, explicit completion confirmation, admin verification, coverage progress, and immutable audit trail.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'teaching.assignments.manage',
+      'teaching.delivery.read',
+      'teaching.delivery.manage',
+      'teaching.evidence.read',
+      'assessments.scope.authorize'
+    ],
+    apiDependencies: [
+      '/api/v1/teaching/assignments',
+      '/api/v1/teaching/deliveries',
+      '/api/v1/teaching/progress',
+      '/api/v1/teaching/evidence'
+    ],
+    databaseRequirements: [
+      'production.teacher_subject_assignments',
+      'production.teaching_delivery_records',
+      'production.teaching_delivery_audit_logs',
+      'production.assessment_scope_authorizations'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'teacher-delivery-tracking',
+      templateVersion: '1.0.0',
+      independentFromLessonPlanning: true,
+      independentFromAcademicAnalytics: true
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_question_bank',
+    name: 'Question Bank',
+    description: 'School-instance owned curriculum-mapped Question Bank with categories, review workflow, validated bulk import, assessment blueprints, optional CBT integration, and conditional school-specific AI generation via Central AI Gateway.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'question_bank.read',
+      'question_bank.manage',
+      'question_bank.review',
+      'assessments.read',
+      'assessments.manage'
+    ],
+    apiDependencies: [
+      '/api/v1/question-bank',
+      '/api/v1/question-bank/categories',
+      '/api/v1/question-bank/bulk-import',
+      '/api/v1/assessment-blueprints',
+      '/api/v1/assessments/exams'
+    ],
+    databaseRequirements: [
+      'production.instance_question_categories',
+      'production.instance_question_items',
+      'production.instance_assessment_blueprints',
+      'production.instance_exam_configurations',
+      'production.question_bank_generation_runs',
+      'production.question_bank_import_batches'
+    ],
+    storageRequirements: ['optional_school_scoped_question_diagrams'],
+    configOptions: {
+      templateId: 'question-bank',
+      templateVersion: '1.0.0',
+      cbtOptional: true,
+      conditionalAiGatewayDependency: 'central_ai_gateway'
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
+  },
+  {
+    featureId: 'feat_academic_analytics',
+    name: 'Academic Analytics',
+    description: 'Real PostgreSQL-backed, tenant-isolated, dependency-aware academic analytics covering enrollment, curriculum coverage, teacher delivery metrics, subject/class summaries, authorized exports, and explicit disclosure of unavailable optional slices.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity'],
+    requiredPermissions: [
+      'analytics.read',
+      'analytics.export',
+      'analytics.refresh'
+    ],
+    apiDependencies: [
+      '/api/v1/analytics/overview',
+      '/api/v1/analytics/coverage',
+      '/api/v1/analytics/subjects',
+      '/api/v1/analytics/classes',
+      '/api/v1/analytics/teachers',
+      '/api/v1/analytics/terms',
+      '/api/v1/analytics/refresh',
+      '/api/v1/analytics/export'
+    ],
+    databaseRequirements: [
+      'production.academic_analytics_snapshots',
+      'production.academic_analytics_exports'
+    ],
+    storageRequirements: [],
+    configOptions: {
+      templateId: 'academic-analytics',
+      templateVersion: '1.0.0',
+      dependencyAwareRealAggregations: true
+    },
     version: '1.0.0',
     availabilityStatus: 'available',
     honestyStatus: 'fully_implemented',

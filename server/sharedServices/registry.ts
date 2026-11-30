@@ -31,6 +31,7 @@ const curriculumPermission = (operation: SharedServiceOperation) => `shared.curr
 const textbookPermission = (operation: SharedServiceOperation) => `shared.textbooks.${operation}`;
 const vehiclePermission = (operation: SharedServiceOperation) => `shared.vehicle_tracking.${operation}`;
 const messagingPermission = (operation: SharedServiceOperation) => `shared.messaging.${operation}`;
+const aiGatewayPermission = (operation: SharedServiceOperation) => `shared.ai_gateway.${operation}`;
 
 export const CENTRAL_SHARED_SERVICE_REGISTRY: readonly CentralSharedServiceRegistration[] = [
   {
@@ -158,6 +159,39 @@ export const CENTRAL_SHARED_SERVICE_REGISTRY: readonly CentralSharedServiceRegis
       path: '/api/v1/shared/messaging/health',
       check: 'service_provisioning'
     }
+  },
+  {
+    id: 'central_ai_gateway',
+    name: 'Central AI Gateway',
+    version: '2.0.0',
+    description: 'Centrally owned server-side Google Gemini AI Gateway providing tenant-scoped entitlement enforcement, model routing, circuit-breaker protection, per-school token/request metering, and audit logging across Curriculum Server and Curriculum Flow.',
+    owner: 'Curriculum Server Platform',
+    boundary: 'central_shared',
+    availability: 'available',
+    provisioningStatus: 'provisioned',
+    requiredPermissions: {
+      discover: aiGatewayPermission('discover'),
+      authorize: aiGatewayPermission('authorize'),
+      health: aiGatewayPermission('health'),
+      consume: aiGatewayPermission('consume')
+    },
+    supportedApplicationTypes: ['app_curriculum_flow', 'app_cbt_sovereign', 'app_research_analytics'],
+    requiredDatabaseDependencies: ['central_ai_gateway_database'],
+    requiredConfiguration: ['centralServiceDependencies'],
+    entitlementRequired: true,
+    operations: [
+      'ai.curriculum.generate',
+      'ai.lesson.generate',
+      'ai.question_bank.generate',
+      'ai.assessment.support',
+      'ai.tutor.advisory',
+      'ai.usage.read'
+    ],
+    healthCheck: {
+      method: 'GET',
+      path: '/api/v1/shared/ai-gateway/health',
+      check: 'service_provisioning'
+    }
   }
 ];
 
@@ -166,7 +200,8 @@ export const ARCHITECTURE_BOUNDARIES = {
     'central_curriculum',
     'central_textbooks',
     'central_vehicle_tracking',
-    'central_messaging'
+    'central_messaging',
+    'central_ai_gateway'
   ],
   school_instance_services: [
     'question_bank',

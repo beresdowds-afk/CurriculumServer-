@@ -17,6 +17,9 @@ export interface TenantSecurityContext {
   userId?: string;
   // Server-side session identifier; revocation is checked in PostgreSQL.
   sessionId?: string;
+  // Server-bound school application instance and membership identifiers (SIRAT).
+  applicationInstanceId?: string;
+  membershipId?: string;
 }
 
 export interface SecurityViolationEvent {

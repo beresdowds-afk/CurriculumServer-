@@ -2,7 +2,8 @@ export const CENTRAL_SHARED_SERVICE_IDS = [
   'central_curriculum',
   'central_textbooks',
   'central_vehicle_tracking',
-  'central_messaging'
+  'central_messaging',
+  'central_ai_gateway'
 ] as const;
 
 export type CentralSharedServiceId = typeof CENTRAL_SHARED_SERVICE_IDS[number];

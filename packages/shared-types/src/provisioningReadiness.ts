@@ -221,6 +221,105 @@ export interface ProvisionableFeatureTemplate<TSettings = Record<string, unknown
   productionReadinessRequirements: readonly string[];
 }
 
+export const FEATURE_PROVISIONING_LIFECYCLE_STATES = [
+  'NOT_IMPLEMENTED',
+  'IMPLEMENTED',
+  'REGISTERED',
+  'TEMPLATE_READY',
+  'DEPENDENCIES_READY',
+  'ACCEPTANCE_PASSED',
+  'PROVISIONABLE',
+  'PROVISIONING',
+  'PROVISIONED',
+  'ACTIVE',
+  'FAILED',
+  'SUSPENDED',
+  'DEPRECATED'
+] as const;
+
+export type FeatureProvisioningLifecycleState =
+  (typeof FEATURE_PROVISIONING_LIFECYCLE_STATES)[number];
+
+export const SEVEN_REMEDIATED_FEATURE_IDS = [
+  'feat_student_registration',
+  'ai_curriculum_advisor',
+  'feat_lesson_planning_approval',
+  'feat_teacher_delivery_tracking',
+  'feat_question_bank',
+  'feat_academic_analytics',
+  'central_ai_gateway'
+] as const;
+
+export type SevenRemediatedFeatureId = (typeof SEVEN_REMEDIATED_FEATURE_IDS)[number];
+
+export type DependencyType = 'mandatory' | 'optional' | 'conditional';
+
+export interface FeatureDependencyEdge {
+  targetId: string;
+  targetKind: 'feature' | 'shared_service';
+  type: DependencyType;
+  versionConstraint: string;
+  conditionDescription?: string;
+  /** Optional key inside feature configuration that activates a conditional dependency */
+  conditionalConfigKey?: string;
+  conditionalConfigValue?: unknown;
+  unavailableImpact?: string;
+}
+
+export interface FeatureReadinessBreakdown {
+  implementationReady: boolean;
+  registrationReady: boolean;
+  templateReady: boolean;
+  dependenciesReady: boolean;
+  acceptancePassed: boolean;
+  provisioningReady: boolean;
+  provisionedInInstance: boolean;
+  runtimeActive: boolean;
+}
+
+export interface SevenFeatureReadinessReportEntry {
+  featureId: SevenRemediatedFeatureId;
+  featureNumber: number;
+  name: string;
+  ownership: FeatureApplicationOwnership;
+  kind: 'feature' | 'shared_service';
+  version: string;
+  templateId: string | null;
+  templateVersion: string | null;
+  lifecycleState: FeatureProvisioningLifecycleState;
+  readinessStatus: ProvisioningReadinessStatus;
+  breakdown: FeatureReadinessBreakdown;
+  dependencies: readonly FeatureDependencyEdge[];
+  resolvedInstallOrder: string[];
+  resolvedRollbackOrder: string[];
+  blockingReasons: string[];
+  optionalCapabilitiesStatus: Array<{
+    capability: string;
+    available: boolean;
+    reason: string;
+  }>;
+  productionInfraConfigured: boolean;
+  liveExternalIntegrationVerified: boolean;
+  evaluatedAt: string;
+}
+
+export interface ExtendedProvisionableFeatureTemplate<TSettings = Record<string, unknown>>
+  extends Omit<ProvisionableFeatureTemplate<TSettings>, 'featureId'> {
+  featureId: string;
+  kind: 'feature' | 'shared_service';
+  dependencyEdges: readonly FeatureDependencyEdge[];
+  minPlatformVersion: string;
+  builderVisibility: {
+    selectableInSchoolBuilder: boolean;
+    category: 'core_academics' | 'teaching_operations' | 'assessments' | 'analytics' | 'ai_services' | 'shared_platform';
+  };
+}
+
 export function isRemediatedFeatureId(value: string): value is RemediatedFeatureId {
   return (REMEDIATED_FEATURE_IDS as readonly string[]).includes(value);
 }
+
+export function isSevenRemediatedFeatureId(value: string): value is SevenRemediatedFeatureId {
+  return (SEVEN_REMEDIATED_FEATURE_IDS as readonly string[]).includes(value);
+}
+

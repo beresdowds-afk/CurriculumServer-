@@ -37,7 +37,9 @@ export class ServerTenantTokenService {
     ttlSeconds = 86400,
     email?: string,
     userId?: string,
-    sessionId?: string
+    sessionId?: string,
+    applicationInstanceId?: string,
+    membershipId?: string
   ): string {
     if (!TENANT_ROLE_CODES.has(role) || tenant.id === PLATFORM_TENANT_ID) {
       throw new Error('Tenant tokens require a tenant role and tenant identity.');
@@ -45,7 +47,16 @@ export class ServerTenantTokenService {
     if (!Number.isInteger(ttlSeconds) || ttlSeconds > 86400) {
       throw new Error('Tenant token lifetime is invalid.');
     }
-    return this.issueToken(tenant, role, ttlSeconds, email, userId, sessionId);
+    return this.issueToken(
+      tenant,
+      role,
+      ttlSeconds,
+      email,
+      userId,
+      sessionId,
+      applicationInstanceId,
+      membershipId
+    );
   }
 
   static issuePlatformAdminToken(email: string, ttlSeconds = PLATFORM_TOKEN_TTL_SECONDS): string {
@@ -71,7 +82,9 @@ export class ServerTenantTokenService {
     ttlSeconds: number,
     email?: string,
     userId?: string,
-    sessionId?: string
+    sessionId?: string,
+    applicationInstanceId?: string,
+    membershipId?: string
   ): string {
     const now = Math.floor(Date.now() / 1000);
     const payload = {
@@ -88,6 +101,8 @@ export class ServerTenantTokenService {
       email,
       userId,
       sessionId,
+      ...(applicationInstanceId ? { applicationInstanceId } : {}),
+      ...(membershipId ? { membershipId } : {}),
       issuedAt: now,
       expiresAt: now + ttlSeconds
     };

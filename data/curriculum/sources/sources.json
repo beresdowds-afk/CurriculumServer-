@@ -9,8 +9,8 @@
     "category": "senior_secondary",
     "publishedVersionTag": "NERDC-GAZETTE-2024-V2",
     "retrievalMethod": "HTTPS_DIRECT_INGEST",
-    "lastSuccessfulRetrieval": "2026-11-29T22:06:17.732Z",
-    "lastAttemptTimestamp": "2026-11-29T22:06:17.732Z",
+    "lastSuccessfulRetrieval": "2026-11-30T09:47:16.396Z",
+    "lastAttemptTimestamp": "2026-11-30T09:47:16.396Z",
     "sourceStatus": "ACTIVE",
     "verificationStatus": "OFFICIAL_VERIFIED",
     "issuingAuthority": "Nigerian Educational Research and Development Council (NERDC), Abuja",
@@ -18,7 +18,7 @@
     "isOfficial": true,
     "notes": "Authoritative national syllabus baseline for SS 1 - SS 3 General Mathematics.",
     "createdAt": "2026-10-31T10:54:59.487Z",
-    "updatedAt": "2026-11-29T22:06:17.732Z"
+    "updatedAt": "2026-11-30T09:47:16.396Z"
   },
   {
     "sourceId": "src-nerdc-chem-sss",
@@ -30,8 +30,8 @@
     "category": "senior_secondary",
     "publishedVersionTag": "NERDC-GAZETTE-2024-V2",
     "retrievalMethod": "HTTPS_DIRECT_INGEST",
-    "lastSuccessfulRetrieval": "2026-11-29T22:06:17.736Z",
-    "lastAttemptTimestamp": "2026-11-29T22:06:17.736Z",
+    "lastSuccessfulRetrieval": "2026-11-30T09:47:16.400Z",
+    "lastAttemptTimestamp": "2026-11-30T09:47:16.400Z",
     "sourceStatus": "ACTIVE",
     "verificationStatus": "OFFICIAL_VERIFIED",
     "issuingAuthority": "NERDC Science & Technology Curriculum Department",
@@ -39,7 +39,7 @@
     "isOfficial": true,
     "notes": "Covers physical, inorganic, and practical alternative-to-practical standards.",
     "createdAt": "2026-10-31T10:54:59.487Z",
-    "updatedAt": "2026-11-29T22:06:17.736Z"
+    "updatedAt": "2026-11-30T09:47:16.400Z"
   },
   {
     "sourceId": "src-nerdc-basic-jss",
@@ -73,13 +73,13 @@
     "publishedVersionTag": "UNKNOWN",
     "retrievalMethod": "HTTPS_DIRECT_INGEST",
     "lastSuccessfulRetrieval": null,
-    "lastAttemptTimestamp": "2026-11-29T22:06:17.790Z",
+    "lastAttemptTimestamp": "2026-11-30T09:47:16.418Z",
     "sourceStatus": "UNREACHABLE",
     "verificationStatus": "UNVERIFIED",
     "issuingAuthority": "NERDC Physics Panel",
     "contactEmail": "physics@nerdc.gov.ng",
     "isOfficial": false,
-    "createdAt": "2026-11-29T22:06:17.790Z",
-    "updatedAt": "2026-11-29T22:06:17.790Z"
+    "createdAt": "2026-11-30T09:47:16.419Z",
+    "updatedAt": "2026-11-30T09:47:16.419Z"
   }
 ]

@@ -132,6 +132,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/question-bank/generate-objective',
           '/question-bank/generate-theory',
           '/question-bank/generate-practical',
+          '/question-bank/bulk-import',
           '/assessment-blueprints',
           '/assessments/exams',
           '/assessments/records'
@@ -142,7 +143,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'DELETE', path: new RegExp(`^/question-bank/items/${uuid}$`, 'i') }
     ],
     requiredRepositories: ['InstanceQuestionBankRepository', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 15, 25, 35],
+    requiredMigrations: [8, 10, 15, 25, 35, 51],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission_and_resource_scope',
@@ -277,10 +278,11 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     description: 'Student directory, admissions workflow, medical profiles, digital ID cards, and guardian management APIs.',
     routes: [
       { method: 'GET', path: exact('/schools/me/students', '/schools/me/admissions', '/schools/me/guardians', '/schools/me/guardians/my-wards') },
-      { method: 'POST', path: exact('/schools/me/students', '/schools/me/admissions', '/schools/me/guardians') },
+      { method: 'POST', path: exact('/schools/me/students', '/schools/me/students/bulk-import', '/schools/me/students/admission-number/next', '/schools/me/admissions', '/schools/me/guardians') },
       { method: 'POST', path: new RegExp(`^/schools/me/admissions/${uuid}/(?:review|enroll)$`, 'i') },
       { method: 'POST', path: new RegExp(`^/schools/me/guardians/${uuid}/(?:verify|students)$`, 'i') },
       { method: 'PATCH', path: new RegExp(`^/schools/me/guardians/${uuid}$`, 'i') },
+      { method: 'PATCH', path: new RegExp(`^/schools/me/guardians/${uuid}/students/${uuid}/consent$`, 'i') },
       { method: 'DELETE', path: new RegExp(`^/schools/me/guardians/${uuid}/students/${uuid}$`, 'i') },
       { method: 'GET', path: uuidPath() },
       { method: 'PATCH', path: uuidPath() },
@@ -290,8 +292,8 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'POST', path: uuidPath('/digital-id') },
       { method: 'POST', path: uuidPath('/digital-id/revoke') }
     ],
-    requiredRepositories: ['SchoolAdministrationRepository'],
-    requiredMigrations: [9, 34],
+    requiredRepositories: ['SchoolAdministrationRepository', 'StudentRegistrationExtensionsService'],
+    requiredMigrations: [9, 34, 51],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission',
@@ -653,11 +655,11 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     id: 'central_shared_service_foundation',
     description: 'Tenant-authorized discovery, authorization and health foundations for centrally owned shared services.',
     routes: [
-      { method: 'GET', path: /^\/shared\/(?:curriculum|textbooks|vehicle-tracking|messaging)\/(?:discovery|health)$/ },
-      { method: 'POST', path: /^\/shared\/(?:curriculum|textbooks|vehicle-tracking|messaging)\/authorization$/ }
+      { method: 'GET', path: /^\/shared\/(?:curriculum|textbooks|vehicle-tracking|messaging|ai-gateway)\/(?:discovery|health)$/ },
+      { method: 'POST', path: /^\/shared\/(?:curriculum|textbooks|vehicle-tracking|messaging|ai-gateway)\/authorization$/ }
     ],
     requiredRepositories: ['SharedServiceAuthorizationRepository'],
-    requiredMigrations: [14, 40],
+    requiredMigrations: [14, 40, 51],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission_and_application_service_entitlement',
@@ -673,12 +675,19 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
         'shared.vehicle_tracking.health',
         'shared.messaging.discover',
         'shared.messaging.authorize',
-        'shared.messaging.health'
+        'shared.messaging.health',
+        'shared.ai_gateway.discover',
+        'shared.ai_gateway.authorize',
+        'shared.ai_gateway.health'
       ]
     },
     tenantContext: 'transaction_local_tenant',
-    acceptanceTests: ['server/sharedServices/authorization.test.ts', 'server/sharedServices/registry.test.ts'],
-    readinessEvidence: ['database_entitlement_boundary', 'tenant_authorization_and_audit_path'],
+    acceptanceTests: [
+      'server/sharedServices/authorization.test.ts',
+      'server/sharedServices/registry.test.ts',
+      'server/sharedServices/centralAiGatewaySharedService.test.ts'
+    ],
+    readinessEvidence: ['database_entitlement_boundary', 'tenant_authorization_and_audit_path', 'central_ai_gateway_shared_service_registration'],
     state: 'ready'
   },
   {
@@ -1547,6 +1556,169 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     readinessEvidence: [
       'read_only_server_verification_suites_with_immutable_persistence',
       'zero_fabricated_client_pass_results'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'lesson_planning_approval',
+    description: 'Independent Lesson Planning & Approval workflow with immutable version history, submit/resubmit transitions, HOD/Principal approve/reject enforcement, self-approval protection, and optional CMAG notification dispatch.',
+    routes: [
+      { method: 'GET', path: exact('/lesson-plans') },
+      { method: 'POST', path: exact('/lesson-plans') },
+      { method: 'GET', path: new RegExp(`^/lesson-plans/${uuid}$`, 'i') },
+      { method: 'PATCH', path: new RegExp(`^/lesson-plans/${uuid}$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/lesson-plans/${uuid}/(?:submit|review)$`, 'i') },
+      { method: 'GET', path: new RegExp(`^/lesson-plans/${uuid}/(?:versions|reviews)$`, 'i') }
+    ],
+    requiredRepositories: ['LessonPlanningService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 25, 51],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_reviewer_segregation',
+      permissions: [
+        'lesson_plans.read',
+        'lesson_plans.manage',
+        'lesson_plans.submit',
+        'lesson_plans.review',
+        'lesson_plans.approve'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/lessonPlanning/lessonPlanning.test.ts'],
+    readinessEvidence: [
+      'forced_rls_lesson_plan_versions_and_review_events',
+      'self_approval_prevention_and_mandatory_rejection_reason'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'academic_analytics',
+    description: 'Real PostgreSQL-backed, tenant-isolated, dependency-aware Academic Analytics engine covering curriculum coverage, subject/class/teacher/term aggregations, role-scoped visibility, snapshot refresh, and audited CSV/JSON exports.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/analytics/overview',
+          '/analytics/coverage',
+          '/analytics/subjects',
+          '/analytics/classes',
+          '/analytics/teachers',
+          '/analytics/terms'
+        )
+      },
+      { method: 'POST', path: exact('/analytics/refresh', '/analytics/export') }
+    ],
+    requiredRepositories: ['AcademicAnalyticsService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 9, 10, 25, 51],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_role_scoped_analytics_visibility',
+      permissions: [
+        'analytics.read',
+        'analytics.export',
+        'analytics.refresh'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/analytics/academicAnalytics.test.ts'],
+    readinessEvidence: [
+      'real_postgresql_aggregations_with_zero_static_fixtures',
+      'explicit_dependency_aware_unavailable_analytics_disclosure'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'sirat_school_auth_public',
+    description: 'School Instance Reusable Authentication Template (SIRAT) pre-session endpoints for portal configuration, instance-bound Google OIDC PKCE/JWKS callback, refresh-token rotation with reuse detection, CMAG password recovery, and policy-gated self-registration.',
+    routes: [
+      { method: 'GET', path: exact('/schools/auth/portal-config') },
+      {
+        method: 'POST',
+        path: exact(
+          '/schools/auth/google/instance/start',
+          '/schools/auth/google/instance/callback',
+          '/schools/auth/refresh',
+          '/schools/auth/recovery/request',
+          '/schools/auth/recovery/complete',
+          '/schools/auth/register'
+        )
+      }
+    ],
+    requiredRepositories: ['SiratAuthService', 'CmagOtpService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 40, 52],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/authorization/siratAuthTemplate.test.ts'],
+    readinessEvidence: [
+      'google_oidc_rs256_jwks_and_redirect_allowlist',
+      'explicit_google_identity_linking_enforced',
+      'refresh_token_rotation_and_reuse_family_revocation',
+      'cmag_backed_password_recovery_and_session_invalidation'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'sirat_school_auth_management',
+    description: 'Authenticated school-instance authentication configuration, explicit Google identity linking, instance session binding validation, re-authentication, password change, school-scoped custom roles, and verified guardian ward isolation.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/schools/auth/config',
+          '/schools/auth/custom-roles',
+          '/schools/auth/guardian/wards'
+        )
+      },
+      { method: 'PATCH', path: exact('/schools/auth/config') },
+      {
+        method: 'POST',
+        path: exact(
+          '/schools/auth/google/link',
+          '/schools/auth/session/validate',
+          '/schools/auth/reauthenticate',
+          '/schools/auth/password/change',
+          '/schools/auth/custom-roles'
+        )
+      }
+    ],
+    requiredRepositories: ['SiratAuthService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 40, 52],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission',
+      permissions: [
+        'auth.config.read',
+        'auth.config.manage',
+        'auth.roles.custom.manage',
+        'auth.google.link',
+        'guardians.read'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/authorization/siratAuthTemplate.test.ts'],
+    readinessEvidence: [
+      'forced_rls_school_auth_configurations',
+      'anti_escalation_custom_roles_and_guardian_ward_isolation',
+      'cross_instance_session_binding_enforcement'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'sirat_central_iam_verification_bridge',
+    description: 'Central IAM privileged identity verification bridge that verifies control-plane privileged authority and approved school relationship without ever bypassing local school-instance authentication or issuing school sessions.',
+    routes: [
+      { method: 'POST', path: exact('/platform/auth/central-iam/verify') }
+    ],
+    requiredRepositories: ['SiratAuthService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 52],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'platform_administrator_central_iam_bridge', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/authorization/siratAuthTemplate.test.ts'],
+    readinessEvidence: [
+      'central_iam_requires_local_login_db_constraint',
+      'central_iam_never_issues_school_session'
     ],
     state: 'ready'
   }

@@ -19,6 +19,8 @@ test('central registry contains stable curriculum, textbook, messaging, and defe
   assert.equal(getCentralSharedService('central_vehicle_tracking')?.provisioningStatus, 'deferred');
   assert.equal(getCentralSharedService('central_messaging')?.availability, 'available');
   assert.equal(getCentralSharedService('central_messaging')?.provisioningStatus, 'provisioned');
+  assert.equal(getCentralSharedService('central_ai_gateway')?.availability, 'available');
+  assert.equal(getCentralSharedService('central_ai_gateway')?.provisioningStatus, 'provisioned');
   assert.deepEqual(getCentralSharedService('central_vehicle_tracking')?.operations, []);
   for (const service of CENTRAL_SHARED_SERVICE_REGISTRY) {
     assert.equal(service.boundary, 'central_shared');
@@ -32,7 +34,7 @@ test('Question Bank and examination services remain school-instance owned', () =
   assert.ok(ARCHITECTURE_BOUNDARIES.school_instance_services.includes('question_bank'));
   assert.ok(ARCHITECTURE_BOUNDARIES.school_instance_services.includes('examinations'));
   assert.deepEqual(ARCHITECTURE_BOUNDARIES.central_shared_services, [
-    'central_curriculum', 'central_textbooks', 'central_vehicle_tracking', 'central_messaging'
+    'central_curriculum', 'central_textbooks', 'central_vehicle_tracking', 'central_messaging', 'central_ai_gateway'
   ]);
 });
 

@@ -138,3 +138,17 @@ provider; credentials stay server-side.
 * Production tenant data: PostgreSQL repositories only (RLS tenant tables).
 * Platform reference data: `production.permissions/roles/role_permissions`, curriculum reference; runtime SELECT-only.
 * Operational evidence/audit: `audit_events`, `application_lifecycle_events`, `invitation_delivery_attempts`.
+
+## 8. School Instance Reusable Authentication Template (SIRAT v1.0.0)
+
+Migration `052_school_instance_reusable_auth_template.sql` and `server/authorization/siratAuthService.ts` complete the reusable, per-instance school authentication foundation (`school_instance_authentication_template` v`1.0.0`) on top of the canonical identity tables above:
+
+* **Mandatory Provisioning Foundation**: Registered in `APPLICATION_TEMPLATE_REGISTRY` as `published` and `provisionable: true` (leaving the legacy draft `SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE` untouched). Automatically provisioned inside `SchoolProvisioningRepository.provision()` and verified by `FeatureProvisioningOrchestrator` (`verify:school_instance_authentication_template@1.0.0`).
+* **Instance-Bound Sessions & Rotating Refresh Tokens**: `user_sessions`, signed tenant tokens, and `session_refresh_tokens` bind sessions to `(tenant_id, application_instance_id, membership_id)`. Refresh tokens rotate on every use; replay of a consumed token revokes the entire token family and parent session.
+* **Explicit Google OIDC Account Linking**: `user_external_identities` enforces cryptographic RS256 JWKS verification, PKCE (`S256`), `state`/`nonce`, and redirect URI allowlisting. Email matching alone never creates accounts, memberships, or privileges; an explicit verified link plus an active membership is required.
+* **Instance-Scoped CMAG OTP**: `CmagOtpService` binds `challengeScope` to `applicationInstanceId` and rejects missing or mismatched instance scopes (`CMAG_APPLICATION_SCOPE_MISMATCH`).
+* **Central IAM Separation**: `central_iam_verifications` (`CHECK (requires_local_login = true)`) records privileged Central IAM verifications without ever issuing a school session or bypassing local school login.
+* **Custom School Roles**: `school_custom_roles` (`CHECK (role_code <> 'super_admin')`) enforces anti-escalation so actors can only grant permissions they already hold.
+
+See `docs/architecture/SIRAT_SCHOOL_INSTANCE_AUTH_TEMPLATE.md` for full operational details and provisioning scripts.
+

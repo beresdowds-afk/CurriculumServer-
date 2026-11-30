@@ -136,16 +136,73 @@ export function extractAuthenticUsage(meta?: GeminiRawResponse['usageMetadata'])
   };
 }
 
+export interface CircuitBreakerSnapshot {
+  state: 'closed' | 'open' | 'half_open';
+  consecutiveFailures: number;
+  failureThreshold: number;
+  cooldownMs: number;
+  openedAt: string | null;
+  nextProbeAt: string | null;
+}
+
 export class GoogleGeminiProviderAdapter implements AiProviderAdapter {
   readonly providerId: AiProviderId = 'GOOGLE_GEMINI';
+  private consecutiveFailures = 0;
+  private circuitOpenedAtMs: number | null = null;
+  private readonly failureThreshold: number;
+  private readonly cooldownMs: number;
 
   constructor(
     private readonly transport: GeminiTransport = defaultGeminiTransport,
-    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env
-  ) {}
+    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env,
+    circuitOptions?: { failureThreshold?: number; cooldownMs?: number }
+  ) {
+    this.failureThreshold = Math.max(1, circuitOptions?.failureThreshold ?? 5);
+    this.cooldownMs = Math.max(1000, circuitOptions?.cooldownMs ?? 30_000);
+  }
 
   getAuthMode(): AiAuthMode {
     return resolveGeminiRuntimeConfig(this.getEnv()).authMode;
+  }
+
+  getCircuitBreakerState(nowMs = Date.now()): CircuitBreakerSnapshot {
+    if (this.circuitOpenedAtMs === null) {
+      return {
+        state: 'closed',
+        consecutiveFailures: this.consecutiveFailures,
+        failureThreshold: this.failureThreshold,
+        cooldownMs: this.cooldownMs,
+        openedAt: null,
+        nextProbeAt: null
+      };
+    }
+    const elapsed = nowMs - this.circuitOpenedAtMs;
+    const state = elapsed >= this.cooldownMs ? 'half_open' : 'open';
+    return {
+      state,
+      consecutiveFailures: this.consecutiveFailures,
+      failureThreshold: this.failureThreshold,
+      cooldownMs: this.cooldownMs,
+      openedAt: new Date(this.circuitOpenedAtMs).toISOString(),
+      nextProbeAt: new Date(this.circuitOpenedAtMs + this.cooldownMs).toISOString()
+    };
+  }
+
+  resetCircuitBreaker(): void {
+    this.consecutiveFailures = 0;
+    this.circuitOpenedAtMs = null;
+  }
+
+  private recordProviderSuccess(): void {
+    this.consecutiveFailures = 0;
+    this.circuitOpenedAtMs = null;
+  }
+
+  private recordProviderFailure(nowMs = Date.now()): void {
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= this.failureThreshold) {
+      this.circuitOpenedAtMs = nowMs;
+    }
   }
 
   async generate(input: AiProviderGenerateInput): Promise<AiProviderGenerateResult> {
@@ -156,6 +213,20 @@ export class GoogleGeminiProviderAdapter implements AiProviderAdapter {
         'GEMINI_API_KEY is not configured and Google Cloud Vertex AI ADC environment is not configured.',
         503,
         { authMode: 'unconfigured' }
+      );
+    }
+
+    const cb = this.getCircuitBreakerState();
+    if (cb.state === 'open') {
+      throw new AiGatewayError(
+        'PROVIDER_UNAVAILABLE',
+        'Central AI Gateway circuit breaker is open due to repeated upstream provider failures.',
+        503,
+        {
+          circuitBreakerState: cb.state,
+          consecutiveFailures: cb.consecutiveFailures,
+          nextProbeAt: cb.nextProbeAt
+        }
       );
     }
 
@@ -194,6 +265,8 @@ export class GoogleGeminiProviderAdapter implements AiProviderAdapter {
           );
         }
 
+        this.recordProviderSuccess();
+
         return {
           rawText,
           modelId: input.modelId,
@@ -204,7 +277,12 @@ export class GoogleGeminiProviderAdapter implements AiProviderAdapter {
         };
       } catch (err) {
         lastError = err;
+        const isValidationOrEmpty = err instanceof AiGatewayError &&
+          (err.code === 'VALIDATION_ERROR' || err.code === 'INVALID_AI_RESPONSE');
         if (isNonRetryableProviderError(err) || attempt === maxAttempts) {
+          if (!isValidationOrEmpty) {
+            this.recordProviderFailure();
+          }
           if (err instanceof AiGatewayError) throw err;
           throw new AiGatewayError(
             'PROVIDER_UNAVAILABLE',

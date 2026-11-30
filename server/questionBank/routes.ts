@@ -375,6 +375,11 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
       }
       const caller = deps.buildGatewayCallerFromTenantReq(req);
       const effectiveType = questionKind === 'theory' ? (questionType || 'theory') : questionKind;
+      const { createHash, randomBytes } = await import('node:crypto');
+      const schoolVariationSeed = createHash('sha256')
+        .update(`${caller.tenantId || 'tenant'}:${caller.applicationInstanceId || 'instance'}:${Date.now()}:${randomBytes(8).toString('hex')}`)
+        .digest('hex')
+        .slice(0, 24);
       const gatewayResult = await deps.centralAiGatewayService.execute<{ questions: any[] }>({
         caller,
         envelope: {
@@ -388,7 +393,9 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
             classGrade,
             topic: topic || (questionKind === 'practical' ? 'Laboratory Practical' : questionKind === 'objective' ? 'General Core Topics' : 'Core Curriculum'),
             count: count || (questionKind === 'objective' ? 3 : 2),
-            questionType: effectiveType
+            questionType: effectiveType,
+            schoolVariationSeed,
+            originalityDirective: `Generate original, school-specific assessment items uniquely tailored for instance variation ${schoolVariationSeed}. Do not reuse canned questions verbatim.`
           },
           correlationId: (req as any).correlationId
         }
@@ -414,17 +421,26 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
           difficulty: item.difficulty || 'Medium',
           cognitiveDemand: item.cognitiveDemand || (questionKind === 'practical' ? 'Analysis' : 'Application'),
           sourceType: 'ai_practice',
-          sourceReference: 'Central AI Gateway Question Bank Generator',
+          sourceReference: `Central AI Gateway Question Bank Generator (seed:${schoolVariationSeed})`,
           creationMethod: 'ai_assisted',
-          reviewStatus: 'pending_review'
+          reviewStatus: 'pending_review',
+          metadata: {
+            schoolVariationSeed,
+            aiGatewayRequestId: gatewayResult.requestId
+          }
         }, actor);
         createdItems.push(saved);
       }
+      const originalityFingerprintSha256 = createHash('sha256')
+        .update(createdItems.map(q => q.stem.trim().toLowerCase()).sort().join('||'))
+        .digest('hex');
       res.json({
         success: true,
         count: createdItems.length,
         questions: createdItems,
         reviewRequired: true,
+        schoolVariationSeed,
+        originalityFingerprintSha256,
         gatewayRequestId: gatewayResult.requestId,
         routing: gatewayResult.routing,
         usage: gatewayResult.usage
@@ -437,6 +453,77 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
       handleInstanceQuestionBankError(req, res, err, `Failed to generate ${questionKind} questions`);
     }
   };
+
+  router.post(
+    '/question-bank/bulk-import',
+    requireInstancePermission(PERMISSIONS.questionBankManage),
+    async (req: Request, res: Response) => {
+      try {
+        const items = Array.isArray(req.body?.items) ? req.body.items : null;
+        if (!items || items.length === 0 || items.length > 200) {
+          res.status(400).json({
+            success: false,
+            error: 'Bulk import requires an items array containing between 1 and 200 questions.',
+            code: 'VALIDATION_ERROR'
+          });
+          return;
+        }
+        const qbService = deps.getService();
+        const tenant = tenantFromReq(req);
+        const instanceId = instanceIdFromReq(req);
+        const actor = actorFromReq(req);
+        const imported = [];
+        const errors: Array<{ index: number; error: string }> = [];
+
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          const subjectReferenceId = item?.subjectReferenceId || item?.subjectId;
+          if (!item || typeof item.stem !== 'string' || !item.stem.trim() || !subjectReferenceId || typeof item.correctAnswer !== 'string' || !item.correctAnswer.trim()) {
+            errors.push({ index: i, error: 'Missing required fields: stem, subjectReferenceId, correctAnswer.' });
+            continue;
+          }
+          try {
+            const saved = await qbService.createQuestion(tenant, instanceId, {
+              categoryId: item.categoryId,
+              subjectReferenceId,
+              classGradeName: item.classGrade || item.classGradeName || 'JSS 1',
+              curriculumVersionId: item.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
+              topicReferenceId: item.topicId || item.topicReferenceId || 'general',
+              learningObjectiveIds: Array.isArray(item.learningObjectiveIds) ? item.learningObjectiveIds : [],
+              questionType: item.questionType || 'objective',
+              stem: item.stem.trim(),
+              options: item.options,
+              correctAnswer: item.correctAnswer.trim(),
+              explanation: item.explanation || '',
+              markingRubric: item.markingRubric,
+              marks: item.marks ?? 2,
+              difficulty: item.difficulty || 'Medium',
+              cognitiveDemand: item.cognitiveDemand || 'Application',
+              sourceType: item.sourceType || 'teacher_authored',
+              sourceReference: item.sourceReference || 'bulk_import',
+              creationMethod: 'imported',
+              reviewStatus: 'pending_review',
+              metadata: item.metadata
+            }, actor);
+            imported.push(saved);
+          } catch (itemErr) {
+            errors.push({ index: i, error: itemErr instanceof Error ? itemErr.message : 'Invalid question item.' });
+          }
+        }
+
+        res.status(imported.length > 0 ? 201 : 400).json({
+          success: imported.length > 0,
+          total: items.length,
+          accepted: imported.length,
+          rejected: errors.length,
+          questions: imported,
+          errors
+        });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to bulk import questions');
+      }
+    }
+  );
 
   router.post('/question-bank/generate-practical', requireInstancePermission(PERMISSIONS.questionBankManage), handleGenerate('practical'));
   router.post('/question-bank/generate-theory', requireInstancePermission(PERMISSIONS.questionBankManage), handleGenerate('theory'));

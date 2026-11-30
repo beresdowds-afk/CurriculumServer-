@@ -128,6 +128,15 @@ export interface ApplicationBuilderConfigurationV1 {
     templateVersion: string;
     settings: Record<string, unknown>;
   }>;
+  authenticationFoundation?: {
+    templateId: 'school_instance_authentication_template';
+    templateVersion: string;
+    mandatory: true;
+    enabledMethods: string[];
+    registrationPolicy: 'invitation_only' | 'approved_self_registration' | 'admin_created_only';
+    loginPolicy: 'standard' | 'mfa_privileged' | 'mfa_all';
+    allowedRedirectUris?: string[];
+  };
 }
 
 export interface SchoolProvisioningRequest {

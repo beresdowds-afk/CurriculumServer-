@@ -125,13 +125,20 @@ export class CentralAiGatewayService {
     return this.getStoreFn().store as InMemoryAiGatewayStore;
   }
 
-  getHealth(): AiGatewayHealthStatus {
+  getHealth(): AiGatewayHealthStatus & {
+    circuitBreaker?: { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null };
+  } {
     const env = this.getEnvFn();
     const cfg = resolveGeminiRuntimeConfig(env);
     const { databaseConfigured } = this.getStoreFn();
     const authMode = this.provider.getAuthMode();
+    const circuit =
+      typeof (this.provider as unknown as { getCircuitBreakerState?: () => { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null } }).getCircuitBreakerState === 'function'
+        ? (this.provider as unknown as { getCircuitBreakerState: () => { state: 'closed' | 'open' | 'half_open'; consecutiveFailures: number; nextProbeAt: string | null } }).getCircuitBreakerState()
+        : undefined;
+    const circuitHealthy = !circuit || circuit.state !== 'open';
     const persistenceReady = databaseConfigured || env.NODE_ENV !== 'production';
-    const gatewayReady = authMode !== 'unconfigured' && persistenceReady;
+    const gatewayReady = authMode !== 'unconfigured' && persistenceReady && circuitHealthy;
     return {
       status: gatewayReady ? 'healthy' : 'degraded',
       gatewayReady,
@@ -144,6 +151,7 @@ export class CentralAiGatewayService {
       registeredApplications: [...REGISTERED_AI_APPLICATIONS],
       registeredCapabilitiesCount: listCapabilitiesForApplication().length,
       databasePersistenceConfigured: databaseConfigured,
+      ...(circuit ? { circuitBreaker: { state: circuit.state, consecutiveFailures: circuit.consecutiveFailures, nextProbeAt: circuit.nextProbeAt } } : {}),
       timestamp: new Date().toISOString()
     };
   }

@@ -2246,6 +2246,310 @@ class UnifiedApiClient {
   }
 
   // =============================================================
+  // SCHOOL INSTANCE REUSABLE AUTHENTICATION TEMPLATE (SIRAT)
+  // =============================================================
+
+  public async getPublicSchoolAuthConfig(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').PublicSchoolAuthPortalConfig> {
+    const query = new URLSearchParams({ tenantId, applicationInstanceId }).toString();
+    const res = await this.request<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').PublicSchoolAuthPortalConfig;
+    }>(`/api/v1/schools/auth/portal-config?${query}`, { method: 'GET' }, 'none');
+    return res.data;
+  }
+
+  public async startInstanceGoogleSso(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    redirectUri: string;
+    intent?: 'login' | 'link_account';
+  }): Promise<{ authorizationUrl: string; state: string; expiresAt: string }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { authorizationUrl: string; state: string; expiresAt: string };
+    }>(
+      '/api/v1/schools/auth/google/instance/start',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async completeInstanceGoogleSso(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    state: string;
+    code: string;
+    redirectUri: string;
+  }): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').RefreshTokenPair & {
+    userId: string;
+    email: string;
+    fullName: string;
+    role: string;
+  }> {
+    const res = await this.request<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').RefreshTokenPair & {
+        userId: string;
+        email: string;
+        fullName: string;
+        role: string;
+      };
+    }>(
+      '/api/v1/schools/auth/google/instance/callback',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    if (res.data?.tenantToken) {
+      this.setSchoolFlowToken(res.data.tenantToken, payload.tenantId);
+    }
+    return res.data;
+  }
+
+  public async refreshSchoolSession(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    refreshToken: string;
+  }): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').RefreshTokenPair> {
+    const res = await this.request<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').RefreshTokenPair;
+    }>(
+      '/api/v1/schools/auth/refresh',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    if (res.data?.tenantToken) {
+      this.setSchoolFlowToken(res.data.tenantToken, payload.tenantId);
+    }
+    return res.data;
+  }
+
+  public async requestPasswordRecovery(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    email: string;
+    preferredChannel?: 'email' | 'sms' | 'whatsapp';
+  }): Promise<{ accepted: true; message: string; challengeId?: string; expiresAt?: string }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { accepted: true; message: string; challengeId?: string; expiresAt?: string };
+    }>(
+      '/api/v1/schools/auth/recovery/request',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async completePasswordRecovery(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    email: string;
+    challengeId: string;
+    code: string;
+    newPassword: string;
+  }): Promise<{ recovered: true; sessionsRevoked: number }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { recovered: true; sessionsRevoked: number };
+    }>(
+      '/api/v1/schools/auth/recovery/complete',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async selfRegisterSchoolUser(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    fullName: string;
+    email: string;
+    password: string;
+    requestedRole: 'parent' | 'student';
+    dateOfBirth?: string;
+  }): Promise<{ registered: true; membershipStatus: 'invited'; role: string; requiresActivation: true }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { registered: true; membershipStatus: 'invited'; role: string; requiresActivation: true };
+    }>(
+      '/api/v1/schools/auth/register',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async getSchoolAuthConfig(
+    applicationInstanceId: string
+  ): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratAuthConfiguration> {
+    const query = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratAuthConfiguration;
+    }>(`/api/v1/schools/auth/config?${query}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async updateSchoolAuthConfig(
+    applicationInstanceId: string,
+    patch: Record<string, unknown>
+  ): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratAuthConfiguration> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratAuthConfiguration;
+    }>('/api/v1/schools/auth/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ applicationInstanceId, ...patch })
+    });
+    return res.data;
+  }
+
+  public async linkGoogleIdentity(payload: {
+    applicationInstanceId: string;
+    idToken: string;
+    expectedNonce: string;
+  }): Promise<{ id: string; provider: 'google'; providerEmail: string; linkedAt: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { id: string; provider: 'google'; providerEmail: string; linkedAt: string };
+    }>('/api/v1/schools/auth/google/link', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async validateInstanceSessionBinding(
+    applicationInstanceId: string
+  ): Promise<{ valid: true; sessionId: string; applicationInstanceId: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { valid: true; sessionId: string; applicationInstanceId: string };
+    }>('/api/v1/schools/auth/session/validate', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId })
+    });
+    return res.data;
+  }
+
+  public async reauthenticateSchoolSession(payload: {
+    applicationInstanceId: string;
+    password: string;
+  }): Promise<{ reauthenticatedAt: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { reauthenticatedAt: string };
+    }>('/api/v1/schools/auth/reauthenticate', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async changeSchoolPassword(payload: {
+    applicationInstanceId: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ changed: true; sessionsRevoked: number }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { changed: true; sessionsRevoked: number };
+    }>('/api/v1/schools/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async listSchoolCustomRoles(applicationInstanceId: string): Promise<Array<{
+    id: string;
+    roleCode: string;
+    displayName: string;
+    description: string;
+    baseRoleCode: string;
+    grantedPermissions: string[];
+    status: string;
+  }>> {
+    const query = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<{
+        id: string;
+        roleCode: string;
+        displayName: string;
+        description: string;
+        baseRoleCode: string;
+        grantedPermissions: string[];
+        status: string;
+      }>;
+    }>(`/api/v1/schools/auth/custom-roles?${query}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async createSchoolCustomRole(payload: {
+    applicationInstanceId: string;
+    roleCode: string;
+    displayName: string;
+    description?: string;
+    baseRoleCode: string;
+    grantedPermissions: string[];
+  }): Promise<{ id: string; roleCode: string; displayName: string; grantedPermissions: string[] }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { id: string; roleCode: string; displayName: string; grantedPermissions: string[] };
+    }>('/api/v1/schools/auth/custom-roles', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async getAuthorizedGuardianWards(applicationInstanceId: string): Promise<Array<{
+    studentId: string;
+    admissionNumber: string;
+    firstName: string;
+    lastName: string;
+    relationshipType: string;
+    lifecycleStatus: string;
+  }>> {
+    const query = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<{
+        studentId: string;
+        admissionNumber: string;
+        firstName: string;
+        lastName: string;
+        relationshipType: string;
+        lifecycleStatus: string;
+      }>;
+    }>(`/api/v1/schools/auth/guardian/wards?${query}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async verifyCentralIamBridge(payload: {
+    tenantId: string;
+    applicationInstanceId: string;
+    targetEmail: string;
+    privilegedRole: 'super_admin' | 'proprietor' | 'principal' | 'ict_system_administrator';
+  }): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').CentralIamVerificationResponse> {
+    const res = await this.request<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').CentralIamVerificationResponse;
+    }>(
+      '/api/v1/platform/auth/central-iam/verify',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'control_plane'
+    );
+    return res.data;
+  }
+
+  // =============================================================
   // SHARED INFRASTRUCTURE METHODS
   // =============================================================
 

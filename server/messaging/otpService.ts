@@ -717,7 +717,8 @@ export class CmagOtpService {
         );
       }
 
-      const challengeScope = `${input.tenantId}:${input.applicationId}:${input.purpose}:${recipientKey}`;
+      const instanceScope = input.applicationInstanceId ? `:${input.applicationInstanceId}` : '';
+      const challengeScope = `${input.tenantId}:${input.applicationId}${instanceScope}:${input.purpose}:${recipientKey}`;
       const otpHash = hashOtpCode(challengeScope, otpCode);
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO production.cmag_auth_otp_challenges (
@@ -893,14 +894,21 @@ export class CmagOtpService {
       if (!row || row.verified_at || row.invalidated_at || row.expires_at.getTime() <= nowMs) {
         throw new CmagOtpError('OTP_CHALLENGE_EXPIRED_OR_INVALID', 'OTP challenge is invalid, expired, or already consumed.', 401);
       }
-      if (input.applicationInstanceId && row.application_instance_id && row.application_instance_id !== input.applicationInstanceId) {
+      if (
+        (row.application_instance_id && row.application_instance_id !== input.applicationInstanceId) ||
+        (!row.application_instance_id && input.applicationInstanceId)
+      ) {
         throw new CmagOtpError('CMAG_APPLICATION_SCOPE_MISMATCH', 'OTP challenge does not belong to this application instance.', 403);
       }
       if (row.attempt_count >= row.max_attempts) {
         throw new CmagOtpError('OTP_ATTEMPTS_EXCEEDED', 'Maximum verification attempts exceeded. Request a new code.', 429);
       }
 
-      const expected = hashOtpCode(`${input.tenantId}:${input.applicationId}:${input.purpose}:${recipientKey}`, code);
+      const instanceScope = row.application_instance_id ? `:${row.application_instance_id}` : '';
+      const expected = hashOtpCode(
+        `${input.tenantId}:${input.applicationId}${instanceScope}:${input.purpose}:${recipientKey}`,
+        code
+      );
       if (!constantTimeDigestEquals(Buffer.from(row.otp_hash), expected)) {
         const nextAttempts = row.attempt_count + 1;
         const exhausted = nextAttempts >= row.max_attempts;

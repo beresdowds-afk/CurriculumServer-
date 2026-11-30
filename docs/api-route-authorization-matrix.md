@@ -96,3 +96,23 @@ external managed kiosk profile integration (`os_kiosk_managed`) rather than a
 browser-enforceable guarantee. Do not remove the question-bank write gate until
 any remaining legacy unready routes have resource-scoped authorization, review,
 audit, and acceptance evidence.
+
+## Seven-Feature Provisioning Readiness Remediation Additions (Migration `051`)
+
+| Capability ID | Routes | Authentication | Tenant Context | Required Permissions |
+| :--- | :--- | :--- | :--- | :--- |
+| `central_shared_service_foundation` (extended) | `GET /api/v1/shared/ai-gateway/(discovery\|health)`, `POST /api/v1/shared/ai-gateway/authorization` | `tenant_user_session` | `transaction_local_tenant` | `shared.ai_gateway.discover`, `shared.ai_gateway.authorize`, `shared.ai_gateway.health` |
+| `student_administration` (extended) | `POST /api/v1/schools/me/students/bulk-import`, `POST /api/v1/schools/me/students/admission-number/next`, `PATCH /api/v1/schools/me/guardians/:id/students/:studentId/consent` | `tenant_user_session` | `transaction_local_tenant` | `students.create`, `guardians.manage` |
+| `question_bank_scoped_writes` (extended) | `POST /api/v1/question-bank/bulk-import` | `tenant_user_session` | `transaction_local_tenant` | `question_bank.manage` |
+| `lesson_planning_approval` | `GET/POST /api/v1/lesson-plans`, `GET/PATCH /api/v1/lesson-plans/:id`, `POST /api/v1/lesson-plans/:id/(submit\|review)`, `GET /api/v1/lesson-plans/:id/(versions\|reviews)` | `tenant_user_session` | `transaction_local_tenant` | `lesson_plans.read`, `lesson_plans.manage`, `lesson_plans.submit`, `lesson_plans.review`, `lesson_plans.approve` |
+| `academic_analytics` | `GET /api/v1/analytics/(overview\|coverage\|subjects\|classes\|teachers\|terms)`, `POST /api/v1/analytics/(refresh\|export)` | `tenant_user_session` | `transaction_local_tenant` | `analytics.read`, `analytics.export`, `analytics.refresh` |
+
+## School Instance Reusable Authentication Template — SIRAT v1.0.0 (Migration `052`)
+
+| Method and route pattern (under `/api/v1`) | Handler/module | Access classification and middleware | Permission | Tenant/resource or application scope | Capability state / effective access | Security regression test |
+|---|---|---|---|---|---|---|
+| `GET /schools/auth/portal-config`; `POST /schools/auth/google/instance/start`, `/schools/auth/google/instance/callback`, `/schools/auth/refresh`, `/schools/auth/recovery/request`, `/schools/auth/recovery/complete`, `/schools/auth/register` | `SiratAuthService` / `createSiratAuthRouter` | Public pre-session school auth portal routes guarded by `authLoginRateLimiter`; PKCE/state/nonce + RS256 JWKS for Google OIDC; CMAG instance-scoped OTP for recovery; refresh token rotation with family reuse revocation | None (pre-session bootstrap) | Bound strictly to `tenantId` and `applicationInstanceId`; Google SSO requires explicit verified `user_external_identities` link + active membership; self-registration blocks privileged roles | `sirat_school_auth_public`: ready (live Google/CMAG delivery depends on configured provider credentials) | `server/authorization/siratAuthTemplate.test.ts`, `src/components/SchoolAuthPortal.test.tsx` |
+| `GET /schools/auth/config`, `/schools/auth/custom-roles`, `/schools/auth/guardian/wards`; `PATCH /schools/auth/config`; `POST /schools/auth/google/link`, `/schools/auth/session/validate`, `/schools/auth/reauthenticate`, `/schools/auth/password/change`, `/schools/auth/custom-roles` | `SiratAuthService` / `createSiratAuthRouter` | Active tenant member (`authenticated` + `activeMembership` + `requirePermission`); `transaction_local_tenant` | `auth.config.read`, `auth.config.manage`, `auth.roles.custom.manage`, `auth.google.link`, `guardians.read` (self-service reauth, password change, and instance validation require active membership) | Forced RLS (`052`); instance-bound session check rejects cross-school token reuse; custom roles block `super_admin` and privilege escalation; guardian wards restricted to verified active links | `sirat_school_auth_management`: ready | `server/authorization/siratAuthTemplate.test.ts` |
+| `POST /platform/auth/central-iam/verify` | `SiratAuthService` / `createSiratAuthRouter` | Verified platform administrator only (`platformAdministrator`, `control_plane_transaction`) | Platform administrator role (`auth.central_iam.verify`) | Control-plane attestation only; persists `central_iam_verifications` with `CHECK (requires_local_login = true)`; returns `sessionIssued: false` and never creates a school session or bypasses local school login | `sirat_central_iam_verification_bridge`: ready | `server/authorization/siratAuthTemplate.test.ts` |
+
+

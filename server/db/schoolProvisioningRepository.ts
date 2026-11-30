@@ -34,6 +34,7 @@ import {
 } from '../../src/data/messagingGatewayFeatureTemplate';
 import { CmagCommunicationEngine } from '../messaging/communicationEngine';
 import { CmagDeliveryEngine } from '../messaging/deliveryEngine';
+import { SiratAuthService } from '../authorization/siratAuthService';
 
 interface ProvisioningRow extends QueryResultRow {
   operation_id: string;
@@ -447,6 +448,47 @@ export class SchoolProvisioningRepository {
             applicationConfiguration.schemaVersion, JSON.stringify(configuration), initiatedBy
           ]
         );
+
+        // Mandatory SIRAT Authentication Foundation: every provisioned school instance
+        // receives its own isolated authentication configuration, CMAG instance scope,
+        // and provisioning readiness verification before the instance can be marked ready.
+        const siratService = new SiratAuthService({ pool: this.pool });
+        const siratAuthSpec = applicationConfiguration.authenticationFoundation;
+        const siratResult = await siratService.provisionSiratFoundationInTransaction(client, {
+          tenantId: tenant.id,
+          schoolId,
+          applicationInstanceId: instanceId,
+          applicationId: input.applicationId,
+          schoolName: input.school.name,
+          customDomain: input.deployment?.requestedCustomDomain,
+          primaryColor: input.school.primaryBrandColor ?? '#1d4ed8',
+          accentColor: input.school.accentBrandColor ?? '#0f766e',
+          supportEmail: input.school.officialContactEmail,
+          supportPhone: input.school.telephone,
+          allowedRedirectUris: siratAuthSpec?.allowedRedirectUris,
+          enabledMethods: siratAuthSpec?.enabledMethods as any,
+          registrationPolicy: siratAuthSpec?.registrationPolicy,
+          loginPolicy: siratAuthSpec?.loginPolicy,
+          actorSubject: initiatedBy
+        });
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 7,
+          stepCode: 'provision_authentication_foundation',
+          stepName: 'Provision & Verify School Authentication Foundation (SIRAT)',
+          status: 'completed',
+          details: {
+            templateId: siratResult.configuration.templateId,
+            templateVersion: siratResult.configuration.templateVersion,
+            verificationPassed: siratResult.verificationPassed,
+            enabledMethods: siratResult.configuration.enabledMethods,
+            registrationPolicy: siratResult.configuration.registrationPolicy,
+            loginPolicy: siratResult.configuration.loginPolicy
+          }
+        });
+
         const logisticsConfiguration =
           applicationConfiguration.featureConfigurations?.feat_logistics_support;
         if (logisticsConfiguration) {

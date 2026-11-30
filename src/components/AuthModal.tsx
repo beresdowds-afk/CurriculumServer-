@@ -105,68 +105,62 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (!isOpen) return null;
 
   // --- Handlers ---
-  const handleEmailSignIn = (e: React.FormEvent) => {
+  const handleEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    if (!resolvedTenantId) {
+      setErrorMsg('Enter your School Tenant ID to authenticate against your school instance.');
+      return;
+    }
     setErrorMsg(null);
     setIsSubmitting(true);
-
-    setTimeout(() => {
-      setIsSubmitting(false);
-      const inputEmail = email.trim().toLowerCase();
-      const matched = allAccounts.find(a => 
-        a.email.toLowerCase() === inputEmail || 
-        (a.alternativeAccessEmail && a.alternativeAccessEmail.toLowerCase() === inputEmail) ||
-        (a.alternativeEmail && a.alternativeEmail.toLowerCase() === inputEmail)
+    try {
+      const response = await unifiedApiClient.loginSchoolAdministrator(
+        resolvedTenantId,
+        email.trim().toLowerCase(),
+        password
       );
-      if (matched) {
-        // If MFA required for this account
-        if (matched.mfaEnabled) {
-          setMode('mfa_challenge');
-          return;
-        }
-        onLoginSuccess(matched, 'email_password');
-        setSuccessMsg(`Welcome back, ${matched.fullName}!`);
-        setTimeout(() => {
-          onClose();
-        }, 1000);
-      } else {
-        // Create demo sign in
-        setErrorMsg('Invalid email or password. Please use a registered school account or try Quick Switch.');
+      if ('mfaRequired' in response && response.mfaRequired) {
+        setMode('mfa_challenge');
+        return;
       }
-    }, 600);
+      const inputEmail = email.trim().toLowerCase();
+      const matched =
+        allAccounts.find(a => a.email.toLowerCase() === inputEmail) || {
+          ...currentAccount,
+          email: inputEmail,
+          lastLoginAt: new Date().toISOString(),
+          lastLoginMethod: 'email_password' as const
+        };
+      onLoginSuccess(matched, 'email_password');
+      setSuccessMsg(`Authenticated into school instance as ${matched.fullName}.`);
+      onClose();
+    } catch (err) {
+      const candidate = err as { error?: string; message?: string };
+      setErrorMsg(candidate?.error || candidate?.message || 'Invalid credentials or inactive school membership.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleGoogleSignIn = (targetAccount?: UserAuthAccount) => {
+  const handleGoogleSignIn = async () => {
+    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    if (!resolvedTenantId) {
+      setErrorMsg('Enter your School Tenant ID before starting Google Workspace OIDC sign-in.');
+      return;
+    }
     setGoogleAuthLoading(true);
     setErrorMsg(null);
-
-    setTimeout(() => {
+    try {
+      const redirectUri = `${window.location.origin}${window.location.pathname}?oidc_callback=1`;
+      const started = await unifiedApiClient.startGoogleOidcSignIn(resolvedTenantId, redirectUri);
+      window.location.assign(started.authorizationUrl);
+    } catch (err) {
+      const candidate = err as { error?: string; message?: string };
+      setErrorMsg(candidate?.error || candidate?.message || 'Google OIDC sign-in could not be started for this school instance.');
+    } finally {
       setGoogleAuthLoading(false);
-      const selectedLower = selectedGoogleEmail.toLowerCase();
-      const acc = targetAccount || allAccounts.find(a => 
-        (a.googleEmail && a.googleEmail.toLowerCase() === selectedLower) ||
-        a.email.toLowerCase() === selectedLower ||
-        (a.alternativeAccessEmail && a.alternativeAccessEmail.toLowerCase() === selectedLower)
-      ) || allAccounts[0];
-      
-      const updated: UserAuthAccount = {
-        ...acc,
-        isGoogleLinked: true,
-        isEmailVerified: true,
-        googleEmail: selectedGoogleEmail,
-        lastLoginAt: new Date().toISOString(),
-        lastLoginMethod: 'google_sso'
-      };
-
-      onUpdateAccount(updated);
-      onLoginSuccess(updated, 'google_sso');
-      if (onLinkGoogleSuccess) onLinkGoogleSuccess(updated);
-      
-      setSuccessMsg(`Authenticated via Google SSO (${selectedGoogleEmail})!`);
-      setTimeout(() => {
-        onClose();
-      }, 900);
-    }, 750);
+    }
   };
 
   const formatE164Phone = () => {
@@ -441,17 +435,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 </div>
                 <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
-                  <span>Authorized for school staff and administrators</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail('principal@curriculumflow.edu.ng');
-                      setPassword('AdminRootPass#2026');
-                    }}
-                    className="text-purple-400 hover:text-purple-300 font-medium"
-                  >
-                    Auto-fill Principal Admin
-                  </button>
+                  <span>Independent authentication for this school instance only</span>
                 </div>
               </div>
 

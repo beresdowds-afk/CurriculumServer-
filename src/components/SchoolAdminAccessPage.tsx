@@ -5,11 +5,14 @@ import type {
   SchoolMfaChallengeResponse
 } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
+import { SchoolAuthPortal } from './SchoolAuthPortal';
+import type { PublicSchoolAuthPortalConfig } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 
 interface SchoolAdminAccessPageProps {
   activationToken?: string;
   invitationToken?: string;
   initialTenantId?: string;
+  applicationInstanceId?: string;
 }
 
 const OIDC_TENANT_STORAGE_KEY = 'cf_oidc_pending_tenant';
@@ -18,9 +21,11 @@ const OIDC_REDIRECT_STORAGE_KEY = 'cf_oidc_pending_redirect';
 export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   activationToken,
   invitationToken,
-  initialTenantId = ''
+  initialTenantId = '',
+  applicationInstanceId = ''
 }) => {
   const [tenantId, setTenantId] = useState(initialTenantId);
+  const [siratPortalConfig, setSiratPortalConfig] = useState<PublicSchoolAuthPortalConfig | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -45,6 +50,14 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     const timer = setInterval(() => setOtpCooldown(prev => Math.max(0, prev - 1)), 1000);
     return () => clearInterval(timer);
   }, [otpCooldown]);
+
+  useEffect(() => {
+    if (!initialTenantId || !applicationInstanceId) return;
+    unifiedApiClient
+      .getPublicSchoolAuthConfig(initialTenantId, applicationInstanceId)
+      .then(cfg => setSiratPortalConfig(cfg))
+      .catch(() => setSiratPortalConfig(null));
+  }, [initialTenantId, applicationInstanceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -304,6 +317,31 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   };
 
   const fieldClass = 'w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white outline-none focus:border-purple-400';
+
+  if (siratPortalConfig && !school) {
+    return (
+      <SchoolAuthPortal
+        config={siratPortalConfig}
+        initialScreen={
+          activationToken
+            ? 'account_activation'
+            : invitationToken
+              ? 'invitation_acceptance'
+              : 'school_login'
+        }
+        activationToken={activationToken}
+        invitationToken={invitationToken}
+        onAuthenticated={async () => {
+          try {
+            const currentSchool = await unifiedApiClient.getMySchool();
+            setSchool(currentSchool);
+          } catch {
+            // Session active; portal displays confirmation.
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-8 text-white">

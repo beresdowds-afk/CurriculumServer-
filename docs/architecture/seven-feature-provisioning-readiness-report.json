@@ -1,0 +1,164 @@
+{
+  "reportVersion": "1.0.0",
+  "remediationTitle": "Curriculum Server — Seven Feature Provisioning Readiness Remediation",
+  "migrationVersion": 51,
+  "lifecycleStates": [
+    "NOT_IMPLEMENTED",
+    "IMPLEMENTED",
+    "REGISTERED",
+    "TEMPLATE_READY",
+    "DEPENDENCIES_READY",
+    "ACCEPTANCE_PASSED",
+    "PROVISIONABLE",
+    "PROVISIONING",
+    "PROVISIONED",
+    "ACTIVE",
+    "FAILED",
+    "SUSPENDED",
+    "DEPRECATED"
+  ],
+  "externallyBlockedVerifications": [
+    "Live PostgreSQL 16 execution against provisioned RDS/Cloud SQL instance (DATABASE_URL not present in build sandbox)",
+    "Live Google Gemini API inference probe (GEMINI_API_KEY not present in build sandbox; adapter fails closed without synthetic outputs)"
+  ],
+  "features": [
+    {
+      "featureNumber": 2,
+      "featureId": "feat_student_registration",
+      "name": "Student & Guardian Registration",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_student_registration",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity"],
+      "optionalDependencies": ["central_messaging"],
+      "conditionalDependencies": [],
+      "requiredMigrations": [9, 34, 51],
+      "acceptanceTests": [
+        "server/db/prompt1Administration.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 5,
+      "featureId": "ai_curriculum_advisor",
+      "name": "AI Curriculum Advisor",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_ai_curriculum_advisor",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity", "central_ai_gateway"],
+      "optionalDependencies": ["central_curriculum"],
+      "conditionalDependencies": [],
+      "requiredMigrations": [14, 25, 51],
+      "acceptanceTests": [
+        "server/ai/centralAiGateway.test.ts",
+        "server/sharedServices/centralAiGatewaySharedService.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 6,
+      "featureId": "feat_lesson_planning_approval",
+      "name": "Lesson Planning and Approval",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_lesson_planning_approval",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity"],
+      "optionalDependencies": ["central_messaging", "feat_central_storage_services"],
+      "conditionalDependencies": [
+        { "targetId": "central_ai_gateway", "condition": "settings.enableAiDrafting === true" }
+      ],
+      "requiredMigrations": [8, 10, 25, 51],
+      "acceptanceTests": [
+        "server/lessonPlanning/lessonPlanning.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 7,
+      "featureId": "feat_teacher_delivery_tracking",
+      "name": "Teacher Delivery Tracking",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_teacher_delivery_tracking",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity"],
+      "optionalDependencies": ["feat_lesson_planning_approval", "central_curriculum"],
+      "conditionalDependencies": [],
+      "requiredMigrations": [25],
+      "acceptanceTests": [
+        "server/teachingEvidence/teachingEvidence.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 11,
+      "featureId": "feat_question_bank",
+      "name": "Question Bank",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_question_bank",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity"],
+      "optionalDependencies": ["feat_cbt_examination", "feat_teacher_delivery_tracking"],
+      "conditionalDependencies": [
+        { "targetId": "central_ai_gateway", "condition": "settings.enableAiQuestionGeneration === true" }
+      ],
+      "requiredMigrations": [8, 10, 15, 25, 35, 51],
+      "acceptanceTests": [
+        "server/questionBank/instanceQuestionBank.test.ts",
+        "server/questionBank/instanceQuestionBankRoutes.integration.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 16,
+      "featureId": "feat_academic_analytics",
+      "name": "Academic Analytics",
+      "ownership": "curriculum_flow",
+      "templateId": "tpl_academic_analytics",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": ["feat_school_administration_identity"],
+      "optionalDependencies": [
+        "feat_teacher_delivery_tracking",
+        "feat_lesson_planning_approval",
+        "feat_question_bank",
+        "feat_results_processing"
+      ],
+      "conditionalDependencies": [],
+      "requiredMigrations": [8, 9, 10, 25, 51],
+      "acceptanceTests": [
+        "server/analytics/academicAnalytics.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    },
+    {
+      "featureNumber": 30,
+      "featureId": "central_ai_gateway",
+      "name": "Central AI Gateway",
+      "ownership": "curriculum_server",
+      "templateId": "tpl_central_ai_gateway",
+      "templateVersion": "1.0.0",
+      "lifecycleState": "PROVISIONABLE",
+      "provisionable": true,
+      "mandatoryDependencies": [],
+      "optionalDependencies": [],
+      "conditionalDependencies": [],
+      "requiredMigrations": [14, 40, 51],
+      "acceptanceTests": [
+        "server/sharedServices/registry.test.ts",
+        "server/sharedServices/centralAiGatewaySharedService.test.ts",
+        "server/features/sevenFeaturesProvisioningAndIsolation.test.ts"
+      ]
+    }
+  ]
+}

@@ -20,6 +20,14 @@ import { CentralTextbookError } from './server/textbooks/centralTextbookReposito
 import { InstanceQuestionBankService } from './server/questionBank/instanceQuestionBankService';
 import { InstanceQuestionBankError } from './server/questionBank/instanceQuestionBankRepository';
 import { createQuestionBankRouter } from './server/questionBank/routes';
+import { LessonPlanningService } from './server/lessonPlanning/lessonPlanningService';
+import { createLessonPlanningRouter } from './server/lessonPlanning/routes';
+import { AcademicAnalyticsService } from './server/analytics/academicAnalyticsService';
+import { createAcademicAnalyticsRouter } from './server/analytics/routes';
+import {
+  StudentRegistrationExtensionsService,
+  StudentRegistrationExtensionError
+} from './server/students/registrationExtensionsService';
 import { createApplicationInstancePermissionGuard, extractApplicationInstanceId } from './server/authorization/applicationInstanceScope';
 import { TeachingEvidenceService } from './server/teachingEvidence/teachingEvidenceService';
 import { TeachingEvidenceError } from './server/teachingEvidence/teachingEvidenceTypes';
@@ -108,6 +116,7 @@ import { authenticateAiRequest } from './server/ai/authAndEntitlement';
 import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/ai/modelConfig';
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
+import { createSiratAuthRouter } from './server/authorization/siratRoutes';
 import { CmagEventHooks } from './server/messaging/eventHooks';
 import { createFeaturesRouter } from './server/features/routes';
 import { createRemedialRouter } from './server/remedial/routes';
@@ -3029,6 +3038,48 @@ app.use(
   })
 );
 
+let lessonPlanningServiceSingleton: LessonPlanningService | null = null;
+const getLessonPlanningService = () => {
+  if (!lessonPlanningServiceSingleton) {
+    lessonPlanningServiceSingleton = new LessonPlanningService(postgresRuntime.getPool());
+  }
+  return lessonPlanningServiceSingleton;
+};
+
+let academicAnalyticsServiceSingleton: AcademicAnalyticsService | null = null;
+const getAcademicAnalyticsService = () => {
+  if (!academicAnalyticsServiceSingleton) {
+    academicAnalyticsServiceSingleton = new AcademicAnalyticsService(postgresRuntime.getPool());
+  }
+  return academicAnalyticsServiceSingleton;
+};
+
+let studentRegistrationExtensionsSingleton: StudentRegistrationExtensionsService | null = null;
+const getStudentRegistrationExtensionsService = () => {
+  if (!studentRegistrationExtensionsSingleton) {
+    studentRegistrationExtensionsSingleton = new StudentRegistrationExtensionsService(postgresRuntime.getPool());
+  }
+  return studentRegistrationExtensionsSingleton;
+};
+
+app.use(
+  '/api/v1',
+  createLessonPlanningRouter({
+    getService: getLessonPlanningService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+app.use(
+  '/api/v1',
+  createAcademicAnalyticsRouter({
+    getService: getAcademicAnalyticsService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
 // -------------------------------------------------------------
 // PHASE A: TEACHER ACADEMIC PROGRESS AUTHORITY & EVIDENCE ROUTES
 // -------------------------------------------------------------
@@ -4551,7 +4602,8 @@ const sharedServiceApiPaths: Record<CentralSharedServiceId, string> = {
   central_curriculum: '/api/v1/shared/curriculum',
   central_textbooks: '/api/v1/shared/textbooks',
   central_vehicle_tracking: '/api/v1/shared/vehicle-tracking',
-  central_messaging: '/api/v1/shared/messaging'
+  central_messaging: '/api/v1/shared/messaging',
+  central_ai_gateway: '/api/v1/shared/ai-gateway'
 };
 
 for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServiceId[]) {
@@ -5759,6 +5811,18 @@ app.use('/api/v1', cmagRouters.authOtpRouter, cmagRouters.webhookRouter);
 app.use('/api/v1/platform/messaging', cmagRouters.platformRouter);
 app.use('/api/v1/messaging', cmagRouters.tenantRouter);
 
+const siratAuth = createSiratAuthRouter({
+  getPool: () => postgresRuntime.getPool(),
+  isConfigured: () => postgresRuntime.configured,
+  getDeliveryEngine: () => cmagRouters.getDeliveryEngine(),
+  authorizationMiddleware
+});
+app.use('/api/v1/schools/auth/google/instance', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/refresh', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/recovery', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/register', authLoginRateLimiter);
+app.use('/api/v1', siratAuth.router);
+
 app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
@@ -5844,6 +5908,59 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
       timestamp: new Date().toISOString()
     });
   } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/students/admission-number/next', schoolAdministrationGuards.studentCreate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const data = await getStudentRegistrationExtensionsService().generateSchoolAdmissionNumber(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`,
+      typeof body.prefix === 'string' ? body.prefix : 'ADM'
+    );
+    res.status(201).json({
+      success: true,
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.studentCreate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const data = await getStudentRegistrationExtensionsService().bulkImportStudents(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      rows as any[],
+      typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`
+    );
+    res.status(201).json({
+      success: true,
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
     schoolAdministrationFailure(req, res, error);
   }
 });
@@ -6216,6 +6333,31 @@ app.post('/api/v1/schools/me/guardians/:guardianId/students', schoolAdministrati
     );
     res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.patch('/api/v1/schools/me/guardians/:guardianId/students/:studentId/consent', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const data = await getStudentRegistrationExtensionsService().updateGuardianConsent(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      req.params.guardianId,
+      req.params.studentId,
+      {
+        consentGranted: Boolean(body.consentGranted),
+        ...(typeof body.consentNotes === 'string' ? { consentNotes: body.consentNotes } : {})
+      }
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
     schoolAdministrationFailure(req, res, error);
   }
 });

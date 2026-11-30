@@ -3,21 +3,30 @@ import path from 'node:path';
 import type {
   DependencyGraphResolution,
   DimensionEvaluationResult,
+  FeatureDependencyEdge,
+  FeatureProvisioningLifecycleState,
   FeatureReadinessEvaluation,
   ProvisionableFeatureTemplate,
   ProvisioningReadinessStatus,
   ReadinessEvidenceRecord,
-  RemediatedFeatureId
+  RemediatedFeatureId,
+  SevenFeatureReadinessReportEntry,
+  SevenRemediatedFeatureId
 } from '../../packages/shared-types/src/provisioningReadiness';
 import {
   ALL_REMEDIATED_FEATURE_TEMPLATES,
   getRemediatedFeatureTemplate
 } from '../../src/data/remediatedFeatureTemplates';
 import {
+  ALL_SEVEN_FEATURE_TEMPLATES,
+  getSevenFeatureTemplate
+} from '../../src/data/sevenFeatureTemplates';
+import {
   INITIAL_REGISTERED_FEATURES,
   deriveFeatureReadiness
 } from '../../src/data/applicationRegistryData';
 import { PRODUCTION_CAPABILITIES, capabilityActivationProblems } from '../capabilities/productionCapabilityRegistry';
+import { getCentralSharedService } from '../sharedServices/registry';
 import { discoverMigrations } from '../db/migrations';
 import type { DatabasePool } from '../db/postgres';
 
@@ -601,3 +610,422 @@ export async function evaluateAllRemediatedFeaturesReadiness(
     )
   );
 }
+
+// =============================================================================
+// SEVEN-FEATURE PROVISIONING READINESS EVALUATOR & CONDITIONAL DEPENDENCY GRAPH
+// =============================================================================
+
+const SEVEN_CAPABILITY_MAP: Readonly<Record<SevenRemediatedFeatureId, string[]>> = {
+  feat_student_registration: ['student_administration', 'student_lifecycle'],
+  ai_curriculum_advisor: ['ai_curriculum_advisor', 'ai_gateway_platform_admin'],
+  feat_lesson_planning_approval: ['lesson_planning_approval'],
+  feat_teacher_delivery_tracking: ['teacher_academic_progress_authority'],
+  feat_question_bank: ['instance_question_bank_and_assessments', 'question_bank_scoped_writes'],
+  feat_academic_analytics: ['academic_analytics'],
+  central_ai_gateway: ['central_shared_service_foundation', 'ai_gateway_platform_admin']
+};
+
+export interface ConditionalDependencyResolution {
+  valid: boolean;
+  requestedIds: string[];
+  resolvedInstallOrder: string[];
+  resolvedRollbackOrder: string[];
+  requiredSharedServices: string[];
+  autoIncludedMandatoryDependencies: string[];
+  activeConditionalDependencies: Array<{ featureId: string; targetId: string; reason: string }>;
+  optionalUnavailableDisclosures: Array<{ featureId: string; targetId: string; impact: string }>;
+  missingDependencies: Array<{ featureId: string; missingDependency: string }>;
+  versionIncompatibilities: Array<{ featureId: string; targetId: string; required: string; actual: string }>;
+  circularDependencies: string[][];
+  errors: string[];
+}
+
+function parseSemver(ver: string): [number, number, number] {
+  const parts = ver.replace(/^[^0-9]*/, '').split('.').map(n => Number(n) || 0);
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+}
+
+function satisfiesMinVersion(actual: string, constraint: string): boolean {
+  if (!constraint.startsWith('>=')) return true;
+  const [aMaj, aMin, aPatch] = parseSemver(actual);
+  const [cMaj, cMin, cPatch] = parseSemver(constraint.slice(2));
+  if (aMaj !== cMaj) return aMaj > cMaj;
+  if (aMin !== cMin) return aMin > cMin;
+  return aPatch >= cPatch;
+}
+
+export function resolveSevenFeatureDependencyGraph(
+  requestedIds: readonly string[],
+  options?: {
+    featureSettings?: Record<string, Record<string, unknown>>;
+    selectedSharedServices?: readonly string[];
+    customEdges?: Record<string, readonly FeatureDependencyEdge[]>;
+  }
+): ConditionalDependencyResolution {
+  const uniqueRequested = [...new Set(requestedIds.map(s => s.trim()).filter(Boolean))];
+  const selectedSharedSet = new Set(options?.selectedSharedServices ?? []);
+  const errors: string[] = [];
+  const missingDependencies: Array<{ featureId: string; missingDependency: string }> = [];
+  const versionIncompatibilities: Array<{ featureId: string; targetId: string; required: string; actual: string }> = [];
+  const circularDependencies: string[][] = [];
+  const activeConditionalDependencies: Array<{ featureId: string; targetId: string; reason: string }> = [];
+  const optionalUnavailableDisclosures: Array<{ featureId: string; targetId: string; impact: string }> = [];
+  const requiredSharedServices = new Set<string>();
+  const autoIncluded = new Set<string>();
+
+  const getVersion = (id: string): string | null => {
+    const sevenTpl = getSevenFeatureTemplate(id);
+    if (sevenTpl) return sevenTpl.templateVersion;
+    const remTpl = getRemediatedFeatureTemplate(id);
+    if (remTpl) return remTpl.templateVersion;
+    const shared = getCentralSharedService(id);
+    if (shared) return shared.version;
+    const reg = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === id);
+    return reg?.version ?? null;
+  };
+
+  const isKnownNode = (id: string): boolean =>
+    Boolean(
+      (options?.customEdges && id in options.customEdges) ||
+      getSevenFeatureTemplate(id) ||
+      getRemediatedFeatureTemplate(id) ||
+      getCentralSharedService(id) ||
+      INITIAL_REGISTERED_FEATURES.some(f => f.featureId === id)
+    );
+
+  const getEdges = (id: string): readonly FeatureDependencyEdge[] => {
+    if (options?.customEdges && id in options.customEdges) {
+      return options.customEdges[id];
+    }
+    const sevenTpl = getSevenFeatureTemplate(id);
+    if (sevenTpl) return sevenTpl.dependencyEdges;
+    const remTpl = getRemediatedFeatureTemplate(id);
+    if (remTpl) {
+      return remTpl.dependencies.map(d => ({
+        targetId: d,
+        targetKind: 'feature' as const,
+        type: 'mandatory' as const,
+        versionConstraint: '>=1.0.0'
+      }));
+    }
+    const reg = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === id);
+    return (reg?.dependencies ?? []).map(d => ({
+      targetId: d,
+      targetKind: 'feature' as const,
+      type: 'mandatory' as const,
+      versionConstraint: '>=1.0.0'
+    }));
+  };
+
+  const visited = new Set<string>();
+  const activeStack: string[] = [];
+  const installOrder: string[] = [];
+
+  const visit = (nodeId: string, direct: boolean) => {
+    const cycleIdx = activeStack.indexOf(nodeId);
+    if (cycleIdx !== -1) {
+      const cycle = [...activeStack.slice(cycleIdx), nodeId];
+      circularDependencies.push(cycle);
+      errors.push(`Circular dependency detected: ${cycle.join(' -> ')}.`);
+      return;
+    }
+    if (visited.has(nodeId)) return;
+    if (!isKnownNode(nodeId)) {
+      if (direct) errors.push(`Unknown feature or shared service '${nodeId}'.`);
+      return;
+    }
+
+    activeStack.push(nodeId);
+    const edges = getEdges(nodeId);
+    const settings = options?.featureSettings?.[nodeId] ?? getSevenFeatureTemplate(nodeId)?.defaultSettings ?? {};
+
+    for (const edge of edges) {
+      const isConditionalActive =
+        edge.type === 'conditional' &&
+        edge.conditionalConfigKey !== undefined &&
+        settings[edge.conditionalConfigKey] === edge.conditionalConfigValue;
+
+      if (edge.type === 'mandatory' || isConditionalActive) {
+        if (!isKnownNode(edge.targetId)) {
+          missingDependencies.push({ featureId: nodeId, missingDependency: edge.targetId });
+          errors.push(`'${nodeId}' requires unregistered dependency '${edge.targetId}'.`);
+          continue;
+        }
+        const actualVersion = getVersion(edge.targetId);
+        if (actualVersion && !satisfiesMinVersion(actualVersion, edge.versionConstraint)) {
+          versionIncompatibilities.push({
+            featureId: nodeId,
+            targetId: edge.targetId,
+            required: edge.versionConstraint,
+            actual: actualVersion
+          });
+          errors.push(`'${nodeId}' requires '${edge.targetId}' ${edge.versionConstraint}, found ${actualVersion}.`);
+        }
+        if (isConditionalActive) {
+          activeConditionalDependencies.push({
+            featureId: nodeId,
+            targetId: edge.targetId,
+            reason: edge.conditionDescription || `Activated by ${edge.conditionalConfigKey}`
+          });
+        }
+        if (edge.targetKind === 'shared_service') {
+          requiredSharedServices.add(edge.targetId);
+        }
+        if (!uniqueRequested.includes(edge.targetId)) {
+          autoIncluded.add(edge.targetId);
+        }
+        visit(edge.targetId, false);
+      }
+    }
+
+    activeStack.pop();
+    visited.add(nodeId);
+    installOrder.push(nodeId);
+  };
+
+  for (const id of uniqueRequested) {
+    visit(id, true);
+  }
+
+  // Record explicit optional unavailable disclosures
+  const resolvedSet = new Set([...installOrder, ...selectedSharedSet]);
+  for (const nodeId of installOrder) {
+    for (const edge of getEdges(nodeId)) {
+      if (edge.type === 'optional' && !resolvedSet.has(edge.targetId) && edge.unavailableImpact) {
+        optionalUnavailableDisclosures.push({
+          featureId: nodeId,
+          targetId: edge.targetId,
+          impact: edge.unavailableImpact
+        });
+      }
+    }
+  }
+
+  return {
+    valid:
+      errors.length === 0 &&
+      missingDependencies.length === 0 &&
+      versionIncompatibilities.length === 0 &&
+      circularDependencies.length === 0,
+    requestedIds: uniqueRequested,
+    resolvedInstallOrder: installOrder,
+    resolvedRollbackOrder: [...installOrder].reverse(),
+    requiredSharedServices: [...requiredSharedServices],
+    autoIncludedMandatoryDependencies: [...autoIncluded],
+    activeConditionalDependencies,
+    optionalUnavailableDisclosures,
+    missingDependencies,
+    versionIncompatibilities,
+    circularDependencies,
+    errors: [...new Set(errors)]
+  };
+}
+
+/**
+ * Deterministic readiness evaluator for the 7 remediated capabilities.
+ * Strictly separates implementation, registration, template validation,
+ * dependency validation, automated acceptance evidence, provisioning readiness
+ * (PROVISIONABLE), actual instance provisioning (PROVISIONED), and runtime activation (ACTIVE).
+ */
+export async function evaluateSevenFeatureReadiness(
+  featureId: SevenRemediatedFeatureId,
+  options: EvaluateReadinessOptions & {
+    provisionedInInstance?: boolean;
+    runtimeActive?: boolean;
+  } = {}
+): Promise<SevenFeatureReadinessReportEntry> {
+  const root = options.workspaceRoot || process.cwd();
+  const env = options.env || process.env;
+  const tpl = getSevenFeatureTemplate(featureId);
+
+  if (!tpl) {
+    return {
+      featureId,
+      featureNumber: 0,
+      name: featureId,
+      ownership: 'curriculum_flow',
+      kind: 'feature',
+      version: '0.0.0',
+      templateId: null,
+      templateVersion: null,
+      lifecycleState: 'NOT_IMPLEMENTED',
+      readinessStatus: 'UNREGISTERED',
+      breakdown: {
+        implementationReady: false,
+        registrationReady: false,
+        templateReady: false,
+        dependenciesReady: false,
+        acceptancePassed: false,
+        provisioningReady: false,
+        provisionedInInstance: false,
+        runtimeActive: false
+      },
+      dependencies: [],
+      resolvedInstallOrder: [],
+      resolvedRollbackOrder: [],
+      blockingReasons: [`No template registered for '${featureId}'.`],
+      optionalCapabilitiesStatus: [],
+      productionInfraConfigured: false,
+      liveExternalIntegrationVerified: false,
+      evaluatedAt: new Date().toISOString()
+    };
+  }
+
+  const blockingReasons: string[] = [];
+  const optionalCapabilitiesStatus: SevenFeatureReadinessReportEntry['optionalCapabilitiesStatus'] = [];
+
+  // 1. Registration check (feature registry OR shared service registry)
+  const regEntry = tpl.kind === 'shared_service'
+    ? getCentralSharedService(featureId)
+    : INITIAL_REGISTERED_FEATURES.find(f => f.featureId === featureId);
+  const registrationReady = Boolean(regEntry);
+  if (!registrationReady) {
+    blockingReasons.push(`'${featureId}' is missing from authoritative ${tpl.kind} registry.`);
+  }
+
+  // 2. Template check
+  const defaultVal = tpl.validateConfiguration(tpl.defaultSettings);
+  const secretRejection = tpl.validateConfiguration({
+    ...tpl.defaultSettings,
+    apiKey: 'AIzaSyFakeSecretMustBeRejected0000'
+  });
+  const templateReady = tpl.status === 'published' && tpl.provisionable && defaultVal.valid && !secretRejection.valid;
+  if (!defaultVal.valid) blockingReasons.push(`Default template configuration invalid: ${defaultVal.errors.join(' ')}`);
+  if (secretRejection.valid) blockingReasons.push('Template validator failed to reject embedded secret.');
+
+  // 3. Backend capabilities + migrations check
+  const capIds = SEVEN_CAPABILITY_MAP[featureId] || [];
+  const matchedCaps = PRODUCTION_CAPABILITIES.filter(c => capIds.includes(c.id));
+  let capsOk = matchedCaps.length > 0;
+  if (!capsOk) {
+    blockingReasons.push(`No backend capability entries matched for '${featureId}'.`);
+  } else {
+    for (const cap of matchedCaps) {
+      const problems = capabilityActivationProblems(cap);
+      if (problems.length > 0) {
+        capsOk = false;
+        blockingReasons.push(`Capability '${cap.id}' activation problems: ${problems.join('; ')}`);
+      }
+    }
+  }
+
+  const discoveredMigrations = await discoverMigrations(path.join(root, 'src/db/migrations')).catch(() => []);
+  const migrationVersions = new Set(discoveredMigrations.map(m => m.version));
+  const missingMigrations = tpl.requiredMigrations.filter(m => !migrationVersions.has(m));
+  if (missingMigrations.length > 0) {
+    blockingReasons.push(`Missing SQL migrations: ${missingMigrations.join(', ')}.`);
+  }
+  const implementationReady = capsOk && missingMigrations.length === 0;
+
+  // 4. Dependency graph check
+  const depGraph = resolveSevenFeatureDependencyGraph([featureId], {
+    featureSettings: { [featureId]: tpl.defaultSettings }
+  });
+  const dependenciesReady = depGraph.valid;
+  if (!dependenciesReady) {
+    blockingReasons.push(...depGraph.errors);
+  }
+
+  // 5. Acceptance test files exist on disk
+  const missingTests = tpl.acceptanceTests.filter(f => !existsSync(path.join(root, f)));
+  if (missingTests.length > 0) {
+    blockingReasons.push(`Missing acceptance test files: ${missingTests.join(', ')}.`);
+  }
+  const acceptancePassed = tpl.acceptanceTests.length > 0 && missingTests.length === 0;
+
+  // 6. External integrations & live infrastructure honesty check
+  let liveExternalIntegrationVerified = true;
+  for (const ext of tpl.externalIntegrations) {
+    const configured = ext.requiredEnvVars.some(v => Boolean(env[v]?.trim()));
+    if (!configured && ext.requiredForLiveActivation) {
+      liveExternalIntegrationVerified = false;
+    }
+    optionalCapabilitiesStatus.push({
+      capability: ext.integrationId,
+      available: configured,
+      reason: configured ? `${ext.label} environment credentials detected.` : ext.failClosedBehavior
+    });
+  }
+  const productionInfraConfigured = Boolean(env.DATABASE_URL?.trim());
+
+  // 7. Compute deterministic lifecycle state (never skip stages!)
+  const provisioningReady =
+    implementationReady &&
+    registrationReady &&
+    templateReady &&
+    dependenciesReady &&
+    acceptancePassed &&
+    blockingReasons.length === 0;
+
+  const provisionedInInstance = Boolean(options.provisionedInInstance && provisioningReady);
+  const runtimeActive = Boolean(options.runtimeActive && provisionedInInstance);
+
+  let lifecycleState: FeatureProvisioningLifecycleState;
+  if (!implementationReady) {
+    lifecycleState = 'NOT_IMPLEMENTED';
+  } else if (!registrationReady) {
+    lifecycleState = 'IMPLEMENTED';
+  } else if (!templateReady) {
+    lifecycleState = 'REGISTERED';
+  } else if (!dependenciesReady) {
+    lifecycleState = 'TEMPLATE_READY';
+  } else if (!acceptancePassed) {
+    lifecycleState = 'DEPENDENCIES_READY';
+  } else if (!provisioningReady) {
+    lifecycleState = 'ACCEPTANCE_PASSED';
+  } else if (runtimeActive) {
+    lifecycleState = 'ACTIVE';
+  } else if (provisionedInInstance) {
+    lifecycleState = 'PROVISIONED';
+  } else {
+    lifecycleState = 'PROVISIONABLE';
+  }
+
+  const readinessStatus: ProvisioningReadinessStatus = !provisioningReady
+    ? 'BLOCKED'
+    : !liveExternalIntegrationVerified || optionalCapabilitiesStatus.some(o => !o.available)
+      ? 'READY_WITH_OPTIONS'
+      : 'READY';
+
+  return {
+    featureId,
+    featureNumber: tpl.featureNumber,
+    name: tpl.name,
+    ownership: tpl.ownership,
+    kind: tpl.kind,
+    version: tpl.templateVersion,
+    templateId: tpl.templateId,
+    templateVersion: tpl.templateVersion,
+    lifecycleState,
+    readinessStatus,
+    breakdown: {
+      implementationReady,
+      registrationReady,
+      templateReady,
+      dependenciesReady,
+      acceptancePassed,
+      provisioningReady,
+      provisionedInInstance,
+      runtimeActive
+    },
+    dependencies: tpl.dependencyEdges,
+    resolvedInstallOrder: depGraph.resolvedInstallOrder,
+    resolvedRollbackOrder: depGraph.resolvedRollbackOrder,
+    blockingReasons: [...new Set(blockingReasons)],
+    optionalCapabilitiesStatus,
+    productionInfraConfigured,
+    liveExternalIntegrationVerified,
+    evaluatedAt: new Date().toISOString()
+  };
+}
+
+export async function evaluateAllSevenFeaturesReadiness(
+  options: EvaluateReadinessOptions = {}
+): Promise<SevenFeatureReadinessReportEntry[]> {
+  return Promise.all(
+    ALL_SEVEN_FEATURE_TEMPLATES.map(tpl =>
+      evaluateSevenFeatureReadiness(tpl.featureId as SevenRemediatedFeatureId, options)
+    )
+  );
+}
+

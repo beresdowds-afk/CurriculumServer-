@@ -200,7 +200,32 @@ export const PERMISSIONS = {
 
   // Quality Assurance Execution Engine (Feature 25)
   qaRunsRead: 'qa.runs.read',
-  qaRunsExecute: 'qa.runs.execute'
+  qaRunsExecute: 'qa.runs.execute',
+
+  // Central AI Gateway Shared Service (Feature 30)
+  sharedAiGatewayDiscover: 'shared.ai_gateway.discover',
+  sharedAiGatewayAuthorize: 'shared.ai_gateway.authorize',
+  sharedAiGatewayHealth: 'shared.ai_gateway.health',
+  sharedAiGatewayConsume: 'shared.ai_gateway.consume',
+
+  // Lesson Planning & Approval (Feature 6)
+  lessonPlansRead: 'lesson_plans.read',
+  lessonPlansManage: 'lesson_plans.manage',
+  lessonPlansSubmit: 'lesson_plans.submit',
+  lessonPlansReview: 'lesson_plans.review',
+  lessonPlansApprove: 'lesson_plans.approve',
+
+  // Academic Analytics (Feature 16)
+  analyticsRead: 'analytics.read',
+  analyticsExport: 'analytics.export',
+  analyticsRefresh: 'analytics.refresh',
+
+  // School Instance Reusable Authentication Template (SIRAT)
+  authConfigRead: 'auth.config.read',
+  authConfigManage: 'auth.config.manage',
+  authRolesCustomManage: 'auth.roles.custom.manage',
+  authCentralIamVerify: 'auth.central_iam.verify',
+  authGoogleLink: 'auth.google.link'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];

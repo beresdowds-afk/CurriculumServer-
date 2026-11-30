@@ -13,6 +13,8 @@ export interface VerifiedTenantPrincipal {
   readonly email?: string;
   readonly userId?: string;
   readonly sessionId?: string;
+  readonly applicationInstanceId?: string;
+  readonly membershipId?: string;
 }
 
 interface DatabaseContext {
@@ -79,7 +81,9 @@ export function createVerifiedTenantPrincipal(
     role: verification.context.role,
     email: verification.context.email,
     userId: verification.context.userId,
-    sessionId: verification.context.sessionId
+    sessionId: verification.context.sessionId,
+    applicationInstanceId: verification.context.applicationInstanceId,
+    membershipId: verification.context.membershipId
   });
 }
 

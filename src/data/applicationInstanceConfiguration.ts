@@ -10,6 +10,11 @@ import {
   validateProvisionableFeatures
 } from './applicationRegistryData';
 import { SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE } from '../../packages/shared-types/src/schoolAdministrationTemplate';
+import {
+  SIRAT_AUTHENTICATION_TEMPLATE,
+  validateSiratAuthConfiguration,
+  type SiratAuthMethod
+} from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import type { ApplicationBuilderConfigurationV1 } from '../../packages/shared-types/src/apiContracts';
 import { CENTRAL_SHARED_SERVICE_IDS } from '../../packages/shared-types/src/sharedServiceContracts';
 import {
@@ -50,6 +55,18 @@ import {
   PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE,
   validateParentWardSecurityHubSettings
 } from './parentWardSecurityHubFeatureTemplate';
+import {
+  ACADEMIC_ANALYTICS_FEATURE_TEMPLATE,
+  LESSON_PLANNING_APPROVAL_TEMPLATE,
+  QUESTION_BANK_FEATURE_TEMPLATE,
+  STUDENT_REGISTRATION_FEATURE_TEMPLATE,
+  TEACHER_DELIVERY_TRACKING_TEMPLATE,
+  validateAcademicAnalyticsSettings,
+  validateLessonPlanningApprovalSettings,
+  validateQuestionBankSettings,
+  validateStudentRegistrationSettings,
+  validateTeacherDeliveryTrackingSettings
+} from './sevenFeatureTemplates';
 
 export const APPLICATION_CONFIGURATION_CONTRACT_VERSION = 1;
 
@@ -91,6 +108,22 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     status: 'draft',
     provisionable: false,
     capabilities: SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.capabilities
+  },
+  {
+    applicationId: 'app_curriculum_flow',
+    templateId: SIRAT_AUTHENTICATION_TEMPLATE.templateId,
+    versions: [SIRAT_AUTHENTICATION_TEMPLATE.templateVersion],
+    status: SIRAT_AUTHENTICATION_TEMPLATE.status,
+    provisionable: SIRAT_AUTHENTICATION_TEMPLATE.provisionable,
+    capabilities: [
+      'school_instance_identity',
+      'google_sso_oidc',
+      'cmag_otp_auth',
+      'central_iam_verification_bridge',
+      'session_refresh_rotation',
+      'school_scoped_rbac',
+      'parent_ward_access_isolation'
+    ]
   }
 ];
 
@@ -191,6 +224,46 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     versions: [PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.templateVersion],
     status: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.status,
     provisionable: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.applicationId,
+    featureId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.featureId,
+    templateId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.templateId,
+    versions: [STUDENT_REGISTRATION_FEATURE_TEMPLATE.templateVersion],
+    status: STUDENT_REGISTRATION_FEATURE_TEMPLATE.status,
+    provisionable: STUDENT_REGISTRATION_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: LESSON_PLANNING_APPROVAL_TEMPLATE.applicationId,
+    featureId: LESSON_PLANNING_APPROVAL_TEMPLATE.featureId,
+    templateId: LESSON_PLANNING_APPROVAL_TEMPLATE.templateId,
+    versions: [LESSON_PLANNING_APPROVAL_TEMPLATE.templateVersion],
+    status: LESSON_PLANNING_APPROVAL_TEMPLATE.status,
+    provisionable: LESSON_PLANNING_APPROVAL_TEMPLATE.provisionable
+  },
+  {
+    applicationId: TEACHER_DELIVERY_TRACKING_TEMPLATE.applicationId,
+    featureId: TEACHER_DELIVERY_TRACKING_TEMPLATE.featureId,
+    templateId: TEACHER_DELIVERY_TRACKING_TEMPLATE.templateId,
+    versions: [TEACHER_DELIVERY_TRACKING_TEMPLATE.templateVersion],
+    status: TEACHER_DELIVERY_TRACKING_TEMPLATE.status,
+    provisionable: TEACHER_DELIVERY_TRACKING_TEMPLATE.provisionable
+  },
+  {
+    applicationId: QUESTION_BANK_FEATURE_TEMPLATE.applicationId,
+    featureId: QUESTION_BANK_FEATURE_TEMPLATE.featureId,
+    templateId: QUESTION_BANK_FEATURE_TEMPLATE.templateId,
+    versions: [QUESTION_BANK_FEATURE_TEMPLATE.templateVersion],
+    status: QUESTION_BANK_FEATURE_TEMPLATE.status,
+    provisionable: QUESTION_BANK_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.applicationId,
+    featureId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.featureId,
+    templateId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.templateId,
+    versions: [ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.templateVersion],
+    status: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.status,
+    provisionable: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.provisionable
   }
 ];
 
@@ -208,6 +281,7 @@ export interface ApplicationConfigurationInput {
   configurationVersion?: number;
   deploymentArchitecture: DeploymentArchitecture;
   featureConfigurations?: ApplicationBuilderConfigurationV1['featureConfigurations'];
+  authenticationFoundation?: ApplicationBuilderConfigurationV1['authenticationFoundation'];
 }
 
 export function validateApplicationInstanceConfiguration(
@@ -279,6 +353,20 @@ export function validateApplicationInstanceConfiguration(
       if (registered && JSON.stringify([...(declared ?? [])].sort()) !== JSON.stringify([...registered.dependencies].sort())) {
         errors.push(`Declared dependencies for '${id}' do not match the registry.`);
       }
+    }
+
+    // Shared Central AI Gateway mandatory & conditional dependency enforcement
+    const centralDeps = new Set(config.centralServiceDependencies ?? []);
+    if (config.enabledCapabilities.includes('ai_curriculum_advisor') && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'ai_curriculum_advisor' requires shared platform service 'central_ai_gateway' in centralServiceDependencies.");
+    }
+    const qbSettings = config.featureConfigurations?.['feat_question_bank']?.settings as Record<string, unknown> | undefined;
+    if (config.enabledCapabilities.includes('feat_question_bank') && qbSettings?.enableAiQuestionGeneration === true && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'feat_question_bank' with AI question generation enabled requires shared platform service 'central_ai_gateway'.");
+    }
+    const lpSettings = config.featureConfigurations?.['feat_lesson_planning_approval']?.settings as Record<string, unknown> | undefined;
+    if (config.enabledCapabilities.includes('feat_lesson_planning_approval') && lpSettings?.enableAiLessonDrafting === true && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'feat_lesson_planning_approval' with AI lesson drafting enabled requires shared platform service 'central_ai_gateway'.");
     }
   }
   const evidence = config.validationEvidence;
@@ -355,6 +443,26 @@ export function validateApplicationInstanceConfiguration(
       errors.push(...validateParentWardSecurityHubSettings(featureConfiguration.settings).errors);
       continue;
     }
+    if (featureId === STUDENT_REGISTRATION_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateStudentRegistrationSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === LESSON_PLANNING_APPROVAL_TEMPLATE.featureId) {
+      errors.push(...validateLessonPlanningApprovalSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === TEACHER_DELIVERY_TRACKING_TEMPLATE.featureId) {
+      errors.push(...validateTeacherDeliveryTrackingSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === QUESTION_BANK_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateQuestionBankSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAcademicAnalyticsSettings(featureConfiguration.settings).errors);
+      continue;
+    }
     const logistics = validateLogisticsFeatureConfiguration(featureConfiguration.settings);
     errors.push(...logistics.errors);
     if (logistics.configuration) {
@@ -372,6 +480,23 @@ export function validateApplicationInstanceConfiguration(
           errors.push(`Logistics capability '${capability}' must also be enabled in the application feature selection.`);
         }
       }
+    }
+  }
+  if (config.authenticationFoundation !== undefined) {
+    const auth = config.authenticationFoundation;
+    if (
+      auth.templateId !== SIRAT_AUTHENTICATION_TEMPLATE.templateId ||
+      auth.mandatory !== true
+    ) {
+      errors.push('School instance authentication foundation must reference the mandatory SIRAT template.');
+    } else {
+      const siratValidation = validateSiratAuthConfiguration({
+        enabledMethods: auth.enabledMethods as SiratAuthMethod[],
+        registrationPolicy: auth.registrationPolicy,
+        loginPolicy: auth.loginPolicy,
+        allowedRedirectUris: auth.allowedRedirectUris
+      });
+      errors.push(...siratValidation.errors);
     }
   }
   return { valid: errors.length === 0, errors: [...new Set(errors)] };
@@ -409,8 +534,17 @@ export function buildApplicationInstanceConfiguration(
         'capabilities_canonical',
         'capabilities_production_ready',
         'capability_dependencies_satisfied',
-        'architecture_provisionable'
+        'architecture_provisionable',
+        'sirat_authentication_foundation_included'
       ]
+    },
+    authenticationFoundation: input.authenticationFoundation ?? {
+      templateId: SIRAT_AUTHENTICATION_TEMPLATE.templateId,
+      templateVersion: SIRAT_AUTHENTICATION_TEMPLATE.templateVersion,
+      mandatory: true,
+      enabledMethods: ['email_password', 'google_sso', 'phone_otp', 'email_otp'],
+      registrationPolicy: 'invitation_only',
+      loginPolicy: 'mfa_privileged'
     },
     ...(input.featureConfigurations ? { featureConfigurations: input.featureConfigurations } : {})
   };

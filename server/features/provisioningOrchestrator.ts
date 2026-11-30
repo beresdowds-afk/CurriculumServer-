@@ -1,18 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ProvisioningExecutionRun,
-  ProvisioningLifecycleState,
-  ProvisioningPlanStep
+import {
+  isSevenRemediatedFeatureId,
+  type ProvisioningExecutionRun,
+  type ProvisioningLifecycleState,
+  type ProvisioningPlanStep
 } from '../../packages/shared-types/src/provisioningReadiness';
 import {
   getRemediatedFeatureTemplate,
   validateRemediatedFeatureConfiguration
 } from '../../src/data/remediatedFeatureTemplates';
+import {
+  getSevenFeatureTemplate,
+  validateSevenFeatureConfiguration
+} from '../../src/data/sevenFeatureTemplates';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withControlPlaneTransaction, withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
   evaluateAuthoritativeFeatureReadiness,
-  resolveFeatureDependencyGraph
+  evaluateSevenFeatureReadiness,
+  resolveFeatureDependencyGraph,
+  resolveSevenFeatureDependencyGraph
 } from './provisioningReadinessEngine';
 
 export class ProvisioningOrchestrationError extends Error {
@@ -98,15 +105,36 @@ export class FeatureProvisioningOrchestrator {
     }
 
     // 1. DISCOVER + SELECT + COMPATIBILITY_CHECK
-    const graph = resolveFeatureDependencyGraph(input.requestedFeatures);
-    if (!graph.valid) {
+    const hasSevenFeature = input.requestedFeatures.some(fid => Boolean(getSevenFeatureTemplate(fid)));
+    const baseGraph = resolveFeatureDependencyGraph(input.requestedFeatures);
+    let resolvedInstallOrder = baseGraph.resolvedInstallOrder;
+
+    if (hasSevenFeature) {
+      const sevenGraph = resolveSevenFeatureDependencyGraph(input.requestedFeatures, {
+        featureSettings: (input.featureSettings as Record<string, Record<string, unknown>> | undefined) ?? undefined
+      });
+      if (!sevenGraph.valid) {
+        throw new ProvisioningOrchestrationError(
+          'COMPATIBILITY_ERROR',
+          `Dependency or compatibility check failed: ${sevenGraph.errors.join(' ')}`,
+          422,
+          { graph: sevenGraph }
+        );
+      }
+      resolvedInstallOrder = sevenGraph.resolvedInstallOrder;
+    } else if (!baseGraph.valid) {
       throw new ProvisioningOrchestrationError(
         'COMPATIBILITY_ERROR',
-        `Dependency or compatibility check failed: ${graph.errors.join(' ')}`,
+        `Dependency or compatibility check failed: ${baseGraph.errors.join(' ')}`,
         422,
-        { graph }
+        { graph: baseGraph }
       );
     }
+
+    const graph = {
+      ...baseGraph,
+      resolvedInstallOrder
+    };
 
     // 2. VALIDATE configuration & readiness for each remediated feature in topological order
     const settingsErrors: string[] = [];
@@ -114,17 +142,28 @@ export class FeatureProvisioningOrchestrator {
     let requiresHumanApproval = Boolean(input.requiresGcpProjectCreation || input.requiresBillingAssociation);
 
     for (const featureId of graph.resolvedInstallOrder) {
-      const tpl = getRemediatedFeatureTemplate(featureId);
+      const remTpl = getRemediatedFeatureTemplate(featureId);
+      const sevenTpl = getSevenFeatureTemplate(featureId);
+      const tpl = remTpl ?? sevenTpl;
       if (!tpl) continue; // Core platform dependency like feat_school_administration_identity
 
       const suppliedSettings = input.featureSettings?.[featureId] ?? tpl.defaultSettings;
-      const val = validateRemediatedFeatureConfiguration(featureId, suppliedSettings);
+      const val = remTpl
+        ? validateRemediatedFeatureConfiguration(featureId, suppliedSettings)
+        : validateSevenFeatureConfiguration(featureId, suppliedSettings);
       if (!val.valid) {
         settingsErrors.push(`${featureId}: ${val.errors.join(' ')}`);
       }
-      const evaluation = await evaluateAuthoritativeFeatureReadiness(featureId, { env: this.env });
-      if (evaluation.readinessStatus === 'BLOCKED' || evaluation.readinessStatus === 'UNREGISTERED') {
-        readinessBlocking.push(`${featureId}: ${evaluation.blockingReasons.join(' ')}`);
+      if (remTpl) {
+        const evaluation = await evaluateAuthoritativeFeatureReadiness(featureId, { env: this.env });
+        if (evaluation.readinessStatus === 'BLOCKED' || evaluation.readinessStatus === 'UNREGISTERED') {
+          readinessBlocking.push(`${featureId}: ${evaluation.blockingReasons.join(' ')}`);
+        }
+      } else if (sevenTpl && isSevenRemediatedFeatureId(sevenTpl.featureId)) {
+        const evaluation = await evaluateSevenFeatureReadiness(sevenTpl.featureId, { env: this.env });
+        if (evaluation.blockingReasons.length > 0) {
+          readinessBlocking.push(`${featureId}: ${evaluation.blockingReasons.join(' ')}`);
+        }
       }
       if (tpl.requiresHumanApprovalForProvisioning) {
         requiresHumanApproval = true;
@@ -140,11 +179,20 @@ export class FeatureProvisioningOrchestrator {
       );
     }
 
-    // 3. PLAN steps
-    const steps: ProvisioningPlanStep[] = [];
-    let idx = 1;
+    // 3. PLAN steps (mandatory SIRAT authentication foundation check precedes all feature modules)
+    const steps: ProvisioningPlanStep[] = [
+      {
+        stepIndex: 1,
+        stage: 'VERIFY',
+        featureId: 'school_instance_authentication_template',
+        action: 'verify:school_instance_authentication_template@1.0.0',
+        requiresHumanApproval: false,
+        status: 'pending'
+      }
+    ];
+    let idx = 2;
     for (const featureId of graph.resolvedInstallOrder) {
-      const tpl = getRemediatedFeatureTemplate(featureId);
+      const tpl = getRemediatedFeatureTemplate(featureId) ?? getSevenFeatureTemplate(featureId);
       if (!tpl) continue;
       steps.push(
         {
