@@ -5,23 +5,31 @@ metadata:
   labels:
     app: curriculum-server
     component: payment-provider-provisioner
+    curriculum-platform-feature: feat-payment-provider-connectivity
+    managed-by: cs-iime
 spec:
   template:
     template:
-      serviceAccount: payment-provider-provisioner-runtime@PROJECT_ID.iam.gserviceaccount.com
+      serviceAccount: payment-provider-provisioner-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
       maxRetries: 2
       timeout: 900s
       containers:
-        - image: REGION-docker.pkg.dev/PROJECT_ID/curriculum/payment-provider-provisioner:IMAGE_TAG
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/payment-provider-provisioner:IMAGE_TAG
           env:
             - name: GCP_PROJECT_ID
-              value: PROJECT_ID
+              value: curious-subject-477114-e4
+            - name: GCP_REGION
+              value: europe-west1
             - name: BILLING_PAYMENTS_BASE_URL
-              value: https://curriculum-billing-payments.example
+              value: https://curriculum-billing-payments.internal
             - name: BILLING_PAYMENTS_AUDIENCE
-              value: https://curriculum-billing-payments.example
+              value: https://curriculum-billing-payments.internal
             - name: PAYMENT_PROVIDER_CONTRACT_SIGNING_KEY
               valueSource:
                 secretKeyRef:
                   secret: curriculum-payment-provider-contract-key
                   version: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi

@@ -21,6 +21,14 @@ import {
   resolveFeatureDependencyGraph,
   resolveSevenFeatureDependencyGraph
 } from './provisioningReadinessEngine';
+import type { CsIimeExecutionEngine } from '../csiime/executionEngine';
+import type { CsIimePlanStepSpec } from '../../packages/shared-types/src/csiime';
+import {
+  assertPiamApprovalMatchesContract,
+  hashProvisioningContract,
+  type PiamVerificationAdapter
+} from '../piamVerificationAdapter';
+import type { TenantProvisioningContract } from '../tenantDatabaseProvisioner';
 
 export class ProvisioningOrchestrationError extends Error {
   constructor(
@@ -85,11 +93,32 @@ function mapRunRow(row: Record<string, any>): ProvisioningExecutionRun {
  * - Privileged financial / payment provider onboarding
  * Ordinary school-instance feature provisioning runs autonomously without artificial human gates.
  */
+export interface FeatureProvisioningOrchestratorOptions {
+  csiimeEngine?: CsIimeExecutionEngine | null;
+  piamAdapter?: PiamVerificationAdapter | null;
+  defaultProjectId?: string;
+  defaultRegion?: string;
+  defaultExecutionIdentity?: string;
+}
+
 export class FeatureProvisioningOrchestrator {
+  private readonly csiimeEngine: CsIimeExecutionEngine | null;
+  private readonly piamAdapter: PiamVerificationAdapter | null;
+  private readonly defaultProjectId: string;
+  private readonly defaultRegion: string;
+  private readonly defaultExecutionIdentity: string;
+
   constructor(
     private readonly pool: DatabasePool,
-    private readonly env: NodeJS.ProcessEnv = process.env
-  ) {}
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    options?: FeatureProvisioningOrchestratorOptions
+  ) {
+    this.csiimeEngine = options?.csiimeEngine ?? null;
+    this.piamAdapter = options?.piamAdapter ?? null;
+    this.defaultProjectId = options?.defaultProjectId ?? env.GCP_PROJECT_ID ?? 'curious-subject-477114-e4';
+    this.defaultRegion = options?.defaultRegion ?? env.GCP_REGION ?? 'europe-west1';
+    this.defaultExecutionIdentity = options?.defaultExecutionIdentity ?? 'curriculum-infra-provisioner';
+  }
 
   async createProvisioningRun(
     principal: VerifiedTenantPrincipal,
@@ -285,7 +314,8 @@ export class FeatureProvisioningOrchestrator {
     principal: VerifiedTenantPrincipal,
     runId: string,
     decision: 'approved' | 'rejected',
-    approverIdentity: string
+    approverIdentity: string,
+    options?: { piamApprovalId?: string | null; targetProjectId?: string | null }
   ): Promise<ProvisioningExecutionRun> {
     if (!approverIdentity.trim()) {
       throw new ProvisioningOrchestrationError('VALIDATION_FAILED', 'Approver identity is required.', 400);
@@ -307,6 +337,50 @@ export class FeatureProvisioningOrchestrator {
           409
         );
       }
+
+      // Enforce independent PIAM verification for privileged approvals when configured or outside test mode
+      if (decision === 'approved' && (this.piamAdapter || this.env.NODE_ENV !== 'test')) {
+        if (!this.piamAdapter || !options?.piamApprovalId?.trim()) {
+          throw new ProvisioningOrchestrationError(
+            'FORBIDDEN',
+            'Independent PIAM approval verification is required before approving privileged provisioning operations.',
+            403
+          );
+        }
+        const nowIso = new Date().toISOString();
+        const contract: TenantProvisioningContract = {
+          version: 1,
+          contractId: run.runId,
+          approvalId: options.piamApprovalId.trim(),
+          tenantId: run.tenantId,
+          applicationInstanceId: run.applicationInstanceId,
+          issuer: 'curriculum-server-orchestrator',
+          audience: 'curriculum-tenant-database-provisioner',
+          issuedAt: nowIso,
+          expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          databaseStrategy: 'shared_schema_isolated',
+          storageStrategy: 'platform_storage',
+          region: this.defaultRegion,
+          customerProjectId: options?.targetProjectId ?? this.defaultProjectId
+        };
+        const piamReq = {
+          approvalId: options.piamApprovalId.trim(),
+          contractHash: hashProvisioningContract(contract),
+          contract,
+          operation: 'tenant_database_storage_provisioning' as const
+        };
+        const piamRes = await this.piamAdapter.verifyAndConsume(piamReq);
+        try {
+          assertPiamApprovalMatchesContract(piamReq, piamRes);
+        } catch (err: unknown) {
+          throw new ProvisioningOrchestrationError(
+            'FORBIDDEN',
+            `PIAM verification failed: ${err instanceof Error ? err.message : 'PIAM_APPROVAL_INVALID'}`,
+            403
+          );
+        }
+      }
+
       const nextState: ProvisioningLifecycleState = decision === 'approved' ? 'PLAN' : 'BLOCKED';
       const updated = await client.query<Record<string, any>>(
         `UPDATE production.feature_provisioning_runs
@@ -327,11 +401,72 @@ export class FeatureProvisioningOrchestrator {
       : withTenantTransaction(this.pool, principal, runTx);
   }
 
+  private buildCsIimeStepsForRun(run: ProvisioningExecutionRun): Omit<CsIimePlanStepSpec, 'sequence'>[] {
+    const csiimeSteps: Omit<CsIimePlanStepSpec, 'sequence'>[] = [];
+    let prevStepKey: string | null = null;
+
+    for (const step of run.steps) {
+      const stepKey = `step_${step.stepIndex}_${step.stage.toLowerCase()}_${step.featureId}`;
+      const isMigration = step.stage === 'MIGRATE';
+      const provider = isMigration ? 'postgresql' : 'gcp';
+      const resourceType = isMigration ? 'postgresql_schema' : 'cloud_run_service';
+      const operation = isMigration
+        ? 'migrate'
+        : step.stage === 'VERIFY'
+          ? 'verify'
+          : step.stage === 'CONFIGURE'
+            ? 'configure'
+            : 'create';
+
+      csiimeSteps.push({
+        stepKey,
+        provider,
+        resourceType,
+        resourceIdentifier: isMigration
+          ? `tenant-${run.tenantId}-schema`
+          : `cf-${step.featureId.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`,
+        operation,
+        dependsOn: prevStepKey ? [prevStepKey] : [],
+        adapterOrScriptRef: step.action,
+        requiredPermissions: ['csiime.execute'],
+        requiresHumanApproval: step.requiresHumanApproval,
+        requiresPiam: step.requiresHumanApproval,
+        destructive: false,
+        expectedConfiguration: {
+          tenantId: run.tenantId,
+          applicationInstanceId: run.applicationInstanceId,
+          featureId: step.featureId,
+          stage: step.stage,
+          action: step.action,
+          requestedFeatures: run.resolvedInstallOrder
+        },
+        verificationProcedure: `Independent CS-IIME verification for ${step.action}`,
+        recoveryStrategy: isMigration
+          ? 'Forward-only SQL migration; apply corrective additive migration on failure.'
+          : 'Reconcile live GCP resource state and re-run idempotent configuration.',
+        rollbackSupported: !isMigration && step.stage === 'PROVISION'
+      });
+      prevStepKey = stepKey;
+    }
+
+    return csiimeSteps;
+  }
+
   async executeRun(
     principal: VerifiedTenantPrincipal,
     runId: string,
-    options?: { simulateFailureAtFeatureId?: string }
+    options?: {
+      simulateFailureAtFeatureId?: string;
+      targetProjectId?: string;
+      region?: string;
+      authorizationId?: string | null;
+      piamApprovalId?: string | null;
+      executionIdentity?: string;
+      dryRun?: boolean;
+    }
   ): Promise<ProvisioningExecutionRun> {
+    const useCsIime = Boolean(this.csiimeEngine) || this.env.NODE_ENV !== 'test';
+
     const runTx = async (client: DatabaseClient) => {
       const found = await client.query<Record<string, any>>(
         `SELECT * FROM production.feature_provisioning_runs
@@ -358,6 +493,156 @@ export class FeatureProvisioningOrchestrator {
         );
       }
 
+      const nextRetryCount = run.lifecycleState === 'FAILED' || run.lifecycleState === 'RETRY_PENDING'
+        ? run.retryCount + 1
+        : run.retryCount;
+
+      // PRODUCTION / CS-IIME PATH: Never simulate completion; require real CS-IIME execution & verification
+      if (useCsIime) {
+        if (!this.csiimeEngine) {
+          const blockedSteps = run.steps.map(s => ({
+            ...s,
+            status: 'failed' as const,
+            errorMessage: 'CS_IIME_UNAVAILABLE: Infrastructure execution engine is not configured; refusing to simulate provisioning.'
+          }));
+          const updated = await client.query<Record<string, any>>(
+            `UPDATE production.feature_provisioning_runs
+             SET lifecycle_state = 'BLOCKED',
+                 steps_json = $3::jsonb,
+                 failure_reason = $4,
+                 retry_count = $5,
+                 updated_at = now()
+             WHERE tenant_id = $1 AND id = $2
+             RETURNING *`,
+            [
+              principal.tenantId,
+              runId,
+              JSON.stringify(blockedSteps),
+              'CS_IIME_UNAVAILABLE: No infrastructure execution engine is attached.',
+              nextRetryCount
+            ]
+          );
+          return mapRunRow(updated.rows[0]);
+        }
+
+        const csiimeSteps = this.buildCsIimeStepsForRun(run);
+        const actor = principal.email || principal.userId || 'platform-operator';
+        const projectId = options?.targetProjectId ?? this.defaultProjectId;
+        const planPrincipal = principal.role === 'super_admin' ? principal : undefined;
+
+        let finalState: ProvisioningLifecycleState = 'FAILED';
+        let failureReason: string | null = null;
+        const mappedSteps: ProvisioningPlanStep[] = run.steps.map(s => ({ ...s }));
+
+        try {
+          const plan = await this.csiimeEngine.planner.createPlan({
+            parentProvisioningRunId: run.runId,
+            tenantId: run.tenantId,
+            applicationInstanceId: run.applicationInstanceId,
+            schoolId: run.schoolId,
+            projectId,
+            environment: this.env.NODE_ENV === 'production' ? 'production' : 'staging',
+            steps: csiimeSteps,
+            createdBy: actor
+          }, planPrincipal);
+
+          const { validation } = await this.csiimeEngine.planner.validatePlan(
+            plan.planId,
+            { authorizationId: options?.authorizationId },
+            planPrincipal
+          );
+          if (!validation.valid) {
+            finalState = 'BLOCKED';
+            failureReason = `CS-IIME plan validation blocked execution: ${validation.errors.join('; ')}`;
+            for (const ms of mappedSteps) {
+              ms.status = 'failed';
+              ms.errorMessage = failureReason;
+            }
+          } else {
+            await this.csiimeEngine.planner.approvePlan(
+              plan.planId,
+              run.approvedBy || actor,
+              { authorizationId: options?.authorizationId },
+              planPrincipal
+            );
+
+            const execRun = await this.csiimeEngine.executePlan({
+              planId: plan.planId,
+              idempotencyKey: `${run.idempotencyKey}:attempt:${nextRetryCount}`,
+              executionIdentity: options?.executionIdentity ?? this.defaultExecutionIdentity,
+              requestedBy: actor,
+              region: options?.region ?? this.defaultRegion,
+              authorizationId: options?.authorizationId,
+              piamApprovalId: options?.piamApprovalId ?? null,
+              dryRun: Boolean(options?.dryRun)
+            }, planPrincipal);
+
+            // Map CS-IIME verified step evidence back onto orchestrator run steps
+            let allIndependentlyVerified = true;
+            for (let i = 0; i < mappedSteps.length; i += 1) {
+              const targetKey = csiimeSteps[i]?.stepKey;
+              const csStep = execRun.steps.find(s => s.stepKey === targetKey);
+              if (!csStep) {
+                mappedSteps[i].status = 'skipped';
+                allIndependentlyVerified = false;
+                continue;
+              }
+              if (csStep.status === 'COMPLETED' && csStep.verificationResult?.verified === true) {
+                mappedSteps[i].status = 'completed';
+                (mappedSteps[i] as unknown as Record<string, unknown>).csiimeExecutionId = execRun.executionId;
+                (mappedSteps[i] as unknown as Record<string, unknown>).providerOperationId = csStep.providerOperationId;
+                (mappedSteps[i] as unknown as Record<string, unknown>).verificationEvidenceHash = csStep.verificationResult.evidenceHash;
+              } else {
+                mappedSteps[i].status = 'failed';
+                mappedSteps[i].errorMessage = csStep.errorMessage || `CS-IIME step ended in state '${csStep.status}' without independent verification.`;
+                allIndependentlyVerified = false;
+              }
+            }
+
+            // ONLY transition to ACTIVATE if CS-IIME is COMPLETED AND every step passed independent verification AND not a dryRun
+            if (execRun.lifecycleStatus === 'COMPLETED' && allIndependentlyVerified && !options?.dryRun) {
+              finalState = 'ACTIVATE';
+              failureReason = null;
+            } else if (execRun.lifecycleStatus === 'BLOCKED') {
+              finalState = 'BLOCKED';
+              failureReason = execRun.failureDetails || 'CS-IIME blocked infrastructure execution.';
+            } else if (execRun.lifecycleStatus === 'RETRY_PENDING') {
+              finalState = 'RETRY_PENDING';
+              failureReason = execRun.failureDetails || 'CS-IIME scheduled retry after transient provider failure.';
+            } else if (options?.dryRun) {
+              finalState = 'PLAN';
+              failureReason = null;
+            } else {
+              finalState = 'FAILED';
+              failureReason = execRun.failureDetails || `CS-IIME execution ended in state '${execRun.lifecycleStatus}'; activation blocked.`;
+            }
+          }
+        } catch (err: unknown) {
+          finalState = 'BLOCKED';
+          failureReason = err instanceof Error ? err.message : 'CS-IIME execution error.';
+          for (const ms of mappedSteps) {
+            if (ms.status === 'pending') {
+              ms.status = 'failed';
+              ms.errorMessage = failureReason;
+            }
+          }
+        }
+
+        const updated = await client.query<Record<string, any>>(
+          `UPDATE production.feature_provisioning_runs
+           SET lifecycle_state = $3,
+               steps_json = $4::jsonb,
+               failure_reason = $5,
+               retry_count = $6,
+               updated_at = now()
+           WHERE tenant_id = $1 AND id = $2
+           RETURNING *`,
+          [principal.tenantId, runId, finalState, JSON.stringify(mappedSteps), failureReason, nextRetryCount]
+        );
+        return mapRunRow(updated.rows[0]);
+      }
+
+      // ISOLATED UNIT-TEST PATH ONLY (NODE_ENV === 'test' without attached CS-IIME engine)
       const steps = run.steps.map(s => ({ ...s }));
       let failedFeature: string | null = null;
       let failureReason: string | null = null;
@@ -378,9 +663,6 @@ export class FeatureProvisioningOrchestrator {
       }
 
       const finalState: ProvisioningLifecycleState = failedFeature ? 'FAILED' : 'ACTIVATE';
-      const nextRetryCount = run.lifecycleState === 'FAILED' || run.lifecycleState === 'RETRY_PENDING'
-        ? run.retryCount + 1
-        : run.retryCount;
 
       const updated = await client.query<Record<string, any>>(
         `UPDATE production.feature_provisioning_runs
@@ -406,6 +688,7 @@ export class FeatureProvisioningOrchestrator {
     runId: string,
     reason: string
   ): Promise<ProvisioningExecutionRun> {
+    const useCsIime = Boolean(this.csiimeEngine) || this.env.NODE_ENV !== 'test';
     const runTx = async (client: DatabaseClient) => {
       const found = await client.query<Record<string, any>>(
         `SELECT * FROM production.feature_provisioning_runs
@@ -416,6 +699,59 @@ export class FeatureProvisioningOrchestrator {
         throw new ProvisioningOrchestrationError('NOT_FOUND', 'Provisioning run not found.', 404);
       }
       const run = mapRunRow(found.rows[0]);
+
+      if (useCsIime) {
+        if (!this.csiimeEngine) {
+          throw new ProvisioningOrchestrationError(
+            'BLOCKED',
+            'ROLLBACK_UNSUPPORTED: CS-IIME execution engine is not configured; refusing to mark external infrastructure rolled back.',
+            503
+          );
+        }
+        const planPrincipal = principal.role === 'super_admin' ? principal : undefined;
+        const csRuns = await this.csiimeEngine.ledger.listExecutionRuns(
+          { parentProvisioningRunId: run.runId },
+          planPrincipal
+        );
+        const latestCsRun = csRuns[0];
+        let rollbackDetail = reason || 'Rollback initiated by administrator';
+        let rolledSteps = run.steps.map(s => ({ ...s }));
+
+        if (latestCsRun) {
+          const rb = await this.csiimeEngine.rollbackExecution(
+            latestCsRun.executionId,
+            principal.email || principal.userId || 'platform-operator',
+            reason || 'Rollback requested',
+            this.defaultRegion,
+            planPrincipal
+          );
+          rollbackDetail = rb.rollbackComplete
+            ? `CS-IIME rolled back execution ${latestCsRun.executionId}: ${reason}`
+            : `ROLLBACK_INCOMPLETE_OR_UNSUPPORTED: ${rb.results.filter(r => !r.rolledBack).map(r => `${r.stepKey}=${r.status}`).join(', ')}`;
+          rolledSteps = run.steps.map(s => {
+            const match = rb.results.find(r => r.stepKey.includes(s.featureId));
+            return {
+              ...s,
+              status: match?.rolledBack ? ('rolled_back' as const) : s.status,
+              ...(match && !match.rolledBack ? { errorMessage: `${match.status}: ${match.forwardRecoveryProcedure}` } : {})
+            };
+          });
+        }
+
+        const updated = await client.query<Record<string, any>>(
+          `UPDATE production.feature_provisioning_runs
+           SET lifecycle_state = 'ROLLBACK_PENDING',
+               steps_json = $3::jsonb,
+               failure_reason = $4,
+               updated_at = now()
+           WHERE tenant_id = $1 AND id = $2
+           RETURNING *`,
+          [principal.tenantId, runId, JSON.stringify(rolledSteps), rollbackDetail]
+        );
+        return mapRunRow(updated.rows[0]);
+      }
+
+      // Isolated unit test mode only
       const rolledSteps = run.steps.map(s => ({
         ...s,
         status: s.status === 'completed' ? 'rolled_back' as const : s.status

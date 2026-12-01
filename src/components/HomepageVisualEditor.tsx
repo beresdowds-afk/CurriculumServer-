@@ -6,7 +6,9 @@ import {
   HomepageSectionConfig,
   HomepageTemplateId,
   InstitutionPresetType,
-  TypographyFace
+  TypographyFace,
+  HomepagePendingApproval,
+  SchoolHomepageAccessPolicy
 } from '../types/homepageEngine';
 import { HOMEPAGE_TEMPLATES, createDefaultPresetConfiguration } from '../data/homepageTemplatesData';
 import { InstanceBrandedHomepage } from './InstanceBrandedHomepage';
@@ -36,10 +38,13 @@ import {
   CheckCircle2, 
   AlertCircle,
   Video,
-  Pencil
+  Pencil,
+  ShieldCheck,
+  Lock
 } from 'lucide-react';
 import { homepageClient, formatFooterAddress } from '../services/homepageClient';
 import { EditFooterModal } from './EditFooterModal';
+import { evaluateSchoolHomepageAccess } from '../utils/homepageAccessPolicy';
 
 export interface HomepageEditorTenantMeta {
   schoolName?: string;
@@ -51,10 +56,16 @@ export interface HomepageEditorTenantMeta {
   phoneNumber?: string;
 }
 
+type EditorSubTab = 'templates' | 'branding' | 'hero' | 'sections' | 'auth' | 'contact' | 'versions' | 'approvals';
+
 interface HomepageVisualEditorProps {
   instanceId: string;
   tenantMeta?: HomepageEditorTenantMeta;
-  initialSubTab?: 'templates' | 'branding' | 'hero' | 'sections' | 'auth' | 'contact' | 'versions';
+  initialSubTab?: EditorSubTab;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
   onClose: () => void;
   onEnterWorkspace: () => void;
 }
@@ -63,37 +74,62 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
   instanceId,
   tenantMeta,
   initialSubTab = 'templates',
+  actorRole,
+  actorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false,
   onClose,
   onEnterWorkspace
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'templates' | 'branding' | 'hero' | 'sections' | 'auth' | 'contact' | 'versions'>(initialSubTab);
+  const [activeSubTab, setActiveSubTab] = useState<EditorSubTab>(initialSubTab);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [loading, setLoading] = useState<boolean>(true);
   const [savingDraft, setSavingDraft] = useState<boolean>(false);
   const [publishing, setPublishing] = useState<boolean>(false);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [reviewNotesMap, setReviewNotesMap] = useState<Record<string, string>>({});
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<null | { type: 'publish' } | { type: 'rollback'; versionNumber: number }>(null);
   const [isFooterModalOpen, setIsFooterModalOpen] = useState<boolean>(false);
 
-  // Configuration State
+  // Configuration & Approval State
   const [publishedConfig, setPublishedConfig] = useState<HomepageConfiguration | null>(null);
   const [draftConfig, setDraftConfig] = useState<HomepageConfiguration | null>(null);
   const [versions, setVersions] = useState<HomepageVersionRecord[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<HomepagePendingApproval[]>([]);
+  const [serverPolicy, setServerPolicy] = useState<SchoolHomepageAccessPolicy | null>(null);
+
+  const clientActorContext = {
+    role: actorRole,
+    email: actorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  };
+
+  const accessPolicy: SchoolHomepageAccessPolicy = serverPolicy || evaluateSchoolHomepageAccess({
+    role: actorRole,
+    email: actorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
+
+  const pendingOnlyCount = pendingApprovals.filter(a => a.status === 'pending_proprietor_approval').length;
 
   useEffect(() => {
     loadEditorData();
-  }, [instanceId]);
+  }, [instanceId, actorRole, actorEmail, isProprietorDoublingAsPrincipal]);
 
   const loadEditorData = async () => {
     setLoading(true);
     setFeedbackMsg(null);
     try {
-      const res = await homepageClient.getAdminHomepage(instanceId);
+      const res = await homepageClient.getAdminHomepage(instanceId, clientActorContext);
       setPublishedConfig(res.published);
       setDraftConfig(res.draft || res.published);
       setVersions(res.versions || []);
+      setPendingApprovals(res.pendingApprovals || []);
+      if (res.accessPolicy) setServerPolicy(res.accessPolicy);
     } catch (err: any) {
-      // Fallback: create fresh draft from default preset using tenantMeta when provided
       const fallback = createDefaultPresetConfiguration(
         instanceId,
         instanceId,
@@ -113,6 +149,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
       if (tenantMeta?.phoneNumber) fallback.contact.primaryPhone = tenantMeta.phoneNumber;
       setPublishedConfig(fallback);
       setDraftConfig(fallback);
+      const localPending = await homepageClient.getPendingApprovals(instanceId).catch(() => ({ approvals: [] }));
+      setPendingApprovals(localPending.approvals || []);
       setFeedbackMsg({ text: `Loaded local editor configuration: ${err.message}`, type: 'error' });
     } finally {
       setLoading(false);
@@ -124,9 +162,14 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
     setSavingDraft(true);
     setFeedbackMsg(null);
     try {
-      const updated = await homepageClient.saveDraft(instanceId, draftConfig);
+      const updated = await homepageClient.saveDraft(instanceId, draftConfig, clientActorContext);
       setDraftConfig(updated);
-      setFeedbackMsg({ text: 'Draft saved successfully.', type: 'success' });
+      setFeedbackMsg({
+        text: accessPolicy.requiresProprietorApproval
+          ? 'Draft saved. Submit for School Proprietor approval before changes become public.'
+          : 'Draft saved successfully.',
+        type: 'success'
+      });
     } catch (err: any) {
       setFeedbackMsg({ text: `Failed to save draft: ${err.message}`, type: 'error' });
     } finally {
@@ -140,19 +183,80 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
     setPublishing(true);
     setFeedbackMsg(null);
     try {
-      const published = await homepageClient.publishHomepage(
+      const result = await homepageClient.publishHomepage(
         instanceId,
         `Updated template '${draftConfig.templateId}' with ${draftConfig.sections.length} active sections`,
-        draftConfig
+        draftConfig,
+        clientActorContext
       );
-      setPublishedConfig(published);
-      setDraftConfig(JSON.parse(JSON.stringify(published)));
-      setFeedbackMsg({ text: `Version v${published.versionNumber} successfully published to live domain.`, type: 'success' });
-      await loadEditorData();
+      if (result.pendingApproval) {
+        setFeedbackMsg({
+          text:
+            result.message ||
+            'Submitted for School Proprietor approval — live public landing page remains unchanged until approved.',
+          type: 'success'
+        });
+        await loadEditorData();
+        setActiveSubTab('approvals');
+      } else {
+        setPublishedConfig(result.config);
+        setDraftConfig(JSON.parse(JSON.stringify(result.config)));
+        setFeedbackMsg({
+          text: `Version v${result.config.versionNumber} successfully published to live domain.`,
+          type: 'success'
+        });
+        await loadEditorData();
+      }
     } catch (err: any) {
       setFeedbackMsg({ text: `Failed to publish: ${err.message}`, type: 'error' });
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleApproveChange = async (approvalId: string) => {
+    setReviewingId(approvalId);
+    setFeedbackMsg(null);
+    try {
+      const res = await homepageClient.approvePendingChange(
+        instanceId,
+        approvalId,
+        reviewNotesMap[approvalId] || 'Approved for public release',
+        clientActorContext
+      );
+      setPublishedConfig(res.published);
+      setDraftConfig(JSON.parse(JSON.stringify(res.published)));
+      setFeedbackMsg({
+        text: `Approved and published Version v${res.published.versionNumber} to live public domain.`,
+        type: 'success'
+      });
+      await loadEditorData();
+    } catch (err: any) {
+      setFeedbackMsg({ text: `Approval failed: ${err.message}`, type: 'error' });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const handleRejectChange = async (approvalId: string) => {
+    setReviewingId(approvalId);
+    setFeedbackMsg(null);
+    try {
+      await homepageClient.rejectPendingChange(
+        instanceId,
+        approvalId,
+        reviewNotesMap[approvalId] || 'Revision requested by Proprietor',
+        clientActorContext
+      );
+      setFeedbackMsg({
+        text: 'ICT submission rejected. Live public landing page remains unchanged.',
+        type: 'success'
+      });
+      await loadEditorData();
+    } catch (err: any) {
+      setFeedbackMsg({ text: `Rejection failed: ${err.message}`, type: 'error' });
+    } finally {
+      setReviewingId(null);
     }
   };
 
@@ -161,7 +265,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
     setPublishing(true);
     setFeedbackMsg(null);
     try {
-      const restored = await homepageClient.rollbackVersion(instanceId, versionNum);
+      const restored = await homepageClient.rollbackVersion(instanceId, versionNum, clientActorContext);
       setPublishedConfig(restored);
       setDraftConfig(JSON.parse(JSON.stringify(restored)));
       setFeedbackMsg({ text: `Successfully rolled back to Version v${versionNum}`, type: 'success' });
@@ -339,31 +443,49 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
 
         {/* Action Controls */}
         <div className="flex items-center gap-3">
-          <button
-            onClick={handleSaveDraft}
-            disabled={savingDraft}
-            className="px-3.5 py-2 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-all flex items-center gap-1.5"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>{savingDraft ? 'Saving...' : 'Save Draft'}</span>
-          </button>
+          {accessPolicy.canEditInstanceLandingPage && (
+            <button
+              onClick={handleSaveDraft}
+              disabled={savingDraft}
+              className="px-3.5 py-2 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-all flex items-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingDraft ? 'Saving...' : 'Save Draft'}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setIsFooterModalOpen(true)}
-            className="px-3 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Pencil className="w-3.5 h-3.5 text-amber-400" />
-            <span>Edit Footer</span>
-          </button>
+          {accessPolicy.canEditInstanceFooter && (
+            <button
+              onClick={() => setIsFooterModalOpen(true)}
+              className="px-3 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5 text-amber-400" />
+              <span>Edit Footer</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setPendingConfirm({ type: 'publish' })}
-            disabled={publishing}
-            className="px-4 py-2 text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg shadow-purple-950/50 transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <UploadCloud className="w-3.5 h-3.5" />
-            <span>{publishing ? 'Publishing...' : 'Publish to Live Domain'}</span>
-          </button>
+          {accessPolicy.canEditInstanceLandingPage && (
+            <button
+              onClick={() => setPendingConfirm({ type: 'publish' })}
+              disabled={publishing}
+              className={`px-4 py-2 text-xs font-bold text-white rounded-xl shadow-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                accessPolicy.requiresProprietorApproval
+                  ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-950/50'
+                  : 'bg-purple-600 hover:bg-purple-500 shadow-purple-950/50'
+              }`}
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>
+                {publishing
+                  ? accessPolicy.requiresProprietorApproval
+                    ? 'Submitting...'
+                    : 'Publishing...'
+                  : accessPolicy.requiresProprietorApproval
+                    ? 'Submit for Proprietor Approval'
+                    : 'Publish to Live Domain'}
+              </span>
+            </button>
+          )}
 
           <button
             onClick={onClose}
@@ -375,12 +497,34 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
         </div>
       </header>
 
+      {/* Governance Notice Banner */}
+      {accessPolicy.requiresProprietorApproval && (
+        <div className="px-6 py-2 bg-amber-950/60 border-b border-amber-800/60 text-amber-200 text-xs flex items-center gap-2">
+          <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+          <span>
+            ICT Staff Governance Mode: Footer edits and landing page edits must be approved by the School Proprietor (or Principal doubling as Proprietor) before going public.
+          </span>
+        </div>
+      )}
+
+      {!accessPolicy.canEditInstanceLandingPage && (
+        <div className="px-6 py-2 bg-slate-900 border-b border-slate-800 text-slate-300 text-xs flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0 text-slate-400" />
+          <span>
+            {accessPolicy.denialReason ||
+              'Read-only preview: Editing this school instance landing page and footer is restricted to the School Proprietor and ICT staff.'}
+          </span>
+        </div>
+      )}
+
       {/* Non-blocking inline confirmation bar */}
       {pendingConfirm && (
         <div className="px-6 py-2.5 bg-amber-950/70 border-b border-amber-700/70 text-amber-100 text-xs flex flex-wrap items-center justify-between gap-3">
           <span>
             {pendingConfirm.type === 'publish'
-              ? 'Publish draft changes to the live instance landing page? Visitors will see updates immediately.'
+              ? accessPolicy.requiresProprietorApproval
+                ? 'Submit these landing page edits to the School Proprietor for approval? The live public page will remain unchanged until approved.'
+                : 'Publish draft changes to the live instance landing page? Visitors will see updates immediately.'
               : `Roll back live landing page to Version v${pendingConfirm.versionNumber}?`}
           </span>
           <div className="flex items-center gap-2">
@@ -400,7 +544,11 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
               }
               className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
             >
-              {pendingConfirm.type === 'publish' ? 'Confirm Publish' : 'Confirm Rollback'}
+              {pendingConfirm.type === 'publish'
+                ? accessPolicy.requiresProprietorApproval
+                  ? 'Confirm Submit'
+                  : 'Confirm Publish'
+                : 'Confirm Rollback'}
             </button>
           </div>
         </div>
@@ -460,14 +608,14 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
             </button>
           </div>
 
-          <div className="p-2 border-b border-slate-800 grid grid-cols-3 gap-1 text-[11px] font-bold">
+          <div className="p-2 border-b border-slate-800 grid grid-cols-4 gap-1 text-[11px] font-bold">
             <button
               onClick={() => setActiveSubTab('auth')}
               className={`py-1.5 px-1 rounded-lg text-center transition-all ${
                 activeSubTab === 'auth' ? 'bg-purple-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Auth Setup
+              Auth
             </button>
             <button
               onClick={() => setActiveSubTab('contact')}
@@ -476,6 +624,14 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
               }`}
             >
               Footer
+            </button>
+            <button
+              onClick={() => setActiveSubTab('approvals')}
+              className={`py-1.5 px-1 rounded-lg text-center transition-all ${
+                activeSubTab === 'approvals' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-300 hover:text-white'
+              }`}
+            >
+              Approvals{pendingOnlyCount > 0 ? ` (${pendingOnlyCount})` : ''}
             </button>
             <button
               onClick={() => setActiveSubTab('versions')}
@@ -1031,27 +1187,30 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-800">
                   <span className="font-bold text-white">Footer &amp; Institutional Contact</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsFooterModalOpen(true)}
-                    className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-semibold inline-flex items-center gap-1"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    <span>Edit Footer</span>
-                  </button>
+                  {accessPolicy.canEditInstanceFooter && (
+                    <button
+                      type="button"
+                      onClick={() => setIsFooterModalOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit Footer</span>
+                    </button>
+                  )}
                 </div>
 
                 <div>
                   <label className="block font-semibold text-slate-300 mb-1">Copyright Text</label>
                   <input
                     type="text"
+                    disabled={!accessPolicy.canEditInstanceFooter}
                     value={draftConfig.contact.copyrightText || ''}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
                       contact: { ...draftConfig.contact, copyrightText: e.target.value }
                     })}
                     placeholder={`© ${new Date().getFullYear()} ${draftConfig.branding.institutionName}. All rights reserved.`}
-                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -1059,12 +1218,13 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                   <label className="block font-semibold text-slate-300 mb-1">Institutional Address</label>
                   <input
                     type="text"
+                    disabled={!accessPolicy.canEditInstanceFooter}
                     value={draftConfig.contact.addressText}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
                       contact: { ...draftConfig.contact, addressText: e.target.value }
                     })}
-                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -1073,24 +1233,26 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                     <label className="block font-semibold text-slate-300 mb-1">City</label>
                     <input
                       type="text"
+                      disabled={!accessPolicy.canEditInstanceFooter}
                       value={draftConfig.contact.city}
                       onChange={e => setDraftConfig({
                         ...draftConfig,
                         contact: { ...draftConfig.contact, city: e.target.value }
                       })}
-                      className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                      className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-300 mb-1">State</label>
                     <input
                       type="text"
+                      disabled={!accessPolicy.canEditInstanceFooter}
                       value={draftConfig.contact.state}
                       onChange={e => setDraftConfig({
                         ...draftConfig,
                         contact: { ...draftConfig.contact, state: e.target.value }
                       })}
-                      className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                      className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1099,12 +1261,13 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                   <label className="block font-semibold text-slate-300 mb-1">Official Email</label>
                   <input
                     type="email"
+                    disabled={!accessPolicy.canEditInstanceFooter}
                     value={draftConfig.contact.primaryEmail}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
                       contact: { ...draftConfig.contact, primaryEmail: e.target.value }
                     })}
-                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -1112,14 +1275,110 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                   <label className="block font-semibold text-slate-300 mb-1">Phone Number</label>
                   <input
                     type="text"
+                    disabled={!accessPolicy.canEditInstanceFooter}
                     value={draftConfig.contact.primaryPhone}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
                       contact: { ...draftConfig.contact, primaryPhone: e.target.value }
                     })}
-                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
+                    className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
+              </div>
+            )}
+
+            {/* SUBTAB: PROPRIETOR APPROVAL QUEUE */}
+            {activeSubTab === 'approvals' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-400" />
+                    <span className="font-bold text-white">Proprietor Approval Queue</span>
+                  </div>
+                  <span className="text-[11px] text-amber-300 font-mono">
+                    {pendingOnlyCount} Pending
+                  </span>
+                </div>
+
+                {pendingApprovals.length === 0 ? (
+                  <p className="text-slate-400 text-xs">
+                    No ICT footer or landing page edits pending Proprietor review.
+                  </p>
+                ) : (
+                  pendingApprovals.map(item => (
+                    <div key={item.approvalId} className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white text-xs">
+                          {item.changeType === 'footer_edit' ? 'ICT Footer Edit' : 'ICT Landing Page Edit'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                            item.status === 'pending_proprietor_approval'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : item.status === 'approved'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                          }`}
+                        >
+                          {item.status === 'pending_proprietor_approval' ? 'Pending Approval' : item.status}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-slate-300">{item.summary}</p>
+                      <p className="text-[10px] text-slate-400">
+                        Submitted by: <strong className="text-slate-200">{item.submittedByEmail || item.submittedByUserId}</strong> ({item.submittedByRole}) ·{' '}
+                        {new Date(item.submittedAt).toLocaleString()}
+                      </p>
+
+                      {item.proposedFooter && (
+                        <div className="p-2.5 rounded-lg bg-[#070A0F] border border-slate-800 text-[11px] text-slate-300 space-y-1">
+                          <div><span className="text-slate-500">Copyright:</span> {item.proposedFooter.copyrightText}</div>
+                          <div><span className="text-slate-500">Address:</span> {item.proposedFooter.institutionalAddress}</div>
+                          <div><span className="text-slate-500">Email:</span> {item.proposedFooter.email}</div>
+                          <div><span className="text-slate-500">Phone:</span> {item.proposedFooter.phoneNumber}</div>
+                        </div>
+                      )}
+
+                      {item.status === 'pending_proprietor_approval' && accessPolicy.canApprovePendingChanges && (
+                        <div className="space-y-2 pt-1 border-t border-slate-800">
+                          <input
+                            type="text"
+                            value={reviewNotesMap[item.approvalId] || ''}
+                            onChange={(e) =>
+                              setReviewNotesMap(prev => ({ ...prev, [item.approvalId]: e.target.value }))
+                            }
+                            placeholder="Optional Proprietor review note..."
+                            className="w-full bg-[#070A0F] border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={reviewingId === item.approvalId}
+                              onClick={() => void handleApproveChange(item.approvalId)}
+                              className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors disabled:opacity-50"
+                            >
+                              Approve &amp; Publish Live
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewingId === item.approvalId}
+                              onClick={() => void handleRejectChange(item.approvalId)}
+                              className="py-1.5 px-2.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 text-[11px] font-bold transition-colors disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {item.reviewNotes && item.status !== 'pending_proprietor_approval' && (
+                        <p className="text-[10px] text-slate-400 border-t border-slate-800 pt-1.5">
+                          Review note: {item.reviewNotes}
+                        </p>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
@@ -1145,12 +1404,14 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                       <p className="text-slate-300 text-[11px]">{ver.changelog}</p>
                       <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
                         <span className="text-[10px] text-slate-500">By: {ver.publishedBy}</span>
-                        <button
-                          onClick={() => setPendingConfirm({ type: 'rollback', versionNumber: ver.versionNumber })}
-                          className="px-2 py-1 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 rounded text-[10px] font-bold transition-all"
-                        >
-                          Rollback
-                        </button>
+                        {accessPolicy.canApprovePendingChanges && (
+                          <button
+                            onClick={() => setPendingConfirm({ type: 'rollback', versionNumber: ver.versionNumber })}
+                            className="px-2 py-1 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 rounded text-[10px] font-bold transition-all"
+                          >
+                            Rollback
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))
@@ -1168,7 +1429,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                 config={draftConfig}
                 onEnterWorkspace={onEnterWorkspace}
                 isAdminUser={false}
-                onUpdateConfig={(updated) => setDraftConfig(updated)}
+                actorRole="preview"
               />
             ) : (
               <div className="p-12 text-center text-slate-500">No preview available</div>
@@ -1178,41 +1439,62 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
       </div>
 
       {/* Direct Edit Footer Modal inside Visual Editor */}
-      {draftConfig && (
+      {draftConfig && accessPolicy.canEditInstanceFooter && (
         <EditFooterModal
           isOpen={isFooterModalOpen}
           title={`Edit Footer — ${draftConfig.branding.institutionName}`}
+          subtitle={
+            accessPolicy.requiresProprietorApproval
+              ? 'ICT footer edits are queued for School Proprietor approval before going live.'
+              : 'Modify copyright text, institutional address, email, and phone number. Changes publish directly.'
+          }
           accentTone="amber"
+          requiresApproval={accessPolicy.requiresProprietorApproval}
           initialValues={{
             copyrightText: draftConfig.contact.copyrightText || `© ${new Date().getFullYear()} ${draftConfig.branding.institutionName}. All rights reserved.`,
             institutionalAddress: formatFooterAddress(draftConfig.contact),
             email: draftConfig.contact.primaryEmail,
             phoneNumber: draftConfig.contact.primaryPhone
           }}
-          onLiveChange={(vals) => {
-            setDraftConfig(prev =>
-              prev
-                ? {
-                    ...prev,
-                    contact: {
-                      ...prev.contact,
-                      addressText: vals.institutionalAddress,
-                      city: '',
-                      state: '',
-                      primaryEmail: vals.email,
-                      primaryPhone: vals.phoneNumber,
-                      copyrightText: vals.copyrightText
-                    }
-                  }
-                : prev
-            );
-          }}
+          onLiveChange={
+            accessPolicy.requiresProprietorApproval
+              ? undefined
+              : (vals) => {
+                  setDraftConfig(prev =>
+                    prev
+                      ? {
+                          ...prev,
+                          contact: {
+                            ...prev.contact,
+                            addressText: vals.institutionalAddress,
+                            city: '',
+                            state: '',
+                            primaryEmail: vals.email,
+                            primaryPhone: vals.phoneNumber,
+                            copyrightText: vals.copyrightText
+                          }
+                        }
+                      : prev
+                  );
+                }
+          }
           onSave={async (vals) => {
-            const res = await homepageClient.updateInstanceFooter(instanceId, vals);
-            setPublishedConfig(res.config);
-            setDraftConfig(JSON.parse(JSON.stringify(res.config)));
+            const res = await homepageClient.updateInstanceFooter(instanceId, vals, clientActorContext);
             setIsFooterModalOpen(false);
-            setFeedbackMsg({ text: 'Footer updated and published live.', type: 'success' });
+            if (res.pendingApproval) {
+              setFeedbackMsg({
+                text:
+                  res.message ||
+                  'Footer edit submitted for Proprietor approval — live public footer remains unchanged until approved.',
+                type: 'success'
+              });
+              await loadEditorData();
+              setActiveSubTab('approvals');
+            } else {
+              setPublishedConfig(res.config);
+              setDraftConfig(JSON.parse(JSON.stringify(res.config)));
+              setFeedbackMsg({ text: 'Footer updated and published live.', type: 'success' });
+            }
           }}
           onCancel={() => setIsFooterModalOpen(false)}
         />

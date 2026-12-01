@@ -13,8 +13,8 @@ import { LandingPageGeneratorPanel } from './LandingPageGeneratorPanel';
 import { createDefaultLandingFooter, createDefaultPresetConfiguration } from '../data/homepageTemplatesData';
 import { INITIAL_PROVISIONED_TENANTS, INITIAL_SAAS_METRICS } from '../mockCurriculumServerData';
 
-test('LandingFooter renders live copyright, institutional address, email, phone, and Edit Footer trigger for Server and Flow', () => {
-  const serverHtml = renderToStaticMarkup(
+test('LandingFooter hides Edit Footer by default and renders it only when explicitly authorized', () => {
+  const defaultHtml = renderToStaticMarkup(
     <LandingFooter
       variant="curriculum_server"
       footer={{
@@ -24,17 +24,16 @@ test('LandingFooter renders live copyright, institutional address, email, phone,
         phoneNumber: '+234 802 100 2000'
       }}
       onEditFooter={() => {}}
-      canEditFooter={true}
     />
   );
 
-  assert.match(serverHtml, /© 2027 Sovereign Cloud Ltd\./);
-  assert.match(serverHtml, /77 Admiralty Way, Lekki Phase 1, Lagos/);
-  assert.match(serverHtml, /cloud@curriculumserver\.ng/);
-  assert.match(serverHtml, /\+234 802 100 2000/);
-  assert.match(serverHtml, /Edit Footer/);
+  assert.match(defaultHtml, /© 2027 Sovereign Cloud Ltd\./);
+  assert.match(defaultHtml, /77 Admiralty Way, Lekki Phase 1, Lagos/);
+  assert.match(defaultHtml, /cloud@curriculumserver\.ng/);
+  assert.match(defaultHtml, /\+234 802 100 2000/);
+  assert.doesNotMatch(defaultHtml, /Edit Footer/);
 
-  const flowHtml = renderToStaticMarkup(
+  const authorizedFlowHtml = renderToStaticMarkup(
     <LandingFooter
       variant="curriculum_flow"
       footer={{
@@ -48,14 +47,14 @@ test('LandingFooter renders live copyright, institutional address, email, phone,
     />
   );
 
-  assert.match(flowHtml, /© 2027 Curriculum Flow OS\./);
-  assert.match(flowHtml, /9 Maitama Boulevard, Abuja/);
-  assert.match(flowHtml, /hello@curriculumflow\.ng/);
-  assert.match(flowHtml, /\+234 809 300 4000/);
-  assert.match(flowHtml, /Edit Footer/);
+  assert.match(authorizedFlowHtml, /© 2027 Curriculum Flow OS\./);
+  assert.match(authorizedFlowHtml, /9 Maitama Boulevard, Abuja/);
+  assert.match(authorizedFlowHtml, /hello@curriculumflow\.ng/);
+  assert.match(authorizedFlowHtml, /\+234 809 300 4000/);
+  assert.match(authorizedFlowHtml, /Edit Footer/);
 });
 
-test('CurriculumServerPublicHome, CurriculumFlowPublicHome, CurriculumServerLandingPage, and SchoolPublicPortal render live edited footer fields', () => {
+test('Public landing pages render live edited footer fields and NEVER expose Edit Footer button', () => {
   const serverFooter = {
     ...createDefaultLandingFooter('curriculum_server'),
     copyrightText: '© 2027 Custom Server Footer Copyright',
@@ -75,7 +74,7 @@ test('CurriculumServerPublicHome, CurriculumFlowPublicHome, CurriculumServerLand
   assert.match(serverHomeHtml, /Plot 55 Independence Layout, Enugu/);
   assert.match(serverHomeHtml, /custom-server@curriculumserver\.ng/);
   assert.match(serverHomeHtml, /\+234 700 888 1212/);
-  assert.match(serverHomeHtml, /Edit Footer/);
+  assert.doesNotMatch(serverHomeHtml, /Edit Footer/);
 
   const serverLegacyHtml = renderToStaticMarkup(
     <CurriculumServerLandingPage
@@ -89,7 +88,7 @@ test('CurriculumServerPublicHome, CurriculumFlowPublicHome, CurriculumServerLand
   );
   assert.match(serverLegacyHtml, /© 2027 Custom Server Footer Copyright/);
   assert.match(serverLegacyHtml, /Plot 55 Independence Layout, Enugu/);
-  assert.match(serverLegacyHtml, /Edit Footer/);
+  assert.doesNotMatch(serverLegacyHtml, /Edit Footer/);
 
   const flowFooter = {
     ...createDefaultLandingFooter('curriculum_flow'),
@@ -110,31 +109,69 @@ test('CurriculumServerPublicHome, CurriculumFlowPublicHome, CurriculumServerLand
   assert.match(flowHomeHtml, /14 Ahmadu Bello Way, Kaduna/);
   assert.match(flowHomeHtml, /custom-flow@curriculumflow\.ng/);
   assert.match(flowHomeHtml, /\+234 818 222 3344/);
-  assert.match(flowHomeHtml, /Edit Footer/);
+  assert.doesNotMatch(flowHomeHtml, /Edit Footer/);
+});
 
+test('SchoolPublicPortal and InstanceBrandedHomepage gate Edit Footer strictly to Proprietor, ICT, and Proprietor-doubling-as-Principal', () => {
   const tenant = INITIAL_PROVISIONED_TENANTS[0];
-  const portalHtml = renderToStaticMarkup(
+  const portalFooter = {
+    copyrightText: '© 2027 Greenfield Portal Live Copyright',
+    institutionalAddress: 'Plot 99 Victoria Island Annex, Lagos',
+    email: 'portal-live@greenfield.edu.ng',
+    phoneNumber: '+234 806 555 6677'
+  };
+
+  // Public visitor, standalone Principal, and Super Admin do NOT see Edit Footer on SchoolPublicPortal
+  for (const role of [undefined, 'principal', 'teacher', 'student', 'super_admin'] as const) {
+    const html = renderToStaticMarkup(
+      <SchoolPublicPortal
+        tenant={tenant}
+        onOpenAuthModal={() => {}}
+        onNavigateToTab={() => {}}
+        initialFooter={portalFooter}
+        actorRole={role}
+      />
+    );
+    assert.match(html, /© 2027 Greenfield Portal Live Copyright/);
+    assert.doesNotMatch(html, /Edit Footer/, `Expected Edit Footer hidden for role=${String(role)}`);
+  }
+
+  // Proprietor, ICT staff, and Principal doubling as Proprietor DO see Edit Footer on SchoolPublicPortal
+  const portalProprietorHtml = renderToStaticMarkup(
     <SchoolPublicPortal
       tenant={tenant}
       onOpenAuthModal={() => {}}
       onNavigateToTab={() => {}}
-      initialFooter={{
-        copyrightText: '© 2027 Greenfield Portal Live Copyright',
-        institutionalAddress: 'Plot 99 Victoria Island Annex, Lagos',
-        email: 'portal-live@greenfield.edu.ng',
-        phoneNumber: '+234 806 555 6677'
-      }}
+      initialFooter={portalFooter}
+      actorRole="proprietor"
     />
   );
-  assert.match(portalHtml, /© 2027 Greenfield Portal Live Copyright/);
-  assert.match(portalHtml, /Plot 99 Victoria Island Annex, Lagos/);
-  assert.match(portalHtml, /portal-live@greenfield\.edu\.ng/);
-  assert.match(portalHtml, /\+234 806 555 6677/);
-  assert.match(portalHtml, /Edit Footer/);
-});
+  assert.match(portalProprietorHtml, /Edit Footer/);
 
-test('InstanceBrandedHomepage renders live footer fields cleanly without trailing commas', () => {
-  const tenant = INITIAL_PROVISIONED_TENANTS[0];
+  const portalIctHtml = renderToStaticMarkup(
+    <SchoolPublicPortal
+      tenant={tenant}
+      onOpenAuthModal={() => {}}
+      onNavigateToTab={() => {}}
+      initialFooter={portalFooter}
+      actorRole="ict_system_admin"
+    />
+  );
+  assert.match(portalIctHtml, /Edit Footer/);
+
+  const portalDualPrincipalHtml = renderToStaticMarkup(
+    <SchoolPublicPortal
+      tenant={tenant}
+      onOpenAuthModal={() => {}}
+      onNavigateToTab={() => {}}
+      initialFooter={portalFooter}
+      actorRole="principal"
+      isProprietorDoublingAsPrincipal={true}
+    />
+  );
+  assert.match(portalDualPrincipalHtml, /Edit Footer/);
+
+  // InstanceBrandedHomepage formatting + RBAC gating
   const config = createDefaultPresetConfiguration(
     tenant.id,
     tenant.id,
@@ -154,43 +191,99 @@ test('InstanceBrandedHomepage renders live footer fields cleanly without trailin
     copyrightText: '© 2027 Greenfield Academy Branded Homepage.'
   };
 
-  const html = renderToStaticMarkup(
+  const standalonePrincipalHtml = renderToStaticMarkup(
     <InstanceBrandedHomepage
       config={config}
       onEnterWorkspace={() => {}}
-      isAdminUser={true}
+      actorRole="principal"
     />
   );
+  assert.match(standalonePrincipalHtml, /© 2027 Greenfield Academy Branded Homepage\./);
+  assert.match(standalonePrincipalHtml, /18 Bourdillon Road, Ikoyi, Lagos/);
+  assert.doesNotMatch(standalonePrincipalHtml, /18 Bourdillon Road, Ikoyi, Lagos,\s*,/);
+  assert.doesNotMatch(standalonePrincipalHtml, /Edit Footer/);
 
-  assert.match(html, /© 2027 Greenfield Academy Branded Homepage\./);
-  assert.match(html, /18 Bourdillon Road, Ikoyi, Lagos/);
-  assert.doesNotMatch(html, /18 Bourdillon Road, Ikoyi, Lagos,\s*,/);
-  assert.match(html, /admin-live@greenfield\.sch\.ng/);
-  assert.match(html, /\+234 803 999 1122/);
-  assert.match(html, /Edit Footer/);
+  const proprietorHtml = renderToStaticMarkup(
+    <InstanceBrandedHomepage
+      config={config}
+      onEnterWorkspace={() => {}}
+      actorRole="proprietor"
+    />
+  );
+  assert.match(proprietorHtml, /admin-live@greenfield\.sch\.ng/);
+  assert.match(proprietorHtml, /\+234 803 999 1122/);
+  assert.match(proprietorHtml, /Edit Footer/);
+
+  const ictHtml = renderToStaticMarkup(
+    <InstanceBrandedHomepage
+      config={config}
+      onEnterWorkspace={() => {}}
+      actorRole="ict_technician"
+    />
+  );
+  assert.match(ictHtml, /Edit Footer/);
+
+  const dualPrincipalHtml = renderToStaticMarkup(
+    <InstanceBrandedHomepage
+      config={config}
+      onEnterWorkspace={() => {}}
+      actorRole="principal"
+      assignedAdminRoles={['principal', 'proprietor']}
+    />
+  );
+  assert.match(dualPrincipalHtml, /Edit Footer/);
 });
 
-test('LandingPageGeneratorPanel lists every provisioned instance with Landing Page Editor and Edit Footer controls', () => {
+test('LandingPageGeneratorPanel restricts platform footers to Super Admin and school-instance edits to Proprietor & ICT', () => {
   const tenants = INITIAL_PROVISIONED_TENANTS;
-  const html = renderToStaticMarkup(
+
+  // Super Admin sees platform footer Edit Footer controls, NOT school-instance Edit Footer buttons
+  const superAdminHtml = renderToStaticMarkup(
     <LandingPageGeneratorPanel
       tenants={tenants}
+      actorRole="super_admin"
       onPreviewInstance={() => {}}
       onEnterWorkspace={() => {}}
     />
   );
-
-  const normalizedHtml = html.replace(/&#x27;/g, "'");
-  assert.match(normalizedHtml, /Landing Page Generator/);
+  const normalizedSuper = superAdminHtml.replace(/&#x27;/g, "'");
+  assert.match(normalizedSuper, /Platform Landing Page Footers/);
+  assert.match(normalizedSuper, /Curriculum Server Landing Page/);
+  assert.match(normalizedSuper, /Curriculum Flow Landing Page/);
+  assert.match(normalizedSuper, /Edit Footer/);
+  assert.match(normalizedSuper, /School Proprietor &amp; ICT Only/);
   for (const tenant of tenants) {
-    assert.ok(normalizedHtml.includes(tenant.schoolName), `Expected generator to list ${tenant.schoolName}`);
+    assert.ok(normalizedSuper.includes(tenant.schoolName), `Expected generator to list ${tenant.schoolName}`);
   }
-  assert.match(normalizedHtml, /Landing Page Editor/);
-  assert.match(normalizedHtml, /Edit Footer/);
+
+  // Standalone Principal sees neither platform footers nor school-instance Edit Footer
+  const principalHtml = renderToStaticMarkup(
+    <LandingPageGeneratorPanel
+      tenants={tenants}
+      actorRole="principal"
+      onPreviewInstance={() => {}}
+      onEnterWorkspace={() => {}}
+    />
+  );
+  assert.doesNotMatch(principalHtml, /Platform Landing Page Footers/);
+  assert.doesNotMatch(principalHtml, /Edit Footer/);
+
+  // Proprietor sees school-instance Landing Page Editor & Edit Footer, NOT platform footers
+  const proprietorHtml = renderToStaticMarkup(
+    <LandingPageGeneratorPanel
+      tenants={tenants}
+      actorRole="proprietor"
+      onPreviewInstance={() => {}}
+      onEnterWorkspace={() => {}}
+    />
+  );
+  assert.doesNotMatch(proprietorHtml, /Platform Landing Page Footers/);
+  assert.match(proprietorHtml, /Landing Page Editor/);
+  assert.match(proprietorHtml, /Edit Footer/);
 });
 
-test('EditFooterModal exposes copyright, institutional address, email, and phone inputs plus live preview', () => {
-  const modalHtml = renderToStaticMarkup(
+test('EditFooterModal exposes standard save mode and ICT Proprietor-approval submission mode', () => {
+  const standardModalHtml = renderToStaticMarkup(
     <EditFooterModal
       isOpen={true}
       initialValues={{
@@ -204,10 +297,28 @@ test('EditFooterModal exposes copyright, institutional address, email, and phone
     />
   );
 
-  assert.match(modalHtml, /Copyright Text/);
-  assert.match(modalHtml, /Institutional Address/);
-  assert.match(modalHtml, /Email/);
-  assert.match(modalHtml, /Phone Number/);
-  assert.match(modalHtml, /Live Footer Preview/);
-  assert.match(modalHtml, /Save Footer/);
+  assert.match(standardModalHtml, /Copyright Text/);
+  assert.match(standardModalHtml, /Institutional Address/);
+  assert.match(standardModalHtml, /Email/);
+  assert.match(standardModalHtml, /Phone Number/);
+  assert.match(standardModalHtml, /Live Footer Preview/);
+  assert.match(standardModalHtml, /Save Footer/);
+
+  const ictModalHtml = renderToStaticMarkup(
+    <EditFooterModal
+      isOpen={true}
+      initialValues={{
+        copyrightText: '© 2027 Demo Copyright',
+        institutionalAddress: '100 Academic Way',
+        email: 'demo@school.ng',
+        phoneNumber: '+234 800 111 2222'
+      }}
+      requiresApproval={true}
+      onSave={() => {}}
+      onCancel={() => {}}
+    />
+  );
+
+  assert.match(ictModalHtml, /Proprietor Approval Required/);
+  assert.match(ictModalHtml, /Submit for Proprietor Approval/);
 });

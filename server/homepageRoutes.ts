@@ -26,8 +26,16 @@ function mapManagerErrorStatus(err: unknown): { status: number; code: string; me
   if (message.startsWith('ACCESS_DENIED')) {
     return { status: 403, code: 'ACCESS_DENIED', message };
   }
-  if (message.startsWith('INSTANCE_NOT_FOUND') || message.startsWith('VERSION_NOT_FOUND') || message.startsWith('NO_DRAFT_FOUND')) {
+  if (
+    message.startsWith('INSTANCE_NOT_FOUND') ||
+    message.startsWith('VERSION_NOT_FOUND') ||
+    message.startsWith('NO_DRAFT_FOUND') ||
+    message.startsWith('APPROVAL_NOT_FOUND')
+  ) {
     return { status: 404, code: 'NOT_FOUND', message };
+  }
+  if (message.startsWith('CONFLICT')) {
+    return { status: 409, code: 'CONFLICT', message };
   }
   return { status: 400, code: 'VALIDATION_ERROR', message };
 }
@@ -118,7 +126,7 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
     res.json({ success: true, data: manager.getPlatformFooter(appKey) });
   });
 
-  // Admin: Update platform landing page footer (Curriculum Server or Curriculum Flow)
+  // Super Admin ONLY: Update platform landing page footer (Curriculum Server or Curriculum Flow)
   router.put('/server/landing-footer/:appKey', requireAdminToken, (req: Request, res: Response) => {
     const appKey = req.params.appKey as LandingFooterAppKey;
     if (appKey !== 'curriculum_server' && appKey !== 'curriculum_flow') {
@@ -130,7 +138,8 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
       const actorEmail = actorContext.email || `${actorContext.role}@${actorContext.tenantId}`;
       const updated = manager.updatePlatformFooter(appKey, req.body || {}, actorEmail, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
       res.json({ success: true, data: updated });
     } catch (err) {
@@ -149,13 +158,14 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
     res.json({ success: true, data: scoped });
   });
 
-  // Admin: Get full homepage configuration (draft, published, versions)
+  // Admin: Get full homepage configuration (draft, published, versions, pending approvals, access policy)
   router.get('/server/homepage/:instanceId', requireAdminToken, (req: Request, res: Response) => {
     try {
       const actorContext = (req as any).tenantContext as TenantSecurityContext;
       const data = manager.getAdminHomepage(req.params.instanceId, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
       res.json({ success: true, data });
     } catch (err) {
@@ -164,14 +174,15 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
     }
   });
 
-  // Admin: Save draft configuration
+  // School Proprietor / ICT / Dual Proprietor-Principal: Save draft configuration (never public)
   router.put('/server/homepage/:instanceId/draft', requireAdminToken, (req: Request, res: Response) => {
     try {
       const actorContext = (req as any).tenantContext as TenantSecurityContext;
       const actorEmail = actorContext.email || 'admin@school.sch.ng';
       const updatedDraft = manager.saveDraft(req.params.instanceId, req.body || {}, actorEmail, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
       res.json({ success: true, data: updatedDraft });
     } catch (err) {
@@ -180,44 +191,151 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
     }
   });
 
-  // Admin: Directly update institutional footer (copyright, address, email, phone) & live publish
+  // School Proprietor (direct publish) or ICT Staff (queued for Proprietor approval): Update institutional footer
   router.patch('/server/homepage/:instanceId/footer', requireAdminToken, (req: Request, res: Response) => {
     try {
       const actorContext = (req as any).tenantContext as TenantSecurityContext;
       const actorEmail = actorContext.email || 'admin@school.sch.ng';
-      const updated = manager.updateInstanceFooter(req.params.instanceId, req.body || {}, actorEmail, {
+      const result = manager.updateInstanceFooter(req.params.instanceId, req.body || {}, actorEmail, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
-      res.json({ success: true, data: updated });
+      const isPending = result.status === 'pending_proprietor_approval';
+      res.status(isPending ? 202 : 200).json({
+        success: true,
+        pendingApproval: isPending,
+        approval: result.approval,
+        data: result.publishedConfig
+      });
     } catch (err) {
       const mapped = mapManagerErrorStatus(err);
       sendError(req, res, mapped.status, mapped.code, mapped.message);
     }
   });
 
-  // Admin: Publish draft configuration to live version
+  // School Proprietor (direct publish) or ICT Staff (queued for Proprietor approval): Publish landing page edits
   router.post('/server/homepage/:instanceId/publish', requireAdminToken, (req: Request, res: Response) => {
     try {
       const actorContext = (req as any).tenantContext as TenantSecurityContext;
       const actorEmail = actorContext.email || 'admin@school.sch.ng';
-      const changelog = req.body?.changelog || 'Published homepage updates from visual editor';
-      const published = manager.publishHomepage(req.params.instanceId, actorEmail, changelog, {
+      const changelog = typeof req.body?.changelog === 'string' && req.body.changelog.trim()
+        ? req.body.changelog.trim()
+        : 'Published homepage updates from visual editor';
+      const result = manager.publishHomepage(req.params.instanceId, actorEmail, changelog, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
-      res.json({ success: true, data: published });
+      const isPending = result.status === 'pending_proprietor_approval';
+      res.status(isPending ? 202 : 200).json({
+        success: true,
+        pendingApproval: isPending,
+        approval: result.approval,
+        data: result.publishedConfig
+      });
     } catch (err) {
       const mapped = mapManagerErrorStatus(err);
       sendError(req, res, mapped.status, mapped.code, mapped.message);
     }
   });
 
-  // Admin: Rollback to previous version snapshot
+  // List pending & reviewed ICT footer/landing-page approval requests for a school instance
+  router.get('/server/homepage/:instanceId/pending-approvals', requireAdminToken, (req: Request, res: Response) => {
+    try {
+      const actorContext = (req as any).tenantContext as TenantSecurityContext;
+      const approvals = manager.listPendingApprovals(req.params.instanceId, {
+        role: actorContext.role,
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
+      });
+      res.json({ success: true, data: approvals });
+    } catch (err) {
+      const mapped = mapManagerErrorStatus(err);
+      sendError(req, res, mapped.status, mapped.code, mapped.message);
+    }
+  });
+
+  // School Proprietor (or Principal doubling as Proprietor) ONLY: Approve and publish an ICT edit request
+  router.post('/server/homepage/:instanceId/approvals/:approvalId/approve', requireAdminToken, (req: Request, res: Response) => {
+    try {
+      const actorContext = (req as any).tenantContext as TenantSecurityContext;
+      const actorEmail = actorContext.email || 'proprietor@school.sch.ng';
+      const reviewNotes = typeof req.body?.reviewNotes === 'string' && req.body.reviewNotes.trim()
+        ? req.body.reviewNotes.trim()
+        : 'Approved by School Proprietor';
+      const result = manager.approvePendingChange(
+        req.params.instanceId,
+        req.params.approvalId,
+        actorEmail,
+        reviewNotes,
+        {
+          role: actorContext.role,
+          tenantId: actorContext.tenantId,
+          email: actorContext.email
+        }
+      );
+      res.json({ success: true, approval: result.approval, data: result.publishedConfig });
+    } catch (err) {
+      const mapped = mapManagerErrorStatus(err);
+      sendError(req, res, mapped.status, mapped.code, mapped.message);
+    }
+  });
+
+  // School Proprietor (or Principal doubling as Proprietor) ONLY: Reject an ICT edit request
+  router.post('/server/homepage/:instanceId/approvals/:approvalId/reject', requireAdminToken, (req: Request, res: Response) => {
+    try {
+      const actorContext = (req as any).tenantContext as TenantSecurityContext;
+      const actorEmail = actorContext.email || 'proprietor@school.sch.ng';
+      const reviewNotes = typeof req.body?.reviewNotes === 'string' && req.body.reviewNotes.trim()
+        ? req.body.reviewNotes.trim()
+        : 'Rejected by School Proprietor';
+      const result = manager.rejectPendingChange(
+        req.params.instanceId,
+        req.params.approvalId,
+        actorEmail,
+        reviewNotes,
+        {
+          role: actorContext.role,
+          tenantId: actorContext.tenantId,
+          email: actorContext.email
+        }
+      );
+      res.json({ success: true, approval: result.approval });
+    } catch (err) {
+      const mapped = mapManagerErrorStatus(err);
+      sendError(req, res, mapped.status, mapped.code, mapped.message);
+    }
+  });
+
+  // School Proprietor or Platform Super Admin: Configure whether Proprietor doubles as Principal
+  router.put('/server/homepage/:instanceId/proprietor-principal-role', requireAdminToken, (req: Request, res: Response) => {
+    try {
+      const actorContext = (req as any).tenantContext as TenantSecurityContext;
+      const actorEmail = actorContext.email || 'proprietor@school.sch.ng';
+      const doublesAsPrincipal = Boolean(req.body?.isProprietorAlsoPrincipal);
+      const result = manager.setProprietorDoublesAsPrincipal(
+        req.params.instanceId,
+        doublesAsPrincipal,
+        actorEmail,
+        {
+          role: actorContext.role,
+          tenantId: actorContext.tenantId,
+          email: actorContext.email
+        }
+      );
+      res.json({ success: true, data: result });
+    } catch (err) {
+      const mapped = mapManagerErrorStatus(err);
+      sendError(req, res, mapped.status, mapped.code, mapped.message);
+    }
+  });
+
+  // School Proprietor (or Principal doubling as Proprietor) ONLY: Rollback to previous version snapshot
   router.post('/server/homepage/:instanceId/rollback', requireAdminToken, (req: Request, res: Response) => {
     try {
       const actorContext = (req as any).tenantContext as TenantSecurityContext;
-      const actorEmail = actorContext.email || 'admin@school.sch.ng';
+      const actorEmail = actorContext.email || 'proprietor@school.sch.ng';
       const targetVersion = Number(req.body?.targetVersionNumber);
       if (!targetVersion) {
         res.status(400).json({ success: false, error: 'targetVersionNumber is required' });
@@ -225,7 +343,8 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
       }
       const restored = manager.rollbackVersion(req.params.instanceId, targetVersion, actorEmail, {
         role: actorContext.role,
-        tenantId: actorContext.tenantId
+        tenantId: actorContext.tenantId,
+        email: actorContext.email
       });
       res.json({ success: true, data: restored });
     } catch (err) {
@@ -236,3 +355,4 @@ export function createHomepageRouter(deps: HomepageRouterDeps = {}): Router {
 
   return router;
 }
+

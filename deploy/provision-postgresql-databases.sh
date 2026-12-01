@@ -457,13 +457,29 @@ SELECT
     OR has_table_privilege(current_user, 'control_plane.authorization_context_keys', 'REFERENCES')
     OR has_table_privilege(current_user, 'control_plane.authorization_context_keys', 'TRIGGER')
   ) ||
-  '|shared_perms=' || (SELECT count(*) FROM production.permissions WHERE code LIKE 'shared.%');
+  '|shared_perms=' || (SELECT count(*) FROM production.permissions WHERE code LIKE 'shared.%') ||
+  '|csiime_rls=' || (
+    SELECT count(*) FROM pg_tables t
+    JOIN pg_class c ON c.relname = t.tablename
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.schemaname
+    WHERE t.schemaname = 'control_plane'
+      AND t.tablename LIKE 'cs_iime_%'
+      AND c.relrowsecurity = true
+      AND c.relforcerowsecurity = true
+  ) ||
+  '|migrations_applied=' || (SELECT count(*) FROM control_plane.schema_migrations WHERE status = 'applied');
 ")"
 
   echo "  [VERIFIED] Runtime SQL check: ${verification_output}"
 
-  [[ "$verification_output" == "86/86|rls=86|owned_by_runtime=0|super=f|bypassrls=f|hmac_key_configured=t|runtime_key_priv=f|shared_perms=12" ]] ||
+  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
     die "Database verification failed security/schema invariants: ${verification_output}"
+  local shared_perms_count="${BASH_REMATCH[1]}"
+  local csiime_rls_count="${BASH_REMATCH[2]}"
+  local migrations_applied_count="${BASH_REMATCH[3]}"
+  (( shared_perms_count >= 12 )) || die "Expected >= 12 shared permissions, found ${shared_perms_count}"
+  (( csiime_rls_count >= 8 )) || die "Expected >= 8 CS-IIME tables with Forced RLS, found ${csiime_rls_count}"
+  (( migrations_applied_count >= 58 )) || die "Expected >= 58 applied migrations, found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {

@@ -26,6 +26,7 @@ import type {
   CfipreScriptExecutionRequest,
   CfipreScriptVerificationOutcome
 } from '../../packages/shared-types/src/cfipre';
+import type { CsIimeScriptStaticAnalysis } from '../../packages/shared-types/src/csiime';
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const SAFE_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -414,6 +415,263 @@ const APPROVED_SCRIPT_SPECS: readonly ScriptSeedSpec[] = [
     requiresPiamForProductionApply: true,
     mutatesProductionInfrastructure: true,
     rollbackInstructions: 'Manual reviewed reconciliation only; never auto-delete live GCP projects.'
+  },
+  {
+    scriptId: 'deploy_central_curriculum_textbook_db',
+    name: 'Central Curriculum & Textbook Database Deployer',
+    description: 'Applies authoritative versioned migrations and verifies central curriculum & textbook schema privileges.',
+    repositoryPath: 'deploy/deploy-central-curriculum-textbook-databases.sh',
+    version: '1.0.0',
+    owningEngine: 'centralCurriculumService + migrationOrchestrationService',
+    category: 'database_migration',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npm', 'psql'],
+    requiredPermissions: ['cfipre.scripts.execute', 'cfipre.migrations.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-ci-deployer', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [
+      { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Read-only inspection.' },
+      { name: 'apply', flag: '--apply', type: 'boolean_flag', required: false, description: 'Apply central DB migrations.' },
+      { name: 'verify_only', flag: '--verify-only', type: 'boolean_flag', required: false, description: 'Verify tables and grants only.' }
+    ],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: ['--dry-run'],
+    idempotent: true,
+    timeoutMs: 180_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 2000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_central_curriculum_textbook_schemas',
+      description: 'Verifies central_curriculum and central_textbooks tables and non-owner runtime grants.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['central_curriculum_present', 'central_textbooks_present', 'migrations_current']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: true,
+    mutatesProductionInfrastructure: true,
+    rollbackInstructions: 'Forward-only migrations; restore from Cloud SQL PITR if severe schema anomaly occurs.'
+  },
+  {
+    scriptId: 'deploy_billing_payments',
+    name: 'Billing & Payments Cloud Run Service Deployer',
+    description: 'Builds and deploys billing/payments Cloud Run service and provisioner job.',
+    repositoryPath: 'deploy/deploy-billing-payments.sh',
+    version: '1.0.0',
+    owningEngine: 'infrastructureDeployer + paymentConnectivityService',
+    category: 'gcp_foundation_apply',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['gcloud'],
+    requiredPermissions: ['cfipre.scripts.execute', 'cfipre.infrastructure.apply'],
+    allowedExecutionIdentities: ['curriculum-ci-deployer'],
+    requiredEnvVars: ['PROJECT_ID'],
+    optionalEnvVars: ['REGION', 'IMAGE_TAG'],
+    secretManagerRefs: ['curriculum-payment-provider-contract-key'],
+    argumentSchema: [],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service'],
+    allowedIsolationStrategies: ['shared_schema_multitenant'],
+    supportsDryRun: false,
+    dryRunArgs: [],
+    idempotent: true,
+    timeoutMs: 300_000,
+    retryPolicy: { maxAttempts: 1, backoffMs: 5000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_billing_payments_cloud_run_health',
+      description: 'Verifies deployed Cloud Run revision and /healthz responsiveness.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['cloud_run_revision_ready', 'healthz_200']
+    },
+    requiresHumanApproval: true,
+    requiresPiamForProductionApply: true,
+    mutatesProductionInfrastructure: true,
+    rollbackInstructions: 'Route Cloud Run traffic back to the previous verified healthy revision.'
+  },
+  {
+    scriptId: 'textbook_db_provision',
+    name: 'Textbook Governance Schema Provisioner',
+    description: 'Non-destructively verifies PostgreSQL connectivity and ensures pgcrypto extension and central_textbooks schema.',
+    repositoryPath: 'scripts/textbook-db/textbook-db-provision.sh',
+    version: '1.0.0',
+    owningEngine: 'centralTextbookService',
+    category: 'database_provisioning',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npx'],
+    requiredPermissions: ['cfipre.scripts.execute', 'cfipre.migrations.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-script-executor', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL', 'PGHOST'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [
+      { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Check connectivity without DDL.' }
+    ],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: ['--dry-run'],
+    idempotent: true,
+    timeoutMs: 60_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 1000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_central_textbooks_schema',
+      description: 'Verifies pgcrypto extension and central_textbooks schema exist.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['pgcrypto_enabled', 'central_textbooks_schema_exists']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: false,
+    mutatesProductionInfrastructure: false,
+    rollbackInstructions: 'Non-destructive CREATE IF NOT EXISTS only; no rollback needed.'
+  },
+  {
+    scriptId: 'textbook_db_migrate',
+    name: 'Textbook Governance Migration Runner',
+    description: 'Delegates to server/db/migrations.ts via governanceCli.ts and verifies migration 055 checksum.',
+    repositoryPath: 'scripts/textbook-db/textbook-db-migrate.sh',
+    version: '1.0.0',
+    owningEngine: 'centralTextbookService + migrationOrchestrationService',
+    category: 'database_migration',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npx'],
+    requiredPermissions: ['cfipre.scripts.execute', 'cfipre.migrations.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-ci-deployer', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL', 'PGHOST'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [
+      { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Inspect pending migrations without applying.' }
+    ],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: ['--dry-run'],
+    idempotent: true,
+    timeoutMs: 120_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 2000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_textbook_migration_055',
+      description: 'Confirms migration 055 applied with matching checksum in control_plane.schema_migrations.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['migration_055_applied', 'checksum_verified']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: false,
+    mutatesProductionInfrastructure: false,
+    rollbackInstructions: 'Forward-only migrations; create corrective forward migration if needed.'
+  },
+  {
+    scriptId: 'textbook_policy_seed',
+    name: 'Textbook Governance Idempotent Policy Seeder',
+    description: 'Idempotently seeds missing class-level textbook policies for existing NERDC grades without overwriting customizations.',
+    repositoryPath: 'scripts/textbook-db/textbook-policy-seed.sh',
+    version: '1.0.0',
+    owningEngine: 'centralTextbookService',
+    category: 'feature_provisioning',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npx'],
+    requiredPermissions: ['cfipre.scripts.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-script-executor', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL', 'PGHOST'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [
+      { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Report policies that would be seeded without inserting.' }
+    ],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: ['--dry-run'],
+    idempotent: true,
+    timeoutMs: 90_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 1000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_textbook_global_and_class_policies',
+      description: 'Verifies mandatory active global policy and non-destructive class baselines.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['global_policy_active', 'existing_policies_preserved']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: false,
+    mutatesProductionInfrastructure: false,
+    rollbackInstructions: 'Deactivate newly seeded policy versions via Textbook Governance Control Plane.'
+  },
+  {
+    scriptId: 'textbook_db_verify',
+    name: 'Textbook Governance Integrity & Forced-RLS Verifier',
+    description: 'Read-only check of 15 governance/curriculum tables, Forced RLS on 5 governance tables, 2 triggers, and active global policy.',
+    repositoryPath: 'scripts/textbook-db/textbook-db-verify.sh',
+    version: '1.0.0',
+    owningEngine: 'centralTextbookService',
+    category: 'infrastructure_verification',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npx'],
+    requiredPermissions: ['cfipre.scripts.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-script-executor', 'curriculum-ci-deployer', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL', 'PGHOST'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: [],
+    idempotent: true,
+    timeoutMs: 60_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 1000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_textbook_governance_integrity',
+      description: 'Confirms all 15 required tables, Forced RLS, immutability triggers, and active global policy.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['tables_present', 'forced_rls_active', 'triggers_present', 'global_policy_active']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: false,
+    mutatesProductionInfrastructure: false,
+    rollbackInstructions: 'Read-only verification script; no rollback needed.'
+  },
+  {
+    scriptId: 'textbook_system_install',
+    name: 'Textbook Governance Master Installer',
+    description: 'Executes provision -> migrate -> seed -> verify sequentially for Textbook Generation Governance.',
+    repositoryPath: 'scripts/textbook-db/textbook-system-install.sh',
+    version: '1.0.0',
+    owningEngine: 'centralTextbookService + migrationOrchestrationService',
+    category: 'feature_provisioning',
+    requiredRuntime: 'bash',
+    requiredOsTools: ['node', 'npx'],
+    requiredPermissions: ['cfipre.scripts.execute', 'cfipre.migrations.execute'],
+    allowedExecutionIdentities: ['curriculum-migration-worker', 'curriculum-ci-deployer', 'platform-admin-operator'],
+    requiredEnvVars: [],
+    optionalEnvVars: ['MIGRATION_DATABASE_URL', 'DATABASE_URL', 'PGHOST'],
+    secretManagerRefs: ['curriculum-postgres-migration-url'],
+    argumentSchema: [
+      { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Forward --dry-run to provision/migrate/seed stages.' }
+    ],
+    allowedDeploymentTargets: ['shared_application_infrastructure', 'dedicated_cloud_run_service', 'dedicated_gcp_project'],
+    allowedIsolationStrategies: ['shared_schema_multitenant', 'dedicated_postgres_schema'],
+    supportsDryRun: true,
+    dryRunArgs: ['--dry-run'],
+    idempotent: true,
+    timeoutMs: 180_000,
+    retryPolicy: { maxAttempts: 2, backoffMs: 2000 },
+    outputRedactionPatterns: [],
+    verificationContract: {
+      verifierId: 'verify_textbook_system_install',
+      description: 'Confirms end-to-end textbook governance installation via textbook-db-verify.sh.',
+      requiresIndependentStateCheck: true,
+      expectedChecks: ['provision_ok', 'migrate_ok', 'seed_ok', 'verify_ok']
+    },
+    requiresHumanApproval: false,
+    requiresPiamForProductionApply: false,
+    mutatesProductionInfrastructure: false,
+    rollbackInstructions: 'Forward-only installation; inspect failed step and reconcile.'
   }
 ];
 
@@ -528,6 +786,92 @@ export class CfipreScriptExecutionEngine {
 
   getExecution(executionId: string): CfipreScriptExecutionRecord | undefined {
     return this.executionsById.get(executionId);
+  }
+
+  /**
+   * CS-IIME Section 6.2 — Static Source Code Analysis of a registered shell script.
+   * Inspects the actual on-disk script source rather than trusting comments or names.
+   */
+  analyzeScriptSource(scriptId: string): CsIimeScriptStaticAnalysis {
+    const script = this.registry.get(scriptId);
+    if (!script) {
+      throw new ScriptOrchestrationError(
+        'SCRIPT_NOT_REGISTERED',
+        `Script '${scriptId}' is not registered for static analysis.`,
+        404
+      );
+    }
+    const absPath = assertSafeWorkspacePath(this.workspaceRoot, script.repositoryPath);
+    if (!existsSync(absPath)) {
+      throw new ScriptOrchestrationError(
+        'SCRIPT_FILE_MISSING',
+        `Script file '${script.repositoryPath}' is missing on disk.`,
+        500
+      );
+    }
+    const raw = readFileSync(absPath, 'utf8');
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    const code = lines.join('\n');
+
+    const collectMatches = (regex: RegExp): string[] => {
+      const found = new Set<string>();
+      for (const m of code.matchAll(regex)) {
+        found.add(m[0].trim());
+      }
+      return [...found].sort();
+    };
+
+    const gcpCommands = collectMatches(/\bgcloud\s+[a-z0-9-]+(?:\s+[a-z0-9-]+){0,2}/g);
+    const postgresCommands = collectMatches(/\b(?:psql|pg_isready|createdb|dropdb|pg_dump|db:migrate)\b/g);
+    const dockerCommands = collectMatches(/\bdocker\s+[a-z0-9-]+/g);
+    const packageManagerOps = collectMatches(/\b(?:npm|npx|apt-get|apk|brew)\s+[a-z0-9:_-]+/g);
+    const fileSystemMutations = collectMatches(/\b(?:mkdir|rm|mv|cp|chmod|chown|touch|tee)\b/g);
+    const envVarDependencies = collectMatches(/\$\{?([A-Z][A-Z0-9_]{2,})\b/g).map(s => s.replace(/^\$\{?/, ''));
+    const secretAccessPatterns = collectMatches(/\b(?:secrets\s+(?:versions\s+access|create|add-iam-policy-binding)|SECRET|PASSWORD|TOKEN|CONTROL_PLANE_SECRET)\b/g);
+    const iamChanges = collectMatches(/\b(?:add-iam-policy-binding|remove-iam-policy-binding|service-accounts\s+create|workload-identity-pools|GRANT\s+|REVOKE\s+|CREATE\s+ROLE)\b/gi);
+    const resourceCreations = collectMatches(/\b(?:create|CREATE\s+(?:DATABASE|SCHEMA|EXTENSION|ROLE|TABLE)|buckets\s+create|instances\s+create|services\s+enable)\b/gi);
+    const resourceModifications = collectMatches(/\b(?:update|set-password|deploy|ALTER\s+|UPDATE\s+|run-migrations\.sh|db:migrate)\b/gi);
+    const resourceDeletions = collectMatches(/\b(?:delete|destroy|rm\s+-rf|DROP\s+(?:DATABASE|SCHEMA|TABLE|ROLE))\b/gi);
+    const networkAccess = collectMatches(/\b(?:curl|wget|https?:\/\/[^\s'"]+|cloud_sql_proxy|cloud-sql-proxy)\b/gi);
+    const externalDependencies = [...new Set([
+      ...script.requiredOsTools,
+      ...collectMatches(/\b(?:jq|psql|gcloud|docker|curl|node|npm|npx)\b/g)
+    ])].sort();
+
+    const destructiveClassification: CsIimeScriptStaticAnalysis['destructiveClassification'] =
+      resourceDeletions.length > 0
+        ? 'destructive_mutation'
+        : resourceCreations.length > 0 || resourceModifications.length > 0 || iamChanges.length > 0 || script.mutatesProductionInfrastructure
+          ? 'non_destructive_mutation'
+          : 'read_only';
+
+    const hasUnsafeEvalOrInterpolation = /\beval\s+/.test(code);
+
+    return {
+      scriptId: script.scriptId,
+      repositoryPath: script.repositoryPath,
+      sha256Checksum: computeFileSha256(absPath),
+      analyzedAt: new Date().toISOString(),
+      gcpCommands,
+      postgresCommands,
+      dockerCommands,
+      packageManagerOps,
+      fileSystemMutations,
+      envVarDependencies: [...new Set(envVarDependencies)].sort(),
+      secretAccessPatterns,
+      iamChanges,
+      resourceCreations,
+      resourceModifications,
+      resourceDeletions,
+      networkAccess,
+      externalDependencies,
+      destructiveClassification,
+      hasUnsafeEvalOrInterpolation
+    };
+  }
+
+  analyzeAllRegisteredScripts(): CsIimeScriptStaticAnalysis[] {
+    return this.listScripts().map(s => this.analyzeScriptSource(s.scriptId));
   }
 
   validateArguments(

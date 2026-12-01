@@ -652,17 +652,18 @@ export class UnifiedConnectivityTestSuite {
 
     // HOME-07: Version Snapshot Publishing & Rollback Integrity
     const t33Start = Date.now();
-    const publishedNew = homepageEngineManager.publishHomepage(
+    const publishedResult = homepageEngineManager.publishHomepage(
       'tenant-apex-01',
-      'principal@apexcollege.sch.ng',
+      'proprietor@apexcollege.sch.ng',
       'Verified automated publication test',
-      { role: 'principal', tenantId: 'tenant-apex-01' }
+      { role: 'proprietor', tenantId: 'tenant-apex-01', email: 'proprietor@apexcollege.sch.ng' }
     );
+    const publishedNew = publishedResult.publishedConfig;
     const rolledBack = homepageEngineManager.rollbackVersion(
       'tenant-apex-01',
       1,
-      'principal@apexcollege.sch.ng',
-      { role: 'principal', tenantId: 'tenant-apex-01' }
+      'proprietor@apexcollege.sch.ng',
+      { role: 'proprietor', tenantId: 'tenant-apex-01', email: 'proprietor@apexcollege.sch.ng' }
     );
     const versionRollbackPassed = rolledBack.versionNumber > publishedNew.versionNumber && rolledBack.status === 'published';
     results.push({

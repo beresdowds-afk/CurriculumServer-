@@ -20,11 +20,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 MIGRATION_FILE="${REPO_ROOT}/src/db/migrations/052_school_instance_reusable_auth_template.sql"
 TESTS_ONLY=false
+DRY_RUN=false
 
 for arg in "$@"; do
   case "$arg" in
     --tests-only)
       TESTS_ONLY=true
+      ;;
+    --dry-run)
+      DRY_RUN=true
       ;;
     *)
       echo "[SIRAT] Unknown argument: $arg" >&2
@@ -41,21 +45,28 @@ if [[ ! -f "${MIGRATION_FILE}" ]]; then
 fi
 
 if [[ "${TESTS_ONLY}" == "false" ]]; then
-  if [[ -z "${DATABASE_URL:-}" ]]; then
-    echo "[SIRAT] ERROR: DATABASE_URL is required to apply migration 052. Pass --tests-only to run unit/security acceptance tests without live PostgreSQL." >&2
+  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+  if [[ -z "${TARGET_DB_URL}" ]]; then
+    echo "[SIRAT] ERROR: MIGRATION_DATABASE_URL (or DATABASE_URL) is required to apply migrations. Pass --tests-only to run unit/security acceptance tests without live PostgreSQL." >&2
     exit 1
   fi
+
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[SIRAT] DRY RUN: Inspecting pending migrations via authoritative scripts/run-migrations.sh..."
+    MIGRATION_DATABASE_URL="${TARGET_DB_URL}" bash "${REPO_ROOT}/scripts/run-migrations.sh" --dry-run
+    exit 0
+  fi
+
+  echo "[SIRAT] Applying versioned SQL migrations (including 052) via authoritative scripts/run-migrations.sh..."
+  MIGRATION_DATABASE_URL="${TARGET_DB_URL}" bash "${REPO_ROOT}/scripts/run-migrations.sh"
 
   if ! command -v psql >/dev/null 2>&1; then
-    echo "[SIRAT] ERROR: psql client is not installed in PATH." >&2
+    echo "[SIRAT] ERROR: psql client is not installed in PATH for Forced RLS verification." >&2
     exit 1
   fi
 
-  echo "[SIRAT] Applying forward-only SQL migration 052_school_instance_reusable_auth_template.sql..."
-  psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -f "${MIGRATION_FILE}"
-
   echo "[SIRAT] Verifying Forced RLS on all SIRAT tables..."
-  psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "
+  psql "${TARGET_DB_URL}" -v ON_ERROR_STOP=1 -c "
     DO \$\$
     DECLARE
       tbl TEXT;

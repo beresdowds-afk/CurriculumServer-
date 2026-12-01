@@ -56,12 +56,17 @@ import { homepageClient, formatFooterAddress } from '../services/homepageClient'
 import { EditFooterModal } from './EditFooterModal';
 import { InstallShareModal } from './InstallShareModal';
 import { instancePaymentClient } from '../services/instancePaymentClient';
+import { evaluateSchoolHomepageAccess } from '../utils/homepageAccessPolicy';
 
 interface InstanceBrandedHomepageProps {
   config: HomepageConfiguration;
   onEnterWorkspace: () => void;
   onOpenVisualEditor?: () => void;
   isAdminUser?: boolean;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
   onUpdateConfig?: (newConfig: HomepageConfiguration) => void;
 }
 
@@ -70,11 +75,23 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
   onEnterWorkspace,
   onOpenVisualEditor,
   isAdminUser = false,
+  actorRole,
+  actorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false,
   onUpdateConfig
 }) => {
   const [mutableConfig, setMutableConfig] = useState<HomepageConfiguration>(config);
   const [isEditFooterOpen, setIsEditFooterOpen] = useState(false);
+  const [footerApprovalBanner, setFooterApprovalBanner] = useState<string | null>(null);
   const [isSectionManagerOpen, setIsSectionManagerOpen] = useState(false);
+
+  const footerAccess = evaluateSchoolHomepageAccess({
+    role: actorRole,
+    email: actorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isAdmissionsModalOpen, setIsAdmissionsModalOpen] = useState(false);
   const [isFeesModalOpen, setIsFeesModalOpen] = useState(false);
@@ -1679,10 +1696,28 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
           </div>
         </div>
 
+        {footerApprovalBanner && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">
+            <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+                <span>{footerApprovalBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFooterApprovalBanner(null)}
+                className="text-amber-300 hover:text-white font-semibold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>{contact.copyrightText || `© ${new Date().getFullYear()} ${branding.institutionName}. All rights reserved.`}</p>
           <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
-            {(isAdminUser || onUpdateConfig) && (
+            {footerAccess.canEditInstanceFooter && (
               <button
                 type="button"
                 onClick={() => setIsEditFooterOpen(true)}
@@ -1699,38 +1734,62 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
         </div>
       </footer>
 
-      <EditFooterModal
-        isOpen={isEditFooterOpen}
-        title={`Edit Footer — ${branding.institutionName}`}
-        accentTone="amber"
-        initialValues={{
-          copyrightText: contact.copyrightText || `© ${new Date().getFullYear()} ${branding.institutionName}. All rights reserved.`,
-          institutionalAddress: formatFooterAddress(contact),
-          email: contact.primaryEmail,
-          phoneNumber: contact.primaryPhone
-        }}
-        onLiveChange={(vals) => {
-          setMutableConfig(prev => ({
-            ...prev,
-            contact: {
-              ...prev.contact,
-              addressText: vals.institutionalAddress,
-              city: '',
-              state: '',
-              primaryEmail: vals.email,
-              primaryPhone: vals.phoneNumber,
-              copyrightText: vals.copyrightText
+      {footerAccess.canEditInstanceFooter && (
+        <EditFooterModal
+          isOpen={isEditFooterOpen}
+          title={`Edit Footer — ${branding.institutionName}`}
+          subtitle={
+            footerAccess.requiresProprietorApproval
+              ? 'Propose updates to copyright text, institutional address, email, and phone number. ICT edits require Proprietor approval before becoming public.'
+              : 'Modify copyright text, institutional address, email, and phone number. Changes publish directly for this school instance.'
+          }
+          accentTone="amber"
+          requiresApproval={footerAccess.requiresProprietorApproval}
+          initialValues={{
+            copyrightText: contact.copyrightText || `© ${new Date().getFullYear()} ${branding.institutionName}. All rights reserved.`,
+            institutionalAddress: formatFooterAddress(contact),
+            email: contact.primaryEmail,
+            phoneNumber: contact.primaryPhone
+          }}
+          onLiveChange={
+            footerAccess.requiresProprietorApproval
+              ? undefined
+              : (vals) => {
+                  setMutableConfig(prev => ({
+                    ...prev,
+                    contact: {
+                      ...prev.contact,
+                      addressText: vals.institutionalAddress,
+                      city: '',
+                      state: '',
+                      primaryEmail: vals.email,
+                      primaryPhone: vals.phoneNumber,
+                      copyrightText: vals.copyrightText
+                    }
+                  }));
+                }
+          }
+          onSave={async (vals) => {
+            const res = await homepageClient.updateInstanceFooter(mutableConfig.instanceId, vals, {
+              role: actorRole,
+              email: actorEmail,
+              assignedAdminRoles,
+              isProprietorDoublingAsPrincipal
+            });
+            if (res.pendingApproval) {
+              setFooterApprovalBanner(
+                res.message ||
+                  'Your footer edit has been submitted for School Proprietor approval. The live public footer will update once approved.'
+              );
+            } else {
+              setMutableConfig(res.config);
+              onUpdateConfig?.(res.config);
             }
-          }));
-        }}
-        onSave={async (vals) => {
-          const res = await homepageClient.updateInstanceFooter(mutableConfig.instanceId, vals);
-          setMutableConfig(res.config);
-          onUpdateConfig?.(res.config);
-          setIsEditFooterOpen(false);
-        }}
-        onCancel={() => setIsEditFooterOpen(false)}
-      />
+            setIsEditFooterOpen(false);
+          }}
+          onCancel={() => setIsEditFooterOpen(false)}
+        />
+      )}
 
       {/* Admissions Application Modal */}
       {isAdmissionsModalOpen && (

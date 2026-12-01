@@ -49,8 +49,11 @@ const staffUuidPath = () => new RegExp(`^/schools/me/staff/${uuid}$`, 'i');
 export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
   {
     id: 'platform_liveness',
-    description: 'Liveness and readiness endpoints.',
-    routes: [{ method: 'GET', path: exact('/health', '/readiness', '/agent/health', '/agent/ready', '/flow/status') }],
+    description: 'Liveness, readiness, and PWA sync heartbeat endpoints.',
+    routes: [
+      { method: 'GET', path: exact('/health', '/readiness', '/agent/health', '/agent/ready', '/flow/status', '/sync/status', '/sync/poll') },
+      { method: 'POST', path: exact('/sync/push') }
+    ],
     requiredRepositories: [],
     requiredMigrations: [],
     authentication: 'none',
@@ -1074,6 +1077,9 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'PUT', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/draft$/ },
       { method: 'PATCH', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/footer$/ },
       { method: 'POST', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/(?:publish|rollback)$/ },
+      { method: 'GET', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/pending-approvals$/ },
+      { method: 'POST', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/approvals\/[A-Za-z0-9._:-]+\/(?:approve|reject)$/ },
+      { method: 'PUT', path: /^\/server\/homepage\/[A-Za-z0-9._:-]+\/proprietor-principal-role$/ },
       { method: 'PUT', path: /^\/server\/landing-footer\/(?:curriculum_server|curriculum_flow)$/ }
     ],
     requiredRepositories: ['HomepageEngineManager', 'AuthorizationRepository'],
@@ -2005,6 +2011,86 @@ export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
       'privacy_preserving_cross_school_uniqueness_registry',
       'immutable_published_exam_snapshots',
       'forced_postgresql_rls_school_assessment_persistence'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'cs_iime_infrastructure_execution',
+    description: 'Platform-administrator infrastructure discovery, reconciliation, script intelligence, immutable execution planning, durable execution engine, authoritative migration coordination, project authorizations, IAM change register, and hash-chained audit evidence.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/csiime/inventory',
+          '/csiime/scripts',
+          '/csiime/audit-events',
+          '/csiime/migrations/status',
+          '/csiime/project-authorizations',
+          '/csiime/iam-changes'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/csiime/discovery',
+          '/csiime/reconcile',
+          '/csiime/plans',
+          '/csiime/executions',
+          '/csiime/migrations/plan',
+          '/csiime/migrations/execute',
+          '/csiime/project-authorizations',
+          '/csiime/iam-changes'
+        )
+      },
+      {
+        method: 'GET',
+        path: /^\/csiime\/scripts\/[A-Za-z0-9_-]+(?:\/analysis)?$/
+      },
+      {
+        method: 'POST',
+        path: /^\/csiime\/scripts\/[A-Za-z0-9_-]+\/validate$/
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/csiime/plans/${uuid}$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/csiime/plans/${uuid}/(?:validate|approve|cancel)$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/csiime/executions/${uuid}(?:/(?:steps|evidence))?$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/csiime/executions/${uuid}/(?:retry|reconcile|rollback|cancel|verify)$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/csiime/project-authorizations/${uuid}/revoke$`, 'i')
+      }
+    ],
+    requiredRepositories: [
+      'PostgresCsIimeLedgerRepository',
+      'CsIimeExecutionEngine',
+      'CsIimeAuthorizationGovernance',
+      'CsIimeProviderAdapterRegistry'
+    ],
+    requiredMigrations: [21, 22, 23, 47, 57, 58],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'verified_platform_administrator_and_piam',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/csiime/csiimeAcceptance.test.ts'],
+    readinessEvidence: [
+      'migration_058_forced_rls_and_immutable_audit_triggers',
+      'deterministic_dag_execution_planner_and_immutability_lock',
+      'fail_closed_gcp_rest_migration_dns_and_script_adapters',
+      'mandatory_independent_verification_before_completion',
+      'piam_project_authorization_and_least_privilege_iam_gates'
     ],
     state: 'ready'
   }

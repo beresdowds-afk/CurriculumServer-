@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Save, RotateCcw, MapPin, Mail, Phone, Copyright, AlertCircle, CheckCircle2, Pencil } from 'lucide-react';
+import { X, Save, RotateCcw, MapPin, Mail, Phone, Copyright, AlertCircle, CheckCircle2, Pencil, Clock } from 'lucide-react';
 import type { FooterEditableFields } from '../types/homepageEngine';
 
 export interface EditFooterModalProps {
@@ -9,6 +9,9 @@ export interface EditFooterModalProps {
   accentTone?: 'purple' | 'emerald' | 'amber' | 'indigo';
   initialValues: FooterEditableFields;
   defaultValues?: FooterEditableFields;
+  requiresApproval?: boolean;
+  saveButtonLabel?: string;
+  approvalNotice?: string;
   onLiveChange?: (values: FooterEditableFields) => void;
   onSave: (values: FooterEditableFields) => Promise<void> | void;
   onCancel: () => void;
@@ -50,6 +53,9 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
   accentTone = 'indigo',
   initialValues,
   defaultValues,
+  requiresApproval = false,
+  saveButtonLabel,
+  approvalNotice,
   onLiveChange,
   onSave,
   onCancel
@@ -78,18 +84,24 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
     setFormValues(next);
     setErrorMsg(null);
     setSavedBanner(null);
-    onLiveChange?.(next);
+    if (!requiresApproval) {
+      onLiveChange?.(next);
+    }
   };
 
   const handleReset = () => {
     const target = defaultValues ? { ...defaultValues } : { ...snapshotRef.current };
     setFormValues(target);
     setErrorMsg(null);
-    onLiveChange?.(target);
+    if (!requiresApproval) {
+      onLiveChange?.(target);
+    }
   };
 
   const handleCloseCancel = () => {
-    onLiveChange?.(snapshotRef.current);
+    if (!requiresApproval) {
+      onLiveChange?.(snapshotRef.current);
+    }
     onCancel();
   };
 
@@ -123,8 +135,14 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
     setErrorMsg(null);
     try {
       await onSave(cleaned);
-      snapshotRef.current = cleaned;
-      setSavedBanner('Footer changes applied.');
+      if (!requiresApproval) {
+        snapshotRef.current = cleaned;
+      }
+      setSavedBanner(
+        requiresApproval
+          ? 'Submitted for Proprietor approval. Live public footer remains unchanged until approved.'
+          : 'Footer changes applied.'
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save footer changes.');
     } finally {
@@ -161,6 +179,15 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {requiresApproval && (
+            <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs flex items-start gap-2.5">
+              <Clock className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+              <span>
+                {approvalNotice ||
+                  'Proprietor Approval Required: Footer edits made by ICT staff will be queued for the School Proprietor to review and approve before being published publicly.'}
+              </span>
+            </div>
+          )}
           <div>
             <label htmlFor="footer-copyright-input" className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-1.5">
               <Copyright className="w-3.5 h-3.5 text-slate-400" />
@@ -284,7 +311,13 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
                 className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${styles.button}`}
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{saving ? 'Saving...' : 'Save Footer'}</span>
+                <span>
+                  {saving
+                    ? requiresApproval
+                      ? 'Submitting...'
+                      : 'Saving...'
+                    : saveButtonLabel || (requiresApproval ? 'Submit for Proprietor Approval' : 'Save Footer')}
+                </span>
               </button>
             </div>
           </div>

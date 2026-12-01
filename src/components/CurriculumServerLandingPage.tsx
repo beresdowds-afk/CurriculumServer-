@@ -49,14 +49,11 @@ import {
   School,
   MapPin,
   Mail,
-  Phone,
-  Pencil
+  Phone
 } from 'lucide-react';
 import { OPTIONAL_FEATURE_DEFINITIONS } from '../mockCurriculumServerData';
-import type { FooterEditableFields, LandingFooterConfig } from '../types/homepageEngine';
-import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import type { LandingFooterConfig } from '../types/homepageEngine';
 import { homepageClient } from '../services/homepageClient';
-import { EditFooterModal } from './EditFooterModal';
 
 interface CurriculumServerLandingPageProps {
   tenants: TenantSchoolApp[];
@@ -75,7 +72,6 @@ interface CurriculumServerLandingPageProps {
   onOpenIsolationTests?: () => void;
   onOpenApiWebhooks?: () => void;
   initialFooter?: LandingFooterConfig;
-  canEditFooter?: boolean;
 }
 
 export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPageProps> = ({
@@ -94,8 +90,7 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
   onEnterSelfService,
   onOpenIsolationTests,
   onOpenApiWebhooks,
-  initialFooter,
-  canEditFooter = true
+  initialFooter
 }) => {
   // Navigation & Interactive UI state
   const [resourcesDropdownOpen, setResourcesDropdownOpen] = useState(false);
@@ -105,7 +100,6 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
   const [footerConfig, setFooterConfig] = useState<LandingFooterConfig>(() =>
     initialFooter || homepageClient.getCachedPlatformFooter('curriculum_server')
   );
-  const [isEditFooterOpen, setIsEditFooterOpen] = useState(false);
 
   useEffect(() => {
     if (initialFooter) {
@@ -124,20 +118,6 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
       unsubscribe();
     };
   }, [initialFooter]);
-
-  const defaultFooter = createDefaultLandingFooter('curriculum_server');
-
-  const handleLiveFooterChange = (values: FooterEditableFields) => {
-    setFooterConfig(prev => ({
-      ...prev,
-      ...values
-    }));
-  };
-
-  const handleSaveFooter = async (values: FooterEditableFields) => {
-    const result = await homepageClient.updatePlatformFooter('curriculum_server', values);
-    setFooterConfig(result.config);
-  };
   
   // Interactive Pricing & Calculator state
   const [pricingCycle, setPricingCycle] = useState<'monthly' | 'yearly' | 'lease_to_own'>('yearly');
@@ -1359,18 +1339,6 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
                 <span>{footerConfig.phoneNumber}</span>
               </div>
             </div>
-            {canEditFooter && (
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => setIsEditFooterOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-purple-300 hover:text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Pencil className="w-3 h-3" />
-                  <span>Edit Footer</span>
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Column 2: Product */}
@@ -1422,28 +1390,6 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
           </button>
         </div>
       </footer>
-
-      <EditFooterModal
-        isOpen={isEditFooterOpen}
-        title="Edit Curriculum Server Footer"
-        subtitle="Modify copyright text, institutional address, email, and phone number. Changes appear live immediately."
-        accentTone="purple"
-        initialValues={{
-          copyrightText: footerConfig.copyrightText,
-          institutionalAddress: footerConfig.institutionalAddress,
-          email: footerConfig.email,
-          phoneNumber: footerConfig.phoneNumber
-        }}
-        defaultValues={{
-          copyrightText: defaultFooter.copyrightText,
-          institutionalAddress: defaultFooter.institutionalAddress,
-          email: defaultFooter.email,
-          phoneNumber: defaultFooter.phoneNumber
-        }}
-        onLiveChange={handleLiveFooterChange}
-        onSave={handleSaveFooter}
-        onCancel={() => setIsEditFooterOpen(false)}
-      />
 
       {/* ============================================================ */}
       {/* 10. INTERACTIVE WATCH DEMO MODAL                              */}

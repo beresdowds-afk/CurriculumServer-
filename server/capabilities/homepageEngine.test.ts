@@ -17,7 +17,9 @@ const SNAPSHOT_FILES = [
   path.join(DATA_DIR, 'platform_footers.json'),
   path.join(DATA_DIR, 'homepage_configurations.json'),
   path.join(DATA_DIR, 'homepage_versions.json'),
-  path.join(DATA_DIR, 'homepage_audit_logs.json')
+  path.join(DATA_DIR, 'homepage_audit_logs.json'),
+  path.join(DATA_DIR, 'homepage_pending_approvals.json'),
+  path.join(DATA_DIR, 'governance', 'school_governance_records.json')
 ];
 
 const fileSnapshots = new Map<string, string | null>();
@@ -70,6 +72,7 @@ after(async () => {
     if (contents === null) {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } else {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
       fs.writeFileSync(filePath, contents, 'utf8');
     }
   }
@@ -79,7 +82,7 @@ after(async () => {
   else process.env.PLATFORM_ADMIN_CREDENTIALS_JSON = previousAdmins;
 });
 
-test('landing page discovery and administration routes pass capability gate cleanly without blocking', () => {
+test('landing page discovery, approval queue, and administration routes pass capability gate cleanly without blocking', () => {
   const publicRoutes: Array<[string, string]> = [
     ['GET', '/homepage/templates'],
     ['GET', '/homepage/resolve'],
@@ -103,6 +106,10 @@ test('landing page discovery and administration routes pass capability gate clea
     ['PATCH', `/server/homepage/${greenfieldTenant.id}/footer`],
     ['POST', `/server/homepage/${greenfieldTenant.id}/publish`],
     ['POST', `/server/homepage/${greenfieldTenant.id}/rollback`],
+    ['GET', `/server/homepage/${greenfieldTenant.id}/pending-approvals`],
+    ['POST', `/server/homepage/${greenfieldTenant.id}/approvals/appr_123/approve`],
+    ['POST', `/server/homepage/${greenfieldTenant.id}/approvals/appr_123/reject`],
+    ['PUT', `/server/homepage/${greenfieldTenant.id}/proprietor-principal-role`],
     ['PUT', '/server/landing-footer/curriculum_server'],
     ['PUT', '/server/landing-footer/curriculum_flow']
   ];
@@ -118,39 +125,58 @@ test('landing page discovery and administration routes pass capability gate clea
   assert.equal(blocked.allowed, false);
 });
 
-test('Edit Footer updates Curriculum Server and Curriculum Flow landing footers with RBAC and validation', async () => {
+test('Platform landing footers (Curriculum Server & Curriculum Flow) are strictly restricted to Super Admin only', async () => {
   const superAdminToken = ServerTenantTokenService.issuePlatformAdminToken(PLATFORM_ADMIN_EMAIL);
+  const proprietorToken = ServerTenantTokenService.issueTenantToken(greenfieldTenant, 'proprietor', 3600, 'proprietor@greenfield.edu.ng', 'usr-prop');
   const principalToken = ServerTenantTokenService.issueTenantToken(greenfieldTenant, 'principal', 3600, 'principal@greenfield.edu.ng', 'usr-p');
+  const ictToken = ServerTenantTokenService.issueTenantToken(greenfieldTenant, 'ict_system_administrator', 3600, 'ict@greenfield.edu.ng', 'usr-ict');
   const studentToken = ServerTenantTokenService.issueTenantToken(greenfieldTenant, 'student', 3600, 'student@greenfield.edu.ng', 'usr-s');
 
-  // Unauthenticated mutation fails closed
+  const samplePayload = {
+    copyrightText: '© 2027 Unauthorized Attempt',
+    institutionalAddress: '10 Marina Road, Lagos',
+    email: 'ops@school.edu.ng',
+    phoneNumber: '+2348012345678'
+  };
+
+  // Unauthenticated mutation fails closed (401)
   const unauthRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_server`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      copyrightText: '© 2026 Hack',
-      institutionalAddress: 'Nowhere',
-      email: 'bad@example.com',
-      phoneNumber: '+2348000000000'
-    })
+    body: JSON.stringify(samplePayload)
   });
   assert.equal(unauthRes.status, 401);
 
-  // Principal cannot edit Curriculum Server platform footer
-  const principalOnServerRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_server`, {
+  // Non-super-admin roles are rejected with 403 on BOTH curriculum_server and curriculum_flow
+  for (const target of ['curriculum_server', 'curriculum_flow'] as const) {
+    for (const token of [proprietorToken, principalToken, ictToken, studentToken]) {
+      const res = await fetch(`${baseUrl}/api/v1/server/landing-footer/${target}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(samplePayload)
+      });
+      assert.equal(res.status, 403, `Expected 403 for non-super-admin editing ${target}`);
+    }
+  }
+
+  // Invalid email rejected even for Super Admin (400)
+  const invalidEmailRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_flow`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${principalToken}`
+      Authorization: `Bearer ${superAdminToken}`
     },
     body: JSON.stringify({
-      copyrightText: '© 2026 Test',
-      institutionalAddress: '10 Marina Road, Lagos',
-      email: 'ops@school.edu.ng',
-      phoneNumber: '+2348012345678'
+      copyrightText: '© 2026 Curriculum Flow',
+      institutionalAddress: 'Lagos Campus',
+      email: 'not-an-email',
+      phoneNumber: '+2348011111111'
     })
   });
-  assert.equal(principalOnServerRes.status, 403);
+  assert.equal(invalidEmailRes.status, 400);
 
   // Super Admin updates Curriculum Server footer -> persisted and live on GET
   const serverUpdateRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_server`, {
@@ -176,44 +202,12 @@ test('Edit Footer updates Curriculum Server and Curriculum Flow landing footers 
   assert.equal(serverGetJson.data.email, 'sovereign@curriculumserver.ng');
   assert.equal(serverGetJson.data.phoneNumber, '+234 909 555 0101');
 
-  // Student cannot edit Curriculum Flow footer
-  const studentOnFlowRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_flow`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${studentToken}`
-    },
-    body: JSON.stringify({
-      copyrightText: '© 2026 Student',
-      institutionalAddress: 'Campus',
-      email: 'student@school.edu.ng',
-      phoneNumber: '+2348011111111'
-    })
-  });
-  assert.equal(studentOnFlowRes.status, 403);
-
-  // Invalid email rejected
-  const invalidEmailRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_flow`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${principalToken}`
-    },
-    body: JSON.stringify({
-      copyrightText: '© 2026 Curriculum Flow',
-      institutionalAddress: 'Lagos Campus',
-      email: 'not-an-email',
-      phoneNumber: '+2348011111111'
-    })
-  });
-  assert.equal(invalidEmailRes.status, 400);
-
-  // Principal updates Curriculum Flow footer -> live on GET
+  // Super Admin updates Curriculum Flow platform footer -> persisted and live on GET
   const flowUpdateRes = await fetch(`${baseUrl}/api/v1/server/landing-footer/curriculum_flow`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${principalToken}`
+      Authorization: `Bearer ${superAdminToken}`
     },
     body: JSON.stringify({
       copyrightText: '© 2027 CURRICULUM FLOW School OS. All rights reserved.',
@@ -230,17 +224,45 @@ test('Edit Footer updates Curriculum Server and Curriculum Flow landing footers 
   assert.equal(flowGetJson.data.phoneNumber, '+234 803 777 4400');
 });
 
-test('Provisioned instances auto-bootstrap for landing page editor and enforce cross-tenant isolation on footer updates', async () => {
+test('Provisioned school instances enforce Proprietor/ICT-only access, ICT approval queue, and Proprietor-doubles-as-Principal rule', async () => {
   const superAdminToken = ServerTenantTokenService.issuePlatformAdminToken(PLATFORM_ADMIN_EMAIL);
-  const greenfieldAdminToken = ServerTenantTokenService.issueTenantToken(
+  const proprietorToken = ServerTenantTokenService.issueTenantToken(
+    greenfieldTenant,
+    'proprietor',
+    3600,
+    'proprietor@greenfield.edu.ng',
+    'usr-gf-proprietor'
+  );
+  const ictToken = ServerTenantTokenService.issueTenantToken(
+    greenfieldTenant,
+    'ict_system_administrator',
+    3600,
+    'ict@greenfield.edu.ng',
+    'usr-gf-ict'
+  );
+  const principalToken = ServerTenantTokenService.issueTenantToken(
+    greenfieldTenant,
+    'principal',
+    3600,
+    'principal@greenfield.edu.ng',
+    'usr-gf-principal'
+  );
+  const tenantAdminToken = ServerTenantTokenService.issueTenantToken(
     greenfieldTenant,
     'tenant_admin',
     3600,
     'admin@greenfield.edu.ng',
     'usr-gf-admin'
   );
+  const studentToken = ServerTenantTokenService.issueTenantToken(
+    greenfieldTenant,
+    'student',
+    3600,
+    'student@greenfield.edu.ng',
+    'usr-gf-student'
+  );
 
-  // Generator fleet endpoint returns all provisioned instances
+  // Generator fleet endpoint returns provisioned instances
   const fleetRes = await fetch(`${baseUrl}/api/v1/homepage/instances`);
   assert.equal(fleetRes.status, 200);
   const fleetJson = await fleetRes.json();
@@ -248,14 +270,14 @@ test('Provisioned instances auto-bootstrap for landing page editor and enforce c
   assert.ok(fleetJson.data.some((inst: any) => inst.instanceId === greenfieldTenant.id));
   assert.ok(fleetJson.data.some((inst: any) => inst.instanceId === otherTenant.id));
 
-  // Admin homepage-instances scopes tenant_admin to own tenant, super_admin sees all
-  const scopedAdminListRes = await fetch(`${baseUrl}/api/v1/server/homepage-instances`, {
-    headers: { Authorization: `Bearer ${greenfieldAdminToken}` }
+  // Admin homepage-instances scopes tenant proprietor to own tenant, super_admin sees all
+  const scopedListRes = await fetch(`${baseUrl}/api/v1/server/homepage-instances`, {
+    headers: { Authorization: `Bearer ${proprietorToken}` }
   });
-  assert.equal(scopedAdminListRes.status, 200);
-  const scopedAdminList = await scopedAdminListRes.json();
-  assert.equal(scopedAdminList.data.length, 1);
-  assert.equal(scopedAdminList.data[0].instanceId, greenfieldTenant.id);
+  assert.equal(scopedListRes.status, 200);
+  const scopedList = await scopedListRes.json();
+  assert.equal(scopedList.data.length, 1);
+  assert.equal(scopedList.data[0].instanceId, greenfieldTenant.id);
 
   const superAdminListRes = await fetch(`${baseUrl}/api/v1/server/homepage-instances`, {
     headers: { Authorization: `Bearer ${superAdminToken}` }
@@ -263,12 +285,12 @@ test('Provisioned instances auto-bootstrap for landing page editor and enforce c
   const superAdminList = await superAdminListRes.json();
   assert.ok(superAdminList.data.length >= 2);
 
-  // Cross-tenant edit fails closed
+  // Cross-tenant Proprietor edit fails closed (403)
   const crossTenantRes = await fetch(`${baseUrl}/api/v1/server/homepage/${otherTenant.id}/footer`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${greenfieldAdminToken}`
+      Authorization: `Bearer ${proprietorToken}`
     },
     body: JSON.stringify({
       copyrightText: '© 2027 Tamper',
@@ -279,29 +301,230 @@ test('Provisioned instances auto-bootstrap for landing page editor and enforce c
   });
   assert.equal(crossTenantRes.status, 403);
 
-  // Own tenant admin updates instance footer and changes go live immediately
-  const patchRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/footer`, {
+  // Ensure dual-role flag starts false so standalone principal is denied
+  const resetDualRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/proprietor-principal-role`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${proprietorToken}`
+    },
+    body: JSON.stringify({ isProprietorAlsoPrincipal: false })
+  });
+  assert.equal(resetDualRes.status, 200);
+
+  // Standalone Principal, tenant_admin, student, and Super Admin are blocked from editing school-instance footer
+  for (const blockedToken of [principalToken, tenantAdminToken, studentToken, superAdminToken]) {
+    const res = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/footer`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${blockedToken}`
+      },
+      body: JSON.stringify({
+        copyrightText: '© 2027 Blocked Edit',
+        institutionalAddress: 'Blocked Road',
+        email: 'blocked@greenfield.edu.ng',
+        phoneNumber: '+2348010000000'
+      })
+    });
+    assert.equal(res.status, 403);
+  }
+
+  // Proprietor updates school-instance footer -> immediately published live (200)
+  const proprietorPatchRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/footer`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${greenfieldAdminToken}`
+      Authorization: `Bearer ${proprietorToken}`
     },
     body: JSON.stringify({
-      copyrightText: '© 2027 Greenfield Academy. Verified Live Copyright.',
+      copyrightText: '© 2027 Greenfield Academy. Proprietor Live Copyright.',
       institutionalAddress: '12 Kingsway Road, Ikoyi, Lagos',
       email: 'live-desk@greenfield.edu.ng',
       phoneNumber: '+234 805 444 9090'
     })
   });
-  assert.equal(patchRes.status, 200);
+  assert.equal(proprietorPatchRes.status, 200);
 
-  const publicRes = await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`);
-  assert.equal(publicRes.status, 200);
-  const publicJson = await publicRes.json();
-  assert.equal(publicJson.data.contact.copyrightText, '© 2027 Greenfield Academy. Verified Live Copyright.');
-  assert.equal(publicJson.data.contact.addressText, '12 Kingsway Road, Ikoyi, Lagos');
-  assert.equal(publicJson.data.contact.city, '');
-  assert.equal(publicJson.data.contact.state, '');
-  assert.equal(publicJson.data.contact.primaryEmail, 'live-desk@greenfield.edu.ng');
-  assert.equal(publicJson.data.contact.primaryPhone, '+234 805 444 9090');
+  const afterPropPublic = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.equal(afterPropPublic.data.contact.copyrightText, '© 2027 Greenfield Academy. Proprietor Live Copyright.');
+  assert.equal(afterPropPublic.data.contact.addressText, '12 Kingsway Road, Ikoyi, Lagos');
+  assert.equal(afterPropPublic.data.contact.city, '');
+  assert.equal(afterPropPublic.data.contact.state, '');
+  assert.equal(afterPropPublic.data.contact.primaryEmail, 'live-desk@greenfield.edu.ng');
+  assert.equal(afterPropPublic.data.contact.primaryPhone, '+234 805 444 9090');
+
+  // ICT staff edits footer -> queued as 202 pending Proprietor approval; live public footer MUST remain unchanged
+  const ictFooterRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/footer`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ictToken}`
+    },
+    body: JSON.stringify({
+      copyrightText: '© 2027 Greenfield Academy. ICT Proposed Copyright.',
+      institutionalAddress: '99 ICT Innovation Crescent, Lekki, Lagos',
+      email: 'ict-proposed@greenfield.edu.ng',
+      phoneNumber: '+234 809 111 2233'
+    })
+  });
+  assert.equal(ictFooterRes.status, 202);
+  const ictFooterJson = await ictFooterRes.json();
+  assert.equal(ictFooterJson.pendingApproval, true);
+  assert.ok(ictFooterJson.approval?.approvalId);
+  const footerApprovalId = ictFooterJson.approval.approvalId as string;
+
+  // Verify live public footer is still the Proprietor's previous version
+  const beforeApprovalPublic = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.equal(beforeApprovalPublic.data.contact.copyrightText, '© 2027 Greenfield Academy. Proprietor Live Copyright.');
+  assert.equal(beforeApprovalPublic.data.contact.primaryEmail, 'live-desk@greenfield.edu.ng');
+
+  // ICT staff and standalone Principal cannot approve pending ICT edits
+  for (const unauthorizedApprover of [ictToken, principalToken]) {
+    const denyApproveRes = await fetch(
+      `${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/approvals/${footerApprovalId}/approve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${unauthorizedApprover}`
+        },
+        body: JSON.stringify({ notes: 'Unauthorized self-approval attempt' })
+      }
+    );
+    assert.equal(denyApproveRes.status, 403);
+  }
+
+  // ICT staff cannot rollback live versions
+  const ictRollbackRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/rollback`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ictToken}`
+    },
+    body: JSON.stringify({ targetVersionNumber: 1 })
+  });
+  assert.equal(ictRollbackRes.status, 403);
+
+  // Proprietor approves ICT footer edit -> NOW published live (200)
+  const approveFooterRes = await fetch(
+    `${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/approvals/${footerApprovalId}/approve`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${proprietorToken}`
+      },
+      body: JSON.stringify({ notes: 'Approved by Proprietor' })
+    }
+  );
+  assert.equal(approveFooterRes.status, 200);
+
+  const afterApprovalPublic = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.equal(afterApprovalPublic.data.contact.copyrightText, '© 2027 Greenfield Academy. ICT Proposed Copyright.');
+  assert.equal(afterApprovalPublic.data.contact.primaryEmail, 'ict-proposed@greenfield.edu.ng');
+
+  // ICT general landing page edit (draft + publish) -> queued as 202; live headline unchanged until Proprietor decision
+  const ictDraftRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/draft`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ictToken}`
+    },
+    body: JSON.stringify({
+      hero: {
+        ...afterApprovalPublic.data.hero,
+        headline: 'ICT Proposed Landing Page Headline'
+      }
+    })
+  });
+  assert.equal(ictDraftRes.status, 200);
+
+  const ictPublishRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/publish`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ictToken}`
+    },
+    body: JSON.stringify({ notes: 'Updated hero headline for open day' })
+  });
+  assert.equal(ictPublishRes.status, 202);
+  const ictPublishJson = await ictPublishRes.json();
+  assert.equal(ictPublishJson.pendingApproval, true);
+  const landingApprovalId = ictPublishJson.approval.approvalId as string;
+
+  // Live public headline must NOT yet show the ICT draft
+  const beforeLandingDecision = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.notEqual(beforeLandingDecision.data.hero.headline, 'ICT Proposed Landing Page Headline');
+
+  // Proprietor rejects the ICT landing page edit -> live public headline remains unchanged
+  const rejectRes = await fetch(
+    `${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/approvals/${landingApprovalId}/reject`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${proprietorToken}`
+      },
+      body: JSON.stringify({ reason: 'Please use the approved Board motto' })
+    }
+  );
+  assert.equal(rejectRes.status, 200);
+  const afterRejectPublic = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.notEqual(afterRejectPublic.data.hero.headline, 'ICT Proposed Landing Page Headline');
+
+  // Proprietor enables "Proprietor doubles as Principal" -> Principal now holds Proprietor authority
+  const enableDualRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/proprietor-principal-role`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${proprietorToken}`
+    },
+    body: JSON.stringify({ isProprietorAlsoPrincipal: true })
+  });
+  assert.equal(enableDualRes.status, 200);
+
+  // Dual-role Principal can now directly edit the school footer (200)
+  const dualPrincipalEditRes = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/footer`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${principalToken}`
+    },
+    body: JSON.stringify({
+      copyrightText: '© 2027 Greenfield Academy. Proprietor-Principal Verified.',
+      institutionalAddress: '12 Kingsway Road, Ikoyi, Lagos',
+      email: 'principal-proprietor@greenfield.edu.ng',
+      phoneNumber: '+234 805 444 9091'
+    })
+  });
+  assert.equal(dualPrincipalEditRes.status, 200);
+
+  // Dual-role Principal can also approve a newly queued ICT landing page edit
+  const ictPublish2Res = await fetch(`${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/publish`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ictToken}`
+    },
+    body: JSON.stringify({ notes: 'Second ICT homepage update' })
+  });
+  assert.equal(ictPublish2Res.status, 202);
+  const ictPublish2Json = await ictPublish2Res.json();
+
+  const dualApproveRes = await fetch(
+    `${baseUrl}/api/v1/server/homepage/${greenfieldTenant.id}/approvals/${ictPublish2Json.approval.approvalId}/approve`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${principalToken}`
+      },
+      body: JSON.stringify({ notes: 'Approved by Proprietor doubling as Principal' })
+    }
+  );
+  assert.equal(dualApproveRes.status, 200);
+
+  const afterDualApproval = await (await fetch(`${baseUrl}/api/v1/homepage/instance/${greenfieldTenant.id}`)).json();
+  assert.equal(afterDualApproval.data.hero.headline, 'ICT Proposed Landing Page Headline');
 });

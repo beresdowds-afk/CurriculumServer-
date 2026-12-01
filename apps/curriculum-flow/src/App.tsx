@@ -34,6 +34,8 @@ import { SecureCbtLockdownWorkspace } from '../../../src/components/SecureCbtLoc
 import { BursaryMultiSplitWorkspace } from '../../../src/components/BursaryMultiSplitWorkspace';
 import { ParentWardSecurityWorkspace } from '../../../src/components/ParentWardSecurityWorkspace';
 import { PrincipalFeatureGovernanceTab } from '../../../src/components/PrincipalFeatureGovernanceTab';
+import { SchoolLandingGovernanceTab } from '../../../src/components/SchoolLandingGovernanceTab';
+import { getLocalProprietorDoublesAsPrincipal } from '../../../src/services/homepageClient';
 import { reusableFeaturesClient, type InstanceFeatureRecord, type ReusableFeatureId } from '../../../src/services/reusableFeaturesClient';
 
 // Modals
@@ -212,6 +214,8 @@ const handleHash = () => {
     setActiveTab('parent_ward_security');
   } else if (hash === 'feature_governance' || hash === 'governance') {
     setActiveTab('feature_governance');
+  } else if (hash === 'landing_page_manager' || hash === 'landing-page' || hash === 'footer') {
+    setActiveTab('landing_page_manager');
   }
 };
 
@@ -261,6 +265,8 @@ const handleHash = () => {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         userRole={currentUser.role}
+        assignedAdminRoles={currentUser.assignedAdminRoles}
+        isProprietorDoublingAsPrincipal={getLocalProprietorDoublesAsPrincipal(instanceId || 'tenant-apex-01')}
         schoolName={schoolBrand.schoolName}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -504,6 +510,15 @@ const handleHash = () => {
                   inAppFeatureOverrides: {}
                 } as any}
                 onNavigateTab={handleSelectTab}
+              />
+            )}
+
+            {activeTab === 'landing_page_manager' && (
+              <SchoolLandingGovernanceTab
+                instanceId={instanceId || 'tenant-apex-01'}
+                schoolName={schoolBrand.schoolName}
+                currentUser={currentUser}
+                onEnterWorkspace={() => setActiveTab('command_center')}
               />
             )}
 

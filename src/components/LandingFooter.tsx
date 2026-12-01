@@ -11,34 +11,55 @@ export interface LandingFooterProps {
   onExploreFlow?: () => void;
   onOpenControlPlaneLogin?: () => void;
   onOpenCustomerPortalLogin?: () => void;
+  onNavigateToControlPlaneTab?: (tab: string) => void;
   // Optional navigation callbacks for Curriculum Flow variant
   onSwitchToServer?: () => void;
+  onOpenUniversalOnboarding?: () => void;
+  onOpenWorkspaceTab?: (tab: string) => void;
 }
 
 export const LandingFooter: React.FC<LandingFooterProps> = ({
   variant,
   footer,
   onEditFooter,
-  canEditFooter = true,
+  canEditFooter = false,
   onExploreFlow,
   onOpenControlPlaneLogin,
   onOpenCustomerPortalLogin,
-  onSwitchToServer
+  onNavigateToControlPlaneTab,
+  onSwitchToServer,
+  onOpenUniversalOnboarding,
+  onOpenWorkspaceTab
 }) => {
   const isServer = variant === 'curriculum_server';
+
+  const scrollToAnchor = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(sectionId) : null;
+    if (el) {
+      e.preventDefault();
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${sectionId}`);
+      }
+    }
+  };
 
   return (
     <footer className="bg-[#05070B] border-t border-slate-800/80 py-12 text-slate-400 text-xs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center gap-2 text-white font-bold text-sm">
+          <button
+            type="button"
+            onClick={() => typeof window !== 'undefined' && window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center gap-2 text-white font-bold text-sm hover:opacity-90 transition-opacity cursor-pointer"
+          >
             {isServer ? (
               <Server className="w-4 h-4 text-purple-400" />
             ) : (
               <GraduationCap className="w-4 h-4 text-emerald-400" />
             )}
             <span>{isServer ? 'CURRICULUM SERVER' : 'CURRICULUM FLOW'}</span>
-          </div>
+          </button>
           <p className="leading-relaxed max-w-md text-slate-400">
             {isServer
               ? 'Authoritative multi-architecture educational SaaS platform providing sovereign instance provisioning, PostgreSQL relational storage, and NERDC curriculum management.'
@@ -72,26 +93,74 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <ul className="space-y-2">
                 <li>
                   {onExploreFlow ? (
-                    <button type="button" onClick={onExploreFlow} className="hover:text-white transition-colors">
+                    <button type="button" onClick={onExploreFlow} className="hover:text-white transition-colors cursor-pointer">
                       Curriculum Flow ERP
                     </button>
                   ) : (
-                    <span>Curriculum Flow ERP</span>
+                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
+                      Curriculum Flow ERP
+                    </a>
                   )}
                 </li>
-                <li><span className="text-slate-500">Research &amp; Policy Analytics</span></li>
-                <li><span className="text-slate-500">CBT Sovereign Engine</span></li>
-                <li><span className="text-slate-500">NERDC Annual Worker</span></li>
+                <li>
+                  {onNavigateToControlPlaneTab ? (
+                    <button type="button" onClick={() => onNavigateToControlPlaneTab('application_registry')} className="hover:text-white transition-colors cursor-pointer">
+                      Research &amp; Policy Analytics
+                    </button>
+                  ) : (
+                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
+                      Research &amp; Policy Analytics
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onNavigateToControlPlaneTab ? (
+                    <button type="button" onClick={() => onNavigateToControlPlaneTab('application_registry')} className="hover:text-white transition-colors cursor-pointer">
+                      CBT Sovereign Engine
+                    </button>
+                  ) : (
+                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
+                      CBT Sovereign Engine
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onNavigateToControlPlaneTab ? (
+                    <button type="button" onClick={() => onNavigateToControlPlaneTab('curriculum_changes_audit')} className="hover:text-white transition-colors cursor-pointer">
+                      NERDC Annual Worker
+                    </button>
+                  ) : (
+                    <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
+                      NERDC Annual Worker
+                    </a>
+                  )}
+                </li>
               </ul>
             </div>
 
             <div>
               <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Architecture &amp; Security</h4>
               <ul className="space-y-2">
-                <li><a href="#iiape" className="hover:text-white transition-colors">IIAPE Engine</a></li>
-                <li><a href="#overview" className="hover:text-white transition-colors">PostgreSQL 16 LTS</a></li>
-                <li><a href="#overview" className="hover:text-white transition-colors">Customer Storage Choice</a></li>
-                <li><span className="hover:text-white transition-colors">SHA-256 Tamper Ledger</span></li>
+                <li>
+                  <a href="#iiape" onClick={(e) => scrollToAnchor(e, 'iiape')} className="hover:text-white transition-colors">
+                    IIAPE Engine
+                  </a>
+                </li>
+                <li>
+                  <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
+                    PostgreSQL 16 LTS
+                  </a>
+                </li>
+                <li>
+                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
+                    Customer Storage Choice
+                  </a>
+                </li>
+                <li>
+                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
+                    SHA-256 Tamper Ledger
+                  </a>
+                </li>
               </ul>
             </div>
 
@@ -100,24 +169,40 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <ul className="space-y-2">
                 <li>
                   {onOpenControlPlaneLogin ? (
-                    <button type="button" onClick={onOpenControlPlaneLogin} className="hover:text-white transition-colors">
+                    <button type="button" onClick={onOpenControlPlaneLogin} className="hover:text-white transition-colors cursor-pointer">
                       Platform Admin Access
                     </button>
                   ) : (
-                    <span>Platform Admin Access</span>
+                    <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
+                      Platform Admin Access
+                    </a>
                   )}
                 </li>
                 <li>
                   {onOpenCustomerPortalLogin ? (
-                    <button type="button" onClick={onOpenCustomerPortalLogin} className="hover:text-white transition-colors">
+                    <button type="button" onClick={onOpenCustomerPortalLogin} className="hover:text-white transition-colors cursor-pointer">
+                      Customer Self-Service
+                    </button>
+                  ) : onOpenControlPlaneLogin ? (
+                    <button type="button" onClick={onOpenControlPlaneLogin} className="hover:text-white transition-colors cursor-pointer">
                       Customer Self-Service
                     </button>
                   ) : (
-                    <span>Customer Self-Service</span>
+                    <a href="#pricing" onClick={(e) => scrollToAnchor(e, 'pricing')} className="hover:text-white transition-colors">
+                      Customer Self-Service
+                    </a>
                   )}
                 </li>
-                <li><span>Statutory NERDC Alignment</span></li>
-                <li><span>NDPR / FERPA Compliance</span></li>
+                <li>
+                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
+                    Statutory NERDC Alignment
+                  </a>
+                </li>
+                <li>
+                  <a href="#faq" onClick={(e) => scrollToAnchor(e, 'faq')} className="hover:text-white transition-colors">
+                    NDPR / FERPA Compliance
+                  </a>
+                </li>
               </ul>
             </div>
           </>
@@ -126,20 +211,100 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
             <div>
               <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Academic Modules</h4>
               <ul className="space-y-2">
-                <li><span>NERDC 2026 Curriculum</span></li>
-                <li><span>Lesson Approval Chain</span></li>
-                <li><span>Lockdown CBT Kiosks</span></li>
-                <li><span>Adaptive Remedials</span></li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('curriculum_explorer')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      NERDC 2026 Curriculum
+                    </button>
+                  ) : (
+                    <a href="#about" onClick={(e) => scrollToAnchor(e, 'about')} className="hover:text-emerald-300 transition-colors">
+                      NERDC 2026 Curriculum
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('lesson_approval_chain')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Lesson Approval Chain
+                    </button>
+                  ) : (
+                    <a href="#teaching" onClick={(e) => scrollToAnchor(e, 'teaching')} className="hover:text-emerald-300 transition-colors">
+                      Lesson Approval Chain
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('secure_examination')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Lockdown CBT Kiosks
+                    </button>
+                  ) : (
+                    <a href="#teaching" onClick={(e) => scrollToAnchor(e, 'teaching')} className="hover:text-emerald-300 transition-colors">
+                      Lockdown CBT Kiosks
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('remedial_hub')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Adaptive Remedials
+                    </button>
+                  ) : (
+                    <a href="#academics" onClick={(e) => scrollToAnchor(e, 'academics')} className="hover:text-emerald-300 transition-colors">
+                      Adaptive Remedials
+                    </a>
+                  )}
+                </li>
               </ul>
             </div>
 
             <div>
               <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Administrative Tools</h4>
               <ul className="space-y-2">
-                <li><span>Biometric RFID Attendance</span></li>
-                <li><span>Paystack/OPay Bursary</span></li>
-                <li><span>Parent Portal Sync</span></li>
-                <li><span>SMS/WhatsApp Broadcast</span></li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('biometric_attendance')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Biometric RFID Attendance
+                    </button>
+                  ) : (
+                    <a href="#finance" onClick={(e) => scrollToAnchor(e, 'finance')} className="hover:text-emerald-300 transition-colors">
+                      Biometric RFID Attendance
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('account_management')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Paystack/OPay Bursary
+                    </button>
+                  ) : (
+                    <a href="#finance" onClick={(e) => scrollToAnchor(e, 'finance')} className="hover:text-emerald-300 transition-colors">
+                      Paystack/OPay Bursary
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('parent_dashboard')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      Parent Portal Sync
+                    </button>
+                  ) : (
+                    <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-emerald-300 transition-colors">
+                      Parent Portal Sync
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onOpenWorkspaceTab ? (
+                    <button type="button" onClick={() => onOpenWorkspaceTab('messaging_gateway')} className="hover:text-emerald-300 transition-colors cursor-pointer">
+                      SMS/WhatsApp Broadcast
+                    </button>
+                  ) : (
+                    <a href="#finance" onClick={(e) => scrollToAnchor(e, 'finance')} className="hover:text-emerald-300 transition-colors">
+                      SMS/WhatsApp Broadcast
+                    </a>
+                  )}
+                </li>
               </ul>
             </div>
 
@@ -148,16 +313,46 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <ul className="space-y-2">
                 <li>
                   {onSwitchToServer ? (
-                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors">
+                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
                       Curriculum Server SaaS
                     </button>
                   ) : (
-                    <span>Curriculum Server SaaS</span>
+                    <a href="#about" onClick={(e) => scrollToAnchor(e, 'about')} className="hover:text-white transition-colors">
+                      Curriculum Server SaaS
+                    </a>
                   )}
                 </li>
-                <li><span>Sovereign Instance Deployment</span></li>
-                <li><span>Customer-Selectable Cloud</span></li>
-                <li><span>Privacy &amp; NDPR Compliance</span></li>
+                <li>
+                  {onOpenUniversalOnboarding ? (
+                    <button type="button" onClick={onOpenUniversalOnboarding} className="hover:text-white transition-colors cursor-pointer">
+                      Sovereign Instance Deployment
+                    </button>
+                  ) : onSwitchToServer ? (
+                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
+                      Sovereign Instance Deployment
+                    </button>
+                  ) : (
+                    <a href="#portal-login" onClick={(e) => scrollToAnchor(e, 'portal-login')} className="hover:text-white transition-colors">
+                      Sovereign Instance Deployment
+                    </a>
+                  )}
+                </li>
+                <li>
+                  {onSwitchToServer ? (
+                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
+                      Customer-Selectable Cloud
+                    </button>
+                  ) : (
+                    <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-white transition-colors">
+                      Customer-Selectable Cloud
+                    </a>
+                  )}
+                </li>
+                <li>
+                  <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-white transition-colors">
+                    Privacy &amp; NDPR Compliance
+                  </a>
+                </li>
               </ul>
             </div>
           </>

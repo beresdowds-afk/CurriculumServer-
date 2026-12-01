@@ -9,7 +9,10 @@ import {
   Mail,
   Phone,
   Globe,
-  Copyright
+  Copyright,
+  ShieldCheck,
+  Clock,
+  Lock
 } from 'lucide-react';
 import type { TenantSchoolApp } from '../types';
 import type {
@@ -22,20 +25,41 @@ import { homepageClient } from '../services/homepageClient';
 import { createDefaultLandingFooter, createDefaultPresetConfiguration } from '../data/homepageTemplatesData';
 import { EditFooterModal } from './EditFooterModal';
 import { HomepageVisualEditor } from './HomepageVisualEditor';
+import { evaluateSchoolHomepageAccess, isSuperAdminRole } from '../utils/homepageAccessPolicy';
 
 export interface LandingPageGeneratorPanelProps {
   tenants?: TenantSchoolApp[];
   onPreviewInstance?: (instanceId: string) => void;
   onEnterWorkspace?: () => void;
   compactHeader?: boolean;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
 }
 
 export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps> = ({
   tenants = [],
   onPreviewInstance,
   onEnterWorkspace = () => {},
-  compactHeader = false
+  compactHeader = false,
+  actorRole = 'guest',
+  actorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false
 }) => {
+  const canEditPlatformFooters = isSuperAdminRole(actorRole);
+  const instanceAccess = useMemo(
+    () =>
+      evaluateSchoolHomepageAccess({
+        role: actorRole,
+        email: actorEmail,
+        assignedAdminRoles,
+        isProprietorDoublingAsPrincipal
+      }),
+    [actorRole, actorEmail, assignedAdminRoles, isProprietorDoublingAsPrincipal]
+  );
+
   const [instances, setInstances] = useState<ProvisionedInstanceSummary[]>(() => {
     return tenants.map(t => {
       const preset = createDefaultPresetConfiguration(
@@ -70,6 +94,7 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
   const [editingInstanceId, setEditingInstanceId] = useState<string | null>(null);
   const [footerTargetInstance, setFooterTargetInstance] = useState<ProvisionedInstanceSummary | null>(null);
   const [platformFooterKey, setPlatformFooterKey] = useState<LandingFooterAppKey | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [serverFooter, setServerFooter] = useState<LandingFooterConfig>(() =>
     homepageClient.getCachedPlatformFooter('curriculum_server')
   );
@@ -176,13 +201,13 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-300">
               <Layout className="w-4 h-4 text-purple-400" />
-              <span>Landing Page Generator &amp; Footer Manager</span>
+              <span>Landing Page Generator &amp; Footer Governance</span>
             </div>
             <h2 className="text-xl font-extrabold text-white">
-              Provisioned Instance Landing Page Editors
+              Platform &amp; Provisioned Instance Landing Pages
             </h2>
             <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-              Generate, customize, and publish individual landing pages for every provisioned school instance, or directly update copyright text, institutional address, email, and phone details across platform and tenant footers.
+              Curriculum Server and Curriculum Flow landing page footers are strictly managed by Platform Super Admins. Provisioned school instance footers and landing page edits are restricted to each school's Proprietor and ICT staff (subject to Proprietor approval), except when the Proprietor doubles as Principal.
             </p>
           </div>
 
@@ -199,56 +224,80 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
         </div>
       )}
 
-      {/* Platform Landing Pages Footer Controls */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[
-          { key: 'curriculum_server' as LandingFooterAppKey, label: 'Curriculum Server Landing Page', data: serverFooter, tone: 'purple' as const },
-          { key: 'curriculum_flow' as LandingFooterAppKey, label: 'Curriculum Flow Landing Page', data: flowFooter, tone: 'emerald' as const }
-        ].map(item => (
-          <div
-            key={item.key}
-            className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-4"
+      {statusNotice && (
+        <div className="p-3.5 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-[11px] font-semibold text-amber-300 hover:text-white cursor-pointer"
           >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-bold text-white">{item.label}</h3>
-                <button
-                  type="button"
-                  onClick={() => setPlatformFooterKey(item.key)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    item.tone === 'purple'
-                      ? 'bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border-purple-500/40'
-                      : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border-emerald-500/40'
-                  }`}
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Edit Footer</span>
-                </button>
-              </div>
-              <div className="space-y-1 text-xs text-slate-300">
-                <p className="flex items-center gap-1.5 text-slate-400">
-                  <Copyright className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{item.data.copyrightText}</span>
-                </p>
-                <p className="flex items-center gap-1.5 text-slate-400">
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{item.data.institutionalAddress}</span>
-                </p>
-                <div className="flex flex-wrap items-center gap-4 text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    <span>{item.data.email}</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 shrink-0" />
-                    <span>{item.data.phoneNumber}</span>
-                  </span>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Platform Landing Pages Footer Controls — SUPER ADMIN ONLY */}
+      {canEditPlatformFooters && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-300">
+            <ShieldCheck className="w-4 h-4 text-purple-400" />
+            <span>Platform Landing Page Footers — Super Admin Only</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { key: 'curriculum_server' as LandingFooterAppKey, label: 'Curriculum Server Landing Page', data: serverFooter, tone: 'purple' as const },
+              { key: 'curriculum_flow' as LandingFooterAppKey, label: 'Curriculum Flow Landing Page', data: flowFooter, tone: 'emerald' as const }
+            ].map(item => (
+              <div
+                key={item.key}
+                className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-sm font-bold text-white">{item.label}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setPlatformFooterKey(item.key)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        item.tone === 'purple'
+                          ? 'bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border-purple-500/40'
+                          : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border-emerald-500/40'
+                      }`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit Footer</span>
+                    </button>
+                  </div>
+                  <div className="space-y-1 text-xs text-slate-300">
+                    <p className="flex items-center gap-1.5 text-slate-400">
+                      <Copyright className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{item.data.copyrightText}</span>
+                    </p>
+                    <p className="flex items-center gap-1.5 text-slate-400">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{item.data.institutionalAddress}</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-4 text-slate-400">
+                      <span className="flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 shrink-0" />
+                        <span>{item.data.email}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{item.data.phoneNumber}</span>
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      )}
 
       {/* Provisioned Instances Generator Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -296,23 +345,32 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setEditingInstanceId(instance.instanceId)}
-                className="flex-1 px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Landing Page Editor</span>
-              </button>
+              {instanceAccess.canEditInstanceLandingPage ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingInstanceId(instance.instanceId)}
+                  className="flex-1 px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Landing Page Editor</span>
+                </button>
+              ) : (
+                <div className="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 inline-flex items-center gap-1.5">
+                  <Lock className="w-3 h-3 shrink-0 text-slate-500" />
+                  <span className="truncate">School Proprietor &amp; ICT Only</span>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setFooterTargetInstance(instance)}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit Footer</span>
-              </button>
+              {instanceAccess.canEditInstanceFooter && (
+                <button
+                  type="button"
+                  onClick={() => setFooterTargetInstance(instance)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Footer</span>
+                </button>
+              )}
 
               {onPreviewInstance && (
                 <button
@@ -331,10 +389,14 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
       </div>
 
       {/* Per-Instance Landing Page Visual Editor */}
-      {editingInstanceId && (
+      {editingInstanceId && instanceAccess.canEditInstanceLandingPage && (
         <HomepageVisualEditor
           instanceId={editingInstanceId}
           tenantMeta={activeEditorMeta}
+          actorRole={actorRole}
+          actorEmail={actorEmail}
+          assignedAdminRoles={assignedAdminRoles}
+          isProprietorDoublingAsPrincipal={isProprietorDoublingAsPrincipal}
           onClose={() => {
             setEditingInstanceId(null);
             void loadInstances();
@@ -343,28 +405,49 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
         />
       )}
 
-      {/* Direct Edit Footer Modal for Provisioned Instance */}
-      {footerTargetInstance && (
+      {/* Direct Edit Footer Modal for Provisioned Instance (Proprietor & ICT only) */}
+      {footerTargetInstance && instanceAccess.canEditInstanceFooter && (
         <EditFooterModal
           isOpen={Boolean(footerTargetInstance)}
           title={`Edit Footer — ${footerTargetInstance.institutionName}`}
-          subtitle="Directly update copyright text, institutional address, email, and phone number for this provisioned instance."
+          subtitle={
+            instanceAccess.requiresProprietorApproval
+              ? 'Propose updates to copyright text, institutional address, email, and phone number. Requires Proprietor approval before publication.'
+              : 'Directly update copyright text, institutional address, email, and phone number for this provisioned school instance.'
+          }
           accentTone="amber"
+          requiresApproval={instanceAccess.requiresProprietorApproval}
           initialValues={{
             copyrightText: footerTargetInstance.copyrightText,
             institutionalAddress: footerTargetInstance.institutionalAddress,
             email: footerTargetInstance.email,
             phoneNumber: footerTargetInstance.phoneNumber
           }}
-          onLiveChange={(vals) => handleLiveInstanceFooter(footerTargetInstance.instanceId, vals)}
+          onLiveChange={
+            instanceAccess.requiresProprietorApproval
+              ? undefined
+              : (vals) => handleLiveInstanceFooter(footerTargetInstance.instanceId, vals)
+          }
           onSave={async (vals) => {
-            const res = await homepageClient.updateInstanceFooter(footerTargetInstance.instanceId, vals);
-            handleLiveInstanceFooter(footerTargetInstance.instanceId, {
-              copyrightText: res.config.contact.copyrightText || vals.copyrightText,
-              institutionalAddress: vals.institutionalAddress,
-              email: res.config.contact.primaryEmail,
-              phoneNumber: res.config.contact.primaryPhone
+            const res = await homepageClient.updateInstanceFooter(footerTargetInstance.instanceId, vals, {
+              role: actorRole,
+              email: actorEmail,
+              assignedAdminRoles,
+              isProprietorDoublingAsPrincipal
             });
+            if (res.pendingApproval) {
+              setStatusNotice(
+                res.message ||
+                  `Footer edit for ${footerTargetInstance.institutionName} submitted for Proprietor approval before going public.`
+              );
+            } else {
+              handleLiveInstanceFooter(footerTargetInstance.instanceId, {
+                copyrightText: res.config.contact.copyrightText || vals.copyrightText,
+                institutionalAddress: vals.institutionalAddress,
+                email: res.config.contact.primaryEmail,
+                phoneNumber: res.config.contact.primaryPhone
+              });
+            }
             setFooterTargetInstance(null);
             await loadInstances();
           }}
@@ -372,8 +455,8 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
         />
       )}
 
-      {/* Direct Edit Footer Modal for Platform Landing Pages */}
-      {platformFooterKey && (
+      {/* Direct Edit Footer Modal for Platform Landing Pages — SUPER ADMIN ONLY */}
+      {platformFooterKey && canEditPlatformFooters && (
         <EditFooterModal
           isOpen={Boolean(platformFooterKey)}
           title={`Edit Footer — ${platformFooterKey === 'curriculum_server' ? 'Curriculum Server' : 'Curriculum Flow'}`}
@@ -393,7 +476,10 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
             }
           }}
           onSave={async (vals) => {
-            const res = await homepageClient.updatePlatformFooter(platformFooterKey, vals);
+            const res = await homepageClient.updatePlatformFooter(platformFooterKey, vals, {
+              role: actorRole,
+              email: actorEmail
+            });
             if (platformFooterKey === 'curriculum_server') {
               setServerFooter(res.config);
             } else {

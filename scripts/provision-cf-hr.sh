@@ -5,25 +5,40 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 TESTS_ONLY="false"
-if [[ "${1:-}" == "--tests-only" ]]; then
-  TESTS_ONLY="true"
-fi
+DRY_RUN="false"
+for arg in "$@"; do
+  case "$arg" in
+    --tests-only) TESTS_ONLY="true" ;;
+    --dry-run) DRY_RUN="true" ;;
+    *)
+      echo "ERROR: Unknown argument: $arg" >&2
+      exit 1
+      ;;
+  esac
+done
 
 echo "==> Curriculum Flow Human Resource Management Suite (CF-HR) Provisioning & Verification"
 echo "    Template: curriculum-flow-hr-management@1.0.0 | Feature: feat_hr_management"
 
 if [[ "$TESTS_ONLY" == "false" ]]; then
-  if [[ -z "${DATABASE_URL:-}" ]]; then
-    echo "ERROR: DATABASE_URL is required to apply migration 053 and verify PostgreSQL Forced RLS." >&2
+  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+  if [[ -z "${TARGET_DB_URL}" ]]; then
+    echo "ERROR: MIGRATION_DATABASE_URL (or DATABASE_URL) is required to apply migrations and verify PostgreSQL Forced RLS." >&2
     echo "       Pass --tests-only to run the automated CF-HR test suite without a live database." >&2
     exit 1
   fi
 
-  echo "==> Applying migration 053_curriculum_flow_hr_management_template.sql..."
-  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "src/db/migrations/053_curriculum_flow_hr_management_template.sql"
+  if [[ "$DRY_RUN" == "true" ]]; then
+    echo "==> DRY RUN: Inspecting pending migrations via authoritative scripts/run-migrations.sh..."
+    MIGRATION_DATABASE_URL="${TARGET_DB_URL}" bash "${ROOT_DIR}/scripts/run-migrations.sh" --dry-run
+    exit 0
+  fi
+
+  echo "==> Applying versioned SQL migrations (including 053) via authoritative scripts/run-migrations.sh..."
+  MIGRATION_DATABASE_URL="${TARGET_DB_URL}" bash "${ROOT_DIR}/scripts/run-migrations.sh"
 
   echo "==> Verifying Forced RLS on all 25 production.hr_* tables..."
-  UNPROTECTED="$(psql "$DATABASE_URL" -Atc "
+  UNPROTECTED="$(psql "$TARGET_DB_URL" -Atc "
     SELECT tablename FROM pg_tables t
     JOIN pg_class c ON c.relname = t.tablename
     JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.schemaname
@@ -37,7 +52,7 @@ if [[ "$TESTS_ONLY" == "false" ]]; then
   fi
 
   echo "==> Verifying append-only immutability triggers on hr_employment_history and hr_audit_logs..."
-  TRIGGER_COUNT="$(psql "$DATABASE_URL" -Atc "
+  TRIGGER_COUNT="$(psql "$TARGET_DB_URL" -Atc "
     SELECT COUNT(*) FROM pg_trigger tg
     JOIN pg_class c ON c.oid = tg.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace

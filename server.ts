@@ -142,6 +142,7 @@ import { createIndependentLogisticsRouter } from './server/logistics/independent
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
 import { createCfipreRouter } from './server/cfipre/routes';
+import { createCsIimeRouter } from './server/csiime/routes';
 import {
   hashInvitationToken,
   hashPassword,
@@ -7891,6 +7892,11 @@ app.use(
   createCfipreRouter({ getPool: getOptionalPool, authorizationMiddleware })
 );
 
+app.use(
+  '/api/v1/csiime',
+  createCsIimeRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
+
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS
 // -------------------------------------------------------------
@@ -7980,6 +7986,14 @@ app.get('/api/v1/sync/poll', (req: Request, res: Response) => {
     since,
     timestamp: Date.now(),
     deltas: []
+  });
+});
+
+app.use('/api', (req: Request, res: Response) => {
+  res.status(404).json({
+    success: false,
+    code: 'API_ROUTE_NOT_FOUND',
+    error: `API route not found: ${req.method} ${req.originalUrl}`
   });
 });
 

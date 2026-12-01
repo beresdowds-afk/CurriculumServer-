@@ -198,11 +198,16 @@ export function setActiveApplication(
 
   // Preserve the existing local development / preview behaviour.
   const url = new URL(window.location.href);
+  url.hash = '';
 
   if (app === 'curriculum_server') {
     url.searchParams.set('app', 'server');
+    url.searchParams.delete('instance');
+    url.searchParams.delete('domain');
   } else if (app === 'curriculum_flow') {
     url.searchParams.set('app', 'flow');
+    url.searchParams.delete('instance');
+    url.searchParams.delete('domain');
   } else if (app === 'instance_homepage') {
     url.searchParams.set('app', 'instance');
 
@@ -218,4 +223,5 @@ export function setActiveApplication(
       detail: { app, instanceId }
     })
   );
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }

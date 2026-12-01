@@ -23,9 +23,11 @@ import {
   UserCheck,
   CheckCircle2,
   KeyRound,
-  MessageSquare
+  MessageSquare,
+  Globe
 } from 'lucide-react';
 import { UserRole } from '@/src/types';
+import { evaluateSchoolHomepageAccess } from '@/src/utils/homepageAccessPolicy';
 
 export type FlowNavTab = 
   | 'command_center'
@@ -54,6 +56,7 @@ export type FlowNavTab =
   | 'ai_curriculum_advisor'
   | 'parent_ward_security'
   | 'feature_governance'
+  | 'landing_page_manager'
   | 'quality_assurance'
   | 'user_profiles';
 
@@ -61,6 +64,8 @@ interface CurriculumFlowSidebarProps {
   activeTab: FlowNavTab;
   onSelectTab: (tab: FlowNavTab) => void;
   userRole: UserRole;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
   schoolName: string;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -70,6 +75,8 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
   activeTab,
   onSelectTab,
   userRole,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false,
   schoolName,
   isCollapsed: controlledCollapsed,
   onToggleCollapse
@@ -79,12 +86,18 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
   const toggleCollapse = onToggleCollapse ?? (() => setInternalCollapsed(prev => !prev));
 
   // Determine permitted navigation sections based on role
-  const isLeadership = ['principal', 'principal_admin', 'vice_principal_academic', 'vice_principal_admin', 'academic_coordinator', 'super_admin'].includes(userRole);
+  const isLeadership = ['proprietor', 'principal', 'principal_admin', 'vice_principal_academic', 'vice_principal_admin', 'academic_coordinator', 'super_admin'].includes(userRole);
+  const isIctStaff = ['ict_system_admin', 'ict_system_administrator', 'ict_technician'].includes(userRole);
   const isTeacher = ['teacher', 'subject_teacher', 'hod', 'hod_sciences', 'hod_arts'].includes(userRole) || isLeadership;
   const isBursar = ['bursar_finance'].includes(userRole) || isLeadership;
   const isStudent = userRole === 'student';
   const isParent = userRole === 'parent';
   const isAdminAssistant = ['admin_assistant', 'administrative_assistant'].includes(userRole) || isLeadership;
+  const homepageAccess = evaluateSchoolHomepageAccess({
+    role: userRole,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
 
   return (
     <aside className={`${isCollapsed ? 'w-20' : 'w-64'} transition-all duration-300 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col h-screen select-none shrink-0 text-slate-700 dark:text-slate-300 relative`}>
@@ -183,6 +196,43 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             >
               <Settings className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               {!isCollapsed && <span>Module Governance</span>}
+            </button>
+            {homepageAccess.canEditInstanceFooter && (
+              <button
+                onClick={() => onSelectTab('landing_page_manager')}
+                title={isCollapsed ? "Landing Page & Footer" : undefined}
+                className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                  activeTab === 'landing_page_manager'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                {!isCollapsed && <span>Landing Page &amp; Footer</span>}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ICT Operations & School Website Management */}
+        {isIctStaff && !isLeadership && (
+          <div className="space-y-1">
+            {!isCollapsed && (
+              <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                ICT &amp; Digital Portal
+              </div>
+            )}
+            <button
+              onClick={() => onSelectTab('landing_page_manager')}
+              title={isCollapsed ? "Landing Page & Footer" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'landing_page_manager'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              {!isCollapsed && <span>Landing Page &amp; Footer</span>}
             </button>
           </div>
         )}

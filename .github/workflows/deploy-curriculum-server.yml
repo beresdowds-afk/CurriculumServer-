@@ -1,4 +1,3 @@
-
 name: Deploy Curriculum Server
 
 on:
@@ -24,6 +23,12 @@ on:
       - '.github/workflows/deploy-curriculum-server.yml'
 
   workflow_dispatch:
+    inputs:
+      verify_public_domains:
+        description: 'Verify custom public domains after Cloud Run deployment'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -39,7 +44,9 @@ env:
 
 jobs:
   deploy:
-    name: Build and deploy Curriculum Server
+    name: Build, deploy and verify Curriculum Server
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
 
     steps:
@@ -61,7 +68,7 @@ jobs:
       - name: Build application
         run: npm run build:server
 
-      - name: Authenticate to Google Cloud
+      - name: Authenticate to Google Cloud via Workload Identity Federation
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
@@ -72,7 +79,25 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-            - name: Verify deployed Curriculum Server application
+      - name: Configure Docker auth for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push immutable container image
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${IMAGE_URI}:${GITHUB_SHA}"
+          docker build -f apps/curriculum-server/Dockerfile -t "$IMAGE_TAG" .
+          docker push "$IMAGE_TAG"
+
+      - name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          service: ${{ env.SERVICE_NAME }}
+          image: ${{ env.IMAGE_URI }}:${{ github.sha }}
+          region: ${{ env.REGION }}
+
+      - name: Verify deployed Curriculum Server application
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +107,7 @@ jobs:
             --region="$REGION" \
             --format='value(status.url)')"
 
-          echo "Checking Cloud Run service: $SERVICE_URL"
+          echo "Checking Cloud Run service: $SERVICE_URL (workflow_run_id=${GITHUB_RUN_ID})"
 
           curl --fail --show-error --silent \
             --retry 5 --retry-delay 5 \
@@ -96,7 +121,6 @@ jobs:
           if ! grep -qi '<title>Curriculum Server' \
             /tmp/curriculum-server-index.html; then
             echo "ERROR: Cloud Run is not serving the Curriculum Server HTML entry."
-            cat /tmp/curriculum-server-index.html
             exit 1
           fi
 
@@ -109,6 +133,7 @@ jobs:
           echo "PASS: Cloud Run serves the Curriculum Server application."
 
       - name: Verify Curriculum Server public domains
+        if: ${{ inputs.verify_public_domains != false }}
         shell: bash
         run: |
           set -euo pipefail
@@ -132,22 +157,3 @@ jobs:
 
             echo "PASS: $DOMAIN serves Curriculum Server."
           done
-
-      - name: Deploy to Cloud Run
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          project_id: ${{ env.PROJECT_ID }}
-          service: ${{ env.SERVICE_NAME }}
-          image: ${{ env.IMAGE_URI }}:${{ github.sha }}
-          region: ${{ env.REGION }}
-
-      - name: Verify deployment health
-        run: |
-          SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.url)')
-
-          echo "Checking $SERVICE_URL/healthz"
-          curl --fail --show-error --retry 5 --retry-delay 5 \
-            "$SERVICE_URL/healthz"

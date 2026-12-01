@@ -3,25 +3,50 @@ import { HomepageConfiguration, ProvisionedInstanceSummary } from '../types/home
 import { InstanceBrandedHomepage } from './InstanceBrandedHomepage';
 import { HomepageVisualEditor } from './HomepageVisualEditor';
 import { LandingPageGeneratorPanel } from './LandingPageGeneratorPanel';
-import { homepageClient } from '../services/homepageClient';
+import { homepageClient, getLocalProprietorDoublesAsPrincipal } from '../services/homepageClient';
 import { getResolvedInstanceParam, setActiveApplication } from '../services/domainRouter';
 import { INITIAL_PROVISIONED_TENANTS, INITIAL_CLONED_TENANTS } from '../mockCurriculumServerData';
 import { School, Sparkles, ChevronDown, Layout, X } from 'lucide-react';
+import { unifiedApiClient } from '../services/unifiedApiClient';
+import { evaluateSchoolHomepageAccess, isSuperAdminRole } from '../utils/homepageAccessPolicy';
 
 interface InstanceHomepageContainerProps {
   initialInstanceId?: string;
   onNavigateToFlowWorkspace?: () => void;
   initialGeneratorOpen?: boolean;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
 }
 
 export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps> = ({
   initialInstanceId,
   onNavigateToFlowWorkspace,
-  initialGeneratorOpen = false
+  initialGeneratorOpen = false,
+  actorRole: propActorRole,
+  actorEmail: propActorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal
 }) => {
   const [currentInstanceId, setCurrentInstanceId] = useState<string>(
     initialInstanceId || getResolvedInstanceParam()
   );
+  const schoolSession = unifiedApiClient.getSchoolFlowSession();
+  const controlSession = unifiedApiClient.getControlPlaneSession();
+  const effectiveActorRole = propActorRole || schoolSession?.role || controlSession?.role || 'guest';
+  const effectiveActorEmail = propActorEmail || schoolSession?.email || controlSession?.email || undefined;
+  const effectiveDualRole =
+    typeof isProprietorDoublingAsPrincipal === 'boolean'
+      ? isProprietorDoublingAsPrincipal
+      : getLocalProprietorDoublesAsPrincipal(currentInstanceId);
+  const accessPolicy = evaluateSchoolHomepageAccess({
+    role: effectiveActorRole,
+    email: effectiveActorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal: effectiveDualRole
+  });
+  const canOpenGenerator = isSuperAdminRole(effectiveActorRole);
   const [config, setConfig] = useState<HomepageConfiguration | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -178,23 +203,27 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setIsGeneratorOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1 bg-purple-600/20 text-purple-200 hover:bg-purple-600/30 border border-purple-500/40 rounded-lg font-bold text-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Layout className="w-3.5 h-3.5" />
-            <span>Landing Page Generator ({availableInstances.length})</span>
-          </button>
+          {canOpenGenerator && (
+            <button
+              type="button"
+              onClick={() => setIsGeneratorOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1 bg-purple-600/20 text-purple-200 hover:bg-purple-600/30 border border-purple-500/40 rounded-lg font-bold text-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Layout className="w-3.5 h-3.5" />
+              <span>Landing Page Generator ({availableInstances.length})</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setIsEditorOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg font-bold text-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Landing Page Editor</span>
-          </button>
+          {accessPolicy.canEditInstanceLandingPage && (
+            <button
+              type="button"
+              onClick={() => setIsEditorOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg font-bold text-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Landing Page Editor</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -202,15 +231,23 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
       <InstanceBrandedHomepage
         config={config}
         onEnterWorkspace={handleEnterWorkspace}
-        onOpenVisualEditor={() => setIsEditorOpen(true)}
-        isAdminUser={true}
+        onOpenVisualEditor={accessPolicy.canEditInstanceLandingPage ? () => setIsEditorOpen(true) : undefined}
+        isAdminUser={accessPolicy.canEditInstanceFooter}
+        actorRole={effectiveActorRole}
+        actorEmail={effectiveActorEmail}
+        assignedAdminRoles={assignedAdminRoles}
+        isProprietorDoublingAsPrincipal={effectiveDualRole}
         onUpdateConfig={(updated) => setConfig(updated)}
       />
 
       {/* Homepage Visual Editor Modal */}
-      {isEditorOpen && (
+      {isEditorOpen && accessPolicy.canEditInstanceLandingPage && (
         <HomepageVisualEditor
           instanceId={config.instanceId}
+          actorRole={effectiveActorRole}
+          actorEmail={effectiveActorEmail}
+          assignedAdminRoles={assignedAdminRoles}
+          isProprietorDoublingAsPrincipal={effectiveDualRole}
           tenantMeta={{
             schoolName: config.branding.institutionName,
             schoolSlug: config.schoolSlug,
@@ -227,8 +264,8 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
         />
       )}
 
-      {/* Landing Page Generator Drawer/Modal for All Provisioned Instances */}
-      {isGeneratorOpen && (
+      {/* Landing Page Generator Drawer/Modal for Super Admin Only */}
+      {isGeneratorOpen && canOpenGenerator && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm overflow-y-auto p-4 sm:p-6"
           role="dialog"
@@ -240,7 +277,7 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
               <div>
                 <h2 className="text-lg font-extrabold text-white">Landing Page Generator</h2>
                 <p className="text-xs text-slate-400">
-                  Manage landing page editors and live footers for every provisioned instance.
+                  Manage platform footers (Super Admin) and preview provisioned school instances.
                 </p>
               </div>
               <button
@@ -258,6 +295,10 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
 
             <LandingPageGeneratorPanel
               tenants={[...INITIAL_PROVISIONED_TENANTS, ...INITIAL_CLONED_TENANTS]}
+              actorRole={effectiveActorRole}
+              actorEmail={effectiveActorEmail}
+              assignedAdminRoles={assignedAdminRoles}
+              isProprietorDoublingAsPrincipal={effectiveDualRole}
               compactHeader={false}
               onPreviewInstance={(instId) => {
                 setIsGeneratorOpen(false);

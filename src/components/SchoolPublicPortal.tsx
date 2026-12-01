@@ -40,6 +40,7 @@ import {
 import type { FooterEditableFields } from '../types/homepageEngine';
 import { homepageClient, formatFooterAddress } from '../services/homepageClient';
 import { EditFooterModal } from './EditFooterModal';
+import { evaluateSchoolHomepageAccess } from '../utils/homepageAccessPolicy';
 
 interface SchoolPublicPortalProps {
   tenant: TenantSchoolApp;
@@ -56,6 +57,10 @@ interface SchoolPublicPortalProps {
   onNavigateToPlatformLanding?: () => void;
   initialFooter?: Partial<FooterEditableFields>;
   canEditFooter?: boolean;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
 }
 
 export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
@@ -72,8 +77,19 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   allTenants = [],
   onNavigateToPlatformLanding,
   initialFooter,
-  canEditFooter = true
+  canEditFooter,
+  actorRole,
+  actorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false
 }) => {
+  const footerAccess = evaluateSchoolHomepageAccess({
+    role: actorRole,
+    email: actorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
+  const effectiveCanEditFooter = footerAccess.canEditInstanceFooter && canEditFooter !== false;
   const [activeNavSection, setActiveNavSection] = useState<'home' | 'about' | 'academics' | 'admissions' | 'calendar' | 'contact'>('home');
   const [selectedAdmissionGrade, setSelectedAdmissionGrade] = useState<'JSS 1' | 'JSS 2' | 'JSS 3' | 'SS 1' | 'SS 2' | 'SS 3'>('JSS 1');
   const [admissionApplicantName, setAdmissionApplicantName] = useState('');
@@ -152,6 +168,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
 
   const [footerValues, setFooterValues] = useState<FooterEditableFields>(defaultFooterValues);
   const [isEditFooterOpen, setIsEditFooterOpen] = useState(false);
+  const [footerApprovalNotice, setFooterApprovalNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialFooter) {
@@ -180,13 +197,27 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   }, [tenant.id, schoolName]);
 
   const handleSaveFooter = async (values: FooterEditableFields) => {
-    const res = await homepageClient.updateInstanceFooter(tenant.id, values);
+    const res = await homepageClient.updateInstanceFooter(tenant.id, values, {
+      role: actorRole,
+      email: actorEmail,
+      assignedAdminRoles,
+      isProprietorDoublingAsPrincipal
+    });
+    if (res.pendingApproval) {
+      setFooterApprovalNotice(
+        res.message ||
+          'Footer edit submitted for School Proprietor approval. Live public footer remains unchanged until approved.'
+      );
+      setIsEditFooterOpen(false);
+      return;
+    }
     setFooterValues({
       copyrightText: res.config.contact.copyrightText || values.copyrightText,
       institutionalAddress: formatFooterAddress(res.config.contact) || values.institutionalAddress,
       email: res.config.contact.primaryEmail || values.email,
       phoneNumber: res.config.contact.primaryPhone || values.phoneNumber
     });
+    setIsEditFooterOpen(false);
   };
 
   const scrollToSection = (id: string, sectionKey: 'home' | 'about' | 'academics' | 'admissions' | 'calendar' | 'contact') => {
@@ -1168,7 +1199,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
             </div>
 
             <div className="flex items-center gap-3">
-              {canEditFooter && (
+              {effectiveCanEditFooter && (
                 <button
                   type="button"
                   onClick={() => setIsEditFooterOpen(true)}
@@ -1187,6 +1218,22 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
             </div>
           </div>
 
+          {footerApprovalNotice && (
+            <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+                <span>{footerApprovalNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFooterApprovalNotice(null)}
+                className="text-amber-300 hover:text-white font-semibold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="pt-4 border-t border-slate-900/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-slate-500">
             <span>{footerValues.copyrightText}</span>
             <span>{tenantDomain}</span>
@@ -1194,17 +1241,24 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
         </div>
       </footer>
 
-      <EditFooterModal
-        isOpen={isEditFooterOpen}
-        title={`Edit ${schoolName} Footer`}
-        subtitle="Update copyright text, institutional address, email, and phone number. Changes render live."
-        accentTone="emerald"
-        initialValues={footerValues}
-        defaultValues={defaultFooterValues}
-        onLiveChange={setFooterValues}
-        onSave={handleSaveFooter}
-        onCancel={() => setIsEditFooterOpen(false)}
-      />
+      {effectiveCanEditFooter && (
+        <EditFooterModal
+          isOpen={isEditFooterOpen}
+          title={`Edit ${schoolName} Footer`}
+          subtitle={
+            footerAccess.requiresProprietorApproval
+              ? 'Propose updates to copyright text, institutional address, email, and phone number. ICT edits require Proprietor approval before going public.'
+              : 'Update copyright text, institutional address, email, and phone number. Changes publish directly.'
+          }
+          accentTone="emerald"
+          requiresApproval={footerAccess.requiresProprietorApproval}
+          initialValues={footerValues}
+          defaultValues={defaultFooterValues}
+          onLiveChange={footerAccess.requiresProprietorApproval ? undefined : setFooterValues}
+          onSave={handleSaveFooter}
+          onCancel={() => setIsEditFooterOpen(false)}
+        />
+      )}
     </div>
   );
 };

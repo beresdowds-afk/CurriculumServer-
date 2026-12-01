@@ -21,8 +21,13 @@ on:
       dry_run:
         description: 'Run in dry-run inspection mode without mutations'
         required: false
-        default: false
+        default: true
         type: boolean
+      piam_approval_reference:
+        description: 'Verified PIAM approval reference (required when dry_run=false for live production apply)'
+        required: false
+        default: ''
+        type: string
       seed_nerdc_baseline:
         description: 'Load unverified baseline NERDC TypeScript curriculum dataset (is_official_verified=false)'
         required: false
@@ -43,7 +48,7 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning & migrations (001-016)
+    name: Verify PostgreSQL 16 provisioning & migrations (001-058)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -89,7 +94,7 @@ jobs:
           ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
           ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only
 
-      - name: Run PostgreSQL acceptance & Stage 2 curriculum/textbook/QB suites
+      - name: Run PostgreSQL acceptance & CS-IIME suites
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           TEST_DATABASE_URL: postgres://curriculum_runtime:ci-runtime-password-32-characters@localhost:5432/curriculum_platform?sslmode=disable
@@ -100,17 +105,26 @@ jobs:
           NODE_ENV: test
         run: |
           npm run test:postgres:acceptance
-          npx tsx --test server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts
+          npx tsx --test server/csiime/csiimeAcceptance.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts
 
   provision-target-postgresql:
-    name: Provision live PostgreSQL databases on push to main
+    name: Governed live PostgreSQL provisioning (manual dispatch + environment approval)
     needs: verify-postgresql-provisioning
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: provisioning-production
     runs-on: ubuntu-latest
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Enforce PIAM approval reference for non-dry-run production apply
+        run: |
+          if [[ "${{ inputs.dry_run }}" != "true" && -z "${{ inputs.piam_approval_reference }}" ]]; then
+            echo "ERROR: Live production PostgreSQL apply requires a verified piam_approval_reference."
+            exit 1
+          fi
+          echo "CS-IIME workflow_run_id=${GITHUB_RUN_ID} dry_run=${{ inputs.dry_run }} piam_ref=${{ inputs.piam_approval_reference }}"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -153,7 +167,7 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-016)
+      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-058)
         if: ${{ secrets.MIGRATION_DATABASE_URL == '' }}
         env:
           CONTROL_PLANE_SECRET: ${{ secrets.CONTROL_PLANE_SECRET }}

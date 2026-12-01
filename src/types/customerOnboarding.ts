@@ -24,6 +24,7 @@ export interface InstanceGovernanceHierarchy {
   provisionedByRole: 'proprietor' | 'principal';
   provisionerName: string;
   provisionerEmail: string;
+  isProprietorAlsoPrincipal?: boolean;
   proprietor?: {
     name: string;
     email: string;
@@ -62,6 +63,7 @@ export interface CustomerOrganizationInfo {
   country: string;
   website?: string;
   provisionerRole?: ProvisionerRole;
+  isProprietorAlsoPrincipal?: boolean;
   proprietorName?: string;
   proprietorEmail?: string;
   proprietorPhone?: string;

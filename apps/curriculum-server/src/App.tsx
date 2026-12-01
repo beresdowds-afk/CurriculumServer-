@@ -58,9 +58,13 @@ import {
   INITIAL_SECURITY_POLICY, 
   INITIAL_IAM_AUDIT_LOGS 
 } from '../../../src/data/iamAuthData';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Pencil, ShieldCheck, Copyright, MapPin, Mail, Phone } from 'lucide-react';
 import { TenantSchoolApp } from '../../../src/types';
 import { unifiedApiClient } from '../../../src/services/unifiedApiClient';
+import { EditFooterModal } from '../../../src/components/EditFooterModal';
+import { homepageClient } from '../../../src/services/homepageClient';
+import { createDefaultLandingFooter } from '../../../src/data/homepageTemplatesData';
+import type { LandingFooterAppKey, LandingFooterConfig } from '../../../src/types/homepageEngine';
 
 export const CurriculumServerApp: React.FC = () => {
   const [viewMode, setViewMode] = useState<'public_homepage' | 'control_plane'>('public_homepage');
@@ -82,6 +86,24 @@ export const CurriculumServerApp: React.FC = () => {
   const [selectedTenantForConnect, setSelectedTenantForConnect] = useState<TenantSchoolApp | null>(null);
   const [selectedTenantForGovernance, setSelectedTenantForGovernance] = useState<TenantSchoolApp | null>(null);
   const [selectedTenantForLandingEditor, setSelectedTenantForLandingEditor] = useState<TenantSchoolApp | null>(null);
+  const [editingPlatformFooterKey, setEditingPlatformFooterKey] = useState<LandingFooterAppKey | null>(null);
+  const [serverFooterConfig, setServerFooterConfig] = useState<LandingFooterConfig>(() =>
+    homepageClient.getCachedPlatformFooter('curriculum_server')
+  );
+  const [flowFooterConfig, setFlowFooterConfig] = useState<LandingFooterConfig>(() =>
+    homepageClient.getCachedPlatformFooter('curriculum_flow')
+  );
+
+  useEffect(() => {
+    void homepageClient.getPlatformFooter('curriculum_server').then(setServerFooterConfig);
+    void homepageClient.getPlatformFooter('curriculum_flow').then(setFlowFooterConfig);
+    const unsubServer = homepageClient.subscribePlatformFooter('curriculum_server', setServerFooterConfig);
+    const unsubFlow = homepageClient.subscribePlatformFooter('curriculum_flow', setFlowFooterConfig);
+    return () => {
+      unsubServer();
+      unsubFlow();
+    };
+  }, []);
 
   // Synchronize state with authoritative unified backend
   useEffect(() => {
@@ -347,24 +369,99 @@ export const CurriculumServerApp: React.FC = () => {
         <main className="flex-1 overflow-y-auto p-6">
           <div className="max-w-7xl mx-auto space-y-6">
             {activeTab === 'platform_overview' && (
-              <CurriculumServerDashboard
-                metrics={saasMetrics}
-                tenants={tenants}
-                invoices={INITIAL_SAAS_INVOICES}
-                onSelectTenantToLaunch={(t) => {
-                  setSelectedTenantForCreds(t);
-                }}
-                onOpenProvisionModal={() => setIsProvisionModalOpen(true)}
-                onOpenUniversalWizard={() => setIsUniversalWizardOpen(true)}
-                onOpenCloneModal={() => setIsCloneModalOpen(true)}
-                onOpenConnectModal={() => setSelectedTenantForConnect(tenants[0] || null)}
-                onOpenCredentialsModal={(t) => setSelectedTenantForCreds(t)}
-                onOpenFeaturesModal={(t) => setSelectedTenantForFeatures(t)}
-                onOpenLeaseTrackerModal={(t) => setSelectedTenantForLease(t)}
-                onToggleTenantStatus={handleToggleTenantStatus}
-                onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
-                onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
-              />
+              <div className="space-y-6">
+                {/* Super Admin Platform Landing Footer Controls (moved from public landing pages) */}
+                <section className="p-5 rounded-2xl bg-slate-900/90 border border-purple-800/40 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-300">
+                        <ShieldCheck className="w-4 h-4 text-purple-400" />
+                        <span>Super Admin Portal — Platform Landing Page Footers</span>
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Restricted exclusively to Platform Super Admins. Edits synchronize live to the public Curriculum Server and Curriculum Flow landing pages.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {[
+                      {
+                        key: 'curriculum_server' as LandingFooterAppKey,
+                        label: 'Curriculum Server Landing Page Footer',
+                        data: serverFooterConfig,
+                        tone: 'purple' as const
+                      },
+                      {
+                        key: 'curriculum_flow' as LandingFooterAppKey,
+                        label: 'Curriculum Flow Landing Page Footer',
+                        data: flowFooterConfig,
+                        tone: 'emerald' as const
+                      }
+                    ].map(item => (
+                      <div
+                        key={item.key}
+                        className="p-4 rounded-xl bg-[#070A0F] border border-slate-800 flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-bold text-white">{item.label}</h3>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPlatformFooterKey(item.key)}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              item.tone === 'purple'
+                                ? 'bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border-purple-500/40'
+                                : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border-emerald-500/40'
+                            }`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit Footer</span>
+                          </button>
+                        </div>
+                        <div className="space-y-1 text-[11px] text-slate-400">
+                          <p className="flex items-center gap-1.5 truncate">
+                            <Copyright className="w-3 h-3 shrink-0 text-slate-500" />
+                            <span className="truncate">{item.data.copyrightText}</span>
+                          </p>
+                          <p className="flex items-center gap-1.5 truncate">
+                            <MapPin className="w-3 h-3 shrink-0 text-slate-500" />
+                            <span className="truncate">{item.data.institutionalAddress}</span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="flex items-center gap-1">
+                              <Mail className="w-3 h-3 shrink-0 text-slate-500" />
+                              <span>{item.data.email}</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <Phone className="w-3 h-3 shrink-0 text-slate-500" />
+                              <span>{item.data.phoneNumber}</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <CurriculumServerDashboard
+                  metrics={saasMetrics}
+                  tenants={tenants}
+                  invoices={INITIAL_SAAS_INVOICES}
+                  onSelectTenantToLaunch={(t) => {
+                    setSelectedTenantForCreds(t);
+                  }}
+                  onOpenProvisionModal={() => setIsProvisionModalOpen(true)}
+                  onOpenUniversalWizard={() => setIsUniversalWizardOpen(true)}
+                  onOpenCloneModal={() => setIsCloneModalOpen(true)}
+                  onOpenConnectModal={() => setSelectedTenantForConnect(tenants[0] || null)}
+                  onOpenCredentialsModal={(t) => setSelectedTenantForCreds(t)}
+                  onOpenFeaturesModal={(t) => setSelectedTenantForFeatures(t)}
+                  onOpenLeaseTrackerModal={(t) => setSelectedTenantForLease(t)}
+                  onToggleTenantStatus={handleToggleTenantStatus}
+                  onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
+                  onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
+                />
+              </div>
             )}
 
             {activeTab === 'universal_onboarding' && (
@@ -417,6 +514,8 @@ export const CurriculumServerApp: React.FC = () => {
             {activeTab === 'landing_page_generator' && (
               <LandingPageGeneratorPanel
                 tenants={[...tenants, ...clonedTenants].filter((item, idx, arr) => arr.findIndex(x => x.id === item.id) === idx)}
+                actorRole="super_admin"
+                actorEmail="admin@curriculumserver.ng"
                 onEnterWorkspace={handleSwitchToFlow}
                 onPreviewInstance={(instanceId) => setActiveApplication('instance_homepage', instanceId)}
               />
@@ -725,6 +824,8 @@ export const CurriculumServerApp: React.FC = () => {
       {selectedTenantForLandingEditor && (
         <HomepageVisualEditor
           instanceId={selectedTenantForLandingEditor.id}
+          actorRole="super_admin"
+          actorEmail="admin@curriculumserver.ng"
           tenantMeta={{
             schoolName: selectedTenantForLandingEditor.schoolName,
             schoolSlug: selectedTenantForLandingEditor.schoolSlug,
@@ -734,6 +835,42 @@ export const CurriculumServerApp: React.FC = () => {
           }}
           onClose={() => setSelectedTenantForLandingEditor(null)}
           onEnterWorkspace={handleSwitchToFlow}
+        />
+      )}
+
+      {editingPlatformFooterKey && (
+        <EditFooterModal
+          isOpen={Boolean(editingPlatformFooterKey)}
+          title={`Edit Footer — ${editingPlatformFooterKey === 'curriculum_server' ? 'Curriculum Server' : 'Curriculum Flow'}`}
+          subtitle="Super Admin only: updates copyright text, institutional address, email, and phone on the public landing page."
+          accentTone={editingPlatformFooterKey === 'curriculum_server' ? 'purple' : 'emerald'}
+          initialValues={{
+            copyrightText: (editingPlatformFooterKey === 'curriculum_server' ? serverFooterConfig : flowFooterConfig).copyrightText,
+            institutionalAddress: (editingPlatformFooterKey === 'curriculum_server' ? serverFooterConfig : flowFooterConfig).institutionalAddress,
+            email: (editingPlatformFooterKey === 'curriculum_server' ? serverFooterConfig : flowFooterConfig).email,
+            phoneNumber: (editingPlatformFooterKey === 'curriculum_server' ? serverFooterConfig : flowFooterConfig).phoneNumber
+          }}
+          defaultValues={createDefaultLandingFooter(editingPlatformFooterKey)}
+          onLiveChange={(vals) => {
+            if (editingPlatformFooterKey === 'curriculum_server') {
+              setServerFooterConfig(prev => ({ ...prev, ...vals }));
+            } else {
+              setFlowFooterConfig(prev => ({ ...prev, ...vals }));
+            }
+          }}
+          onSave={async (vals) => {
+            const res = await homepageClient.updatePlatformFooter(editingPlatformFooterKey, vals, {
+              role: 'super_admin',
+              email: 'admin@curriculumserver.ng'
+            });
+            if (editingPlatformFooterKey === 'curriculum_server') {
+              setServerFooterConfig(res.config);
+            } else {
+              setFlowFooterConfig(res.config);
+            }
+            setEditingPlatformFooterKey(null);
+          }}
+          onCancel={() => setEditingPlatformFooterKey(null)}
         />
       )}
     </div>

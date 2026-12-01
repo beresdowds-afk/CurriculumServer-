@@ -13,9 +13,12 @@ import {
   ProvisioningOrchestrationError
 } from './provisioningOrchestrator';
 
+import type { CsIimeExecutionEngine } from '../csiime/executionEngine';
+
 export interface CreateProvisioningReadinessRouterOptions {
   getPool: () => DatabasePool | undefined;
   authorizationMiddleware: Pick<AuthorizationMiddleware, 'requirePermission' | 'platformAdministrator'>;
+  getCsIimeEngine?: () => CsIimeExecutionEngine | undefined;
 }
 
 function sendError(req: Request, res: Response, err: unknown): void {
@@ -41,6 +44,10 @@ export function createProvisioningReadinessRouter(
   options: CreateProvisioningReadinessRouterOptions
 ): Router {
   const router = express.Router();
+  const buildOrchestrator = (pool: DatabasePool) =>
+    new FeatureProvisioningOrchestrator(pool, process.env, {
+      csiimeEngine: options.getCsIimeEngine?.() ?? null
+    });
 
   router.get(
     '/provisioning-readiness/features',
@@ -92,7 +99,7 @@ export function createProvisioningReadinessRouter(
           res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is not configured.' });
           return;
         }
-        const orchestrator = new FeatureProvisioningOrchestrator(pool);
+        const orchestrator = buildOrchestrator(pool);
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
         const appInstanceId = typeof req.query.applicationInstanceId === 'string'
           ? req.query.applicationInstanceId.trim() || undefined
@@ -115,7 +122,7 @@ export function createProvisioningReadinessRouter(
           res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is not configured.' });
           return;
         }
-        const orchestrator = new FeatureProvisioningOrchestrator(pool);
+        const orchestrator = buildOrchestrator(pool);
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
         const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
         const run = await orchestrator.createProvisioningRun(principal, {
@@ -144,11 +151,14 @@ export function createProvisioningReadinessRouter(
           res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is not configured.' });
           return;
         }
-        const orchestrator = new FeatureProvisioningOrchestrator(pool);
+        const orchestrator = buildOrchestrator(pool);
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
         const decision = req.body?.decision === 'rejected' ? 'rejected' : 'approved';
         const approver = String(req.body?.approverIdentity || principal.email || principal.userId || '');
-        const run = await orchestrator.approveRun(principal, req.params.runId, decision, approver);
+        const run = await orchestrator.approveRun(principal, req.params.runId, decision, approver, {
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          targetProjectId: typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId : null
+        });
         res.json({ success: true, run });
       } catch (err) {
         sendError(req, res, err);
@@ -166,9 +176,15 @@ export function createProvisioningReadinessRouter(
           res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is not configured.' });
           return;
         }
-        const orchestrator = new FeatureProvisioningOrchestrator(pool);
+        const orchestrator = buildOrchestrator(pool);
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const run = await orchestrator.executeRun(principal, req.params.runId);
+        const run = await orchestrator.executeRun(principal, req.params.runId, {
+          targetProjectId: typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId : undefined,
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          dryRun: Boolean(req.body?.dryRun)
+        });
         res.json({ success: true, run });
       } catch (err) {
         sendError(req, res, err);
@@ -186,7 +202,7 @@ export function createProvisioningReadinessRouter(
           res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is not configured.' });
           return;
         }
-        const orchestrator = new FeatureProvisioningOrchestrator(pool);
+        const orchestrator = buildOrchestrator(pool);
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
         const run = await orchestrator.rollbackRun(
           principal,

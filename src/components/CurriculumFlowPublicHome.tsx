@@ -27,37 +27,35 @@ import {
 import { UserRole } from '../types';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { LandingFooter } from './LandingFooter';
-import { EditFooterModal } from './EditFooterModal';
 import { homepageClient } from '../services/homepageClient';
-import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
 import type { LandingFooterConfig } from '../types/homepageEngine';
 
 interface CurriculumFlowPublicHomeProps {
   onEnterSchoolWorkspace: () => void;
   onSelectRoleLogin: (role: UserRole) => void;
+  onOpenWorkspaceTab?: (tab: string) => void;
   onOpenUniversalOnboarding?: () => void;
   onSwitchToServer: () => void;
   initialFooter?: LandingFooterConfig;
-  canEditFooter?: boolean;
 }
 
 export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> = ({
   onEnterSchoolWorkspace,
   onSelectRoleLogin,
+  onOpenWorkspaceTab,
   onOpenUniversalOnboarding,
   onSwitchToServer,
-  initialFooter,
-  canEditFooter = true
+  initialFooter
 }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('principal');
   const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
   const [footerConfig, setFooterConfig] = useState<LandingFooterConfig>(() =>
     initialFooter || homepageClient.getCachedPlatformFooter('curriculum_flow')
   );
-  const [isEditFooterOpen, setIsEditFooterOpen] = useState(false);
 
   React.useEffect(() => {
     if (initialFooter) {
@@ -75,16 +73,36 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
     };
   }, [initialFooter]);
 
+  const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(sectionId) : null;
+    if (el) {
+      e.preventDefault();
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${sectionId}`);
+      }
+    }
+  };
+
+  const openModuleTab = (tab: string) => {
+    if (onOpenWorkspaceTab) {
+      onOpenWorkspaceTab(tab);
+    } else {
+      onEnterSchoolWorkspace();
+    }
+  };
+
   const handleRoleQuickLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginLoading(true);
     setLoginError(null);
 
     try {
-      // Default email based on selected role
       let email = loginEmail.trim();
       if (!email) {
-        if (selectedRole === 'principal') email = 'principal@curriculumflow.edu.ng';
+        if (selectedRole === 'proprietor') email = 'proprietor@curriculumflow.edu.ng';
+        else if (selectedRole === 'principal') email = 'principal@curriculumflow.edu.ng';
+        else if (selectedRole === 'ict_system_admin') email = 'ict@curriculumflow.edu.ng';
         else if (selectedRole === 'teacher') email = 'teacher@curriculumflow.edu.ng';
         else if (selectedRole === 'bursar_finance') email = 'bursar@curriculumflow.edu.ng';
         else if (selectedRole === 'student') email = 'student@curriculumflow.edu.ng';
@@ -92,11 +110,14 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
         else email = 'admin@curriculumflow.edu.ng';
       }
 
-      // Authenticate with server-side validation
-      await unifiedApiClient.loginSchool('tenant-apex-01', email, undefined, selectedRole);
-      onEnterSchoolWorkspace();
+      if (loginPassword.trim()) {
+        await unifiedApiClient.loginSchool('tenant-apex-01', email, loginPassword, selectedRole);
+        onSelectRoleLogin(selectedRole);
+      } else {
+        onSelectRoleLogin(selectedRole);
+      }
     } catch (err: any) {
-      setLoginError(err.message || 'Authentication failed');
+      setLoginError(err?.error || err?.message || 'Authentication failed. Check credentials or launch the role workspace.');
     } finally {
       setLoginLoading(false);
     }
@@ -128,8 +149,12 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       {/* ------------------------------------------------------------- */}
       <header className="sticky top-0 z-50 bg-slate-950/95 backdrop-blur-xl border-b border-emerald-950/80 shadow-2xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-950/50">
+          <button
+            type="button"
+            onClick={() => typeof window !== 'undefined' && window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center gap-3 text-left cursor-pointer group"
+          >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-950/50 group-hover:scale-105 transition-transform">
               <GraduationCap className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -138,34 +163,37 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
               </div>
               <p className="text-[11px] font-medium text-emerald-400">Connected Institutional Education Operating System</p>
             </div>
-          </div>
+          </button>
 
           <nav className="hidden lg:flex items-center gap-7 text-sm font-medium text-slate-300">
-            <a href="#about" className="hover:text-emerald-400 transition-colors">About</a>
-            <a href="#academics" className="hover:text-emerald-400 transition-colors">Academics</a>
-            <a href="#teaching" className="hover:text-emerald-400 transition-colors">Teaching & CBT</a>
-            <a href="#finance" className="hover:text-emerald-400 transition-colors">Finance & Bursary</a>
-            <a href="#security" className="hover:text-emerald-400 transition-colors">Security</a>
-            <a href="#faq" className="hover:text-emerald-400 transition-colors">FAQ</a>
+            <a href="#about" onClick={(e) => scrollToSection(e, 'about')} className="hover:text-emerald-400 transition-colors">About</a>
+            <a href="#academics" onClick={(e) => scrollToSection(e, 'academics')} className="hover:text-emerald-400 transition-colors">Academics</a>
+            <a href="#teaching" onClick={(e) => scrollToSection(e, 'teaching')} className="hover:text-emerald-400 transition-colors">Teaching &amp; CBT</a>
+            <a href="#finance" onClick={(e) => scrollToSection(e, 'finance')} className="hover:text-emerald-400 transition-colors">Finance &amp; Bursary</a>
+            <a href="#security" onClick={(e) => scrollToSection(e, 'security')} className="hover:text-emerald-400 transition-colors">Security</a>
+            <a href="#faq" onClick={(e) => scrollToSection(e, 'faq')} className="hover:text-emerald-400 transition-colors">FAQ</a>
           </nav>
 
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={onSwitchToServer}
-              className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+              className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
               <span>Platform SaaS</span>
               <ExternalLink className="w-3.5 h-3.5 text-purple-400" />
             </button>
             <a
               href="#portal-login"
+              onClick={(e) => scrollToSection(e, 'portal-login')}
               className="px-4 py-2 text-sm font-semibold bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/80 text-emerald-300 rounded-xl transition-all"
             >
               Sign In
             </a>
             <button
+              type="button"
               onClick={onEnterSchoolWorkspace}
-              className="px-5 py-2 text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center gap-1.5"
+              className="px-5 py-2 text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <span>Open Campus Workspace</span>
               <ArrowRight className="w-4 h-4" />
@@ -201,22 +229,25 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
 
               <div className="pt-2 flex flex-wrap items-center gap-4">
                 <button
+                  type="button"
                   onClick={onEnterSchoolWorkspace}
-                  className="px-6 py-3.5 text-base font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-xl shadow-emerald-950/40 transition-all flex items-center gap-2"
+                  className="px-6 py-3.5 text-base font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-xl shadow-emerald-950/40 transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <span>Launch Campus Workspace</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <a
                   href="#portal-login"
+                  onClick={(e) => scrollToSection(e, 'portal-login')}
                   className="px-6 py-3.5 text-base font-semibold bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 rounded-xl transition-all"
                 >
                   Institutional Sign In
                 </a>
                 {onOpenUniversalOnboarding && (
                   <button
+                    type="button"
                     onClick={onOpenUniversalOnboarding}
-                    className="px-6 py-3.5 text-base font-semibold bg-teal-950/60 hover:bg-teal-900/80 border border-teal-700/70 text-teal-300 rounded-xl transition-all flex items-center gap-2"
+                    className="px-6 py-3.5 text-base font-semibold bg-teal-950/60 hover:bg-teal-900/80 border border-teal-700/70 text-teal-300 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
                   >
                     <School className="w-4 h-4" />
                     <span>Onboard Your School</span>
@@ -242,7 +273,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             </div>
 
             {/* Context-Aware School Stakeholder Authentication Card */}
-            <div id="portal-login" className="lg:col-span-5">
+            <div id="portal-login" className="scroll-mt-24 lg:col-span-5">
               <div className="bg-slate-900/90 border border-emerald-900/40 rounded-2xl p-6 shadow-2xl backdrop-blur-md relative">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                   <div className="flex items-center gap-2.5">
@@ -264,25 +295,30 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                       Select User Category
                     </label>
-                    <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0F17] rounded-xl border border-slate-800 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedRole('principal')}
-                        className={`py-2 px-3 rounded-lg font-bold transition-all text-center flex items-center justify-center gap-1.5 ${
-                          selectedRole === 'principal' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <span>Principal</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedRole('ict_system_admin')}
-                        className={`py-2 px-3 rounded-lg font-bold transition-all text-center flex items-center justify-center gap-1.5 ${
-                          selectedRole === 'ict_system_admin' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <span>ICT Admin</span>
-                      </button>
+                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0B0F17] rounded-xl border border-slate-800 text-xs">
+                      {(
+                        [
+                          { role: 'proprietor' as UserRole, label: 'Proprietor' },
+                          { role: 'principal' as UserRole, label: 'Principal' },
+                          { role: 'ict_system_admin' as UserRole, label: 'ICT Admin' },
+                          { role: 'teacher' as UserRole, label: 'Teacher' },
+                          { role: 'bursar_finance' as UserRole, label: 'Bursar' },
+                          { role: 'student' as UserRole, label: 'Student' }
+                        ]
+                      ).map(item => (
+                        <button
+                          key={item.role}
+                          type="button"
+                          onClick={() => setSelectedRole(item.role)}
+                          className={`py-2 px-2 rounded-lg font-bold transition-all text-center cursor-pointer ${
+                            selectedRole === item.role
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -295,7 +331,9 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                       value={loginEmail}
                       onChange={e => setLoginEmail(e.target.value)}
                       placeholder={
+                        selectedRole === 'proprietor' ? 'proprietor@curriculumflow.edu.ng' :
                         selectedRole === 'principal' ? 'principal@curriculumflow.edu.ng' :
+                        selectedRole === 'ict_system_admin' ? 'ict@curriculumflow.edu.ng' :
                         selectedRole === 'teacher' ? 'teacher@curriculumflow.edu.ng' :
                         selectedRole === 'bursar_finance' ? 'bursar@curriculumflow.edu.ng' :
                         selectedRole === 'student' ? 'student@curriculumflow.edu.ng' :
@@ -306,10 +344,23 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                     />
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Password <span className="text-slate-500 font-normal">(optional for campus preview)</span>
+                    </label>
+                    <input
+                      type="password"
+                      value={loginPassword}
+                      onChange={e => setLoginPassword(e.target.value)}
+                      placeholder="Enter institutional password"
+                      className="w-full bg-[#0B0F17] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                  </div>
+
                   <button
                     type="submit"
                     disabled={loginLoading}
-                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loginLoading ? (
                       <span>Validating Institutional Role...</span>
@@ -340,7 +391,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       {/* ------------------------------------------------------------- */}
       {/* 3. ABOUT CURRICULUM FLOW                                      */}
       {/* ------------------------------------------------------------- */}
-      <section id="about" className="py-20 border-b border-slate-800 bg-[#090D14]">
+      <section id="about" className="scroll-mt-24 py-20 border-b border-slate-800 bg-[#090D14]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl">
             <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest">Academic Excellence</p>
@@ -353,34 +404,64 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
           </div>
 
           <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
-              <div className="w-12 h-12 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-5">
-                <BookOpen className="w-6 h-6" />
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-12 h-12 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-5">
+                  <BookOpen className="w-6 h-6" />
+                </div>
+                <h3 className="text-lg font-bold text-white">Full NERDC Syllabus Alignment</h3>
+                <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+                  National educational requirements built directly into schemes of work. Teachers follow Bloom-taxonomy aligned performance objectives and approved teaching aids.
+                </p>
               </div>
-              <h3 className="text-lg font-bold text-white">Full NERDC Syllabus Alignment</h3>
-              <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                National educational requirements built directly into schemes of work. Teachers follow Bloom-taxonomy aligned performance objectives and approved teaching aids.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('curriculum_explorer')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Explore NERDC Curriculum</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
-              <div className="w-12 h-12 rounded-xl bg-teal-950 border border-teal-700/60 flex items-center justify-center text-teal-400 mb-5">
-                <ScanFace className="w-6 h-6" />
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-12 h-12 rounded-xl bg-teal-950 border border-teal-700/60 flex items-center justify-center text-teal-400 mb-5">
+                  <ScanFace className="w-6 h-6" />
+                </div>
+                <h3 className="text-lg font-bold text-white">Biometric Turnstile Attendance</h3>
+                <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+                  Automated gate RFID card swipe and facial recognition turnstile tracking. Instant push SMS and WhatsApp arrival notifications sent to registered parents.
+                </p>
               </div>
-              <h3 className="text-lg font-bold text-white">Biometric Turnstile Attendance</h3>
-              <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                Automated gate RFID card swipe and facial recognition turnstile tracking. Instant push SMS and WhatsApp arrival notifications sent to registered parents.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('biometric_attendance')}
+                className="self-start text-xs font-bold text-teal-400 hover:text-teal-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Biometric Attendance</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
-              <div className="w-12 h-12 rounded-xl bg-amber-950 border border-amber-700/60 flex items-center justify-center text-amber-400 mb-5">
-                <CreditCard className="w-6 h-6" />
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-12 h-12 rounded-xl bg-amber-950 border border-amber-700/60 flex items-center justify-center text-amber-400 mb-5">
+                  <CreditCard className="w-6 h-6" />
+                </div>
+                <h3 className="text-lg font-bold text-white">Tamper-Proof Bursary &amp; Split PSP</h3>
+                <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+                  Automated fee collection via Paystack &amp; OPay with dynamic account number generation, immediate bank split payouts, and cryptographic QR receipt verification.
+                </p>
               </div>
-              <h3 className="text-lg font-bold text-white">Tamper-Proof Bursary & Split PSP</h3>
-              <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                Automated fee collection via Paystack & OPay with dynamic account number generation, immediate bank split payouts, and cryptographic QR receipt verification.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('account_management')}
+                className="self-start text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Bursary &amp; Finance</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         </div>
@@ -389,10 +470,10 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       {/* ------------------------------------------------------------- */}
       {/* 4. ACADEMIC & TEACHING SUITE                                  */}
       {/* ------------------------------------------------------------- */}
-      <section id="academics" className="py-20 border-b border-slate-800">
+      <section id="academics" className="scroll-mt-24 py-20 border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto">
-            <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest">Pedagogy & Assessment</p>
+            <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest">Pedagogy &amp; Assessment</p>
             <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
               From Curriculum Design to CBT Examination Kiosks
             </h2>
@@ -401,45 +482,165 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             </p>
           </div>
 
-          <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl">
-              <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
-                <FileText className="w-5 h-5" />
+          <div id="teaching" className="scroll-mt-28 mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <h4 className="text-base font-bold text-white">Lesson Approval Chain</h4>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Structured HOD review workflows. Teachers submit lesson notes, receiving actionable feedback before classroom delivery.
+                </p>
               </div>
-              <h4 className="text-base font-bold text-white">Lesson Approval Chain</h4>
-              <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                Structured HOD review workflows. Teachers submit lesson notes, receiving actionable feedback before classroom delivery.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('lesson_approval_chain')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Approval Chain</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
 
-            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl">
-              <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
-                <Laptop className="w-5 h-5" />
+            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
+                  <Laptop className="w-5 h-5" />
+                </div>
+                <h4 className="text-base font-bold text-white">Lockdown CBT Kiosks</h4>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Secure computer-based testing with anti-cheat browser lockdown, randomized question order, and instant scoring broadsheets.
+                </p>
               </div>
-              <h4 className="text-base font-bold text-white">Lockdown CBT Kiosks</h4>
-              <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                Secure computer-based testing with anti-cheat browser lockdown, randomized question order, and instant scoring broadsheets.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('secure_examination')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open CBT Suite</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
 
-            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl">
-              <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
-                <Sparkles className="w-5 h-5" />
+            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <h4 className="text-base font-bold text-white">Adaptive Remedial Engine</h4>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Diagnoses student topic deficiencies and automatically generates customized remedial practice sets aligned with exam boards.
+                </p>
               </div>
-              <h4 className="text-base font-bold text-white">Adaptive Remedial Engine</h4>
-              <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                Diagnoses student topic deficiencies and automatically generates customized remedial practice sets aligned with exam boards.
-              </p>
+              <button
+                type="button"
+                onClick={() => openModuleTab('remedial_hub')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Remedial Hub</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
 
-            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl">
-              <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
-                <Award className="w-5 h-5" />
+            <div className="p-6 bg-slate-900/80 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 mb-4">
+                  <Award className="w-5 h-5" />
+                </div>
+                <h4 className="text-base font-bold text-white">Terminal Broadsheet Studio</h4>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Automated continuous assessment calculation, class positioning, principal remarks, and verifiable PDF report cards.
+                </p>
               </div>
-              <h4 className="text-base font-bold text-white">Terminal Broadsheet Studio</h4>
-              <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                Automated continuous assessment calculation, class positioning, principal remarks, and verifiable PDF report cards.
+              <button
+                type="button"
+                onClick={() => openModuleTab('academic_records')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Academic Records</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
+      {/* 4B. FINANCE, BURSARY & CAMPUS OPERATIONS                      */}
+      {/* ------------------------------------------------------------- */}
+      <section id="finance" className="scroll-mt-24 py-20 border-b border-slate-800 bg-[#070B12]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold text-amber-400 uppercase tracking-widest">Finance &amp; Campus Operations</p>
+              <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+                Automated School Bursary, Attendance &amp; Parent Communications
+              </h2>
+              <p className="mt-3 text-base text-slate-300">
+                Unify fee settlement via Paystack and OPay multi-split subaccounts with campus gate verification and real-time parent messaging.
               </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openModuleTab('account_management')}
+              className="self-start md:self-auto px-5 py-2.5 text-xs font-bold bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>Open Bursary Workspace</span>
+            </button>
+          </div>
+
+          <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="p-6 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-white">Paystack &amp; OPay Multi-Split</h3>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Dynamic virtual accounts, automated split settlement to approved school accounts, and tamper-proof bursary ledgers.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openModuleTab('account_management')}
+                className="self-start text-xs font-bold text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Manage Fee Policies</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="p-6 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-white">Parent-Ward Security &amp; Gate Sync</h3>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Verified guardian pickup passes, RFID gate arrival logs, and instant ward safety updates for parents.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openModuleTab('parent_ward_security')}
+                className="self-start text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Parent Security Hub</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="p-6 bg-slate-900/70 border border-slate-800 rounded-2xl flex flex-col justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-white">SMS &amp; WhatsApp Broadcasts</h3>
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                  Dispatch emergency alerts, term fee reminders, and parent-teacher notices directly from the school messaging gateway.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openModuleTab('messaging_gateway')}
+                className="self-start text-xs font-bold text-teal-400 hover:text-teal-300 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Open Messaging Gateway</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
           </div>
         </div>
@@ -448,7 +649,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       {/* ------------------------------------------------------------- */}
       {/* 5. SECURITY & INSTITUTIONAL DATA PROTECTION                   */}
       {/* ------------------------------------------------------------- */}
-      <section id="security" className="py-20 border-b border-slate-800 bg-[#090D14]">
+      <section id="security" className="scroll-mt-24 py-20 border-b border-slate-800 bg-[#090D14]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-6 space-y-4">
@@ -507,10 +708,10 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       {/* ------------------------------------------------------------- */}
       {/* 6. FREQUENTLY ASKED QUESTIONS                                  */}
       {/* ------------------------------------------------------------- */}
-      <section id="faq" className="py-20 border-b border-slate-800">
+      <section id="faq" className="scroll-mt-24 py-20 border-b border-slate-800">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center">
-            <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest">Questions & Answers</p>
+            <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest">Questions &amp; Answers</p>
             <h2 className="mt-2 text-3xl font-extrabold text-white tracking-tight">
               Frequently Asked Questions About Curriculum Flow
             </h2>
@@ -523,8 +724,9 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                 className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden"
               >
                 <button
+                  type="button"
                   onClick={() => setActiveFaq(prev => prev === idx ? null : idx)}
-                  className="w-full px-6 py-4 text-left flex items-center justify-between text-base font-bold text-white"
+                  className="w-full px-6 py-4 text-left flex items-center justify-between text-base font-bold text-white cursor-pointer"
                 >
                   <span>{item.q}</span>
                   {activeFaq === idx ? (
@@ -558,14 +760,16 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             <button
+              type="button"
               onClick={onEnterSchoolWorkspace}
-              className="px-8 py-3.5 text-base font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-xl shadow-emerald-950/40 transition-all flex items-center gap-2"
+              className="px-8 py-3.5 text-base font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-xl shadow-emerald-950/40 transition-all flex items-center gap-2 cursor-pointer"
             >
               <span>Launch Campus Workspace</span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <a
               href="#portal-login"
+              onClick={(e) => scrollToSection(e, 'portal-login')}
               className="px-8 py-3.5 text-base font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl transition-all"
             >
               Institutional Login
@@ -575,36 +779,15 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       </section>
 
       {/* ------------------------------------------------------------- */}
-      {/* 8. ACADEMIC FOOTER                                            */}
+      {/* 8. ACADEMIC FOOTER (Super Admin edits moved to Admin Portal)  */}
       {/* ------------------------------------------------------------- */}
       <LandingFooter
         variant="curriculum_flow"
         footer={footerConfig}
-        canEditFooter={canEditFooter}
-        onEditFooter={() => setIsEditFooterOpen(true)}
+        canEditFooter={false}
         onSwitchToServer={onSwitchToServer}
-      />
-
-      <EditFooterModal
-        isOpen={isEditFooterOpen}
-        title="Edit Footer — Curriculum Flow"
-        accentTone="emerald"
-        initialValues={{
-          copyrightText: footerConfig.copyrightText,
-          institutionalAddress: footerConfig.institutionalAddress,
-          email: footerConfig.email,
-          phoneNumber: footerConfig.phoneNumber
-        }}
-        defaultValues={createDefaultLandingFooter('curriculum_flow')}
-        onLiveChange={(vals) => {
-          setFooterConfig(prev => ({ ...prev, ...vals }));
-        }}
-        onSave={async (vals) => {
-          const res = await homepageClient.updatePlatformFooter('curriculum_flow', vals);
-          setFooterConfig(res.config);
-          setIsEditFooterOpen(false);
-        }}
-        onCancel={() => setIsEditFooterOpen(false)}
+        onOpenUniversalOnboarding={onOpenUniversalOnboarding}
+        onOpenWorkspaceTab={openModuleTab}
       />
     </div>
   );

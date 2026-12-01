@@ -130,6 +130,30 @@ class PwaSyncManager {
     }
   }
 
+  private async parseJsonResponse<T>(response: Response): Promise<T | null> {
+    const contentType = response.headers.get('content-type') || '';
+    const rawBody = await response.text();
+    const trimmed = rawBody.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const looksLikeJson =
+      contentType.toLowerCase().includes('application/json') ||
+      contentType.toLowerCase().includes('+json') ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[');
+
+    if (!looksLikeJson || trimmed.startsWith('<')) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      return null;
+    }
+  }
+
   public async triggerSync(): Promise<void> {
     if (this.state.isSyncing || !this.state.isOnline) return;
 
@@ -142,7 +166,10 @@ class PwaSyncManager {
       if (queue.length > 0) {
         const response = await fetch('/api/v1/sync/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
           body: JSON.stringify({ mutations: queue })
         });
 
@@ -150,17 +177,22 @@ class PwaSyncManager {
           throw new Error(`Sync push failed with status ${response.status}`);
         }
 
-        const result = await response.json();
+        const result = await this.parseJsonResponse<{ success?: boolean }>(response);
+        if (!result) {
+          throw new Error('Sync push endpoint returned a non-JSON response');
+        }
         if (result.success) {
           localStorage.setItem('curriculum_pwa_mutation_queue', JSON.stringify([]));
           this.state.pendingMutationsCount = 0;
         }
       }
 
-      const statusRes = await fetch(`/api/v1/sync/status?since=${this.state.lastSyncedAt || 0}`);
+      const statusRes = await fetch(`/api/v1/sync/status?since=${this.state.lastSyncedAt || 0}`, {
+        headers: { Accept: 'application/json' }
+      });
       if (statusRes.ok) {
-        const statusData = await statusRes.json();
-        if (statusData.serverVersion) {
+        const statusData = await this.parseJsonResponse<{ serverVersion?: string }>(statusRes);
+        if (statusData?.serverVersion) {
           this.state.serverVersion = statusData.serverVersion;
         }
       }
@@ -168,8 +200,10 @@ class PwaSyncManager {
       this.state.lastSyncedAt = Date.now();
       this.state.syncError = null;
     } catch (error: any) {
-      console.warn('PWA sync roundtrip warning:', error.message);
       this.state.syncError = 'Sync operational warning: Operating with cached offline state.';
+      if (typeof error?.message === 'string' && !error.message.includes('non-JSON')) {
+        console.warn('PWA sync roundtrip warning:', error.message);
+      }
     } finally {
       this.state.isSyncing = false;
       this.notifyListeners();
