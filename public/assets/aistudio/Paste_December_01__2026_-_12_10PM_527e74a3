@@ -1,0 +1,1537 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Feature Intelligence and Provisioning Readiness Engine (CFIPRE)
+
+Including Shell Script Orchestration and Database Migration Integration
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Target branch: Current "main", freshly inspected before implementation.
+
+Implementation branch: "feature/cfipre-unified-provisioning-intelligence"
+
+Platform: Curriculum Server
+
+School application: Curriculum Flow
+
+Primary outcome: Implement CFIPRE as the single authoritative application, feature, template, compatibility, readiness and provisioning-decision engine connecting customer requests to verified school-instance deployments.
+
+Additional required outcome: Integrate a controlled Shell Script Execution Registry and Orchestrator with the existing PostgreSQL Migration Execution Engine, so that database and infrastructure operations are discovered, planned, authorised, executed and verified through one governed provisioning workflow.
+
+Implementation policy: Incremental, backward-compatible implementation, automated tests, separate commits and pull request. No direct commits to "main".
+
+---
+
+PART 1 — MISSION
+
+Act as the principal platform architect, senior TypeScript/backend engineer, PostgreSQL architect, cloud infrastructure engineer, security engineer and production-readiness auditor.
+
+Implement CFIPRE by consolidating and extending the existing architecture.
+
+CFIPRE must become the only authoritative intelligence and provisioning-readiness decision engine.
+
+It must connect:
+
+1. Customer request intake.
+2. Natural-language requirement interpretation.
+3. Application discovery.
+4. Feature discovery.
+5. Application and feature selection.
+6. Template discovery.
+7. Dependency resolution.
+8. Compatibility and conflict detection.
+9. Readiness evaluation.
+10. Architecture selection.
+11. Configuration generation.
+12. Provisioning contract generation.
+13. Privileged approval determination.
+14. PIAM verification.
+15. Database and storage provisioning.
+16. Migration planning and execution.
+17. Approved shell-script execution.
+18. Application deployment.
+19. Authentication and landing-page provisioning.
+20. Feature installation.
+21. Domain and TLS configuration.
+22. Deployment verification.
+23. School ownership verification.
+24. Activation.
+25. Post-deployment reconciliation and lifecycle management.
+
+Support these provisioning models:
+
+- One application.
+- Multiple compatible applications.
+- Complete application suites.
+- An application plus feature suites.
+- Individually selected reusable features.
+- Arbitrary compatible combinations of reusable features.
+- Natural-language application and feature requests.
+- Adding or removing features from existing instances.
+- Application and feature upgrades.
+
+Every school application instance must receive its mandatory authentication foundation and an appropriate landing-page experience.
+
+Do not create duplicate infrastructure services simply because multiple features use the same shared service.
+
+Do not replace the existing application composition, readiness, feature lifecycle, database migration or provisioning execution engines with competing implementations.
+
+---
+
+PART 2 — MANDATORY PHASE ZERO: CURRENT REPOSITORY INSPECTION
+
+Before modifying any file, perform a complete read-only inspection of the current "main" branch.
+
+Record:
+
+- Repository.
+- Branch.
+- Exact HEAD SHA.
+- Latest commit.
+- Working-tree status where available.
+- Existing application and feature registries.
+- Existing composition engine.
+- Existing readiness engine.
+- Existing provisioning orchestrator.
+- Existing lifecycle service.
+- Existing migration engine.
+- Existing shell scripts.
+- Existing database migrations.
+- Existing Central IAM ownership implementation.
+- Existing SIRAT implementation.
+- Existing CF-HR implementation.
+- Existing CIPA, IIAPE and PIAM integration.
+- Existing GCP execution components.
+- Existing test coverage.
+
+The latest inspected baseline includes commit:
+
+"2bc2dd0c9e6c9013c53f2f6fde5741df912f372c"
+
+Reconfirm this against the live branch before proceeding.
+
+2.1 Inspect these existing foundations
+
+Application and feature intelligence:
+
+- "src/data/applicationRegistryData.ts"
+- "src/data/applicationInstanceConfiguration.ts"
+- "src/data/reusableFeatureCatalog.ts"
+- "src/data/remediatedFeatureTemplates.ts"
+- "src/data/sevenFeatureTemplates.ts"
+- "src/data/canonicalSchoolFeatureCatalog.ts"
+- "src/data/provisioningCompositionEngine.ts"
+- "packages/shared-types/src/canonicalSchoolFeatureArchitecture.ts"
+- "packages/shared-types/src/provisioningReadiness.ts"
+- "packages/shared-types/src/reusableFeatures.ts"
+
+Existing readiness and provisioning:
+
+- "server/features/provisioningReadinessEngine.ts"
+- "server/features/provisioningReadinessRoutes.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "server/features/featureLifecycleService.ts"
+- "server/schoolProvisioning.ts"
+- "server/provisioningPlan.ts"
+- "server/gcpProvisioningEngine.ts"
+- "server/tenantDatabaseProvisioner.ts"
+- "server/customerOnboardingManager.ts"
+- "server/instanceLifecycleManager.ts"
+
+Database migration infrastructure:
+
+- "server/db/migrations.ts"
+- "server/db/migrate.ts"
+- "server/db/postgres.ts"
+- "scripts/run-migrations.sh"
+- "scripts/provision-tenant-db.sh"
+- "scripts/provision-central-storage.sh"
+- "scripts/verify-cloud-run-jobs.sh"
+- "deploy/provision-postgresql-databases.sh"
+- "deploy/provision-curriculum-gcp-foundation.sh"
+- "scripts/textbook-db/"
+
+Security and identity:
+
+- "server/authorization/centralOwnershipService.ts"
+- "server/authorization/centralOwnershipRoutes.ts"
+- "server/authorization/centralOwnershipAssertionService.ts"
+- "server/authorization/siratAuthService.ts"
+- "server/authorization/siratRoutes.ts"
+- "server/piamVerificationAdapter.ts"
+- "server/cipaAgentService.ts"
+- "server/authorization/middleware.ts"
+- "server/db/tenantContext.ts"
+
+Other shared and execution services:
+
+- "server/sharedServices/registry.ts"
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "server/ai/gatewayService.ts"
+- "server/curriculum/"
+- "server/textbooks/"
+- "server/hr/"
+- "server/storage/"
+- "server/domains/"
+- "server/paymentConnectivity/"
+- "server/logistics/"
+- "server/attendance/"
+- "server/qa/"
+
+Discover additional implementations rather than assuming this list is exhaustive.
+
+Produce an internal evidence matrix before implementation.
+
+Do not assume that a feature, engine or migration is production-ready because its registry entry or documentation says so.
+
+---
+
+PART 3 — EXISTING ENGINE CONSOLIDATION
+
+CFIPRE must integrate these existing components.
+
+Existing component| Required disposition
+"canonicalSchoolFeatureCatalog.ts"| Retain as the canonical feature definition foundation; consolidate versioned registry access
+"provisioningCompositionEngine.ts"| Retain and integrate as CFIPRE's application/feature composition subsystem
+"provisioningReadinessEngine.ts"| Retain and extend as the authoritative readiness evaluator
+"provisioningOrchestrator.ts"| Retain and integrate as the feature execution coordinator
+"featureLifecycleService.ts"| Retain as the authoritative per-instance feature lifecycle service
+Production Capability Registry| Retain as the source of API/route operational capability evidence
+Shared Services Registry| Retain as the central shared-service catalogue
+CIPA| Retain as request intake and provisioning workflow coordination
+IIAPE| Retain as architecture evaluation authority
+PIAM| Retain as independent privileged approval authority
+School Provisioning| Retain as logical school/application-instance registration
+Tenant Database Provisioner| Retain as database/storage provisioning boundary
+Project Factory| Retain as project creation and project baseline executor
+Infrastructure Deployer| Retain as infrastructure and application deployment executor
+Domain Manager| Retain as DNS, custom-domain and TLS executor
+Central IAM Ownership Service| Retain as the authoritative school ownership service
+SIRAT| Retain as mandatory school-instance authentication foundation
+CF-HR| Retain as an independent school-owned HR feature
+Existing PostgreSQL migration engine| Retain as the only SQL migration execution framework
+
+The new CFIPRE must expose one stable public interface to these components.
+
+Do not create another feature readiness engine, another composition engine, another database migration engine or another general infrastructure provisioning engine.
+
+Resolve duplicated decision-making.
+
+CFIPRE owns intelligence, validation, readiness and provisioning decisions.
+
+Specialised engines own their established execution responsibilities.
+
+---
+
+PART 4 — CANONICAL FIFTEEN-FEATURE CURRICULUM FLOW INVENTORY
+
+The current canonical source contains F0 plus F1–F17.
+
+The target business inventory for Curriculum Flow is fifteen reusable features plus the mandatory F0 foundation.
+
+Implement the following target model.
+
+Mandatory foundation
+
+F0 — School Instance IAM & Authentication
+
+- Mandatory for every school instance.
+- Provisioned automatically.
+- Uses SIRAT.
+- Provides local school-instance authentication, sessions, memberships, roles and permissions.
+- Integrates with Central IAM ownership verification.
+- Does not give one school a session in another school.
+
+Fifteen reusable business features
+
+F1 — School Administration & Academic Structure
+
+F2 — Student & Guardian Management
+
+F3 — CF-HR: Human Resources Management
+
+F4 — Attendance & Punctuality Management
+
+F5 — Curriculum Intelligence & AI Advisory
+
+F6 — Lesson Planning & Teaching Delivery
+
+F7 — Question Bank & Assessment Management
+
+F8 — Secure CBT & Examination Delivery
+
+F9 — Adaptive Learning & Remedial Management
+
+F10 — Academic Records & Reporting
+
+F11 — School Finance & Bursary Management
+
+F12 — Parent & Guardian Engagement
+
+F13 — School Communications & Notifications
+
+F14 — Gate Security & Guardian Pickup
+
+F15 — Campus Logistics
+
+Campus Logistics must contain independently configurable capabilities:
+
+- Digital Library.
+- Boarding and Hostel Management.
+- School Transport and Fleet Management.
+- Central vehicle tracking and telemetry integration.
+
+These child capabilities must remain independently selectable and independently readiness-evaluable even though their commercial packaging belongs to one reusable feature family.
+
+4.1 Mandatory legacy reconciliation
+
+Map the existing F1–F17 catalogue to the fifteen-feature target.
+
+In particular:
+
+- F14 Gate Security remains F14.
+- Existing F15 Digital Library becomes a Campus Logistics child capability.
+- Existing F16 Boarding/Hostel becomes a Campus Logistics child capability.
+- Existing F17 School Transport becomes a Campus Logistics child capability.
+
+Retain their existing IDs as backward-compatible aliases.
+
+Do not delete old identifiers or lose existing school-instance feature records.
+
+Create an explicit canonical refactoring manifest showing:
+
+- Old feature ID.
+- New canonical feature ID.
+- Old template.
+- New template.
+- Migration dependencies.
+- API mappings.
+- Engine mappings.
+- Permission mappings.
+- Data ownership.
+- Compatibility policy.
+- Deprecation version.
+- Existing-instance migration policy.
+
+Do not silently change customer entitlements or installed features during the refactoring.
+
+Do not claim that the feature refactoring is complete until the mappings, compatibility tests and data-preservation tests pass.
+
+---
+
+PART 5 — CFIPRE INTERNAL MODULES
+
+Implement CFIPRE as the following integrated modules.
+
+Module 1: Application Intelligence
+
+Owns application discovery, versioning, lifecycle, supported architectures, application dependencies and application readiness metadata.
+
+Module 2: Canonical Feature Intelligence
+
+Owns canonical feature identity, versioning, aliases, ownership, application relationships and feature lifecycle definitions.
+
+Module 3: Feature Discovery and Selection
+
+Supports catalogue search, natural-language discovery, suites, individual selection and recommended compatible combinations.
+
+Module 4: Dependency Intelligence
+
+Resolves mandatory and optional dependencies, detects cycles, determines transitive dependencies and produces deterministic installation order.
+
+Module 5: Compatibility and Conflict Intelligence
+
+Evaluates application, feature, template, API, database, runtime, infrastructure, provider and version compatibility.
+
+Module 6: Template Intelligence
+
+Discovers, validates and resolves application templates, feature templates, SIRAT and CF-HR templates.
+
+Module 7: Shared Service Intelligence
+
+Discovers central services, checks availability, validates entitlements, permissions, quotas, provider configuration and tenant-specific service access.
+
+Module 8: Readiness and Evidence Intelligence
+
+Consolidates existing readiness evaluation into one authoritative decision covering code, database, security, migrations, storage, integrations, infrastructure, acceptance, ownership and health.
+
+Module 9: Architecture Intelligence
+
+Consumes validated requirements and delegates architecture recommendations to IIAPE.
+
+Module 10: Configuration Generation
+
+Produces validated, versioned application, feature, database, storage, authentication and domain configuration manifests.
+
+Secrets must only be represented by approved Secret Manager references.
+
+Module 11: Provisioning Contract and Plan Generation
+
+Creates immutable provisioning contracts, dependency-ordered plans, resource estimates, execution identities, approvals, retries and rollback plans.
+
+Module 12: Governance and PIAM Integration
+
+Determines privileged approval requirements and integrates with independent PIAM verification.
+
+Module 13: Execution Coordination
+
+Coordinates existing database, storage, application, project, infrastructure, domain, migration and script executors.
+
+It must not execute arbitrary infrastructure commands.
+
+Module 14: Verification and Acceptance
+
+Verifies deployed resources, migrations, authentication, ownership, feature operation, shared-service access and application health before activation.
+
+Module 15: Lifecycle Reconciliation
+
+Monitors installed versions, template changes, compatibility drift, feature entitlements, service health, infrastructure drift and upgrades.
+
+For each module implement:
+
+- TypeScript service.
+- Typed interfaces.
+- Error types.
+- Database persistence where required.
+- Authorization requirements.
+- API contracts.
+- Unit tests.
+- Integration tests.
+- Audit events.
+- Dependency and ownership documentation.
+
+---
+
+PART 6 — SHELL SCRIPT EXECUTION REGISTRY AND ORCHESTRATOR
+
+This is a mandatory part of the implementation.
+
+The system must support controlled execution of approved ".sh" scripts used for database provisioning, infrastructure provisioning, verification and other registered operations.
+
+Do not build an unrestricted shell execution endpoint.
+
+Do not accept arbitrary commands, executable paths, shell fragments or environment-variable assignments from browsers or customer requests.
+
+6.1 Script Registry
+
+Create a canonical Script Execution Registry.
+
+Each registered script must have:
+
+- Script ID.
+- Script name.
+- Description.
+- Repository path.
+- Script version.
+- SHA-256 checksum.
+- Owner engine.
+- Operation category.
+- Required runtime.
+- Required operating-system tools.
+- Required permissions.
+- Required execution identity.
+- Required environment variables.
+- Secret Manager references.
+- Validated argument schema.
+- Supported deployment targets.
+- Supported tenant isolation strategies.
+- Dry-run capability.
+- Idempotency characteristics.
+- Timeout.
+- Retry policy.
+- Output redaction rules.
+- Verification contract.
+- Approval requirements.
+- Rollback or recovery instructions.
+- Lifecycle status.
+
+The registry must reject:
+
+- Unregistered scripts.
+- Modified scripts whose checksum no longer matches the approved version.
+- Invalid arguments.
+- Missing required configuration.
+- Unauthorized execution identities.
+- Unapproved resource scopes.
+
+6.2 Script execution service
+
+Implement a bounded execution service that:
+
+1. Receives a registered script ID.
+2. Validates the requested operation.
+3. Resolves its approved argument schema.
+4. Resolves the required execution identity.
+5. Checks required approvals.
+6. Checks the script checksum.
+7. Performs preflight validation.
+8. Executes dry-run where supported.
+9. Requires the appropriate apply authorization.
+10. Executes through the approved worker or Cloud Run Job boundary.
+11. Captures sanitized output.
+12. Captures exit code.
+13. Records execution duration.
+14. Records provider operation IDs.
+15. Runs the script's verification contract.
+16. Records final evidence.
+17. Reports success only when independent verification passes.
+
+Use an explicit allowlist of scripts.
+
+Never use browser-supplied shell commands.
+
+Never interpolate untrusted input into shell commands.
+
+Pass validated arguments as separate process arguments or typed environment values.
+
+Do not log database URLs, passwords, API keys, access tokens, service-account JSON or other secrets.
+
+Do not give the ordinary application runtime permission to execute arbitrary GCP administration commands.
+
+6.3 Durable execution records
+
+Create persistent records for:
+
+- Script definition version.
+- Script checksum.
+- Execution request.
+- Execution plan.
+- Execution identity.
+- Tenant and application-instance scope.
+- Target project and region.
+- Requested operation.
+- Approval reference.
+- Idempotency key.
+- Start and completion timestamps.
+- Exit code.
+- Sanitized output reference.
+- Provider operation IDs.
+- Verification result.
+- Failure reason.
+- Retry history.
+- Recovery action.
+
+Execution records must be auditable and immutable where appropriate.
+
+6.4 Existing scripts to register
+
+Inspect and register the existing approved scripts where appropriate:
+
+- "scripts/run-migrations.sh"
+- "scripts/provision-tenant-db.sh"
+- "scripts/provision-central-storage.sh"
+- "scripts/verify-cloud-run-jobs.sh"
+- "deploy/provision-postgresql-databases.sh"
+- "deploy/provision-curriculum-gcp-foundation.sh"
+- "scripts/textbook-db/textbook-db-provision.sh"
+- "scripts/textbook-db/textbook-db-migrate.sh"
+- "scripts/textbook-db/textbook-policy-seed.sh"
+- "scripts/textbook-db/textbook-db-verify.sh"
+- "scripts/textbook-db/textbook-system-install.sh"
+
+Discover additional scripts in the repository.
+
+Do not register every script automatically. Each must pass an ownership, security, scope and execution-contract review.
+
+6.5 Script lifecycle
+
+Use:
+
+"REGISTERED → VALIDATED → APPROVED → QUEUED → EXECUTING → VERIFYING → SUCCEEDED"
+
+Support:
+
+"BLOCKED", "FAILED", "RETRY_PENDING", "CANCELLED", "ROLLBACK_PENDING", "RECOVERY_REQUIRED".
+
+A script's exit code alone is not sufficient evidence of successful provisioning.
+
+---
+
+PART 7 — EXISTING DATABASE MIGRATION ENGINE INTEGRATION
+
+The existing migration engine is authoritative.
+
+Retain:
+
+- "server/db/migrations.ts"
+- "server/db/migrate.ts"
+- "scripts/run-migrations.sh"
+- Existing numbered SQL migration files.
+
+Do not create another independent SQL migration framework.
+
+7.1 Existing migration capabilities to preserve
+
+Preserve and test:
+
+- Numbered migration discovery.
+- Duplicate-version detection.
+- SHA-256 checksums.
+- Applied migration checksum validation.
+- PostgreSQL advisory locking.
+- Transactional migration execution.
+- Durable migration history.
+- Failure recording.
+- Migration status inspection.
+- Dry-run inspection.
+
+7.2 Migration registry and planning
+
+Add a CFIPRE-facing migration manifest that maps:
+
+- Application.
+- Feature.
+- Template.
+- Migration version.
+- Migration filename.
+- Required predecessor migrations.
+- Database target.
+- Required database privileges.
+- Tenant or control-plane scope.
+- Migration owner.
+- Verification queries.
+- Acceptance tests.
+- Recovery instructions.
+
+CFIPRE must be able to calculate the exact migration set required by a selected application and feature combination.
+
+Do not assume that every feature needs a separate physical database.
+
+Respect the architecture selected by IIAPE and the approved tenant database strategy.
+
+7.3 Migration execution contract
+
+CFIPRE must call the existing migration engine through a typed service boundary.
+
+Required operations:
+
+- Discover migrations.
+- Inspect migration status.
+- Resolve migration dependencies.
+- Generate migration plan.
+- Validate migration checksums.
+- Perform dry-run inspection.
+- Apply approved pending migrations.
+- Verify applied migrations.
+- Record execution evidence.
+- Reconcile failed or ambiguous migration operations.
+
+Do not run ad-hoc SQL migration commands from CFIPRE.
+
+7.4 Correct migration target resolution
+
+Resolve and correct the existing environment-variable inconsistency.
+
+Currently:
+
+- "scripts/run-migrations.sh" checks "DATABASE_URL".
+- "server/db/migrate.ts" prefers "MIGRATION_DATABASE_URL".
+
+Implement one unambiguous target-resolution policy.
+
+Before executing migrations:
+
+1. Resolve the effective migration database target.
+2. Verify it is configured.
+3. Verify it matches the approved provisioning contract.
+4. Verify it is not the wrong production or tenant database.
+5. Record a safe, non-secret target identifier.
+6. Confirm migration identity and required permissions.
+7. Execute only the planned migration set.
+8. Verify the result.
+
+Never expose the connection string in logs.
+
+7.5 Correct tenant database script behaviour
+
+Investigate "scripts/provision-tenant-db.sh".
+
+Its current implementation runs the general migration runner and verifies Forced RLS in selected schemas; it does not itself create a tenant database or tenant schema.
+
+Do one of the following:
+
+- Correct the script to implement its documented tenant provisioning responsibility, if that matches the established database architecture; or
+- Rename/deprecate it safely and make its actual RLS-verification responsibility explicit.
+
+Do not create duplicate database provisioning logic.
+
+Do not misrepresent a global migration as tenant-specific database creation.
+
+7.6 Migration numbering and history
+
+The current migration history includes:
+
+- "052_school_instance_reusable_auth_template.sql"
+- "053_curriculum_flow_hr_management_template.sql"
+- "054_school_gemini_assessment_generation_engine.sql"
+- "055_textbook_generation_governance_control_plane.sql"
+- "056_central_iam_school_ownership_authority.sql"
+
+Reinspect the live migration directory before creating any migration.
+
+Use the next available unique version.
+
+Never:
+
+- Rewrite an applied migration.
+- Reuse an existing migration number.
+- Delete migration history.
+- Change an applied checksum.
+- Perform destructive production rollback as a normal recovery strategy.
+
+Use additive forward migrations and documented forward-recovery procedures.
+
+7.7 Migration security
+
+Use dedicated migration execution identities and least privilege.
+
+Separate:
+
+- Application runtime database roles.
+- Migration execution roles.
+- Tenant database provisioning roles.
+- Control-plane administration roles.
+
+A school feature runtime must not have unrestricted DDL privileges.
+
+RLS and verified tenant-context requirements must remain intact.
+
+---
+
+PART 8 — SCHOOL INSTANCE IAM AND CENTRAL OWNERSHIP INTEGRATION
+
+Reuse the existing Central IAM ownership implementation.
+
+Inspect and integrate:
+
+- "server/authorization/centralOwnershipService.ts"
+- "server/authorization/centralOwnershipRoutes.ts"
+- "server/authorization/centralOwnershipAssertionService.ts"
+- "packages/shared-types/src/centralOwnership.ts"
+- "src/components/CentralSchoolOwnershipConsole.tsx"
+- Migration "056_central_iam_school_ownership_authority.sql"
+- SIRAT migration "052_school_instance_reusable_auth_template.sql"
+- "server/authorization/siratAuthService.ts"
+
+Do not create another ownership registry.
+
+8.1 Mandatory F0 provisioning
+
+Every school instance must automatically receive F0/SIRAT.
+
+It must support:
+
+- Email/password.
+- Google SSO through verified OIDC.
+- Phone OTP.
+- Email OTP.
+- WhatsApp OTP where configured.
+- Account invitations.
+- Local memberships.
+- School-scoped roles and permissions.
+- MFA policy.
+- Session management.
+- Refresh-token rotation.
+- Refresh-token reuse detection.
+- School-specific login branding.
+- School-specific landing-page routing.
+
+Users must authenticate independently into each school instance.
+
+A successful login to one school must not grant an authenticated session in another school.
+
+8.2 Central ownership verification
+
+Before activation, CFIPRE must verify the authoritative school ownership record.
+
+Use the existing signed ownership assertion service.
+
+The assertion must be bound to:
+
+- School instance.
+- Tenant.
+- Application instance.
+- Ownership record and version.
+- Verified owner or authorised representative.
+- Intended operation.
+- Issue and expiry time.
+
+Central IAM must remain the authoritative source of school ownership and privileged appointment verification.
+
+It must not issue a school-local user session.
+
+Local school membership and authentication remain SIRAT responsibilities.
+
+Check the actual current state of Central IAM administrator authentication and trusted MFA. If incomplete, preserve fail-closed behaviour and report the precise blocker.
+
+8.3 Activation conditions
+
+Do not activate a school unless:
+
+- F0 is provisioned.
+- SIRAT authentication is verified.
+- Local membership and permissions are verified.
+- School ownership is verified.
+- Required proprietor activation has been completed.
+- Required principal and ICT authority relationships are verified.
+- School-instance isolation tests pass.
+
+---
+
+PART 9 — CF-HR INTEGRATION
+
+Reuse the existing CF-HR implementation.
+
+Inspect:
+
+- "src/data/hrManagementFeatureTemplate.ts"
+- "server/hr/hrManagementService.ts"
+- "server/hr/routes.ts"
+- "packages/shared-types/src/hrManagement.ts"
+- "src/db/migrations/053_curriculum_flow_hr_management_template.sql"
+- Existing HR acceptance tests.
+
+CF-HR must remain independently selectable and provisionable.
+
+Its data must remain school-owned and isolated.
+
+Requirements:
+
+- School-local staff records.
+- Recruitment.
+- Applicants.
+- Interviews.
+- Offers.
+- Employment contracts.
+- Onboarding.
+- Employment history.
+- Leave.
+- Performance management.
+- Disciplinary records.
+- Training.
+- Document management.
+- Resignation and termination.
+- Exit clearance.
+- Retention.
+- HR reporting and audit.
+
+CF-HR must have its own feature configuration, permissions, migration dependencies, storage allocation and acceptance evidence.
+
+Preserve the existing architectural rule:
+
+- No central staff pool.
+- No central applicant registry.
+- No cross-school employee transfer.
+- No shared employee-document repository.
+- No Central IAM authentication dependency for HR users.
+- No CMAG authentication dependency.
+
+HR users authenticate through their own school instance's SIRAT foundation. CF-HR applies its own local HR permissions and access controls; do not create a duplicate central employee authentication identity.
+
+Do not move school HR records into CFIPRE's central registry.
+
+---
+
+PART 10 — SHARED SERVICE INTELLIGENCE
+
+Integrate the existing Shared Services Registry and actual service implementations.
+
+At minimum, inspect:
+
+- Central AI Gateway.
+- Central Curriculum Retrieval.
+- Central Textbook Repository.
+- CMAG.
+- Central Storage.
+- Custom Domain and White-label.
+- Hybrid Edge Synchronisation.
+- Payment Provider Connectivity.
+- Central Vehicle Tracking and Telemetry.
+- Central IAM.
+
+CFIPRE must distinguish:
+
+- School-owned reusable features.
+- Mandatory platform foundations.
+- Centrally operated shared services.
+- External service providers.
+- Infrastructure resources.
+
+A school should consume an entitled shared service rather than deploy a duplicate central service.
+
+Central Vehicle Tracking must isolate vehicles, drivers, trips, telemetry and access policies by school.
+
+Central AI Gateway must enforce school-instance identity, entitlements, usage metering and audit.
+
+Central textbook and curriculum data may be shared, but generated questions, examinations, student performance and assessment records must remain school-instance-owned.
+
+---
+
+PART 11 — DATABASE IMPLEMENTATION
+
+First inspect and reconcile existing tables and migrations.
+
+Do not create duplicate provisioning, readiness, lifecycle, ownership or migration-history tables.
+
+Reuse existing structures wherever they satisfy the requirements.
+
+Create additive migrations for missing CFIPRE functionality.
+
+At minimum, ensure the database model supports:
+
+Intelligence registries
+
+- Canonical application definitions and versions.
+- Canonical feature definitions and versions.
+- Feature aliases.
+- Application-feature relationships.
+- Template definitions and versions.
+- Feature dependencies.
+- Compatibility rules.
+- Conflict rules.
+- Engine registry.
+- Engine capability mappings.
+- API-to-feature mappings.
+- Feature-to-database mappings.
+- Feature-to-migration mappings.
+- Feature-to-script mappings.
+- Shared-service dependencies.
+
+Provisioning composition
+
+- Provisioning requests.
+- Application selections.
+- Feature selections.
+- Suite definitions.
+- Resolved compositions.
+- Dependency graphs.
+- Compatibility assessments.
+
+Readiness
+
+- Readiness assessments.
+- Dimension results.
+- Evidence references.
+- Readiness blockers.
+- Readiness decisions.
+- Evidence freshness and expiry.
+
+Provisioning
+
+- Provisioning contracts.
+- Contract versions and hashes.
+- Provisioning plans.
+- Plan steps.
+- Execution runs.
+- Execution steps.
+- Provider operations.
+- Resource inventory.
+- Retry and recovery records.
+- Rollback records.
+
+Shell execution
+
+- Script registry.
+- Script versions.
+- Script checksum records.
+- Script execution requests.
+- Script execution runs.
+- Script execution steps.
+- Script output references.
+- Script verification evidence.
+- Script approval references.
+
+Migration execution
+
+Reuse "control_plane.schema_migrations" and the existing migration history.
+
+Add only the additional feature-to-migration planning and execution evidence structures that are genuinely needed.
+
+Security
+
+- Tenant isolation.
+- Application-instance isolation.
+- Forced RLS.
+- Control-plane-only access where appropriate.
+- Immutable audit/evidence records.
+- No caller-controlled privilege or ownership fields.
+
+For every new table provide:
+
+- Purpose.
+- Columns and types.
+- Primary key.
+- Foreign keys.
+- Unique constraints.
+- Indexes.
+- RLS policy.
+- Tenant boundary.
+- Application-instance boundary.
+- Retention.
+- Audit requirements.
+
+---
+
+PART 12 — API IMPLEMENTATION
+
+Create versioned APIs under "/api/v1/cfipre/".
+
+At minimum implement:
+
+Application discovery
+
+- "GET /applications"
+- "GET /applications/:applicationId"
+- "GET /applications/:applicationId/templates"
+
+Feature discovery
+
+- "GET /features"
+- "GET /features/:featureId"
+- "GET /features/:featureId/dependencies"
+- "GET /features/:featureId/compatibility"
+- "POST /features/discover"
+
+Composition
+
+- "POST /compositions/resolve"
+- "POST /compositions/validate"
+- "POST /compositions/compatibility-check"
+
+Templates
+
+- "GET /templates"
+- "POST /templates/resolve"
+- "POST /templates/validate"
+
+Readiness
+
+- "POST /readiness/evaluate"
+- "GET /readiness/assessments/:assessmentId"
+- "GET /readiness/blockers"
+- "GET /readiness/evidence/:assessmentId"
+
+Provisioning
+
+- "POST /provisioning/requests"
+- "GET /provisioning/requests/:requestId"
+- "POST /provisioning/requests/:requestId/plan"
+- "GET /provisioning/requests/:requestId/plan"
+- "POST /provisioning/requests/:requestId/submit"
+- "GET /provisioning/runs/:runId"
+- "POST /provisioning/runs/:runId/reconcile"
+
+Scripts
+
+- "GET /scripts"
+- "GET /scripts/:scriptId"
+- "POST /scripts/:scriptId/validate"
+- "POST /scripts/:scriptId/plan"
+- "POST /scripts/:scriptId/execute"
+- "GET /scripts/executions/:executionId"
+- "POST /scripts/executions/:executionId/reconcile"
+
+Script execution endpoints must be platform-authorised and must not be available to ordinary school users.
+
+Migrations
+
+- "GET /migrations/status"
+- "POST /migrations/plan"
+- "POST /migrations/validate"
+- "POST /migrations/dry-run"
+- "POST /migrations/execute"
+- "GET /migrations/executions/:executionId"
+- "POST /migrations/executions/:executionId/reconcile"
+
+Migration execution must be restricted to approved migration workers and the exact database scope in the provisioning contract.
+
+Every endpoint must specify:
+
+- Authentication.
+- Authorisation.
+- Permission.
+- Request schema.
+- Response schema.
+- Validation.
+- Error codes.
+- Idempotency.
+- Audit.
+- Tenant/application-instance scope.
+- Execution identity where relevant.
+
+Do not expose secret values.
+
+---
+
+PART 13 — CANONICAL PROVISIONING CONTRACT
+
+Implement a versioned, immutable provisioning contract.
+
+It must include:
+
+- Request ID.
+- Customer and organisation.
+- School ID.
+- Tenant ID.
+- Application-instance ID.
+- Selected applications and versions.
+- Selected canonical features and versions.
+- Resolved dependencies.
+- Application and feature template versions.
+- Mandatory F0/SIRAT version.
+- CF-HR version where selected.
+- Shared-service entitlements.
+- IIAPE architecture profile.
+- Database strategy.
+- Storage strategy.
+- Deployment target.
+- Region.
+- Project scope.
+- Domain requirements.
+- Runtime identities.
+- Required scripts.
+- Required migrations.
+- Migration target identifier.
+- Required permissions.
+- Readiness assessment.
+- Evidence hashes.
+- Required PIAM approvals.
+- Idempotency key.
+- Contract hash.
+- Expiry and issuer.
+
+Changing a feature, version, infrastructure target, database strategy, storage strategy or privileged operation must trigger a new contract version and revalidation.
+
+PIAM approval must be bound to the exact contract hash and operation scope.
+
+---
+
+PART 14 — GOVERNANCE AND APPROVAL POLICY
+
+Integrate the existing PIAM adapter.
+
+Do not manufacture PIAM approval evidence.
+
+Preserve fail-closed behaviour when independent verification is unavailable.
+
+Human approval requirements:
+
+1. Creating a new GCP customer project.
+2. Cloud Billing association where the operation requires separate authorisation.
+3. Privileged financial/payment-provider onboarding and credential operations.
+4. Any other explicitly classified privileged operation.
+
+Ordinary school-instance feature provisioning should proceed automatically once all readiness, entitlement and security conditions pass.
+
+For each GCP IAM change record:
+
+- Exact principal.
+- Business purpose.
+- Exact permissions.
+- Resource scope.
+- Temporary or permanent classification.
+- Verification procedure.
+
+Prefer Workload Identity Federation for GitHub Actions. Do not introduce user refresh tokens into GitHub Secrets.
+
+Do not modify existing Cloud Run runtime identities without a demonstrated requirement and explicit review.
+
+Do not perform production GCP mutations as part of ordinary CI tests.
+
+---
+
+PART 15 — END-TO-END EXECUTION FLOW
+
+Implement the following workflow:
+
+1. CIPA receives the customer request.
+2. CFIPRE interprets requirements.
+3. CFIPRE discovers applications.
+4. CFIPRE discovers reusable features.
+5. CFIPRE resolves the selected composition.
+6. CFIPRE resolves templates.
+7. CFIPRE resolves dependencies.
+8. CFIPRE detects incompatibilities and conflicts.
+9. CFIPRE evaluates readiness.
+10. CFIPRE reports blockers or an eligible composition.
+11. IIAPE evaluates architecture.
+12. CFIPRE creates the immutable provisioning contract.
+13. CFIPRE determines approval requirements.
+14. PIAM independently verifies privileged approvals.
+15. Execution orchestrator starts the approved workflow.
+16. Project Factory creates a new project only when required and authorised.
+17. Database provisioner creates the approved database boundary.
+18. Migration planner resolves the exact migration set.
+19. Migration executor applies approved migrations.
+20. Script orchestrator executes approved infrastructure scripts.
+21. Infrastructure Deployer deploys the selected application runtime.
+22. SIRAT is provisioned automatically.
+23. Central IAM verifies ownership and authority.
+24. CF-HR is provisioned independently when selected.
+25. Selected feature templates are installed.
+26. Shared-service entitlements are configured.
+27. Storage is allocated.
+28. Domain Manager configures custom domain and TLS where selected.
+29. Feature configuration is applied.
+30. Application and feature health checks execute.
+31. Authentication and ownership verification execute.
+32. Acceptance tests execute.
+33. CFIPRE evaluates all deployment evidence.
+34. Activation authority receives the verified result.
+35. School instance becomes active.
+36. Lifecycle reconciliation continues.
+
+For every step record:
+
+- Owning engine.
+- Input and output.
+- Database writes.
+- API or event.
+- Execution identity.
+- Approval requirement.
+- Idempotency key.
+- Failure handling.
+- Retry policy.
+- Rollback/recovery policy.
+- Verification evidence.
+
+---
+
+PART 16 — IMPLEMENTATION PHASES
+
+Implement in independently reviewable phases.
+
+Phase 0 — Repository truth and safe baseline
+
+- Reinspect "main".
+- Record HEAD.
+- Map current engines.
+- Map application and feature registries.
+- Map migrations and scripts.
+- Map API contracts.
+- Identify duplicates.
+- Identify blockers.
+- Create implementation branch.
+- No production operations.
+
+Acceptance: exact evidence and clean branch baseline.
+
+Phase 1 — Canonical intelligence consolidation
+
+- Consolidate application intelligence.
+- Consolidate feature identity.
+- Establish the fifteen-feature business inventory and F0 foundation.
+- Map legacy feature IDs.
+- Integrate the existing canonical catalogue.
+- Integrate the existing composition engine.
+- Add versioned template and engine mappings.
+
+Acceptance: no competing canonical feature registry; legacy compatibility tests pass.
+
+Phase 2 — Composition, discovery and compatibility
+
+- Application discovery.
+- Multiple-application composition.
+- Application suites.
+- Feature suites.
+- Individual features.
+- Natural-language discovery.
+- Dependency graph.
+- Conflict detection.
+- Version compatibility.
+- Template resolution.
+
+Acceptance: deterministic composition and dependency tests pass.
+
+Phase 3 — Readiness and evidence consolidation
+
+- Integrate the existing readiness engine.
+- Integrate production capability registry.
+- Integrate migration evidence.
+- Integrate template evidence.
+- Integrate security and storage evidence.
+- Integrate shared-service health.
+- Establish one authoritative readiness decision.
+
+Acceptance: no feature can become ready through a registration flag alone.
+
+Phase 4 — Shell Script Execution Registry
+
+- Script registry.
+- Script versioning.
+- Script checksums.
+- Typed arguments.
+- Execution identities.
+- Secret references.
+- Dry-run support.
+- Execution records.
+- Output redaction.
+- Idempotency.
+- Verification contracts.
+- Recovery and retry.
+
+Acceptance: only approved scripts execute; arbitrary command execution is impossible through the public API.
+
+Phase 5 — Migration planning and integration
+
+- Integrate the existing migration engine.
+- Resolve database target consistently.
+- Add feature-to-migration mappings.
+- Add migration planning APIs.
+- Add dry-run and status inspection.
+- Add execution evidence.
+- Correct tenant provisioning script semantics.
+- Reconcile legacy PostgreSQL provisioning script.
+- Preserve migration checksums and history.
+
+Acceptance: feature migrations are correctly ordered, safely executed and independently verified without introducing a second migration framework.
+
+Phase 6 — IAM, ownership and CF-HR
+
+- Integrate F0 and SIRAT.
+- Integrate Central IAM ownership registry.
+- Verify signed ownership assertions.
+- Integrate local membership and session checks.
+- Integrate CF-HR template and migration.
+- Verify HR database and document isolation.
+- Preserve no-central-staff-pool rule.
+
+Acceptance: school ownership and authentication are verified before activation; CF-HR remains school-owned.
+
+Phase 7 — Provisioning contracts and PIAM
+
+- Immutable contracts.
+- IIAPE architecture integration.
+- PIAM approval integration.
+- Exact contract-hash binding.
+- Separation of duties.
+- One-time approval consumption.
+- Privileged operation scope.
+
+Acceptance: no privileged infrastructure operation can bypass independent PIAM verification.
+
+Phase 8 — Infrastructure and feature execution
+
+- Integrate Project Factory.
+- Integrate Infrastructure Deployer.
+- Integrate Tenant Database Provisioner.
+- Integrate Storage.
+- Integrate Domain Manager.
+- Integrate Cloud Run Job or Workflows execution where supported.
+- Deploy application, SIRAT and selected features.
+- Configure shared services.
+
+Acceptance: no simulated success or fabricated resource inventory.
+
+Phase 9 — Verification and lifecycle
+
+- Verify migrations.
+- Verify database and storage.
+- Verify feature installation.
+- Verify authentication.
+- Verify ownership.
+- Verify domain/TLS.
+- Verify health and acceptance.
+- Activate.
+- Support upgrades, feature additions, suspension and decommissioning.
+
+Acceptance: activation requires complete evidence.
+
+---
+
+PART 17 — REQUIRED ACCEPTANCE TESTS
+
+Implement automated Given/When/Then tests for at least the following.
+
+Composition and feature intelligence
+
+1. Provision one application with F0.
+2. Provision multiple compatible applications.
+3. Provision an application suite.
+4. Provision an application with a feature suite.
+5. Provision individually selected features.
+6. Resolve natural-language feature requests.
+7. Deduplicate overlapping suite selections.
+8. Resolve mandatory dependencies.
+9. Detect circular dependencies.
+10. Reject incompatible feature combinations.
+11. Preserve legacy feature identifiers.
+12. Map the existing F1–F17 inventory to the fifteen-feature target.
+13. Keep Digital Library, Boarding and Transport independently configurable under Campus Logistics.
+
+Readiness
+
+14. Reject an unregistered feature.
+15. Reject an unavailable mandatory dependency.
+16. Detect a missing template.
+17. Detect missing migrations.
+18. Detect migration checksum mismatch.
+19. Detect missing API capability.
+20. Detect stale acceptance evidence.
+21. Detect unavailable shared services.
+22. Allow a compatible ready subset when only an optional feature is blocked.
+
+Authentication and ownership
+
+23. Provision F0 automatically.
+24. Require independent school-instance authentication.
+25. Prevent School A sessions from authenticating into School B.
+26. Reject invalid or expired ownership assertions.
+27. Reject wrong-tenant ownership assertions.
+28. Reject wrong-application-instance assertions.
+29. Reject revoked ownership records.
+30. Block activation without verified ownership.
+31. Verify proprietor, principal and ICT authority relationships.
+
+CF-HR
+
+32. Provision CF-HR independently.
+33. Verify school-local HR database boundaries.
+34. Verify HR document isolation.
+35. Verify no central staff pool.
+36. Verify no cross-school employee access.
+37. Preserve employment history after staff departure.
+38. Verify CF-HR uses school-instance authentication and local HR permissions without Central IAM or CMAG authentication dependency.
+
+Shell scripts
+
+39. Reject an unregistered script.
+40. Reject a modified script checksum.
+41. Reject invalid script arguments.
+42. Reject unapproved execution identity.
+43. Reject unauthorized production apply.
+44. Verify dry-run performs no mutations.
+45. Redact secrets from logs.
+46. Prevent shell injection.
+47. Prevent path traversal.
+48. Enforce execution timeout.
+49. Resume idempotent execution safely.
+50. Reconcile ambiguous script outcomes.
+51. Verify actual resource state rather than relying only on exit code.
+
+Database migrations
+
+52. Discover all valid numbered migrations.
+53. Reject duplicate migration numbers.
+54. Detect changed checksums for applied migrations.
+55. Verify migration ordering.
+56. Verify advisory locking under concurrent requests.
+57. Verify failed migration recording.
+58. Verify migration target resolution.
+59. Verify "MIGRATION_DATABASE_URL" and "DATABASE_URL" precedence.
+60. Verify migration dry-run does not apply SQL.
+61. Verify migration execution uses the approved target.
+62. Verify migration status after execution.
+63. Verify tenant RLS and Forced RLS.
+64. Verify migration retry/reconciliation does not corrupt history.
+65. Verify no existing migration was rewritten.
+
+Provisioning and governance
+
+66. Reject project creation without PIAM approval.
+67. Reject altered contract after approval.
+68. Reject replayed approval evidence.
+69. Allow ordinary feature provisioning without unnecessary approval.
+70. Resume idempotent provisioning.
+71. Prevent duplicate infrastructure resources.
+72. Keep failed deployment inactive.
+73. Block activation after failed authentication.
+74. Block activation after failed database or storage verification.
+75. Block activation after failed feature acceptance.
+76. Verify all required evidence before activation.
+
+Include concurrency, failure-injection, integration, security and recovery tests.
+
+---
+
+PART 18 — REQUIRED DOCUMENTATION AND REPORTING
+
+Create or update:
+
+1. "docs/architecture/CFIPRE_CURRENT_REPOSITORY_AUDIT.md"
+2. "docs/architecture/CFIPRE_TARGET_ARCHITECTURE.md"
+3. "docs/architecture/CFIPRE_IMPLEMENTATION_STATUS.md"
+4. "docs/architecture/CFIPRE_15_FEATURE_CANONICAL_MAP.md"
+5. "docs/architecture/CFIPRE_ENGINE_INTEGRATION_MATRIX.md"
+6. "docs/architecture/CFIPRE_API_CONTRACTS.md"
+7. "docs/architecture/CFIPRE_DATABASE_SCHEMA.md"
+8. "docs/architecture/CFIPRE_SHELL_SCRIPT_EXECUTION_ENGINE.md"
+9. "docs/architecture/CFIPRE_MIGRATION_EXECUTION_INTEGRATION.md"
+10. "docs/architecture/CFIPRE_SCHOOL_IAM_AND_OWNERSHIP.md"
+11. "docs/architecture/CFIPRE_CF_HR_INTEGRATION.md"
+12. "docs/architecture/CFIPRE_PROVISIONING_LIFECYCLE.md"
+13. "docs/architecture/CFIPRE_ACCEPTANCE_TEST_REPORT.md"
+14. "docs/architecture/CFIPRE_DEPLOYMENT_AND_IAM_REQUIREMENTS.md"
+
+Provide matrices showing:
+
+- Application-to-feature relationships.
+- Feature-to-template relationships.
+- Feature-to-engine relationships.
+- API-to-feature relationships.
+- Feature-to-database relationships.
+- Feature-to-migration relationships.
+- Feature-to-script relationships.
+- Feature-to-shared-service relationships.
+- Engine ownership boundaries.
+- Readiness blockers.
+- Execution identities and required permissions.
+- Phase dependencies.
+
+---
+
+PART 19 — IMPLEMENTATION SAFETY RULES
+
+1. Work on the dedicated feature branch.
+2. Never commit directly to "main".
+3. Do not replace the existing composition engine.
+4. Do not create a second readiness engine.
+5. Do not create a competing provisioning orchestrator.
+6. Do not create a second SQL migration framework.
+7. Do not rewrite existing applied migrations.
+8. Do not fabricate migration results.
+9. Do not fabricate script execution results.
+10. Do not mark a resource as deployed based on a configuration file.
+11. Do not trust browser-supplied tenant IDs, school IDs, roles or approval fields.
+12. Do not allow arbitrary shell commands.
+13. Do not log secrets.
+14. Do not grant broad GCP IAM roles.
+15. Do not modify existing runtime identities without a justified, reviewed requirement.
+16. Do not create a new GCP project during CI or ordinary feature provisioning.
+17. Do not bypass PIAM.
+18. Do not weaken RLS or existing authorization middleware.
+19. Do not introduce a central staff pool.
+20. Do not duplicate central shared services.
+21. Do not silently change the fifteen-feature target.
+22. Preserve existing customer records and feature entitlements.
+23. Use additive migrations and documented forward recovery.
+24. Use real provider integrations or report them unavailable.
+25. Keep failed or unverified school instances inactive.
+
+For every IAM grant, report the principal, purpose, exact permission, resource scope, duration and verification procedure.
+
+For every script, report its approved purpose, identity, arguments, target scope and verification.
+
+For every migration, report the version, checksum, target database and final status.
+
+Do not run production apply operations, change production IAM, create customer GCP projects or modify live production resources without a separately authorised execution plan.
+
+---
+
+FINAL IMPLEMENTATION REQUIREMENT
+
+Implement CFIPRE as the authoritative intelligence and readiness layer over the existing Curriculum Server architecture.
+
+The resulting architecture must provide this single chain:
+
+Customer Request → Application Intelligence → Feature Intelligence → Composition → Template Resolution → Compatibility → Readiness → IIAPE → Provisioning Contract → PIAM → Script/Migration Planning → Approved Execution → Deployment Verification → Central Ownership Verification → School Activation.
+
+The Shell Script Execution Registry must control which infrastructure scripts may execute.
+
+The existing PostgreSQL migration engine must remain the only SQL migration executor.
+
+CFIPRE must coordinate both through versioned contracts, explicit execution identities, durable evidence, idempotency and verified outcomes.
+
+Complete the implementation in the defined phases, run the applicable automated tests, report every unavailable external dependency honestly, and submit the work through a pull request.
+
+Do not declare CFIPRE production-ready merely because its code and tests exist. Production readiness requires successful integration and independently verified execution evidence.

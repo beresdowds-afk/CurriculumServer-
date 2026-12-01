@@ -3406,5 +3406,65 @@
     "decision": "APPROVED",
     "editorialNotes": "Batch approval for 2026 academic release.",
     "timestamp": "2026-12-01T09:56:32.628Z"
+  },
+  {
+    "reviewId": "rev_1796124749774_asdz",
+    "targetType": "CURRICULUM_SNAPSHOT",
+    "targetId": "chg_1793444099497_add_u7j2",
+    "state": "APPROVED",
+    "reviewerId": "usr-curator-01",
+    "reviewerName": "Dr. Folashade Adeyemi",
+    "reviewerRole": "editorial_director",
+    "decision": "APPROVED",
+    "editorialNotes": "Approved after WAEC Subject Panel alignment review.",
+    "timestamp": "2026-12-01T11:32:29.771Z"
+  },
+  {
+    "reviewId": "rev_1796124749811_9g8i",
+    "targetType": "CURRICULUM_SNAPSHOT",
+    "targetId": "chg_1796124749767_add_xiub",
+    "state": "APPROVED",
+    "reviewerId": "usr-admin-lead",
+    "reviewerName": "Alhaji Musa Garba",
+    "reviewerRole": "editorial_director",
+    "decision": "APPROVED",
+    "editorialNotes": "Batch approval for 2026 academic release.",
+    "timestamp": "2026-12-01T11:32:29.807Z"
+  },
+  {
+    "reviewId": "rev_1796124749821_x42h",
+    "targetType": "CURRICULUM_SNAPSHOT",
+    "targetId": "chg_1796124749767_rem_rs1m",
+    "state": "APPROVED",
+    "reviewerId": "usr-admin-lead",
+    "reviewerName": "Alhaji Musa Garba",
+    "reviewerRole": "editorial_director",
+    "decision": "APPROVED",
+    "editorialNotes": "Batch approval for 2026 academic release.",
+    "timestamp": "2026-12-01T11:32:29.816Z"
+  },
+  {
+    "reviewId": "rev_1796124749843_4198",
+    "targetType": "CURRICULUM_SNAPSHOT",
+    "targetId": "chg_1796124749767_obj_fi34",
+    "state": "APPROVED",
+    "reviewerId": "usr-admin-lead",
+    "reviewerName": "Alhaji Musa Garba",
+    "reviewerRole": "editorial_director",
+    "decision": "APPROVED",
+    "editorialNotes": "Batch approval for 2026 academic release.",
+    "timestamp": "2026-12-01T11:32:29.832Z"
+  },
+  {
+    "reviewId": "rev_1796124749851_tyjt",
+    "targetType": "CURRICULUM_SNAPSHOT",
+    "targetId": "chg_1796124749768_eval_thmf",
+    "state": "APPROVED",
+    "reviewerId": "usr-admin-lead",
+    "reviewerName": "Alhaji Musa Garba",
+    "reviewerRole": "editorial_director",
+    "decision": "APPROVED",
+    "editorialNotes": "Batch approval for 2026 academic release.",
+    "timestamp": "2026-12-01T11:32:29.847Z"
   }
 ]

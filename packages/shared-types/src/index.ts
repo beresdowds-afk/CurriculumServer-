@@ -29,3 +29,4 @@ export * from '../../../src/types/iiapEngine';
 export * from './aiGatewayContracts';
 export * from './sharedServiceContracts';
 export * from './canonicalSchoolFeatureArchitecture';
+export * from './cfipre';

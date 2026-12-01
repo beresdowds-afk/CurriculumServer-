@@ -141,6 +141,7 @@ import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/rout
 import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
+import { createCfipreRouter } from './server/cfipre/routes';
 import {
   hashInvitationToken,
   hashPassword,
@@ -7883,6 +7884,11 @@ app.use(
   createIndependentLogisticsRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createHybridEdgeSyncRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createQaRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
+
+app.use(
+  '/api/v1/cfipre',
+  createCfipreRouter({ getPool: getOptionalPool, authorizationMiddleware })
 );
 
 // -------------------------------------------------------------
