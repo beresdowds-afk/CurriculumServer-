@@ -116,6 +116,9 @@ export class ServerTenantTokenService {
     error?: string;
   } {
     if (typeof token !== 'string') return { valid: false, error: 'Malformed tenant security token.' };
+    if (token.startsWith('cs_own_v1.')) {
+      return { valid: false, error: 'Central IAM ownership assertions cannot be used as school authentication session tokens.' };
+    }
     const [encoded, suppliedSignature, extra] = token.split('.');
     if (!encoded || !suppliedSignature || extra !== undefined || !/^[a-f0-9]{64}$/i.test(suppliedSignature)) {
       return { valid: false, error: 'Malformed tenant security token.' };
@@ -129,6 +132,9 @@ export class ServerTenantTokenService {
       }
 
       const payload = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+      if (payload?.tokenKind === 'central_ownership_assertion' || payload?.notASchoolSessionToken === true) {
+        return { valid: false, error: 'Central IAM ownership assertions cannot be used as school authentication session tokens.' };
+      }
       const now = Math.floor(Date.now() / 1000);
       if (!payload || typeof payload.tenantId !== 'string' || !payload.tenantId ||
           typeof payload.role !== 'string' ||

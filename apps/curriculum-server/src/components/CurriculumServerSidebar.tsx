@@ -44,6 +44,8 @@ export type ServerNavTab =
   | 'pricing_management'
   | 'customer_portal'
   | 'curriculum_changes_audit'
+  | 'ai_textbook_governance'
+  | 'school_ownership_registry'
   | 'iam_governance'
   | 'export_governance'
   | 'version_rollout'
@@ -100,6 +102,8 @@ export const CurriculumServerSidebar: React.FC<CurriculumServerSidebarProps> = (
       title: 'GOVERNANCE & RELEASES',
       items: [
         { id: 'curriculum_changes_audit' as ServerNavTab, label: 'NERDC Ingestion & Gazette', icon: BookOpen },
+        { id: 'ai_textbook_governance' as ServerNavTab, label: 'AI Textbook Governance', icon: BookOpen, badge: 'QA' },
+        { id: 'school_ownership_registry' as ServerNavTab, label: 'School Ownership Authority', icon: ShieldCheck, badge: 'IAM' },
         { id: 'iam_governance' as ServerNavTab, label: 'Super Admin IAM', icon: ShieldCheck },
         { id: 'export_governance' as ServerNavTab, label: 'Backups & DR Vault', icon: Archive },
         { id: 'version_rollout' as ServerNavTab, label: 'Canary & App Releases', icon: History },

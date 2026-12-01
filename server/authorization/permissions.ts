@@ -48,6 +48,11 @@ export const PERMISSIONS = {
   questionBankReview: 'question_bank.review',
   assessmentsRead: 'assessments.read',
   assessmentsManage: 'assessments.manage',
+  assessmentsGenerate: 'assessments.generate',
+  assessmentsReview: 'assessments.review',
+  assessmentsPublish: 'assessments.publish',
+  assessmentsMarkingSchemeRead: 'assessments.marking_scheme.read',
+  assessmentsUsageRead: 'assessments.usage.read',
   sharedCurriculumConsume: 'shared.curriculum.consume',
   sharedTextbooksConsume: 'shared.textbooks.consume',
   aiGatewayRead: 'ai.gateway.read',
@@ -225,7 +230,33 @@ export const PERMISSIONS = {
   authConfigManage: 'auth.config.manage',
   authRolesCustomManage: 'auth.roles.custom.manage',
   authCentralIamVerify: 'auth.central_iam.verify',
-  authGoogleLink: 'auth.google.link'
+  authGoogleLink: 'auth.google.link',
+
+  // Curriculum Flow Human Resource Management Suite (CF-HR — feat_hr_management)
+  hrConfigRead: 'hr.config.read',
+  hrConfigManage: 'hr.config.manage',
+  hrRecruitmentRead: 'hr.recruitment.read',
+  hrRecruitmentManage: 'hr.recruitment.manage',
+  hrApplicantsRead: 'hr.applicants.read',
+  hrApplicantsManage: 'hr.applicants.manage',
+  hrInterviewsManage: 'hr.interviews.manage',
+  hrInterviewsAssess: 'hr.interviews.assess',
+  hrAppointmentsApprove: 'hr.appointments.approve',
+  hrEmployeesRead: 'hr.employees.read',
+  hrEmployeesManage: 'hr.employees.manage',
+  hrDocumentsRead: 'hr.documents.read',
+  hrDocumentsManage: 'hr.documents.manage',
+  hrDocumentsVerify: 'hr.documents.verify',
+  hrDocumentsDelete: 'hr.documents.delete',
+  hrLifecycleManage: 'hr.lifecycle.manage',
+  hrAssignmentsManage: 'hr.assignments.manage',
+  hrAssignmentsApprove: 'hr.assignments.approve',
+  hrConfidentialRead: 'hr.confidential.read',
+  hrConfidentialManage: 'hr.confidential.manage',
+  hrReportsRead: 'hr.reports.read',
+  hrCommunicationsManage: 'hr.communications.manage',
+  hrAuditRead: 'hr.audit.read',
+  hrDirectoryRead: 'hr.directory.read'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];
@@ -257,7 +288,11 @@ export const TENANT_ROLES = {
   hostelAssistant: 'hostel_assistant',
   diningOfficer: 'dining_officer',
   transportManager: 'transport_manager',
-  libraryAdministrator: 'library_administrator'
+  libraryAdministrator: 'library_administrator',
+  hrAdministrator: 'hr_administrator',
+  hrOfficer: 'hr_officer',
+  interviewPanelMember: 'interview_panel_member',
+  hrAuditor: 'hr_auditor'
 } as const;
 
 export type TenantRoleCode = typeof TENANT_ROLES[keyof typeof TENANT_ROLES];

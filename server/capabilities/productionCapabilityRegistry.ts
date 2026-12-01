@@ -811,6 +811,43 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     state: 'ready'
   },
   {
+    id: 'central_textbook_generation_governance',
+    description: 'Super Admin centralized control plane for hierarchical Gemini textbook generation policies (Global, Class-Level, Subject-Class), immutable versioning, rollback, dynamic instruction preview, controlled test generation, multimodal illustration governance, independent 7-dimension QA, and audit logging.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/platform/textbook-governance/dashboard',
+          '/platform/textbook-governance/matrix',
+          '/platform/textbook-governance/policies',
+          '/platform/textbook-governance/audit-logs'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/platform/textbook-governance/policies',
+          '/platform/textbook-governance/preview-instructions',
+          '/platform/textbook-governance/test-generation'
+        )
+      },
+      { method: 'GET', path: /^\/platform\/textbook-governance\/policies\/[0-9a-f-]+$/i },
+      { method: 'POST', path: /^\/platform\/textbook-governance\/policies\/[0-9a-f-]+\/(?:activate|rollback|toggle)$/i },
+      { method: 'GET', path: /^\/platform\/textbook-governance\/textbooks\/[A-Za-z0-9_.:-]+\/illustrations$/ },
+      { method: 'POST', path: /^\/platform\/textbook-governance\/textbooks\/[A-Za-z0-9_.:-]+\/chapters\/[A-Za-z0-9_.:-]+\/remediate$/ },
+      { method: 'POST', path: /^\/platform\/textbook-governance\/textbooks\/[A-Za-z0-9_.:-]+\/illustrations\/[0-9a-f-]+\/render-and-verify$/i },
+      { method: 'POST', path: /^\/platform\/textbook-governance\/curriculum-versions\/[A-Za-z0-9_.:-]+\/flag-review$/ }
+    ],
+    requiredRepositories: ['TextbookGovernanceRepository', 'CentralTextbookRepository', 'CentralCurriculumRepository'],
+    requiredMigrations: [15, 16, 55],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'platform_editorial_administrator', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/textbooks/textbookGovernance.test.ts', 'server/textbooks/centralTextbook.test.ts'],
+    readinessEvidence: ['hierarchical_policy_resolution', 'immutable_policy_versioning_and_rollback', 'independent_7_dimension_qa_engine', 'forced_rls_control_plane_governance'],
+    state: 'ready'
+  },
+  {
     id: 'instance_question_bank_and_assessments',
     description: 'Strictly school-instance-owned Question Bank read endpoints for categories, items, blueprints, exam configurations, and assessment records.',
     routes: [
@@ -1721,6 +1758,167 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'central_iam_never_issues_school_session'
     ],
     state: 'ready'
+  },
+  {
+    id: 'central_iam_school_ownership_authority',
+    description: 'Curriculum Server Central IAM authoritative School Ownership Registry, legal entity and representative verification, evidence vault isolation, short-lived signed ownership assertions, principal and ICT staff appointment authority chain, formal ownership transfers, and revocation propagation.',
+    routes: [
+      { method: 'GET', path: exact('/platform/central-iam/ownership/records') },
+      { method: 'POST', path: exact('/platform/central-iam/ownership/records') },
+      { method: 'GET', path: /^\/platform\/central-iam\/ownership\/records\/[0-9a-f-]+$/i },
+      {
+        method: 'POST',
+        path: /^\/platform\/central-iam\/ownership\/records\/[0-9a-f-]+\/(?:evidence|representatives|verify|assertions|suspend-or-revoke|appointments|transfers)$/i
+      },
+      {
+        method: 'POST',
+        path: /^\/platform\/central-iam\/ownership\/transfers\/[0-9a-f-]+\/(?:progress|complete)$/i
+      },
+      { method: 'GET', path: /^\/platform\/central-iam\/ownership\/activation-eligibility\/[0-9a-f-]+$/i }
+    ],
+    requiredRepositories: ['CentralOwnershipService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 52, 56],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'platform_administrator_central_iam_ownership', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/authorization/centralOwnership.test.ts'],
+    readinessEvidence: [
+      'authoritative_control_plane_school_ownership_registry',
+      'signed_short_lived_anti_replay_ownership_assertions',
+      'forced_rls_central_evidence_isolation_and_immutable_history'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'school_instance_ownership_reconciliation',
+    description: 'Tenant-scoped read-only local ownership mirror status, signed Central IAM assertion validation for local proprietor membership activation after independent local authentication, and fail-closed rejection of local ownership mutation or transfer attempts.',
+    routes: [
+      { method: 'GET', path: exact('/schools/auth/ownership/status') },
+      { method: 'POST', path: exact('/schools/auth/ownership/activate-proprietor') },
+      { method: 'POST', path: exact('/schools/auth/ownership/records', '/schools/auth/ownership/transfer', '/schools/auth/ownership/override') },
+      { method: 'PUT', path: /^\/schools\/auth\/ownership\/(?:records(?:\/[0-9a-f-]+)?|transfer|override)$/i },
+      { method: 'PATCH', path: /^\/schools\/auth\/ownership\/(?:records(?:\/[0-9a-f-]+)?|transfer|override)$/i },
+      { method: 'DELETE', path: /^\/schools\/auth\/ownership\/(?:records(?:\/[0-9a-f-]+)?|transfer|override)$/i }
+    ],
+    requiredRepositories: ['CentralOwnershipService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 10, 34, 52, 56],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'active_tenant_membership_with_central_iam_assertion',
+      permissions: ['auth.config.read']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/authorization/centralOwnership.test.ts'],
+    readinessEvidence: [
+      'read_only_local_ownership_mirror_rls',
+      'local_proprietor_self_assignment_blocked',
+      'ownership_assertion_rejected_as_session_token'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'hr_management_public_portal',
+    description: 'School-instance-scoped public recruitment portal endpoints for viewing published school vacancies, submitting scanned job applications with applicant communication consent, tracking status via constant-time tracking secret, and withdrawing applications.',
+    routes: [
+      { method: 'GET', path: new RegExp(`^/hr/public/${uuid}/portal$`, 'i') },
+      {
+        method: 'POST',
+        path: new RegExp(`^/hr/public/${uuid}/applications(?:/(?:track|withdraw))?$`, 'i')
+      }
+    ],
+    requiredRepositories: ['HrManagementService', 'HrDocumentScanner'],
+    requiredMigrations: [8, 9, 10, 53],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/hr/hrManagement.test.ts'],
+    readinessEvidence: [
+      'school_scoped_public_recruitment_portal_isolated_from_school_users',
+      'byte_level_document_validation_and_malware_scanning',
+      'constant_time_applicant_tracking_secret_and_rate_limiting'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'hr_management_school_suite',
+    description: 'School-instance-owned Curriculum Flow Human Resource Management Suite (CF-HR) covering HR configuration, campaigns, vacancies, 12-stage human-gated recruitment, interviews/assessments, offers/onboarding, employee records/directory, scanned personnel documents, employment lifecycle/separation, Principal staff assignments, school-provisioned HR email/messaging, 15 HR reports, and immutable audit logs with zero Central IAM or CMAG dependencies.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/hr/config',
+          '/hr/vacancies',
+          '/hr/applications',
+          '/hr/employees',
+          '/hr/directory',
+          '/hr/communications/logs',
+          '/hr/reports',
+          '/hr/audit'
+        )
+      },
+      { method: 'GET', path: new RegExp(`^/hr/documents/${uuid}/download$`, 'i') },
+      { method: 'PATCH', path: exact('/hr/config') },
+      { method: 'PATCH', path: new RegExp(`^/hr/vacancies/${uuid}/status$`, 'i') },
+      { method: 'PUT', path: exact('/hr/communications/channels') },
+      {
+        method: 'POST',
+        path: exact(
+          '/hr/campaigns',
+          '/hr/vacancies',
+          '/hr/interviews',
+          '/hr/offers',
+          '/hr/documents',
+          '/hr/lifecycle/transitions',
+          '/hr/lifecycle/contracts',
+          '/hr/lifecycle/leave',
+          '/hr/lifecycle/appraisals',
+          '/hr/lifecycle/disciplinary',
+          '/hr/lifecycle/separations',
+          '/hr/assignments',
+          '/hr/communications/send'
+        )
+      },
+      { method: 'POST', path: new RegExp(`^/hr/applications/${uuid}/stage$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/hr/interviews/${uuid}/assessments$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/hr/offers/${uuid}/onboard$`, 'i') }
+    ],
+    requiredRepositories: ['HrManagementService', 'HrCommunicationService', 'AuthorizationRepository'],
+    requiredMigrations: [8, 9, 10, 34, 47, 52, 53],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'school_local_hr_rbac_and_zero_central_iam_access',
+      permissions: [
+        'hr.config.read',
+        'hr.config.manage',
+        'hr.recruitment.read',
+        'hr.recruitment.manage',
+        'hr.applicants.read',
+        'hr.applicants.manage',
+        'hr.interviews.manage',
+        'hr.interviews.assess',
+        'hr.appointments.approve',
+        'hr.employees.read',
+        'hr.employees.manage',
+        'hr.directory.read',
+        'hr.documents.read',
+        'hr.documents.manage',
+        'hr.lifecycle.manage',
+        'hr.confidential.manage',
+        'hr.assignments.approve',
+        'hr.communications.manage',
+        'hr.reports.read',
+        'hr.audit.read'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/hr/hrManagement.test.ts'],
+    readinessEvidence: [
+      'forced_rls_25_school_isolated_hr_tables',
+      'two_school_isolation_and_independent_staff_movement_verified',
+      'zero_central_iam_and_zero_cmag_dependencies_verified',
+      'immutable_employment_history_and_audit_triggers'
+    ],
+    state: 'ready'
   }
 ];
 
@@ -1736,6 +1934,78 @@ export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
     tenantContext: 'none',
     acceptanceTests: ['server/authorization/schoolAdministrationGuards.test.ts'],
     readinessEvidence: ['static_health_handler'],
+    state: 'ready'
+  },
+  {
+    id: 'school_gemini_assessment_generation_engine',
+    description:
+      'Multi-tenant, school-specific Gemini AI question, variable question, test, continuous assessment, and examination generation engine grounded in approved central textbooks with cross-school uniqueness enforcement, durable generation jobs, and immutable published exam snapshots.',
+    routes: [
+      {
+        method: 'POST',
+        path: exact(
+          '/question-bank/generate',
+          '/question-bank/variable-questions',
+          '/assessments/generate',
+          '/assessments/jobs/recover'
+        )
+      },
+      {
+        method: 'PATCH',
+        path: new RegExp(`^/question-bank/items/${uuid}$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: exact('/assessments/jobs', '/assessments/papers', '/assessments/usage')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/assessments/jobs/${uuid}$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/assessments/jobs/${uuid}/cancel$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/assessments/exams/${uuid}$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/assessments/exams/${uuid}/(?:review|publish)$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/assessments/exams/${uuid}/(?:student-view|marking-scheme)$`, 'i')
+      }
+    ],
+    requiredRepositories: [
+      'PostgresSchoolAssessmentRepository',
+      'CentralTextbookRetrievalAdapter',
+      'GeminiAssessmentClient'
+    ],
+    requiredMigrations: [8, 10, 15, 16, 25, 35, 54],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_instance_scope',
+      permissions: [
+        'assessments.generate',
+        'assessments.read',
+        'assessments.review',
+        'assessments.publish',
+        'assessments.marking_scheme.read',
+        'assessments.usage.read',
+        'question_bank.manage'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/assessments/schoolAssessmentGeneration.test.ts'],
+    readinessEvidence: [
+      'approved_central_textbook_grounding',
+      'privacy_preserving_cross_school_uniqueness_registry',
+      'immutable_published_exam_snapshots',
+      'forced_postgresql_rls_school_assessment_persistence'
+    ],
     state: 'ready'
   }
 ];

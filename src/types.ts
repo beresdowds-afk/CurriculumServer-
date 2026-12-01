@@ -2200,6 +2200,8 @@ export interface CurriculumFlowBundleFeature {
   defaultEnabled: boolean;
   isCore: boolean;
   iconName: string;
+  canonicalFeatureId?: string;
+  optionalCapabilityId?: string;
 }
 
 export interface CurriculumFlowBundle {
@@ -2219,6 +2221,10 @@ export interface CurriculumFlowBundle {
   isActive?: boolean;
   isCustom?: boolean;
   discountPercentage?: number;
+  canonicalSuiteId?: CurriculumFlowBundleKey;
+  canonicalFeatureIds?: readonly string[];
+  optionalCanonicalFeatureIds?: readonly string[];
+  centralServiceDependencies?: readonly string[];
 }
 
 export interface SubscriptionPlanOffer {

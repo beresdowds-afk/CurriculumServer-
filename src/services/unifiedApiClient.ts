@@ -2550,6 +2550,350 @@ class UnifiedApiClient {
   }
 
   // =============================================================
+  // CURRICULUM FLOW HUMAN RESOURCE MANAGEMENT SUITE (CF-HR)
+  // School-instance-owned HR endpoints — strictly isolated from
+  // Central IAM and CMAG.
+  // =============================================================
+
+  public async getPublicHrPortal(
+    tenantId: string,
+    applicationInstanceId: string
+  ): Promise<{
+    schoolDisplayName: string;
+    headline: string;
+    brandPrimaryColor: string;
+    brandAccentColor: string;
+    portalEnabled: boolean;
+    vacancies: Array<import('../../packages/shared-types/src/hrManagement').PublicVacancySummary>;
+  }> {
+    const qs = new URLSearchParams({ tenantId }).toString();
+    const res = await this.request<{
+      success: boolean;
+      data: {
+        schoolDisplayName: string;
+        headline: string;
+        brandPrimaryColor: string;
+        brandAccentColor: string;
+        portalEnabled: boolean;
+        vacancies: Array<import('../../packages/shared-types/src/hrManagement').PublicVacancySummary>;
+      };
+    }>(`/api/v1/hr/public/${encodeURIComponent(applicationInstanceId)}/portal?${qs}`, { method: 'GET' }, 'none');
+    return res.data;
+  }
+
+  public async submitPublicHrApplication(
+    applicationInstanceId: string,
+    payload: {
+      tenantId: string;
+      vacancyId: string;
+      fullName: string;
+      email: string;
+      phone: string;
+      addressLine?: string;
+      qualifications: string[];
+      experienceYears: number;
+      coverLetter?: string;
+      communicationConsent: boolean;
+      documents?: Array<{
+        category: import('../../packages/shared-types/src/hrManagement').HrDocumentCategory;
+        fileName: string;
+        mimeType: string;
+        contentBase64: string;
+      }>;
+    }
+  ): Promise<{
+    application: import('../../packages/shared-types/src/hrManagement').HrApplicationRecord;
+    trackingSecret: string;
+    documents: Array<import('../../packages/shared-types/src/hrManagement').HrDocumentRecord>;
+    acknowledgementLog: import('../../packages/shared-types/src/hrManagement').HrCommunicationLogRecord;
+  }> {
+    const res = await this.request<{
+      success: boolean;
+      data: {
+        application: import('../../packages/shared-types/src/hrManagement').HrApplicationRecord;
+        trackingSecret: string;
+        documents: Array<import('../../packages/shared-types/src/hrManagement').HrDocumentRecord>;
+        acknowledgementLog: import('../../packages/shared-types/src/hrManagement').HrCommunicationLogRecord;
+      };
+    }>(
+      `/api/v1/hr/public/${encodeURIComponent(applicationInstanceId)}/applications`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async trackPublicHrApplication(
+    applicationInstanceId: string,
+    payload: { tenantId: string; referenceNumber: string; trackingSecret: string }
+  ): Promise<{
+    referenceNumber: string;
+    vacancyTitle: string;
+    stage: string;
+    submittedAt: string;
+    updatedAt: string;
+    withdrawnAt: string | null;
+  }> {
+    const res = await this.request<{
+      success: boolean;
+      data: {
+        referenceNumber: string;
+        vacancyTitle: string;
+        stage: string;
+        submittedAt: string;
+        updatedAt: string;
+        withdrawnAt: string | null;
+      };
+    }>(
+      `/api/v1/hr/public/${encodeURIComponent(applicationInstanceId)}/applications/track`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async withdrawPublicHrApplication(
+    applicationInstanceId: string,
+    payload: { tenantId: string; referenceNumber: string; trackingSecret: string }
+  ): Promise<{ referenceNumber: string; stage: 'withdrawn'; withdrawnAt: string }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { referenceNumber: string; stage: 'withdrawn'; withdrawnAt: string };
+    }>(
+      `/api/v1/hr/public/${encodeURIComponent(applicationInstanceId)}/applications/withdraw`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async getSchoolHrConfig(
+    applicationInstanceId: string
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrSchoolConfigurationRecord> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrSchoolConfigurationRecord;
+    }>(`/api/v1/hr/config?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async updateSchoolHrConfig(
+    applicationInstanceId: string,
+    patch: Record<string, unknown>
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrSchoolConfigurationRecord> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrSchoolConfigurationRecord;
+    }>('/api/v1/hr/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ applicationInstanceId, ...patch })
+    });
+    return res.data;
+  }
+
+  public async listHrVacancies(
+    applicationInstanceId: string
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrVacancyRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrVacancyRecord>;
+    }>(`/api/v1/hr/vacancies?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async createHrVacancy(
+    applicationInstanceId: string,
+    payload: Record<string, unknown>
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrVacancyRecord> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrVacancyRecord;
+    }>('/api/v1/hr/vacancies', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async updateHrVacancyStatus(
+    applicationInstanceId: string,
+    vacancyId: string,
+    status: string
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrVacancyRecord> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrVacancyRecord;
+    }>(`/api/v1/hr/vacancies/${encodeURIComponent(vacancyId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ applicationInstanceId, status })
+    });
+    return res.data;
+  }
+
+  public async listHrApplications(
+    applicationInstanceId: string,
+    vacancyId?: string
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrApplicationRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId });
+    if (vacancyId) qs.set('vacancyId', vacancyId);
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrApplicationRecord>;
+    }>(`/api/v1/hr/applications?${qs.toString()}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async advanceHrApplicationStage(
+    applicationInstanceId: string,
+    applicationId: string,
+    payload: { targetStage: string; rationale: string; automatedDecision?: boolean }
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrApplicationRecord> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrApplicationRecord;
+    }>(`/api/v1/hr/applications/${encodeURIComponent(applicationId)}/stage`, {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async listHrEmployees(
+    applicationInstanceId: string,
+    mode: 'full' | 'directory' = 'full'
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrEmployeeProfileRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const endpoint = mode === 'directory' ? '/api/v1/hr/directory' : '/api/v1/hr/employees';
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrEmployeeProfileRecord>;
+    }>(`${endpoint}?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async uploadHrEmployeeDocument(
+    applicationInstanceId: string,
+    payload: {
+      staffId: string;
+      category: string;
+      fileName: string;
+      mimeType: string;
+      contentBase64: string;
+      confidential?: boolean;
+      expiresAt?: string;
+    }
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrDocumentRecord> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrDocumentRecord;
+    }>('/api/v1/hr/documents', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async recordHrEmploymentTransition(
+    applicationInstanceId: string,
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Record<string, unknown>;
+    }>('/api/v1/hr/lifecycle/transitions', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async separateHrEmployee(
+    applicationInstanceId: string,
+    payload: {
+      staffId: string;
+      separationType: string;
+      effectiveDate: string;
+      reason: string;
+      revokeSchoolAccount?: boolean;
+    }
+  ): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Record<string, unknown>;
+    }>('/api/v1/hr/lifecycle/separations', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async assignHrStaffResponsibility(
+    applicationInstanceId: string,
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Record<string, unknown>;
+    }>('/api/v1/hr/assignments', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async configureHrCommunicationChannel(
+    applicationInstanceId: string,
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Record<string, unknown>;
+    }>('/api/v1/hr/communications/channels', {
+      method: 'PUT',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async sendHrSchoolCommunication(
+    applicationInstanceId: string,
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Record<string, unknown>;
+    }>('/api/v1/hr/communications/send', {
+      method: 'POST',
+      body: JSON.stringify({ applicationInstanceId, ...payload })
+    });
+    return res.data;
+  }
+
+  public async getHrReportsBundle(
+    applicationInstanceId: string
+  ): Promise<import('../../packages/shared-types/src/hrManagement').HrReportsBundle> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/hrManagement').HrReportsBundle;
+    }>(`/api/v1/hr/reports?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async listHrAuditLogs(
+    applicationInstanceId: string
+  ): Promise<Array<import('../../packages/shared-types/src/hrManagement').HrAuditLogRecord>> {
+    const qs = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: Array<import('../../packages/shared-types/src/hrManagement').HrAuditLogRecord>;
+    }>(`/api/v1/hr/audit?${qs}`, { method: 'GET' });
+    return res.data;
+  }
+
+  // =============================================================
   // SHARED INFRASTRUCTURE METHODS
   // =============================================================
 

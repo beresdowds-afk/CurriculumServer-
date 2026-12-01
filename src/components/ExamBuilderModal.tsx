@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { SubjectCurriculum, CurriculumTopic, ExamQuestion, ClassGrade } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
-import { aiGatewayClient } from '../services/aiGatewayClient';
+import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
 import { 
   X, 
   Sparkles, 
@@ -52,6 +52,12 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [questions, setQuestions] = useState<ExamQuestion[] | null>(null);
+  const [generationMeta, setGenerationMeta] = useState<{
+    examCode: string;
+    textbookTitle: string;
+    duplicateRejections: number;
+    publicationStatus: string;
+  } | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<{ [qNum: number]: string }>({});
   const [showAnswers, setShowAnswers] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -77,28 +83,57 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
 
     setIsLoading(true);
     setError(null);
+    setGenerationMeta(null);
     setSelectedAnswers({});
     setShowAnswers(false);
 
     try {
-      const result = await aiGatewayClient.generateAssessment<{ questions?: ExamQuestion[] }>({
-        applicationId: 'CURRICULUM_FLOW',
-        capability: 'EXAMINATION_GENERATION',
-        taskType: 'exam_builder',
-        payload: {
-          subjectName: activeSubject.name,
-          classGrade,
-          topicTitle,
-          targetExam,
-          count: questionCount,
-          questionType
-        }
+      const objectiveCount =
+        questionType === 'theory'
+          ? 0
+          : questionType === 'multiple_choice'
+          ? questionCount
+          : Math.max(1, Math.ceil(questionCount * 0.6));
+      const theoryCount =
+        questionType === 'multiple_choice'
+          ? 0
+          : Math.max(1, questionCount - objectiveCount);
+
+      const res = await schoolAssessmentApiClient.generateAssessmentPaper({
+        title: `${classGrade} ${activeSubject.name} ${targetExam}-Standard Assessment (${topicTitle})`,
+        assessmentCategory: 'mock_exam',
+        examBodyStandard: targetExam,
+        subjectReferenceId: activeSubject.name,
+        classGradeName: classGrade,
+        term: 'First Term',
+        topicReferenceIds: [topicTitle.trim()],
+        objectiveCount,
+        theoryCount,
+        durationMinutes: questionCount * 8
       });
 
-      setQuestions(result.data?.questions || []);
+      const mapped: ExamQuestion[] = res.questions.map((q, idx) => ({
+        questionNumber: idx + 1,
+        questionType: q.questionType === 'objective' ? 'multiple_choice' : 'theory',
+        difficulty: q.difficulty,
+        questionText: q.stem,
+        options: q.options || undefined,
+        correctAnswer: q.correctAnswer,
+        explanation: q.explanation,
+        markingScheme: q.markingRubric
+          ? q.markingRubric.map(s => `${s.stepDescription} (${s.marksAwarded} mk)`).join(' | ')
+          : q.explanation
+      } as unknown as ExamQuestion));
+
+      setQuestions(mapped);
+      setGenerationMeta({
+        examCode: res.exam.examCode,
+        textbookTitle: res.textbookGrounding.textbookTitle,
+        duplicateRejections: res.uniquenessReport.duplicateRejections,
+        publicationStatus: res.exam.publicationStatus
+      });
     } catch (err: any) {
-      console.error(err);
-      setError(err.message || 'An error occurred while generating questions.');
+      setError(err?.error || err?.message || 'An error occurred while generating textbook-grounded questions.');
     } finally {
       setIsLoading(false);
     }
@@ -294,6 +329,22 @@ Explanation / Scheme: ${q.markingScheme || q.explanation}
             <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {generationMeta && (
+            <div className="bg-emerald-950/40 border border-emerald-800/70 rounded-xl px-4 py-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  Grounded in approved textbook: <strong>{generationMeta.textbookTitle}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-3 font-mono text-[11px]">
+                <span>Code: {generationMeta.examCode}</span>
+                <span>Duplicates Filtered: {generationMeta.duplicateRejections}</span>
+                <span className="uppercase text-amber-300">{generationMeta.publicationStatus}</span>
+              </div>
             </div>
           )}
 

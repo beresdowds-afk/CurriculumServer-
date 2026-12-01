@@ -1,3 +1,8 @@
+export {
+  CANONICAL_CENTRAL_SERVICE_IDS,
+  type CanonicalCentralServiceId
+} from './canonicalSchoolFeatureArchitecture';
+
 export const CENTRAL_SHARED_SERVICE_IDS = [
   'central_curriculum',
   'central_textbooks',

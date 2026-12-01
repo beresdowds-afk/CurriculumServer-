@@ -64,7 +64,8 @@ export const REMEDIATED_FEATURE_IDS = [
   'feat_custom_domain_whitelabel',
   'feat_hybrid_edge_synchronisation',
   'feat_central_storage_services',
-  'feat_payment_provider_connectivity'
+  'feat_payment_provider_connectivity',
+  'feat_hr_management'
 ] as const;
 
 export type RemediatedFeatureId = (typeof REMEDIATED_FEATURE_IDS)[number];

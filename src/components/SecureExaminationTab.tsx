@@ -9,7 +9,8 @@ import { Principal2FAGate } from './Principal2FAGate';
 import { PaperExamGeneratorKiosk } from './PaperExamGeneratorKiosk';
 import { CBTExamKiosk } from './CBTExamKiosk';
 import { MOCK_SECURE_EXAMS, MOCK_MARKING_SCHEMES } from '../data/curriculumFlowData';
-import { aiGatewayClient } from '../services/aiGatewayClient';
+import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   Lock, 
   Unlock, 
@@ -45,14 +46,18 @@ interface SecureExaminationTabProps {
 
 export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   currentUser,
-  exams = MOCK_SECURE_EXAMS,
-  markingSchemes = MOCK_MARKING_SCHEMES,
+  exams: propExams,
+  markingSchemes: propSchemes,
   onLockExam = (_examId: string) => {},
   onUnlockMarkingScheme = (_schemeId: string) => {},
   onAddExam = (_exam: SecureExaminationPaper, _scheme: SecureMarkingScheme) => {},
   onAuthorizeExam = (_examId: string) => {},
   onOpenExamBuilder = () => {}
 }) => {
+  const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
+  const exams = propExams || (isAuthenticated ? [] : MOCK_SECURE_EXAMS);
+  const markingSchemes = propSchemes || (isAuthenticated ? [] : MOCK_MARKING_SCHEMES);
+
   // Main Suite Mode Switcher
   const [suiteMode, setSuiteMode] = useState<'paper_kiosk' | 'cbt_kiosk' | 'vault_registry' | 'security_governance'>('paper_kiosk');
 
@@ -61,6 +66,7 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   const [activeTab, setActiveTab] = useState<'paper' | 'marking_scheme' | 'security_audit'>('paper');
   const [copiedHash, setCopiedHash] = useState(false);
   const [isGeneratingExam, setIsGeneratingExam] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [showGenModal, setShowGenModal] = useState(false);
 
   // Generator form
@@ -68,8 +74,8 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   const [genGrade, setGenGrade] = useState<ClassGrade>('SS 2');
   const [genTerm, setGenTerm] = useState('Term 1');
   const [genTitle, setGenTitle] = useState('Senior Secondary 2 Unified First Term Examination');
-  const [genSecACount, setGenSecACount] = useState(15);
-  const [genSecBCount, setGenSecBCount] = useState(5);
+  const [genSecACount, setGenSecACount] = useState(10);
+  const [genSecBCount, setGenSecBCount] = useState(4);
 
   const activeExam = exams.find(e => e.id === activeExamId) || exams[0];
   const activeScheme = markingSchemes.find(m => m.id === activeExam?.markingSchemeId);
@@ -80,78 +86,77 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   const handleGenerateSecureExam = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsGeneratingExam(true);
+    setGenError(null);
 
     try {
-      // 1. Generate Exam Paper via Central AI Gateway
-      const examEnvelope = await aiGatewayClient.generateAssessment<any>({
-        applicationId: 'CURRICULUM_FLOW',
-        capability: 'EXAMINATION_GENERATION',
-        taskType: 'secure_exam',
-        payload: {
-          subjectName: genSubject,
-          classGrade: genGrade,
-          term: genTerm,
-          examTitle: genTitle,
-          coveredTopics: ['Algebraic Processes', 'Quadratic Equations', 'Logarithms & Indices', 'Geometry & Trigonometry'],
-          sectionAQuestionsCount: genSecACount,
-          sectionBQuestionsCount: genSecBCount
-        }
+      const response = await schoolAssessmentApiClient.generateAssessmentPaper({
+        title: genTitle,
+        assessmentCategory: 'end_of_term_exam',
+        examBodyStandard: 'NERDC',
+        subjectReferenceId: genSubject,
+        classGradeName: genGrade,
+        term: genTerm,
+        academicSession: '2026/2027',
+        objectiveCount: Math.max(1, genSecACount),
+        theoryCount: Math.max(1, genSecBCount),
+        durationMinutes: 120
       });
-      const examData = examEnvelope.data || {};
-      const sectionA = examData.sectionA || {
-        instructions: examData.sections?.[0]?.instructions || 'Answer all objective questions.',
-        totalMarks: examData.sections?.[0]?.marks || genSecACount * 2,
-        questions: examData.sections?.[0]?.questions || []
-      };
-      const sectionB = examData.sectionB || {
-        instructions: examData.sections?.[1]?.instructions || 'Answer structured theory questions.',
-        totalMarks: examData.sections?.[1]?.marks || genSecBCount * 10,
-        questions: examData.sections?.[1]?.questions || []
+
+      const objQuestions = response.questions.filter(q => q.questionType === 'objective');
+      const theoryQuestions = response.questions.filter(q => q.questionType !== 'objective');
+
+      const sectionA = {
+        instructions: 'Answer all objective questions in Section A.',
+        totalMarks: objQuestions.reduce((sum, q) => sum + q.marks, 0),
+        questions: objQuestions.map((q, idx) => ({
+          questionNumber: idx + 1,
+          questionText: q.stem,
+          options: q.options || [],
+          marks: q.marks,
+          topic: q.topicReferenceId,
+          difficulty: q.difficulty
+        }))
       };
 
-      // 2. Generate Separate Marking Scheme via Central AI Gateway
-      const schemeEnvelope = await aiGatewayClient.generateAssessment<any>({
-        applicationId: 'CURRICULUM_FLOW',
-        capability: 'MARKING_ASSISTANCE',
-        taskType: 'marking_scheme',
-        payload: {
-          examId: examData.examId,
-          examTitle: examData.title,
-          subjectName: examData.subjectName || genSubject,
-          classGrade: examData.classGrade || genGrade,
-          term: genTerm,
-          questions: [...(sectionA.questions || []), ...(sectionB.questions || [])]
-        }
-      });
-      const schemeData = schemeEnvelope.data || {};
+      const sectionB = {
+        instructions: 'Answer all structured theory questions in Section B. Show full workings.',
+        totalMarks: theoryQuestions.reduce((sum, q) => sum + q.marks, 0),
+        questions: theoryQuestions.map((q, idx) => ({
+          questionNumber: idx + 1,
+          questionText: q.stem,
+          marks: q.marks,
+          topic: q.topicReferenceId,
+          difficulty: q.difficulty
+        }))
+      };
 
       const newExam: SecureExaminationPaper = {
-        id: `exam-${Date.now()}`,
-        examId: examData.examId,
-        title: examData.title,
-        subjectName: examData.subjectName || genSubject,
-        classGrade: examData.classGrade || genGrade,
-        term: examData.term || genTerm,
-        academicYear: examData.academicYear || '2026/2027',
-        durationMinutes: examData.durationMinutes || 120,
-        totalMarks: examData.totalMarks || 100,
-        generalInstructions: examData.generalInstructions || examData.instructions || [],
-        sectionA,
-        sectionB,
-        generationHash: examData.generationHash,
-        markingSchemeId: `scheme-${Date.now()}`,
-        isLocked: false,
-        isAuthorizedByPrincipal: false,
-        markingSchemeUnlocked: false,
+        id: response.exam.id,
+        examId: response.exam.examCode,
+        title: response.exam.title,
+        subjectName: response.exam.subjectReferenceId,
+        classGrade: response.exam.classGradeName as ClassGrade,
+        term: response.exam.term as SecureExaminationPaper['term'],
+        academicYear: response.exam.academicSession,
+        durationMinutes: response.exam.durationMinutes,
+        totalMarks: response.exam.totalMarks,
+        generalInstructions: response.exam.instructions,
+        sectionA: sectionA as any,
+        sectionB: sectionB as any,
+        generationHash: response.exam.generationHash,
+        markingSchemeId: `scheme-${response.exam.id}`,
+        isLocked: response.exam.isLocked,
+        isAuthorizedByPrincipal: response.exam.authorizedByPrincipal,
+        markingSchemeUnlocked: response.exam.markingSchemeUnlocked,
         securityAuditLog: [
           {
             action: 'generated',
             performedBy: currentUser.name,
-            timestamp: new Date().toISOString(),
-            ipHash: 'gateway-authenticated'
+            timestamp: response.exam.createdAt,
+            ipHash: `textbook:${response.textbookGrounding.textbookId}`
           }
         ],
-        createdAt: new Date().toISOString()
+        createdAt: response.exam.createdAt
       };
 
       const newScheme: SecureMarkingScheme = {
@@ -163,16 +168,19 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
         isConfidential: true,
         unlockedAt: undefined,
         unlockedBy: undefined,
-        sectionARubric: schemeData.sectionARubric || (Array.isArray(schemeData.items) ? schemeData.items.filter((i: any) => String(i.section || '').toLowerCase().includes('a')) : []),
-        sectionBRubric: schemeData.sectionBRubric || (Array.isArray(schemeData.items) ? schemeData.items.filter((i: any) => !String(i.section || '').toLowerCase().includes('a')) : []),
-        generalExaminerNotes: schemeData.generalExaminerNotes || schemeData.generalMarkingInstructions || []
+        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as any,
+        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as any,
+        generalExaminerNotes: [
+          `Grounded in approved textbook: ${response.textbookGrounding.textbookTitle}`,
+          `Uniqueness verified (${response.uniquenessReport.duplicateRejections} duplicate(s) filtered).`
+        ]
       };
 
       onAddExam(newExam, newScheme);
       setActiveExamId(newExam.id);
       setShowGenModal(false);
-    } catch (err) {
-      console.error('Exam generation error:', err);
+    } catch (err: any) {
+      setGenError(err?.error || err?.message || 'Failed to generate textbook-grounded secure examination.');
     } finally {
       setIsGeneratingExam(false);
     }
@@ -829,6 +837,13 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
                 </div>
               </div>
             </div>
+
+            {genError && (
+              <div className="px-3 py-2.5 rounded-xl bg-red-950/60 border border-red-800/80 text-red-200 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{genError}</span>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
               <button

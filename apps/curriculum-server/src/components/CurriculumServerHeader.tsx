@@ -48,6 +48,8 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
       case 'pricing_management': return 'Financial / Subscription Plans & Product Offers';
       case 'customer_portal': return 'Support / Customer Self-Service & Billing';
       case 'curriculum_changes_audit': return 'Curriculum Governance / NERDC Gazette Ingestion';
+      case 'ai_textbook_governance': return 'Curriculum Governance / AI Textbook Generation Governance & QA';
+      case 'school_ownership_registry': return 'Central IAM / Authoritative School Ownership & Authorisation Registry';
       case 'iam_governance': return 'Security & Access / Super Admin IAM Policy';
       case 'export_governance': return 'Disaster Recovery / Encrypted Backups & Restoration';
       case 'version_rollout': return 'Release Engineering / Canary & Blue-Green Deployments';

@@ -87,6 +87,11 @@ function mapTextbookSummary(row: any): CentralTextbookSummary {
     promptVersion: row.prompt_version || null,
     generationConfig: row.generation_config || {},
     validationPassed: Boolean(row.validation_passed),
+    isTestGeneration: Boolean(row.is_test_generation),
+    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids : [],
+    curriculumChangeReviewRequired: Boolean(row.curriculum_change_review_required),
+    latestQaDecision: row.latest_qa_decision || null,
+    latestQaScore: row.latest_qa_score !== null && row.latest_qa_score !== undefined ? Number(row.latest_qa_score) : null,
     createdBy: row.created_by,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
@@ -112,6 +117,9 @@ function mapGenerationJob(row: any): CentralTextbookGenerationJob {
     promptVersion: row.prompt_version || null,
     generationConfig: row.generation_config || {},
     validationReportId: row.validation_report_id || null,
+    isTestGeneration: Boolean(row.is_test_generation),
+    resolvedContextId: row.resolved_context_id || null,
+    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids : [],
     payload: row.payload || {},
     checkpointData: row.checkpoint_data || {},
     initiatedBy: row.initiated_by,
@@ -483,6 +491,12 @@ export class CentralTextbookRepository {
           curriculumVersionId: v.curriculum_version_id,
           overallPassed: Boolean(v.overall_passed),
           readinessScore: Number(v.readiness_score ?? 0),
+          weightedScore: v.weighted_score !== null && v.weighted_score !== undefined ? Number(v.weighted_score) : Number(v.readiness_score ?? 0),
+          qaDecision: v.qa_decision || undefined,
+          dimensionScores: Array.isArray(v.dimension_scores) ? v.dimension_scores : [],
+          criticalFailures: Array.isArray(v.critical_failures) ? v.critical_failures : [],
+          curriculumCoverage: v.curriculum_coverage || {},
+          requiresHumanApproval: v.requires_human_approval !== false,
           findings: v.findings || [],
           summary: v.summary || {},
           validatedBy: v.validated_by,
@@ -634,6 +648,8 @@ export class CentralTextbookRepository {
       promptVersion?: string | null;
       generationConfig?: Record<string, unknown>;
       initialStatus?: 'draft' | 'generated';
+      isTestGeneration?: boolean;
+      policyVersionIds?: string[];
       chapters: Array<{
         id: string;
         chapterNumber: number;
@@ -667,9 +683,10 @@ export class CentralTextbookRepository {
             class_grade_id, class_grade_name, subject_name, publisher_id, title, subtitle,
             description, current_version, publication_status, editorial_approval_status,
             copyright_holder, license_type, provenance_kind, is_verified_authoritative, created_by,
-            academic_year, gemini_model, prompt_version, generation_config)
+            academic_year, gemini_model, prompt_version, generation_config,
+            is_test_generation, policy_version_ids)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '1.0.0', $17, 'pending',
-                 $13, $14, $15, false, $16, $18, $19, $20, $21::jsonb)`,
+                 $13, $14, $15, false, $16, $18, $19, $20, $21::jsonb, $22, $23::jsonb)`,
         [
           input.id,
           input.frameworkId,
@@ -691,7 +708,9 @@ export class CentralTextbookRepository {
           input.academicYear || '',
           input.geminiModel || null,
           input.promptVersion || null,
-          JSON.stringify(input.generationConfig || {})
+          JSON.stringify(input.generationConfig || {}),
+          Boolean(input.isTestGeneration),
+          JSON.stringify(input.policyVersionIds || [])
         ]
       );
 
@@ -860,20 +879,38 @@ export class CentralTextbookRepository {
           [sec.id]
         );
         for (const ill of sec.illustrationSpecs || []) {
+          const objIds = Array.isArray(ill.learningObjectiveIds) && ill.learningObjectiveIds.length > 0
+            ? ill.learningObjectiveIds
+            : ill.learningObjectiveId
+              ? [ill.learningObjectiveId]
+              : sec.objectiveMappings?.[0]?.learningObjectiveId
+                ? [sec.objectiveMappings[0].learningObjectiveId]
+                : [];
           await client.query(
             `INSERT INTO central_textbooks.textbook_illustrations
-               (textbook_id, chapter_id, section_id, learning_objective_id, concept_description,
-                caption, labels, target_class_grade, age_appropriateness_note,
+               (textbook_id, chapter_id, section_id, learning_objective_id, topic_id, learning_objective_ids,
+                illustration_title, illustration_type, concept_description, required_components,
+                caption, verbal_explanation, labels, values_units_symbols, accessibility_description,
+                target_class_grade, age_appropriateness_note, validation_status,
                 lesson_consistency_verified, generation_metadata)
-             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, true, $10::jsonb)`,
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb, $11, $12, $13::jsonb, $14::jsonb, $15,
+                     $16, $17, 'pending_validation', false, $18::jsonb)`,
             [
               textbookId,
               chapterId,
               sec.id,
-              ill.learningObjectiveId || sec.objectiveMappings?.[0]?.learningObjectiveId || null,
+              objIds[0] || null,
+              ill.topicId || sec.objectiveMappings?.[0]?.topicId || null,
+              JSON.stringify(objIds),
+              ill.illustrationTitle || ill.caption || 'Textbook Diagram',
+              ill.illustrationType || 'diagram',
               ill.conceptDescription,
+              JSON.stringify(ill.requiredComponents || ill.labels || []),
               ill.caption || '',
+              ill.verbalExplanation || ill.conceptDescription || '',
               JSON.stringify(ill.labels || []),
+              JSON.stringify(ill.valuesUnitsSymbols || []),
+              ill.accessibilityDescription || ill.ageAppropriatenessNote || ill.caption || '',
               chapterExtras?.classGradeName || '',
               ill.ageAppropriatenessNote || `Appropriate for ${chapterExtras?.classGradeName || 'target class'}`,
               JSON.stringify({
@@ -1091,6 +1128,9 @@ export class CentralTextbookRepository {
       geminiModel?: string | null;
       promptVersion?: string | null;
       generationConfig?: Record<string, unknown>;
+      isTestGeneration?: boolean;
+      resolvedContextId?: string | null;
+      policyVersionIds?: string[];
     }
   ): Promise<CentralTextbookGenerationJob> {
     const actorName = actor.email || actor.userId || 'editorial_admin';
@@ -1100,9 +1140,10 @@ export class CentralTextbookRepository {
            (textbook_id, curriculum_version_id, subject_id, class_grade_name, job_type,
             status, progress_percent, current_step, attempt_count, max_attempts, payload,
             checkpoint_data, initiated_by, started_at,
-            idempotency_key, gemini_model, prompt_version, generation_config)
+            idempotency_key, gemini_model, prompt_version, generation_config,
+            is_test_generation, resolved_context_id, policy_version_ids)
          VALUES ($1, $2, $3, $4, $5, 'queued', 0, 'Queued for curriculum validation', 0, $6, $7::jsonb, '{}'::jsonb, $8, now(),
-                 $9, $10, $11, $12::jsonb)
+                 $9, $10, $11, $12::jsonb, $13, $14, $15::jsonb)
          RETURNING *`,
         [
           input.textbookId || null,
@@ -1116,7 +1157,10 @@ export class CentralTextbookRepository {
           input.idempotencyKey || null,
           input.geminiModel || null,
           input.promptVersion || null,
-          JSON.stringify(input.generationConfig || {})
+          JSON.stringify(input.generationConfig || {}),
+          Boolean(input.isTestGeneration),
+          input.resolvedContextId || null,
+          JSON.stringify(input.policyVersionIds || [])
         ]
       );
       return mapGenerationJob(res.rows[0]);

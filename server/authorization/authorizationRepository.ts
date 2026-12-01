@@ -628,6 +628,9 @@ export class AuthorizationRepository implements AuthorizationSource {
     roleCode: string
   ): Promise<void> {
     assertAuthorized(actor, PERMISSIONS.membershipRolesAssign);
+    if (roleCode === TENANT_ROLES.proprietor) {
+      throw new Error('PROPRIETOR_REQUIRES_CENTRAL_IAM_AUTHORISATION');
+    }
     await withTenantTransaction(this.pool, actor.tenant, async client => {
       const actorPermissions = await this.assertCurrentPrincipal(
         client, actor, PERMISSIONS.membershipRolesAssign
@@ -853,6 +856,9 @@ export class AuthorizationRepository implements AuthorizationSource {
     const email = normalizeEmail(input.email || '');
     if (!fullName || fullName.length > 160) throw new Error('INVALID_INVITATION_NAME');
     if (!isValidEmail(email)) throw new Error('INVALID_INVITATION_EMAIL');
+    if (input.intendedRoleCode === TENANT_ROLES.proprietor) {
+      throw new Error('PROPRIETOR_REQUIRES_CENTRAL_IAM_AUTHORISATION');
+    }
     if (!SCHOOL_ROLE_SET.has(input.intendedRoleCode) || input.intendedRoleCode === PLATFORM_ADMIN_ROLE) {
       throw new Error('TENANT_ROLE_INVALID');
     }

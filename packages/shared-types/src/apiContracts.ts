@@ -137,6 +137,26 @@ export interface ApplicationBuilderConfigurationV1 {
     loginPolicy: 'standard' | 'mfa_privileged' | 'mfa_all';
     allowedRedirectUris?: string[];
   };
+  /** Standardized canonical architecture composition fields (F0-F17, 5 suites, 10 central services). */
+  compositionModel?:
+    | 'application_only'
+    | 'application_plus_suites'
+    | 'application_plus_features'
+    | 'application_plus_suites_and_features';
+  mandatoryFoundations?: string[];
+  selectedSuites?: string[];
+  canonicalFeatures?: string[];
+  optionalCapabilities?: Record<string, string[]>;
+  storageArchitecture?: {
+    strategy: 'platform_storage' | 'private_drive' | 'hybrid';
+    schoolIsolatedBuckets: string[];
+    quotaEnforced: true;
+  };
+  centralServiceReadiness?: Array<{
+    serviceId: string;
+    status: 'ready' | 'degraded_deferred' | 'blocked_unavailable' | 'blocked_not_entitled';
+    detail: string;
+  }>;
 }
 
 export interface SchoolProvisioningRequest {

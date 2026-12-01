@@ -134,8 +134,8 @@ function createMockOrchestratorPool(): DatabasePool {
   } as unknown as DatabasePool;
 }
 
-test('all 10 remediated features have independent, versioned templates with strict validation rejecting embedded secrets', () => {
-  assert.equal(REMEDIATED_FEATURE_IDS.length, 10);
+test('all 11 remediated features have independent, versioned templates with strict validation rejecting embedded secrets', () => {
+  assert.equal(REMEDIATED_FEATURE_IDS.length, 11);
   for (const id of REMEDIATED_FEATURE_IDS) {
     const tpl = REMEDIATED_FEATURE_TEMPLATE_REGISTRY[id];
     assert.ok(tpl, `Missing template for ${id}`);
@@ -178,10 +178,10 @@ test('dependency graph resolver detects missing features and blocks invalid sele
   assert.ok(plan.errors.some(e => e.includes('feat_nonexistent_module')));
 });
 
-test('authoritative readiness engine evaluates all 12 dimensions for all 10 features and never fabricates live external readiness', async () => {
+test('authoritative readiness engine evaluates all 12 dimensions for all 11 features and never fabricates live external readiness', async () => {
   const cleanEnv: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
   const evaluations = await evaluateAllRemediatedFeaturesReadiness({ pool: undefined, env: cleanEnv });
-  assert.equal(evaluations.length, 10);
+  assert.equal(evaluations.length, 11);
 
   for (const ev of evaluations) {
     assert.equal(ev.dimensions.length, READINESS_DIMENSIONS.length);

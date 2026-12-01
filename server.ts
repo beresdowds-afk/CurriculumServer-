@@ -17,9 +17,16 @@ import { CentralCurriculumService } from './server/curriculum/centralCurriculumS
 import { CentralTextbookService } from './server/textbooks/centralTextbookService';
 import { GeminiTextbookOperationalAdapter } from './server/textbooks/geminiTextbookAdapter';
 import { CentralTextbookError } from './server/textbooks/centralTextbookRepository';
+import { createTextbookGovernanceRouter } from './server/textbooks/textbookGovernanceRoutes';
 import { InstanceQuestionBankService } from './server/questionBank/instanceQuestionBankService';
 import { InstanceQuestionBankError } from './server/questionBank/instanceQuestionBankRepository';
 import { createQuestionBankRouter } from './server/questionBank/routes';
+import { createSchoolAssessmentRouter } from './server/assessments/routes';
+import { PostgresSchoolAssessmentRepository } from './server/assessments/assessmentRepository';
+import { CentralTextbookRetrievalAdapter } from './server/assessments/centralTextbookRetrievalAdapter';
+import { GeminiAssessmentClient } from './server/assessments/geminiAssessmentClient';
+import { SchoolAssessmentGenerationService } from './server/assessments/assessmentGenerationService';
+import { SchoolAssessmentError } from './server/assessments/assessmentTypes';
 import { LessonPlanningService } from './server/lessonPlanning/lessonPlanningService';
 import { createLessonPlanningRouter } from './server/lessonPlanning/routes';
 import { AcademicAnalyticsService } from './server/analytics/academicAnalyticsService';
@@ -117,6 +124,8 @@ import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/a
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
 import { createSiratAuthRouter } from './server/authorization/siratRoutes';
+import { createCentralOwnershipRouter } from './server/authorization/centralOwnershipRoutes';
+import { createHrManagementRouter } from './server/hr/routes';
 import { CmagEventHooks } from './server/messaging/eventHooks';
 import { createFeaturesRouter } from './server/features/routes';
 import { createRemedialRouter } from './server/remedial/routes';
@@ -1442,21 +1451,160 @@ app.post('/api/ai/adaptive-remedial', async (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/ai/variable-questions', async (req: Request, res: Response) => {
-  await delegateLegacyAiRoute(req, res, {
-    applicationId: 'CURRICULUM_FLOW',
-    capability: 'QUESTION_BANK_GENERATION',
-    taskType: 'variable_questions'
-  });
-});
+async function handleLegacySchoolAssessmentRoute(
+  req: Request,
+  res: Response,
+  mode: 'variable_questions' | 'secure_exam' | 'exam_builder'
+): Promise<void> {
+  const correlationId = (req as any).correlationId as string | undefined;
+  try {
+    const runtime = getSchoolAssessmentRuntime();
+    if (!runtime) {
+      res.status(503).json({
+        success: false,
+        error:
+          'PostgreSQL persistence is unavailable for school assessment generation. File-based or in-memory fallbacks are disabled.',
+        code: 'ASSESSMENT_PERSISTENCE_UNAVAILABLE',
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
 
-app.post('/api/ai/secure-exam', async (req: Request, res: Response) => {
-  await delegateLegacyAiRoute(req, res, {
-    applicationId: 'CURRICULUM_FLOW',
-    capability: 'EXAMINATION_GENERATION',
-    taskType: 'secure_exam'
-  });
-});
+    const tenant = (req as any).trustedTenantContext;
+    const authorized = (req as any).authorizedPrincipal;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const instanceId =
+      (req as any).applicationInstanceId ||
+      (typeof req.headers['x-application-instance-id'] === 'string'
+        ? req.headers['x-application-instance-id']
+        : '') ||
+      (typeof body.applicationInstanceId === 'string' ? body.applicationInstanceId : '') ||
+      tenant?.applicationInstanceId ||
+      '';
+
+    if (!tenant || !authorized || !instanceId) {
+      res.status(403).json({
+        success: false,
+        error: 'Verified tenant session and school applicationInstanceId are required.',
+        code: 'FORBIDDEN',
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+
+    const schoolId = await runtime.resolveSchoolId(tenant, instanceId);
+    const scopedPermissions = new Set<string>([PERMISSIONS.assessmentsGenerate]);
+    for (const grant of authorized.grants || []) {
+      const matchesInstance =
+        grant.scopes.length === 0 ||
+        grant.scopes.some(
+          (s: { resourceType: string; resourceId: string }) =>
+            s.resourceType === 'application_instance' &&
+            s.resourceId.toLowerCase() === instanceId.toLowerCase()
+        );
+      if (matchesInstance) {
+        for (const p of grant.permissions) scopedPermissions.add(p);
+      }
+    }
+    const actor = {
+      tenant,
+      schoolId,
+      applicationInstanceId: instanceId,
+      userId: authorized.userId || tenant.userId,
+      role: authorized.roles?.[0] || tenant.role || 'teacher',
+      permissions: scopedPermissions
+    };
+
+    const subjectRef = String(body.subjectReferenceId || body.subjectId || body.subjectName || '').trim();
+    const classGrade = String(body.classGradeName || body.classGrade || '').trim();
+    const topicRef = String(body.topicReferenceId || body.topicId || body.topic || '').trim();
+
+    if (mode === 'variable_questions') {
+      const outcome = await runtime.service.generateVariableQuestions(
+        actor,
+        {
+          subjectReferenceId: subjectRef,
+          classGradeName: classGrade,
+          topicReferenceId: topicRef || 'general',
+          ...(typeof body.curriculumVersionId === 'string' ? { curriculumVersionId: body.curriculumVersionId } : {}),
+          variantCount: Number(body.variantCount || body.count || 3),
+          ...(typeof body.idempotencyKey === 'string' ? { idempotencyKey: body.idempotencyKey } : {})
+        },
+        correlationId
+      );
+      res.status(201).json({ success: true, ...outcome, correlationId, timestamp: new Date().toISOString() });
+      return;
+    }
+
+    const category =
+      mode === 'secure_exam'
+        ? ((body.assessmentCategory as any) || 'end_of_term_exam')
+        : ((body.assessmentCategory as any) || 'continuous_assessment');
+
+    const outcome = await runtime.service.generateSchoolAssessment(
+      actor,
+      {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        assessmentCategory: category,
+        examBodyStandard: typeof body.examBodyStandard === 'string' ? (body.examBodyStandard as any) : 'NERDC',
+        subjectReferenceId: subjectRef,
+        classGradeName: classGrade,
+        term: String(body.term || 'First Term'),
+        academicSession: typeof body.academicSession === 'string' ? body.academicSession : '2026/2027',
+        curriculumVersionId: typeof body.curriculumVersionId === 'string' ? body.curriculumVersionId : undefined,
+        topicReferenceIds: Array.isArray(body.topicReferenceIds)
+          ? body.topicReferenceIds.map(String)
+          : topicRef
+          ? [topicRef]
+          : undefined,
+        objectiveCount: Number(body.objectiveCount || (mode === 'secure_exam' ? 5 : 4)),
+        theoryCount: Number(body.theoryCount || (mode === 'secure_exam' ? 2 : 1)),
+        practicalCount: Number(body.practicalCount || 0),
+        durationMinutes: Number(body.durationMinutes || (mode === 'secure_exam' ? 90 : 45)),
+        ...(typeof body.idempotencyKey === 'string' ? { idempotencyKey: body.idempotencyKey } : {})
+      },
+      correlationId
+    );
+    res.status(201).json({ success: true, ...outcome, correlationId, timestamp: new Date().toISOString() });
+  } catch (err) {
+    if (err instanceof SchoolAssessmentError) {
+      res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        code: err.code,
+        ...(err.details ? { details: err.details } : {}),
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'School assessment generation failed.',
+      code: 'INTERNAL_ASSESSMENT_ERROR',
+      correlationId,
+      timestamp: new Date().toISOString()
+    });
+  }
+}
+
+app.post(
+  '/api/ai/variable-questions',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'variable_questions');
+  }
+);
+
+app.post(
+  '/api/ai/secure-exam',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'secure_exam');
+  }
+);
 
 app.post('/api/ai/marking-scheme', async (req: Request, res: Response) => {
   await delegateLegacyAiRoute(req, res, {
@@ -1474,13 +1622,13 @@ app.post(
   }
 );
 
-app.post('/api/ai/exam-builder', async (req: Request, res: Response) => {
-  await delegateLegacyAiRoute(req, res, {
-    applicationId: 'CURRICULUM_FLOW',
-    capability: 'EXAMINATION_GENERATION',
-    taskType: 'exam_builder'
-  });
-});
+app.post(
+  '/api/ai/exam-builder',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'exam_builder');
+  }
+);
 
 app.post('/api/ai/scheme-of-work', async (req: Request, res: Response) => {
   await delegateLegacyAiRoute(req, res, {
@@ -3026,6 +3174,21 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
   });
 }
 
+const getSchoolAssessmentRuntime = () => {
+  const pool = postgresRuntime.getPool();
+  if (!pool) return null;
+  const repository = new PostgresSchoolAssessmentRepository(pool);
+  const textbookProvider = new CentralTextbookRetrievalAdapter(pool);
+  const geminiClient = new GeminiAssessmentClient();
+  const service = new SchoolAssessmentGenerationService(repository, textbookProvider, geminiClient);
+  return {
+    service,
+    repository,
+    resolveSchoolId: (principal: any, instanceId: string) =>
+      repository.resolveSchoolIdForInstance(principal, instanceId)
+  };
+};
+
 app.use(
   '/api/v1',
   createQuestionBankRouter({
@@ -3034,7 +3197,17 @@ app.use(
     rateLimiter: questionBankRateLimiter,
     centralAiGatewayService,
     buildGatewayCallerFromTenantReq,
-    sendAiGatewayError
+    sendAiGatewayError,
+    getSchoolAssessmentRuntime
+  })
+);
+
+app.use(
+  '/api/v1',
+  createSchoolAssessmentRouter({
+    getPool: () => postgresRuntime.getPool(),
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
   })
 );
 
@@ -5362,6 +5535,14 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
   }
 });
 
+app.use(
+  '/api/v1/platform/textbook-governance',
+  createTextbookGovernanceRouter({
+    requireSuperAdmin: requireProvisioningPlatformAdmin,
+    getTextbookService: getCentralTextbookService
+  })
+);
+
 app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   const { tenantId, applicationInstanceId, serviceId, expiresAt } = req.body ?? {};
   const parsedExpiry = typeof expiresAt === 'string' ? new Date(expiresAt) : undefined;
@@ -5822,6 +6003,19 @@ app.use('/api/v1/schools/auth/refresh', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/recovery', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/register', authLoginRateLimiter);
 app.use('/api/v1', siratAuth.router);
+app.use(
+  '/api/v1',
+  createCentralOwnershipRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware
+  })
+);
+
+const hrManagement = createHrManagementRouter({
+  getPool: () => postgresRuntime.getPool(),
+  authorizationMiddleware
+});
+app.use('/api/v1', hrManagement.router);
 
 app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, async (req: Request, res: Response) => {
   try {

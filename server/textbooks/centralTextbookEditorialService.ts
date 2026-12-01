@@ -6,6 +6,9 @@ import { CentralCurriculumRepository } from '../curriculum/centralCurriculumRepo
 import { CentralTextbookError, CentralTextbookRepository } from './centralTextbookRepository';
 import { CentralTextbookCoverageService } from './centralTextbookCoverageService';
 import { TextbookContentValidationAdapter } from './textbookValidationAdapter';
+import { TextbookQualityAssuranceEngine } from './textbookQualityAssuranceEngine';
+import type { TextbookGovernanceRepositoryContract } from './textbookGovernanceRepository';
+import type { IndependentTextbookQaReport } from '../../packages/shared-types/src/textbookGovernance';
 import type {
   CentralTextbookDetail,
   CentralTextbookValidationReport,
@@ -14,13 +17,15 @@ import type {
 
 export class CentralTextbookEditorialService {
   private readonly validator = new TextbookContentValidationAdapter();
+  private readonly qaEngine = new TextbookQualityAssuranceEngine();
   private readonly curriculumPort: CurriculumRetrievalPort;
 
   constructor(
     private readonly pool: DatabasePool,
     private readonly repo: CentralTextbookRepository = new CentralTextbookRepository(pool),
     private readonly coverageService: CentralTextbookCoverageService = new CentralTextbookCoverageService(pool),
-    curriculumPort?: CurriculumRetrievalPort
+    curriculumPort?: CurriculumRetrievalPort,
+    private readonly governanceRepo?: TextbookGovernanceRepositoryContract
   ) {
     this.curriculumPort = curriculumPort || new CurriculumRetrievalAdapter(new CentralCurriculumRepository(pool));
   }
@@ -34,7 +39,7 @@ export class CentralTextbookEditorialService {
   async validateTextbook(
     actor: VerifiedTenantPrincipal,
     textbookId: string
-  ): Promise<CentralTextbookValidationReport> {
+  ): Promise<CentralTextbookValidationReport & { qaReport?: IndependentTextbookQaReport }> {
     this.assertEditorialAdmin(actor);
     const book = await this.repo.getTextbookById(actor, textbookId);
     if (!book) {
@@ -51,6 +56,42 @@ export class CentralTextbookEditorialService {
       requiredTopics = curriculumData.topicsForGrade;
     } catch {
       requiredTopics = [];
+    }
+
+    if (this.governanceRepo) {
+      const resolvedCtx = await this.governanceRepo.getLatestResolvedContextForTextbook(actor, book.id);
+      const illustrations = await this.governanceRepo.getIllustrationsForTextbook(actor, book.id);
+      const qaReport = this.qaEngine.evaluate({
+        textbook: book,
+        requiredTopics,
+        resolvedPolicy: resolvedCtx?.resolvedPolicy || null,
+        governedIllustrations: illustrations,
+        validatedBy: actor.email || actor.userId || 'independent_textbook_qa_engine'
+      });
+      const saved = await this.governanceRepo.saveIndependentQaReport(actor, qaReport, resolvedCtx?.id || null);
+      return {
+        id: saved.id || `qa-${Date.now()}`,
+        textbookId: saved.textbookId,
+        curriculumVersionId: saved.curriculumVersionId,
+        overallPassed: saved.overallPassed,
+        readinessScore: Math.round(saved.weightedScore),
+        weightedScore: saved.weightedScore,
+        qaDecision: saved.qaDecision,
+        dimensionScores: saved.dimensionScores,
+        criticalFailures: saved.criticalFailures,
+        curriculumCoverage: saved.curriculumCoverage,
+        requiresHumanApproval: true,
+        findings: saved.findings as any,
+        summary: {
+          qaDecision: saved.qaDecision,
+          weightedScore: saved.weightedScore,
+          criticalFailureCount: saved.criticalFailures.length,
+          requiresHumanApproval: true
+        },
+        validatedBy: saved.validatedBy,
+        validatedAt: saved.validatedAt,
+        qaReport: saved
+      };
     }
 
     const evaluation = this.validator.validate(book, requiredTopics);
@@ -74,11 +115,14 @@ export class CentralTextbookEditorialService {
 
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const tbRes = await client.query(
-        `SELECT publication_status FROM production.central_textbooks WHERE id = $1`,
+        `SELECT publication_status, is_test_generation FROM production.central_textbooks WHERE id = $1`,
         [textbookId]
       );
       if (tbRes.rowCount === 0) {
         throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
+      }
+      if (tbRes.rows[0].is_test_generation) {
+        throw new CentralTextbookError('VALIDATION_ERROR', 'Controlled test-generation drafts cannot be submitted for publication review.');
       }
       const prevStatus = tbRes.rows[0].publication_status;
       if (prevStatus === 'published') {
@@ -181,11 +225,39 @@ export class CentralTextbookEditorialService {
 
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const tbRes = await client.query(
-        `SELECT publication_status FROM production.central_textbooks WHERE id = $1`,
+        `SELECT publication_status, is_test_generation, provenance_kind, validation_passed, latest_qa_decision
+         FROM production.central_textbooks WHERE id = $1`,
         [textbookId]
       );
       if (tbRes.rowCount === 0) {
         throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
+      }
+      const tbRow = tbRes.rows[0];
+      if (tbRow.is_test_generation) {
+        throw new CentralTextbookError('VALIDATION_ERROR', 'Controlled test-generation drafts cannot be approved for publication.');
+      }
+      if (
+        tbRow.latest_qa_decision &&
+        (tbRow.latest_qa_decision === 'reject' || tbRow.latest_qa_decision === 'correction_required')
+      ) {
+        throw new CentralTextbookError(
+          'VALIDATION_ERROR',
+          `Textbook failed independent QA (${tbRow.latest_qa_decision}). Remediate flagged issues and re-validate before human approval.`
+        );
+      }
+
+      if (this.governanceRepo) {
+        const badIlls = await client.query<{ cnt: string }>(
+          `SELECT count(*)::text AS cnt FROM central_textbooks.textbook_illustrations
+           WHERE textbook_id = $1 AND validation_status IN ('contradiction_detected', 'rejected')`,
+          [textbookId]
+        );
+        if (Number(badIlls.rows[0]?.cnt || 0) > 0) {
+          throw new CentralTextbookError(
+            'VALIDATION_ERROR',
+            'Resolve all illustration visual-verbal contradictions before granting editorial approval.'
+          );
+        }
       }
 
       const secStats = await client.query<{ total: string; rejected: string }>(
@@ -223,6 +295,7 @@ export class CentralTextbookEditorialService {
              publication_status = CASE WHEN publication_status = 'published' THEN 'published' ELSE 'approved' END,
              approved_by = $2,
              approved_at = now(),
+             curriculum_change_review_required = false,
              updated_at = now()
          WHERE id = $1`,
         [textbookId, actorName]
@@ -231,7 +304,7 @@ export class CentralTextbookEditorialService {
         `INSERT INTO production.central_textbook_editorial_reviews
            (textbook_id, reviewer_id, reviewer_role, action, notes, previous_status, new_status)
          VALUES ($1, $2, $3, 'approved', $4, $5, 'approved')`,
-        [textbookId, actorName, actor.role, notes || 'Editorial approval granted.', tbRes.rows[0].publication_status]
+        [textbookId, actorName, actor.role, notes || 'Editorial approval granted.', tbRow.publication_status]
       );
     });
 

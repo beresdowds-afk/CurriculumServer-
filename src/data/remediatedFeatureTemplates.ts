@@ -3,6 +3,7 @@ import type {
   ProvisionableFeatureTemplate,
   RemediatedFeatureId
 } from '../../packages/shared-types/src/provisioningReadiness';
+import { HR_MANAGEMENT_FEATURE_TEMPLATE } from './hrManagementFeatureTemplate';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -50,7 +51,7 @@ export interface CentralStorageServicesSettings {
   enforceMalwareScanHook: boolean;
   retentionDays: number;
   enableVersioning: boolean;
-  allowedConsumerModules: Array<'digital_library' | 'school_finance' | 'school_administration' | 'academic_records' | 'examinations'>;
+  allowedConsumerModules: Array<'digital_library' | 'school_finance' | 'school_administration' | 'academic_records' | 'examinations' | 'hr_management'>;
 }
 
 export function validateCentralStorageServicesSettings(
@@ -80,7 +81,7 @@ export function validateCentralStorageServicesSettings(
   if (!Number.isInteger(retentionDays) || retentionDays < 30 || retentionDays > 3650) {
     errors.push('retentionDays must be an integer between 30 and 3650.');
   }
-  const allowedModules = ['digital_library', 'school_finance', 'school_administration', 'academic_records', 'examinations'];
+  const allowedModules = ['digital_library', 'school_finance', 'school_administration', 'academic_records', 'examinations', 'hr_management'];
   const consumers = Array.isArray(input.allowedConsumerModules) ? input.allowedConsumerModules : [];
   if (consumers.length === 0 || consumers.some(m => typeof m !== 'string' || !allowedModules.includes(m)) ||
       new Set(consumers).size !== consumers.length) {
@@ -1318,7 +1319,8 @@ export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFea
   feat_logistics_boarding_house: BOARDING_HOUSE_TEMPLATE,
   feat_logistics_transportation: SCHOOL_TRANSPORT_TEMPLATE,
   feat_hybrid_edge_synchronisation: HYBRID_EDGE_SYNC_TEMPLATE,
-  feat_quality_assurance: QUALITY_ASSURANCE_TEMPLATE
+  feat_quality_assurance: QUALITY_ASSURANCE_TEMPLATE,
+  feat_hr_management: HR_MANAGEMENT_FEATURE_TEMPLATE
 };
 
 export const ALL_REMEDIATED_FEATURE_TEMPLATES: readonly ProvisionableFeatureTemplate<any>[] =

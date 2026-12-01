@@ -8,6 +8,9 @@ import { PERMISSIONS } from '../authorization/permissions';
 import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import { InstanceQuestionBankError } from './instanceQuestionBankRepository';
 import type { InstanceQuestionBankService } from './instanceQuestionBankService';
+import type { SchoolAssessmentGenerationService } from '../assessments/assessmentGenerationService';
+import { SchoolAssessmentError } from '../assessments/assessmentTypes';
+import type { VerifiedTenantPrincipal as TenantPrincipal } from '../db/tenantContext';
 
 type AuthorizationMiddleware = ReturnType<typeof createAuthorizationMiddleware>;
 
@@ -18,6 +21,10 @@ export interface QuestionBankRouterDeps {
   centralAiGatewayService?: CentralAiGatewayService;
   buildGatewayCallerFromTenantReq?: (req: Request) => AuthenticatedAiCaller;
   sendAiGatewayError?: (res: Response, err: unknown, correlationId?: string) => void;
+  getSchoolAssessmentRuntime?: () => {
+    service: SchoolAssessmentGenerationService;
+    resolveSchoolId: (principal: TenantPrincipal, instanceId: string) => Promise<string>;
+  } | null;
 }
 
 function actorFromReq(req: Request): AuthorizedPrincipal | undefined {
@@ -363,14 +370,85 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
   );
 
   const handleGenerate = (questionKind: 'practical' | 'theory' | 'objective') => async (req: Request, res: Response) => {
-    if (!deps.centralAiGatewayService || !deps.buildGatewayCallerFromTenantReq || !deps.sendAiGatewayError) {
-      res.status(503).json({ success: false, error: 'AI generation service unavailable', code: 'AI_GATEWAY_UNAVAILABLE' });
-      return;
-    }
+    const correlationId = (req as any).correlationId as string | undefined;
     try {
-      const { subjectName, subjectId, classGrade, topic, count, questionType } = req.body ?? {};
-      if (!subjectName || !classGrade) {
-        res.status(400).json({ error: 'Missing required parameters: subjectName, classGrade' });
+      const { subjectName, subjectId, classGrade, topic, topicId, chapterId, sectionId, curriculumVersionId, count, questionType, idempotencyKey } = req.body ?? {};
+      const resolvedSubject = subjectId || subjectName;
+      if (!resolvedSubject || !classGrade) {
+        res.status(400).json({
+          success: false,
+          error: 'Missing required parameters: subjectName (or subjectId) and classGrade',
+          code: 'VALIDATION_ERROR'
+        });
+        return;
+      }
+
+      // Preferred production path: textbook-grounded, cross-school-unique SchoolAssessmentGenerationService
+      const assessmentRuntime = deps.getSchoolAssessmentRuntime?.();
+      if (assessmentRuntime) {
+        const tenant = tenantFromReq(req);
+        const instanceId = instanceIdFromReq(req);
+        const authorized = actorFromReq(req);
+        const schoolId = await assessmentRuntime.resolveSchoolId(tenant, instanceId);
+        const permissions = new Set<string>();
+        for (const grant of authorized?.grants || []) {
+          const matchesInstance =
+            grant.scopes.length === 0 ||
+            grant.scopes.some(
+              s =>
+                s.resourceType === 'application_instance' &&
+                s.resourceId.toLowerCase() === instanceId.toLowerCase()
+            );
+          if (matchesInstance) {
+            for (const p of grant.permissions) permissions.add(p);
+          }
+        }
+        // question_bank.manage callers on legacy generate-* endpoints are granted generation right
+        permissions.add(PERMISSIONS.assessmentsGenerate);
+        const effectiveType =
+          questionKind === 'theory'
+            ? (questionType || 'theory')
+            : questionKind;
+
+        const outcome = await assessmentRuntime.service.generateSchoolQuestions(
+          {
+            tenant,
+            schoolId,
+            applicationInstanceId: instanceId,
+            userId: authorized?.userId || tenant?.userId || 'teacher',
+            role: authorized?.roles?.[0] || tenant?.role || 'teacher',
+            permissions
+          },
+          {
+            subjectReferenceId: String(resolvedSubject),
+            classGradeName: String(classGrade),
+            ...(curriculumVersionId ? { curriculumVersionId: String(curriculumVersionId) } : {}),
+            ...(topicId || topic ? { topicReferenceId: String(topicId || topic) } : {}),
+            ...(chapterId ? { chapterId: String(chapterId) } : {}),
+            ...(sectionId ? { sectionId: String(sectionId) } : {}),
+            questionType: effectiveType,
+            count: Number(count || (questionKind === 'objective' ? 3 : 2)),
+            ...(idempotencyKey ? { idempotencyKey: String(idempotencyKey) } : {})
+          },
+          correlationId
+        );
+
+        res.json({
+          success: true,
+          count: outcome.questions.length,
+          questions: outcome.questions,
+          job: outcome.job,
+          textbookGrounding: outcome.textbookGrounding,
+          uniquenessReport: outcome.uniquenessReport,
+          reviewRequired: true,
+          correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
+
+      if (!deps.centralAiGatewayService || !deps.buildGatewayCallerFromTenantReq || !deps.sendAiGatewayError) {
+        res.status(503).json({ success: false, error: 'AI generation service unavailable', code: 'AI_GATEWAY_UNAVAILABLE' });
         return;
       }
       const caller = deps.buildGatewayCallerFromTenantReq(req);
@@ -389,7 +467,7 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
           tenantId: caller.tenantId || undefined,
           applicationInstanceId: caller.applicationInstanceId || undefined,
           payload: {
-            subjectName,
+            subjectName: resolvedSubject,
             classGrade,
             topic: topic || (questionKind === 'practical' ? 'Laboratory Practical' : questionKind === 'objective' ? 'General Core Topics' : 'Core Curriculum'),
             count: count || (questionKind === 'objective' ? 3 : 2),
@@ -397,7 +475,7 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
             schoolVariationSeed,
             originalityDirective: `Generate original, school-specific assessment items uniquely tailored for instance variation ${schoolVariationSeed}. Do not reuse canned questions verbatim.`
           },
-          correlationId: (req as any).correlationId
+          correlationId
         }
       });
 
@@ -446,8 +524,19 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
         usage: gatewayResult.usage
       });
     } catch (err) {
-      if (err instanceof Error && err.name === 'AiGatewayError') {
-        deps.sendAiGatewayError(res, err, (req as any).correlationId);
+      if (err instanceof SchoolAssessmentError) {
+        res.status(err.statusCode).json({
+          success: false,
+          error: err.message,
+          code: err.code,
+          ...(err.details ? { details: err.details } : {}),
+          correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
+      if (err instanceof Error && err.name === 'AiGatewayError' && deps.sendAiGatewayError) {
+        deps.sendAiGatewayError(res, err, correlationId);
         return;
       }
       handleInstanceQuestionBankError(req, res, err, `Failed to generate ${questionKind} questions`);

@@ -29,6 +29,16 @@ import { PRODUCTION_CAPABILITIES, capabilityActivationProblems } from '../capabi
 import { getCentralSharedService } from '../sharedServices/registry';
 import { discoverMigrations } from '../db/migrations';
 import type { DatabasePool } from '../db/postgres';
+import {
+  ALL_CANONICAL_FEATURES_AND_FOUNDATION,
+  evaluateCanonicalFeatureEvidenceReadiness,
+  getCanonicalFeatureDefinition,
+  resolveToCanonicalIdentity
+} from '../../src/data/canonicalSchoolFeatureCatalog';
+import type {
+  CanonicalFeatureOrFoundationId,
+  DerivedCanonicalReadiness
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
   feat_bursary_billing: [
@@ -44,7 +54,8 @@ const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
   feat_custom_domain_whitelabel: ['custom_domain_whitelabel'],
   feat_hybrid_edge_synchronisation: ['hybrid_edge_synchronisation'],
   feat_central_storage_services: ['central_storage_services'],
-  feat_payment_provider_connectivity: ['payment_provider_connectivity']
+  feat_payment_provider_connectivity: ['payment_provider_connectivity'],
+  feat_hr_management: ['hr_management_public_portal', 'hr_management_school_suite']
 };
 
 export interface EvaluateReadinessOptions {
@@ -1027,5 +1038,87 @@ export async function evaluateAllSevenFeaturesReadiness(
       evaluateSevenFeatureReadiness(tpl.featureId as SevenRemediatedFeatureId, options)
     )
   );
+}
+
+export interface CanonicalFeatureRepoReadinessReport extends DerivedCanonicalReadiness {
+  inputId: string;
+  wasRetiredAlias: boolean;
+  migrationsVerifiedOnDisk: boolean;
+  acceptanceTestsVerifiedOnDisk: boolean;
+  missingDiskArtifacts: string[];
+  evaluatedAt: string;
+}
+
+/**
+ * Authoritative canonical feature readiness check combining registry evidence with
+ * real on-disk migration and acceptance-test artifact verification.
+ * Flags (`publishedFlag`, `provisionableFlag`) can NEVER bypass missing evidence.
+ */
+export async function evaluateCanonicalFeatureReadiness(
+  featureIdOrAlias: string,
+  options: EvaluateReadinessOptions = {}
+): Promise<CanonicalFeatureRepoReadinessReport | null> {
+  const resolved = resolveToCanonicalIdentity(featureIdOrAlias);
+  if (!resolved.found || !resolved.canonicalId || resolved.destinationKind === 'central_service') {
+    return null;
+  }
+  const def = getCanonicalFeatureDefinition(resolved.canonicalId);
+  if (!def) return null;
+
+  const root = options.workspaceRoot || process.cwd();
+  const discovered = await discoverMigrations(path.resolve(root, 'src/db/migrations')).catch(() => []);
+  const migrationVersions = new Set(discovered.map(m => m.version));
+
+  const missingDiskArtifacts: string[] = [];
+  for (const version of def.dataBoundary.requiredMigrations) {
+    if (!migrationVersions.has(version)) {
+      missingDiskArtifacts.push(`migration:${String(version).padStart(3, '0')}`);
+    }
+  }
+  for (const testRelPath of def.acceptanceTests) {
+    if (!existsSync(path.resolve(root, testRelPath))) {
+      missingDiskArtifacts.push(`test:${testRelPath}`);
+    }
+  }
+
+  const evidenceEval = evaluateCanonicalFeatureEvidenceReadiness(def);
+  const migrationsVerifiedOnDisk = def.dataBoundary.requiredMigrations.every(v => migrationVersions.has(v));
+  const acceptanceTestsVerifiedOnDisk = def.acceptanceTests.every(p => existsSync(path.resolve(root, p)));
+
+  const blockingReasons = [...evidenceEval.blockingReasons];
+  if (!migrationsVerifiedOnDisk) {
+    blockingReasons.push(`Missing required SQL migrations on disk for '${def.canonicalId}'.`);
+  }
+  if (!acceptanceTestsVerifiedOnDisk) {
+    blockingReasons.push(`Missing acceptance test files on disk for '${def.canonicalId}'.`);
+  }
+
+  const productionProvisioningAllowed =
+    evidenceEval.productionProvisioningAllowed &&
+    migrationsVerifiedOnDisk &&
+    acceptanceTestsVerifiedOnDisk;
+
+  return {
+    ...evidenceEval,
+    productionProvisioningAllowed,
+    blockingReasons: [...new Set(blockingReasons)],
+    inputId: featureIdOrAlias,
+    wasRetiredAlias: resolved.wasRetiredAlias,
+    migrationsVerifiedOnDisk,
+    acceptanceTestsVerifiedOnDisk,
+    missingDiskArtifacts,
+    evaluatedAt: new Date().toISOString()
+  };
+}
+
+export async function evaluateAllCanonicalFeaturesReadiness(
+  options: EvaluateReadinessOptions = {}
+): Promise<CanonicalFeatureRepoReadinessReport[]> {
+  const results = await Promise.all(
+    ALL_CANONICAL_FEATURES_AND_FOUNDATION.map(def =>
+      evaluateCanonicalFeatureReadiness(def.canonicalId as CanonicalFeatureOrFoundationId, options)
+    )
+  );
+  return results.filter((r): r is CanonicalFeatureRepoReadinessReport => r !== null);
 }
 

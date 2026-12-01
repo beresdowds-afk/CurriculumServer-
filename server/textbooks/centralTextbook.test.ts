@@ -474,8 +474,8 @@ test('CentralTextbookPublishingService enforces editorial approval before publis
 
 test('CentralTextbookEditorialService blocks empty approvals and requires central editorial admin role', async () => {
   const { pool } = createPool(sql => {
-    if (sql.includes('SELECT publication_status FROM production.central_textbooks')) {
-      return { rows: [{ publication_status: 'in_review' }] };
+    if (sql.includes('SELECT publication_status') && sql.includes('FROM production.central_textbooks')) {
+      return { rows: [{ publication_status: 'in_review', is_test_generation: false, provenance_kind: 'editorial_authored', validation_passed: true, latest_qa_decision: null }] };
     }
     if (sql.includes('FROM production.central_textbook_sections')) {
       return { rows: [{ total: '0', rejected: '0' }] };

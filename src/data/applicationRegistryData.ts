@@ -1095,6 +1095,96 @@ export const INITIAL_REGISTERED_FEATURES: RegisteredFeature[] = [
       'designed', 'implemented', 'database_migrated', 'api_operational',
       'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
     ]
+  },
+  {
+    featureId: 'feat_hr_management',
+    name: 'Human Resource Management Suite (CF-HR)',
+    description: 'School-instance-owned end-to-end HR management suite covering branded public recruitment portal, 12-stage human-gated hiring workflow, interviews and assessments, offers and onboarding into production.staff, scanned personnel documents, immutable employment lifecycle history, Principal staff assignments, school-provisioned HR email/messaging, 15 HR reports, and immutable school-local audit logs. Strictly zero Central IAM or CMAG dependencies.',
+    applicationAssociation: 'app_curriculum_flow',
+    dependencies: ['feat_school_administration_identity', 'feat_central_storage_services'],
+    requiredPermissions: [
+      'hr.config.read',
+      'hr.config.manage',
+      'hr.recruitment.read',
+      'hr.recruitment.manage',
+      'hr.applicants.read',
+      'hr.applicants.manage',
+      'hr.interviews.manage',
+      'hr.interviews.assess',
+      'hr.appointments.approve',
+      'hr.employees.read',
+      'hr.employees.manage',
+      'hr.directory.read',
+      'hr.documents.read',
+      'hr.documents.manage',
+      'hr.lifecycle.manage',
+      'hr.confidential.manage',
+      'hr.assignments.approve',
+      'hr.communications.manage',
+      'hr.reports.read',
+      'hr.audit.read'
+    ],
+    apiDependencies: [
+      '/api/v1/hr/public/:applicationInstanceId/portal',
+      '/api/v1/hr/public/:applicationInstanceId/applications',
+      '/api/v1/hr/config',
+      '/api/v1/hr/vacancies',
+      '/api/v1/hr/applications',
+      '/api/v1/hr/interviews',
+      '/api/v1/hr/offers',
+      '/api/v1/hr/employees',
+      '/api/v1/hr/directory',
+      '/api/v1/hr/documents',
+      '/api/v1/hr/lifecycle/transitions',
+      '/api/v1/hr/lifecycle/separations',
+      '/api/v1/hr/assignments',
+      '/api/v1/hr/communications/channels',
+      '/api/v1/hr/communications/send',
+      '/api/v1/hr/reports',
+      '/api/v1/hr/audit'
+    ],
+    databaseRequirements: [
+      'production.hr_school_configurations',
+      'production.hr_job_positions',
+      'production.hr_recruitment_campaigns',
+      'production.hr_vacancies',
+      'production.hr_applicants',
+      'production.hr_applications',
+      'production.hr_application_documents',
+      'production.hr_interviews',
+      'production.hr_interview_assessments',
+      'production.hr_employment_offers',
+      'production.hr_onboarding_records',
+      'production.hr_employee_documents',
+      'production.hr_employment_contracts',
+      'production.hr_employment_history',
+      'production.hr_staff_assignments',
+      'production.hr_probation_records',
+      'production.hr_leave_records',
+      'production.hr_training_records',
+      'production.hr_performance_appraisals',
+      'production.hr_disciplinary_records',
+      'production.hr_separation_records',
+      'production.hr_communication_channels',
+      'production.hr_communication_templates',
+      'production.hr_communication_logs',
+      'production.hr_audit_logs'
+    ],
+    storageRequirements: ['school_isolated_hr_documents_bucket'],
+    configOptions: {
+      templateId: 'curriculum-flow-hr-management',
+      templateVersion: '1.0.0',
+      strictSchoolInstanceOwnership: true,
+      centralIamDependencyAllowed: false,
+      cmagDependencyAllowed: false
+    },
+    version: '1.0.0',
+    availabilityStatus: 'available',
+    honestyStatus: 'fully_implemented',
+    readiness: [
+      'designed', 'implemented', 'database_migrated', 'api_operational',
+      'authorization_verified', 'acceptance_tested', 'provisionable', 'production_approved'
+    ]
   }
 ];
 
@@ -1202,3 +1292,17 @@ export function validateProvisionableFeatures(
 
   return { valid: errors.length === 0, errors: [...new Set(errors)] };
 }
+
+export {
+  ALL_CANONICAL_FEATURES_AND_FOUNDATION,
+  CANONICAL_APPLICATION_OWNERSHIP_MAP,
+  CANONICAL_CENTRAL_SERVICES,
+  CANONICAL_FEATURE_SUITES,
+  CANONICAL_FOUNDATION_DEFINITION,
+  CANONICAL_SCHOOL_FEATURES,
+  RETIRED_FEATURE_CONSOLIDATION_MAP,
+  evaluateCanonicalFeatureEvidenceReadiness,
+  getCanonicalFeatureDefinition,
+  getRetiredFeatureConsolidation,
+  resolveToCanonicalIdentity
+} from './canonicalSchoolFeatureCatalog';

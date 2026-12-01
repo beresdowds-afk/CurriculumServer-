@@ -16,7 +16,15 @@ import {
   type SiratAuthMethod
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import type { ApplicationBuilderConfigurationV1 } from '../../packages/shared-types/src/apiContracts';
-import { CENTRAL_SHARED_SERVICE_IDS } from '../../packages/shared-types/src/sharedServiceContracts';
+import {
+  CANONICAL_CENTRAL_SERVICE_IDS,
+  CENTRAL_SHARED_SERVICE_IDS
+} from '../../packages/shared-types/src/sharedServiceContracts';
+import { isCanonicalFeatureOrFoundationId } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import {
+  getCanonicalFeatureDefinition,
+  validateCanonicalFeatureConfiguration
+} from './canonicalSchoolFeatureCatalog';
 import {
   LOGISTICS_FEATURE_TEMPLATE,
   validateLogisticsFeatureConfiguration
@@ -67,6 +75,10 @@ import {
   validateStudentRegistrationSettings,
   validateTeacherDeliveryTrackingSettings
 } from './sevenFeatureTemplates';
+import {
+  HR_MANAGEMENT_FEATURE_TEMPLATE,
+  validateHrManagementSettings
+} from './hrManagementFeatureTemplate';
 
 export const APPLICATION_CONFIGURATION_CONTRACT_VERSION = 1;
 
@@ -264,6 +276,14 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     versions: [ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.templateVersion],
     status: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.status,
     provisionable: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: HR_MANAGEMENT_FEATURE_TEMPLATE.applicationId,
+    featureId: HR_MANAGEMENT_FEATURE_TEMPLATE.featureId,
+    templateId: HR_MANAGEMENT_FEATURE_TEMPLATE.templateId,
+    versions: [HR_MANAGEMENT_FEATURE_TEMPLATE.templateVersion],
+    status: HR_MANAGEMENT_FEATURE_TEMPLATE.status,
+    provisionable: HR_MANAGEMENT_FEATURE_TEMPLATE.provisionable
   }
 ];
 
@@ -336,7 +356,8 @@ export function validateApplicationInstanceConfiguration(
     if (serviceDependencies !== undefined) {
       if (!Array.isArray(serviceDependencies) ||
           serviceDependencies.some(id => typeof id !== 'string' ||
-            !CENTRAL_SHARED_SERVICE_IDS.includes(id as typeof CENTRAL_SHARED_SERVICE_IDS[number])) ||
+            (!CENTRAL_SHARED_SERVICE_IDS.includes(id as typeof CENTRAL_SHARED_SERVICE_IDS[number]) &&
+              !CANONICAL_CENTRAL_SERVICE_IDS.includes(id as typeof CANONICAL_CENTRAL_SERVICE_IDS[number]))) ||
           new Set(serviceDependencies).size !== serviceDependencies.length) {
         errors.push('Central service dependencies must be unique registered central service identifiers.');
       }
@@ -385,6 +406,20 @@ export function validateApplicationInstanceConfiguration(
       continue;
     }
     const featureConfiguration = rawFeatureConfiguration;
+    if (isCanonicalFeatureOrFoundationId(featureId)) {
+      const canonicalDef = getCanonicalFeatureDefinition(featureId);
+      if (
+        !canonicalDef ||
+        canonicalDef.provisioningRequirements.templateId !== featureConfiguration.templateId ||
+        canonicalDef.provisioningRequirements.templateVersion !== featureConfiguration.templateVersion
+      ) {
+        errors.push(`Unsupported canonical feature configuration '${featureId}'.`);
+        continue;
+      }
+      const canonicalValidation = validateCanonicalFeatureConfiguration(featureId, featureConfiguration.settings);
+      errors.push(...canonicalValidation.errors);
+      continue;
+    }
     const featureTemplate = APPLICATION_FEATURE_TEMPLATE_REGISTRY.find(template =>
       template.applicationId === config.applicationId &&
       template.featureId === featureId &&
@@ -461,6 +496,10 @@ export function validateApplicationInstanceConfiguration(
     }
     if (featureId === ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.featureId) {
       errors.push(...validateAcademicAnalyticsSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === HR_MANAGEMENT_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateHrManagementSettings(featureConfiguration.settings).errors);
       continue;
     }
     const logistics = validateLogisticsFeatureConfiguration(featureConfiguration.settings);
@@ -563,3 +602,5 @@ export function isCapabilityEnabled(
       INITIAL_REGISTERED_FEATURES.find(f => f.featureId === canonicalFeatureId(capabilityId))!
     ).productionReady;
 }
+
+export { composeSchoolApplicationProvisioning } from './provisioningCompositionEngine';

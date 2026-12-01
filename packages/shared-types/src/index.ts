@@ -21,8 +21,11 @@ export type { QuestionType as AcademicQuestionType } from '../../../src/types/te
 export * from './apiContracts';
 export * from './schoolAdministrationTemplate';
 export * from './schoolInstanceAuthTemplate';
+export * from './hrManagement';
 export * from './academicRecords';
 export * from '../../../src/types/storageAndDatabase';
 export * from '../../../src/types/applicationRegistry';
 export * from '../../../src/types/iiapEngine';
 export * from './aiGatewayContracts';
+export * from './sharedServiceContracts';
+export * from './canonicalSchoolFeatureArchitecture';

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { UserProfile, QuestionBankItem } from '../types';
 import { MOCK_QUESTION_BANK, MOCK_USERS } from '../data/curriculumFlowData';
-import { aiGatewayClient } from '../services/aiGatewayClient';
+import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   Layers, 
   Sparkles, 
@@ -15,7 +16,8 @@ import {
   BookOpen, 
   HelpCircle,
   Award,
-  FlaskConical
+  FlaskConical,
+  AlertTriangle
 } from 'lucide-react';
 
 interface QuestionBankTabProps {
@@ -27,12 +29,23 @@ interface QuestionBankTabProps {
 
 export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
   currentUser = MOCK_USERS[0],
-  questionBank = MOCK_QUESTION_BANK,
+  questionBank: propQuestionBank,
   onAddQuestion = (_item: QuestionBankItem) => {},
   onOpenExamBuilder = (_item?: any) => {}
 }) => {
+  const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
+  const [serverQuestions, setServerQuestions] = useState<QuestionBankItem[]>([]);
+  const [statusMessage, setStatusMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [isGeneratingBank, setIsGeneratingBank] = useState(false);
+
+  const questionBank: QuestionBankItem[] =
+    isAuthenticated && serverQuestions.length > 0
+      ? serverQuestions
+      : propQuestionBank || (isAuthenticated ? [] : MOCK_QUESTION_BANK);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
+  const [selectedType, setSelectedType] = useState<string>('all');
   const [selectedCognitive, setSelectedCognitive] = useState<string>('all');
   const [activeQuestionId, setActiveQuestionId] = useState<string>(questionBank[0]?.id || '');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -41,14 +54,63 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
   const [isGeneratingVariants, setIsGeneratingVariants] = useState(false);
   const [generatedVariants, setGeneratedVariants] = useState<any[] | null>(null);
 
+  const mapServerItem = (q: any): QuestionBankItem => ({
+    id: q.id,
+    subject: q.subjectReferenceId || q.subject || 'General Mathematics',
+    subjectName: q.subjectReferenceId || q.subjectName || 'General Mathematics',
+    classGrade: q.classGradeName || q.classGrade || 'JSS 2',
+    topic: q.topicReferenceId || q.topic || 'Core Topic',
+    topicTitle: q.topicReferenceId || q.topicTitle || 'Core Topic',
+    learningObjective: Array.isArray(q.learningObjectiveIds) ? q.learningObjectiveIds.join(', ') : '',
+    curriculumObjective: q.textbookTitle ? `${q.textbookTitle} (${q.chapterTitle || 'Approved Chapter'})` : 'NERDC Approved Curriculum',
+    type: q.questionType || 'objective',
+    questionType: q.questionType || 'objective',
+    prompt: q.stem,
+    questionText: q.stem,
+    options: Array.isArray(q.options) ? q.options : undefined,
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    marks: q.marks || 2,
+    difficulty: q.difficulty || 'Medium',
+    cognitiveLevel: q.cognitiveDemand || 'Applying',
+    bloomsLevel: q.cognitiveDemand || 'Applying',
+    reviewStatus: q.reviewStatus || 'pending_review',
+    sourceType: q.sourceType || 'ai_practice'
+  } as unknown as QuestionBankItem);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    schoolAssessmentApiClient
+      .listSchoolQuestionBank()
+      .then((items) => {
+        if (!active) return;
+        const mapped = items.map(mapServerItem);
+        setServerQuestions(mapped);
+        if (mapped[0]?.id) setActiveQuestionId(mapped[0].id);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setStatusMessage({
+          kind: 'error',
+          text: err?.error || err?.message || 'Unable to load school question bank from PostgreSQL.'
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   const filteredQuestions = questionBank.filter((q) => {
     const subj = q.subjectName || q.subject;
+    const qType = q.type || q.questionType;
     const cog = q.cognitiveLevel || q.bloomsLevel;
-    const promptText = q.prompt || q.questionText;
-    const topicText = q.topicTitle || q.topic;
-    const objText = q.learningObjective || q.curriculumObjective;
+    const promptText = q.prompt || q.questionText || '';
+    const topicText = q.topicTitle || q.topic || '';
+    const objText = q.learningObjective || q.curriculumObjective || '';
 
     if (selectedSubject !== 'all' && subj !== selectedSubject) return false;
+    if (selectedType !== 'all' && String(qType).toLowerCase() !== selectedType) return false;
     if (selectedCognitive !== 'all' && cog !== selectedCognitive) return false;
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -68,36 +130,75 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const handleGenerateTextbookQuestions = async (questionType: 'objective' | 'theory' | 'practical') => {
+    setIsGeneratingBank(true);
+    setStatusMessage(null);
+    const subjectRef = selectedSubject === 'all' ? 'General Mathematics' : selectedSubject;
+    try {
+      const res = await schoolAssessmentApiClient.generateQuestions({
+        subjectReferenceId: subjectRef,
+        classGradeName: activeQuestion?.classGrade || 'JSS 2',
+        questionType,
+        count: questionType === 'objective' ? 3 : 2
+      });
+      const mapped = res.questions.map(mapServerItem);
+      setServerQuestions(prev => [...mapped, ...prev]);
+      mapped.forEach(q => onAddQuestion(q));
+      if (mapped[0]?.id) setActiveQuestionId(mapped[0].id);
+      setStatusMessage({
+        kind: 'success',
+        text: `Generated ${mapped.length} school-unique ${questionType} question(s) grounded in "${res.textbookGrounding.textbookTitle}" (pending review; ${res.uniquenessReport.duplicateRejections} duplicate(s) filtered).`
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        kind: 'error',
+        text: err?.error || err?.message || `Failed to generate ${questionType} questions.`
+      });
+    } finally {
+      setIsGeneratingBank(false);
+    }
+  };
+
   const handleGenerateVariations = async (item: QuestionBankItem) => {
     setIsGeneratingVariants(true);
     setGeneratedVariants(null);
+    setStatusMessage(null);
 
     const subj = item.subjectName || item.subject;
     const topic = item.topicTitle || item.topic;
-    const obj = item.learningObjective || item.curriculumObjective;
-    const promptText = item.prompt || item.questionText;
     const qType = item.type || item.questionType;
 
     try {
-      const result = await aiGatewayClient.generateAssessment<{ variants?: any[]; variations?: any[] }>({
-        applicationId: 'CURRICULUM_FLOW',
-        capability: 'QUESTION_BANK_GENERATION',
-        taskType: 'variable_questions',
-        payload: {
-          subjectName: subj,
-          classGrade: item.classGrade,
-          topicTitle: topic,
-          learningObjective: obj,
-          baseQuestionPrompt: promptText,
-          questionType: qType,
-          variantCount: 3
-        }
+      const result = await schoolAssessmentApiClient.generateVariableQuestions({
+        subjectReferenceId: subj,
+        classGradeName: item.classGrade,
+        topicReferenceId: topic,
+        questionType: (qType as any) || 'calculation',
+        variantCount: 3
       });
 
-      const data = result.data;
-      setGeneratedVariants(data?.variations || data?.variants || []);
-    } catch (err) {
-      console.error('Variable question error:', err);
+      const mapped = result.questions.map(mapServerItem);
+      setGeneratedVariants(
+        result.questions.map((q, idx) => ({
+          variantLabel: `Form ${String.fromCharCode(65 + idx)}`,
+          questionText: q.stem,
+          correctAnswer: q.correctAnswer,
+          explanation: q.explanation,
+          textbookTitle: q.textbookTitle,
+          reviewStatus: q.reviewStatus
+        }))
+      );
+      setServerQuestions(prev => [...mapped, ...prev]);
+      mapped.forEach(q => onAddQuestion(q));
+      setStatusMessage({
+        kind: 'success',
+        text: `Generated ${result.questions.length} school-unique variable forms grounded in "${result.textbookGrounding.textbookTitle}" (pending review).`
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        kind: 'error',
+        text: err?.error || err?.message || 'Variable question generation failed.'
+      });
     } finally {
       setIsGeneratingVariants(false);
     }
@@ -121,50 +222,53 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs px-3 py-1.5 rounded-xl bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-medium">
-              {questionBank.length} Standardized Items
+              {questionBank.length} School-Owned Items
             </span>
             <button
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/v1/question-bank/seed-theory-questions', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.success && data.questions) {
-                    data.questions.forEach((q: any) => onAddQuestion(q));
-                    alert(`Successfully seeded ${data.questions.length} WAEC/NECO theory and practical questions!`);
-                  }
-                } catch (e) {
-                  console.error(e);
-                  alert('Failed to seed theory questions');
-                }
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('objective')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-sky-300 border border-sky-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Seed WAEC Theory Bank</span>
+              <span>Generate Objectives (Gemini)</span>
             </button>
             <button
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/v1/question-bank/seed-practical-questions', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.success && data.questions) {
-                    data.questions.forEach((q: any) => onAddQuestion(q));
-                    alert(`Successfully seeded ${data.questions.length} WAEC/NECO practical questions!`);
-                  }
-                } catch (e) {
-                  console.error(e);
-                  alert('Failed to seed practical questions');
-                }
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-teal-400 border border-teal-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('theory')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-emerald-400 border border-emerald-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Generate Theory (Gemini)</span>
+            </button>
+            <button
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('practical')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-teal-400 border border-teal-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
             >
               <FlaskConical className="w-3.5 h-3.5" />
-              <span>Seed WAEC Practical Bank</span>
+              <span>Generate Practical (Gemini)</span>
             </button>
           </div>
         </div>
+
+        {statusMessage && (
+          <div
+            className={`mt-4 px-4 py-3 rounded-xl border text-xs flex items-start gap-2 ${
+              statusMessage.kind === 'error'
+                ? 'bg-red-950/50 border-red-800/80 text-red-200'
+                : 'bg-emerald-950/50 border-emerald-800/80 text-emerald-200'
+            }`}
+          >
+            {statusMessage.kind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+            )}
+            <span>{statusMessage.text}</span>
+          </div>
+        )}
 
         {/* Filter Controls */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800 text-xs">
@@ -189,13 +293,15 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
           <div>
             <label className="text-slate-400 font-medium block mb-1">Question Type</label>
             <select
-              value={(selectedCognitive as any)}
-              onChange={(e) => setSelectedCognitive(e.target.value)}
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value)}
               className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="all">All Formats (Objective & Theory)</option>
               <option value="objective">Objective (MCQ)</option>
+              <option value="short_answer">Short Answer</option>
               <option value="theory">Theory & Structured</option>
+              <option value="calculation">Calculation</option>
               <option value="practical">Practical & Alternatives</option>
             </select>
           </div>

@@ -52,12 +52,13 @@ const defaultGeminiTransport: GeminiTransport = {
           httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
         });
 
+    const isGemini4 = /^gemini-4/i.test(params.model.trim());
     const response = await client.models.generateContent({
       model: params.model,
       contents: params.contents,
       config: {
         systemInstruction: params.config.systemInstruction,
-        temperature: params.config.temperature,
+        ...(isGemini4 ? {} : { temperature: params.config.temperature }),
         ...(params.config.responseMimeType ? { responseMimeType: params.config.responseMimeType } : {}),
         ...(params.config.responseSchema ? { responseSchema: params.config.responseSchema } : {}),
         ...(params.signal ? { abortSignal: params.signal } : {})

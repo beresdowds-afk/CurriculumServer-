@@ -1,3 +1,9 @@
+import type {
+  IndependentTextbookQaReport,
+  ResolvedEffectiveTextbookPolicy,
+  TextbookGenerationPolicyRecord,
+  TextbookPolicyRulesPayload
+} from '../../packages/shared-types/src/textbookGovernance';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
@@ -15,6 +21,13 @@ import {
   type TextbookAiAdapter
 } from './geminiTextbookAdapter';
 import { TextbookContentValidationAdapter } from './textbookValidationAdapter';
+import {
+  buildCurriculumSnapshotChecksum,
+  compileDynamicGeminiTextbookInstructions,
+  resolveEffectiveTextbookPolicy
+} from './textbookPolicyEngine';
+import { TextbookQualityAssuranceEngine } from './textbookQualityAssuranceEngine';
+import type { TextbookGovernanceRepositoryContract } from './textbookGovernanceRepository';
 import type {
   CentralTextbookChapterRecord,
   CentralTextbookDetail,
@@ -32,16 +45,17 @@ function isCurriculumRetrievalPort(candidate: unknown): candidate is CurriculumR
 }
 
 /**
- * Curriculum-Grounded Central Textbook Generation Service.
+ * Curriculum-Grounded & Policy-Governed Central Textbook Generation Service.
  * - Retrieves curriculum strictly via CurriculumRetrievalPort (zero cross-domain curriculum SQL).
- * - Enforces approved + published curriculum gate prior to initiating AI generation.
- * - Uses idempotency keys to prevent accidental duplicate generation jobs.
- * - Persists Gemini model/prompt/config metadata, glossaries, illustrations, citations, and validation reports.
- * - Never auto-publishes generated textbooks (leaves them as 'draft' or 'generated' with pending editorial approval).
+ * - Resolves Super Admin policy hierarchy (Global -> Class-Level -> Subject-and-Class) before generation.
+ * - Dynamically compiles Gemini system instructions from active policies and fences retrieved NERDC data.
+ * - Persists resolved policy contexts, Gemini provenance, glossaries, illustrations, citations, and 7-dimension QA reports.
+ * - Never auto-publishes or auto-approves generated textbooks; supports controlled test generations and targeted section remediation.
  */
 export class CentralTextbookGenerationService {
   private readonly curriculumPort: CurriculumRetrievalPort;
-  private readonly validator = new TextbookContentValidationAdapter();
+  private readonly legacyValidator = new TextbookContentValidationAdapter();
+  private readonly qaEngine = new TextbookQualityAssuranceEngine();
 
   constructor(
     private readonly pool: DatabasePool,
@@ -53,7 +67,8 @@ export class CentralTextbookGenerationService {
         ? curriculumSource
         : new CurriculumRetrievalAdapter(curriculumSource)
     ),
-    private readonly aiAdapter: TextbookAiAdapter = new GeminiTextbookOperationalAdapter()
+    private readonly aiAdapter: TextbookAiAdapter = new GeminiTextbookOperationalAdapter(),
+    private readonly governanceRepo?: TextbookGovernanceRepositoryContract
   ) {
     this.curriculumPort = isCurriculumRetrievalPort(curriculumSource)
       ? curriculumSource
@@ -64,6 +79,183 @@ export class CentralTextbookGenerationService {
     if (actor.role !== 'super_admin') {
       throw new CentralTextbookError('FORBIDDEN', 'Only central editorial administrators may initiate textbook generation.');
     }
+  }
+
+  private async resolvePolicyForScope(
+    actor: VerifiedTenantPrincipal,
+    scope: {
+      educationLevelId: string;
+      educationLevelName: string;
+      classGradeId: string;
+      classGradeName: string;
+      subjectId: string;
+      subjectName: string;
+      curriculumVersionId: string;
+      academicSession?: string;
+      candidateSubjectRules?: TextbookPolicyRulesPayload;
+    }
+  ): Promise<ResolvedEffectiveTextbookPolicy | null> {
+    if (!this.governanceRepo) return null;
+
+    const applicable = await this.governanceRepo.findApplicablePoliciesForScope(actor, {
+      educationLevelId: scope.educationLevelId,
+      classGradeId: scope.classGradeId,
+      subjectId: scope.subjectId,
+      curriculumVersionId: scope.curriculumVersionId,
+      academicSession: scope.academicSession
+    });
+
+    let effectiveSubjectPolicy: TextbookGenerationPolicyRecord | null = applicable.subjectClassPolicy;
+    if (scope.candidateSubjectRules) {
+      const nowIso = new Date().toISOString();
+      effectiveSubjectPolicy = {
+        id: applicable.subjectClassPolicy?.id || 'candidate-preview-policy',
+        scopeLevel: 'subject_class',
+        educationLevelId: scope.educationLevelId,
+        educationLevelName: scope.educationLevelName,
+        classGradeId: scope.classGradeId,
+        classGradeName: scope.classGradeName,
+        subjectId: scope.subjectId,
+        subjectName: scope.subjectName,
+        curriculumVersionId: scope.curriculumVersionId,
+        academicSession: scope.academicSession || '',
+        policyCode: applicable.subjectClassPolicy?.policyCode || 'CANDIDATE-PREVIEW',
+        title: applicable.subjectClassPolicy?.title || `Candidate Policy for ${scope.subjectName} (${scope.classGradeName})`,
+        enabled: true,
+        activeVersionId: 'candidate-preview-version',
+        currentVersionNumber: (applicable.subjectClassPolicy?.currentVersionNumber || 0) + 1,
+        activeVersion: {
+          id: 'candidate-preview-version',
+          policyId: applicable.subjectClassPolicy?.id || 'candidate-preview-policy',
+          versionNumber: (applicable.subjectClassPolicy?.currentVersionNumber || 0) + 1,
+          previousVersionId: applicable.subjectClassPolicy?.activeVersionId || null,
+          status: 'draft',
+          rules: scope.candidateSubjectRules,
+          changedFields: ['candidate_preview'],
+          changeReason: 'Controlled Super Admin policy preview / test generation',
+          createdBy: actor.email || actor.userId || 'super_admin',
+          createdAt: nowIso
+        },
+        createdBy: actor.email || actor.userId || 'super_admin',
+        updatedBy: actor.email || actor.userId || 'super_admin',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+    }
+
+    return resolveEffectiveTextbookPolicy({
+      educationLevelId: scope.educationLevelId,
+      educationLevelName: scope.educationLevelName,
+      classGradeId: scope.classGradeId,
+      classGradeName: scope.classGradeName,
+      subjectId: scope.subjectId,
+      subjectName: scope.subjectName,
+      curriculumVersionId: scope.curriculumVersionId,
+      academicSession: scope.academicSession,
+      globalPolicy: applicable.globalPolicy,
+      classLevelPolicy: applicable.classLevelPolicy,
+      subjectClassPolicy: effectiveSubjectPolicy
+    });
+  }
+
+  /**
+   * Resolves effective policy & dynamically compiles Gemini system instructions for Super Admin preview
+   * without invoking Gemini or writing textbook records.
+   */
+  async previewResolvedPolicyAndInstructions(
+    actor: VerifiedTenantPrincipal,
+    input: {
+      subjectIdOrCode: string;
+      classGrade: string;
+      curriculumVersionId?: string;
+      academicSession?: string;
+      stage?: 'outline' | 'chapter_sections' | 'section_correction' | 'test_generation';
+      candidateRules?: TextbookPolicyRulesPayload;
+    }
+  ): Promise<{
+    resolvedPolicy: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction: string;
+    curriculumSummary: {
+      subjectId: string;
+      subjectName: string;
+      classGradeId: string;
+      classGradeName: string;
+      curriculumVersionId: string;
+      topicCount: number;
+      objectiveCount: number;
+      topics: Array<{ id: string; title: string; term: string; objectiveCount: number }>;
+      curriculumSnapshotChecksum: string;
+    };
+  }> {
+    this.assertEditorialAdmin(actor);
+    if (!this.governanceRepo) {
+      throw new CentralTextbookError('VALIDATION_ERROR', 'Governance repository is not configured.');
+    }
+
+    let curriculumPayload;
+    try {
+      curriculumPayload = await this.curriculumPort.getSubjectForApprovedPublishedCurriculum(
+        actor,
+        input.subjectIdOrCode,
+        { versionId: input.curriculumVersionId, classGrade: input.classGrade }
+      );
+    } catch (err: any) {
+      throw new CentralTextbookError('VALIDATION_ERROR', err?.message || 'Approved/published curriculum validation failed.');
+    }
+
+    const { subject, grade: gradeRecord, topicsForGrade, competencies } = curriculumPayload;
+    if (!topicsForGrade || topicsForGrade.length === 0) {
+      throw new CentralTextbookError(
+        'VALIDATION_ERROR',
+        `No approved NERDC topics exist for ${subject.name} (${gradeRecord.name}). Generation is blocked until curriculum topics are authored.`
+      );
+    }
+
+    const resolvedPolicy = await this.resolvePolicyForScope(actor, {
+      educationLevelId: subject.educationLevelId,
+      educationLevelName: subject.educationLevelCode || subject.educationLevelId,
+      classGradeId: gradeRecord.id,
+      classGradeName: gradeRecord.name,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      curriculumVersionId: subject.curriculumVersionId,
+      academicSession: input.academicSession,
+      candidateSubjectRules: input.candidateRules
+    });
+
+    if (!resolvedPolicy) {
+      throw new CentralTextbookError('VALIDATION_ERROR', 'Unable to resolve effective textbook generation policy.');
+    }
+
+    const stage = input.stage || 'chapter_sections';
+    const compiledSystemInstruction = compileDynamicGeminiTextbookInstructions(resolvedPolicy, stage);
+    const curriculumSnapshotChecksum = buildCurriculumSnapshotChecksum({
+      subject,
+      classGrade: gradeRecord.name,
+      topics: topicsForGrade,
+      competencies
+    });
+
+    return {
+      resolvedPolicy,
+      compiledSystemInstruction,
+      curriculumSummary: {
+        subjectId: subject.id,
+        subjectName: subject.name,
+        classGradeId: gradeRecord.id,
+        classGradeName: gradeRecord.name,
+        curriculumVersionId: subject.curriculumVersionId,
+        topicCount: topicsForGrade.length,
+        objectiveCount: topicsForGrade.reduce((acc, t) => acc + (t.objectives?.length || 0), 0),
+        topics: topicsForGrade.map(t => ({
+          id: t.id,
+          title: t.title,
+          term: t.term,
+          objectiveCount: t.objectives?.length || 0
+        })),
+        curriculumSnapshotChecksum
+      }
+    };
   }
 
   async generateTextbookOutline(
@@ -77,8 +269,16 @@ export class CentralTextbookGenerationService {
       academicYear?: string;
       idempotencyKey?: string;
       maxAttempts?: number;
+      isTestGeneration?: boolean;
+      candidateRules?: TextbookPolicyRulesPayload;
+      topicIdsFilter?: string[];
     }
-  ): Promise<{ textbook: CentralTextbookDetail; job: CentralTextbookGenerationJob }> {
+  ): Promise<{
+    textbook: CentralTextbookDetail;
+    job: CentralTextbookGenerationJob;
+    resolvedPolicy?: ResolvedEffectiveTextbookPolicy | null;
+    resolvedContextId?: string | null;
+  }> {
     this.assertEditorialAdmin(actor);
 
     if (input.idempotencyKey?.trim()) {
@@ -91,7 +291,7 @@ export class CentralTextbookGenerationService {
       }
     }
 
-    // Strict Gate: Curriculum MUST be both editorially approved AND published.
+    // Strict Gate 1: Curriculum MUST be both editorially approved AND published.
     let curriculumPayload;
     try {
       curriculumPayload = await this.curriculumPort.getSubjectForApprovedPublishedCurriculum(
@@ -106,12 +306,55 @@ export class CentralTextbookGenerationService {
       throw new CentralTextbookError('VALIDATION_ERROR', err?.message || 'Approved/published curriculum validation failed.');
     }
 
-    const { subject, grade: gradeRecord, topicsForGrade, competencies } = curriculumPayload;
+    const { subject, grade: gradeRecord, competencies } = curriculumPayload;
+    let topicsForGrade = curriculumPayload.topicsForGrade;
+    if (input.topicIdsFilter && input.topicIdsFilter.length > 0) {
+      const wanted = new Set(input.topicIdsFilter);
+      topicsForGrade = topicsForGrade.filter(t => wanted.has(t.id));
+    }
+    if (!topicsForGrade || topicsForGrade.length === 0) {
+      throw new CentralTextbookError(
+        'VALIDATION_ERROR',
+        `Cannot generate textbook: zero approved NERDC topics matched for ${subject.name} (${gradeRecord.name}).`
+      );
+    }
+
+    // Strict Gate 2: Resolve Super Admin Policy Hierarchy (Global -> Class -> Subject-Class)
+    const resolvedPolicy = await this.resolvePolicyForScope(actor, {
+      educationLevelId: subject.educationLevelId,
+      educationLevelName: subject.educationLevelCode || subject.educationLevelId,
+      classGradeId: gradeRecord.id,
+      classGradeName: gradeRecord.name,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      curriculumVersionId: subject.curriculumVersionId,
+      academicSession: input.academicYear,
+      candidateSubjectRules: input.candidateRules
+    });
+
+    const compiledSystemInstruction = resolvedPolicy
+      ? compileDynamicGeminiTextbookInstructions(
+          resolvedPolicy,
+          input.isTestGeneration ? 'test_generation' : 'outline'
+        )
+      : undefined;
+
+    const curriculumSnapshotChecksum = buildCurriculumSnapshotChecksum({
+      subject,
+      classGrade: gradeRecord.name,
+      topics: topicsForGrade,
+      competencies
+    });
+
     const execMeta = this.aiAdapter.getExecutionMetadata?.() ?? {
       model: 'gemini-4-hydrogen',
       promptVersion: 'v2.nerdc-grounded',
       generationConfig: {}
     };
+
+    const persistedPolicyVersionIds = resolvedPolicy
+      ? resolvedPolicy.policyVersionIds.filter(id => id !== 'candidate-preview-version')
+      : [];
 
     let job = await this.textbookRepo.createGenerationJob(actor, {
       curriculumVersionId: subject.curriculumVersionId,
@@ -122,12 +365,18 @@ export class CentralTextbookGenerationService {
       idempotencyKey: input.idempotencyKey || null,
       geminiModel: execMeta.model,
       promptVersion: execMeta.promptVersion,
-      generationConfig: execMeta.generationConfig,
+      generationConfig: {
+        ...execMeta.generationConfig,
+        ...(resolvedPolicy ? { policyResolutionChecksum: resolvedPolicy.resolutionChecksum } : {})
+      },
+      isTestGeneration: Boolean(input.isTestGeneration),
+      policyVersionIds: persistedPolicyVersionIds,
       payload: {
         subjectIdOrCode: input.subjectIdOrCode,
         classGrade: gradeRecord.name,
         authorName: input.authorName || null,
-        academicYear: input.academicYear || ''
+        academicYear: input.academicYear || '',
+        isTestGeneration: Boolean(input.isTestGeneration)
       }
     });
 
@@ -140,13 +389,15 @@ export class CentralTextbookGenerationService {
         status: 'running',
         attemptCount: attempt,
         progressPercent: 25,
-        currentStep: `Generating curriculum-aligned outline (attempt ${attempt}/${maxAttempts})`,
+        currentStep: `Generating policy-governed outline (attempt ${attempt}/${maxAttempts})`,
         lastError: null,
         checkpointData: {
           curriculumValidatedAt: new Date().toISOString(),
           curriculumVersionId: subject.curriculumVersionId,
+          curriculumSnapshotChecksum,
           topicCount: topicsForGrade.length,
-          geminiModel: execMeta.model
+          geminiModel: execMeta.model,
+          policyResolutionChecksum: resolvedPolicy?.resolutionChecksum || null
         }
       });
 
@@ -156,7 +407,9 @@ export class CentralTextbookGenerationService {
           subject,
           classGrade: gradeRecord.name,
           topics: topicsForGrade,
-          competencies
+          competencies,
+          resolvedPolicy: resolvedPolicy || undefined,
+          compiledSystemInstruction
         });
         if (!candidate || !Array.isArray(candidate.chapters) || candidate.chapters.length === 0) {
           throw new Error('Generated outline contained zero chapters.');
@@ -183,7 +436,8 @@ export class CentralTextbookGenerationService {
       );
     }
 
-    const textbookId = `tb-${subject.code.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${gradeRecord.code.toLowerCase()}-${Date.now()}`;
+    const prefix = input.isTestGeneration ? 'tb-test' : 'tb';
+    const textbookId = `${prefix}-${subject.code.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${gradeRecord.code.toLowerCase()}-${Date.now()}`;
     const validTopicIds = new Set(topicsForGrade.map(t => t.id));
     const defaultTopicIds = topicsForGrade.map(t => t.id);
     const defaultObjectiveIds = topicsForGrade.flatMap(t => t.objectives.map(o => o.id));
@@ -232,9 +486,36 @@ export class CentralTextbookGenerationService {
       provenanceKind: 'ai_generated',
       geminiModel: execMeta.model,
       promptVersion: execMeta.promptVersion,
-      generationConfig: execMeta.generationConfig,
+      generationConfig: {
+        ...execMeta.generationConfig,
+        ...(resolvedPolicy ? { policyResolutionChecksum: resolvedPolicy.resolutionChecksum } : {})
+      },
+      isTestGeneration: Boolean(input.isTestGeneration),
+      policyVersionIds: persistedPolicyVersionIds,
       chapters
     });
+
+    let resolvedContextId: string | null = null;
+    if (this.governanceRepo && resolvedPolicy && compiledSystemInstruction) {
+      const ctx = await this.governanceRepo.saveResolvedGenerationContext(actor, {
+        generationJobId: job.id,
+        textbookId,
+        resolvedPolicy: {
+          ...resolvedPolicy,
+          sourcePolicies: {
+            ...resolvedPolicy.sourcePolicies,
+            subjectClass:
+              resolvedPolicy.sourcePolicies.subjectClass?.versionId === 'candidate-preview-version'
+                ? null
+                : resolvedPolicy.sourcePolicies.subjectClass
+          }
+        },
+        compiledSystemInstruction,
+        curriculumSnapshotChecksum,
+        isTestGeneration: Boolean(input.isTestGeneration)
+      });
+      resolvedContextId = ctx.id;
+    }
 
     await this.coverageService.recomputeAndPersistCoverage(actor, textbookId);
     const completedBook = await this.textbookRepo.getTextbookById(actor, textbookId);
@@ -242,12 +523,19 @@ export class CentralTextbookGenerationService {
       textbookId,
       status: 'completed',
       progressPercent: 100,
-      currentStep: 'Draft outline persisted awaiting section generation and editorial review.',
-      checkpointData: { textbookId, chapterCount: chapters.length, publicationStatus: 'draft' },
+      currentStep: input.isTestGeneration
+        ? 'Controlled test outline persisted awaiting sample chapter generation and QA evaluation.'
+        : 'Draft outline persisted awaiting section generation and editorial review.',
+      checkpointData: {
+        textbookId,
+        chapterCount: chapters.length,
+        publicationStatus: 'draft',
+        resolvedContextId
+      },
       completed: true
     });
 
-    return { textbook: completedBook || textbook, job };
+    return { textbook: completedBook || textbook, job, resolvedPolicy, resolvedContextId };
   }
 
   async generateChapterContent(
@@ -257,8 +545,14 @@ export class CentralTextbookGenerationService {
       chapterId: string;
       idempotencyKey?: string;
       maxAttempts?: number;
+      remediationGuidance?: string;
+      candidateRules?: TextbookPolicyRulesPayload;
     }
-  ): Promise<{ chapter: CentralTextbookChapterRecord; job: CentralTextbookGenerationJob }> {
+  ): Promise<{
+    chapter: CentralTextbookChapterRecord;
+    job: CentralTextbookGenerationJob;
+    qaReport?: IndependentTextbookQaReport;
+  }> {
     this.assertEditorialAdmin(actor);
 
     const textbook = await this.textbookRepo.getTextbookById(actor, input.textbookId);
@@ -282,24 +576,50 @@ export class CentralTextbookGenerationService {
     }
 
     let chapterTopics: CurriculumTopicRecord[] = [];
+    let allGradeTopics: CurriculumTopicRecord[] = [];
     try {
       const curriculumData = await this.curriculumPort.getSubjectForApprovedPublishedCurriculum(
         actor,
         textbook.subjectId,
         { versionId: textbook.curriculumVersionId, classGrade: textbook.classGradeName }
       );
-      chapterTopics = curriculumData.topicsForGrade.filter(
+      allGradeTopics = curriculumData.topicsForGrade;
+      chapterTopics = allGradeTopics.filter(
         t => chapter.topicIds.includes(t.id) || chapter.topicIds.length === 0
       );
     } catch {
       chapterTopics = [];
+      allGradeTopics = [];
     }
+
+    const resolvedPolicy = await this.resolvePolicyForScope(actor, {
+      educationLevelId: textbook.educationLevelId,
+      educationLevelName: textbook.educationLevelId,
+      classGradeId: textbook.classGradeId,
+      classGradeName: textbook.classGradeName,
+      subjectId: textbook.subjectId,
+      subjectName: textbook.subjectName,
+      curriculumVersionId: textbook.curriculumVersionId,
+      academicSession: textbook.academicYear,
+      candidateSubjectRules: input.candidateRules
+    });
+
+    const compiledSystemInstruction = resolvedPolicy
+      ? compileDynamicGeminiTextbookInstructions(
+          resolvedPolicy,
+          input.remediationGuidance ? 'section_correction' : 'chapter_sections'
+        )
+      : undefined;
 
     const execMeta = this.aiAdapter.getExecutionMetadata?.() ?? {
       model: 'gemini-4-hydrogen',
       promptVersion: 'v2.nerdc-grounded',
       generationConfig: {}
     };
+
+    const persistedPolicyVersionIds = resolvedPolicy
+      ? resolvedPolicy.policyVersionIds.filter(id => id !== 'candidate-preview-version')
+      : [];
 
     let job = await this.textbookRepo.createGenerationJob(actor, {
       textbookId: textbook.id,
@@ -312,7 +632,13 @@ export class CentralTextbookGenerationService {
       geminiModel: execMeta.model,
       promptVersion: execMeta.promptVersion,
       generationConfig: execMeta.generationConfig,
-      payload: { chapterId: chapter.id, chapterNumber: chapter.chapterNumber }
+      isTestGeneration: Boolean(textbook.isTestGeneration),
+      policyVersionIds: persistedPolicyVersionIds,
+      payload: {
+        chapterId: chapter.id,
+        chapterNumber: chapter.chapterNumber,
+        remediationGuidance: input.remediationGuidance || null
+      }
     });
 
     let generated: GeneratedChapterSectionsPayload | undefined;
@@ -322,7 +648,7 @@ export class CentralTextbookGenerationService {
         status: 'running',
         attemptCount: attempt,
         progressPercent: 40,
-        currentStep: `Generating sections for Chapter ${chapter.chapterNumber} (attempt ${attempt}/${job.maxAttempts})`,
+        currentStep: `Generating governed sections for Chapter ${chapter.chapterNumber} (attempt ${attempt}/${job.maxAttempts})`,
         lastError: null
       });
       try {
@@ -330,7 +656,10 @@ export class CentralTextbookGenerationService {
           actor,
           textbook,
           chapter,
-          topics: chapterTopics
+          topics: chapterTopics,
+          resolvedPolicy: resolvedPolicy || undefined,
+          compiledSystemInstruction,
+          remediationGuidance: input.remediationGuidance
         });
         if (!res || !Array.isArray(res.sections) || res.sections.length === 0) {
           throw new Error('Generated chapter response contained zero sections.');
@@ -389,27 +718,158 @@ export class CentralTextbookGenerationService {
 
     await this.coverageService.recomputeAndPersistCoverage(actor, textbook.id);
     const refreshedBook = await this.textbookRepo.getTextbookById(actor, textbook.id);
+    let qaReport: IndependentTextbookQaReport | undefined;
+
     if (refreshedBook) {
-      const validation = this.validator.validate(refreshedBook, chapterTopics);
-      await this.textbookRepo.saveValidationReport(actor, {
-        textbookId: textbook.id,
-        curriculumVersionId: textbook.curriculumVersionId,
-        overallPassed: validation.overallPassed,
-        readinessScore: validation.readinessScore,
-        findings: validation.findings,
-        summary: validation.summary
-      });
+      if (this.governanceRepo) {
+        const illustrations = await this.governanceRepo.getIllustrationsForTextbook(actor, textbook.id);
+        const evaluated = this.qaEngine.evaluate({
+          textbook: refreshedBook,
+          requiredTopics: chapterTopics.length > 0 ? chapterTopics : allGradeTopics,
+          resolvedPolicy,
+          governedIllustrations: illustrations,
+          validatedBy: actor.email || actor.userId || 'independent_textbook_qa_engine'
+        });
+        qaReport = await this.governanceRepo.saveIndependentQaReport(actor, evaluated);
+      } else {
+        const validation = this.legacyValidator.validate(refreshedBook, chapterTopics);
+        await this.textbookRepo.saveValidationReport(actor, {
+          textbookId: textbook.id,
+          curriculumVersionId: textbook.curriculumVersionId,
+          overallPassed: validation.overallPassed,
+          readinessScore: validation.readinessScore,
+          findings: validation.findings,
+          summary: validation.summary
+        });
+      }
     }
 
     job = await this.textbookRepo.updateGenerationJob(actor, job.id, {
       status: 'completed',
       progressPercent: 100,
-      currentStep: `Chapter ${chapter.chapterNumber} sections validated and saved for editorial review.`,
-      checkpointData: { chapterId: chapter.id, sectionsCount: updatedChapter.sections.length },
+      currentStep: qaReport
+        ? `Chapter ${chapter.chapterNumber} saved; Independent QA: ${qaReport.weightedScore}/100 (${qaReport.qaDecision}).`
+        : `Chapter ${chapter.chapterNumber} sections validated and saved for editorial review.`,
+      checkpointData: {
+        chapterId: chapter.id,
+        sectionsCount: updatedChapter.sections.length,
+        qaDecision: qaReport?.qaDecision || null,
+        qaScore: qaReport?.weightedScore ?? null
+      },
       completed: true
     });
 
-    return { chapter: updatedChapter, job };
+    return { chapter: updatedChapter, job, qaReport };
+  }
+
+  /**
+   * Targeted section/chapter remediation without regenerating the entire textbook.
+   */
+  async regenerateChapterWithRemediation(
+    actor: VerifiedTenantPrincipal,
+    input: {
+      textbookId: string;
+      chapterId: string;
+      remediationGuidance: string;
+    }
+  ): Promise<{
+    chapter: CentralTextbookChapterRecord;
+    job: CentralTextbookGenerationJob;
+    qaReport?: IndependentTextbookQaReport;
+  }> {
+    this.assertEditorialAdmin(actor);
+    if (!input.remediationGuidance?.trim()) {
+      throw new CentralTextbookError('VALIDATION_ERROR', 'remediationGuidance is required for targeted regeneration.');
+    }
+    return this.generateChapterContent(actor, {
+      textbookId: input.textbookId,
+      chapterId: input.chapterId,
+      remediationGuidance: input.remediationGuidance.trim()
+    });
+  }
+
+  /**
+   * Super Admin Controlled Test Generation:
+   * Generates a sample outline + first chapter against real NERDC topics using either active or candidate policy rules,
+   * evaluates it with the independent 7-dimension QA engine, and marks it isTestGeneration=true so it can NEVER be published.
+   */
+  async runControlledTestGeneration(
+    actor: VerifiedTenantPrincipal,
+    input: {
+      subjectIdOrCode: string;
+      classGrade: string;
+      curriculumVersionId?: string;
+      academicSession?: string;
+      topicIdsFilter?: string[];
+      candidateRules?: TextbookPolicyRulesPayload;
+    }
+  ): Promise<{
+    textbook: CentralTextbookDetail;
+    resolvedPolicy: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction: string;
+    qaReport: IndependentTextbookQaReport;
+    jobs: CentralTextbookGenerationJob[];
+  }> {
+    this.assertEditorialAdmin(actor);
+    const outlineResult = await this.generateTextbookOutline(actor, {
+      subjectIdOrCode: input.subjectIdOrCode,
+      classGrade: input.classGrade,
+      curriculumVersionId: input.curriculumVersionId,
+      academicYear: input.academicSession,
+      isTestGeneration: true,
+      candidateRules: input.candidateRules,
+      topicIdsFilter: input.topicIdsFilter
+    });
+
+    const jobs: CentralTextbookGenerationJob[] = [outlineResult.job];
+    const firstChapter = outlineResult.textbook.chapters[0];
+    let qaReport: IndependentTextbookQaReport | undefined;
+
+    if (firstChapter) {
+      const chResult = await this.generateChapterContent(actor, {
+        textbookId: outlineResult.textbook.id,
+        chapterId: firstChapter.id,
+        candidateRules: input.candidateRules
+      });
+      jobs.push(chResult.job);
+      qaReport = chResult.qaReport;
+    }
+
+    const finalBook = (await this.textbookRepo.getTextbookById(actor, outlineResult.textbook.id)) || outlineResult.textbook;
+    const resolvedPolicy = outlineResult.resolvedPolicy!;
+    const compiledSystemInstruction = compileDynamicGeminiTextbookInstructions(resolvedPolicy, 'test_generation');
+
+    if (!qaReport) {
+      qaReport = this.qaEngine.evaluate({
+        textbook: finalBook,
+        requiredTopics: [],
+        resolvedPolicy,
+        validatedBy: actor.email || actor.userId || 'independent_textbook_qa_engine'
+      });
+    }
+
+    if (this.governanceRepo) {
+      await this.governanceRepo.recordGovernanceAuditLog(actor, {
+        eventType: 'controlled_test_generation_completed',
+        entityType: 'central_textbook',
+        entityId: finalBook.id,
+        summary: `Controlled test generation for ${finalBook.subjectName} (${finalBook.classGradeName}): QA ${qaReport.weightedScore}/100 (${qaReport.qaDecision})`,
+        payload: {
+          resolutionChecksum: resolvedPolicy.resolutionChecksum,
+          qaDecision: qaReport.qaDecision,
+          weightedScore: qaReport.weightedScore,
+          usedCandidateRules: Boolean(input.candidateRules)
+        }
+      });
+    }
+
+    return {
+      textbook: finalBook,
+      resolvedPolicy,
+      compiledSystemInstruction,
+      qaReport,
+      jobs
+    };
   }
 
   async generateFullTextbook(
@@ -457,6 +917,7 @@ export class CentralTextbookGenerationService {
         classGrade: String(existing.payload.classGrade || existing.classGradeName),
         curriculumVersionId: existing.curriculumVersionId,
         authorName: typeof existing.payload.authorName === 'string' ? existing.payload.authorName : undefined,
+        isTestGeneration: Boolean(existing.isTestGeneration || existing.payload.isTestGeneration),
         maxAttempts: existing.maxAttempts
       });
       return { job: result.job, result: result.textbook };
@@ -466,6 +927,10 @@ export class CentralTextbookGenerationService {
       const result = await this.generateChapterContent(actor, {
         textbookId: existing.textbookId,
         chapterId: String(existing.payload.chapterId),
+        remediationGuidance:
+          typeof existing.payload.remediationGuidance === 'string'
+            ? existing.payload.remediationGuidance
+            : undefined,
         maxAttempts: existing.maxAttempts
       });
       return { job: result.job, result: result.chapter };

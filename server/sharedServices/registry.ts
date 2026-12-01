@@ -4,6 +4,11 @@ import type {
   SharedServiceOperation,
   SharedServiceProvisioningStatus
 } from '../../packages/shared-types/src/sharedServiceContracts';
+import {
+  CANONICAL_CENTRAL_SERVICES,
+  getCanonicalCentralServiceDefinition
+} from '../../src/data/canonicalSchoolFeatureCatalog';
+import type { CanonicalCentralServiceDefinition } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 export interface CentralSharedServiceRegistration {
   id: CentralSharedServiceId;
@@ -212,6 +217,15 @@ export const ARCHITECTURE_BOUNDARIES = {
   platform_administration_services: ['platform_administration'],
   application_provisioning_services: ['application_provisioning']
 } as const;
+
+export const CANONICAL_CENTRAL_SERVICE_REGISTRY: readonly CanonicalCentralServiceDefinition[] =
+  CANONICAL_CENTRAL_SERVICES;
+
+export function getCanonicalCentralService(
+  serviceId: string
+): CanonicalCentralServiceDefinition | undefined {
+  return getCanonicalCentralServiceDefinition(serviceId);
+}
 
 export function getCentralSharedService(
   serviceId: string

@@ -9,6 +9,7 @@ import type {
   CurriculumTopicRecord
 } from '../curriculum/centralCurriculumTypes';
 import { CentralTextbookError } from './centralTextbookRepository';
+import type { ResolvedEffectiveTextbookPolicy } from '../../packages/shared-types/src/textbookGovernance';
 import type {
   CentralTextbookChapterRecord,
   CentralTextbookDetail,
@@ -78,12 +79,17 @@ export interface TextbookAiAdapter {
     classGrade: string;
     topics: CurriculumTopicRecord[];
     competencies?: CurriculumCompetencyRecord[];
+    resolvedPolicy?: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction?: string;
   }): Promise<GeneratedOutlinePayload>;
   generateChapterSections(input: {
     actor: VerifiedTenantPrincipal;
     textbook: CentralTextbookDetail;
     chapter: CentralTextbookChapterRecord;
     topics?: CurriculumTopicRecord[];
+    resolvedPolicy?: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction?: string;
+    remediationGuidance?: string;
   }): Promise<GeneratedChapterSectionsPayload>;
 }
 
@@ -171,6 +177,8 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
     classGrade: string;
     topics: CurriculumTopicRecord[];
     competencies?: CurriculumCompetencyRecord[];
+    resolvedPolicy?: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction?: string;
   }): Promise<GeneratedOutlinePayload> {
     resolveCapabilityPolicy('CURRICULUM_SERVER', 'TEXTBOOK_GENERATION', 'textbook_outline');
     const groundedTopics = input.topics.map(t => ({
@@ -193,16 +201,18 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
           taskType: 'textbook_outline',
           correlationId: `tb_outline_${input.subject.id}`,
           payload: {
-        subjectName: input.subject.name,
-        subjectCode: input.subject.code,
-        educationLevelCode: input.subject.educationLevelCode,
-        classGrade: input.classGrade,
-        versionTitle: input.subject.version.title,
-        versionTag: input.subject.version.versionTag,
-        curriculumVersionId: input.subject.version.id,
-        isOfficialVerified: input.subject.version.isOfficialVerified,
-        topics: groundedTopics,
-        competencies: (input.competencies || []).slice(0, 20).map(c => ({ code: c.competencyCode, title: c.title }))
+            subjectName: input.subject.name,
+            subjectCode: input.subject.code,
+            educationLevelCode: input.subject.educationLevelCode,
+            classGrade: input.classGrade,
+            versionTitle: input.subject.version.title,
+            versionTag: input.subject.version.versionTag,
+            curriculumVersionId: input.subject.version.id,
+            isOfficialVerified: input.subject.version.isOfficialVerified,
+            topics: groundedTopics,
+            competencies: (input.competencies || []).slice(0, 20).map(c => ({ code: c.competencyCode, title: c.title })),
+            ...(input.compiledSystemInstruction ? { governedSystemInstruction: input.compiledSystemInstruction } : {}),
+            ...(input.resolvedPolicy ? { policyResolutionChecksum: input.resolvedPolicy.resolutionChecksum } : {})
           }
         }
       });
@@ -218,6 +228,9 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
     textbook: CentralTextbookDetail;
     chapter: CentralTextbookChapterRecord;
     topics?: CurriculumTopicRecord[];
+    resolvedPolicy?: ResolvedEffectiveTextbookPolicy;
+    compiledSystemInstruction?: string;
+    remediationGuidance?: string;
   }): Promise<GeneratedChapterSectionsPayload> {
     resolveCapabilityPolicy('CURRICULUM_SERVER', 'TEXTBOOK_GENERATION', 'textbook_chapter');
     const groundedTopics = (input.topics || []).map(t => ({
@@ -239,14 +252,17 @@ export class GeminiTextbookOperationalAdapter implements TextbookAiAdapter {
           taskType: 'textbook_chapter',
           correlationId: `tb_chapter_${input.textbook.id}_${input.chapter.chapterNumber}`,
           payload: {
-        subjectName: input.textbook.subjectName,
-        classGrade: input.textbook.classGradeName,
-        curriculumVersionId: input.textbook.curriculumVersionId,
-        chapterNumber: input.chapter.chapterNumber,
-        chapterTitle: input.chapter.title,
-        chapterSummary: input.chapter.summary,
-        learningObjectives: input.chapter.learningObjectives,
-        topics: groundedTopics
+            subjectName: input.textbook.subjectName,
+            classGrade: input.textbook.classGradeName,
+            curriculumVersionId: input.textbook.curriculumVersionId,
+            chapterNumber: input.chapter.chapterNumber,
+            chapterTitle: input.chapter.title,
+            chapterSummary: input.chapter.summary,
+            learningObjectives: input.chapter.learningObjectives,
+            topics: groundedTopics,
+            ...(input.compiledSystemInstruction ? { governedSystemInstruction: input.compiledSystemInstruction } : {}),
+            ...(input.resolvedPolicy ? { policyResolutionChecksum: input.resolvedPolicy.resolutionChecksum } : {}),
+            ...(input.remediationGuidance ? { remediationGuidance: input.remediationGuidance } : {})
           }
         }
       });

@@ -21,6 +21,8 @@ import { GCPProvisioningOrchestrationConsole } from '../../../src/components/GCP
 import { StorageAndDatabasePortal } from '../../../src/components/StorageAndDatabasePortal';
 import { PlatformMessagingGatewayPortal } from '../../../src/components/PlatformMessagingGatewayPortal';
 import { PlatformAiAdminTab } from '../../../src/components/PlatformAiAdminTab';
+import { TextbookGovernanceControlPlane } from '../../../src/components/TextbookGovernanceControlPlane';
+import { CentralSchoolOwnershipConsole } from '../../../src/components/CentralSchoolOwnershipConsole';
 
 // Modals
 import { ProvisionSchoolModal } from '../../../src/components/ProvisionSchoolModal';
@@ -211,6 +213,18 @@ export const CurriculumServerApp: React.FC = () => {
     hash === 'curriculum_changes_audit'
   ) {
     setActiveTab('curriculum_changes_audit');
+  } else if (
+    hash === 'ai-textbook-governance' ||
+    hash === 'ai_textbook_governance' ||
+    hash === 'textbook-governance'
+  ) {
+    setActiveTab('ai_textbook_governance');
+  } else if (
+    hash === 'school-ownership' ||
+    hash === 'ownership-registry' ||
+    hash === 'school_ownership_registry'
+  ) {
+    setActiveTab('school_ownership_registry');
   } else if (hash === 'iam' || hash === 'iam_governance') {
     setActiveTab('iam_governance');
   } else if (
@@ -519,6 +533,14 @@ export const CurriculumServerApp: React.FC = () => {
 
             {activeTab === 'curriculum_changes_audit' && (
               <CurriculumChangesAuditView />
+            )}
+
+            {activeTab === 'ai_textbook_governance' && (
+              <TextbookGovernanceControlPlane />
+            )}
+
+            {activeTab === 'school_ownership_registry' && (
+              <CentralSchoolOwnershipConsole />
             )}
 
             {activeTab === 'iam_governance' && (
