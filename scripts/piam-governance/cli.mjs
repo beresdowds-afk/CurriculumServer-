@@ -4,6 +4,7 @@ import {
   createExecutionReport,
   renderReviewSummary,
   referenceLookupPath,
+  validateCsIimeContractInputs,
   validateRequest,
   verifyEnvironmentProtection,
   verifyPreflight
@@ -142,6 +143,33 @@ if (command === 'validate-request') {
   if (failures.length) {
     throw new Error(failures.join(' '));
   }
+} else if (command === 'verify-csiime-contract') {
+  const validated = validateCsIimeContractInputs({
+    dispatchId: process.env.DISPATCH_ID,
+    contractId: process.env.CONTRACT_ID,
+    contractHash: process.env.CONTRACT_HASH,
+    piamApprovalId: process.env.PIAM_APPROVAL_ID,
+    operationType: process.env.OPERATION_TYPE,
+    targetEnvironment: process.env.TARGET_ENVIRONMENT,
+    targetProjectId: process.env.TARGET_PROJECT_ID,
+    imageDigest: process.env.IMAGE_DIGEST,
+    ref: process.env.GITHUB_REF,
+    refProtected: process.env.GITHUB_REF_PROTECTED
+  });
+  output({
+    github_environment: validated.githubEnvironment,
+    validated_at: new Date().toISOString()
+  });
+  summary(`CS-IIME contract \`${validated.contractId}\` (${validated.operationType}) validated for \`${validated.githubEnvironment}\`.`);
+} else if (command === 'verify-csiime-environment') {
+  const repo = String(process.env.GITHUB_REPOSITORY ?? '').trim();
+  const envName = String(process.env.CSIIME_GITHUB_ENV ?? '').trim();
+  if (!repo || !/^csiime-privileged-(staging|production)$/.test(envName)) {
+    throw new Error('CSIIME_GITHUB_ENV must be csiime-privileged-staging or csiime-privileged-production.');
+  }
+  const raw = execFileSync('gh', ['api', `repos/${repo}/environments/${envName}`], { encoding: 'utf8' });
+  verifyEnvironmentProtection(JSON.parse(raw), envName);
+  summary(`Protected GitHub Environment \`${envName}\` verified (required reviewers + prevent self-review + protected branches).`);
 } else {
   throw new Error('Unsupported governance command.');
 }

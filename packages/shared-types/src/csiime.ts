@@ -16,7 +16,9 @@ export type CsIimeExecutionState =
   | 'PLANNED'
   | 'VALIDATED'
   | 'AUTHORIZATION_PENDING'
+  | 'GITHUB_APPROVAL_PENDING'
   | 'APPROVED'
+  | 'READY_TO_EXECUTE'
   | 'EXECUTION_PENDING'
   | 'EXECUTING'
   | 'PROVIDER_ACCEPTED'
@@ -24,11 +26,283 @@ export type CsIimeExecutionState =
   | 'COMPLETED'
   | 'BLOCKED'
   | 'FAILED'
+  | 'EXPIRED'
   | 'RETRY_PENDING'
   | 'RECONCILIATION_REQUIRED'
+  | 'MANUAL_RECOVERY_REQUIRED'
   | 'ROLLBACK_PENDING'
   | 'ROLLED_BACK'
   | 'CANCELLED';
+
+export type CsIimeExecutionClassification =
+  | 'DIRECT_SHARED_EXECUTION'
+  | 'GITHUB_GOVERNED_EXECUTION'
+  | 'BLOCKED_EXECUTION'
+  | 'MANUAL_RECOVERY_REQUIRED';
+
+export type CsIimeTargetApplication =
+  | 'curriculum_flow'
+  | 'curriculum_server'
+  | 'shared_platform';
+
+export type CsIimeInfrastructureArchitecture =
+  | 'shared_multitenant'
+  | 'dedicated_cloud_run_shared_project'
+  | 'hybrid'
+  | 'dedicated_gcp_project';
+
+export type CsIimeProjectOwnershipScope =
+  | 'platform_shared'
+  | 'tenant_dedicated';
+
+export type CsIimeGovernedOperationType =
+  | 'tenant_record_creation'
+  | 'tenant_schema_provisioning'
+  | 'shared_database_migration'
+  | 'shared_storage_prefix_or_bucket'
+  | 'shared_tenant_configuration'
+  | 'tenant_feature_enablement'
+  | 'tenant_subdomain_routing'
+  | 'tenant_custom_domain_verification'
+  | 'shared_flow_capacity_read'
+  | 'shared_flow_routine_autoscale_policy'
+  | 'new_gcp_project_creation'
+  | 'cloud_billing_association'
+  | 'dedicated_school_cloud_run_service'
+  | 'dedicated_school_cloud_sql_instance'
+  | 'dedicated_school_infrastructure_bootstrap'
+  | 'shared_flow_material_capacity_expansion'
+  | 'central_curriculum_server_expansion'
+  | 'privileged_iam_or_wif_modification'
+  | 'privileged_infrastructure_script_apply'
+  | 'privileged_payment_provider_onboarding'
+  | 'cross_project_tenant_migration'
+  | 'destructive_resource_decommission';
+
+export interface CsIimeApprovalPolicy {
+  readonly requiresPiam: boolean;
+  readonly requiresGitHubEnvironmentApproval: boolean;
+  readonly requiredGitHubEnvironment: string | null;
+  readonly minimumReviewers: number;
+  readonly preventSelfReview: boolean;
+  readonly requiresSeparateDestructiveToken: boolean;
+}
+
+export interface CsIimePolicyDecision {
+  readonly operationType: CsIimeGovernedOperationType;
+  readonly targetApplication: CsIimeTargetApplication;
+  readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  readonly classification: CsIimeExecutionClassification;
+  readonly allowed: boolean;
+  readonly requiresGitHubWorkflow: boolean;
+  readonly approvalPolicy: CsIimeApprovalPolicy;
+  readonly curriculumServerProtected: boolean;
+  readonly rationale: string;
+  readonly blockCode?: string;
+}
+
+export interface CsIimeExecutionContract {
+  readonly contractId: string;
+  readonly contractVersion: number;
+  readonly contractHash: string;
+  readonly planId: string;
+  readonly planVersion: number;
+  readonly planHash: string;
+  readonly operationType: CsIimeGovernedOperationType;
+  readonly executionClassification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+  readonly targetApplication: CsIimeTargetApplication;
+  readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  readonly targetProjectId: string;
+  readonly targetProjectOwnership: CsIimeProjectOwnershipScope;
+  readonly region: string;
+  readonly environment: 'ci' | 'staging' | 'production' | 'local';
+  readonly tenantId: string | null;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string | null;
+  readonly migrationPlanHash: string | null;
+  readonly scriptManifestHash: string | null;
+  readonly scriptChecksums: Readonly<Record<string, string>>;
+  readonly containerImageDigests: Readonly<Record<string, string>>;
+  readonly estimatedMonthlyCostImpactNgn: number;
+  readonly approvalPolicy: CsIimeApprovalPolicy;
+  readonly approvalExpiry: string;
+  readonly executionDeadline: string;
+  readonly rollbackOrRecoveryStrategy: string;
+  readonly idempotencyKey: string;
+  readonly issuedBy: string;
+  readonly issuedAt: string;
+  readonly immutable: boolean;
+}
+
+export interface CsIimeGitHubWorkflowRunRecord {
+  readonly dispatchId: string;
+  readonly executionId: string;
+  readonly contractId: string;
+  readonly contractHash: string;
+  readonly workflowFile: string;
+  readonly repository: string;
+  readonly ref: string;
+  readonly targetEnvironment: 'staging' | 'production';
+  readonly githubEnvironment: string;
+  readonly githubRunId: string | null;
+  readonly githubRunUrl: string | null;
+  readonly piamApprovalId: string;
+  readonly piamVerified: boolean;
+  readonly githubEnvironmentApproved: boolean;
+  readonly approvedByEnvironmentReviewer: string | null;
+  readonly status:
+    | 'DISPATCH_PENDING'
+    | 'GITHUB_APPROVAL_PENDING'
+    | 'READY_TO_EXECUTE'
+    | 'EXECUTING'
+    | 'VERIFYING'
+    | 'COMPLETED'
+    | 'FAILED'
+    | 'EXPIRED'
+    | 'REJECTED'
+    | 'MANUAL_RECOVERY_REQUIRED';
+  readonly evidenceHash: string | null;
+  readonly evidenceVerified: boolean;
+  readonly evidenceSummary: Record<string, unknown> | null;
+  readonly failureReason: string | null;
+  readonly dispatchedBy: string;
+  readonly dispatchedAt: string;
+  readonly completedAt: string | null;
+  readonly updatedAt: string;
+}
+
+export interface CsIimeGitHubExecutionEvidence {
+  readonly dispatchId: string;
+  readonly contractId: string;
+  readonly contractHash: string;
+  readonly githubRunId: string;
+  readonly githubRunUrl: string;
+  readonly commitSha: string;
+  readonly githubEnvironment: string;
+  readonly environmentApproved: boolean;
+  readonly piamApprovalId: string;
+  readonly piamVerified: boolean;
+  readonly executedOperations: readonly string[];
+  readonly verifiedResources: readonly {
+    readonly resourceType: CsIimeResourceType;
+    readonly resourceIdentifier: string;
+    readonly providerResourceId: string;
+    readonly verified: boolean;
+    readonly observedConfigHash: string;
+  }[];
+  readonly scriptChecksumsVerified: Readonly<Record<string, string>>;
+  readonly containerDigestsDeployed: Readonly<Record<string, string>>;
+  readonly outcome: 'succeeded' | 'failed' | 'manual_recovery_required';
+  readonly completedAt: string;
+  readonly evidenceHash: string;
+}
+
+export interface CsIimeCapacitySnapshot {
+  readonly snapshotId: string;
+  readonly projectId: string;
+  readonly region: string;
+  readonly serviceTarget: 'curriculum-flow' | 'curriculum-server' | 'cloud-sql-shared' | 'gcs-shared' | 'custom-domains';
+  readonly applicationFamily: CsIimeTargetApplication;
+  readonly source: 'provider_observed' | 'telemetry_ingested';
+  readonly configuredCapacity: number;
+  readonly consumedCapacity: number;
+  readonly reservedCapacity: number;
+  readonly availableCapacity: number;
+  readonly predictedPeakCapacity: number;
+  readonly unit: 'instances' | 'vcpu' | 'connections' | 'gib' | 'domains' | 'tenants';
+  readonly utilizationPercent: number;
+  readonly saturationRisk: 'healthy' | 'elevated' | 'expansion_recommended' | 'critical';
+  readonly activeTenantCount: number;
+  readonly metadata: Record<string, unknown>;
+  readonly observedAt: string;
+}
+
+export interface CsIimeWorkloadPlacementRecord {
+  readonly placementId: string;
+  readonly tenantId: string;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string;
+  readonly targetApplication: 'curriculum_flow';
+  readonly curriculumServerIsolated: true;
+  readonly placementMode:
+    | 'shared_curriculum_flow'
+    | 'shared_flow_scaled_pool'
+    | 'dedicated_flow_cloud_run'
+    | 'hybrid_workload'
+    | 'dedicated_gcp_project';
+  readonly projectId: string;
+  readonly region: string;
+  readonly cloudRunServiceName: string;
+  readonly cloudRunServiceUrl: string | null;
+  readonly pinnedImageDigest: string;
+  readonly activeRevision: string | null;
+  readonly previousStableRevision: string | null;
+  readonly trafficAllocation: Readonly<Record<string, number>>;
+  readonly databaseStrategy: 'shared_schema_multitenant' | 'dedicated_postgres_schema' | 'dedicated_database' | 'dedicated_gcp_project';
+  readonly storageStrategy: 'shared_bucket_partition' | 'dedicated_regional_bucket' | 'hybrid';
+  readonly expectedStudents: number;
+  readonly expectedConcurrentUsers: number;
+  readonly executionClassification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+  readonly status: 'planned' | 'active' | 'migrating' | 'degraded' | 'decommissioned';
+  readonly rationale: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface CsIimeTenantWorkloadRoute {
+  readonly routeId: string;
+  readonly tenantId: string;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string;
+  readonly hostname: string;
+  readonly routeType: 'platform_subdomain' | 'custom_school_domain';
+  readonly placementId: string;
+  readonly targetServiceName: string;
+  readonly targetServiceUrl: string;
+  readonly targetProjectId: string;
+  readonly tlsStatus: 'pending' | 'verified' | 'failed';
+  readonly verificationStatus: 'unverified' | 'verified' | 'failed';
+  readonly active: boolean;
+  readonly verifiedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface CsIimeCostAttributionRecord {
+  readonly recordId: string;
+  readonly billingPeriod: string;
+  readonly projectId: string;
+  readonly tenantId: string | null;
+  readonly schoolId: string | null;
+  readonly applicationInstanceId: string | null;
+  readonly architectureTier: CsIimeInfrastructureArchitecture | 'central_control_plane';
+  readonly evidenceSource: 'gcp_billing_export' | 'resource_rate_projection' | 'unconfigured';
+  readonly computeCostNgn: number;
+  readonly databaseCostNgn: number;
+  readonly storageCostNgn: number;
+  readonly networkCostNgn: number;
+  readonly totalCostNgn: number;
+  readonly monthlyBudgetCapNgn: number | null;
+  readonly budgetUtilizationPercent: number | null;
+  readonly alertLevel: 'healthy' | 'warning_80' | 'critical_95' | 'exceeded_100' | 'unconfigured';
+  readonly anomalyDetected: boolean;
+  readonly anomalyReason: string | null;
+  readonly recordedAt: string;
+}
+
+export interface CsIimeCostSummary {
+  readonly billingPeriod: string;
+  readonly evidenceSource: 'gcp_billing_export' | 'resource_rate_projection' | 'unconfigured';
+  readonly totalPlatformCostNgn: number;
+  readonly sharedWorkloadCostNgn: number;
+  readonly dedicatedWorkloadCostNgn: number;
+  readonly centralControlPlaneCostNgn: number;
+  readonly trackedTenants: number;
+  readonly warningBudgetCount: number;
+  readonly criticalBudgetCount: number;
+  readonly anomaliesDetected: number;
+  readonly records: readonly CsIimeCostAttributionRecord[];
+}
 
 export type CsIimeProviderId =
   | 'gcp'
@@ -39,7 +313,8 @@ export type CsIimeProviderId =
   | 'artifact_registry'
   | 'dns_registrar'
   | 'pubsub'
-  | 'shell_script';
+  | 'shell_script'
+  | 'github_actions';
 
 export type CsIimeResourceType =
   | 'gcp_project'
@@ -55,7 +330,8 @@ export type CsIimeResourceType =
   | 'dns_record'
   | 'pubsub_topic'
   | 'secret_metadata'
-  | 'script_target';
+  | 'script_target'
+  | 'github_workflow_run';
 
 export type CsIimeOperationType =
   | 'discover'
@@ -239,6 +515,9 @@ export interface CsIimeExecutionRunRecord {
   readonly planId: string;
   readonly planVersion: number;
   readonly planHash: string;
+  readonly executionClassification?: CsIimeExecutionClassification;
+  readonly contractId?: string | null;
+  readonly contractHash?: string | null;
   readonly tenantId: string | null;
   readonly applicationInstanceId: string | null;
   readonly schoolId: string | null;
@@ -340,6 +619,8 @@ export interface CsIimeProviderAdapterContext {
   readonly idempotencyKey: string;
   readonly authorizationId: string;
   readonly piamApprovalId: string | null;
+  readonly contractId?: string | null;
+  readonly contractHash?: string | null;
   readonly dryRun: boolean;
 }
 

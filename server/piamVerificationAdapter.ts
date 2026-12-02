@@ -15,11 +15,15 @@ export const PIAM_VERIFICATION_STATUSES: readonly PiamVerificationStatus[] = [
   'verified', 'unavailable', 'pending', 'rejected', 'expired', 'revoked', 'reused', 'invalid'
 ];
 
+export type PiamVerificationOperation =
+  | 'tenant_database_storage_provisioning'
+  | 'csiime_governed_execution';
+
 export interface PiamVerificationRequest {
   approvalId: string;
   contractHash: string;
   contract: TenantProvisioningContract;
-  operation: 'tenant_database_storage_provisioning';
+  operation: PiamVerificationOperation;
 }
 
 export interface PiamVerificationResult {

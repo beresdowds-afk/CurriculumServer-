@@ -10,15 +10,21 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   CsIimeAuditEvent,
+  CsIimeCapacitySnapshot,
+  CsIimeCostAttributionRecord,
   CsIimeDiscoveredResource,
+  CsIimeExecutionContract,
   CsIimeExecutionLease,
   CsIimeExecutionPlan,
   CsIimeExecutionRunRecord,
+  CsIimeGitHubWorkflowRunRecord,
   CsIimeIamChangeRegisterEntry,
   CsIimeProjectAuthorizationRecord,
   CsIimeProviderId,
   CsIimeResourceType,
-  CsIimeStepExecutionRecord
+  CsIimeStepExecutionRecord,
+  CsIimeTenantWorkloadRoute,
+  CsIimeWorkloadPlacementRecord
 } from '../../packages/shared-types/src/csiime';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withControlPlaneTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
@@ -118,6 +124,35 @@ export interface CsIimeLedgerStore {
   appendAuditEvent(input: CsIimeAuditEventInput, principal?: VerifiedTenantPrincipal): Promise<CsIimeAuditEvent>;
   listAuditEvents(filter?: { executionId?: string; planId?: string; limit?: number }, principal?: VerifiedTenantPrincipal): Promise<CsIimeAuditEvent[]>;
   verifyAuditChain(principal?: VerifiedTenantPrincipal): Promise<{ valid: boolean; totalEvents: number; brokenAtEventId: string | null }>;
+
+  // Migration 059: Immutable Execution Contracts
+  saveExecutionContract(contract: CsIimeExecutionContract, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract>;
+  getExecutionContract(contractId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null>;
+  getExecutionContractByHash(contractHash: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null>;
+
+  // Migration 059: GitHub Actions Governed Workflow Runs
+  saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord>;
+  updateGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord>;
+  getGitHubWorkflowRun(dispatchId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord | null>;
+  listGitHubWorkflowRuns(filter?: { executionId?: string; contractId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord[]>;
+
+  // Migration 059: Capacity Intelligence Snapshots
+  saveCapacitySnapshot(snapshot: CsIimeCapacitySnapshot, principal?: VerifiedTenantPrincipal): Promise<CsIimeCapacitySnapshot>;
+  listCapacitySnapshots(filter?: { projectId?: string; serviceTarget?: CsIimeCapacitySnapshot['serviceTarget']; limit?: number }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCapacitySnapshot[]>;
+
+  // Migration 059: School Workload Placements
+  upsertWorkloadPlacement(placement: CsIimeWorkloadPlacementRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord>;
+  getWorkloadPlacement(placementId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord | null>;
+  listWorkloadPlacements(filter?: { tenantId?: string; projectId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord[]>;
+
+  // Migration 059: Tenant-to-Workload Routing
+  upsertTenantWorkloadRoute(route: CsIimeTenantWorkloadRoute, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute>;
+  resolveTenantWorkloadRoute(hostname: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute | null>;
+  listTenantWorkloadRoutes(filter?: { tenantId?: string; activeOnly?: boolean }, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute[]>;
+
+  // Migration 059: Cost Attribution Ledger
+  saveCostAttributionRecord(record: CsIimeCostAttributionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord>;
+  listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord[]>;
 }
 
 /**
@@ -132,6 +167,13 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
   private readonly inventory = new Map<string, CsIimeDiscoveredResource>();
   private readonly iamChanges = new Map<string, CsIimeIamChangeRegisterEntry>();
   private readonly auditEvents: CsIimeAuditEvent[] = [];
+  private readonly contracts = new Map<string, CsIimeExecutionContract>();
+  private readonly contractIdByHash = new Map<string, string>();
+  private readonly githubRuns = new Map<string, CsIimeGitHubWorkflowRunRecord>();
+  private readonly capacitySnapshots: CsIimeCapacitySnapshot[] = [];
+  private readonly placements = new Map<string, CsIimeWorkloadPlacementRecord>();
+  private readonly routesByHostname = new Map<string, CsIimeTenantWorkloadRoute>();
+  private readonly costRecords: CsIimeCostAttributionRecord[] = [];
 
   async saveProjectAuthorization(record: CsIimeProjectAuthorizationRecord): Promise<CsIimeProjectAuthorizationRecord> {
     this.projectAuthorizations.set(record.authorizationId, structuredClone(record));
@@ -381,6 +423,134 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
     }
     return { valid: true, totalEvents: this.auditEvents.length, brokenAtEventId: null };
   }
+
+  async saveExecutionContract(contract: CsIimeExecutionContract): Promise<CsIimeExecutionContract> {
+    if (this.contracts.has(contract.contractId)) {
+      throw new CsIimeLedgerError(
+        'IMMUTABLE_PLAN_VIOLATION',
+        `CS-IIME execution contract '${contract.contractId}' is strictly immutable.`,
+        409
+      );
+    }
+    this.contracts.set(contract.contractId, structuredClone(contract));
+    this.contractIdByHash.set(contract.contractHash, contract.contractId);
+    return structuredClone(contract);
+  }
+
+  async getExecutionContract(contractId: string): Promise<CsIimeExecutionContract | null> {
+    const found = this.contracts.get(contractId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async getExecutionContractByHash(contractHash: string): Promise<CsIimeExecutionContract | null> {
+    const id = this.contractIdByHash.get(contractHash);
+    return id ? this.getExecutionContract(id) : null;
+  }
+
+  async saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord): Promise<CsIimeGitHubWorkflowRunRecord> {
+    this.githubRuns.set(record.dispatchId, structuredClone(record));
+    return structuredClone(record);
+  }
+
+  async updateGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord): Promise<CsIimeGitHubWorkflowRunRecord> {
+    if (!this.githubRuns.has(record.dispatchId)) {
+      throw new CsIimeLedgerError('NOT_FOUND', `GitHub workflow run '${record.dispatchId}' not found.`, 404);
+    }
+    this.githubRuns.set(record.dispatchId, structuredClone(record));
+    return structuredClone(record);
+  }
+
+  async getGitHubWorkflowRun(dispatchId: string): Promise<CsIimeGitHubWorkflowRunRecord | null> {
+    const found = this.githubRuns.get(dispatchId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async listGitHubWorkflowRuns(filter?: { executionId?: string; contractId?: string }): Promise<CsIimeGitHubWorkflowRunRecord[]> {
+    return [...this.githubRuns.values()]
+      .filter(r => {
+        if (filter?.executionId && r.executionId !== filter.executionId) return false;
+        if (filter?.contractId && r.contractId !== filter.contractId) return false;
+        return true;
+      })
+      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt))
+      .map(r => structuredClone(r));
+  }
+
+  async saveCapacitySnapshot(snapshot: CsIimeCapacitySnapshot): Promise<CsIimeCapacitySnapshot> {
+    this.capacitySnapshots.push(structuredClone(snapshot));
+    return structuredClone(snapshot);
+  }
+
+  async listCapacitySnapshots(filter?: { projectId?: string; serviceTarget?: CsIimeCapacitySnapshot['serviceTarget']; limit?: number }): Promise<CsIimeCapacitySnapshot[]> {
+    const filtered = this.capacitySnapshots.filter(s => {
+      if (filter?.projectId && s.projectId !== filter.projectId) return false;
+      if (filter?.serviceTarget && s.serviceTarget !== filter.serviceTarget) return false;
+      return true;
+    });
+    const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
+    return filtered
+      .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))
+      .slice(0, limit)
+      .map(s => structuredClone(s));
+  }
+
+  async upsertWorkloadPlacement(placement: CsIimeWorkloadPlacementRecord): Promise<CsIimeWorkloadPlacementRecord> {
+    this.placements.set(placement.placementId, structuredClone(placement));
+    return structuredClone(placement);
+  }
+
+  async getWorkloadPlacement(placementId: string): Promise<CsIimeWorkloadPlacementRecord | null> {
+    const found = this.placements.get(placementId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async listWorkloadPlacements(filter?: { tenantId?: string; projectId?: string }): Promise<CsIimeWorkloadPlacementRecord[]> {
+    return [...this.placements.values()]
+      .filter(p => {
+        if (filter?.tenantId && p.tenantId !== filter.tenantId) return false;
+        if (filter?.projectId && p.projectId !== filter.projectId) return false;
+        return true;
+      })
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .map(p => structuredClone(p));
+  }
+
+  async upsertTenantWorkloadRoute(route: CsIimeTenantWorkloadRoute): Promise<CsIimeTenantWorkloadRoute> {
+    this.routesByHostname.set(route.hostname.toLowerCase(), structuredClone(route));
+    return structuredClone(route);
+  }
+
+  async resolveTenantWorkloadRoute(hostname: string): Promise<CsIimeTenantWorkloadRoute | null> {
+    const found = this.routesByHostname.get(hostname.trim().toLowerCase());
+    return found ? structuredClone(found) : null;
+  }
+
+  async listTenantWorkloadRoutes(filter?: { tenantId?: string; activeOnly?: boolean }): Promise<CsIimeTenantWorkloadRoute[]> {
+    return [...this.routesByHostname.values()]
+      .filter(r => {
+        if (filter?.tenantId && r.tenantId !== filter.tenantId) return false;
+        if (filter?.activeOnly && !r.active) return false;
+        return true;
+      })
+      .map(r => structuredClone(r));
+  }
+
+  async saveCostAttributionRecord(record: CsIimeCostAttributionRecord): Promise<CsIimeCostAttributionRecord> {
+    this.costRecords.push(structuredClone(record));
+    return structuredClone(record);
+  }
+
+  async listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }): Promise<CsIimeCostAttributionRecord[]> {
+    return this.costRecords
+      .filter(r => {
+        if (filter?.billingPeriod && r.billingPeriod !== filter.billingPeriod) return false;
+        if (filter?.projectId && r.projectId !== filter.projectId) return false;
+        if (filter?.tenantId !== undefined && r.tenantId !== filter.tenantId) return false;
+        return true;
+      })
+      .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
+      .map(r => structuredClone(r));
+  }
 }
 
 /**
@@ -486,6 +656,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       planId: String(row.plan_id),
       planVersion: Number(row.plan_version),
       planHash: String(row.plan_hash).trim(),
+      executionClassification: row.execution_classification ?? 'DIRECT_SHARED_EXECUTION',
+      contractId: row.contract_id ? String(row.contract_id) : null,
+      contractHash: row.contract_hash ? String(row.contract_hash).trim() : null,
       tenantId: row.tenant_id ? String(row.tenant_id) : null,
       applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
       schoolId: row.school_id ? String(row.school_id) : null,
@@ -627,14 +800,16 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       const res = await client.query<Record<string, any>>(
         `INSERT INTO control_plane.cs_iime_execution_runs (
            execution_id, parent_provisioning_run_id, plan_id, plan_version, plan_hash,
+           execution_classification, contract_id, contract_hash,
            tenant_id, application_instance_id, school_id, target_project_id, provider,
            operation_type, lifecycle_status, idempotency_key, authorization_reference,
            approval_reference, execution_identity, retry_count, max_retries,
            failure_code, failure_details, started_at, completed_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
          RETURNING *`,
         [
           run.executionId, run.parentProvisioningRunId, run.planId, run.planVersion, run.planHash,
+          run.executionClassification ?? 'DIRECT_SHARED_EXECUTION', run.contractId ?? null, run.contractHash ?? null,
           run.tenantId, run.applicationInstanceId, run.schoolId, run.targetProjectId, run.provider,
           run.operationType, run.lifecycleStatus, run.idempotencyKey, run.authorizationReference,
           run.approvalReference, run.executionIdentity, run.retryCount, run.maxRetries,
@@ -1042,5 +1217,477 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       expectedPrev = ev.eventHash;
     }
     return { valid: true, totalEvents: events.length, brokenAtEventId: null };
+  }
+
+  private mapContract(row: Record<string, any>): CsIimeExecutionContract {
+    return {
+      contractId: String(row.contract_id),
+      contractVersion: Number(row.contract_version),
+      contractHash: String(row.contract_hash).trim(),
+      planId: String(row.plan_id),
+      planVersion: Number(row.plan_version),
+      planHash: String(row.plan_hash).trim(),
+      operationType: row.operation_type,
+      executionClassification: row.execution_classification,
+      targetApplication: row.target_application,
+      infrastructureArchitecture: row.infrastructure_architecture,
+      targetProjectId: String(row.target_project_id),
+      targetProjectOwnership: row.target_project_ownership,
+      region: String(row.region),
+      environment: row.environment,
+      tenantId: row.tenant_id ? String(row.tenant_id) : null,
+      schoolId: row.school_id ? String(row.school_id) : null,
+      applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
+      migrationPlanHash: row.migration_plan_hash ? String(row.migration_plan_hash).trim() : null,
+      scriptManifestHash: row.script_manifest_hash ? String(row.script_manifest_hash).trim() : null,
+      scriptChecksums: (row.script_checksums as Record<string, string>) ?? {},
+      containerImageDigests: (row.container_image_digests as Record<string, string>) ?? {},
+      estimatedMonthlyCostImpactNgn: Number(row.estimated_monthly_cost_impact_ngn || 0),
+      approvalPolicy: row.approval_policy,
+      approvalExpiry: new Date(row.approval_expiry).toISOString(),
+      executionDeadline: new Date(row.execution_deadline).toISOString(),
+      rollbackOrRecoveryStrategy: String(row.rollback_or_recovery_strategy),
+      idempotencyKey: String(row.idempotency_key),
+      issuedBy: String(row.issued_by),
+      issuedAt: new Date(row.issued_at).toISOString(),
+      immutable: Boolean(row.immutable)
+    };
+  }
+
+  async saveExecutionContract(contract: CsIimeExecutionContract, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_execution_contracts (
+           contract_id, contract_version, contract_hash, plan_id, plan_version, plan_hash,
+           operation_type, execution_classification, target_application, infrastructure_architecture,
+           target_project_id, target_project_ownership, region, environment, tenant_id, school_id,
+           application_instance_id, migration_plan_hash, script_manifest_hash, script_checksums,
+           container_image_digests, estimated_monthly_cost_impact_ngn, approval_policy,
+           approval_expiry, execution_deadline, rollback_or_recovery_strategy, idempotency_key,
+           issued_by, issued_at, immutable
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21::jsonb,$22,$23::jsonb,$24,$25,$26,$27,$28,$29,$30)
+         RETURNING *`,
+        [
+          contract.contractId, contract.contractVersion, contract.contractHash, contract.planId,
+          contract.planVersion, contract.planHash, contract.operationType, contract.executionClassification,
+          contract.targetApplication, contract.infrastructureArchitecture, contract.targetProjectId,
+          contract.targetProjectOwnership, contract.region, contract.environment, contract.tenantId,
+          contract.schoolId, contract.applicationInstanceId, contract.migrationPlanHash,
+          contract.scriptManifestHash, JSON.stringify(contract.scriptChecksums),
+          JSON.stringify(contract.containerImageDigests), contract.estimatedMonthlyCostImpactNgn,
+          JSON.stringify(contract.approvalPolicy), contract.approvalExpiry, contract.executionDeadline,
+          contract.rollbackOrRecoveryStrategy, contract.idempotencyKey, contract.issuedBy,
+          contract.issuedAt, contract.immutable
+        ]
+      );
+      return this.mapContract(res.rows[0]);
+    });
+  }
+
+  async getExecutionContract(contractId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_execution_contracts WHERE contract_id = $1`,
+        [contractId]
+      );
+      return res.rows[0] ? this.mapContract(res.rows[0]) : null;
+    });
+  }
+
+  async getExecutionContractByHash(contractHash: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_execution_contracts WHERE contract_hash = $1`,
+        [contractHash]
+      );
+      return res.rows[0] ? this.mapContract(res.rows[0]) : null;
+    });
+  }
+
+  private mapGitHubRun(row: Record<string, any>): CsIimeGitHubWorkflowRunRecord {
+    return {
+      dispatchId: String(row.dispatch_id),
+      executionId: String(row.execution_id),
+      contractId: String(row.contract_id),
+      contractHash: String(row.contract_hash).trim(),
+      workflowFile: String(row.workflow_file),
+      repository: String(row.repository),
+      ref: String(row.git_ref),
+      targetEnvironment: row.target_environment,
+      githubEnvironment: String(row.github_environment),
+      githubRunId: row.github_run_id ? String(row.github_run_id) : null,
+      githubRunUrl: row.github_run_url ? String(row.github_run_url) : null,
+      piamApprovalId: String(row.piam_approval_id),
+      piamVerified: Boolean(row.piam_verified),
+      githubEnvironmentApproved: Boolean(row.github_environment_approved),
+      approvedByEnvironmentReviewer: row.approved_by_environment_reviewer ? String(row.approved_by_environment_reviewer) : null,
+      status: row.status,
+      evidenceHash: row.evidence_hash ? String(row.evidence_hash).trim() : null,
+      evidenceVerified: Boolean(row.evidence_verified),
+      evidenceSummary: (row.evidence_summary as Record<string, unknown>) ?? null,
+      failureReason: row.failure_reason ? String(row.failure_reason) : null,
+      dispatchedBy: String(row.dispatched_by),
+      dispatchedAt: new Date(row.dispatched_at).toISOString(),
+      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  }
+
+  async saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_github_workflow_runs (
+           dispatch_id, execution_id, contract_id, contract_hash, workflow_file, repository,
+           git_ref, target_environment, github_environment, github_run_id, github_run_url,
+           piam_approval_id, piam_verified, github_environment_approved, approved_by_environment_reviewer,
+           status, evidence_hash, evidence_verified, evidence_summary, failure_reason,
+           dispatched_by, dispatched_at, completed_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23,$24)
+         RETURNING *`,
+        [
+          record.dispatchId, record.executionId, record.contractId, record.contractHash,
+          record.workflowFile, record.repository, record.ref, record.targetEnvironment,
+          record.githubEnvironment, record.githubRunId, record.githubRunUrl,
+          record.piamApprovalId, record.piamVerified, record.githubEnvironmentApproved,
+          record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
+          record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
+          record.failureReason, record.dispatchedBy, record.dispatchedAt, record.completedAt, record.updatedAt
+        ]
+      );
+      return this.mapGitHubRun(res.rows[0]);
+    });
+  }
+
+  async updateGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `UPDATE control_plane.cs_iime_github_workflow_runs
+         SET github_run_id = $2,
+             github_run_url = $3,
+             github_environment_approved = $4,
+             approved_by_environment_reviewer = $5,
+             status = $6,
+             evidence_hash = $7,
+             evidence_verified = $8,
+             evidence_summary = $9::jsonb,
+             failure_reason = $10,
+             completed_at = $11,
+             updated_at = now()
+         WHERE dispatch_id = $1
+         RETURNING *`,
+        [
+          record.dispatchId, record.githubRunId, record.githubRunUrl, record.githubEnvironmentApproved,
+          record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
+          record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
+          record.failureReason, record.completedAt
+        ]
+      );
+      if (!res.rows[0]) {
+        throw new CsIimeLedgerError('NOT_FOUND', `GitHub workflow run '${record.dispatchId}' not found.`, 404);
+      }
+      return this.mapGitHubRun(res.rows[0]);
+    });
+  }
+
+  async getGitHubWorkflowRun(dispatchId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_github_workflow_runs WHERE dispatch_id = $1`,
+        [dispatchId]
+      );
+      return res.rows[0] ? this.mapGitHubRun(res.rows[0]) : null;
+    });
+  }
+
+  async listGitHubWorkflowRuns(filter?: { executionId?: string; contractId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_github_workflow_runs
+         WHERE ($1::uuid IS NULL OR execution_id = $1)
+           AND ($2::uuid IS NULL OR contract_id = $2)
+         ORDER BY dispatched_at DESC LIMIT 100`,
+        [filter?.executionId ?? null, filter?.contractId ?? null]
+      );
+      return res.rows.map(r => this.mapGitHubRun(r));
+    });
+  }
+
+  async saveCapacitySnapshot(snapshot: CsIimeCapacitySnapshot, principal?: VerifiedTenantPrincipal): Promise<CsIimeCapacitySnapshot> {
+    return this.runControlPlane(principal, async client => {
+      await client.query(
+        `INSERT INTO control_plane.cs_iime_capacity_snapshots (
+           snapshot_id, project_id, region, service_target, application_family, source,
+           configured_capacity, consumed_capacity, reserved_capacity, available_capacity,
+           predicted_peak_capacity, unit, utilization_percent, saturation_risk,
+           active_tenant_count, metadata, observed_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17)`,
+        [
+          snapshot.snapshotId, snapshot.projectId, snapshot.region, snapshot.serviceTarget,
+          snapshot.applicationFamily, snapshot.source, snapshot.configuredCapacity,
+          snapshot.consumedCapacity, snapshot.reservedCapacity, snapshot.availableCapacity,
+          snapshot.predictedPeakCapacity, snapshot.unit, snapshot.utilizationPercent,
+          snapshot.saturationRisk, snapshot.activeTenantCount, JSON.stringify(snapshot.metadata),
+          snapshot.observedAt
+        ]
+      );
+      return snapshot;
+    });
+  }
+
+  async listCapacitySnapshots(filter?: { projectId?: string; serviceTarget?: CsIimeCapacitySnapshot['serviceTarget']; limit?: number }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCapacitySnapshot[]> {
+    return this.runControlPlane(principal, async client => {
+      const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_capacity_snapshots
+         WHERE ($1::text IS NULL OR project_id = $1)
+           AND ($2::text IS NULL OR service_target = $2)
+         ORDER BY observed_at DESC LIMIT $3`,
+        [filter?.projectId ?? null, filter?.serviceTarget ?? null, limit]
+      );
+      return res.rows.map(row => ({
+        snapshotId: String(row.snapshot_id),
+        projectId: String(row.project_id),
+        region: String(row.region),
+        serviceTarget: row.service_target,
+        applicationFamily: row.application_family,
+        source: row.source,
+        configuredCapacity: Number(row.configured_capacity),
+        consumedCapacity: Number(row.consumed_capacity),
+        reservedCapacity: Number(row.reserved_capacity),
+        availableCapacity: Number(row.available_capacity),
+        predictedPeakCapacity: Number(row.predicted_peak_capacity),
+        unit: row.unit,
+        utilizationPercent: Number(row.utilization_percent),
+        saturationRisk: row.saturation_risk,
+        activeTenantCount: Number(row.active_tenant_count),
+        metadata: (row.metadata as Record<string, unknown>) ?? {},
+        observedAt: new Date(row.observed_at).toISOString()
+      }));
+    });
+  }
+
+  private mapPlacement(row: Record<string, any>): CsIimeWorkloadPlacementRecord {
+    return {
+      placementId: String(row.placement_id),
+      tenantId: String(row.tenant_id),
+      schoolId: row.school_id ? String(row.school_id) : null,
+      applicationInstanceId: String(row.application_instance_id),
+      targetApplication: 'curriculum_flow',
+      curriculumServerIsolated: true,
+      placementMode: row.placement_mode,
+      projectId: String(row.project_id),
+      region: String(row.region),
+      cloudRunServiceName: String(row.cloud_run_service_name),
+      cloudRunServiceUrl: row.cloud_run_service_url ? String(row.cloud_run_service_url) : null,
+      pinnedImageDigest: String(row.pinned_image_digest),
+      activeRevision: row.active_revision ? String(row.active_revision) : null,
+      previousStableRevision: row.previous_stable_revision ? String(row.previous_stable_revision) : null,
+      trafficAllocation: (row.traffic_allocation as Record<string, number>) ?? {},
+      databaseStrategy: row.database_strategy,
+      storageStrategy: row.storage_strategy,
+      expectedStudents: Number(row.expected_students || 0),
+      expectedConcurrentUsers: Number(row.expected_concurrent_users || 0),
+      executionClassification: row.execution_classification,
+      status: row.status,
+      rationale: String(row.rationale),
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  }
+
+  async upsertWorkloadPlacement(placement: CsIimeWorkloadPlacementRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_workload_placements (
+           placement_id, tenant_id, school_id, application_instance_id, target_application,
+           curriculum_server_isolated, placement_mode, project_id, region, cloud_run_service_name,
+           cloud_run_service_url, pinned_image_digest, active_revision, previous_stable_revision,
+           traffic_allocation, database_strategy, storage_strategy, expected_students,
+           expected_concurrent_users, execution_classification, status, rationale, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+         ON CONFLICT (tenant_id, application_instance_id) DO UPDATE SET
+           placement_mode = EXCLUDED.placement_mode,
+           project_id = EXCLUDED.project_id,
+           region = EXCLUDED.region,
+           cloud_run_service_name = EXCLUDED.cloud_run_service_name,
+           cloud_run_service_url = EXCLUDED.cloud_run_service_url,
+           pinned_image_digest = EXCLUDED.pinned_image_digest,
+           active_revision = EXCLUDED.active_revision,
+           previous_stable_revision = EXCLUDED.previous_stable_revision,
+           traffic_allocation = EXCLUDED.traffic_allocation,
+           database_strategy = EXCLUDED.database_strategy,
+           storage_strategy = EXCLUDED.storage_strategy,
+           expected_students = EXCLUDED.expected_students,
+           expected_concurrent_users = EXCLUDED.expected_concurrent_users,
+           execution_classification = EXCLUDED.execution_classification,
+           status = EXCLUDED.status,
+           rationale = EXCLUDED.rationale,
+           updated_at = now()
+         RETURNING *`,
+        [
+          placement.placementId, placement.tenantId, placement.schoolId, placement.applicationInstanceId,
+          placement.targetApplication, placement.curriculumServerIsolated, placement.placementMode,
+          placement.projectId, placement.region, placement.cloudRunServiceName, placement.cloudRunServiceUrl,
+          placement.pinnedImageDigest, placement.activeRevision, placement.previousStableRevision,
+          JSON.stringify(placement.trafficAllocation), placement.databaseStrategy, placement.storageStrategy,
+          placement.expectedStudents, placement.expectedConcurrentUsers, placement.executionClassification,
+          placement.status, placement.rationale, placement.createdAt, placement.updatedAt
+        ]
+      );
+      return this.mapPlacement(res.rows[0]);
+    });
+  }
+
+  async getWorkloadPlacement(placementId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_workload_placements WHERE placement_id = $1`,
+        [placementId]
+      );
+      return res.rows[0] ? this.mapPlacement(res.rows[0]) : null;
+    });
+  }
+
+  async listWorkloadPlacements(filter?: { tenantId?: string; projectId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_workload_placements
+         WHERE ($1::uuid IS NULL OR tenant_id = $1)
+           AND ($2::text IS NULL OR project_id = $2)
+         ORDER BY updated_at DESC LIMIT 200`,
+        [filter?.tenantId ?? null, filter?.projectId ?? null]
+      );
+      return res.rows.map(r => this.mapPlacement(r));
+    });
+  }
+
+  private mapRoute(row: Record<string, any>): CsIimeTenantWorkloadRoute {
+    return {
+      routeId: String(row.route_id),
+      tenantId: String(row.tenant_id),
+      schoolId: row.school_id ? String(row.school_id) : null,
+      applicationInstanceId: String(row.application_instance_id),
+      hostname: String(row.hostname),
+      routeType: row.route_type,
+      placementId: String(row.placement_id),
+      targetServiceName: String(row.target_service_name),
+      targetServiceUrl: String(row.target_service_url),
+      targetProjectId: String(row.target_project_id),
+      tlsStatus: row.tls_status,
+      verificationStatus: row.verification_status,
+      active: Boolean(row.active),
+      verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  }
+
+  async upsertTenantWorkloadRoute(route: CsIimeTenantWorkloadRoute, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_tenant_workload_routes (
+           route_id, tenant_id, school_id, application_instance_id, hostname, route_type,
+           placement_id, target_service_name, target_service_url, target_project_id,
+           tls_status, verification_status, active, verified_at, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         ON CONFLICT (hostname) DO UPDATE SET
+           placement_id = EXCLUDED.placement_id,
+           target_service_name = EXCLUDED.target_service_name,
+           target_service_url = EXCLUDED.target_service_url,
+           target_project_id = EXCLUDED.target_project_id,
+           tls_status = EXCLUDED.tls_status,
+           verification_status = EXCLUDED.verification_status,
+           active = EXCLUDED.active,
+           verified_at = EXCLUDED.verified_at,
+           updated_at = now()
+         RETURNING *`,
+        [
+          route.routeId, route.tenantId, route.schoolId, route.applicationInstanceId,
+          route.hostname.toLowerCase(), route.routeType, route.placementId, route.targetServiceName,
+          route.targetServiceUrl, route.targetProjectId, route.tlsStatus, route.verificationStatus,
+          route.active, route.verifiedAt, route.createdAt, route.updatedAt
+        ]
+      );
+      return this.mapRoute(res.rows[0]);
+    });
+  }
+
+  async resolveTenantWorkloadRoute(hostname: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_tenant_workload_routes WHERE hostname = $1`,
+        [hostname.trim().toLowerCase()]
+      );
+      return res.rows[0] ? this.mapRoute(res.rows[0]) : null;
+    });
+  }
+
+  async listTenantWorkloadRoutes(filter?: { tenantId?: string; activeOnly?: boolean }, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_tenant_workload_routes
+         WHERE ($1::uuid IS NULL OR tenant_id = $1)
+           AND ($2::boolean = FALSE OR active = TRUE)
+         ORDER BY updated_at DESC LIMIT 200`,
+        [filter?.tenantId ?? null, Boolean(filter?.activeOnly)]
+      );
+      return res.rows.map(r => this.mapRoute(r));
+    });
+  }
+
+  async saveCostAttributionRecord(record: CsIimeCostAttributionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord> {
+    return this.runControlPlane(principal, async client => {
+      await client.query(
+        `INSERT INTO control_plane.cs_iime_cost_attribution (
+           record_id, billing_period, project_id, tenant_id, school_id, application_instance_id,
+           architecture_tier, evidence_source, compute_cost_ngn, database_cost_ngn, storage_cost_ngn,
+           network_cost_ngn, total_cost_ngn, monthly_budget_cap_ngn, budget_utilization_percent,
+           alert_level, anomaly_detected, anomaly_reason, recorded_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        [
+          record.recordId, record.billingPeriod, record.projectId, record.tenantId, record.schoolId,
+          record.applicationInstanceId, record.architectureTier, record.evidenceSource,
+          record.computeCostNgn, record.databaseCostNgn, record.storageCostNgn, record.networkCostNgn,
+          record.totalCostNgn, record.monthlyBudgetCapNgn, record.budgetUtilizationPercent,
+          record.alertLevel, record.anomalyDetected, record.anomalyReason, record.recordedAt
+        ]
+      );
+      return record;
+    });
+  }
+
+  async listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_cost_attribution
+         WHERE ($1::text IS NULL OR billing_period = $1)
+           AND ($2::text IS NULL OR project_id = $2)
+         ORDER BY recorded_at DESC LIMIT 500`,
+        [filter?.billingPeriod ?? null, filter?.projectId ?? null]
+      );
+      return res.rows
+        .map(row => ({
+          recordId: String(row.record_id),
+          billingPeriod: String(row.billing_period),
+          projectId: String(row.project_id),
+          tenantId: row.tenant_id ? String(row.tenant_id) : null,
+          schoolId: row.school_id ? String(row.school_id) : null,
+          applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
+          architectureTier: row.architecture_tier,
+          evidenceSource: row.evidence_source,
+          computeCostNgn: Number(row.compute_cost_ngn || 0),
+          databaseCostNgn: Number(row.database_cost_ngn || 0),
+          storageCostNgn: Number(row.storage_cost_ngn || 0),
+          networkCostNgn: Number(row.network_cost_ngn || 0),
+          totalCostNgn: Number(row.total_cost_ngn || 0),
+          monthlyBudgetCapNgn: row.monthly_budget_cap_ngn !== null ? Number(row.monthly_budget_cap_ngn) : null,
+          budgetUtilizationPercent: row.budget_utilization_percent !== null ? Number(row.budget_utilization_percent) : null,
+          alertLevel: row.alert_level,
+          anomalyDetected: Boolean(row.anomaly_detected),
+          anomalyReason: row.anomaly_reason ? String(row.anomaly_reason) : null,
+          recordedAt: new Date(row.recorded_at).toISOString()
+        }))
+        .filter(r => filter?.tenantId === undefined || r.tenantId === filter.tenantId);
+    });
   }
 }

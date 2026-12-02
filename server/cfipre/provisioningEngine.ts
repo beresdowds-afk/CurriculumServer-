@@ -10,6 +10,8 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
+import type { CsIimePolicyDecision } from '../../packages/shared-types/src/csiime';
+import { classifyExecutionOperation } from '../csiime/executionPolicyEngine';
 import type {
   CampusLogisticsCapabilityId,
   CfipreActivationEvidenceBundle,
@@ -445,7 +447,9 @@ export class CfipreProvisioningEngine {
     });
 
     const region = effectiveInput.region ?? 'europe-west1';
-    const effectiveProjectId = effectiveInput.projectId ?? 'curriculum-platform-prod';
+    const effectiveProjectId =
+      effectiveInput.projectId ??
+      (options?.env?.GCP_PROJECT_ID || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4');
     const eligibleFeatures = readiness.eligibleSubsetFeatures;
     const subCaps = readiness.composition.resolvedCampusLogisticsCapabilities;
 
@@ -826,5 +830,39 @@ export class CfipreProvisioningEngine {
 
   getProvisionedResourceCount(): number {
     return this.provisionedResourcesByKey.size;
+  }
+
+  /**
+   * Bridges a CFIPRE provisioning contract to CS-IIME two-path execution policy
+   * (Path A shared Curriculum Flow vs. Path B GitHub Actions governed execution).
+   */
+  classifyProvisioningExecutionPath(
+    contract: CfipreProvisioningContractV1,
+    environment: 'ci' | 'staging' | 'production' | 'local' = 'production'
+  ): CsIimePolicyDecision {
+    const isDedicatedProject = contract.deploymentTarget === 'dedicated_gcp_project';
+    const isDedicatedCloudRun = contract.deploymentTarget === 'dedicated_cloud_run_service';
+    const hasPiamOps = contract.requiredPiamOperations.length > 0;
+
+    return classifyExecutionOperation({
+      operationType: isDedicatedProject
+        ? 'new_gcp_project_creation'
+        : isDedicatedCloudRun
+          ? 'dedicated_school_cloud_run_service'
+          : hasPiamOps
+            ? 'privileged_payment_provider_onboarding'
+            : 'tenant_schema_provisioning',
+      targetApplication: 'curriculum_flow',
+      infrastructureArchitecture: isDedicatedProject
+        ? 'dedicated_gcp_project'
+        : isDedicatedCloudRun
+          ? 'dedicated_cloud_run_shared_project'
+          : 'shared_multitenant',
+      environment,
+      tenantId: contract.tenantId,
+      schoolId: contract.schoolId,
+      requiresNewGcpProject: isDedicatedProject || contract.projectScope.createNewProject,
+      requiresBillingAssociation: contract.projectScope.billingAssociationRequired
+    });
   }
 }

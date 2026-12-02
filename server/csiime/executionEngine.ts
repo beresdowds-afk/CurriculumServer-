@@ -22,9 +22,12 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
+  CsIimeExecutionContract,
   CsIimeExecutionPlan,
   CsIimeExecutionRunRecord,
   CsIimeExecutionState,
+  CsIimeGitHubExecutionEvidence,
+  CsIimeGitHubWorkflowRunRecord,
   CsIimeProviderAdapterContext,
   CsIimeProviderRollbackResult,
   CsIimeStepExecutionRecord,
@@ -38,6 +41,12 @@ import {
 } from './authorizationGovernance';
 import { CsIimeDiscoveryService } from './discoveryService';
 import { CsIimeExecutionPlanner } from './executionPlanner';
+import {
+  assertContractReadyForExecution,
+  classifyExecutionOperation,
+  CsIimePolicyError
+} from './executionPolicyEngine';
+import { GitHubActionsExecutionAdapter } from './githubActionsAdapter';
 import {
   CsIimeLedgerError,
   sha256Hex,
@@ -82,14 +91,22 @@ export interface ExecutePlanInput {
 export class CsIimeExecutionEngine {
   public readonly planner: CsIimeExecutionPlanner;
   public readonly discovery: CsIimeDiscoveryService;
+  public readonly githubAdapter?: GitHubActionsExecutionAdapter;
 
   constructor(
     public readonly ledger: CsIimeLedgerStore,
     public readonly governance: CsIimeAuthorizationGovernance,
-    public readonly adapters: CsIimeProviderAdapterRegistry
+    public readonly adapters: CsIimeProviderAdapterRegistry,
+    options?: {
+      githubAdapter?: GitHubActionsExecutionAdapter;
+    }
   ) {
     this.planner = new CsIimeExecutionPlanner(ledger, governance);
     this.discovery = new CsIimeDiscoveryService(ledger, adapters);
+    const registered = adapters.get('github_actions');
+    this.githubAdapter =
+      options?.githubAdapter ??
+      (registered instanceof GitHubActionsExecutionAdapter ? registered : undefined);
   }
 
   private leaseKeyForPlan(plan: CsIimeExecutionPlan): string {
@@ -1066,5 +1083,230 @@ export class CsIimeExecutionEngine {
       outcome: 'succeeded'
     }, principal);
     return updated;
+  }
+
+  /**
+   * Two-Path Governed Execution Entry Point:
+   *  - Path A (DIRECT_SHARED_EXECUTION): executes directly via executePlan() without
+   *    GitHub Actions dispatch or routine human approval.
+   *  - Path B (GITHUB_GOVERNED_EXECUTION): validates immutable contract + PIAM, creates a
+   *    run in GITHUB_APPROVAL_PENDING, and dispatches the protected GitHub Actions workflow.
+   */
+  async executeGovernedContract(
+    input: {
+      contractId: string;
+      executionIdentity: string;
+      requestedBy: string;
+      authorizationId?: string | null;
+      piamApprovalId?: string | null;
+      destructiveConfirmationToken?: string | null;
+      repository?: string;
+      dryRun?: boolean;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<{
+    classification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+    contract: CsIimeExecutionContract;
+    run: CsIimeExecutionRunRecord;
+    githubRun: CsIimeGitHubWorkflowRunRecord | null;
+  }> {
+    const contract = await this.ledger.getExecutionContract(input.contractId, principal);
+    if (!contract) {
+      throw new CsIimeExecutionError('PLAN_NOT_FOUND', `Execution contract '${input.contractId}' not found.`, 404);
+    }
+
+    assertContractReadyForExecution(contract);
+
+    // Re-evaluate policy to guarantee no stale/bypassed classification
+    const decision = classifyExecutionOperation({
+      operationType: contract.operationType,
+      targetApplication: contract.targetApplication,
+      infrastructureArchitecture: contract.infrastructureArchitecture,
+      environment: contract.environment,
+      tenantId: contract.tenantId,
+      schoolId: contract.schoolId
+    });
+    if (!decision.allowed || decision.classification !== contract.executionClassification) {
+      throw new CsIimePolicyError(
+        decision.blockCode === 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
+          ? 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
+          : 'EXECUTION_BLOCKED_BY_POLICY',
+        decision.rationale,
+        403,
+        decision
+      );
+    }
+
+    // Path A: Direct Shared Infrastructure Execution (NO GitHub Actions)
+    if (contract.executionClassification === 'DIRECT_SHARED_EXECUTION') {
+      const run = await this.executePlan(
+        {
+          planId: contract.planId,
+          idempotencyKey: contract.idempotencyKey,
+          executionIdentity: input.executionIdentity,
+          requestedBy: input.requestedBy,
+          region: contract.region,
+          authorizationId: input.authorizationId ?? null,
+          piamApprovalId: input.piamApprovalId ?? null,
+          destructiveConfirmationToken: input.destructiveConfirmationToken ?? null,
+          dryRun: input.dryRun
+        },
+        principal
+      );
+      const tagged = await this.ledger.updateExecutionRun(
+        {
+          ...run,
+          executionClassification: 'DIRECT_SHARED_EXECUTION',
+          contractId: contract.contractId,
+          contractHash: contract.contractHash,
+          updatedAt: new Date().toISOString()
+        },
+        principal
+      );
+      return {
+        classification: 'DIRECT_SHARED_EXECUTION',
+        contract,
+        run: tagged,
+        githubRun: null
+      };
+    }
+
+    // Path B: GitHub Governed Execution (Dual Control: PIAM + Protected GitHub Environment)
+    if (!this.githubAdapter) {
+      throw new CsIimeExecutionError(
+        'ADAPTER_NOT_REGISTERED',
+        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        503
+      );
+    }
+    this.governance.assertApprovedExecutionIdentity(input.executionIdentity);
+
+    const existingByKey = await this.ledger.getExecutionRunByIdempotencyKey(contract.idempotencyKey, principal);
+    if (existingByKey) {
+      const existingGh = (await this.ledger.listGitHubWorkflowRuns({ executionId: existingByKey.executionId }, principal))[0] ?? null;
+      return {
+        classification: 'GITHUB_GOVERNED_EXECUTION',
+        contract,
+        run: existingByKey,
+        githubRun: existingGh
+      };
+    }
+
+    const executionId = randomUUID();
+    const now = new Date().toISOString();
+    const initialRun: CsIimeExecutionRunRecord = {
+      executionId,
+      parentProvisioningRunId: null,
+      planId: contract.planId,
+      planVersion: contract.planVersion,
+      planHash: contract.planHash,
+      tenantId: contract.tenantId,
+      applicationInstanceId: contract.applicationInstanceId,
+      schoolId: contract.schoolId,
+      targetProjectId: contract.targetProjectId,
+      provider: 'github_actions',
+      operationType: contract.operationType === 'destructive_resource_decommission' ? 'decommission' : 'create',
+      lifecycleStatus: 'GITHUB_APPROVAL_PENDING',
+      executionClassification: 'GITHUB_GOVERNED_EXECUTION',
+      contractId: contract.contractId,
+      contractHash: contract.contractHash,
+      idempotencyKey: contract.idempotencyKey,
+      authorizationReference: input.authorizationId ?? null,
+      approvalReference: input.piamApprovalId ?? null,
+      executionIdentity: input.executionIdentity,
+      retryCount: 0,
+      maxRetries: 0,
+      failureCode: null,
+      failureDetails: null,
+      steps: [],
+      startedAt: now,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    const savedRun = await this.ledger.saveExecutionRun(initialRun, principal);
+
+    try {
+      const githubRun = await this.githubAdapter.dispatchGovernedContract(
+        {
+          executionId: savedRun.executionId,
+          contract,
+          piamApprovalId: input.piamApprovalId ?? '',
+          dispatchedBy: input.requestedBy,
+          repository: input.repository,
+          authorizationId: input.authorizationId ?? null
+        },
+        principal
+      );
+      return {
+        classification: 'GITHUB_GOVERNED_EXECUTION',
+        contract,
+        run: savedRun,
+        githubRun
+      };
+    } catch (err: unknown) {
+      await this.ledger.updateExecutionRun(
+        {
+          ...savedRun,
+          lifecycleStatus: 'BLOCKED',
+          failureCode: err instanceof Error ? err.name : 'GITHUB_DISPATCH_BLOCKED',
+          failureDetails: err instanceof Error ? err.message : 'GitHub governed dispatch blocked.',
+          completedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        },
+        principal
+      );
+      throw err;
+    }
+  }
+
+  /**
+   * Reconciles cryptographic evidence from a GitHub Actions governed workflow run
+   * and transitions both the GitHub run record and parent CS-IIME execution run.
+   */
+  async reconcileGovernedGitHubRun(
+    dispatchId: string,
+    evidence: CsIimeGitHubExecutionEvidence,
+    requestedBy: string,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<{
+    githubRun: CsIimeGitHubWorkflowRunRecord;
+    executionRun: CsIimeExecutionRunRecord | null;
+  }> {
+    if (!this.githubAdapter) {
+      throw new CsIimeExecutionError(
+        'ADAPTER_NOT_REGISTERED',
+        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        503
+      );
+    }
+
+    const githubRun = await this.githubAdapter.reconcileGitHubEvidence(dispatchId, evidence, requestedBy, principal);
+    const parentRun = await this.ledger.getExecutionRun(githubRun.executionId, principal);
+    if (!parentRun) {
+      return { githubRun, executionRun: null };
+    }
+
+    const mappedStatus: CsIimeExecutionState =
+      githubRun.status === 'COMPLETED'
+        ? 'COMPLETED'
+        : githubRun.status === 'MANUAL_RECOVERY_REQUIRED'
+          ? 'MANUAL_RECOVERY_REQUIRED'
+          : githubRun.status === 'EXPIRED'
+            ? 'EXPIRED'
+            : 'FAILED';
+
+    const updatedParent = await this.ledger.updateExecutionRun(
+      {
+        ...parentRun,
+        lifecycleStatus: mappedStatus,
+        failureCode: mappedStatus === 'COMPLETED' ? null : githubRun.status,
+        failureDetails: githubRun.failureReason,
+        completedAt: githubRun.completedAt ?? new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      principal
+    );
+    return { githubRun, executionRun: updatedParent };
   }
 }

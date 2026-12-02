@@ -1227,4 +1227,55 @@ export class CfipreScriptExecutionEngine {
     this.executionsById.set(executionId, updated);
     return updated;
   }
+
+  /**
+   * Classifies a registered script for CS-IIME two-path execution:
+   * scripts that mutate production infrastructure or require PIAM route to
+   * Path B (`GITHUB_GOVERNED_EXECUTION`); read-only / shared-safe verification scripts
+   * remain on Path A (`DIRECT_SHARED_EXECUTION`).
+   */
+  classifyScriptExecutionPath(
+    scriptId: string,
+    environment: 'ci' | 'staging' | 'production' | 'local' = 'production'
+  ): {
+    scriptId: string;
+    classification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+    requiresPiam: boolean;
+    requiresGitHubEnvironmentApproval: boolean;
+    requiredGitHubEnvironment: string | null;
+    rationale: string;
+  } {
+    const script = this.registry.get(scriptId);
+    if (!script) {
+      throw new ScriptOrchestrationError(
+        'SCRIPT_NOT_REGISTERED',
+        `Script '${scriptId}' is not in the approved CFIPRE Shell Script Execution Registry.`,
+        404
+      );
+    }
+    const requiresGovernedPath =
+      script.mutatesProductionInfrastructure ||
+      (environment === 'production' && script.requiresPiamForProductionApply);
+    if (requiresGovernedPath) {
+      const ghEnv = environment === 'production'
+        ? 'csiime-privileged-production'
+        : 'csiime-privileged-staging';
+      return {
+        scriptId: script.scriptId,
+        classification: 'GITHUB_GOVERNED_EXECUTION',
+        requiresPiam: true,
+        requiresGitHubEnvironmentApproval: true,
+        requiredGitHubEnvironment: ghEnv,
+        rationale: `Script '${script.scriptId}' mutates infrastructure or requires PIAM apply approval and must execute via Path B (GITHUB_GOVERNED_EXECUTION).`
+      };
+    }
+    return {
+      scriptId: script.scriptId,
+      classification: 'DIRECT_SHARED_EXECUTION',
+      requiresPiam: false,
+      requiresGitHubEnvironmentApproval: false,
+      requiredGitHubEnvironment: null,
+      rationale: `Script '${script.scriptId}' is safe for Path A (DIRECT_SHARED_EXECUTION) without GitHub Actions approval overhead.`
+    };
+  }
 }

@@ -24,10 +24,23 @@ import {
   CsIimeAuthorizationGovernance
 } from './authorizationGovernance';
 import {
+  CsIimeCapacityAndPlacementEngine,
+  CsIimeCapacityError
+} from './capacityAndPlacementEngine';
+import {
   CsIimeExecutionEngine,
   CsIimeExecutionError
 } from './executionEngine';
 import { CsIimePlanningError } from './executionPlanner';
+import {
+  buildImmutableExecutionContract,
+  classifyExecutionOperation,
+  CsIimePolicyError
+} from './executionPolicyEngine';
+import {
+  CsIimeGitHubError,
+  GitHubActionsExecutionAdapter
+} from './githubActionsAdapter';
 import {
   CsIimeLedgerError,
   InMemoryCsIimeLedgerStore,
@@ -80,6 +93,9 @@ function handleCsIimeError(res: Response, err: unknown): void {
     err instanceof CsIimePlanningError ||
     err instanceof CsIimeExecutionError ||
     err instanceof CsIimeLedgerError ||
+    err instanceof CsIimePolicyError ||
+    err instanceof CsIimeGitHubError ||
+    err instanceof CsIimeCapacityError ||
     err instanceof ScriptOrchestrationError
   ) {
     res.status(err.httpStatus).json({
@@ -111,7 +127,9 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
       pool: pool ?? null,
       scriptEngine: sharedScriptEngine
     });
-    return new CsIimeExecutionEngine(ledger, governance, adapters);
+    const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance);
+    adapters.register(githubAdapter);
+    return new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
   };
 
   // Lazy singleton when using default in-memory ledger (when DB is unconfigured in dev),
@@ -123,6 +141,9 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     if (!fallbackEngine) fallbackEngine = buildEngine();
     return fallbackEngine;
   };
+
+  const getCapacityEngine = (): CsIimeCapacityAndPlacementEngine =>
+    new CsIimeCapacityAndPlacementEngine(getEngine().ledger);
 
   const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction) => {
     const caller = resolveCaller(req);
@@ -694,6 +715,457 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         caller.principal
       );
       res.status(201).json({ success: true, entry });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 7. Two-Path Policy Classification & Immutable Execution Contracts
+  // ---------------------------------------------------------------------------
+  router.post('/policy/classify', (req: Request, res: Response) => {
+    try {
+      const decision = classifyExecutionOperation({
+        operationType: req.body?.operationType,
+        targetApplication: req.body?.targetApplication ?? 'curriculum_flow',
+        infrastructureArchitecture: req.body?.infrastructureArchitecture ?? 'shared_multitenant',
+        environment: req.body?.environment ?? 'production',
+        tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : null,
+        schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+        destructive: Boolean(req.body?.destructive),
+        requiresNewGcpProject: Boolean(req.body?.requiresNewGcpProject),
+        requiresBillingAssociation: Boolean(req.body?.requiresBillingAssociation),
+        modifiesPrivilegedIamOrWif: Boolean(req.body?.modifiesPrivilegedIamOrWif)
+      });
+      res.status(decision.allowed ? 200 : 403).json({ success: decision.allowed, decision });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/contracts', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const engine = getEngine();
+      const result = await buildImmutableExecutionContract(
+        {
+          contractId: typeof req.body?.contractId === 'string' ? req.body.contractId : undefined,
+          planId: String(req.body?.planId || ''),
+          planVersion: typeof req.body?.planVersion === 'number' ? req.body.planVersion : 1,
+          planHash: String(req.body?.planHash || ''),
+          operationType: req.body?.operationType,
+          targetApplication: req.body?.targetApplication ?? 'curriculum_flow',
+          infrastructureArchitecture: req.body?.infrastructureArchitecture ?? 'shared_multitenant',
+          targetProjectId: String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+          targetProjectOwnership: req.body?.targetProjectOwnership === 'tenant_dedicated' ? 'tenant_dedicated' : 'platform_shared',
+          region: String(req.body?.region || 'europe-west1'),
+          environment: req.body?.environment ?? 'staging',
+          tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : null,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          applicationInstanceId: typeof req.body?.applicationInstanceId === 'string' ? req.body.applicationInstanceId : null,
+          migrationPlanHash: typeof req.body?.migrationPlanHash === 'string' ? req.body.migrationPlanHash : null,
+          scriptManifestHash: typeof req.body?.scriptManifestHash === 'string' ? req.body.scriptManifestHash : null,
+          scriptChecksums: req.body?.scriptChecksums,
+          containerImageDigests: req.body?.containerImageDigests,
+          estimatedMonthlyCostImpactNgn: Number(req.body?.estimatedMonthlyCostImpactNgn ?? 0),
+          approvalTtlMinutes: typeof req.body?.approvalTtlMinutes === 'number' ? req.body.approvalTtlMinutes : undefined,
+          executionTtlMinutes: typeof req.body?.executionTtlMinutes === 'number' ? req.body.executionTtlMinutes : undefined,
+          approvalExpiry: typeof req.body?.approvalExpiry === 'string' ? req.body.approvalExpiry : undefined,
+          executionDeadline: typeof req.body?.executionDeadline === 'string' ? req.body.executionDeadline : undefined,
+          rollbackOrRecoveryStrategy: String(req.body?.rollbackOrRecoveryStrategy || ''),
+          idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : undefined,
+          issuedBy: caller.userId,
+          destructive: Boolean(req.body?.destructive)
+        },
+        engine.ledger,
+        caller.principal
+      );
+      res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/contracts/:contractId', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const contract = await getEngine().ledger.getExecutionContract(req.params.contractId, caller.principal);
+      if (!contract) {
+        res.status(404).json({ success: false, code: 'CONTRACT_NOT_FOUND', error: `Contract '${req.params.contractId}' not found.` });
+        return;
+      }
+      res.json({ success: true, contract });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/contracts/:contractId/execute', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getEngine().executeGovernedContract(
+        {
+          contractId: req.params.contractId,
+          executionIdentity: String(req.body?.executionIdentity || 'curriculum-infra-provisioner'),
+          requestedBy: caller.userId,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          destructiveConfirmationToken: typeof req.body?.destructiveConfirmationToken === 'string'
+            ? req.body.destructiveConfirmationToken
+            : null,
+          repository: typeof req.body?.repository === 'string' ? req.body.repository : undefined,
+          dryRun: Boolean(req.body?.dryRun)
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. GitHub Actions Governed Execution (Path B Worker)
+  // ---------------------------------------------------------------------------
+  router.post('/github/dispatch', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const contractId = String(req.body?.contractId || '').trim();
+      if (!contractId) {
+        res.status(400).json({ success: false, code: 'VALIDATION_FAILED', error: 'contractId is required.' });
+        return;
+      }
+      const result = await getEngine().executeGovernedContract(
+        {
+          contractId,
+          executionIdentity: String(req.body?.executionIdentity || 'curriculum-ci-deployer'),
+          requestedBy: caller.userId,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          repository: typeof req.body?.repository === 'string' ? req.body.repository : undefined
+        },
+        caller.principal
+      );
+      res.status(202).json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/github/runs', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const runs = (await getEngine().ledger.listGitHubWorkflowRuns(
+        {
+          contractId: typeof req.query.contractId === 'string' ? req.query.contractId : undefined,
+          executionId: typeof req.query.executionId === 'string' ? req.query.executionId : undefined
+        },
+        caller.principal
+      )).filter(r => !statusFilter || r.status === statusFilter);
+      res.json({ success: true, runs });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/github/runs/:dispatchId', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const run = await getEngine().ledger.getGitHubWorkflowRun(req.params.dispatchId, caller.principal);
+      if (!run) {
+        res.status(404).json({ success: false, code: 'DISPATCH_NOT_FOUND', error: `Dispatch '${req.params.dispatchId}' not found.` });
+        return;
+      }
+      res.json({ success: true, run });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/github/runs/:dispatchId/environment-approval', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const adapter = getEngine().githubAdapter;
+      if (!adapter) {
+        res.status(503).json({ success: false, code: 'GITHUB_UNAVAILABLE', error: 'GitHubActionsExecutionAdapter is not registered.' });
+        return;
+      }
+      const run = await adapter.recordGitHubEnvironmentApproval(
+        req.params.dispatchId,
+        {
+          reviewerIdentity: String(req.body?.reviewerIdentity || caller.userId),
+          approved: Boolean(req.body?.approved),
+          githubRunId: typeof req.body?.githubRunId === 'string' ? req.body.githubRunId : null,
+          githubRunUrl: typeof req.body?.githubRunUrl === 'string' ? req.body.githubRunUrl : null
+        },
+        caller.principal
+      );
+      res.json({ success: true, run });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/github/runs/:dispatchId/reconcile', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getEngine().reconcileGovernedGitHubRun(
+        req.params.dispatchId,
+        req.body?.evidence ?? req.body,
+        caller.userId,
+        caller.principal
+      );
+      res.json({ success: result.githubRun.status === 'COMPLETED', ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 9. Capacity Intelligence, Workload Placement & Cloud Run Lifecycle
+  // ---------------------------------------------------------------------------
+  router.get('/capacity/summary', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const projectId = typeof req.query.projectId === 'string'
+        ? req.query.projectId
+        : (process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4');
+      const summary = await getCapacityEngine().getCapacitySummary(projectId, caller.principal);
+      res.json({ success: true, summary });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/capacity/snapshots', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const snapshot = await getCapacityEngine().recordCapacitySnapshot(
+        {
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          serviceTarget: req.body?.serviceTarget,
+          source: req.body?.source ?? 'telemetry_ingested',
+          configuredCapacity: Number(req.body?.configuredCapacity),
+          consumedCapacity: Number(req.body?.consumedCapacity),
+          reservedCapacity: req.body?.reservedCapacity !== undefined ? Number(req.body.reservedCapacity) : 0,
+          predictedPeakCapacity: req.body?.predictedPeakCapacity !== undefined ? Number(req.body.predictedPeakCapacity) : undefined,
+          unit: req.body?.unit ?? 'instances',
+          activeTenantCount: req.body?.activeTenantCount !== undefined ? Number(req.body.activeTenantCount) : 0,
+          metadata: req.body?.metadata ?? {}
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, snapshot });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/placement/evaluate', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const recommendation = await getCapacityEngine().evaluateSchoolPlacement(
+        {
+          tenantId: String(req.body?.tenantId || ''),
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          expectedStudents: Number(req.body?.expectedStudents ?? 500),
+          expectedConcurrentUsers: Number(req.body?.expectedConcurrentUsers ?? 100),
+          isolationRequirement: req.body?.isolationRequirement ?? 'standard',
+          customDomainRequested: Boolean(req.body?.customDomainRequested)
+        },
+        caller.principal
+      );
+      res.json({ success: true, recommendation });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/placement/assign', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const placement = await getCapacityEngine().assignSchoolPlacement(
+        {
+          tenantId: String(req.body?.tenantId || ''),
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          applicationInstanceId: String(req.body?.applicationInstanceId || ''),
+          placementMode: req.body?.placementMode ?? 'shared_curriculum_flow',
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          cloudRunServiceName: String(req.body?.cloudRunServiceName || 'curriculum-flow'),
+          cloudRunServiceUrl: typeof req.body?.cloudRunServiceUrl === 'string' ? req.body.cloudRunServiceUrl : null,
+          pinnedImageDigest: String(req.body?.pinnedImageDigest || ''),
+          activeRevision: typeof req.body?.activeRevision === 'string' ? req.body.activeRevision : null,
+          databaseStrategy: req.body?.databaseStrategy ?? 'shared_schema_multitenant',
+          storageStrategy: req.body?.storageStrategy ?? 'shared_bucket_partition',
+          expectedStudents: Number(req.body?.expectedStudents ?? 500),
+          expectedConcurrentUsers: Number(req.body?.expectedConcurrentUsers ?? 100),
+          rationale: String(req.body?.rationale || 'Assigned via CS-IIME REST API'),
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, placement });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/placement', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const placements = await getEngine().ledger.listWorkloadPlacements(
+        {
+          tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
+          projectId: typeof req.query.projectId === 'string' ? req.query.projectId : undefined
+        },
+        caller.principal
+      );
+      res.json({ success: true, placements });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/deployments/plan', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getCapacityEngine().planCloudRunRevisionUpdate(
+        {
+          placementId: String(req.body?.placementId || ''),
+          newImageDigest: String(req.body?.newImageDigest || ''),
+          newRevisionName: String(req.body?.newRevisionName || ''),
+          canaryPercent: req.body?.canaryPercent !== undefined ? Number(req.body.canaryPercent) : undefined,
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      res.json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/deployments/:placementId/rollback', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getCapacityEngine().planCloudRunTrafficRollback(
+        req.params.placementId,
+        caller.userId,
+        caller.principal
+      );
+      res.json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 10. Tenant-to-Workload Routing & Cost Attribution
+  // ---------------------------------------------------------------------------
+  router.get('/routing/resolve', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const hostname = String(req.query.hostname || '').trim();
+      const result = await getCapacityEngine().resolveTenantRoute(hostname, caller.principal);
+      res.status(result.resolved ? 200 : 404).json({ success: result.resolved, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/routing/routes', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const route = await getCapacityEngine().registerTenantWorkloadRoute(
+        {
+          tenantId: String(req.body?.tenantId || ''),
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          applicationInstanceId: String(req.body?.applicationInstanceId || ''),
+          hostname: String(req.body?.hostname || ''),
+          routeType: req.body?.routeType === 'custom_school_domain' ? 'custom_school_domain' : 'platform_subdomain',
+          placementId: String(req.body?.placementId || ''),
+          targetServiceUrl: String(req.body?.targetServiceUrl || ''),
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, route });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/routing/routes/:hostname/verify-activate', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const route = await getCapacityEngine().verifyAndActivateTenantRoute(
+        req.params.hostname,
+        {
+          dnsVerified: Boolean(req.body?.dnsVerified),
+          tlsVerified: Boolean(req.body?.tlsVerified),
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      res.json({ success: true, route });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/costs/summary', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const now = new Date();
+      const defaultPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+      const billingPeriod = typeof req.query.billingPeriod === 'string' ? req.query.billingPeriod : defaultPeriod;
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+      const summary = await getCapacityEngine().getCostSummary(billingPeriod, projectId, caller.principal);
+      res.json({ success: true, summary });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/costs/reconcile', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getCapacityEngine().recordCostAttribution(
+        {
+          billingPeriod: String(req.body?.billingPeriod || ''),
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+          tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : null,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          applicationInstanceId: typeof req.body?.applicationInstanceId === 'string' ? req.body.applicationInstanceId : null,
+          architectureTier: req.body?.architectureTier ?? 'shared_multitenant',
+          evidenceSource: req.body?.evidenceSource ?? 'gcp_billing_export',
+          computeCostNgn: Number(req.body?.computeCostNgn ?? 0),
+          databaseCostNgn: Number(req.body?.databaseCostNgn ?? 0),
+          storageCostNgn: Number(req.body?.storageCostNgn ?? 0),
+          networkCostNgn: Number(req.body?.networkCostNgn ?? 0),
+          monthlyBudgetCapNgn: req.body?.monthlyBudgetCapNgn !== undefined ? Number(req.body.monthlyBudgetCapNgn) : null
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/costs/estimate', (req: Request, res: Response) => {
+    try {
+      const estimate = getCapacityEngine().evaluatePreExecutionCostImpact({
+        architectureTier: req.body?.architectureTier ?? 'shared_multitenant',
+        expectedStudents: Number(req.body?.expectedStudents ?? 500),
+        monthlyBudgetCapNgn: req.body?.monthlyBudgetCapNgn !== undefined ? Number(req.body.monthlyBudgetCapNgn) : null
+      });
+      res.json({ success: true, estimate });
     } catch (err) {
       handleCsIimeError(res, err);
     }

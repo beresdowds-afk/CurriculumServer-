@@ -1,0 +1,1601 @@
+CURRICULUM SERVER
+
+CS-IIME — AUTHORITATIVE INFRASTRUCTURE EXECUTION, SCRIPT INTELLIGENCE, MIGRATION COORDINATION, CAPACITY MANAGEMENT AND GITHUB ACTIONS GOVERNED EXECUTION INTEGRATION
+
+MASTER REPOSITORY-SPECIFIC IMPLEMENTATION AND REFACTORING SPECIFICATION
+
+---
+
+PART I — IMPLEMENTATION OBJECTIVE AND ARCHITECTURAL VISION
+
+1. IMPLEMENTATION OBJECTIVE
+
+Refactor, upgrade and integrate the existing Curriculum Server Infrastructure Execution, Script Intelligence and Migration Coordination Engine (CS-IIME) to establish it as the single authoritative infrastructure execution and migration coordination engine for:
+
+1. All school instances.
+2. Shared GCP infrastructure.
+3. Dedicated school infrastructure.
+4. Curriculum Flow infrastructure.
+5. Curriculum Server infrastructure.
+6. Platform-wide infrastructure expansion.
+7. Infrastructure configuration and reconciliation.
+8. Database and storage provisioning.
+9. Container deployment and workload capacity management.
+10. Infrastructure lifecycle management.
+
+The upgraded CS-IIME must coordinate two distinct infrastructure execution pathways:
+
+EXECUTION PATH A — DIRECT SHARED-INFRASTRUCTURE EXECUTION
+
+CS-IIME directly executes approved infrastructure provisioning, configuration, migration, tenant resource preparation, deployment-independent integration and lifecycle operations within the existing approved shared GCP infrastructure boundary.
+
+This pathway must:
+
+- Operate within approved existing GCP projects.
+- Reuse existing infrastructure wherever appropriate.
+- Provision tenant-specific logical resources.
+- Maintain strict tenant isolation.
+- Avoid creating new GCP projects.
+- Avoid invoking GitHub Actions for ordinary shared-infrastructure school provisioning.
+- Avoid routine human approval.
+- Enforce automated authorization, security, readiness and infrastructure policy checks.
+
+EXECUTION PATH B — GITHUB ACTIONS GOVERNED EXECUTION
+
+GitHub Actions serves as an optional, controlled external infrastructure execution worker.
+
+CS-IIME invokes this pathway whenever an operation requires:
+
+- New GCP project creation.
+- Dedicated school infrastructure.
+- Privileged infrastructure expansion.
+- Central platform infrastructure expansion.
+- Material platform-wide infrastructure deployment or migration.
+- Other operations classified by infrastructure policy as requiring privileged approval.
+
+This pathway must require both:
+
+1. Independent PIAM authorization.
+2. Human approval through the appropriate protected GitHub Environment.
+
+These are separate security controls.
+
+CS-IIME remains the authoritative infrastructure execution coordinator regardless of which execution pathway is used.
+
+GitHub Actions must never become an independent provisioning orchestrator, infrastructure planning authority, tenant authority, infrastructure policy authority or school activation authority.
+
+2. FUNDAMENTAL INFRASTRUCTURE SCALING PRINCIPLE
+
+Curriculum Server and Curriculum Flow must have independent infrastructure scaling boundaries.
+
+Curriculum Server
+
+Remains the central control plane responsible for platform governance, central IAM, tenant ownership, provisioning coordination, feature intelligence and other central platform authorities.
+
+Its infrastructure must not automatically expand merely because additional schools are provisioned.
+
+Curriculum Flow
+
+Remains the school-facing application execution and hosting plane.
+
+Its infrastructure must be capable of absorbing the growth in school-instance workloads through intelligent deployment, capacity management, Cloud Run scaling and workload placement.
+
+CS-IIME
+
+Must independently monitor, plan, execute and reconcile the infrastructure requirements of both services.
+
+It must evaluate each service according to its own measured workload, performance, availability, resource utilization and capacity requirements.
+
+The default architectural outcome must be:
+
+Additional schools increase Curriculum Flow workload capacity where necessary, without requiring proportional expansion or redeployment of Curriculum Server.
+
+This does not prohibit Curriculum Server expansion when its own workload genuinely requires it.
+
+It prohibits unnecessary coupling between school-instance growth and central control-plane infrastructure growth.
+
+---
+
+PART II — AUTHORITATIVE ARCHITECTURAL RESPONSIBILITIES
+
+3. NON-NEGOTIABLE AUTHORITY HIERARCHY
+
+Preserve and enforce the following architecture.
+
+3.1 CFIPRE — Curriculum Feature Intelligence and Provisioning Readiness Engine
+
+CFIPRE determines:
+
+- What application and feature suites a school requires.
+- Which individual features must be provisioned.
+- Whether requested feature combinations are compatible.
+- Which templates are suitable.
+- Whether provisioning prerequisites are satisfied.
+- What application capabilities are required.
+- What infrastructure capabilities are required.
+- Whether shared or dedicated infrastructure is appropriate according to established architecture policies and requirements.
+- Which migrations and scripts are required.
+- Whether the proposed configuration is ready for provisioning.
+
+CFIPRE must not independently execute infrastructure operations or become a GitHub Actions orchestration authority.
+
+3.2 IIAPE — Infrastructure Instance Architecture and Planning Engine
+
+IIAPE determines the appropriate infrastructure architecture.
+
+It must evaluate:
+
+- Shared versus dedicated infrastructure.
+- Existing GCP project capacity.
+- Curriculum Flow capacity.
+- Curriculum Server capacity.
+- Cloud Run service requirements.
+- Container and workload requirements.
+- Database provisioning architecture.
+- Storage architecture.
+- Network and security boundaries.
+- Tenant isolation requirements.
+- Infrastructure dependencies.
+- Geographic and latency requirements.
+- Expected workload and traffic.
+- Cost and operational implications.
+- New project requirements.
+- Infrastructure expansion requirements.
+- Existing infrastructure reuse opportunities.
+
+IIAPE produces an authoritative infrastructure architecture decision and the corresponding infrastructure requirements.
+
+IIAPE must not independently execute infrastructure provisioning.
+
+3.3 Provisioning Orchestrator
+
+The overall Provisioning Orchestrator remains responsible for the complete school provisioning lifecycle.
+
+It determines:
+
+- When provisioning begins.
+- Which provisioning engines participate.
+- The order of provisioning activities.
+- Dependencies between provisioning engines.
+- When provisioning advances between lifecycle states.
+- When provisioning must pause, retry, fail or reconcile.
+- When the school instance becomes eligible for activation.
+
+It delegates infrastructure execution to CS-IIME.
+
+It must not duplicate CS-IIME's infrastructure execution responsibilities.
+
+3.4 CS-IIME — Authoritative Infrastructure Execution and Migration Coordinator
+
+CS-IIME is the single authoritative infrastructure execution and migration coordination engine.
+
+It must:
+
+- Receive approved infrastructure requirements.
+- Validate infrastructure execution readiness.
+- Receive and validate infrastructure architecture decisions from IIAPE.
+- Receive provisioning contracts and execution instructions.
+- Select the appropriate infrastructure execution pathway.
+- Apply infrastructure execution policies.
+- Coordinate scripts and migrations.
+- Provision and configure approved GCP resources.
+- Prepare tenant-specific database resources.
+- Prepare tenant-specific storage resources.
+- Coordinate application infrastructure preparation.
+- Manage container deployment and revision execution where authorized.
+- Manage workload placement and capacity.
+- Coordinate dependencies and execution ordering.
+- Maintain durable execution records.
+- Verify actual infrastructure outcomes.
+- Reconcile incomplete or failed operations.
+- Produce infrastructure completion evidence.
+- Report execution outcomes to the Provisioning Orchestrator.
+
+CS-IIME owns the infrastructure execution lifecycle regardless of whether execution occurs directly or through GitHub Actions.
+
+3.5 PIAM — Privileged Infrastructure Authorization Management
+
+PIAM provides independent authorization for privileged infrastructure operations.
+
+It must enforce:
+
+- Appropriate administrator authentication assurance.
+- Authorization scope.
+- Separation of duties.
+- Approval identity verification.
+- Approval expiry.
+- Target-resource verification.
+- Operation-specific authorization.
+- Authorization audit records.
+
+For routine shared-infrastructure provisioning, PIAM must not introduce a mandatory human approval workflow.
+
+Automated platform authorization and infrastructure policy checks remain mandatory.
+
+For privileged operations, PIAM authorization is mandatory in addition to the GitHub Environment human approval gate.
+
+A GitHub reviewer approval must never be interpreted as PIAM authorization.
+
+A PIAM authorization must never bypass the GitHub Environment approval requirement.
+
+Both must be bound to the same immutable infrastructure execution contract.
+
+3.6 Curriculum Flow
+
+Curriculum Flow remains the school-facing application execution and hosting platform.
+
+It must support:
+
+- Shared multi-tenant school instances.
+- Dedicated workloads within shared infrastructure.
+- Hybrid deployments.
+- Dedicated-project school instances.
+- Tenant-aware traffic routing.
+- Tenant-specific application configurations.
+- Application and feature workload execution.
+- Independent workload capacity growth.
+
+CS-IIME manages its infrastructure execution and capacity.
+
+Curriculum Flow must not independently provision GCP infrastructure outside its authorized application-level responsibilities.
+
+3.7 Curriculum Server
+
+Curriculum Server remains the central platform control plane and authority for:
+
+- Central IAM.
+- School-instance ownership.
+- Tenant registration and authoritative tenant records.
+- Platform governance.
+- Provisioning coordination.
+- Feature intelligence.
+- Infrastructure authorization integration.
+- Platform-wide management.
+
+Its Cloud Run infrastructure must be evaluated independently from Curriculum Flow.
+
+3.8 GitHub Actions
+
+GitHub Actions is a controlled infrastructure execution worker.
+
+It executes explicitly delegated and approved infrastructure operations.
+
+It must not:
+
+- Decide what a school should be provisioned with.
+- Determine school provisioning readiness.
+- Determine infrastructure architecture.
+- Register school tenants.
+- Authorize school ownership.
+- Independently orchestrate provisioning.
+- Directly activate school instances.
+- Independently reconcile infrastructure as the authoritative system.
+
+---
+
+PART III — TWO-PATH INFRASTRUCTURE EXECUTION ARCHITECTURE
+
+4. EXECUTION PATH A — DIRECT SHARED-INFRASTRUCTURE EXECUTION
+
+Implement the following lifecycle.
+
+1. School registration creates or identifies the school, tenant and application instance.
+2. CFIPRE evaluates requested application features and provisioning readiness.
+3. IIAPE evaluates and confirms the shared-infrastructure architecture.
+4. The Provisioning Orchestrator creates and coordinates the provisioning lifecycle.
+5. CS-IIME receives the approved infrastructure execution requirements.
+6. CS-IIME validates the provisioning contract and infrastructure architecture.
+7. CS-IIME classifies the operation as DIRECT_SHARED_EXECUTION.
+8. CS-IIME resolves the existing infrastructure resources that can be reused.
+9. CS-IIME discovers the required scripts and database migrations.
+10. CS-IIME resolves execution dependencies.
+11. CS-IIME executes authorized infrastructure operations directly.
+12. CS-IIME prepares tenant-specific database, storage, configuration and service resources.
+13. CS-IIME integrates the tenant with the appropriate shared application workloads.
+14. CS-IIME verifies resource creation, configuration and tenant isolation.
+15. CS-IIME reconciles actual infrastructure state with the desired state.
+16. CS-IIME records execution evidence.
+17. CS-IIME reports completion or failure to the Provisioning Orchestrator.
+18. The Provisioning Orchestrator coordinates remaining provisioning activities.
+19. School activation occurs only after all required provisioning gates are satisfied.
+
+Requirements:
+
+- No GitHub Actions invocation for ordinary shared-infrastructure provisioning.
+- No new GCP project creation.
+- No unnecessary Cloud Run service creation.
+- No independent copy of Curriculum Server source code.
+- No unnecessary container rebuild for ordinary tenant registration.
+- No unnecessary new deployment revision for ordinary tenant registration.
+- No routine human approval.
+- No bypass of existing authorization, tenant isolation or security boundaries.
+
+All execution must be idempotent, retry-safe, observable and recoverable.
+
+5. EXECUTION PATH B — GITHUB ACTIONS GOVERNED EXECUTION
+
+Implement the following lifecycle.
+
+1. A school provisioning request or platform infrastructure management process generates an infrastructure requirement.
+2. CFIPRE or the relevant platform infrastructure management process determines the application or infrastructure requirements.
+3. IIAPE determines that dedicated infrastructure, infrastructure expansion or privileged deployment is required.
+4. The Provisioning Orchestrator coordinates the request where it belongs to a school provisioning lifecycle.
+5. CS-IIME creates and validates the infrastructure execution plan.
+6. CS-IIME classifies the operation as GITHUB_GOVERNED_EXECUTION.
+7. CS-IIME creates an immutable infrastructure execution contract.
+8. PIAM independently verifies privileged authorization.
+9. CS-IIME submits the governed execution request to its GitHub Actions integration adapter.
+10. GitHub Actions retrieves and validates the authoritative execution contract.
+11. GitHub Actions enters the appropriate protected GitHub Environment.
+12. An authorized human reviewer approves the operation.
+13. GitHub Actions revalidates the authorization, contract hash, scope, target project and execution parameters.
+14. GitHub Actions authenticates to GCP using the existing GitHub Actions Workload Identity Federation configuration.
+15. The appropriate infrastructure execution job executes.
+16. GitHub Actions returns independently verifiable execution evidence.
+17. CS-IIME verifies the evidence against the original immutable contract.
+18. CS-IIME independently inspects the resulting GCP infrastructure.
+19. CS-IIME reconciles actual infrastructure state.
+20. CS-IIME records the execution outcome.
+21. CS-IIME reports completion or failure to the Provisioning Orchestrator.
+22. The Provisioning Orchestrator continues, pauses or suspends the provisioning lifecycle accordingly.
+
+GitHub Actions must never independently mark a school instance as activated.
+
+Only the authoritative Curriculum Server provisioning lifecycle may authorize activation after all required evidence gates have passed.
+
+---
+
+PART IV — EXECUTION CLASSIFICATION AND GOVERNANCE
+
+6. CENTRAL INFRASTRUCTURE EXECUTION CLASSIFICATION
+
+Implement a central, typed infrastructure execution classification policy.
+
+At minimum, support:
+
+- DIRECT_SHARED_EXECUTION
+- GITHUB_GOVERNED_EXECUTION
+- BLOCKED_EXECUTION
+- MANUAL_RECOVERY_REQUIRED
+
+The classification must be derived from trusted architecture decisions, operation types, target-resource ownership, infrastructure policy and execution scope.
+
+A browser request, application payload or caller-supplied field must never be permitted to choose its own execution classification.
+
+6.1 Required execution policy matrix
+
+Operation| Execution pathway| Human approval
+Register shared school tenant| CS-IIME direct| No
+Prepare shared tenant database resources| CS-IIME direct| No
+Apply approved shared database migrations| CS-IIME direct| No
+Prepare tenant storage namespace| CS-IIME direct| No
+Configure shared service integrations| CS-IIME direct| No
+Configure tenant isolation| CS-IIME direct| No
+Routine tenant configuration| CS-IIME direct| No
+Routine application feature provisioning| Appropriate provisioning engine| No
+Create dedicated school GCP project| GitHub governed| Yes
+Provision dedicated school infrastructure| GitHub governed| Yes
+Create privileged dedicated Cloud Run infrastructure| GitHub governed| Yes
+Expand central GCP compute infrastructure| GitHub governed| Yes
+Create central GCP infrastructure resources| GitHub governed| Yes
+Expand central storage infrastructure| GitHub governed| Yes
+Expand central networking infrastructure| GitHub governed| Yes
+Material platform-wide infrastructure deployment| GitHub governed| Yes
+Privileged infrastructure migration| GitHub governed| Yes
+Unapproved or out-of-policy operation| Blocked| Cannot proceed
+Irrecoverable infrastructure inconsistency| Manual recovery| As policy requires
+
+A dedicated resource operation must not automatically be interpreted as GCP project creation.
+
+For example, provisioning a workload into an existing approved dedicated project does not create another project. Nevertheless, privileged deployment into that project must follow the applicable approval policy.
+
+The execution policy must also distinguish between ordinary Cloud Run automatic scaling within existing approved limits and a material infrastructure expansion requiring explicit authorization.
+
+---
+
+PART V — CURRICULUM FLOW INDEPENDENT CAPACITY AND WORKLOAD MANAGEMENT
+
+7. CURRICULUM FLOW INFRASTRUCTURE MANAGEMENT
+
+Introduce or extend the appropriate CS-IIME modules to independently manage Curriculum Flow's infrastructure growth.
+
+Curriculum Flow must be capable of accommodating increasing numbers of school instances without requiring proportional expansion of Curriculum Server.
+
+The implementation must support:
+
+1. Shared multi-tenant deployment.
+2. Dedicated workloads within shared GCP infrastructure.
+3. Hybrid deployment.
+4. Dedicated-project deployment.
+
+CS-IIME must select the least expensive infrastructure architecture that satisfies security, performance, isolation and availability requirements.
+
+8. INFRASTRUCTURE INTELLIGENCE AND INVENTORY MODULE
+
+Implement or extend an infrastructure intelligence module that continuously discovers and tracks:
+
+- Cloud Run services.
+- Container configurations.
+- Deployment revisions.
+- GCP projects.
+- Regions.
+- Runtime identities.
+- Artifact Registry repositories.
+- Database resources.
+- Storage resources.
+- Service dependencies.
+- Current resource allocations.
+- Instance utilization.
+- Traffic distribution.
+- Deployment health.
+- Infrastructure costs.
+- Infrastructure drift.
+
+Maintain a distinction between:
+
+- Configured capacity.
+- Currently consumed capacity.
+- Reserved capacity.
+- Available capacity.
+- Predicted capacity requirements.
+
+Do not treat Cloud Run maximum-instance settings as guaranteed available capacity.
+
+9. TENANT WORKLOAD PLACEMENT ENGINE
+
+Implement or extend a workload placement capability.
+
+For each tenant, evaluate:
+
+- Tenant identity.
+- School ownership.
+- Application suite.
+- Feature configuration.
+- Provisioning model.
+- Expected request volume.
+- Resource requirements.
+- Isolation requirements.
+- Database architecture.
+- Storage architecture.
+- Geographic and latency requirements.
+- Current workload distribution.
+- Available infrastructure capacity.
+
+Determine whether the tenant should be placed on:
+
+1. An existing shared Curriculum Flow service.
+2. Existing shared infrastructure with additional Cloud Run instances.
+3. A separate Cloud Run service within the approved shared GCP project.
+4. A hybrid deployment.
+5. A dedicated GCP project.
+
+Record the placement decision and its justification.
+
+The placement engine must not independently redefine the application's feature requirements or provisioning package determined by CFIPRE.
+
+10. CONTAINER AND CLOUD RUN DEPLOYMENT MANAGEMENT
+
+Implement intelligent container deployment and revision management.
+
+Support:
+
+- Existing container image reuse.
+- New container image builds where necessary.
+- Artifact Registry image discovery.
+- Immutable image digest tracking.
+- Container compatibility verification.
+- Multi-container Cloud Run configurations where justified.
+- New Cloud Run service creation where required.
+- Cloud Run revision deployment.
+- Traffic migration between revisions.
+- Deployment verification.
+- Failed deployment detection.
+- Rollback.
+- Deployment history.
+
+Critically distinguish:
+
+A. Scaling instances of an existing Cloud Run service.
+
+B. Deploying a new service revision.
+
+C. Changing a multi-container Cloud Run configuration.
+
+D. Creating a separate Cloud Run service.
+
+E. Creating a dedicated GCP project.
+
+Cloud Run already supports automatic instance scaling. CS-IIME must manage configuration, limits, capacity and policy rather than unnecessarily deploying additional containers or revisions for every school.
+
+An ordinary tenant registration must not trigger an application deployment when existing Curriculum Flow workloads already support the required configuration.
+
+11. CURRICULUM FLOW CAPACITY MANAGEMENT
+
+Implement autonomous capacity monitoring and management.
+
+Monitor:
+
+- CPU utilization.
+- Memory utilization.
+- Request volume.
+- Request latency.
+- Error rates.
+- Concurrency.
+- Instance utilization.
+- Minimum and maximum instances.
+- Database connection utilization.
+- Queue depth, where applicable.
+- Resource saturation.
+- Cost per tenant.
+- Overall operating expenditure.
+
+Support:
+
+Scale-up
+
+- Increase permitted Cloud Run instance capacity.
+- Adjust concurrency when justified.
+- Adjust CPU and memory allocation when justified.
+- Deploy additional workload services when necessary.
+
+Scale-down
+
+- Reduce unnecessary reserved capacity.
+- Remove verified obsolete workloads.
+- Reduce excessive resource allocations.
+- Preserve operational redundancy and availability.
+
+Predictive scaling
+
+- Detect sustained traffic growth.
+- Forecast resource requirements.
+- Detect potential capacity exhaustion.
+- Generate or execute permitted scaling operations.
+
+Implement configurable thresholds, cooldown periods, maximum resource limits, cost safeguards and audit logging.
+
+Prevent uncontrolled scaling loops.
+
+Operations within approved scaling boundaries may execute directly.
+
+Operations classified as privileged infrastructure expansion must use the governed GitHub Actions pathway.
+
+12. TENANT TRAFFIC AND WORKLOAD DISTRIBUTION
+
+Integrate traffic management with the existing tenant routing architecture.
+
+Provide:
+
+- Tenant identification.
+- Hostname and custom-domain resolution.
+- Tenant-to-workload mapping.
+- Request routing.
+- Tenant-aware rate limiting.
+- Workload health evaluation.
+- Traffic distribution.
+- Tenant-level traffic monitoring.
+- Unavailable-workload handling.
+- Routing consistency during deployments.
+
+Every incoming school request must resolve to the correct tenant context before accessing tenant-specific data or functionality.
+
+Never trust a caller-supplied tenant identifier without independently validating it against authoritative tenant and ownership records.
+
+Traffic management must preserve:
+
+- Central IAM authority.
+- Tenant ownership authorization.
+- School-specific authentication.
+- Database isolation.
+- Storage isolation.
+- Session isolation.
+- Application state isolation.
+
+No school must be able to access another school's data, files, configuration, sessions or administrative privileges.
+
+13. INDEPENDENT CURRICULUM SERVER CAPACITY MANAGEMENT
+
+CS-IIME must separately monitor Curriculum Server.
+
+Evaluate its:
+
+- Request volume.
+- Latency.
+- Error rates.
+- CPU and memory utilization.
+- Instance capacity.
+- Database pressure.
+- Availability.
+- Resource constraints.
+
+Additional Curriculum Flow tenants must not automatically trigger:
+
+- Curriculum Server redeployment.
+- Curriculum Server revision creation.
+- Curriculum Server instance expansion.
+- Curriculum Server service creation.
+- Curriculum Server runtime identity changes.
+
+Only Curriculum Server's independently measured infrastructure requirements may justify expansion.
+
+This rule must be enforced in the infrastructure execution policy and acceptance tests.
+
+14. INFRASTRUCTURE COST INTELLIGENCE
+
+Implement cost-aware infrastructure planning.
+
+Evaluate:
+
+- Shared versus dedicated workloads.
+- Additional Cloud Run instances.
+- Additional Cloud Run services.
+- Dedicated GCP projects.
+- Database capacity.
+- Storage consumption.
+- Network traffic.
+- Logging and monitoring.
+
+Provide tenant-level infrastructure cost attribution where billing data permits.
+
+Cost optimization must never override security, tenant isolation, contractual requirements or availability.
+
+---
+
+PART VI — CS-IIME INTERNAL MODULE ARCHITECTURE
+
+15. REQUIRED MODULE RESPONSIBILITIES
+
+Inspect existing CS-IIME modules before modifying anything.
+
+Reuse and consolidate existing functionality.
+
+The resulting engine must provide the following responsibilities, whether through existing modules, adapted modules or genuinely necessary new modules.
+
+15.1 Infrastructure Execution Policy Engine
+
+Responsible for:
+
+- Execution classification.
+- Human approval determination.
+- Shared and dedicated infrastructure boundaries.
+- Project creation restrictions.
+- Infrastructure expansion restrictions.
+- Resource scope validation.
+- Least-privilege enforcement.
+
+15.2 Infrastructure Execution Planner
+
+Responsible for:
+
+- Converting approved infrastructure architecture into executable operations.
+- Resolving infrastructure dependencies.
+- Identifying reusable infrastructure.
+- Resolving scripts and migrations.
+- Producing deterministic execution plans.
+- Generating immutable execution contract hashes.
+
+15.3 Direct Infrastructure Execution Adapter
+
+Responsible for:
+
+- Direct shared-infrastructure execution.
+- Authorized GCP operations.
+- Allowlisted script execution.
+- Database and storage preparation.
+- Infrastructure configuration.
+- Resource verification.
+
+It must never create GCP projects or exceed its approved execution boundary.
+
+15.4 GitHub Actions Execution Adapter
+
+Responsible for:
+
+- Submitting governed execution requests.
+- Dispatching approved GitHub workflows.
+- Supplying immutable execution references.
+- Tracking workflow and job execution.
+- Retrieving execution evidence.
+- Verifying execution identity and contract association.
+- Handling timeout, retry, cancellation and reconciliation.
+
+It must not independently plan infrastructure or make authorization decisions.
+
+15.5 Migration Coordination Engine
+
+Responsible for:
+
+- Discovering migration dependencies.
+- Enforcing migration ordering.
+- Verifying migration checksums.
+- Applying appropriate advisory locks.
+- Preventing duplicate execution.
+- Distinguishing shared and dedicated database migrations.
+- Coordinating migration execution with infrastructure readiness.
+- Verifying resulting database schemas.
+- Recording migration evidence.
+
+Preserve the existing central PostgreSQL migration engine as the authoritative SQL migration discovery and execution mechanism.
+
+Do not create a second migration engine inside GitHub Actions.
+
+GitHub Actions may execute a specifically approved migration job only where explicitly delegated in the immutable infrastructure execution contract.
+
+CS-IIME retains migration coordination and verification authority.
+
+15.6 Execution State and Reconciliation Manager
+
+Maintain durable execution states, including:
+
+- REQUESTED
+- VALIDATING
+- PLANNED
+- AUTHORIZATION_PENDING
+- GITHUB_APPROVAL_PENDING
+- READY_TO_EXECUTE
+- EXECUTING
+- EXECUTION_SUCCEEDED
+- VERIFICATION_PENDING
+- RECONCILING
+- COMPLETED
+- FAILED
+- CANCELLED
+- EXPIRED
+- MANUAL_RECOVERY_REQUIRED
+
+Use only applicable states for each execution pathway.
+
+Direct shared execution must never enter GitHub approval states.
+
+Governed GitHub execution must not proceed from PLANNED to EXECUTING without successful authorization and human approval.
+
+15.7 Infrastructure State Reconciliation Manager
+
+Maintain desired-versus-actual infrastructure state.
+
+Detect:
+
+- Missing resources.
+- Unregistered services.
+- Unexpected revisions.
+- Incorrect configurations.
+- Unapproved changes.
+- Deployment drift.
+- Orphaned resources.
+- Incomplete provisioning.
+- Failed migrations.
+
+Do not delete resources merely because they are absent from a partial inventory.
+
+Verify ownership, dependencies, tenant impact, backup status and rollback availability before destructive operations.
+
+15.8 Capacity and Workload Management Module
+
+Responsible for:
+
+- Capacity monitoring.
+- Tenant workload placement.
+- Cloud Run scaling decisions.
+- Workload distribution.
+- Resource allocation.
+- Scaling safeguards.
+- Traffic and performance monitoring.
+- Cost intelligence.
+
+15.9 Infrastructure Recovery and Rollback Manager
+
+Responsible for:
+
+- Failed execution detection.
+- Recovery planning.
+- Deployment rollback.
+- Infrastructure reconciliation.
+- Migration recovery coordination.
+- Tenant impact assessment.
+- Manual recovery escalation.
+
+---
+
+PART VII — IMMUTABLE INFRASTRUCTURE EXECUTION CONTRACT
+
+16. EXECUTION CONTRACT REQUIREMENTS
+
+Inspect existing CFIPRE and CS-IIME contract implementations.
+
+Reuse or extend existing contracts rather than introducing duplicate contract systems.
+
+Every infrastructure execution contract must bind at least:
+
+- contractId
+- contractVersion
+- contractHash
+- provisioningRequestId
+- tenantId, where applicable
+- applicationInstanceId, where applicable
+- schoolId, where applicable
+- operationType
+- executionClassification
+- infrastructureArchitecture
+- targetProjectId
+- targetProjectOwnership
+- targetRegion
+- resourceTypes
+- resourceNames or approved resource selectors
+- databaseStrategy
+- storageStrategy
+- migrationPlanHash
+- scriptManifestHash
+- scriptChecksums
+- softwareRelease
+- containerImageDigests, where applicable
+- requestedBy
+- authorizationReference
+- authorizationScope
+- approvalPolicy
+- approvalExpiry
+- executionDeadline
+- idempotencyKey
+- rollbackOrRecoveryStrategy
+
+The contract must be immutable after approval.
+
+Any material change to:
+
+- Target project.
+- Resource scope.
+- Region.
+- Operation type.
+- Migration plan.
+- Script manifest.
+- Image digest.
+- Infrastructure strategy.
+
+must invalidate the existing authorization and require a new contract and appropriate approval.
+
+Never place raw database URLs, passwords, service-account JSON keys, API tokens or secret values in execution contracts, workflow inputs, repository files or logs.
+
+Use authorized Secret Manager references and runtime retrieval.
+
+---
+
+PART VIII — GITHUB ACTIONS GOVERNANCE AND INTEGRATION
+
+17. PRESERVE AND INSPECT EXISTING WORKFLOWS
+
+Inspect and preserve the existing:
+
+- .github/workflows/piam-human-in-the-loop.yml
+- .github/workflows/provision-postgresql-databases.yml
+- .github/workflows/deploy-curriculum-server.yml
+- .github/workflows/deploy-curriculum-flow.yml
+- scripts/piam-governance/
+- Existing WIF pool and provider configuration.
+- Existing GitHub Environment controls.
+- Existing protected branch configuration.
+
+Do not create duplicate workflows when existing workflows can be safely adapted.
+
+18. HUMAN APPROVAL BOUNDARIES
+
+Create or adapt appropriately separated protected GitHub Environments for:
+
+1. Dedicated school project creation.
+2. Dedicated school infrastructure deployment.
+3. Central platform infrastructure expansion.
+4. Central platform infrastructure deployment.
+5. Production database or migration operations requiring privileged approval.
+
+Environment selection must derive from the verified execution contract.
+
+Human approval must occur before any privileged GCP operation starts.
+
+19. WORKFLOW INPUT AND EXECUTION VALIDATION
+
+GitHub Actions should receive a minimal execution reference.
+
+It must retrieve the authoritative execution contract through the authenticated CS-IIME integration endpoint or another explicitly approved secure mechanism.
+
+Never trust caller-supplied:
+
+- Project IDs.
+- Service-account identities.
+- Permissions.
+- Scripts.
+- Resource lists.
+- Regions.
+- Container images.
+
+without validating them against the immutable contract.
+
+Any material contract mismatch must terminate execution.
+
+20. WORKLOAD IDENTITY FEDERATION
+
+Preserve and inspect the existing WIF configuration.
+
+Existing provider:
+
+projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+
+Dedicated deployment service account:
+
+curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+
+Inspect its actual IAM permissions before making changes.
+
+Use the dedicated least-privilege deployment identity.
+
+Do not grant Owner, Editor, Project IAM Admin or broad organization-level permissions as a shortcut.
+
+If project creation requires additional permissions:
+
+- Identify the exact permission.
+- Identify the principal.
+- Identify the target resource scope.
+- Document the purpose.
+- Specify temporary or permanent status.
+- Document verification.
+- Use a separately controlled project-factory identity where appropriate.
+
+Do not overload the general deployment identity.
+
+Do not introduce long-lived user refresh tokens or service-account keys into GitHub Secrets.
+
+21. WORKFLOW SECURITY
+
+Enforce:
+
+- Explicit workflow permissions.
+- Minimal GITHUB_TOKEN permissions.
+- Protected branch requirements.
+- Protected GitHub Environments.
+- Required reviewers.
+- Concurrency controls.
+- Replay protection.
+- Idempotency.
+- Contract hash verification.
+- Immutable deployment references.
+- Pinned third-party actions.
+- Secure artifact handling.
+- Execution timeouts.
+- Audit logging.
+- Fail-closed behavior.
+
+Do not allow an untrusted workflow dispatch, pull request or branch to obtain privileged GCP execution authority.
+
+A failed authorization check, contract validation or human approval must prevent GCP operations from executing.
+
+---
+
+PART IX — DATABASE, STORAGE AND INFRASTRUCTURE STATE
+
+22. DATABASE AND MIGRATION ARCHITECTURE
+
+Inspect existing database structures before introducing new tables.
+
+Reuse existing:
+
+- Infrastructure state records.
+- Execution history.
+- Tenant registry.
+- Migration records.
+- Provisioning contracts.
+- Audit records.
+
+Introduce only genuinely necessary records.
+
+Maintain the ability to represent:
+
+Infrastructure inventory
+
+- Resource ID.
+- GCP project.
+- Region.
+- Resource type.
+- Resource name.
+- Service association.
+- Desired configuration.
+- Actual configuration.
+- Deployment status.
+- Last reconciliation time.
+
+Tenant workload assignment
+
+- Tenant ID.
+- Provisioning model.
+- Application suite.
+- Feature configuration reference.
+- Workload identifier.
+- Cloud Run service reference.
+- GCP project reference.
+- Isolation model.
+- Placement reason.
+- Assignment status.
+
+Capacity monitoring
+
+- Infrastructure resource.
+- Measured utilization.
+- Available capacity.
+- Thresholds.
+- Scaling recommendations.
+- Executed scaling operations.
+- Cost estimates.
+
+Deployment execution
+
+- Execution ID.
+- Requested operation.
+- Target infrastructure.
+- Container image and version.
+- Deployment revision.
+- Initiating engine.
+- Approval reference.
+- Execution result.
+- Verification result.
+- Rollback information.
+
+Infrastructure migration
+
+- Source infrastructure.
+- Destination infrastructure.
+- Migration plan.
+- Dependency status.
+- Tenant impact assessment.
+- Execution status.
+- Verification status.
+- Rollback state.
+
+Maintain transaction consistency, tenant isolation, idempotency and auditability.
+
+Do not introduce duplicate parent execution records when existing orchestration or provisioning records already fulfil that responsibility.
+
+---
+
+PART X — API AND INTEGRATION CONTRACTS
+
+23. REQUIRED CS-IIME INTERFACES
+
+Inspect existing routes and interfaces before designing new endpoints.
+
+Extend existing contracts where appropriate.
+
+The resulting CS-IIME must provide or integrate equivalent capabilities for:
+
+1. Infrastructure inventory discovery.
+2. Curriculum Flow capacity inspection.
+3. Curriculum Server capacity inspection.
+4. Tenant workload placement.
+5. Infrastructure execution classification.
+6. Deployment planning.
+7. Container deployment.
+8. Cloud Run scaling.
+9. Deployment health verification.
+10. Tenant traffic and workload monitoring.
+11. Infrastructure reconciliation.
+12. Migration coordination.
+13. GitHub Actions dispatch and status tracking.
+14. PIAM authorization verification.
+15. Execution evidence verification.
+16. Rollback and recovery.
+17. Cost and utilization reporting.
+
+Every infrastructure execution operation must support:
+
+- Authenticated initiating identity.
+- Authorized operation.
+- Immutable execution contract.
+- Idempotency.
+- Execution correlation ID.
+- Preconditions.
+- Target resource.
+- Execution status.
+- Verification.
+- Failure details.
+- Audit logging.
+
+Do not expose privileged infrastructure execution endpoints publicly.
+
+---
+
+PART XI — IAM AND SECURITY REQUIREMENTS
+
+24. LEAST-PRIVILEGE IAM
+
+Apply least-privilege IAM.
+
+Preserve existing runtime service identities unless a demonstrated technical requirement justifies a change.
+
+For every new IAM grant, document:
+
+1. Principal.
+2. Exact permission or role.
+3. Purpose.
+4. Resource scope.
+5. Temporary or permanent status.
+6. Verification method.
+
+Maintain separate identities for:
+
+- CS-IIME direct execution.
+- Curriculum Server runtime.
+- Curriculum Flow runtime.
+- GitHub Actions deployment.
+- Project factory operations.
+- Database provisioning.
+- Other specialized infrastructure execution responsibilities.
+
+Do not introduce broad project-level permissions merely to simplify execution.
+
+Use the existing approved WIF mechanism.
+
+25. TENANT ISOLATION AND SECURITY
+
+Preserve existing central IAM and tenant ownership authority.
+
+All shared workloads must enforce:
+
+- Tenant context validation.
+- Authorized tenant ownership.
+- Tenant-aware routing.
+- Database isolation.
+- Storage isolation.
+- Session isolation.
+- Application-level authorization.
+- Audit logging.
+
+CS-IIME must not bypass the existing Curriculum Server Central IAM boundary.
+
+Tenant workload placement must never be treated as tenant authorization.
+
+---
+
+PART XII — MONITORING, ALERTING AND RECOVERY
+
+26. INFRASTRUCTURE OBSERVABILITY
+
+Provide visibility into:
+
+- Total provisioned schools.
+- Active school workloads.
+- Schools sharing each workload.
+- Cloud Run services in use.
+- Current revisions.
+- Instance counts.
+- Resource utilization.
+- Request volumes.
+- Latency.
+- Error rates.
+- Failed deployments.
+- Pending execution operations.
+- Scaling events.
+- Infrastructure migrations.
+- Estimated operating costs.
+
+Provide alerts for:
+
+- Capacity exhaustion.
+- Sustained high latency.
+- Excessive error rates.
+- Failed deployments.
+- Unhealthy revisions.
+- Tenant routing failures.
+- Database connection exhaustion.
+- Unexpected infrastructure changes.
+- Infrastructure drift.
+- Cost threshold breaches.
+
+Recovery must be idempotent and must not create duplicate tenant infrastructure.
+
+---
+
+PART XIII — IMPLEMENTATION PHASES
+
+27. PHASED IMPLEMENTATION SEQUENCE
+
+PHASE 0 — READ-ONLY REPOSITORY AND LIVE INFRASTRUCTURE AUDIT
+
+Inspect the exact repository:
+
+beresdowds-afk/CurriculumServer-
+
+Inspect:
+
+- Existing CS-IIME architecture.
+- CFIPRE.
+- IIAPE, if implemented.
+- Provisioning Orchestrator.
+- Tenant Provisioning Engine.
+- PIAM.
+- Existing GitHub Actions integration.
+- Existing infrastructure execution scripts.
+- PostgreSQL migration engine.
+- Curriculum Flow Cloud Run infrastructure.
+- Curriculum Server Cloud Run infrastructure.
+- Existing GCP IAM.
+- WIF configuration.
+- Database and storage architecture.
+- Tenant routing and isolation.
+- Monitoring and recovery systems.
+
+Perform read-only inspection only.
+
+Produce a detailed architecture and gap analysis.
+
+PHASE 1 — ARCHITECTURE AND INTEGRATION SPECIFICATION
+
+Identify exact:
+
+- Files.
+- Functions.
+- Routes.
+- Database tables.
+- Database transactions.
+- Migrations.
+- Scripts.
+- Workflows.
+- Service identities.
+- Integration contracts.
+- Tests.
+
+Classify every existing component as:
+
+- Preserve unchanged.
+- Adapt.
+- Extend.
+- Consolidate.
+- Retire.
+- Create new.
+
+Justify every proposed new component.
+
+PHASE 2 — EXECUTION AUTHORITY AND POLICY
+
+Implement the central execution classification policy.
+
+Establish the distinction between direct execution and governed GitHub Actions execution.
+
+Implement immutable execution contracts.
+
+Integrate PIAM authorization verification.
+
+PHASE 3 — INFRASTRUCTURE INTELLIGENCE
+
+Implement infrastructure inventory, discovery, desired-versus-actual state tracking and resource ownership verification.
+
+PHASE 4 — IIAPE AND WORKLOAD PLACEMENT INTEGRATION
+
+Integrate infrastructure architecture decisions with CS-IIME.
+
+Implement tenant workload placement.
+
+PHASE 5 — DIRECT INFRASTRUCTURE EXECUTION
+
+Implement or adapt the direct execution adapter.
+
+Support shared database, storage, configuration, integration and infrastructure operations.
+
+Preserve the existing migration authority.
+
+PHASE 6 — GITHUB ACTIONS GOVERNED EXECUTION
+
+Adapt existing workflows and PIAM governance.
+
+Integrate immutable execution contracts, protected environments, human approval, WIF authentication and execution evidence verification.
+
+PHASE 7 — CURRICULUM FLOW CONTAINER AND DEPLOYMENT MANAGEMENT
+
+Implement container discovery, image management, Cloud Run revision management, service deployment and rollback.
+
+PHASE 8 — CAPACITY AND WORKLOAD MANAGEMENT
+
+Implement Curriculum Flow capacity monitoring, scaling, cost safeguards and predictive capacity assessment.
+
+Implement independent Curriculum Server capacity monitoring.
+
+PHASE 9 — TENANT TRAFFIC MANAGEMENT
+
+Integrate tenant routing, workload distribution, rate limiting, tenant isolation and traffic monitoring.
+
+PHASE 10 — INFRASTRUCTURE RECONCILIATION AND RECOVERY
+
+Implement drift detection, safe reconciliation, migration coordination and recovery.
+
+PHASE 11 — COMPREHENSIVE ACCEPTANCE TESTING
+
+Execute all acceptance tests and produce verifiable evidence.
+
+PHASE 12 — CONTROLLED DEPLOYMENT
+
+Deploy through established approved CI/CD and infrastructure execution processes.
+
+Use feature branches and pull requests.
+
+Preserve main branch protection.
+
+Do not directly deploy experimental changes to production.
+
+---
+
+PART XIV — ACCEPTANCE TESTING
+
+28. EXECUTION PATH A TESTS
+
+1. Register School A.
+2. Verify CFIPRE readiness.
+3. Verify IIAPE shared-infrastructure decision.
+4. Verify direct CS-IIME execution.
+5. Verify no GitHub Actions workflow is invoked.
+6. Verify no human approval is required.
+7. Verify tenant database and storage preparation.
+8. Verify tenant isolation.
+9. Verify infrastructure evidence.
+10. Verify provisioning lifecycle completion.
+
+Repeat for additional schools.
+
+Confirm that existing infrastructure is reused wherever appropriate.
+
+29. EXECUTION PATH B TESTS
+
+1. Submit a dedicated-project provisioning request.
+2. Verify IIAPE architecture decision.
+3. Verify CS-IIME governed execution classification.
+4. Verify immutable execution contract generation.
+5. Verify PIAM authorization requirement.
+6. Verify GitHub Environment approval requirement.
+7. Verify that no privileged GCP operation occurs before both approvals.
+8. Verify WIF authentication.
+9. Verify the correct GCP execution identity.
+10. Verify infrastructure creation.
+11. Verify execution evidence.
+12. Verify independent CS-IIME infrastructure reconciliation.
+
+30. INDEPENDENT CAPACITY TESTS
+
+1. Provision School A.
+2. Provision School B.
+3. Provision additional school tenants.
+4. Generate increasing traffic.
+5. Verify shared Curriculum Flow workload reuse.
+6. Verify Cloud Run automatic instance scaling.
+7. Verify CS-IIME capacity monitoring.
+8. Simulate capacity threshold breaches.
+9. Verify controlled scale-up.
+10. Verify controlled scale-down.
+11. Verify workload health.
+12. Verify cost safeguards.
+
+Confirm that Curriculum Server infrastructure remains unchanged when its own capacity thresholds have not been breached.
+
+31. CONTAINER AND DEPLOYMENT TESTS
+
+Test:
+
+- Existing image reuse.
+- New image deployment.
+- Container compatibility.
+- New Cloud Run revision.
+- Multi-container configuration changes.
+- Dedicated Cloud Run service deployment.
+- Traffic migration.
+- Deployment verification.
+- Rollback.
+- Unhealthy revision recovery.
+
+Verify that ordinary school registration does not cause unnecessary application deployments.
+
+32. TENANT TRAFFIC AND ISOLATION TESTS
+
+1. Provision multiple schools on shared infrastructure.
+2. Generate simultaneous requests.
+3. Verify correct tenant identification.
+4. Verify tenant-specific routing.
+5. Attempt unauthorized cross-tenant requests.
+6. Verify database isolation.
+7. Verify storage isolation.
+8. Verify session isolation.
+9. Verify administrative authorization boundaries.
+10. Verify rate limiting and traffic monitoring.
+
+All unauthorized cross-tenant access attempts must fail.
+
+33. FAILURE AND RECOVERY TESTS
+
+Test:
+
+- Failed container deployment.
+- Unhealthy Cloud Run revision.
+- Database connectivity failure.
+- Tenant routing failure.
+- Infrastructure drift.
+- Interrupted migration.
+- Duplicate execution requests.
+- Expired approval.
+- Invalid contract hash.
+- Failed GitHub Actions workflow.
+- Incomplete infrastructure provisioning.
+- Rollback failure.
+
+Verify safe recovery, auditability and manual escalation where required.
+
+---
+
+PART XV — IMPLEMENTATION SAFEGUARDS
+
+34. NON-NEGOTIABLE RESTRICTIONS
+
+The implementation agent must:
+
+1. Not rewrite CS-IIME from scratch.
+2. Not introduce a second infrastructure orchestrator.
+3. Not duplicate the Provisioning Orchestrator.
+4. Not replace CFIPRE's provisioning readiness authority.
+5. Not create a competing infrastructure architecture authority.
+6. Not duplicate IIAPE.
+7. Not duplicate the Tenant Provisioning Engine.
+8. Not create a competing tenant routing authority.
+9. Not create unnecessary Cloud Run services.
+10. Not create unnecessary containers or revisions for individual schools.
+11. Not automatically create GCP projects.
+12. Not automatically expand Curriculum Server infrastructure because of Curriculum Flow growth.
+13. Not weaken tenant database isolation.
+14. Not introduce public infrastructure execution endpoints.
+15. Not introduce unapproved IAM grants.
+16. Not silently change established runtime identities.
+17. Not remove existing migrations or scripts without proving they are obsolete.
+18. Not create a competing PostgreSQL migration engine.
+19. Not allow GitHub Actions to make provisioning decisions.
+20. Not allow GitHub Actions to activate school instances.
+21. Not bypass PIAM authorization.
+22. Not bypass GitHub Environment approval.
+23. Not claim deployment success without independent verification.
+
+All changes must be backward-compatible with existing school instances unless an explicitly approved migration is required.
+
+---
+
+PART XVI — REQUIRED DELIVERABLES
+
+35. IMPLEMENTATION EVIDENCE AND DOCUMENTATION
+
+Produce:
+
+1. Initial read-only repository audit.
+2. Live infrastructure audit.
+3. Existing versus proposed architecture comparison.
+4. Authority and responsibility matrix.
+5. Execution-path architecture.
+6. Execution classification policy.
+7. CS-IIME module architecture.
+8. Exact repository file modification inventory.
+9. Database schema and migration specifications.
+10. Immutable execution contract specification.
+11. API and integration contracts.
+12. Direct execution implementation.
+13. GitHub Actions governance implementation.
+14. PIAM integration evidence.
+15. WIF and IAM change register.
+16. Curriculum Flow container and deployment management implementation.
+17. Curriculum Flow capacity management implementation.
+18. Tenant workload placement implementation.
+19. Tenant traffic management integration.
+20. Curriculum Server independent capacity management implementation.
+21. Infrastructure reconciliation and recovery implementation.
+22. Unit and integration test results.
+23. Tenant isolation acceptance results.
+24. Infrastructure scaling acceptance results.
+25. GitHub Actions approval acceptance results.
+26. Deployment and rollback evidence.
+27. Updated technical documentation.
+28. Final production-readiness assessment.
+
+For every implementation phase, report:
+
+- What was inspected.
+- What was changed.
+- Why it was changed.
+- What existing functionality was preserved.
+- Tests executed.
+- Test results.
+- Outstanding issues.
+- Security implications.
+- Whether the phase is ready for the next stage.
+
+Do not mark an incomplete phase as complete.
+
+---
+
+PART XVII — FINAL ARCHITECTURAL ACCEPTANCE CRITERIA
+
+36. REQUIRED FINAL OUTCOME
+
+The upgrade is accepted only when all the following conditions are demonstrated.
+
+A. Single infrastructure execution authority
+
+CS-IIME is the authoritative infrastructure execution and migration coordination engine for both execution pathways.
+
+B. Independent architecture authority
+
+IIAPE determines infrastructure architecture, while CS-IIME executes approved infrastructure plans.
+
+C. Shared-infrastructure autonomy
+
+Routine shared-infrastructure school provisioning executes directly without GitHub Actions or routine human approval.
+
+D. Governed privileged execution
+
+Privileged infrastructure operations require both PIAM authorization and GitHub Environment human approval.
+
+E. Immutable execution contracts
+
+Both execution pathways operate against validated, immutable and auditable execution contracts.
+
+F. Independent infrastructure scaling
+
+Curriculum Server and Curriculum Flow have independently managed infrastructure scaling boundaries.
+
+G. Multi-school hosting
+
+Multiple school instances can operate through shared Curriculum Flow infrastructure without unnecessary infrastructure duplication.
+
+H. Intelligent workload management
+
+CS-IIME can determine when to reuse existing infrastructure, scale existing Cloud Run services, deploy additional services or request dedicated infrastructure.
+
+I. Tenant traffic isolation
+
+Every school receives correctly routed traffic and remains isolated from every other school's data and application state.
+
+J. Autonomous execution and reconciliation
+
+Routine authorized infrastructure operations are autonomous, observable, idempotent and recoverable.
+
+K. Controlled external execution
+
+GitHub Actions remains a controlled execution worker and cannot independently determine or authorize infrastructure operations.
+
+L. Central control-plane protection
+
+Additional school provisioning does not unnecessarily expand, redeploy or destabilize Curriculum Server.
+
+M. Infrastructure accountability
+
+Every infrastructure change is attributable, traceable, verifiable and reversible where technically possible.
+
+---
+
+FINAL IMPLEMENTATION DIRECTIVE
+
+Begin with Phase 0: a comprehensive read-only inspection of the exact repository:
+
+beresdowds-afk/CurriculumServer-
+
+Inspect the actual source code, existing engines, database structures, migrations, scripts, GitHub workflows, WIF configuration, IAM permissions and live GCP infrastructure.
+
+Do not begin implementation until the audit and proposed integration architecture are documented.
+
+Do not assume that any proposed engine or module is absent or present without repository evidence.
+
+Do not create duplicate modules merely to match the names in this specification.
+
+Where an existing module already performs the required responsibility, preserve and extend it.
+
+Where existing responsibilities overlap, identify the authoritative implementation and consolidate carefully without breaking established contracts.
+
+Use feature branches and pull requests. Preserve existing production infrastructure until a verified migration or replacement is approved.
+
+The ultimate architectural objective is to establish a scalable Curriculum Server platform in which:
+
+- CFIPRE determines what should be provisioned and whether it is ready.
+- IIAPE determines the infrastructure architecture.
+- The Provisioning Orchestrator determines how and when provisioning engines execute.
+- The Tenant Provisioning Engine registers and bootstraps school tenants.
+- CS-IIME remains the single authoritative infrastructure execution, script intelligence and migration coordination engine.
+- PIAM authorizes privileged infrastructure operations.
+- GitHub Actions executes only explicitly delegated and approved privileged infrastructure operations.
+- Curriculum Flow absorbs the growth of school-facing application workloads.
+- Curriculum Server remains the independently managed central control plane.
+
+The final objective is to enable Curriculum Server to provision, deploy, operate, scale and manage a growing population of school instances on shared or dedicated GCP infrastructure, without requiring the central Curriculum Server infrastructure to expand proportionately with every additional school.

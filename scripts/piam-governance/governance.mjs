@@ -277,3 +277,65 @@ export function createExecutionReport(input) {
     stateTransitions: transitions
   };
 }
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const IMMUTABLE_IMAGE_DIGEST = /^[a-z0-9._/-]+(?::[a-zA-Z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
+const CSIIME_PATH_B_OPERATIONS = new Set([
+  'new_gcp_project_creation',
+  'cloud_billing_association',
+  'dedicated_school_cloud_run_service',
+  'dedicated_school_cloud_sql_instance',
+  'dedicated_school_infrastructure_bootstrap',
+  'shared_flow_material_capacity_expansion',
+  'central_curriculum_server_expansion',
+  'privileged_iam_or_wif_modification',
+  'privileged_infrastructure_script_apply',
+  'privileged_payment_provider_onboarding',
+  'cross_project_tenant_migration',
+  'destructive_resource_decommission'
+]);
+
+export function validateCsIimeContractInputs(input) {
+  const values = {
+    dispatchId: String(input.dispatchId ?? '').trim(),
+    contractId: String(input.contractId ?? '').trim(),
+    contractHash: String(input.contractHash ?? '').trim().toLowerCase(),
+    piamApprovalId: String(input.piamApprovalId ?? '').trim(),
+    operationType: String(input.operationType ?? '').trim(),
+    targetEnvironment: String(input.targetEnvironment ?? '').trim(),
+    targetProjectId: String(input.targetProjectId ?? '').trim(),
+    imageDigest: String(input.imageDigest ?? '').trim(),
+    ref: String(input.ref ?? '').trim(),
+    refProtected: String(input.refProtected ?? '').trim()
+  };
+
+  const errors = [];
+  if (!UUID.test(values.dispatchId)) errors.push('dispatch_id must be a valid UUID.');
+  if (!values.contractId || values.contractId.length > 128) errors.push('contract_id is required.');
+  if (!SHA256_HEX.test(values.contractHash)) errors.push('contract_hash must be a 64-character lowercase SHA-256 hex digest.');
+  if (!values.piamApprovalId || values.piamApprovalId.length > 128) errors.push('piam_approval_id is required.');
+  if (!CSIIME_PATH_B_OPERATIONS.has(values.operationType)) {
+    errors.push(`operation_type '${values.operationType}' is not an authorized Path B governed operation.`);
+  }
+  if (!ENVIRONMENTS.has(values.targetEnvironment)) errors.push('target_environment must be staging or production.');
+  if (!PROJECT_ID.test(values.targetProjectId)) errors.push('target_project_id must be a valid GCP project ID.');
+  if (values.imageDigest && (values.imageDigest.endsWith(':latest') || !IMMUTABLE_IMAGE_DIGEST.test(values.imageDigest))) {
+    errors.push('image_digest must be pinned to an immutable @sha256:<64-hex> digest.');
+  }
+  if (values.ref && values.ref !== 'refs/heads/main') {
+    errors.push('Governed execution workflow must run only from refs/heads/main.');
+  }
+  if (values.refProtected && values.refProtected !== 'true') {
+    errors.push('Governed execution workflow requires a protected branch.');
+  }
+  if (errors.length > 0) {
+    const error = new Error(errors.join(' '));
+    error.code = 'INVALID_CSIIME_CONTRACT';
+    throw error;
+  }
+  return {
+    ...values,
+    githubEnvironment: `csiime-privileged-${values.targetEnvironment}`
+  };
+}
+

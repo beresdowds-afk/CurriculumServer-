@@ -16,6 +16,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
+  CsIimeExecutionContract,
   CsIimeExecutionPlan,
   CsIimeIamChangeRegisterEntry,
   CsIimeOperationType,
@@ -23,6 +24,7 @@ import type {
   CsIimeProjectAuthorizationRecord,
   CsIimeResourceType
 } from '../../packages/shared-types/src/csiime';
+import { assertContractReadyForExecution } from './executionPolicyEngine';
 import {
   assertPiamApprovalMatchesContract,
   hashProvisioningContract,
@@ -375,6 +377,72 @@ export class CsIimeAuthorizationGovernance {
       contractHash: hashProvisioningContract(contract),
       contract,
       operation: input.operation ?? ('tenant_database_storage_provisioning' as const)
+    };
+
+    const result = await this.piamAdapter.verifyAndConsume(request);
+    try {
+      assertPiamApprovalMatchesContract(request, result);
+    } catch (err: unknown) {
+      throw new CsIimeAuthorizationError(
+        'PIAM_VERIFICATION_FAILED',
+        err instanceof Error ? err.message : 'PIAM_APPROVAL_INVALID',
+        403
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Verifies independent PIAM approval bound directly to an immutable CsIimeExecutionContract
+   * and its canonical SHA-256 `contractHash` before Path B GitHub Actions dispatch.
+   */
+  async verifyGovernedContractPiamApproval(input: {
+    approvalId?: string | null;
+    contract: CsIimeExecutionContract;
+    requesterIdentity: string;
+  }): Promise<PiamVerificationResult> {
+    if (!input.approvalId?.trim()) {
+      throw new CsIimeAuthorizationError(
+        'PIAM_APPROVAL_REQUIRED',
+        `Execution contract '${input.contract.contractId}' requires an independent PIAM approval ID before governed dispatch.`,
+        403
+      );
+    }
+
+    try {
+      assertContractReadyForExecution(input.contract);
+    } catch (err: unknown) {
+      throw new CsIimeAuthorizationError(
+        'PIAM_VERIFICATION_FAILED',
+        err instanceof Error ? err.message : 'EXECUTION_CONTRACT_INVALID',
+        403
+      );
+    }
+
+    const mappedContract: TenantProvisioningContract = {
+      version: 1,
+      contractId: input.contract.contractId,
+      approvalId: input.approvalId.trim(),
+      tenantId: input.contract.tenantId ?? 'platform-control-plane',
+      applicationInstanceId: input.contract.applicationInstanceId ?? input.contract.contractId,
+      issuer: 'curriculum-server-csiime',
+      audience: 'curriculum-tenant-database-provisioner',
+      issuedAt: input.contract.issuedAt,
+      expiresAt: input.contract.approvalExpiry,
+      databaseStrategy:
+        input.contract.infrastructureArchitecture === 'dedicated_gcp_project'
+          ? 'dedicated_customer_gcp_project'
+          : 'shared_schema_isolated',
+      storageStrategy: 'platform_storage',
+      region: input.contract.region,
+      customerProjectId: input.contract.targetProjectId
+    };
+
+    const request = {
+      approvalId: input.approvalId.trim(),
+      contractHash: input.contract.contractHash,
+      contract: mappedContract,
+      operation: 'csiime_governed_execution' as const
     };
 
     const result = await this.piamAdapter.verifyAndConsume(request);
