@@ -24,6 +24,7 @@ import {
 import { GoogleGeminiProviderAdapter } from './geminiProvider';
 import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './modelConfig';
 import { buildOrchestratedPrompt } from './promptOrchestrator';
+import type { CsTameGovernanceManager } from '../cstame/trafficGovernanceManager';
 import { AiGatewayTrafficController, defaultAiTrafficController } from './rateLimiter';
 import { validateAiResponse } from './responseValidator';
 import { defaultAiRequestRouter, IntelligentAiRequestRouter } from './router';
@@ -53,6 +54,7 @@ export interface CentralAiGatewayDependencies {
   provider?: AiProviderAdapter;
   router?: IntelligentAiRequestRouter;
   trafficController?: AiGatewayTrafficController;
+  csTameManager?: CsTameGovernanceManager;
   getStore?: () => { store: AiGatewayPersistenceStore; databaseConfigured: boolean; pool?: DatabasePool };
   getEntitlementMode?: () => 'strict' | 'decoupled';
   getEnv?: () => NodeJS.ProcessEnv;
@@ -86,7 +88,9 @@ export class CentralAiGatewayService {
     this.getEnvFn = deps.getEnv ?? (() => process.env);
     this.provider = deps.provider ?? new GoogleGeminiProviderAdapter(undefined, this.getEnvFn);
     this.router = deps.router ?? defaultAiRequestRouter;
-    this.traffic = deps.trafficController ?? defaultAiTrafficController;
+    this.traffic =
+      deps.trafficController ??
+      (deps.csTameManager ? new AiGatewayTrafficController(deps.csTameManager) : defaultAiTrafficController);
     this.getStoreFn =
       deps.getStore ??
       (() => ({
@@ -648,9 +652,17 @@ export class CentralAiGatewayService {
       correlationId
     });
 
-    const trafficKey = `${effectiveTenantId || 'platform'}:${policy.capability}`;
-    this.traffic.checkAndConsumeRateLimit(trafficKey, policy.rateLimitPerMinute);
-    const releaseSlot = this.traffic.acquireConcurrencySlot(trafficKey, maxConcurrency);
+    const releaseSlot = await this.traffic.enforceWithCsTame({
+      tenantId: effectiveTenantId,
+      applicationInstanceId: effectiveInstanceId,
+      capability: policy.capability,
+      limitPerMinute: policy.rateLimitPerMinute,
+      maxConcurrency,
+      correlationId,
+      idempotencyKey: envelope.idempotencyKey,
+      actorUserId: caller.userId,
+      actorRole: caller.role
+    });
 
     try {
       const routing = this.router.route({
@@ -865,7 +877,7 @@ export class CentralAiGatewayService {
         throw gwErr;
       }
     } finally {
-      releaseSlot();
+      await releaseSlot();
     }
   }
 }

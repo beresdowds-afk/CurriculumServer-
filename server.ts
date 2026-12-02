@@ -143,6 +143,7 @@ import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
 import { createCfipreRouter } from './server/cfipre/routes';
 import { createCsIimeRouter } from './server/csiime/routes';
+import { createCsTameRouters, getDefaultCsTameManager } from './server/cstame';
 import {
   hashInvitationToken,
   hashPassword,
@@ -552,10 +553,15 @@ function getCmagRouters() {
   return cachedCmagRouters;
 }
 
+const csTameManager = getDefaultCsTameManager(
+  postgresRuntime.configured ? postgresRuntime.getPool() : undefined
+);
+
 const sharedServiceRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.SHARED_SERVICE_RATE_LIMIT_MAX || 240)),
-  serviceLabel: 'central-shared-services'
+  serviceLabel: 'central-shared-services',
+  csTameManager
 });
 
 const questionBankRateLimiter = createSlidingWindowRateLimiter({
@@ -787,10 +793,13 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
 // -------------------------------------------------------------
 // CENTRAL AI GATEWAY & INTELLIGENT REQUEST ROUTER (Unified Backend)
 // -------------------------------------------------------------
-const centralAiGatewayService = CentralAiGatewayService.withPostgresPool(() => ({
-  configured: postgresRuntime.configured,
-  getPool: () => postgresRuntime.getPool()
-}));
+const centralAiGatewayService = CentralAiGatewayService.withPostgresPool(
+  () => ({
+    configured: postgresRuntime.configured,
+    getPool: () => postgresRuntime.getPool()
+  }),
+  { csTameManager }
+);
 
 const getAiAuthDeps = () => ({
   pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
@@ -7896,6 +7905,14 @@ app.use(
   '/api/v1/csiime',
   createCsIimeRouter({ getPool: getOptionalPool, authorizationMiddleware })
 );
+
+const csTameRouters = createCsTameRouters({
+  manager: csTameManager,
+  getPool: getOptionalPool,
+  authorizationMiddleware
+});
+app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
+app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS

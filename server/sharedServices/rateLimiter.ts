@@ -1,4 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import type { CsTameGovernanceManager } from '../cstame/trafficGovernanceManager';
+import { DEFAULT_PLATFORM_ID } from '../cstame/policyEngine';
 
 export interface SlidingWindowRateLimiterOptions {
   windowMs: number;
@@ -6,6 +8,7 @@ export interface SlidingWindowRateLimiterOptions {
   serviceLabel: string;
   keyGenerator?: (req: Request) => string;
   skip?: (req: Request) => boolean;
+  csTameManager?: CsTameGovernanceManager;
 }
 
 interface BucketEntry {
@@ -30,17 +33,90 @@ export function createSlidingWindowRateLimiter(
     }
   };
 
+  /**
+   * Resolves the rate-limit key strictly from verified server-side tenant identity
+   * (`req.trustedTenantContext`) or client IP — NEVER from untrusted `x-tenant-id` headers.
+   */
   const resolveKey = (req: Request): string => {
     if (options.keyGenerator) return options.keyGenerator(req);
-    const tenantId = (req as any).trustedTenantContext?.tenantId;
-    const headerTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
-    const actorScope = tenantId || headerTenant || req.ip || 'anonymous';
+    const verifiedTenantId = (req as any).trustedTenantContext?.tenantId;
+    const actorScope = verifiedTenantId || req.ip || 'anonymous';
     return `${options.serviceLabel}:${actorScope}`;
   };
 
   const handler = ((req: Request, res: Response, next: NextFunction) => {
     if (options.skip?.(req) || req.method === 'OPTIONS') {
       next();
+      return;
+    }
+
+    // Security guard: reject mismatched x-tenant-id when verified tenant context exists
+    const verifiedTenant = (req as any).trustedTenantContext;
+    const rawHeaderTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
+    if (
+      verifiedTenant &&
+      verifiedTenant.role !== 'super_admin' &&
+      rawHeaderTenant &&
+      rawHeaderTenant.toLowerCase() !== String(verifiedTenant.tenantId).toLowerCase()
+    ) {
+      res.status(403).json({
+        success: false,
+        error: 'Client-supplied x-tenant-id header conflicts with verified server-side tenant identity.',
+        code: 'FORGED_TENANT_HEADER',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+
+    if (options.csTameManager) {
+      const tenantId =
+        verifiedTenant?.tenantId ||
+        `unauthenticated-ip-${(req.ip || 'anonymous').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const instanceId = (req as any).applicationInstanceId || verifiedTenant?.applicationInstanceId || 'global';
+      const correlationId = (req as any).correlationId || `rl_${Date.now()}`;
+      const startedAt = Date.now();
+      void options.csTameManager
+        .evaluateAndAcquire({
+          dimensions: {
+            platformId: DEFAULT_PLATFORM_ID,
+            tenantId,
+            applicationInstanceId: instanceId,
+            serviceId: options.serviceLabel,
+            capabilityId: 'shared_service.http'
+          },
+          correlationId,
+          actorUserId: verifiedTenant?.userId,
+          actorRole: verifiedTenant?.role,
+          endpoint: `${req.method} ${req.baseUrl}${req.path}`
+        })
+        .then(lease => {
+          res.setHeader('X-RateLimit-Limit', String(lease.decision.limit));
+          res.setHeader('X-RateLimit-Remaining', String(lease.decision.remaining));
+          res.setHeader('X-RateLimit-Reset', String(lease.decision.resetAtEpochSeconds));
+          res.setHeader('X-CS-TAME-Backend', lease.decision.coordinatorBackend);
+          if (!lease.decision.allowed) {
+            if (lease.decision.retryAfterSeconds) {
+              res.setHeader('Retry-After', String(lease.decision.retryAfterSeconds));
+            }
+            res.status(lease.decision.httpStatus).json({
+              success: false,
+              error: lease.decision.reason,
+              code: lease.decision.condition || 'RATE_LIMIT_EXCEEDED',
+              retryAfterSeconds: lease.decision.retryAfterSeconds,
+              correlationId,
+              timestamp: new Date().toISOString()
+            });
+            return;
+          }
+          const done = () => {
+            void lease.release({ statusCode: res.statusCode, latencyMs: Date.now() - startedAt });
+          };
+          res.once('finish', done);
+          res.once('close', done);
+          next();
+        })
+        .catch(next);
       return;
     }
 
@@ -98,3 +174,4 @@ export function createSlidingWindowRateLimiter(
 
   return handler;
 }
+

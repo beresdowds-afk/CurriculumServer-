@@ -256,7 +256,11 @@ export const PERMISSIONS = {
   hrReportsRead: 'hr.reports.read',
   hrCommunicationsManage: 'hr.communications.manage',
   hrAuditRead: 'hr.audit.read',
-  hrDirectoryRead: 'hr.directory.read'
+  hrDirectoryRead: 'hr.directory.read',
+
+  // CS-TAME Traffic Visibility (Tenant Read-Only; Platform Admin remains strictly super_admin)
+  trafficSummaryRead: 'traffic.summary.read',
+  trafficPoliciesRead: 'traffic.policies.read'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];
