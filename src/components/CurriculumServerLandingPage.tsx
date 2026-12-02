@@ -264,8 +264,10 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
               {resourcesDropdownOpen && (
                 <div className="absolute top-full mt-2 w-64 p-2 bg-[#0f172a] border border-slate-800 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                   <button 
+                    type="button"
                     onClick={() => {
                       if (onOpenApiWebhooks) onOpenApiWebhooks();
+                      else onNavigateToMasterConsole();
                       setResourcesDropdownOpen(false);
                     }}
                     className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-800/70 text-xs flex items-center gap-3 transition-colors"
@@ -522,14 +524,14 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
                       <span>Provisioning</span>
                     </div>
                     <div 
-                      onClick={onNavigateToDomainPortal}
+                      onClick={() => (onNavigateToDomainPortal ? onNavigateToDomainPortal() : onNavigateToMasterConsole())}
                       className="px-2.5 py-1.5 rounded-lg hover:bg-slate-800/60 text-slate-400 hover:text-slate-200 font-medium flex items-center gap-2 cursor-pointer transition-colors"
                     >
                       <Globe className="w-3.5 h-3.5" />
                       <span>Domains & DNS</span>
                     </div>
                     <div 
-                      onClick={onEnterSelfService}
+                      onClick={() => (onEnterSelfService ? onEnterSelfService() : scrollToSection('pricing'))}
                       className="px-2.5 py-1.5 rounded-lg hover:bg-slate-800/60 text-slate-400 hover:text-slate-200 font-medium flex items-center gap-2 cursor-pointer transition-colors"
                     >
                       <FileText className="w-3.5 h-3.5" />
@@ -539,7 +541,7 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
 
                   <div className="pt-3 border-t border-slate-800/80 space-y-1">
                     <div 
-                      onClick={onOpenIsolationTests}
+                      onClick={() => (onOpenIsolationTests ? onOpenIsolationTests() : onNavigateToMasterConsole())}
                       className="px-2.5 py-1 rounded-lg hover:bg-slate-800 text-slate-400 text-[10px] flex items-center gap-2 cursor-pointer"
                     >
                       <ShieldCheck className="w-3 h-3 text-cyan-400" />
@@ -1332,11 +1334,15 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                <span>{footerConfig.email}</span>
+                <a href={`mailto:${footerConfig.email}`} className="hover:text-white transition-colors">
+                  {footerConfig.email}
+                </a>
               </div>
               <div className="flex items-center gap-2">
                 <Phone className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                <span>{footerConfig.phoneNumber}</span>
+                <a href={`tel:${footerConfig.phoneNumber.replace(/\s+/g, '')}`} className="hover:text-white transition-colors">
+                  {footerConfig.phoneNumber}
+                </a>
               </div>
             </div>
           </div>
@@ -1345,11 +1351,11 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
           <div className="space-y-3">
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">Product</h4>
             <ul className="space-y-2">
-              <li><button onClick={() => handleStartTrial()} className="hover:text-white transition-colors cursor-pointer">Provisioning Engine</button></li>
-              <li><button onClick={onNavigateToMasterConsole} className="hover:text-white transition-colors cursor-pointer">Multi-Tenant Console</button></li>
-              <li><button onClick={onNavigateToDomainPortal} className="hover:text-white transition-colors cursor-pointer">DNS & .sch.ng Domains</button></li>
-              <li><button onClick={() => scrollToSection('features')} className="hover:text-white transition-colors cursor-pointer">CBT Exam Lockdown</button></li>
-              <li><button onClick={() => scrollToSection('features')} className="hover:text-white transition-colors cursor-pointer">Biometric Hardware Gate</button></li>
+              <li><button type="button" onClick={() => handleStartTrial()} className="hover:text-white transition-colors cursor-pointer">Provisioning Engine</button></li>
+              <li><button type="button" onClick={onNavigateToMasterConsole} className="hover:text-white transition-colors cursor-pointer">Multi-Tenant Console</button></li>
+              <li><button type="button" onClick={() => (onNavigateToDomainPortal ? onNavigateToDomainPortal() : onNavigateToMasterConsole())} className="hover:text-white transition-colors cursor-pointer">DNS &amp; .sch.ng Domains</button></li>
+              <li><button type="button" onClick={() => scrollToSection('features')} className="hover:text-white transition-colors cursor-pointer">CBT Exam Lockdown</button></li>
+              <li><button type="button" onClick={() => scrollToSection('features')} className="hover:text-white transition-colors cursor-pointer">Biometric Hardware Gate</button></li>
             </ul>
           </div>
 
@@ -1357,23 +1363,23 @@ export const CurriculumServerLandingPage: React.FC<CurriculumServerLandingPagePr
           <div className="space-y-3">
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">Solutions</h4>
             <ul className="space-y-2">
-              <li><button onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Private K-12 Academies</button></li>
-              <li><button onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Federal Unity Colleges</button></li>
-              <li><button onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">State Ministries of Education</button></li>
-              <li><button onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Mission & Diocesan Boards</button></li>
-              <li><button onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Lease-to-Own Sovereign</button></li>
+              <li><button type="button" onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Private K-12 Academies</button></li>
+              <li><button type="button" onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Federal Unity Colleges</button></li>
+              <li><button type="button" onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">State Ministries of Education</button></li>
+              <li><button type="button" onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Mission &amp; Diocesan Boards</button></li>
+              <li><button type="button" onClick={() => scrollToSection('pricing')} className="hover:text-white transition-colors cursor-pointer">Lease-to-Own Sovereign</button></li>
             </ul>
           </div>
 
           {/* Column 4: Compliance & Legal */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold text-white uppercase tracking-wider">Security & Legal</h4>
+            <h4 className="text-xs font-bold text-white uppercase tracking-wider">Security &amp; Legal</h4>
             <ul className="space-y-2">
-              <li><button onClick={onOpenIsolationTests} className="hover:text-white transition-colors cursor-pointer">Tenant Isolation Audit</button></li>
-              <li><button onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">NDPR / NITDA Compliance</button></li>
-              <li><button onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">NERDC 2026 Standard</button></li>
-              <li><button onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">Terms of Service</button></li>
-              <li><button onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">Privacy & Data Residency</button></li>
+              <li><button type="button" onClick={() => (onOpenIsolationTests ? onOpenIsolationTests() : onNavigateToMasterConsole())} className="hover:text-white transition-colors cursor-pointer">Tenant Isolation Audit</button></li>
+              <li><button type="button" onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">NDPR / NITDA Compliance</button></li>
+              <li><button type="button" onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">NERDC 2026 Standard</button></li>
+              <li><button type="button" onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">Terms of Service</button></li>
+              <li><button type="button" onClick={() => scrollToSection('faq')} className="hover:text-white transition-colors cursor-pointer">Privacy &amp; Data Residency</button></li>
             </ul>
           </div>
 

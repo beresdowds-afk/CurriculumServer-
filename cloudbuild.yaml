@@ -1,8 +1,33 @@
-
 # Curriculum Server and Curriculum Flow
-# Google Cloud Build configuration
-# Project: curious-subject-477114-e4
-# Region: europe-west1
+# Google Cloud Build — Explicit-Target Deployment Configuration
+#
+# Project:    curious-subject-477114-e4
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer-
+#
+# AUTHORIZED EXECUTION PATHS & ANTI-RACE GOVERNANCE:
+# 1. Primary automated CI/CD path:
+#    - .github/workflows/deploy-curriculum-server.yml (path-filtered on main)
+#    - .github/workflows/deploy-curriculum-flow.yml   (path-filtered on main)
+#    - Identity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com (via WIF)
+# 2. Secondary explicit manual/emergency path:
+#    - This cloudbuild.yaml invoked manually via `gcloud builds submit` or a MANUAL-ONLY trigger.
+#    - Identity: Cloud Build dedicated service account (explicitly configured on manual trigger / submit).
+#    - IMPORTANT: Do NOT attach an automatic push-to-main Cloud Build trigger to this file while
+#      GitHub Actions deploy workflows are active on main; otherwise both pipelines will race on
+#      the same Cloud Run service.
+#    - Fail-closed default: `_DEPLOY_TARGET` defaults to `UNSET`, so any unconfigured trigger fails
+#      immediately before building or deploying anything.
+#
+# SUPPORTED TARGETS (`_DEPLOY_TARGET`):
+# - curriculum-server : builds, pushes, deploys, and verifies ONLY curriculum-server
+# - curriculum-flow   : builds, pushes, deploys, and verifies ONLY curriculum-flow
+# - both              : coordinated dual deployment; REQUIRES explicit
+#                       `_COORDINATED_BOTH_APPROVAL=CONFIRMED_COORDINATED_DEPLOY`
+#
+# IMAGE IMMUTABILITY:
+# - Uses immutable commit-SHA tags (`$COMMIT_SHA`) and deploys by resolved `@sha256:...` digest.
+# - Mutable floating "latest" tags are strictly prohibited and never created or deployed.
 
 substitutions:
   _PROJECT_ID: curious-subject-477114-e4
@@ -10,105 +35,183 @@ substitutions:
   _REPOSITORY: curriculum-registry
   _SERVER_SERVICE: curriculum-server
   _FLOW_SERVICE: curriculum-flow
+  _DEPLOY_TARGET: UNSET
+  _COORDINATED_BOTH_APPROVAL: REQUIRED_FOR_BOTH
+  _IMAGE_TAG_OVERRIDE: ''
 
 options:
   logging: CLOUD_LOGGING_ONLY
 
 steps:
   # --------------------------------------------------
-  # 1. BUILD CURRICULUM SERVER
+  # 1. VALIDATE EXPLICIT DEPLOYMENT TARGET & ANTI-RACE GATE
   # --------------------------------------------------
-  - name: gcr.io/cloud-builders/docker
-    id: build-curriculum-server
+  - name: gcr.io/cloud-builders/gcloud
+    id: validate-deploy-target
+    entrypoint: bash
     args:
-      - build
-      - -f
-      - apps/curriculum-server/Dockerfile
-      - -t
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_SERVER_SERVICE}:$COMMIT_SHA
-      - -t
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_SERVER_SERVICE}:latest
-      - .
+      - -ceu
+      - |
+        TARGET="${_DEPLOY_TARGET}"
+        APPROVAL="${_COORDINATED_BOTH_APPROVAL}"
+        RESOLVED_SHA="${COMMIT_SHA:-${_IMAGE_TAG_OVERRIDE}}"
+
+        if [[ -z "${RESOLVED_SHA}" ]]; then
+          echo "ERROR: Immutable commit SHA is required (set COMMIT_SHA or _IMAGE_TAG_OVERRIDE)."
+          exit 1
+        fi
+
+        case "${TARGET}" in
+          curriculum-server|curriculum-flow)
+            echo "Authorized single-application target: ${TARGET} (commit=${RESOLVED_SHA})"
+            ;;
+          both)
+            if [[ "${APPROVAL}" != "CONFIRMED_COORDINATED_DEPLOY" ]]; then
+              echo "ERROR: _DEPLOY_TARGET=both requires _COORDINATED_BOTH_APPROVAL=CONFIRMED_COORDINATED_DEPLOY."
+              exit 1
+            fi
+            echo "Authorized coordinated dual deployment: both (commit=${RESOLVED_SHA})"
+            ;;
+          *)
+            echo "ERROR: _DEPLOY_TARGET must be 'curriculum-server', 'curriculum-flow', or 'both' (got '${TARGET}')."
+            echo "Fail-closed guard prevented an unconfigured Cloud Build run from racing with GitHub Actions."
+            exit 1
+            ;;
+        esac
 
   # --------------------------------------------------
-  # 2. BUILD CURRICULUM FLOW
+  # 2. TYPECHECK & APPLICATION SEPARATION TESTS
   # --------------------------------------------------
-  - name: gcr.io/cloud-builders/docker
-    id: build-curriculum-flow
+  - name: node:22-alpine
+    id: verify-types-and-separation-tests
+    entrypoint: sh
     args:
-      - build
-      - -f
-      - apps/curriculum-flow/Dockerfile
-      - -t
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_FLOW_SERVICE}:$COMMIT_SHA
-      - -t
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_FLOW_SERVICE}:latest
-      - .
+      - -ceu
+      - |
+        npm ci
+        npm run lint
+        npm run test:separation
+        npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx
 
   # --------------------------------------------------
-  # 3. PUSH CURRICULUM SERVER IMAGES
+  # 3. BUILD & PUSH ONLY REQUESTED IMAGE(S) (IMMUTABLE SHA)
   # --------------------------------------------------
   - name: gcr.io/cloud-builders/docker
-    id: push-curriculum-server
+    id: build-and-push-requested-images
+    entrypoint: bash
     args:
-      - push
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_SERVER_SERVICE}:$COMMIT_SHA
+      - -ceu
+      - |
+        TARGET="${_DEPLOY_TARGET}"
+        RESOLVED_SHA="${COMMIT_SHA:-${_IMAGE_TAG_OVERRIDE}}"
+        mkdir -p /workspace/.cloudbuild-digests
 
-  - name: gcr.io/cloud-builders/docker
-    id: push-curriculum-server-latest
-    args:
-      - push
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_SERVER_SERVICE}:latest
+        build_and_push() {
+          local service_name="$1"
+          local dockerfile_path="$2"
+          local image_uri="${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${service_name}:${RESOLVED_SHA}"
+
+          echo "==> Building ${service_name} from ${dockerfile_path} (${image_uri})"
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${RESOLVED_SHA}" \
+            -f "${dockerfile_path}" \
+            -t "${image_uri}" \
+            .
+          docker push "${image_uri}"
+
+          local digest_ref
+          digest_ref="$(docker inspect --format='{{index .RepoDigests 0}}' "${image_uri}")"
+          if [[ -z "${digest_ref}" || "${digest_ref}" != *"@sha256:"* ]]; then
+            echo "ERROR: Failed to resolve immutable digest for ${image_uri}"
+            exit 1
+          fi
+          echo "${digest_ref}" > "/workspace/.cloudbuild-digests/${service_name}.digest"
+          echo "Recorded immutable digest for ${service_name}: ${digest_ref}"
+        }
+
+        if [[ "${TARGET}" == "curriculum-server" || "${TARGET}" == "both" ]]; then
+          build_and_push "${_SERVER_SERVICE}" "apps/curriculum-server/Dockerfile"
+        else
+          echo "Skipping ${_SERVER_SERVICE} build (_DEPLOY_TARGET=${TARGET})."
+        fi
+
+        if [[ "${TARGET}" == "curriculum-flow" || "${TARGET}" == "both" ]]; then
+          build_and_push "${_FLOW_SERVICE}" "apps/curriculum-flow/Dockerfile"
+        else
+          echo "Skipping ${_FLOW_SERVICE} build (_DEPLOY_TARGET=${TARGET})."
+        fi
 
   # --------------------------------------------------
-  # 4. PUSH CURRICULUM FLOW IMAGES
-  # --------------------------------------------------
-  - name: gcr.io/cloud-builders/docker
-    id: push-curriculum-flow
-    args:
-      - push
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_FLOW_SERVICE}:$COMMIT_SHA
-
-  - name: gcr.io/cloud-builders/docker
-    id: push-curriculum-flow-latest
-    args:
-      - push
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_FLOW_SERVICE}:latest
-
-  # --------------------------------------------------
-  # 5. DEPLOY CURRICULUM SERVER
+  # 4. DEPLOY & VERIFY ONLY REQUESTED CLOUD RUN SERVICE(S)
   # --------------------------------------------------
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
-    id: deploy-curriculum-server
-    entrypoint: gcloud
+    id: deploy-and-verify-requested-services
+    entrypoint: bash
     args:
-      - run
-      - deploy
-      - ${_SERVER_SERVICE}
-      - --image
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_SERVER_SERVICE}:$COMMIT_SHA
-      - --region
-      - ${_REGION}
-      - --project
-      - ${_PROJECT_ID}
-      - --platform
-      - managed
+      - -ceu
+      - |
+        TARGET="${_DEPLOY_TARGET}"
+        RESOLVED_SHA="${COMMIT_SHA:-${_IMAGE_TAG_OVERRIDE}}"
 
-  # --------------------------------------------------
-  # 6. DEPLOY CURRICULUM FLOW
-  # --------------------------------------------------
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
-    id: deploy-curriculum-flow
-    entrypoint: gcloud
-    args:
-      - run
-      - deploy
-      - ${_FLOW_SERVICE}
-      - --image
-      - ${_REGION}-docker.pkg.dev/${_PROJECT_ID}/${_REPOSITORY}/${_FLOW_SERVICE}:$COMMIT_SHA
-      - --region
-      - ${_REGION}
-      - --project
-      - ${_PROJECT_ID}
-      - --platform
-      - managed
+        deploy_and_verify() {
+          local service_name="$1"
+          local expected_identity="$2"
+          local expected_title="$3"
+          local expected_bundle_prefix="$4"
+          local digest_ref
+          digest_ref="$(cat "/workspace/.cloudbuild-digests/${service_name}.digest")"
+
+          echo "==> Deploying ${service_name} using immutable digest ${digest_ref}"
+          gcloud run deploy "${service_name}" \
+            --image="${digest_ref}" \
+            --region="${_REGION}" \
+            --project="${_PROJECT_ID}" \
+            --platform=managed
+
+          local service_url
+          service_url="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(status.url)')"
+
+          curl --fail --show-error --silent --dump-header "/tmp/${service_name}-headers.txt" \
+            --retry 5 --retry-delay 5 \
+            "${service_url}/healthz" \
+            -o "/tmp/${service_name}-health.json"
+
+          grep -qi "^x-curriculum-app:[[:space:]]*${expected_identity}" "/tmp/${service_name}-headers.txt"
+          grep -q "\"appIdentity\":\"${expected_identity}\"" "/tmp/${service_name}-health.json"
+          grep -q "\"commitSha\":\"${RESOLVED_SHA}\"" "/tmp/${service_name}-health.json"
+
+          curl --fail --show-error --silent \
+            --retry 5 --retry-delay 5 \
+            "${service_url}/" \
+            -o "/tmp/${service_name}-index.html"
+
+          grep -qi "<title>${expected_title}" "/tmp/${service_name}-index.html"
+          grep -q "data-app-identity=\"${expected_identity}\"" "/tmp/${service_name}-index.html"
+          grep -Eq "src=\"/assets/${expected_bundle_prefix}-[^\"]+\.js\"" "/tmp/${service_name}-index.html"
+
+          echo "PASS: ${service_name} verified at ${service_url} (${digest_ref})"
+        }
+
+        if [[ "${TARGET}" == "curriculum-server" ]]; then
+          FLOW_BEFORE="$(gcloud run services describe "${_FLOW_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          deploy_and_verify "${_SERVER_SERVICE}" "curriculum_server" "Curriculum Server" "curriculum-server"
+          FLOW_AFTER="$(gcloud run services describe "${_FLOW_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          if [[ "${FLOW_BEFORE}" != "${FLOW_AFTER}" ]]; then
+            echo "ERROR: ${_FLOW_SERVICE} changed during ${_SERVER_SERVICE}-only Cloud Build run."
+            exit 1
+          fi
+        elif [[ "${TARGET}" == "curriculum-flow" ]]; then
+          SERVER_BEFORE="$(gcloud run services describe "${_SERVER_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          deploy_and_verify "${_FLOW_SERVICE}" "curriculum_flow" "Curriculum Flow" "curriculum-flow"
+          SERVER_AFTER="$(gcloud run services describe "${_SERVER_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          if [[ "${SERVER_BEFORE}" != "${SERVER_AFTER}" ]]; then
+            echo "ERROR: ${_SERVER_SERVICE} changed during ${_FLOW_SERVICE}-only Cloud Build run."
+            exit 1
+          fi
+        elif [[ "${TARGET}" == "both" ]]; then
+          deploy_and_verify "${_SERVER_SERVICE}" "curriculum_server" "Curriculum Server" "curriculum-server"
+          deploy_and_verify "${_FLOW_SERVICE}" "curriculum_flow" "Curriculum Flow" "curriculum-flow"
+        fi

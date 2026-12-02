@@ -230,6 +230,51 @@ const handleHash = () => {
     window.location.hash = `#/${tab}`;
   };
 
+  const handleOpenWorkspaceTab = (tab: string) => {
+    const validTabs: FlowNavTab[] = [
+      'command_center',
+      'curriculum_explorer',
+      'lesson_approval_chain',
+      'delivery_tracker',
+      'question_bank',
+      'secure_examination',
+      'taught_assessment',
+      'remedial_hub',
+      'academic_records',
+      'academic_analytics',
+      'student_registers',
+      'biometric_attendance',
+      'account_management',
+      'teacher_dashboard',
+      'teacher_pool',
+      'class_groups',
+      'school_timetable',
+      'academic_calendar',
+      'student_dashboard',
+      'parent_dashboard',
+      'logistics_suite',
+      'messaging_gateway',
+      'quality_assurance',
+      'user_profiles',
+      'ai_curriculum_advisor',
+      'parent_ward_security',
+      'feature_governance',
+      'landing_page_manager'
+    ];
+    const resolvedTab: FlowNavTab = validTabs.includes(tab as FlowNavTab)
+      ? (tab as FlowNavTab)
+      : 'command_center';
+    setActiveTab(resolvedTab);
+    setViewMode('school_workspace');
+    window.location.hash = `#/${resolvedTab}`;
+  };
+
+  const handleViewPublicHomepage = () => {
+    setViewMode('public_homepage');
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSwitchToServer = () => {
     setActiveApplication('curriculum_server');
   };
@@ -238,11 +283,22 @@ const handleHash = () => {
     return (
       <div className="relative w-full min-h-screen bg-slate-950">
         <CurriculumFlowPublicHome
-          onEnterSchoolWorkspace={() => setViewMode('school_workspace')}
+          onEnterSchoolWorkspace={() => handleOpenWorkspaceTab('command_center')}
+          onOpenWorkspaceTab={handleOpenWorkspaceTab}
           onSelectRoleLogin={(role) => {
             const match = MOCK_USERS.find(u => u.role === role) || MOCK_USERS[0];
             setCurrentUser(match);
-            setViewMode('school_workspace');
+            const defaultTabForRole: FlowNavTab =
+              role === 'teacher'
+                ? 'teacher_dashboard'
+                : role === 'student'
+                  ? 'student_dashboard'
+                  : role === 'parent'
+                    ? 'parent_dashboard'
+                    : role === 'bursar_finance'
+                      ? 'account_management'
+                      : 'command_center';
+            handleOpenWorkspaceTab(defaultTabForRole);
           }}
           onOpenUniversalOnboarding={() => setIsOnboardingModalOpen(true)}
           onSwitchToServer={handleSwitchToServer}
@@ -279,7 +335,7 @@ const handleHash = () => {
           currentUser={currentUser}
           onChangeUserRole={setCurrentUser}
           onSwitchToServerApp={handleSwitchToServer}
-          onViewPublicHomepage={() => setViewMode('public_homepage')}
+          onViewPublicHomepage={handleViewPublicHomepage}
           schoolName={schoolBrand.schoolName}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           isSidebarCollapsed={isSidebarCollapsed}

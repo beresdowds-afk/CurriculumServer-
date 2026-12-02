@@ -322,3 +322,98 @@ test('EditFooterModal exposes standard save mode and ICT Proprietor-approval sub
   assert.match(ictModalHtml, /Proprietor Approval Required/);
   assert.match(ictModalHtml, /Submit for Proprietor Approval/);
 });
+
+test('Curriculum Server and Curriculum Flow landing pages have zero broken anchor links, zero disabled buttons, and interactive footer navigation', () => {
+  const assertAnchorsAndButtons = (html: string, pageName: string, requireAnchors = true) => {
+    const anchorMatches = Array.from(html.matchAll(/href="#([a-zA-Z0-9_-]+)"/g));
+    if (requireAnchors) {
+      assert.ok(anchorMatches.length > 0, `Expected ${pageName} to render internal section anchor links`);
+    }
+
+    const missingAnchors: string[] = [];
+    for (const match of anchorMatches) {
+      const targetId = match[1];
+      const idPattern = new RegExp(`id="${targetId}"`);
+      if (!idPattern.test(html)) {
+        missingAnchors.push(`#${targetId}`);
+      }
+    }
+    assert.deepEqual(
+      missingAnchors,
+      [],
+      `Expected all anchor links on ${pageName} to resolve to real section IDs, missing: ${missingAnchors.join(', ')}`
+    );
+
+    // Ensure no buttons are rendered with an HTML disabled attribute on initial landing page load
+    assert.doesNotMatch(
+      html,
+      /<button\b[^>]*\sdisabled(?:=""|\s|>)/i,
+      `Expected all buttons on ${pageName} to be enabled`
+    );
+  };
+
+  const assertButtonLabel = (html: string, escapedLabelRegex: string, pageName: string) => {
+    const pattern = new RegExp(`<button[^>]*>(?:(?!<\\/button>)[\\s\\S])*?${escapedLabelRegex}(?:(?!<\\/button>)[\\s\\S])*?<\\/button>`);
+    assert.match(html, pattern, `Expected interactive <button> containing "${escapedLabelRegex}" on ${pageName}`);
+  };
+
+  const serverHtml = renderToStaticMarkup(
+    <CurriculumServerPublicHome
+      onGetStarted={() => {}}
+      onExploreFlow={() => {}}
+      onOpenControlPlaneLogin={() => {}}
+      onOpenCustomerPortalLogin={() => {}}
+      onNavigateToConsole={() => {}}
+      onNavigateToControlPlaneTab={() => {}}
+    />
+  );
+  assertAnchorsAndButtons(serverHtml, 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Open Registry', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Storage &amp; Database Portal', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'IAM &amp; Audit Governance', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Curriculum Flow ERP', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Research &amp; Policy Analytics', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'CBT Sovereign Engine', 'CurriculumServerPublicHome');
+  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>SHA-256 Tamper Ledger<\/a>/);
+  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>Statutory NERDC Alignment<\/a>/);
+  assert.match(serverHtml, /<a[^>]*href="#faq"[^>]*>NDPR \/ FERPA Compliance<\/a>/);
+  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>/);
+  assert.match(serverHtml, /<section[^>]*id="architecture"/);
+
+  const flowHtml = renderToStaticMarkup(
+    <CurriculumFlowPublicHome
+      onEnterSchoolWorkspace={() => {}}
+      onSelectRoleLogin={() => {}}
+      onSwitchToServer={() => {}}
+      onOpenUniversalOnboarding={() => {}}
+      onOpenWorkspaceTab={() => {}}
+    />
+  );
+  assertAnchorsAndButtons(flowHtml, 'CurriculumFlowPublicHome');
+  assert.match(flowHtml, /<a[^>]*href="#teaching"[^>]*>/);
+  assert.match(flowHtml, /id="teaching"/);
+  assert.match(flowHtml, /<a[^>]*href="#finance"[^>]*>/);
+  assert.match(flowHtml, /id="finance"/);
+  assertButtonLabel(flowHtml, 'Explore NERDC Curriculum', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Open Bursary Workspace', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Open Messaging Gateway', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Curriculum Server SaaS', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Paystack\\/OPay Bursary', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Parent Portal Sync', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Sovereign Instance Deployment', 'CurriculumFlowPublicHome');
+  assert.match(flowHtml, /<a[^>]*href="#security"[^>]*>Privacy &amp; NDPR Compliance<\/a>/);
+
+  const legacyServerHtml = renderToStaticMarkup(
+    <CurriculumServerLandingPage
+      tenants={INITIAL_PROVISIONED_TENANTS}
+      metrics={INITIAL_SAAS_METRICS}
+      onLaunchTenant={() => {}}
+      onOpenConnectModal={() => {}}
+      onNavigateToMasterConsole={() => {}}
+    />
+  );
+  assertAnchorsAndButtons(legacyServerHtml, 'CurriculumServerLandingPage', false);
+  assert.match(legacyServerHtml, /href="mailto:/);
+  assert.match(legacyServerHtml, /href="tel:/);
+});
+

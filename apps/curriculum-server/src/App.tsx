@@ -307,9 +307,56 @@ export const CurriculumServerApp: React.FC = () => {
   }
 };
 
+  useEffect(() => {
+    handleHash();
+    window.addEventListener('hashchange', handleHash);
+    return () => window.removeEventListener('hashchange', handleHash);
+  }, []);
+
   const handleSelectTab = (tab: ServerNavTab) => {
     setActiveTab(tab);
     window.location.hash = `#/${tab}`;
+  };
+
+  const handleOpenControlPlaneTab = (tab: string) => {
+    const validTabs: ServerNavTab[] = [
+      'platform_overview',
+      'universal_onboarding',
+      'tenant_control_center',
+      'landing_page_generator',
+      'application_registry',
+      'iiap_engine',
+      'gcp_provisioning',
+      'storage_database',
+      'docker_orchestration',
+      'provision_school',
+      'domain_management',
+      'api_webhooks',
+      'messaging_gateway',
+      'ai_gateway_admin',
+      'pricing_management',
+      'customer_portal',
+      'curriculum_changes_audit',
+      'ai_textbook_governance',
+      'school_ownership_registry',
+      'iam_governance',
+      'export_governance',
+      'version_rollout',
+      'pilot_validation',
+      'production_hardening'
+    ];
+    const resolvedTab: ServerNavTab = validTabs.includes(tab as ServerNavTab)
+      ? (tab as ServerNavTab)
+      : 'platform_overview';
+    setActiveTab(resolvedTab);
+    setViewMode('control_plane');
+    window.location.hash = `#/${resolvedTab}`;
+  };
+
+  const handleViewPublicHomepage = () => {
+    setViewMode('public_homepage');
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSwitchToFlow = () => {
@@ -322,12 +369,10 @@ export const CurriculumServerApp: React.FC = () => {
         <CurriculumServerPublicHome
           onGetStarted={() => setIsUniversalWizardOpen(true)}
           onExploreFlow={handleSwitchToFlow}
-          onOpenControlPlaneLogin={() => setViewMode('control_plane')}
-          onOpenCustomerPortalLogin={() => {
-            setViewMode('control_plane');
-            setActiveTab('customer_portal');
-          }}
-          onNavigateToConsole={() => setViewMode('control_plane')}
+          onOpenControlPlaneLogin={() => handleOpenControlPlaneTab('platform_overview')}
+          onOpenCustomerPortalLogin={() => handleOpenControlPlaneTab('customer_portal')}
+          onNavigateToConsole={() => handleOpenControlPlaneTab('platform_overview')}
+          onNavigateToControlPlaneTab={handleOpenControlPlaneTab}
         />
 
         {isUniversalWizardOpen && (
@@ -360,7 +405,7 @@ export const CurriculumServerApp: React.FC = () => {
           onOpenProvisionModal={() => setIsProvisionModalOpen(true)}
           onOpenUniversalWizard={() => setIsUniversalWizardOpen(true)}
           onSwitchToFlowApp={handleSwitchToFlow}
-          onViewPublicHomepage={() => setViewMode('public_homepage')}
+          onViewPublicHomepage={handleViewPublicHomepage}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           isSidebarCollapsed={isSidebarCollapsed}
         />

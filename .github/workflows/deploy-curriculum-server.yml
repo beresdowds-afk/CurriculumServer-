@@ -12,14 +12,15 @@ on:
       # Shared application dependencies
       - 'src/**'
       - 'packages/**'
+      - 'public/**'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
       - 'tailwind.config.*'
       - 'postcss.config.*'
+      - '.dockerignore'
 
-      # Shared build and deployment configuration
-      - 'apps/curriculum-server/Dockerfile'
+      # Curriculum Server deployment workflow
       - '.github/workflows/deploy-curriculum-server.yml'
 
   workflow_dispatch:
@@ -30,6 +31,11 @@ on:
         default: true
         type: boolean
 
+# Serialize deployments to curriculum-server so concurrent runs cannot race
+concurrency:
+  group: deploy-curriculum-server-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   id-token: write
@@ -38,6 +44,8 @@ env:
   PROJECT_ID: curious-subject-477114-e4
   REGION: europe-west1
   SERVICE_NAME: curriculum-server
+  OTHER_SERVICE_NAME: curriculum-flow
+  APP_IDENTITY: curriculum_server
   IMAGE_URI: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server
   WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
   CI_SERVICE_ACCOUNT: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -48,6 +56,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: production
     runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.record.outputs.commit_sha }}
+      image_digest: ${{ steps.build_push.outputs.image_digest }}
+      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
 
     steps:
       - name: Checkout repository
@@ -59,14 +71,28 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies reproducibly
+        run: npm ci
 
-      - name: TypeScript check
+      - name: TypeScript type check
         run: npm run lint
 
-      - name: Build application
-        run: npm run build:server
+      - name: Run application identity and landing page tests
+        run: |
+          npm run test:separation
+          npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx
+
+      - name: Build only Curriculum Server frontend and runtime
+        run: |
+          set -euo pipefail
+          rm -rf dist/server-app dist/server-runtime dist/flow-app dist/flow-runtime
+          npm run build:server
+          npm run build:server:runtime
+          test -f dist/server-app/index.html
+          test -f dist/server-runtime/index.cjs
+          test ! -e dist/flow-app
+          grep -q 'data-app-identity="curriculum_server"' dist/server-app/index.html
+          grep -Eq 'assets/curriculum-server-[^"]+\.js' dist/server-app/index.html
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
         uses: google-github-actions/auth@v2
@@ -82,22 +108,52 @@ jobs:
       - name: Configure Docker auth for Artifact Registry
         run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and push immutable container image
+      - name: Snapshot Curriculum Flow revision before deployment (independence check)
+        id: snapshot_other
+        shell: bash
+        run: |
+          set -euo pipefail
+          OTHER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          OTHER_IMG="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
+          echo "before_revision=${OTHER_REV}" >> "$GITHUB_OUTPUT"
+          echo "before_image=${OTHER_IMG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push immutable commit-addressed container image
+        id: build_push
+        shell: bash
         run: |
           set -euo pipefail
           IMAGE_TAG="${IMAGE_URI}:${GITHUB_SHA}"
-          docker build -f apps/curriculum-server/Dockerfile -t "$IMAGE_TAG" .
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/curriculum-server/Dockerfile \
+            -t "$IMAGE_TAG" \
+            .
           docker push "$IMAGE_TAG"
+          IMAGE_DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")"
+          if [[ -z "$IMAGE_DIGEST_REF" || "$IMAGE_DIGEST_REF" != *"@sha256:"* ]]; then
+            echo "ERROR: Failed to resolve immutable SHA-256 digest for ${IMAGE_TAG}."
+            exit 1
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${IMAGE_DIGEST_REF}" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy to Cloud Run
+      - name: Deploy only Curriculum Server to Cloud Run by immutable digest
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
           service: ${{ env.SERVICE_NAME }}
-          image: ${{ env.IMAGE_URI }}:${{ github.sha }}
+          image: ${{ steps.build_push.outputs.image_digest }}
           region: ${{ env.REGION }}
 
-      - name: Verify deployed Curriculum Server application
+      - name: Verify deployed Curriculum Server identity, health, and independence
+        id: verify_service
         shell: bash
         run: |
           set -euo pipefail
@@ -106,33 +162,67 @@ jobs:
             --project="$PROJECT_ID" \
             --region="$REGION" \
             --format='value(status.url)')"
+          DEPLOYED_REV="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)')"
+          echo "deployed_revision=${DEPLOYED_REV}" >> "$GITHUB_OUTPUT"
 
-          echo "Checking Cloud Run service: $SERVICE_URL (workflow_run_id=${GITHUB_RUN_ID})"
+          echo "Checking Cloud Run service: $SERVICE_URL (revision=${DEPLOYED_REV}, run_id=${GITHUB_RUN_ID})"
 
+          # 1. Verify /healthz JSON and identity headers
+          curl --fail --show-error --silent --dump-header /tmp/server-health-headers.txt \
+            --retry 5 --retry-delay 5 \
+            "$SERVICE_URL/healthz" \
+            -o /tmp/server-health.json
+
+          grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' /tmp/server-health-headers.txt
+          grep -qi '^x-curriculum-service:[[:space:]]*curriculum-server' /tmp/server-health-headers.txt
+          grep -q '"status":"healthy"' /tmp/server-health.json
+          grep -q '"service":"curriculum-server"' /tmp/server-health.json
+          grep -q '"appIdentity":"curriculum_server"' /tmp/server-health.json
+          grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/server-health.json
+
+          # 2. Verify /api/v1/identity
           curl --fail --show-error --silent \
             --retry 5 --retry-delay 5 \
-            "$SERVICE_URL/healthz"
+            "$SERVICE_URL/api/v1/identity" \
+            -o /tmp/server-identity.json
+          grep -q '"appIdentity":"curriculum_server"' /tmp/server-identity.json
 
-          curl --fail --show-error --silent \
+          # 3. Verify root HTML title, identity attribute, JS bundle prefix, and non-contamination
+          curl --fail --show-error --silent --dump-header /tmp/server-root-headers.txt \
             --retry 5 --retry-delay 5 \
             "$SERVICE_URL/" \
             -o /tmp/curriculum-server-index.html
 
-          if ! grep -qi '<title>Curriculum Server' \
-            /tmp/curriculum-server-index.html; then
-            echo "ERROR: Cloud Run is not serving the Curriculum Server HTML entry."
+          grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' /tmp/server-root-headers.txt
+          grep -qi '<title>Curriculum Server' /tmp/curriculum-server-index.html
+          grep -q 'data-app-identity="curriculum_server"' /tmp/curriculum-server-index.html
+          grep -Eq 'src="/assets/curriculum-server-[^"]+\.js"' /tmp/curriculum-server-index.html
+          if grep -qi '<title>Curriculum Flow' /tmp/curriculum-server-index.html; then
+            echo "ERROR: Curriculum Server HTML is contaminated with Curriculum Flow title."
             exit 1
           fi
 
-          if ! grep -Eq 'src="[^"]+\.js' \
-            /tmp/curriculum-server-index.html; then
-            echo "ERROR: Curriculum Server JavaScript bundle reference is missing."
+          # 4. Verify Curriculum Flow Cloud Run service was NOT replaced
+          AFTER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          AFTER_IMG="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
+
+          if [[ "$AFTER_REV" != "${{ steps.snapshot_other.outputs.before_revision }}" || "$AFTER_IMG" != "${{ steps.snapshot_other.outputs.before_image }}" ]]; then
+            echo "ERROR: Independence violation — ${OTHER_SERVICE_NAME} changed during ${SERVICE_NAME} deployment."
             exit 1
           fi
 
-          echo "PASS: Cloud Run serves the Curriculum Server application."
+          echo "PASS: Cloud Run serves Curriculum Server independently without affecting ${OTHER_SERVICE_NAME}."
 
-      - name: Verify Curriculum Server public domains
+      - name: Verify Curriculum Server public canonical domains
         if: ${{ inputs.verify_public_domains != false }}
         shell: bash
         run: |
@@ -144,16 +234,40 @@ jobs:
           do
             echo "Checking https://$DOMAIN/"
 
-            curl --fail --show-error --silent \
+            curl --fail --show-error --silent --dump-header "/tmp/${DOMAIN}-headers.txt" \
               --retry 5 --retry-delay 10 \
               "https://$DOMAIN/" \
               -o "/tmp/${DOMAIN}.html"
 
-            if ! grep -qi '<title>Curriculum Server' \
-              "/tmp/${DOMAIN}.html"; then
-              echo "ERROR: $DOMAIN does not serve Curriculum Server."
+            grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' "/tmp/${DOMAIN}-headers.txt"
+            grep -qi '<title>Curriculum Server' "/tmp/${DOMAIN}.html"
+            grep -q 'data-app-identity="curriculum_server"' "/tmp/${DOMAIN}.html"
+            grep -Eq 'src="/assets/curriculum-server-[^"]+\.js"' "/tmp/${DOMAIN}.html"
+            if grep -qi '<title>Curriculum Flow' "/tmp/${DOMAIN}.html"; then
+              echo "ERROR: $DOMAIN is serving Curriculum Flow instead of Curriculum Server."
               exit 1
             fi
 
-            echo "PASS: $DOMAIN serves Curriculum Server."
+            curl --fail --show-error --silent \
+              --retry 5 --retry-delay 10 \
+              "https://$DOMAIN/healthz" \
+              -o "/tmp/${DOMAIN}-health.json"
+            grep -q '"appIdentity":"curriculum_server"' "/tmp/${DOMAIN}-health.json"
+
+            echo "PASS: https://$DOMAIN serves Curriculum Server."
           done
+
+      - name: Record deployment audit metadata
+        id: record
+        shell: bash
+        run: |
+          echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Curriculum Server Deployment Summary"
+            echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`)"
+            echo "- **Deployer Identity**: \`${CI_SERVICE_ACCOUNT}\` (WIF)"
+            echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
+            echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
+            echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
+            echo "- **Independence Check**: \`${OTHER_SERVICE_NAME}\` unchanged at revision \`${{ steps.snapshot_other.outputs.before_revision }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
