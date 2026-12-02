@@ -1,0 +1,1281 @@
+CURRICULUM SERVER — CS-IIME PHASES 2–7 REMEDIATION AND PRODUCTION READINESS HARDENING
+
+MASTER REPOSITORY IMPLEMENTATION PROMPT
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Target branch: Create a dedicated feature branch from the latest verified "main".
+Scope: Remediate all twelve findings from the CS-IIME read-only audit, covering Phases 2–7, Migration 059, PIAM integration, GitHub Actions governance, workload placement, tenant routing, Cloud Run execution, cost attribution, readiness verification and CI/deployment acceptance.
+
+Execution mode: Repository implementation, automated testing and read-only external configuration inspection only.
+
+PROHIBITED: Do not mutate live GCP infrastructure, apply production migrations, change IAM permissions, create or modify GitHub Environments, change branch protection, dispatch privileged workflows or perform production deployments.
+
+---
+
+1. MANDATORY IMPLEMENTATION DIRECTIVE
+
+You are continuing the existing Curriculum Server Infrastructure Execution, Script Intelligence and Migration Coordination Engine (CS-IIME).
+
+Do not redesign or replace the established architecture.
+
+The following remain authoritative:
+
+1. CFIPRE determines what features, scripts and infrastructure capabilities are required and whether provisioning is ready.
+2. IIAPE determines infrastructure architecture, workload placement and infrastructure requirements.
+3. Provisioning Orchestrator coordinates provisioning lifecycle, dependencies and activation.
+4. Tenant Provisioning Engine registers and bootstraps school tenants.
+5. PIAM independently authorizes privileged infrastructure operations.
+6. CS-IIME remains the sole authoritative infrastructure execution, migration coordination, reconciliation and verification engine.
+7. GitHub Actions is a controlled execution worker, not an independent infrastructure authority or provisioning orchestrator.
+8. Curriculum Server remains the central control plane.
+9. Curriculum Flow remains the school-facing application execution and hosting plane.
+
+Maintain the two execution paths:
+
+Path A — DIRECT_SHARED_EXECUTION
+
+Routine operations involving approved shared infrastructure must execute through CS-IIME without GitHub Actions or routine human approval.
+
+Examples:
+
+- Registering a school tenant.
+- Preparing approved tenant database namespaces.
+- Creating tenant-scoped configuration and storage resources.
+- Routine shared infrastructure migrations within approved boundaries.
+- Updating tenant workload records.
+- Preparing approved shared-service placement.
+
+Path B — GITHUB_GOVERNED_EXECUTION
+
+Privileged operations must require both:
+
+- Independent PIAM authorization.
+- Protected GitHub Environment human approval.
+
+Both approvals must bind to the same immutable SHA-256 execution contract.
+
+Examples:
+
+- Creating a new GCP project.
+- Dedicated school infrastructure.
+- Material GCP infrastructure expansion.
+- Privileged central resource changes.
+- Platform-wide infrastructure migrations.
+- Privileged Cloud Run service creation or modification.
+
+CS-IIME must independently verify the result before recording completion.
+
+No operation may bypass these boundaries.
+
+---
+
+2. PHASE ZERO — READ-ONLY REPOSITORY AND IMPLEMENTATION AUDIT
+
+Before modifying anything, inspect the current repository and latest "main".
+
+Inspect at minimum:
+
+- "server/csiime/authorizationGovernance.ts"
+- "server/csiime/capacityAndPlacementEngine.ts"
+- "server/csiime/csiimeAcceptance.test.ts"
+- "server/csiime/csiimeTwoPathGoverned.test.ts"
+- "server/csiime/discoveryService.ts"
+- "server/csiime/executionEngine.ts"
+- "server/csiime/executionPlanner.ts"
+- "server/csiime/executionPolicyEngine.ts"
+- "server/csiime/githubActionsAdapter.ts"
+- "server/csiime/ledgerRepository.ts"
+- "server/csiime/providerAdapters.ts"
+- "server/csiime/routes.ts"
+- "packages/shared-types/src/csiime.ts"
+- "server/piamVerificationAdapter.ts"
+- "server/db/migrations.ts"
+- Migration 059.
+- "scripts/verify-csiime-governed-readiness.sh"
+- "scripts/piam-governance/"
+- ".github/workflows/csiime-governed-execution.yml"
+- ".github/workflows/piam-human-in-the-loop.yml"
+- ".github/workflows/provision-postgresql-databases.yml"
+- Existing Curriculum Server and Curriculum Flow deployment workflows.
+- Relevant server bootstrap and dependency-injection code.
+- All relevant tests and CI scripts.
+
+Identify the exact current implementation of each audited function before changing it.
+
+Produce an implementation inventory classifying each existing component as:
+
+- PRESERVE.
+- CORRECT.
+- EXTEND.
+- CONSOLIDATE.
+- RETIRE ONLY IF PROVEN REDUNDANT.
+- CREATE ONLY IF NO EXISTING COMPONENT CAN FULFIL THE REQUIREMENT.
+
+Do not create duplicate:
+
+- Execution engines.
+- Migration coordinators.
+- PIAM authorization systems.
+- Provisioning orchestrators.
+- Tenant registries.
+- Workload placement engines.
+- Tenant routing engines.
+- Infrastructure state ledgers.
+
+Create a feature branch and keep all work off "main".
+
+---
+
+3. PRIORITY 1 — CONNECT REAL PIAM VERIFICATION TO THE PRODUCTION CS-IIME ENGINE
+
+Finding: The default CS-IIME router constructs authorization governance without a configured PIAM verification adapter. The default unavailable adapter prevents genuine Path B execution.
+
+Required implementation
+
+Trace the production dependency-injection path from "server.ts" through:
+
+"createCsIimeRouter()" → "CsIimeExecutionEngine" → "CsIimeAuthorizationGovernance" → "PiamVerificationAdapter".
+
+Connect the existing production PIAM verification integration to the default CS-IIME engine.
+
+Reuse the existing adapter and its established contracts wherever possible.
+
+Do not introduce a second PIAM system.
+
+The production adapter must call the authoritative PIAM verification endpoint through authenticated server-to-server communication.
+
+It must verify and consume a specific approval, not merely check whether an approval identifier exists.
+
+Every approval must match:
+
+- Approval ID.
+- Immutable execution contract ID.
+- Exact SHA-256 contract hash.
+- Tenant ID.
+- School ID where applicable.
+- Application instance ID.
+- Operation type.
+- Target GCP project.
+- Region and resource scope.
+- Authorization policy.
+- Expiry.
+- Revocation state.
+- Requester identity.
+- Approver identity.
+- MFA assurance.
+- Requester/approver separation.
+- One-time approval consumption.
+
+Reject:
+
+- Unavailable PIAM.
+- Invalid signatures or responses.
+- Expired approval.
+- Revoked approval.
+- Reused approval.
+- Wrong tenant.
+- Wrong project.
+- Wrong operation.
+- Changed contract.
+- Missing MFA assurance.
+- Requester self-approval.
+- Incomplete evidence.
+
+Fail closed.
+
+Do not permit a production fallback to a mock or test PIAM adapter.
+
+The unavailable adapter may remain for local development or explicitly controlled tests, but production configuration must refuse Path B execution if the authoritative PIAM adapter is absent.
+
+Security requirements
+
+- Never expose PIAM secrets to frontend clients.
+- Do not store credentials in execution contracts.
+- Use approved secret-management configuration.
+- Apply request timeouts and bounded retries.
+- Prevent replay.
+- Record approval consumption and verification evidence.
+- Do not log authorization tokens or sensitive approval payloads.
+
+Tests
+
+Create integration tests proving:
+
+1. Production configuration injects the real adapter.
+2. Missing PIAM configuration blocks Path B.
+3. Valid approval permits progression to the next gate.
+4. Wrong contract hash is rejected.
+5. Wrong target project is rejected.
+6. Expired and revoked approvals are rejected.
+7. Reused approvals are rejected.
+8. Requester self-approval is rejected.
+9. PIAM outage blocks execution.
+10. Path A does not unnecessarily invoke PIAM.
+
+---
+
+4. PRIORITY 2 — MAKE GITHUB ACTIONS RETRIEVE AND VALIDATE THE AUTHORITATIVE EXECUTION CONTRACT
+
+Finding: The workflow currently accepts manually supplied identifiers and does not independently retrieve the authoritative contract before execution.
+
+Required implementation
+
+Refactor:
+
+".github/workflows/csiime-governed-execution.yml"
+
+The workflow must accept only a minimal execution reference, such as:
+
+- "execution_id"
+- "contract_id"
+
+Do not accept user-supplied resource specifications, arbitrary project IDs, arbitrary service names, commands or operation definitions as trusted execution instructions.
+
+After dispatch:
+
+1. Authenticate to the authoritative CS-IIME endpoint.
+2. Retrieve the canonical execution contract.
+3. Retrieve its current authoritative state.
+4. Validate its SHA-256 hash.
+5. Validate its execution classification.
+6. Validate its operation and resource scope.
+7. Validate the target project and region.
+8. Validate the exact image digest or script manifest where relevant.
+9. Validate the idempotency key.
+10. Validate authorization reference and expiry.
+11. Confirm the contract has not been revoked, cancelled, superseded or consumed.
+12. Confirm the contract is still in the expected state.
+13. Confirm the workflow run is bound to the expected repository, workflow and protected environment.
+
+The workflow must not trust contract information supplied directly by a manually initiated GitHub dispatch.
+
+Immutable contract binding
+
+The following changes must invalidate existing approvals:
+
+- Target project.
+- Tenant or application instance.
+- Resource scope.
+- Region.
+- Operation.
+- Migration plan.
+- Script checksum.
+- Container image digest.
+- Infrastructure architecture.
+- Authorization scope.
+
+Requiring new approval after any material change is mandatory.
+
+Replay protection
+
+Implement a one-time execution claim using the authoritative CS-IIME ledger.
+
+The claim must be atomic and protected against concurrent execution.
+
+Use the existing execution lease and idempotency facilities where possible.
+
+An expired or previously consumed contract must not be replayed.
+
+Tests
+
+Prove:
+
+- Manual dispatch cannot substitute an arbitrary contract.
+- Changed contract hash is rejected.
+- Wrong repository is rejected.
+- Wrong workflow identity is rejected.
+- Wrong environment is rejected.
+- Cancelled and expired contracts are rejected.
+- Duplicate execution is rejected.
+- A contract already claimed by another workflow cannot be executed again.
+
+---
+
+5. PRIORITY 3 — REPLACE FABRICATED SUCCESS EVIDENCE WITH REAL INFRASTRUCTURE EXECUTION
+
+Finding: The current workflow can create evidence containing hardcoded successful outcomes without performing the infrastructure operation.
+
+This must be corrected before any live Path B use.
+
+Required implementation
+
+Replace placeholder evidence-generation logic with real operation execution.
+
+The workflow must:
+
+1. Retrieve the validated canonical contract.
+2. Retrieve the approved execution plan.
+3. Verify all operation preconditions.
+4. Execute only the operations declared in the contract.
+5. Use the approved execution identity.
+6. Capture the actual provider response.
+7. Independently inspect the resulting GCP resources.
+8. Generate execution evidence from observed results.
+9. Submit evidence to CS-IIME.
+10. Allow CS-IIME to independently reconcile the result.
+
+Do not hardcode:
+
+- "piamVerified: true"
+- "outcome: succeeded"
+- Empty resource verification arrays as success.
+- Artificial resource identifiers.
+- Synthetic provider operation results.
+
+No success value may be generated merely because a workflow step completed.
+
+Operation-specific evidence
+
+For every resource mutation, capture:
+
+- Actual GCP project ID.
+- Resource type.
+- Resource name.
+- Region.
+- Operation type.
+- Provider operation ID.
+- Before-state where applicable.
+- After-state.
+- Observed resource configuration.
+- Execution identity.
+- Contract ID.
+- Contract hash.
+- GitHub workflow run ID.
+- GitHub job ID.
+- Timestamp.
+- Verification method.
+- Verification outcome.
+
+Use provider-returned identifiers and actual observations.
+
+Independent verification
+
+Do not treat a successful "gcloud" command as sufficient proof.
+
+After execution, independently query the resource and compare the observed configuration against the approved contract.
+
+Examples:
+
+- Cloud Run service: inspect actual service configuration and revision state.
+- IAM binding: inspect actual policy and compare the exact binding.
+- Cloud SQL: inspect instance and database configuration.
+- Storage: inspect bucket identity, location and configuration.
+- Project creation: inspect the project ID, number, ownership and lifecycle state.
+
+A resource is verified only when its observed state matches the contract.
+
+Partial failure
+
+If some resources succeed and others fail:
+
+- Do not mark the whole operation completed.
+- Record each resource separately.
+- Preserve successful and failed operation evidence.
+- Invoke the approved rollback or recovery procedure.
+- Escalate unrecoverable ambiguity to "MANUAL_RECOVERY_REQUIRED".
+
+---
+
+6. PRIORITY 4 — PREVENT EMPTY OR UNAUTHENTICATED EVIDENCE FROM PRODUCING COMPLETION
+
+Finding: "githubActionsAdapter.ts" currently permits an empty resource verification array to satisfy the all-resources-verified check.
+
+Required implementation
+
+Refactor evidence validation in the existing GitHub adapter and execution engine.
+
+Replace the permissive condition:
+
+"verifiedResources.length === 0 || every(resource.verified)"
+
+with operation-aware verification rules.
+
+For every operation requiring resource mutation, require at least one corresponding resource evidence record.
+
+Each required resource must have:
+
+- Non-empty resource identifier.
+- Correct project.
+- Correct region.
+- Correct resource type.
+- Correct operation.
+- Matching contract ID and hash.
+- Actual provider observation.
+- Successful verification result.
+- Evidence timestamp.
+- Valid provider operation reference.
+
+The expected resource set must be derived from the authoritative contract and plan, not from the evidence submitted by GitHub Actions.
+
+Reject:
+
+- Missing resource evidence.
+- Duplicate evidence for one resource where inappropriate.
+- Unapproved additional resources.
+- Resource scope mismatch.
+- Empty provider results.
+- False success states.
+- Expired evidence.
+- Evidence belonging to another execution.
+- Evidence with a mismatched contract hash.
+
+Evidence authenticity
+
+A SHA-256 checksum of a JSON document proves integrity only when compared against a trusted expected hash. It does not establish who generated the evidence or whether the infrastructure operation happened.
+
+Implement authenticated evidence submission.
+
+Use a trusted authenticated channel and, where appropriate, signed evidence or provider-verifiable references.
+
+Bind the evidence to:
+
+- Authoritative execution contract.
+- GitHub run identity.
+- WIF principal.
+- Provider operation.
+- Actual observed resource state.
+
+The CS-IIME backend must independently validate evidence before accepting it.
+
+Completion gate
+
+The only valid progression to "COMPLETED" must require:
+
+1. Successful authorization.
+2. Successful execution.
+3. Complete evidence.
+4. Independent resource verification.
+5. Successful reconciliation.
+6. No unresolved resource failures.
+
+Tests must explicitly prove that an empty resource array cannot complete a resource-mutating operation.
+
+---
+
+7. PRIORITY 5 — IMPLEMENT AND VERIFY GITHUB BRANCH AND ENVIRONMENT PROTECTION
+
+Finding: The repository's "main" branch is currently reported as unprotected, despite the workflow requiring protected-branch execution.
+
+This phase is repository implementation and read-only verification only.
+
+Do not change live GitHub configuration.
+
+Required repository changes
+
+Inspect and correct workflow-level enforcement for:
+
+- Protected branch requirements.
+- Required GitHub Environments.
+- Required reviewers.
+- Self-review prevention.
+- Deployment branch restrictions.
+- Environment-to-operation binding.
+- Staging versus production separation.
+
+Required environment names:
+
+- "csiime-privileged-staging"
+- "csiime-privileged-production"
+
+The workflow must fail closed when an environment is missing or its protection cannot be verified.
+
+Do not treat the existence of an environment as proof that it has required reviewers.
+
+GitHub configuration audit
+
+Use read-only GitHub APIs to inspect:
+
+- Main branch protection.
+- Repository rulesets.
+- Staging environment protection.
+- Production environment protection.
+- Required reviewers.
+- Prevent self-review.
+- Deployment branch policies.
+- Workflow permissions.
+- Repository Actions permissions.
+
+Produce a report that identifies each setting as:
+
+- PASS.
+- FAIL.
+- UNVERIFIED.
+- NOT APPLICABLE.
+
+Do not report unavailable configuration as passed.
+
+Workflow hardening
+
+Pin privileged GitHub Actions to full immutable commit SHAs.
+
+Use least-privilege workflow permissions.
+
+Use explicit concurrency controls and execution timeouts.
+
+Restrict production execution to the approved branch and production environment.
+
+Ensure staging approvals cannot authorize production operations.
+
+Document the exact manual configuration still required from a GitHub administrator.
+
+---
+
+8. PRIORITY 6 — ENFORCE TENANT AND WORKLOAD PLACEMENT OWNERSHIP IN ROUTING
+
+Finding: "registerTenantWorkloadRoute()" retrieves a placement but does not verify that the submitted tenant and application instance belong to that placement.
+
+This is a tenant-isolation defect.
+
+Required implementation
+
+Correct the existing function in:
+
+"server/csiime/capacityAndPlacementEngine.ts"
+
+Before creating a route, verify:
+
+- Submitted tenant ID equals placement tenant ID.
+- Submitted application instance ID equals placement application instance ID.
+- Submitted school ID matches the registered school where supplied.
+- Placement is valid and active.
+- Placement belongs to the expected application.
+- Placement is not revoked or suspended.
+- Target service belongs to the approved Curriculum Flow workload architecture.
+- Target project is authorized for the tenant.
+- Hostname is uniquely associated with the correct tenant and instance.
+
+Never permit a tenant to register a hostname against another tenant's placement.
+
+Never trust caller-supplied tenant IDs as proof of ownership.
+
+Use the established central tenant and ownership authority.
+
+Database protection
+
+Inspect Migration 059 and existing tenant RLS policies.
+
+Add only the minimal necessary constraints, indexes or migration changes if the database cannot already enforce the relationship.
+
+Preserve existing RLS security.
+
+Do not introduce a second tenant identity mechanism.
+
+Tests
+
+Test:
+
+1. Correct tenant and placement succeeds.
+2. Tenant A using Tenant B placement fails.
+3. Wrong application instance fails.
+4. Wrong school fails.
+5. Revoked placement fails.
+6. Inactive placement fails.
+7. Duplicate hostname across incompatible tenants fails.
+8. Cross-tenant route lookup fails.
+9. Unverified routes remain inactive.
+
+---
+
+9. PRIORITY 7 — REPLACE CALLER-SUPPLIED DNS/TLS ASSERTIONS WITH REAL VERIFICATION
+
+Finding: Route activation currently accepts DNS and TLS verification booleans supplied by the caller.
+
+A request body must never be treated as authoritative evidence that DNS or TLS is configured correctly.
+
+Required implementation
+
+Refactor the existing route verification functionality.
+
+Create or extend a trusted verification adapter that independently checks:
+
+DNS
+
+- Hostname resolution.
+- Expected DNS target.
+- Expected routing configuration.
+- Ownership or control of the domain where required.
+- DNS propagation and consistency.
+
+TLS
+
+- Successful TLS handshake.
+- Certificate validity.
+- Certificate hostname match.
+- Expiry.
+- Trust chain.
+- Correct target service.
+
+Verification must be performed by a trusted backend process.
+
+The API must not accept "dnsVerified: true" or "tlsVerified: true" as sufficient proof.
+
+Store:
+
+- Verification timestamp.
+- Hostname.
+- Expected target.
+- Observed target.
+- Certificate fingerprint or trusted certificate reference.
+- Certificate expiry.
+- Verification result.
+- Verification attempt reference.
+
+Routes remain inactive until both checks succeed.
+
+Reverification must occur when the target service, hostname or certificate changes.
+
+A failed or expired verification must prevent continued activation where policy requires it.
+
+Tests
+
+Test DNS failure, TLS failure, hostname mismatch, expired certificate, wrong target, unavailable verifier and successful verification.
+
+---
+
+10. PRIORITY 8 — CONNECT CAPACITY INTELLIGENCE TO TRUSTED GOOGLE CLOUD TELEMETRY
+
+Finding: Capacity snapshots currently accept caller-provided values and source labels without proving that measurements came from Google Cloud.
+
+Required implementation
+
+Extend the existing capacity engine and provider adapters.
+
+Use actual supported Google Cloud telemetry sources for:
+
+- Cloud Run request count.
+- CPU utilisation.
+- Memory utilisation.
+- Instance count.
+- Concurrency.
+- Request latency.
+- Error rates.
+- Maximum instance configuration.
+- Cloud SQL connections and resource utilisation.
+- Queue depth where applicable.
+- Relevant resource quotas.
+- Service availability.
+
+Every measurement must have:
+
+- Project ID.
+- Region.
+- Service or resource identifier.
+- Metric name.
+- Measurement value and unit.
+- Measurement interval.
+- Collection timestamp.
+- Source service.
+- Provider observation reference.
+- Collection status.
+
+Do not allow a caller to label arbitrary submitted measurements as "provider_observed".
+
+Only the trusted provider adapter may establish that source classification.
+
+Capacity intelligence
+
+Preserve the existing capacity calculation and workload placement logic.
+
+Improve it to distinguish:
+
+- Configured capacity.
+- Current observed consumption.
+- Reserved capacity.
+- Available capacity.
+- Forecast demand.
+- Saturation risk.
+- Scaling constraints.
+- Database connection limits.
+- Cost implications.
+
+Use thresholds, cooldown periods and maximum limits to prevent uncontrolled scaling.
+
+Do not automatically create new GCP projects or expand infrastructure merely because a forecast predicts increased demand.
+
+Classify any privileged expansion through Path B.
+
+Architecture isolation
+
+Curriculum Server and Curriculum Flow must have separate capacity profiles.
+
+Growth in school workloads must not automatically scale or redeploy the central Curriculum Server control plane.
+
+Tests must use realistic provider adapter fixtures and explicitly identify simulated data as simulated.
+
+---
+
+11. PRIORITY 9 — CONNECT COST ATTRIBUTION TO TRUSTED GCP BILLING DATA
+
+Finding: The cost engine processes caller-supplied cost records without demonstrating an authoritative billing ingestion pipeline.
+
+Required implementation
+
+Extend the existing cost intelligence module.
+
+Inspect existing Google Cloud Billing Export configuration and available database integration before implementing a new ingestion mechanism.
+
+Reuse existing central billing infrastructure where available.
+
+Support actual billing records with:
+
+- Billing account reference.
+- GCP project.
+- Service.
+- SKU.
+- Resource labels.
+- Usage interval.
+- Currency.
+- Cost.
+- Credits and adjustments.
+- Export timestamp.
+- Source record reference.
+
+Map costs to:
+
+- Curriculum Server control-plane infrastructure.
+- Curriculum Flow shared infrastructure.
+- Individual school tenants where reliable attribution is possible.
+- Dedicated school infrastructure.
+- Shared databases and storage.
+- Central messaging and other shared services.
+
+Never fabricate tenant-level attribution when the billing data cannot establish it.
+
+Mark unallocated shared costs explicitly.
+
+Distinguish:
+
+- Provider-observed cost.
+- Estimated cost.
+- Forecast cost.
+- Unallocated cost.
+- Manually supplied adjustment.
+
+Prevent duplicate ingestion through stable source record identifiers and idempotent processing.
+
+Preserve the existing reporting, budget and anomaly detection interfaces.
+
+Tests must validate:
+
+- Duplicate billing records.
+- Missing tenant labels.
+- Shared resource allocation.
+- Credits and negative adjustments.
+- Currency handling.
+- Invalid project mapping.
+- Untrusted cost input.
+- Missing billing export configuration.
+
+---
+
+12. PRIORITY 10 — UPGRADE THE READINESS SCRIPT INTO AN ENFORCED READINESS GATE
+
+Finding: The current script is primarily informational and can report success without verifying mandatory production-readiness conditions.
+
+Target file:
+
+"scripts/verify-csiime-governed-readiness.sh"
+
+Preserve its read-only nature.
+
+Do not introduce infrastructure mutations.
+
+Required output
+
+Every check must return one of:
+
+- "PASS"
+- "FAIL"
+- "UNVERIFIED"
+- "NOT_APPLICABLE"
+
+The script must print:
+
+- Check ID.
+- Check description.
+- Observed state.
+- Expected state.
+- Evidence source.
+- Remediation guidance.
+- Final status.
+
+Use clear numbered sections and small batches of output.
+
+Mandatory checks
+
+A. Repository and migration
+
+- Migration 059 exists.
+- Migration 059 is discoverable.
+- No duplicate migration version exists.
+- Applied migration history contains version 059.
+- Applied checksum matches repository checksum.
+- Migration status is successful.
+- Existing migration runner is authoritative.
+
+If database access is unavailable, report "UNVERIFIED", not "PASS".
+
+B. CS-IIME runtime
+
+- Expected CS-IIME routes are mounted.
+- Production PIAM adapter is configured.
+- GitHub adapter is configured.
+- Execution ledger is available.
+- Required database tables exist.
+- Required RLS policies exist.
+- Required execution states are supported.
+
+C. Path A
+
+Verify that routine shared infrastructure operations can be classified for direct execution without invoking GitHub Actions or routine human approval.
+
+Use safe non-mutating policy tests.
+
+D. Path B
+
+Verify:
+
+- PIAM endpoint configuration.
+- PIAM authenticated connectivity using an approved non-consuming health or verification mechanism.
+- Contract verification capability.
+- GitHub dispatch capability.
+- Protected environment availability.
+- Required reviewers.
+- Self-review prevention.
+- Protected branch restrictions.
+- Workflow identity.
+- Evidence verification capability.
+
+Do not consume a real approval or dispatch an execution workflow during readiness checks.
+
+E. WIF and IAM
+
+Inspect:
+
+- Workload identity pool.
+- Provider.
+- Repository restrictions.
+- Ref/branch restrictions.
+- Attribute mappings.
+- Service account impersonation binding.
+- Deployer service account.
+- Exact granted IAM roles and permissions.
+- Resource scopes.
+
+Never print secrets.
+
+Never modify IAM.
+
+F. Cloud Run
+
+Inspect:
+
+- "curriculum-server".
+- "curriculum-flow".
+- "unified-backend".
+- "curriculum-provisioning-agent".
+
+Verify service existence, region, current revision, runtime identity and health.
+
+Report Curriculum Server and Curriculum Flow separately.
+
+G. Tenant isolation and routing
+
+Run safe tests for:
+
+- Cross-tenant placement rejection.
+- Cross-tenant route rejection.
+- DNS/TLS verification enforcement.
+- Inactive unverified routes.
+
+H. Capacity and billing
+
+Verify actual telemetry and billing source configuration.
+
+Distinguish configured, observed and unavailable sources.
+
+I. GitHub configuration
+
+Verify both required environments and repository protection using read-only APIs.
+
+J. Workflow safety
+
+Verify:
+
+- Full SHA-pinned actions.
+- Minimal workflow permissions.
+- Contract retrieval.
+- PIAM validation.
+- Dual approval binding.
+- Replay protection.
+- Evidence verification.
+- Independent resource reconciliation.
+
+Exit codes
+
+- "0": All mandatory checks passed.
+- "1": One or more mandatory checks failed.
+- "2": Mandatory checks could not be verified.
+- "3": Invalid configuration or readiness script execution error.
+
+A script must not exit successfully when a mandatory check is "FAIL" or "UNVERIFIED".
+
+Allow an explicitly labelled local-development mode, but never allow it to be mistaken for production readiness.
+
+The script must not:
+
+- Apply migrations.
+- Modify IAM.
+- Create GCP resources.
+- Change Cloud Run services.
+- Change GitHub Environments.
+- Dispatch GitHub workflows.
+- Consume PIAM approvals.
+
+Add automated tests for the script's output and exit-code behaviour.
+
+---
+
+13. PRIORITY 11 — RESTORE GREEN CI, DATABASE ACCEPTANCE AND DEPLOYMENT VERIFICATION
+
+The previous audit found failed workflow runs associated with the audited commit.
+
+Do not assume the failures are caused by the CS-IIME changes.
+
+Inspect the actual workflow logs and establish the root cause for every failure.
+
+Inspect:
+
+- Main CI workflow.
+- Curriculum Server deployment.
+- Curriculum Flow deployment.
+- PostgreSQL provisioning.
+- CS-IIME governed execution workflow.
+- Existing migration acceptance tests.
+- TypeScript and build validation.
+
+Correct actual failures without weakening existing quality gates.
+
+Required automated tests
+
+Create or extend tests covering all twelve remediation priorities.
+
+The acceptance suite must include:
+
+PIAM
+
+- Valid approval.
+- Invalid approval.
+- Replayed approval.
+- Expired approval.
+- Revoked approval.
+- Contract mismatch.
+- Target project mismatch.
+- PIAM unavailable.
+
+GitHub execution
+
+- Canonical contract retrieval.
+- Protected environment enforcement.
+- Workflow identity verification.
+- Replay protection.
+- Dual-control enforcement.
+- Missing approval.
+- Forged evidence.
+- Empty evidence.
+- Wrong resource scope.
+
+Infrastructure execution
+
+- Real provider adapter invocation.
+- Provider failure.
+- Partial execution.
+- Independent resource verification.
+- Reconciliation.
+- Rollback or manual recovery.
+
+Tenant isolation
+
+- Cross-tenant placement.
+- Cross-tenant routing.
+- Wrong application instance.
+- Wrong school.
+- Inactive placement.
+- Duplicate hostname.
+
+DNS and TLS
+
+- Successful verification.
+- DNS failure.
+- TLS failure.
+- Certificate expiry.
+- Wrong hostname.
+- Wrong target.
+
+Capacity and cost
+
+- Provider-observed capacity.
+- Untrusted capacity data.
+- Missing telemetry.
+- Forecast thresholds.
+- Billing record ingestion.
+- Duplicate billing records.
+- Unallocated shared costs.
+
+Migration
+
+- Migration 059 discovery.
+- Duplicate migration version rejection.
+- Checksum validation.
+- Already-applied migration handling.
+- Migration failure.
+- No accidental reapplication.
+
+Readiness
+
+- All mandatory checks pass.
+- Mandatory failure produces exit code 1.
+- Unverified production configuration produces exit code 2.
+- Invalid configuration produces exit code 3.
+- Local-development results cannot be mistaken for production readiness.
+
+Test execution
+
+Run the existing project test commands, not invented alternatives.
+
+At minimum:
+
+1. TypeScript compilation.
+2. Linting where configured.
+3. Unit tests.
+4. CS-IIME acceptance tests.
+5. Two-path governed execution tests.
+6. Migration acceptance tests.
+7. Tenant isolation tests.
+8. Workflow static validation.
+9. Readiness script tests.
+10. Production build checks.
+
+Do not skip or weaken existing tests to obtain a green result.
+
+---
+
+14. PRIORITY 12 — CONTROLLED STAGING AND PRODUCTION READINESS HANDOFF
+
+This phase does not authorise live execution.
+
+Repository completion requirements
+
+Before creating the pull request:
+
+- All twelve findings must have implementation status.
+- All applicable automated tests must pass.
+- The readiness script must be tested.
+- No secrets may be committed.
+- No mock PIAM adapter may be used in production configuration.
+- No fabricated execution evidence may remain.
+- No unverified resource may be recorded as successfully completed.
+- No tenant isolation bypass may remain.
+- No live infrastructure changes may have been performed.
+
+Create a complete implementation report.
+
+Staging readiness requirements
+
+Prepare a checklist for a human administrator to configure:
+
+1. "csiime-privileged-staging" GitHub Environment.
+2. "csiime-privileged-production" GitHub Environment.
+3. Required reviewers.
+4. Prevent self-review.
+5. Protected deployment branch rules.
+6. "GITHUB_ACTIONS_DISPATCH_TOKEN".
+7. "CSIIME_PIAM_VERIFY_ENDPOINT".
+8. Required secrets and authenticated connection configuration.
+9. WIF provider and service account bindings.
+10. Exact IAM permissions for the execution identity.
+
+For every IAM permission, document:
+
+- Principal.
+- Purpose.
+- Exact role and permissions.
+- Resource scope.
+- Temporary or permanent.
+- Verification procedure.
+
+Do not grant broad Owner, Editor or Project IAM Admin roles for convenience.
+
+Do not change established runtime service accounts without a documented architectural reason.
+
+Staging verification plan
+
+Prepare, but do not execute, a staging validation sequence:
+
+1. Verify production-equivalent PIAM integration.
+2. Verify immutable contract retrieval.
+3. Verify Path A shared operation using a safe non-mutating test.
+4. Verify Path B dual-control rejection when PIAM approval is missing.
+5. Verify Path B rejection when GitHub approval is missing.
+6. Verify successful approval binding using an explicitly authorised non-destructive staging operation.
+7. Verify genuine provider execution evidence.
+8. Verify independent resource reconciliation.
+9. Verify failure recovery.
+10. Verify that no school can access another school's workload.
+11. Verify independent Curriculum Server and Curriculum Flow capacity.
+12. Run the readiness script and obtain all mandatory PASS results.
+
+Production must remain blocked until staging verification is independently reviewed.
+
+---
+
+15. REQUIRED ARCHITECTURAL INVARIANTS
+
+All existing and new implementation must preserve these invariants:
+
+1. CS-IIME is the authoritative infrastructure execution and migration coordinator.
+2. GitHub Actions is an optional governed worker, never a competing infrastructure authority.
+3. Path A requires no routine GitHub Actions execution or human approval.
+4. Path B requires independent PIAM approval and protected GitHub Environment approval.
+5. Both approvals bind to one immutable execution contract.
+6. The workflow retrieves its authoritative contract from CS-IIME.
+7. No operation is marked successful without genuine execution and independent verification.
+8. Empty evidence cannot establish success for resource-mutating operations.
+9. Every school workload remains isolated by tenant and application instance.
+10. Curriculum Server is independently scaled from Curriculum Flow.
+11. Shared infrastructure remains the default architecture where security and capacity permit.
+12. Dedicated infrastructure is used only when justified and authorised.
+13. Capacity and cost intelligence use trustworthy provider observations.
+14. No production migration or infrastructure operation is silently executed by the readiness script.
+15. No school is activated merely because a GitHub workflow succeeds.
+16. Only the authoritative provisioning lifecycle may activate a school after all required gates pass.
+
+---
+
+16. IMPLEMENTATION REPORT — MANDATORY FORMAT
+
+At completion, provide the following report.
+
+A. Executive summary
+
+State whether the implementation is:
+
+- Complete.
+- Partially complete.
+- Blocked.
+
+Do not call the platform production-ready merely because the source-code tests pass.
+
+B. Twelve-priority remediation matrix
+
+For each priority, report:
+
+- Original finding.
+- Root cause.
+- Files/functions changed.
+- Implementation completed.
+- Tests added.
+- Tests passed/failed.
+- Remaining limitations.
+- Evidence references.
+
+C. File-level change register
+
+For every modified or created file, explain:
+
+- Previous responsibility.
+- Change made.
+- Reason.
+- Existing behaviour preserved.
+- New tests covering it.
+
+D. Security and IAM report
+
+Document:
+
+- PIAM adapter wiring.
+- GitHub WIF restrictions.
+- Execution identity.
+- IAM permissions required.
+- IAM permissions actually verified.
+- Remaining administrator actions.
+
+Do not claim a permission was granted unless independently verified.
+
+E. Migration report
+
+Report:
+
+- Migration 059 source checksum.
+- Migration discovery.
+- Migration test results.
+- Production application status.
+- Production status must remain "UNVERIFIED" unless actually inspected through an authorised read-only connection.
+
+F. Workflow report
+
+Report:
+
+- Contract retrieval.
+- PIAM verification.
+- GitHub approval.
+- Execution.
+- Resource evidence.
+- Independent reconciliation.
+- Failure recovery.
+- Action SHA pinning.
+- Workflow permissions.
+
+G. Test report
+
+Include exact commands and results.
+
+Do not report a test as passed if it was not executed.
+
+H. Production-readiness report
+
+Use:
+
+- PASS.
+- FAIL.
+- UNVERIFIED.
+- NOT APPLICABLE.
+
+Identify all outstanding external configuration requirements.
+
+I. GitHub handoff
+
+Provide:
+
+- Feature branch.
+- Commit hashes.
+- Pull request link if created.
+- Changed-file summary.
+- CI run references.
+
+Do not merge into "main" or deploy to production.
+
+---
+
+17. FINAL STOP CONDITIONS
+
+Stop and report rather than bypassing a control if:
+
+- The existing production PIAM integration cannot be identified.
+- A canonical contract cannot be retrieved.
+- The existing execution ledger cannot safely claim an execution.
+- An existing database migration conflicts with Migration 059.
+- Tenant ownership cannot be established.
+- Actual provider state cannot be independently verified.
+- Required GitHub Environment protection cannot be verified.
+- The WIF identity has broader permissions than the approved design.
+- A required operation would mutate live infrastructure.
+- A test requires a real approval or production resource mutation.
+
+Do not invent a replacement architecture to overcome an integration problem.
+
+Do not silently relax any security gate.
+
+Do not claim completion based on source-code presence alone.
+
+Final instruction: Implement the twelve remediations as a controlled, test-driven extension of the existing CS-IIME architecture. Preserve established responsibilities, fix the identified integration and security defects, provide verifiable evidence for every correction, and deliver a production-readiness handoff without changing live GCP infrastructure or GitHub governance configuration.

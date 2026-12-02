@@ -18,10 +18,11 @@
  *    and evidenceHash).
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type {
   CsIimeDiscoveredResource,
   CsIimeExecutionContract,
+  CsIimeExecutionPlan,
   CsIimeGitHubExecutionEvidence,
   CsIimeGitHubWorkflowRunRecord,
   CsIimePlanStepSpec,
@@ -40,7 +41,7 @@ import {
   canonicalStableStringify,
   CsIimePolicyError
 } from './executionPolicyEngine';
-import { sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
+import { CsIimeLedgerError, sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
 
 export const CSIIME_GOVERNED_WORKFLOW_FILE = '.github/workflows/csiime-governed-execution.yml';
 export const CSIIME_DEFAULT_GITHUB_REPO = 'beresdowds-afk/CurriculumServer-';
@@ -48,6 +49,7 @@ export const CSIIME_ALLOWED_REF = 'refs/heads/main';
 
 const SAFE_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_ENV_NAME_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
 export class CsIimeGitHubError extends Error {
   constructor(
@@ -59,6 +61,9 @@ export class CsIimeGitHubError extends Error {
       | 'SELF_APPROVAL_FORBIDDEN'
       | 'CONTRACT_EXPIRED'
       | 'DISPATCH_NOT_FOUND'
+      | 'REPLAY_OR_ALREADY_CLAIMED'
+      | 'CLAIM_VALIDATION_FAILED'
+      | 'EVIDENCE_SIGNATURE_INVALID'
       | 'EVIDENCE_VERIFICATION_FAILED'
       | 'INVALID_REPOSITORY_OR_REF',
     message: string,
@@ -236,13 +241,17 @@ export function assertGitHubEnvironmentProtected(
   }
 }
 
-export function computeGitHubEvidenceHash(evidence: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'>): string {
+export function computeGitHubEvidenceHash(
+  evidence: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash' | 'evidenceSignature'>
+): string {
   const canonicalPayload = {
     dispatchId: evidence.dispatchId,
     contractId: evidence.contractId,
     contractHash: evidence.contractHash,
     githubRunId: evidence.githubRunId,
     githubRunUrl: evidence.githubRunUrl,
+    ...(evidence.githubJobId !== undefined ? { githubJobId: evidence.githubJobId } : {}),
+    ...(evidence.wifPrincipal !== undefined ? { wifPrincipal: evidence.wifPrincipal } : {}),
     commitSha: evidence.commitSha,
     githubEnvironment: evidence.githubEnvironment,
     environmentApproved: evidence.environmentApproved,
@@ -256,6 +265,72 @@ export function computeGitHubEvidenceHash(evidence: Omit<CsIimeGitHubExecutionEv
     completedAt: evidence.completedAt
   };
   return createHash('sha256').update(canonicalStableStringify(canonicalPayload), 'utf8').digest('hex');
+}
+
+export function computeGitHubEvidenceSignature(
+  evidence: Omit<CsIimeGitHubExecutionEvidence, 'evidenceSignature'>,
+  workerSecret: string
+): string {
+  const secret = workerSecret.trim();
+  if (!secret) {
+    throw new CsIimeGitHubError('EVIDENCE_SIGNATURE_INVALID', 'Worker signing secret is required.', 500);
+  }
+  const canonical = canonicalStableStringify({
+    dispatchId: evidence.dispatchId,
+    contractId: evidence.contractId,
+    contractHash: evidence.contractHash,
+    githubRunId: evidence.githubRunId,
+    evidenceHash: evidence.evidenceHash,
+    outcome: evidence.outcome,
+    completedAt: evidence.completedAt
+  });
+  return createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
+}
+
+export function verifyGitHubEvidenceSignature(
+  evidence: CsIimeGitHubExecutionEvidence,
+  workerSecret: string
+): boolean {
+  const secret = workerSecret.trim();
+  const provided = evidence.evidenceSignature?.trim().toLowerCase() ?? '';
+  if (!secret || !SHA256_HEX_PATTERN.test(provided)) {
+    return false;
+  }
+  const expected = computeGitHubEvidenceSignature(evidence, secret);
+  const a = Buffer.from(provided, 'hex');
+  const b = Buffer.from(expected, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export interface ClaimGovernedExecutionInput {
+  readonly dispatchId: string;
+  readonly executionId: string;
+  readonly contractId: string;
+  readonly repository: string;
+  readonly workflowFile: string;
+  readonly githubRunId: string;
+  readonly githubRunUrl?: string | null;
+  readonly githubEnvironment: string;
+  readonly ref: string;
+  readonly refProtected: boolean;
+  readonly actor: string;
+  readonly nowMs?: number;
+}
+
+export interface ClaimGovernedExecutionResult {
+  readonly runRecord: CsIimeGitHubWorkflowRunRecord;
+  readonly contract: CsIimeExecutionContract;
+  readonly plan: CsIimeExecutionPlan | null;
+  readonly claimToken: string;
+}
+
+export interface ReconcileGitHubEvidenceOptions {
+  /** Shared HMAC-SHA256 worker authentication secret (falls back to CSIIME_WORKER_AUTH_SECRET env). */
+  readonly workerAuthSecret?: string | null;
+  /** When true (default when secret is configured), requires valid HMAC evidenceSignature. */
+  readonly requireSignature?: boolean;
+  /** Optional now timestamp for deterministic freshness checks in tests. */
+  readonly nowMs?: number;
 }
 
 export interface DispatchGovernedContractInput {
@@ -369,12 +444,14 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
     const envProtection = await this.apiClient.getEnvironmentProtection(repository, githubEnvironment);
     assertGitHubEnvironmentProtected(envProtection, githubEnvironment);
 
-    // 7. Dispatch workflow with immutable contract reference
+    // 7. Dispatch workflow with ONLY minimal execution references.
+    //    Authoritative contract payload, target project, scripts, and immutable digests
+    //    must be retrieved by the worker from the CS-IIME API and verified against SHA-256.
     const dispatchId = randomUUID();
-    const firstScriptId = Object.keys(contract.scriptChecksums)[0] ?? '';
-    const firstImageDigest = Object.values(contract.containerImageDigests)[0] ?? '';
-    if (firstImageDigest) {
-      assertValidImmutableImageDigest(firstImageDigest);
+    for (const digest of Object.values(contract.containerImageDigests)) {
+      if (digest) {
+        assertValidImmutableImageDigest(digest);
+      }
     }
 
     const dispatchRes = await this.apiClient.dispatchWorkflow({
@@ -383,14 +460,9 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       ref,
       inputs: {
         dispatch_id: dispatchId,
+        execution_id: input.executionId,
         contract_id: contract.contractId,
-        contract_hash: contract.contractHash,
-        piam_approval_id: input.piamApprovalId.trim(),
-        operation_type: contract.operationType,
-        target_environment: targetEnvironment,
-        target_project_id: contract.targetProjectId,
-        script_id: firstScriptId,
-        image_digest: firstImageDigest
+        target_environment: targetEnvironment
       }
     });
 
@@ -418,6 +490,9 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       failureReason: null,
       dispatchedBy: input.dispatchedBy.trim(),
       dispatchedAt: now,
+      claimedByRunId: null,
+      claimedAt: null,
+      claimTokenHash: null,
       completedAt: null,
       updatedAt: now
     };
@@ -587,15 +662,220 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
   }
 
   /**
+   * Atomically claims one-time execution ownership for a GitHub Actions worker run.
+   *
+   * Security invariants (Priority 2):
+   *  - Acquires an exclusive concurrency lease on the dispatchId to prevent concurrent claims.
+   *  - Rejects any run not in `READY_TO_EXECUTE` (already claimed, completed, failed, cancelled,
+   *    expired, rejected, or still pending approval).
+   *  - Enforces exact match on executionId, contractId, repository, workflowFile,
+   *    githubEnvironment, protected branch (`refs/heads/main` + `refProtected === true`).
+   *  - Verifies immutable contract hash and unexpired execution deadline before returning
+   *    the canonical contract and execution plan.
+   */
+  async claimGovernedExecution(
+    input: ClaimGovernedExecutionInput,
+    principal?: VerifiedTenantPrincipal
+  ): Promise<ClaimGovernedExecutionResult> {
+    const nowMs = input.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const leaseKey = `csiime:gh-claim:${input.dispatchId}`;
+
+    if (!input.githubRunId?.trim() || !input.actor?.trim()) {
+      throw new CsIimeGitHubError('CLAIM_VALIDATION_FAILED', 'githubRunId and actor are required to claim execution.', 400);
+    }
+
+    try {
+      await this.ledger.acquireLease(
+        {
+          leaseKey,
+          executionId: input.executionId,
+          holderIdentity: `github-run:${input.githubRunId.trim()}`,
+          ttlMs: 30_000
+        },
+        principal
+      );
+    } catch (err: unknown) {
+      if (err instanceof CsIimeLedgerError && err.code === 'LEASE_CONFLICT') {
+        throw new CsIimeGitHubError(
+          'REPLAY_OR_ALREADY_CLAIMED',
+          `Governed dispatch '${input.dispatchId}' is already being claimed or executed by another worker.`,
+          409
+        );
+      }
+      throw err;
+    }
+
+    try {
+      const existing = await this.ledger.getGitHubWorkflowRun(input.dispatchId, principal);
+      if (!existing) {
+        throw new CsIimeGitHubError('DISPATCH_NOT_FOUND', `GitHub governed dispatch '${input.dispatchId}' not found.`, 404);
+      }
+
+      // Single-use & replay protection
+      if (existing.claimedByRunId || existing.status === 'EXECUTING' || existing.status === 'VERIFYING' || existing.status === 'COMPLETED') {
+        throw new CsIimeGitHubError(
+          'REPLAY_OR_ALREADY_CLAIMED',
+          `Governed dispatch '${input.dispatchId}' has already been claimed (status=${existing.status}, claimedByRunId=${existing.claimedByRunId ?? 'unknown'}).`,
+          409
+        );
+      }
+
+      if (existing.status === 'EXPIRED' || existing.status === 'REJECTED' || existing.status === 'FAILED' || existing.status === 'MANUAL_RECOVERY_REQUIRED') {
+        throw new CsIimeGitHubError(
+          'REPLAY_OR_ALREADY_CLAIMED',
+          `Governed dispatch '${input.dispatchId}' is in terminal state '${existing.status}' and cannot be claimed.`,
+          409
+        );
+      }
+
+      if (existing.status !== 'READY_TO_EXECUTE' || !existing.piamVerified || !existing.githubEnvironmentApproved) {
+        throw new CsIimeGitHubError(
+          'DUAL_CONTROL_INCOMPLETE',
+          `Governed dispatch '${input.dispatchId}' is not READY_TO_EXECUTE (status=${existing.status}).`,
+          403
+        );
+      }
+
+      // Validate parent execution run is not cancelled
+      const parentRun = await this.ledger.getExecutionRun(existing.executionId, principal);
+      if (parentRun && (parentRun.lifecycleStatus === 'CANCELLED' || parentRun.lifecycleStatus === 'EXPIRED' || parentRun.lifecycleStatus === 'COMPLETED')) {
+        throw new CsIimeGitHubError(
+          'REPLAY_OR_ALREADY_CLAIMED',
+          `Parent execution '${existing.executionId}' is in state '${parentRun.lifecycleStatus}' and cannot be claimed.`,
+          409
+        );
+      }
+
+      // Validate exact execution, contract, repo, workflow, environment, and protected branch binding
+      const mismatches: string[] = [];
+      if (input.executionId.trim() !== existing.executionId) {
+        mismatches.push(`executionId mismatch`);
+      }
+      if (input.contractId.trim() !== existing.contractId) {
+        mismatches.push(`contractId mismatch`);
+      }
+      if (input.repository.trim().toLowerCase() !== existing.repository.toLowerCase()) {
+        mismatches.push(`repository mismatch (expected '${existing.repository}')`);
+      }
+      if (input.workflowFile.trim() !== existing.workflowFile) {
+        mismatches.push(`workflowFile mismatch (expected '${existing.workflowFile}')`);
+      }
+      if (input.githubEnvironment.trim() !== existing.githubEnvironment) {
+        mismatches.push(`githubEnvironment mismatch (expected '${existing.githubEnvironment}')`);
+      }
+      if (input.ref.trim() !== CSIIME_ALLOWED_REF) {
+        mismatches.push(`ref must be '${CSIIME_ALLOWED_REF}'`);
+      }
+      if (input.refProtected !== true) {
+        mismatches.push('protected branch enforcement required (refProtected=true)');
+      }
+      if (mismatches.length > 0) {
+        throw new CsIimeGitHubError(
+          'CLAIM_VALIDATION_FAILED',
+          `Execution claim rejected: ${mismatches.join('; ')}.`,
+          403
+        );
+      }
+
+      const contract = await this.ledger.getExecutionContract(existing.contractId, principal);
+      if (!contract) {
+        throw new CsIimeGitHubError('DISPATCH_NOT_FOUND', `Execution contract '${existing.contractId}' not found.`, 404);
+      }
+      try {
+        assertContractReadyForExecution(contract, nowMs);
+      } catch (err: unknown) {
+        const expired: CsIimeGitHubWorkflowRunRecord = {
+          ...existing,
+          status: 'EXPIRED',
+          failureReason: err instanceof Error ? err.message : 'Execution contract expired before claim.',
+          completedAt: nowIso,
+          updatedAt: nowIso
+        };
+        await this.ledger.updateGitHubWorkflowRun(expired, principal);
+        throw new CsIimeGitHubError('CONTRACT_EXPIRED', expired.failureReason!, 403);
+      }
+
+      const claimToken = randomBytes(32).toString('hex');
+      const claimedRecord: CsIimeGitHubWorkflowRunRecord = {
+        ...existing,
+        githubRunId: input.githubRunId.trim(),
+        githubRunUrl: input.githubRunUrl?.trim() || existing.githubRunUrl,
+        status: 'EXECUTING',
+        claimedByRunId: input.githubRunId.trim(),
+        claimedAt: nowIso,
+        claimTokenHash: sha256Hex(claimToken),
+        updatedAt: nowIso
+      };
+
+      const saved = await this.ledger.updateGitHubWorkflowRun(claimedRecord, principal);
+      if (parentRun) {
+        await this.ledger.updateExecutionRun(
+          {
+            ...parentRun,
+            lifecycleStatus: 'EXECUTING',
+            updatedAt: nowIso
+          },
+          principal
+        );
+      }
+
+      await this.ledger.appendAuditEvent(
+        {
+          executionId: saved.executionId,
+          planId: contract.planId,
+          tenantId: contract.tenantId,
+          targetProjectId: contract.targetProjectId,
+          requestedBy: input.actor.trim(),
+          authorizedBy: saved.piamApprovalId,
+          executionIdentity: 'curriculum-ci-deployer',
+          action: 'github_governed.execution_claimed',
+          adapterOrScriptVersion: this.adapterVersion,
+          resourceIdentifier: saved.dispatchId,
+          verificationOutcome: 'passed',
+          outcome: 'succeeded',
+          details: {
+            dispatchId: saved.dispatchId,
+            contractId: contract.contractId,
+            contractHash: contract.contractHash,
+            githubRunId: saved.claimedByRunId,
+            githubEnvironment: saved.githubEnvironment
+          }
+        },
+        principal
+      );
+
+      const plan = await this.ledger.getExecutionPlan(contract.planId, principal);
+      return {
+        runRecord: saved,
+        contract,
+        plan,
+        claimToken
+      };
+    } finally {
+      await this.ledger.releaseLease(leaseKey, input.executionId, principal).catch(() => {});
+    }
+  }
+
+  /**
    * Strictly reconciles cryptographic execution evidence returned from GitHub Actions.
-   * Marks COMPLETED ONLY when contractHash, PIAM binding, environment approval,
-   * evidenceHash, scriptChecksums, containerDigests, and independent resource checks all pass.
+   *
+   * Security invariants (Priorities 3 & 4):
+   *  - Requires authenticated HMAC-SHA256 evidence signature whenever worker secret is
+   *    configured or `requireSignature: true` is enforced.
+   *  - NEVER accepts an empty `verifiedResources` array for resource-mutating Path B operations.
+   *  - Validates every verified resource against authoritative contract/plan scope (projectId,
+   *    region, non-empty providerResourceId, non-empty providerOperationId, 64-hex hash,
+   *    fresh observedAt, zero duplicates, zero unapproved extra resources).
+   *  - Preserves partial execution evidence and marks `MANUAL_RECOVERY_REQUIRED` if only a
+   *    subset of resources verified or succeeded.
    */
   async reconcileGitHubEvidence(
     dispatchId: string,
     evidence: CsIimeGitHubExecutionEvidence,
     requestedBy: string,
-    principal?: VerifiedTenantPrincipal
+    principal?: VerifiedTenantPrincipal,
+    options?: ReconcileGitHubEvidenceOptions
   ): Promise<CsIimeGitHubWorkflowRunRecord> {
     const existing = await this.ledger.getGitHubWorkflowRun(dispatchId, principal);
     if (!existing) {
@@ -604,6 +884,41 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
     const contract = await this.ledger.getExecutionContract(existing.contractId, principal);
     if (!contract) {
       throw new CsIimeGitHubError('DISPATCH_NOT_FOUND', `Execution contract '${existing.contractId}' not found.`, 404);
+    }
+
+    const effectiveWorkerSecret =
+      options?.workerAuthSecret !== undefined
+        ? options.workerAuthSecret?.trim() || ''
+        : (process.env.CSIIME_WORKER_AUTH_SECRET || '').trim();
+    const shouldVerifySignature =
+      options?.requireSignature === true || Boolean(effectiveWorkerSecret);
+
+    if (shouldVerifySignature) {
+      if (!effectiveWorkerSecret || !verifyGitHubEvidenceSignature(evidence, effectiveWorkerSecret)) {
+        await this.ledger.appendAuditEvent(
+          {
+            executionId: existing.executionId,
+            planId: contract.planId,
+            tenantId: contract.tenantId,
+            targetProjectId: contract.targetProjectId,
+            requestedBy,
+            authorizedBy: existing.piamApprovalId,
+            executionIdentity: 'curriculum-ci-deployer',
+            action: 'github_governed.evidence_signature_rejected',
+            adapterOrScriptVersion: this.adapterVersion,
+            resourceIdentifier: dispatchId,
+            verificationOutcome: 'failed',
+            outcome: 'failed',
+            details: { dispatchId, reason: 'EVIDENCE_SIGNATURE_INVALID' }
+          },
+          principal
+        );
+        throw new CsIimeGitHubError(
+          'EVIDENCE_SIGNATURE_INVALID',
+          'GitHub execution evidence signature is missing or invalid; unauthenticated evidence cannot finalize a governed run.',
+          403
+        );
+      }
     }
 
     const errors: string[] = [];
@@ -626,13 +941,39 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
     if (!evidence.piamVerified || !existing.piamVerified) {
       errors.push('PIAM verification missing in dual-control evidence');
     }
-    if (!evidence.environmentApproved) {
-      errors.push('Protected GitHub Environment approval missing in evidence');
+    if (!evidence.environmentApproved || !existing.githubEnvironmentApproved) {
+      errors.push('Protected GitHub Environment approval missing in dual-control ledger or evidence');
+    }
+    if (!evidence.githubRunId?.trim()) {
+      errors.push('githubRunId is required in execution evidence');
+    }
+    if (existing.claimedByRunId && evidence.githubRunId !== existing.claimedByRunId) {
+      errors.push(`githubRunId mismatch (claimed by '${existing.claimedByRunId}', submitted '${evidence.githubRunId}')`);
+    }
+    if (!/^[0-9a-f]{40}$/i.test(evidence.commitSha || '')) {
+      errors.push('commitSha must be a 40-character hexadecimal git commit SHA');
     }
 
     const expectedEvidenceHash = computeGitHubEvidenceHash(evidence);
     if (evidence.evidenceHash !== expectedEvidenceHash) {
       errors.push('evidenceHash integrity verification failed');
+    }
+
+    // Verify completedAt timestamp is valid and not stale (prior to dispatch)
+    const dispatchedMs = Date.parse(existing.dispatchedAt);
+    const completedMs = Date.parse(evidence.completedAt || '');
+    const nowMs = options?.nowMs ?? Date.now();
+    if (!Number.isFinite(completedMs)) {
+      errors.push('completedAt must be a valid ISO-8601 timestamp');
+    } else if (Number.isFinite(dispatchedMs) && completedMs < dispatchedMs - 60_000) {
+      errors.push('stale evidence rejected: completedAt predates workflow dispatch');
+    } else if (completedMs > nowMs + 300_000) {
+      errors.push('future-dated completedAt timestamp rejected');
+    }
+
+    // Verify executed operations match contract operationType
+    if (!Array.isArray(evidence.executedOperations) || !evidence.executedOperations.includes(contract.operationType)) {
+      errors.push(`executedOperations must include contract operationType '${contract.operationType}'`);
     }
 
     // Verify all expected script checksums match
@@ -657,8 +998,70 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       }
     }
 
+    // Priority 4: Strict non-empty, operation-aware verifiedResources validation
+    const resources = Array.isArray(evidence.verifiedResources) ? evidence.verifiedResources : [];
+    const plan = await this.ledger.getExecutionPlan(contract.planId, principal);
+
+    if (evidence.outcome === 'succeeded' && resources.length === 0) {
+      errors.push(
+        `verifiedResources cannot be empty for succeeded Path B operation '${contract.operationType}'; independently observed resource evidence is mandatory`
+      );
+    }
+
+    const seenIdentifiers = new Set<string>();
+    const allowedPlanIdentifiers =
+      plan && plan.steps.length > 0
+        ? new Set(plan.steps.map(s => `${s.resourceType}:${s.resourceIdentifier}`))
+        : null;
+
+    for (const res of resources) {
+      const key = `${res.resourceType}:${res.resourceIdentifier}`;
+      if (seenIdentifiers.has(key)) {
+        errors.push(`duplicate verifiedResource entry detected for '${key}'`);
+      }
+      seenIdentifiers.add(key);
+
+      if (!res.resourceIdentifier?.trim()) {
+        errors.push('verifiedResource missing resourceIdentifier');
+      }
+      if (!res.providerResourceId?.trim()) {
+        errors.push(`verifiedResource '${res.resourceIdentifier}' missing providerResourceId`);
+      }
+      if (!SHA256_HEX_PATTERN.test(res.observedConfigHash || '')) {
+        errors.push(`verifiedResource '${res.resourceIdentifier}' must provide a 64-hex observedConfigHash`);
+      }
+      if (res.projectId && res.projectId !== contract.targetProjectId) {
+        errors.push(
+          `verifiedResource '${res.resourceIdentifier}' projectId '${res.projectId}' does not match contract targetProjectId '${contract.targetProjectId}'`
+        );
+      }
+      if (res.region && res.region !== contract.region) {
+        errors.push(
+          `verifiedResource '${res.resourceIdentifier}' region '${res.region}' does not match contract region '${contract.region}'`
+        );
+      }
+      if (res.observedAt) {
+        const obsMs = Date.parse(res.observedAt);
+        if (!Number.isFinite(obsMs) || (Number.isFinite(dispatchedMs) && obsMs < dispatchedMs - 60_000)) {
+          errors.push(`verifiedResource '${res.resourceIdentifier}' has stale or invalid observedAt timestamp`);
+        }
+      }
+      if (allowedPlanIdentifiers && !allowedPlanIdentifiers.has(key)) {
+        errors.push(`unapproved extra resource '${key}' not declared in execution plan '${contract.planId}'`);
+      }
+    }
+
+    // If an execution plan is present and outcome is succeeded, ensure EVERY plan step resource was verified
+    if (evidence.outcome === 'succeeded' && allowedPlanIdentifiers) {
+      for (const expectedKey of allowedPlanIdentifiers) {
+        if (!seenIdentifiers.has(expectedKey)) {
+          errors.push(`required plan resource '${expectedKey}' missing from verifiedResources evidence`);
+        }
+      }
+    }
+
     if (errors.length > 0) {
-      const now = new Date().toISOString();
+      const now = new Date(nowMs).toISOString();
       const failedRecord: CsIimeGitHubWorkflowRunRecord = {
         ...existing,
         githubRunId: evidence.githubRunId || existing.githubRunId,
@@ -690,36 +1093,40 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       throw new CsIimeGitHubError('EVIDENCE_VERIFICATION_FAILED', failedRecord.failureReason!, 403);
     }
 
-    // Record independently verified resources into CS-IIME inventory
-    const allResourcesVerified =
-      evidence.verifiedResources.length === 0 ||
-      evidence.verifiedResources.every(r => r.verified);
+    // Record independently verified resources into CS-IIME inventory (preserving partial verified evidence too)
+    const verifiedCount = resources.filter(r => r.verified).length;
+    const unverifiedCount = resources.length - verifiedCount;
+    const allResourcesVerified = resources.length > 0 && unverifiedCount === 0;
+    const isPartialFailure = verifiedCount > 0 && unverifiedCount > 0;
 
-    for (const res of evidence.verifiedResources) {
+    for (const res of resources) {
       if (!res.verified) continue;
       await this.ledger.upsertDiscoveredResource(
         {
           provider: 'gcp',
           resourceType: res.resourceType,
           resourceIdentifier: res.resourceIdentifier,
-          projectId: contract.targetProjectId,
-          region: contract.region,
+          projectId: res.projectId || contract.targetProjectId,
+          region: res.region || contract.region,
           tenantId: contract.tenantId,
           schoolId: contract.schoolId,
           ownershipVerified: true,
           parentResourceId: contract.targetProjectId,
           currentConfiguration: {
             providerResourceId: res.providerResourceId,
+            providerOperationId: res.providerOperationId ?? null,
+            verificationMethod: res.verificationMethod ?? 'github_worker_live_api_check',
             githubRunId: evidence.githubRunId,
             commitSha: evidence.commitSha,
-            contractId: contract.contractId
+            contractId: contract.contractId,
+            afterState: res.afterState ?? null
           },
           desiredConfigHash: res.observedConfigHash,
           observedConfigHash: res.observedConfigHash,
           lifecycleStatus: contract.operationType === 'destructive_resource_decommission' ? 'DECOMMISSIONED' : 'ACTIVE',
           verificationLevel: 'independently_verified',
-          discoveredAt: evidence.completedAt,
-          lastVerifiedAt: evidence.completedAt,
+          discoveredAt: res.observedAt || evidence.completedAt,
+          lastVerifiedAt: res.observedAt || evidence.completedAt,
           evidenceSource: `github_actions:${evidence.githubRunId}`,
           evidenceRef: evidence.evidenceHash
         },
@@ -728,9 +1135,9 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       );
     }
 
-    const now = new Date().toISOString();
+    const now = new Date(nowMs).toISOString();
     const finalStatus: CsIimeGitHubWorkflowRunRecord['status'] =
-      evidence.outcome === 'manual_recovery_required'
+      evidence.outcome === 'manual_recovery_required' || isPartialFailure
         ? 'MANUAL_RECOVERY_REQUIRED'
         : evidence.outcome === 'succeeded' && allResourcesVerified
           ? 'COMPLETED'
@@ -746,15 +1153,20 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       evidenceVerified: finalStatus === 'COMPLETED',
       evidenceSummary: {
         commitSha: evidence.commitSha,
+        wifPrincipal: evidence.wifPrincipal ?? null,
         executedOperations: evidence.executedOperations,
-        verifiedResourceCount: evidence.verifiedResources.filter(r => r.verified).length,
+        verifiedResourceCount: verifiedCount,
+        unverifiedResourceCount: unverifiedCount,
+        partialFailure: isPartialFailure,
         outcome: evidence.outcome
       },
       failureReason:
         finalStatus === 'COMPLETED'
           ? null
           : finalStatus === 'MANUAL_RECOVERY_REQUIRED'
-            ? 'GitHub governed execution reported MANUAL_RECOVERY_REQUIRED.'
+            ? isPartialFailure
+              ? `Partial governed execution (${verifiedCount} verified, ${unverifiedCount} failed); manual recovery required.`
+              : 'GitHub governed execution reported MANUAL_RECOVERY_REQUIRED.'
             : 'GitHub governed execution failed or resource verification did not pass.',
       completedAt: evidence.completedAt || now,
       updatedAt: now
@@ -778,7 +1190,9 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
         dispatchId,
         githubRunId: evidence.githubRunId,
         evidenceHash: evidence.evidenceHash,
-        verifiedResourceCount: evidence.verifiedResources.filter(r => r.verified).length
+        verifiedResourceCount: verifiedCount,
+        unverifiedResourceCount: unverifiedCount,
+        partialFailure: isPartialFailure
       }
     }, principal);
 

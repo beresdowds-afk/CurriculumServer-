@@ -327,7 +327,7 @@ test('Provisioning orchestrator idempotency, execution, failure containment, and
     release() {}
   };
   const pool = { async connect() { return client; } } as unknown as DatabasePool;
-  const orchestrator = new FeatureProvisioningOrchestrator(pool);
+  const orchestrator = new FeatureProvisioningOrchestrator(pool, { NODE_ENV: 'test' });
   const principal = makeTenantPrincipal(TENANT_A, 'principal');
 
   // Create run with idempotency key

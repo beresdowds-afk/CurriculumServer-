@@ -112,6 +112,23 @@ export class CsIimeAuthorizationGovernance {
     this.piamAdapter = options?.piamAdapter ?? new UnavailablePiamVerificationAdapter();
   }
 
+  isPiamConfigured(): boolean {
+    return !(this.piamAdapter instanceof UnavailablePiamVerificationAdapter);
+  }
+
+  async checkPiamHealth(): Promise<{ configured: boolean; reachable: boolean; verifier: string; detail: string }> {
+    if (this.piamAdapter.checkHealth) {
+      return this.piamAdapter.checkHealth();
+    }
+    const configured = this.isPiamConfigured();
+    return {
+      configured,
+      reachable: configured,
+      verifier: configured ? 'custom-piam-adapter' : 'unconfigured',
+      detail: configured ? 'Custom PIAM verification adapter injected.' : 'PIAM verification adapter unconfigured.'
+    };
+  }
+
   assertApprovedExecutionIdentity(identity: string): void {
     if (!identity?.trim() || !APPROVED_CSIIME_EXECUTION_IDENTITIES.includes(identity.trim())) {
       throw new CsIimeAuthorizationError(
@@ -376,7 +393,10 @@ export class CsIimeAuthorizationGovernance {
       approvalId: input.approvalId.trim(),
       contractHash: hashProvisioningContract(contract),
       contract,
-      operation: input.operation ?? ('tenant_database_storage_provisioning' as const)
+      operation: input.operation ?? ('tenant_database_storage_provisioning' as const),
+      requesterIdentity: input.requesterIdentity.trim(),
+      schoolId: input.plan.schoolId,
+      region: 'europe-west1'
     };
 
     const result = await this.piamAdapter.verifyAndConsume(request);
@@ -442,7 +462,11 @@ export class CsIimeAuthorizationGovernance {
       approvalId: input.approvalId.trim(),
       contractHash: input.contract.contractHash,
       contract: mappedContract,
-      operation: 'csiime_governed_execution' as const
+      operation: 'csiime_governed_execution' as const,
+      requesterIdentity: input.requesterIdentity.trim(),
+      schoolId: input.contract.schoolId,
+      region: input.contract.region,
+      authorizationPolicyHash: sha256Hex(input.contract.approvalPolicy)
     };
 
     const result = await this.piamAdapter.verifyAndConsume(request);

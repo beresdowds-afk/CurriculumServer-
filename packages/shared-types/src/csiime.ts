@@ -167,8 +167,27 @@ export interface CsIimeGitHubWorkflowRunRecord {
   readonly failureReason: string | null;
   readonly dispatchedBy: string;
   readonly dispatchedAt: string;
+  readonly claimedByRunId?: string | null;
+  readonly claimedAt?: string | null;
+  readonly claimTokenHash?: string | null;
   readonly completedAt: string | null;
   readonly updatedAt: string;
+}
+
+export interface CsIimeGitHubVerifiedResourceEvidence {
+  readonly resourceType: CsIimeResourceType;
+  readonly resourceIdentifier: string;
+  readonly providerResourceId: string;
+  readonly verified: boolean;
+  readonly observedConfigHash: string;
+  readonly projectId?: string;
+  readonly region?: string;
+  readonly operation?: string;
+  readonly providerOperationId?: string;
+  readonly verificationMethod?: string;
+  readonly observedAt?: string;
+  readonly beforeState?: Record<string, unknown> | null;
+  readonly afterState?: Record<string, unknown>;
 }
 
 export interface CsIimeGitHubExecutionEvidence {
@@ -177,24 +196,21 @@ export interface CsIimeGitHubExecutionEvidence {
   readonly contractHash: string;
   readonly githubRunId: string;
   readonly githubRunUrl: string;
+  readonly githubJobId?: string;
+  readonly wifPrincipal?: string;
   readonly commitSha: string;
   readonly githubEnvironment: string;
   readonly environmentApproved: boolean;
   readonly piamApprovalId: string;
   readonly piamVerified: boolean;
   readonly executedOperations: readonly string[];
-  readonly verifiedResources: readonly {
-    readonly resourceType: CsIimeResourceType;
-    readonly resourceIdentifier: string;
-    readonly providerResourceId: string;
-    readonly verified: boolean;
-    readonly observedConfigHash: string;
-  }[];
+  readonly verifiedResources: readonly CsIimeGitHubVerifiedResourceEvidence[];
   readonly scriptChecksumsVerified: Readonly<Record<string, string>>;
   readonly containerDigestsDeployed: Readonly<Record<string, string>>;
   readonly outcome: 'succeeded' | 'failed' | 'manual_recovery_required';
   readonly completedAt: string;
   readonly evidenceHash: string;
+  readonly evidenceSignature?: string;
 }
 
 export interface CsIimeCapacitySnapshot {
@@ -203,7 +219,7 @@ export interface CsIimeCapacitySnapshot {
   readonly region: string;
   readonly serviceTarget: 'curriculum-flow' | 'curriculum-server' | 'cloud-sql-shared' | 'gcs-shared' | 'custom-domains';
   readonly applicationFamily: CsIimeTargetApplication;
-  readonly source: 'provider_observed' | 'telemetry_ingested';
+  readonly source: 'provider_observed' | 'telemetry_ingested' | 'caller_reported' | 'simulated_fixture';
   readonly configuredCapacity: number;
   readonly consumedCapacity: number;
   readonly reservedCapacity: number;
@@ -249,6 +265,24 @@ export interface CsIimeWorkloadPlacementRecord {
   readonly updatedAt: string;
 }
 
+export interface CsIimeRouteVerificationEvidence {
+  readonly verifier: string;
+  readonly verifiedAt: string;
+  readonly hostname: string;
+  readonly expectedTarget: string;
+  readonly dnsVerified: boolean;
+  readonly dnsRecordsObserved: readonly string[];
+  readonly dnsFailureReason?: string | null;
+  readonly tlsVerified: boolean;
+  readonly tlsSubjectAltNames?: readonly string[];
+  readonly tlsIssuer?: string | null;
+  readonly tlsFingerprint256?: string | null;
+  readonly tlsValidTo?: string | null;
+  readonly tlsFailureReason?: string | null;
+  readonly targetHealthy?: boolean;
+  readonly evidenceHash: string;
+}
+
 export interface CsIimeTenantWorkloadRoute {
   readonly routeId: string;
   readonly tenantId: string;
@@ -264,24 +298,38 @@ export interface CsIimeTenantWorkloadRoute {
   readonly verificationStatus: 'unverified' | 'verified' | 'failed';
   readonly active: boolean;
   readonly verifiedAt: string | null;
+  readonly certificateExpiresAt?: string | null;
+  readonly verificationEvidence?: CsIimeRouteVerificationEvidence | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
 
 export interface CsIimeCostAttributionRecord {
   readonly recordId: string;
+  readonly sourceRecordId?: string | null;
+  readonly billingAccountId?: string | null;
   readonly billingPeriod: string;
   readonly projectId: string;
   readonly tenantId: string | null;
   readonly schoolId: string | null;
   readonly applicationInstanceId: string | null;
   readonly architectureTier: CsIimeInfrastructureArchitecture | 'central_control_plane';
-  readonly evidenceSource: 'gcp_billing_export' | 'resource_rate_projection' | 'unconfigured';
+  readonly evidenceSource:
+    | 'gcp_billing_export'
+    | 'resource_rate_projection'
+    | 'manual_adjustment'
+    | 'unallocated_shared'
+    | 'unconfigured';
+  readonly serviceDescription?: string | null;
+  readonly skuDescription?: string | null;
+  readonly currency?: string;
   readonly computeCostNgn: number;
   readonly databaseCostNgn: number;
   readonly storageCostNgn: number;
   readonly networkCostNgn: number;
+  readonly creditsNgn?: number;
   readonly totalCostNgn: number;
+  readonly unallocatedShared?: boolean;
   readonly monthlyBudgetCapNgn: number | null;
   readonly budgetUtilizationPercent: number | null;
   readonly alertLevel: 'healthy' | 'warning_80' | 'critical_95' | 'exceeded_100' | 'unconfigured';
@@ -292,11 +340,17 @@ export interface CsIimeCostAttributionRecord {
 
 export interface CsIimeCostSummary {
   readonly billingPeriod: string;
-  readonly evidenceSource: 'gcp_billing_export' | 'resource_rate_projection' | 'unconfigured';
+  readonly evidenceSource:
+    | 'gcp_billing_export'
+    | 'resource_rate_projection'
+    | 'manual_adjustment'
+    | 'unallocated_shared'
+    | 'unconfigured';
   readonly totalPlatformCostNgn: number;
   readonly sharedWorkloadCostNgn: number;
   readonly dedicatedWorkloadCostNgn: number;
   readonly centralControlPlaneCostNgn: number;
+  readonly unallocatedSharedCostNgn?: number;
   readonly trackedTenants: number;
   readonly warningBudgetCount: number;
   readonly criticalBudgetCount: number;

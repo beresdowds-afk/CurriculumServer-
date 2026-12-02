@@ -1884,7 +1884,7 @@ test('12D: Provisioning readiness engine, dependency graph, FeatureProvisioningO
 
   // 3. Provisioning Orchestrator plans, executes, and activates CF-HR independently for two schools
   const fakeDb = new HrFakeRlsPool();
-  const orchestrator = new FeatureProvisioningOrchestrator(fakeDb.asPool());
+  const orchestrator = new FeatureProvisioningOrchestrator(fakeDb.asPool(), { NODE_ENV: 'test' });
   const runA = await orchestrator.createProvisioningRun(
     makePrincipal(TENANT_A, INSTANCE_A, 'proprietor', HR_ADMIN_A_ID),
     {

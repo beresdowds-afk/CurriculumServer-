@@ -152,6 +152,7 @@ export interface CsIimeLedgerStore {
 
   // Migration 059: Cost Attribution Ledger
   saveCostAttributionRecord(record: CsIimeCostAttributionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord>;
+  hasCostAttributionSourceRecord(sourceRecordId: string, principal?: VerifiedTenantPrincipal): Promise<boolean>;
   listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord[]>;
 }
 
@@ -536,8 +537,18 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
   }
 
   async saveCostAttributionRecord(record: CsIimeCostAttributionRecord): Promise<CsIimeCostAttributionRecord> {
+    if (record.sourceRecordId) {
+      const duplicate = this.costRecords.find(r => r.sourceRecordId === record.sourceRecordId);
+      if (duplicate) {
+        return structuredClone(duplicate);
+      }
+    }
     this.costRecords.push(structuredClone(record));
     return structuredClone(record);
+  }
+
+  async hasCostAttributionSourceRecord(sourceRecordId: string): Promise<boolean> {
+    return this.costRecords.some(r => r.sourceRecordId === sourceRecordId);
   }
 
   async listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }): Promise<CsIimeCostAttributionRecord[]> {
@@ -1328,6 +1339,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       failureReason: row.failure_reason ? String(row.failure_reason) : null,
       dispatchedBy: String(row.dispatched_by),
       dispatchedAt: new Date(row.dispatched_at).toISOString(),
+      claimedByRunId: row.claimed_by_run_id ? String(row.claimed_by_run_id) : null,
+      claimedAt: row.claimed_at ? new Date(row.claimed_at).toISOString() : null,
+      claimTokenHash: row.claim_token_hash ? String(row.claim_token_hash).trim() : null,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
       updatedAt: new Date(row.updated_at).toISOString()
     };
@@ -1341,8 +1355,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
            git_ref, target_environment, github_environment, github_run_id, github_run_url,
            piam_approval_id, piam_verified, github_environment_approved, approved_by_environment_reviewer,
            status, evidence_hash, evidence_verified, evidence_summary, failure_reason,
-           dispatched_by, dispatched_at, completed_at, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23,$24)
+           dispatched_by, dispatched_at, claimed_by_run_id, claimed_at, claim_token_hash,
+           completed_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23,$24,$25,$26,$27)
          RETURNING *`,
         [
           record.dispatchId, record.executionId, record.contractId, record.contractHash,
@@ -1351,7 +1366,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           record.piamApprovalId, record.piamVerified, record.githubEnvironmentApproved,
           record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
           record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
-          record.failureReason, record.dispatchedBy, record.dispatchedAt, record.completedAt, record.updatedAt
+          record.failureReason, record.dispatchedBy, record.dispatchedAt,
+          record.claimedByRunId ?? null, record.claimedAt ?? null, record.claimTokenHash ?? null,
+          record.completedAt, record.updatedAt
         ]
       );
       return this.mapGitHubRun(res.rows[0]);
@@ -1371,7 +1388,10 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
              evidence_verified = $8,
              evidence_summary = $9::jsonb,
              failure_reason = $10,
-             completed_at = $11,
+             claimed_by_run_id = $11,
+             claimed_at = $12,
+             claim_token_hash = $13,
+             completed_at = $14,
              updated_at = now()
          WHERE dispatch_id = $1
          RETURNING *`,
@@ -1379,7 +1399,8 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           record.dispatchId, record.githubRunId, record.githubRunUrl, record.githubEnvironmentApproved,
           record.approvedByEnvironmentReviewer, record.status, record.evidenceHash,
           record.evidenceVerified, record.evidenceSummary ? JSON.stringify(record.evidenceSummary) : null,
-          record.failureReason, record.completedAt
+          record.failureReason, record.claimedByRunId ?? null, record.claimedAt ?? null,
+          record.claimTokenHash ?? null, record.completedAt
         ]
       );
       if (!res.rows[0]) {
@@ -1577,6 +1598,8 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       verificationStatus: row.verification_status,
       active: Boolean(row.active),
       verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
+      certificateExpiresAt: row.certificate_expires_at ? new Date(row.certificate_expires_at).toISOString() : null,
+      verificationEvidence: row.verification_evidence ?? null,
       createdAt: new Date(row.created_at).toISOString(),
       updatedAt: new Date(row.updated_at).toISOString()
     };
@@ -1588,8 +1611,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
         `INSERT INTO control_plane.cs_iime_tenant_workload_routes (
            route_id, tenant_id, school_id, application_instance_id, hostname, route_type,
            placement_id, target_service_name, target_service_url, target_project_id,
-           tls_status, verification_status, active, verified_at, created_at, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+           tls_status, verification_status, active, verified_at, certificate_expires_at,
+           verification_evidence, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18)
          ON CONFLICT (hostname) DO UPDATE SET
            placement_id = EXCLUDED.placement_id,
            target_service_name = EXCLUDED.target_service_name,
@@ -1599,13 +1623,17 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
            verification_status = EXCLUDED.verification_status,
            active = EXCLUDED.active,
            verified_at = EXCLUDED.verified_at,
+           certificate_expires_at = EXCLUDED.certificate_expires_at,
+           verification_evidence = EXCLUDED.verification_evidence,
            updated_at = now()
          RETURNING *`,
         [
           route.routeId, route.tenantId, route.schoolId, route.applicationInstanceId,
           route.hostname.toLowerCase(), route.routeType, route.placementId, route.targetServiceName,
           route.targetServiceUrl, route.targetProjectId, route.tlsStatus, route.verificationStatus,
-          route.active, route.verifiedAt, route.createdAt, route.updatedAt
+          route.active, route.verifiedAt, route.certificateExpiresAt ?? null,
+          route.verificationEvidence ? JSON.stringify(route.verificationEvidence) : null,
+          route.createdAt, route.updatedAt
         ]
       );
       return this.mapRoute(res.rows[0]);
@@ -1639,20 +1667,36 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     return this.runControlPlane(principal, async client => {
       await client.query(
         `INSERT INTO control_plane.cs_iime_cost_attribution (
-           record_id, billing_period, project_id, tenant_id, school_id, application_instance_id,
-           architecture_tier, evidence_source, compute_cost_ngn, database_cost_ngn, storage_cost_ngn,
-           network_cost_ngn, total_cost_ngn, monthly_budget_cap_ngn, budget_utilization_percent,
-           alert_level, anomaly_detected, anomaly_reason, recorded_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+           record_id, source_record_id, billing_account_id, billing_period, project_id,
+           tenant_id, school_id, application_instance_id, architecture_tier, evidence_source,
+           service_description, sku_description, currency, compute_cost_ngn, database_cost_ngn,
+           storage_cost_ngn, network_cost_ngn, credits_ngn, total_cost_ngn, unallocated_shared,
+           monthly_budget_cap_ngn, budget_utilization_percent, alert_level, anomaly_detected,
+           anomaly_reason, recorded_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+         ON CONFLICT (source_record_id) DO NOTHING`,
         [
-          record.recordId, record.billingPeriod, record.projectId, record.tenantId, record.schoolId,
+          record.recordId, record.sourceRecordId ?? null, record.billingAccountId ?? null,
+          record.billingPeriod, record.projectId, record.tenantId, record.schoolId,
           record.applicationInstanceId, record.architectureTier, record.evidenceSource,
+          record.serviceDescription ?? null, record.skuDescription ?? null, record.currency ?? 'NGN',
           record.computeCostNgn, record.databaseCostNgn, record.storageCostNgn, record.networkCostNgn,
-          record.totalCostNgn, record.monthlyBudgetCapNgn, record.budgetUtilizationPercent,
+          record.creditsNgn ?? 0, record.totalCostNgn, Boolean(record.unallocatedShared),
+          record.monthlyBudgetCapNgn, record.budgetUtilizationPercent,
           record.alertLevel, record.anomalyDetected, record.anomalyReason, record.recordedAt
         ]
       );
       return record;
+    });
+  }
+
+  async hasCostAttributionSourceRecord(sourceRecordId: string, principal?: VerifiedTenantPrincipal): Promise<boolean> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<{ exists: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM control_plane.cs_iime_cost_attribution WHERE source_record_id = $1) AS exists`,
+        [sourceRecordId]
+      );
+      return Boolean(res.rows[0]?.exists);
     });
   }
 
@@ -1668,6 +1712,8 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       return res.rows
         .map(row => ({
           recordId: String(row.record_id),
+          sourceRecordId: row.source_record_id ? String(row.source_record_id) : null,
+          billingAccountId: row.billing_account_id ? String(row.billing_account_id) : null,
           billingPeriod: String(row.billing_period),
           projectId: String(row.project_id),
           tenantId: row.tenant_id ? String(row.tenant_id) : null,
@@ -1675,11 +1721,16 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
           architectureTier: row.architecture_tier,
           evidenceSource: row.evidence_source,
+          serviceDescription: row.service_description ? String(row.service_description) : null,
+          skuDescription: row.sku_description ? String(row.sku_description) : null,
+          currency: row.currency ? String(row.currency) : 'NGN',
           computeCostNgn: Number(row.compute_cost_ngn || 0),
           databaseCostNgn: Number(row.database_cost_ngn || 0),
           storageCostNgn: Number(row.storage_cost_ngn || 0),
           networkCostNgn: Number(row.network_cost_ngn || 0),
+          creditsNgn: Number(row.credits_ngn || 0),
           totalCostNgn: Number(row.total_cost_ngn || 0),
+          unallocatedShared: Boolean(row.unallocated_shared),
           monthlyBudgetCapNgn: row.monthly_budget_cap_ngn !== null ? Number(row.monthly_budget_cap_ngn) : null,
           budgetUtilizationPercent: row.budget_utilization_percent !== null ? Number(row.budget_utilization_percent) : null,
           alertLevel: row.alert_level,

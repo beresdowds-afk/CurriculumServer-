@@ -29,7 +29,13 @@ import { CfipreScriptExecutionEngine } from '../cfipre/scriptExecutionRegistry';
 import { CfipreProvisioningEngine } from '../cfipre/provisioningEngine';
 import { cipaAgentService } from '../cipaAgentService';
 import { CsIimeAuthorizationGovernance } from './authorizationGovernance';
-import { CsIimeCapacityAndPlacementEngine, CsIimeCapacityError } from './capacityAndPlacementEngine';
+import {
+  CsIimeCapacityAndPlacementEngine,
+  CsIimeCapacityError,
+  type DomainDnsTlsVerifier,
+  type GcpBillingExportProvider,
+  type GcpCapacityTelemetryProvider
+} from './capacityAndPlacementEngine';
 import { CsIimeExecutionEngine } from './executionEngine';
 import {
   buildImmutableExecutionContract,
@@ -189,7 +195,111 @@ async function setupGovernedHarness(options?: {
   adapters.register(pgAdapter);
   adapters.register(githubAdapter);
   const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
-  const capacity = new CsIimeCapacityAndPlacementEngine(ledger);
+  let routeVerifyMode: 'dns_only' | 'full_pass' = 'full_pass';
+  const stubDnsTlsVerifier: DomainDnsTlsVerifier = {
+    verifierId: 'stub-backend-dns-tls-v1',
+    async verify(route) {
+      const nowIso = new Date().toISOString();
+      const validTo = new Date(Date.now() + 90 * 86_400_000).toISOString();
+      if (routeVerifyMode === 'dns_only') {
+        return {
+          verifier: 'stub-backend-dns-tls-v1',
+          verifiedAt: nowIso,
+          hostname: route.hostname,
+          expectedTarget: 'curriculumflow.com.ng',
+          dnsVerified: true,
+          dnsRecordsObserved: ['CNAME:curriculumflow.com.ng'],
+          tlsVerified: false,
+          tlsFailureReason: 'TLS certificate not yet issued',
+          targetHealthy: true,
+          evidenceHash: sha256Hex({ hostname: route.hostname, dns: true, tls: false })
+        };
+      }
+      return {
+        verifier: 'stub-backend-dns-tls-v1',
+        verifiedAt: nowIso,
+        hostname: route.hostname,
+        expectedTarget: 'curriculumflow.com.ng',
+        dnsVerified: true,
+        dnsRecordsObserved: ['CNAME:curriculumflow.com.ng'],
+        tlsVerified: true,
+        tlsIssuer: 'Google Trust Services',
+        tlsValidTo: validTo,
+        tlsSubjectAltNames: [route.hostname],
+        targetHealthy: true,
+        evidenceHash: sha256Hex({ hostname: route.hostname, dns: true, tls: true, validTo })
+      };
+    }
+  };
+  const stubTelemetry: GcpCapacityTelemetryProvider = {
+    providerId: 'stub-gcp-monitoring-v1',
+    async collect(input) {
+      const isFlow = input.serviceTarget === 'curriculum-flow';
+      return {
+        projectId: input.projectId,
+        region: input.region,
+        serviceTarget: input.serviceTarget,
+        configuredCapacity: isFlow ? 100 : 20,
+        consumedCapacity: isFlow ? 86 : 4,
+        reservedCapacity: 0,
+        unit: 'instances',
+        activeTenantCount: input.activeTenantCount ?? (isFlow ? 42 : 0),
+        metricName: 'run.googleapis.com/container/instance_count',
+        measurementInterval: '300s',
+        providerObservationRef: `monitoring://${input.projectId}/${input.serviceTarget}`,
+        observedAt: new Date().toISOString(),
+        collectionStatus: 'collected' as const
+      };
+    }
+  };
+  const stubBillingRows: Record<string, Parameters<GcpBillingExportProvider['fetchBillingRows']>[0] extends unknown ? Array<{
+    sourceRecordId: string;
+    billingPeriod: string;
+    billingAccountId: string;
+    projectId: string;
+    serviceDescription: string;
+    skuDescription: string;
+    costAmount: number;
+    creditsAmount: number;
+    currency: 'NGN';
+    labels: Record<string, string>;
+    resourceCategory: 'compute' | 'database' | 'storage' | 'network';
+    monthlyBudgetCapNgn: number;
+  }> : never> = {
+    '2026-08': [
+      { sourceRecordId: 'bq-08-c', billingPeriod: '2026-08', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud Run', skuDescription: 'CPU', costAmount: 10_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'compute', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-08-d', billingPeriod: '2026-08', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud SQL', skuDescription: 'PG', costAmount: 5_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'database', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-08-s', billingPeriod: '2026-08', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud Storage', skuDescription: 'Std', costAmount: 2_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'storage', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-08-n', billingPeriod: '2026-08', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Network', skuDescription: 'Egress', costAmount: 1_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'network', monthlyBudgetCapNgn: 50_000 }
+    ],
+    '2026-09': [
+      { sourceRecordId: 'bq-09-c', billingPeriod: '2026-09', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud Run', skuDescription: 'CPU', costAmount: 11_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'compute', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-09-d', billingPeriod: '2026-09', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud SQL', skuDescription: 'PG', costAmount: 5_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'database', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-09-s', billingPeriod: '2026-09', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud Storage', skuDescription: 'Std', costAmount: 2_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'storage', monthlyBudgetCapNgn: 50_000 },
+      { sourceRecordId: 'bq-09-n', billingPeriod: '2026-09', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Network', skuDescription: 'Egress', costAmount: 2_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'network', monthlyBudgetCapNgn: 50_000 }
+    ],
+    '2026-11': [
+      { sourceRecordId: 'bq-11-c', billingPeriod: '2026-11', billingAccountId: '01ABCD-EFGH', projectId: PROJECT_ID, serviceDescription: 'Cloud Run', skuDescription: 'CPU', costAmount: 49_000, creditsAmount: 0, currency: 'NGN', labels: { tenant_id: 'tenant-std' }, resourceCategory: 'compute', monthlyBudgetCapNgn: 50_000 }
+    ]
+  };
+  const stubBilling: GcpBillingExportProvider = {
+    providerId: 'stub-gcp-billing-bq-v1',
+    async fetchBillingRows(input) {
+      const rows = stubBillingRows[input.billingPeriod];
+      if (!rows) {
+        return { configured: false, providerId: 'stub-gcp-billing-bq-v1', rows: [], detail: 'No export for period' };
+      }
+      return { configured: true, providerId: 'stub-gcp-billing-bq-v1', rows };
+    }
+  };
+  const capacity = new CsIimeCapacityAndPlacementEngine(ledger, {
+    dnsTlsVerifier: stubDnsTlsVerifier,
+    telemetryProvider: stubTelemetry,
+    billingProvider: stubBilling
+  });
+  const setRouteVerifyMode = (m: 'dns_only' | 'full_pass') => {
+    routeVerifyMode = m;
+  };
 
   const auth = await governance.registerProjectAuthorization({
     projectId: PROJECT_ID,
@@ -202,7 +312,7 @@ async function setupGovernedHarness(options?: {
     expiresAt: new Date(Date.now() + 86_400_000).toISOString()
   });
 
-  return { ledger, piam, governance, ghClient, githubAdapter, pgAdapter, engine, capacity, auth };
+  return { ledger, piam, governance, ghClient, githubAdapter, pgAdapter, engine, capacity, auth, setRouteVerifyMode };
 }
 
 test('Phase 3: Policy classifies all Path A shared ops directly and all Path B privileged ops to GitHub Actions', () => {
@@ -424,7 +534,15 @@ test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects
   assert.equal(dispatched.githubRun.piamVerified, true);
   assert.equal(dispatched.githubRun.githubEnvironmentApproved, false);
   assert.equal(ghClient.dispatchCalls.length, 1);
-  assert.equal(ghClient.dispatchCalls[0].inputs.contract_hash, contract.contractHash);
+  // Priority 2: Dispatch passes ONLY minimal reference inputs; authoritative contract is fetched by worker from API
+  assert.deepEqual(Object.keys(ghClient.dispatchCalls[0].inputs).sort(), [
+    'contract_id',
+    'dispatch_id',
+    'execution_id',
+    'target_environment'
+  ]);
+  assert.equal(ghClient.dispatchCalls[0].inputs.contract_id, contract.contractId);
+  assert.equal(ghClient.dispatchCalls[0].inputs.dispatch_id, dispatched.githubRun.dispatchId);
 
   // 2. Dual control is NOT satisfied yet without GitHub Environment approval
   await assert.rejects(
@@ -651,25 +769,17 @@ test('Phase 4: Fail-closed rejections for PIAM unavailable, contract hash mismat
 });
 
 test('Phase 5: Capacity separation, Flow placement, immutable Cloud Run rollback, route verification gate, and honest cost intelligence', async () => {
-  const { capacity } = await setupGovernedHarness();
+  const { capacity, setRouteVerifyMode } = await setupGovernedHarness();
 
-  // 1. Capacity separation: Flow saturation NEVER triggers Curriculum Server scaling
-  await capacity.recordCapacitySnapshot({
+  // 1. Capacity separation: Flow saturation NEVER triggers Curriculum Server scaling (trusted telemetry path)
+  await capacity.collectProviderObservedCapacity({
     projectId: PROJECT_ID,
     serviceTarget: 'curriculum-flow',
-    source: 'provider_observed',
-    configuredCapacity: 100,
-    consumedCapacity: 86,
-    unit: 'instances',
     activeTenantCount: 42
   });
-  await capacity.recordCapacitySnapshot({
+  await capacity.collectProviderObservedCapacity({
     projectId: PROJECT_ID,
     serviceTarget: 'curriculum-server',
-    source: 'provider_observed',
-    configuredCapacity: 20,
-    consumedCapacity: 4,
-    unit: 'instances',
     activeTenantCount: 0
   });
 
@@ -775,24 +885,24 @@ test('Phase 5: Capacity separation, Flow placement, immutable Cloud Run rollback
   assert.equal(route.active, false);
   assert.equal((await capacity.resolveTenantRoute('greenfield.curriculumflow.com.ng')).resolved, false);
 
-  // Partial verification (DNS ok, TLS false) MUST block activation
+  // Partial backend verification (DNS ok, TLS failed) MUST block activation
+  setRouteVerifyMode('dns_only');
   await assert.rejects(
     () =>
       capacity.verifyAndActivateTenantRoute('greenfield.curriculumflow.com.ng', {
-        dnsVerified: true,
-        tlsVerified: false,
         requestedBy: 'super-admin'
       }),
     (err: unknown) => err instanceof CsIimeCapacityError && err.code === 'ROUTE_VERIFICATION_REQUIRED'
   );
 
-  // Full DNS + TLS verification activates and resolves cleanly
+  // Full independent backend DNS + TLS verification activates and resolves cleanly
+  setRouteVerifyMode('full_pass');
   const activated = await capacity.verifyAndActivateTenantRoute('greenfield.curriculumflow.com.ng', {
-    dnsVerified: true,
-    tlsVerified: true,
     requestedBy: 'super-admin'
   });
   assert.equal(activated.active, true);
+  assert.ok(activated.verificationEvidence?.dnsVerified);
+  assert.ok(activated.verificationEvidence?.tlsVerified);
   assert.equal((await capacity.resolveTenantRoute('greenfield.curriculumflow.com.ng')).resolved, true);
 
   // 6. Cost intelligence: unconfigured honestly reports 'unconfigured' (zero fabricated billing)
@@ -800,42 +910,14 @@ test('Phase 5: Capacity separation, Flow placement, immutable Cloud Run rollback
   assert.equal(emptyCost.evidenceSource, 'unconfigured');
   assert.equal(emptyCost.totalPlatformCostNgn, 0);
 
-  // Record 2 baseline months + 1 spike month to verify anomaly & budget alert detection
-  await capacity.recordCostAttribution({
-    billingPeriod: '2026-08',
-    tenantId: 'tenant-std',
-    architectureTier: 'shared_multitenant',
-    evidenceSource: 'gcp_billing_export',
-    computeCostNgn: 10_000,
-    databaseCostNgn: 5_000,
-    storageCostNgn: 2_000,
-    networkCostNgn: 1_000,
-    monthlyBudgetCapNgn: 50_000
-  });
-  await capacity.recordCostAttribution({
-    billingPeriod: '2026-09',
-    tenantId: 'tenant-std',
-    architectureTier: 'shared_multitenant',
-    evidenceSource: 'gcp_billing_export',
-    computeCostNgn: 11_000,
-    databaseCostNgn: 5_000,
-    storageCostNgn: 2_000,
-    networkCostNgn: 2_000,
-    monthlyBudgetCapNgn: 50_000
-  });
-  const spiked = await capacity.recordCostAttribution({
-    billingPeriod: '2026-11',
-    tenantId: 'tenant-std',
-    architectureTier: 'shared_multitenant',
-    evidenceSource: 'gcp_billing_export',
-    computeCostNgn: 32_000,
-    databaseCostNgn: 12_000,
-    storageCostNgn: 3_000,
-    networkCostNgn: 2_000,
-    monthlyBudgetCapNgn: 50_000
-  });
-  assert.equal(spiked.alertLevel, 'critical_95');
-  assert.equal(spiked.anomalyDetected, true);
+  // Ingest 2 baseline months + 1 spike month via trusted GCP billing export adapter
+  await capacity.ingestProviderBillingExport({ billingPeriod: '2026-08', projectId: PROJECT_ID });
+  await capacity.ingestProviderBillingExport({ billingPeriod: '2026-09', projectId: PROJECT_ID });
+  const novIngest = await capacity.ingestProviderBillingExport({ billingPeriod: '2026-11', projectId: PROJECT_ID });
+  assert.equal(novIngest.configured, true);
+  assert.equal(novIngest.ingestedCount, 1);
+  assert.equal(novIngest.records[0].alertLevel, 'critical_95');
+  assert.equal(novIngest.records[0].anomalyDetected, true);
 
   const novSummary = await capacity.getCostSummary('2026-11');
   assert.equal(novSummary.evidenceSource, 'gcp_billing_export');

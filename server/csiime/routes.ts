@@ -9,11 +9,13 @@
  *  - Delegates scripts strictly to `CfipreScriptExecutionEngine`.
  */
 
+import { timingSafeEqual } from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { PLATFORM_ADMIN_ROLE } from '../authorization/permissions';
 import type { AuthorizationMiddleware } from '../authorization/middleware';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
+import { createProductionPiamVerificationAdapter } from '../piamVerificationAdapter';
 import {
   CfipreScriptExecutionEngine,
   ScriptOrchestrationError,
@@ -25,7 +27,8 @@ import {
 } from './authorizationGovernance';
 import {
   CsIimeCapacityAndPlacementEngine,
-  CsIimeCapacityError
+  CsIimeCapacityError,
+  type CsIimeCapacityEngineOptions
 } from './capacityAndPlacementEngine';
 import {
   CsIimeExecutionEngine,
@@ -56,7 +59,10 @@ export interface CreateCsIimeRouterOptions {
   readonly getPool?: () => DatabasePool | undefined;
   readonly authorizationMiddleware?: Pick<AuthorizationMiddleware, 'platformAdministrator'>;
   readonly engine?: CsIimeExecutionEngine;
+  readonly capacityEngine?: CsIimeCapacityAndPlacementEngine;
+  readonly capacityEngineOptions?: CsIimeCapacityEngineOptions;
   readonly scriptEngine?: CfipreScriptExecutionEngine;
+  readonly workerAuthSecret?: string;
   readonly resolveCaller?: (req: Request) => {
     authenticated: boolean;
     userId: string;
@@ -122,7 +128,10 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     if (options.engine) return options.engine;
     const pool = options.getPool?.();
     const ledger = pool ? new PostgresCsIimeLedgerRepository(pool) : new InMemoryCsIimeLedgerStore();
-    const governance = new CsIimeAuthorizationGovernance(ledger);
+    // Priority 1: Always wire the real fail-closed production PIAM verification adapter (never mock).
+    const governance = new CsIimeAuthorizationGovernance(ledger, {
+      piamAdapter: createProductionPiamVerificationAdapter()
+    });
     const adapters = CsIimeProviderAdapterRegistry.createDefault({
       pool: pool ?? null,
       scriptEngine: sharedScriptEngine
@@ -142,10 +151,65 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     return fallbackEngine;
   };
 
-  const getCapacityEngine = (): CsIimeCapacityAndPlacementEngine =>
-    new CsIimeCapacityAndPlacementEngine(getEngine().ledger);
+  let fallbackCapacityEngine: CsIimeCapacityAndPlacementEngine | null = null;
+  const getCapacityEngine = (): CsIimeCapacityAndPlacementEngine => {
+    if (options.capacityEngine) return options.capacityEngine;
+    if (options.getPool?.()) {
+      return new CsIimeCapacityAndPlacementEngine(getEngine().ledger, options.capacityEngineOptions);
+    }
+    if (!fallbackCapacityEngine) {
+      fallbackCapacityEngine = new CsIimeCapacityAndPlacementEngine(getEngine().ledger, options.capacityEngineOptions);
+    }
+    return fallbackCapacityEngine;
+  };
+
+  const getWorkerAuthSecret = (): string =>
+    (options.workerAuthSecret ?? process.env.CSIIME_WORKER_AUTH_SECRET ?? '').trim();
+
+  const isWorkerEndpoint = (req: Request): boolean => {
+    if (req.method === 'GET' && /^\/contracts\/[^/]+$/.test(req.path)) return true;
+    if (req.method === 'POST' && /^\/github\/runs\/[^/]+\/(claim|reconcile)$/.test(req.path)) return true;
+    return false;
+  };
+
+  const authenticateWorkerIfApplicable = (req: Request, res: Response, next: NextFunction) => {
+    const rawHeader = req.headers['x-csiime-worker-token'];
+    const token = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || '').trim();
+    if (!token || !isWorkerEndpoint(req)) {
+      next();
+      return;
+    }
+
+    const expected = getWorkerAuthSecret();
+    if (!expected) {
+      res.status(503).json({
+        success: false,
+        code: 'WORKER_AUTH_UNCONFIGURED',
+        error: 'CSIIME_WORKER_AUTH_SECRET is not configured; worker authentication failed closed.'
+      });
+      return;
+    }
+
+    const providedBuf = Buffer.from(token, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
+      res.status(401).json({
+        success: false,
+        code: 'WORKER_AUTH_INVALID',
+        error: 'Invalid X-CSIIME-Worker-Token credentials.'
+      });
+      return;
+    }
+
+    (req as Request & { csiimeWorkerAuthenticated?: boolean }).csiimeWorkerAuthenticated = true;
+    next();
+  };
 
   const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction) => {
+    if ((req as Request & { csiimeWorkerAuthenticated?: boolean }).csiimeWorkerAuthenticated) {
+      next();
+      return;
+    }
     const caller = resolveCaller(req);
     if (!caller.authenticated) {
       res.status(401).json({
@@ -166,11 +230,34 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     next();
   };
 
-  // Apply platform-administrator middleware if provided, plus fail-closed caller guard
+  // Authenticate GitHub Actions worker token strictly on the 3 narrow worker endpoints first
+  router.use(authenticateWorkerIfApplicable);
+
+  // Apply platform-administrator middleware if provided (bypassed ONLY for authenticated worker calls on worker endpoints)
   if (options.authorizationMiddleware) {
-    router.use(options.authorizationMiddleware.platformAdministrator);
+    const platformAdminMw = options.authorizationMiddleware.platformAdministrator;
+    router.use((req: Request, res: Response, next: NextFunction) => {
+      if ((req as Request & { csiimeWorkerAuthenticated?: boolean }).csiimeWorkerAuthenticated) {
+        next();
+        return;
+      }
+      platformAdminMw(req, res, next);
+    });
   }
   router.use(requirePlatformAdmin);
+
+  // ---------------------------------------------------------------------------
+  // 0. PIAM Readiness & Health (Read-Only, Non-Consuming — Priority 1)
+  // ---------------------------------------------------------------------------
+  router.get('/health/piam', async (_req: Request, res: Response) => {
+    try {
+      const health = await getEngine().governance.checkPiamHealth();
+      const ready = health.configured && health.reachable;
+      res.status(ready ? 200 : 503).json({ success: ready, piam: health });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
 
   // ---------------------------------------------------------------------------
   // 1. Discovery, Inventory & Reconciliation
@@ -907,14 +994,45 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     }
   });
 
+  router.post('/github/runs/:dispatchId/claim', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getEngine().claimGovernedGitHubRun(
+        {
+          dispatchId: req.params.dispatchId,
+          executionId: String(req.body?.executionId || ''),
+          contractId: String(req.body?.contractId || ''),
+          repository: String(req.body?.repository || ''),
+          workflowFile: String(req.body?.workflowFile || ''),
+          githubRunId: String(req.body?.githubRunId || ''),
+          githubRunUrl: typeof req.body?.githubRunUrl === 'string' ? req.body.githubRunUrl : null,
+          githubEnvironment: String(req.body?.githubEnvironment || ''),
+          ref: String(req.body?.ref || ''),
+          refProtected: req.body?.refProtected === true,
+          actor: String(req.body?.actor || caller.userId || 'github-actions-worker')
+        },
+        caller.principal
+      );
+      res.json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
   router.post('/github/runs/:dispatchId/reconcile', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
+      const isWorker = Boolean((req as Request & { csiimeWorkerAuthenticated?: boolean }).csiimeWorkerAuthenticated);
+      const workerSecret = getWorkerAuthSecret();
       const result = await getEngine().reconcileGovernedGitHubRun(
         req.params.dispatchId,
         req.body?.evidence ?? req.body,
-        caller.userId,
-        caller.principal
+        caller.userId || (isWorker ? 'github-actions-worker' : 'platform-admin'),
+        caller.principal,
+        {
+          workerAuthSecret: workerSecret || null,
+          requireSignature: Boolean(workerSecret) || isWorker
+        }
       );
       res.json({ success: result.githubRun.status === 'COMPLETED', ...result });
     } catch (err) {
@@ -938,6 +1056,24 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     }
   });
 
+  router.post('/capacity/collect', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const snapshot = await getCapacityEngine().collectProviderObservedCapacity(
+        {
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          serviceTarget: req.body?.serviceTarget,
+          activeTenantCount: req.body?.activeTenantCount !== undefined ? Number(req.body.activeTenantCount) : undefined
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, snapshot });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
   router.post('/capacity/snapshots', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
@@ -946,7 +1082,8 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
           projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
           region: typeof req.body?.region === 'string' ? req.body.region : undefined,
           serviceTarget: req.body?.serviceTarget,
-          source: req.body?.source ?? 'telemetry_ingested',
+          // Priority 8: Untrusted callers default to caller_reported; provider_observed is rejected by the engine
+          source: req.body?.source ?? 'caller_reported',
           configuredCapacity: Number(req.body?.configuredCapacity),
           consumedCapacity: Number(req.body?.consumedCapacity),
           reservedCapacity: req.body?.reservedCapacity !== undefined ? Number(req.body.reservedCapacity) : 0,
@@ -1071,7 +1208,10 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     try {
       const caller = resolveCaller(req);
       const hostname = String(req.query.hostname || '').trim();
-      const result = await getCapacityEngine().resolveTenantRoute(hostname, caller.principal);
+      const tenantId = typeof req.query.tenantId === 'string' && req.query.tenantId.trim()
+        ? req.query.tenantId.trim()
+        : undefined;
+      const result = await getCapacityEngine().resolveTenantRoute(hostname, caller.principal, { tenantId });
       res.status(result.resolved ? 200 : 404).json({ success: result.resolved, ...result });
     } catch (err) {
       handleCsIimeError(res, err);
@@ -1103,12 +1243,14 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   router.post('/routing/routes/:hostname/verify-activate', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
+      // Priority 7: Never coerce caller booleans; pass raw values so engine rejects caller-asserted booleans
+      // and executes independent backend DNS + TLS verification when omitted.
       const route = await getCapacityEngine().verifyAndActivateTenantRoute(
         req.params.hostname,
         {
-          dnsVerified: Boolean(req.body?.dnsVerified),
-          tlsVerified: Boolean(req.body?.tlsVerified),
-          requestedBy: caller.userId
+          requestedBy: caller.userId,
+          dnsVerified: req.body?.dnsVerified,
+          tlsVerified: req.body?.tlsVerified
         },
         caller.principal
       );
@@ -1132,6 +1274,27 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     }
   });
 
+  router.post('/costs/ingest-billing', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const now = new Date();
+      const defaultPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+      const billingPeriod = typeof req.body?.billingPeriod === 'string' && req.body.billingPeriod.trim()
+        ? req.body.billingPeriod.trim()
+        : defaultPeriod;
+      const result = await getCapacityEngine().ingestProviderBillingExport(
+        {
+          billingPeriod,
+          projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined
+        },
+        caller.principal
+      );
+      res.status(result.configured ? 200 : 503).json({ success: result.configured, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
   router.post('/costs/reconcile', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
@@ -1143,11 +1306,19 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
           schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
           applicationInstanceId: typeof req.body?.applicationInstanceId === 'string' ? req.body.applicationInstanceId : null,
           architectureTier: req.body?.architectureTier ?? 'shared_multitenant',
-          evidenceSource: req.body?.evidenceSource ?? 'gcp_billing_export',
+          // Priority 9: Untrusted callers default to manual_adjustment; gcp_billing_export is rejected by the engine
+          evidenceSource: req.body?.evidenceSource ?? 'manual_adjustment',
           computeCostNgn: Number(req.body?.computeCostNgn ?? 0),
           databaseCostNgn: Number(req.body?.databaseCostNgn ?? 0),
           storageCostNgn: Number(req.body?.storageCostNgn ?? 0),
           networkCostNgn: Number(req.body?.networkCostNgn ?? 0),
+          creditsNgn: req.body?.creditsNgn !== undefined ? Number(req.body.creditsNgn) : 0,
+          currency: typeof req.body?.currency === 'string' ? req.body.currency : 'NGN',
+          sourceRecordId: typeof req.body?.sourceRecordId === 'string' ? req.body.sourceRecordId : null,
+          billingAccountId: typeof req.body?.billingAccountId === 'string' ? req.body.billingAccountId : null,
+          serviceDescription: typeof req.body?.serviceDescription === 'string' ? req.body.serviceDescription : null,
+          skuDescription: typeof req.body?.skuDescription === 'string' ? req.body.skuDescription : null,
+          unallocatedShared: Boolean(req.body?.unallocatedShared),
           monthlyBudgetCapNgn: req.body?.monthlyBudgetCapNgn !== undefined ? Number(req.body.monthlyBudgetCapNgn) : null
         },
         caller.principal

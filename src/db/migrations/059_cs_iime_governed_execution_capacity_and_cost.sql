@@ -144,6 +144,9 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_github_workflow_runs (
   failure_reason TEXT NULL,
   dispatched_by TEXT NOT NULL,
   dispatched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claimed_by_run_id TEXT NULL,
+  claimed_at TIMESTAMPTZ NULL,
+  claim_token_hash CHAR(64) NULL CHECK (claim_token_hash IS NULL OR claim_token_hash ~ '^[0-9a-f]{64}$'),
   completed_at TIMESTAMPTZ NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -165,7 +168,9 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_capacity_snapshots (
   application_family TEXT NOT NULL CHECK (application_family IN (
     'curriculum_flow', 'curriculum_server', 'shared_platform'
   )),
-  source TEXT NOT NULL CHECK (source IN ('provider_observed', 'telemetry_ingested')),
+  source TEXT NOT NULL CHECK (source IN (
+    'provider_observed', 'telemetry_ingested', 'caller_reported', 'simulated_fixture'
+  )),
   configured_capacity DOUBLE PRECISION NOT NULL CHECK (configured_capacity >= 0),
   consumed_capacity DOUBLE PRECISION NOT NULL CHECK (consumed_capacity >= 0),
   reserved_capacity DOUBLE PRECISION NOT NULL CHECK (reserved_capacity >= 0),
@@ -227,7 +232,8 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_workload_placements (
   rationale TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, application_instance_id)
+  UNIQUE (tenant_id, application_instance_id),
+  UNIQUE (placement_id, tenant_id, application_instance_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cs_iime_placements_project_mode
@@ -244,7 +250,7 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_tenant_workload_routes (
   application_instance_id UUID NOT NULL,
   hostname TEXT NOT NULL UNIQUE,
   route_type TEXT NOT NULL CHECK (route_type IN ('platform_subdomain', 'custom_school_domain')),
-  placement_id UUID NOT NULL REFERENCES control_plane.cs_iime_workload_placements(placement_id) ON DELETE RESTRICT,
+  placement_id UUID NOT NULL,
   target_service_name TEXT NOT NULL,
   target_service_url TEXT NOT NULL,
   target_project_id TEXT NOT NULL,
@@ -252,8 +258,14 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_tenant_workload_routes (
   verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified', 'verified', 'failed')),
   active BOOLEAN NOT NULL DEFAULT FALSE,
   verified_at TIMESTAMPTZ NULL,
+  certificate_expires_at TIMESTAMPTZ NULL,
+  verification_evidence JSONB NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT fk_cs_iime_route_placement_ownership
+    FOREIGN KEY (placement_id, tenant_id, application_instance_id)
+    REFERENCES control_plane.cs_iime_workload_placements(placement_id, tenant_id, application_instance_id)
+    ON DELETE RESTRICT,
   CHECK (active = FALSE OR (verification_status = 'verified' AND tls_status = 'verified'))
 );
 
@@ -266,6 +278,8 @@ CREATE INDEX IF NOT EXISTS idx_cs_iime_routes_tenant
 
 CREATE TABLE IF NOT EXISTS control_plane.cs_iime_cost_attribution (
   record_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_record_id TEXT NULL UNIQUE,
+  billing_account_id TEXT NULL,
   billing_period TEXT NOT NULL CHECK (billing_period ~ '^\d{4}-\d{2}$'),
   project_id TEXT NOT NULL,
   tenant_id UUID NULL REFERENCES production.tenants(id) ON DELETE RESTRICT,
@@ -279,13 +293,22 @@ CREATE TABLE IF NOT EXISTS control_plane.cs_iime_cost_attribution (
     'central_control_plane'
   )),
   evidence_source TEXT NOT NULL CHECK (evidence_source IN (
-    'gcp_billing_export', 'resource_rate_projection', 'unconfigured'
+    'gcp_billing_export',
+    'resource_rate_projection',
+    'manual_adjustment',
+    'unallocated_shared',
+    'unconfigured'
   )),
+  service_description TEXT NULL,
+  sku_description TEXT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
   compute_cost_ngn BIGINT NOT NULL DEFAULT 0 CHECK (compute_cost_ngn >= 0),
   database_cost_ngn BIGINT NOT NULL DEFAULT 0 CHECK (database_cost_ngn >= 0),
   storage_cost_ngn BIGINT NOT NULL DEFAULT 0 CHECK (storage_cost_ngn >= 0),
   network_cost_ngn BIGINT NOT NULL DEFAULT 0 CHECK (network_cost_ngn >= 0),
-  total_cost_ngn BIGINT NOT NULL DEFAULT 0 CHECK (total_cost_ngn >= 0),
+  credits_ngn BIGINT NOT NULL DEFAULT 0,
+  total_cost_ngn BIGINT NOT NULL DEFAULT 0,
+  unallocated_shared BOOLEAN NOT NULL DEFAULT FALSE,
   monthly_budget_cap_ngn BIGINT NULL CHECK (monthly_budget_cap_ngn IS NULL OR monthly_budget_cap_ngn >= 0),
   budget_utilization_percent DOUBLE PRECISION NULL,
   alert_level TEXT NOT NULL DEFAULT 'unconfigured' CHECK (alert_level IN (

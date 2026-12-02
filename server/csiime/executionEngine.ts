@@ -1261,6 +1261,23 @@ export class CsIimeExecutionEngine {
   }
 
   /**
+   * Atomically claims one-time execution ownership for a Path B GitHub Actions worker run.
+   */
+  async claimGovernedGitHubRun(
+    input: Parameters<GitHubActionsExecutionAdapter['claimGovernedExecution']>[0],
+    principal?: VerifiedTenantPrincipal
+  ) {
+    if (!this.githubAdapter) {
+      throw new CsIimeExecutionError(
+        'ADAPTER_NOT_REGISTERED',
+        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        503
+      );
+    }
+    return this.githubAdapter.claimGovernedExecution(input, principal);
+  }
+
+  /**
    * Reconciles cryptographic evidence from a GitHub Actions governed workflow run
    * and transitions both the GitHub run record and parent CS-IIME execution run.
    */
@@ -1268,7 +1285,8 @@ export class CsIimeExecutionEngine {
     dispatchId: string,
     evidence: CsIimeGitHubExecutionEvidence,
     requestedBy: string,
-    principal?: VerifiedTenantPrincipal
+    principal?: VerifiedTenantPrincipal,
+    options?: Parameters<GitHubActionsExecutionAdapter['reconcileGitHubEvidence']>[4]
   ): Promise<{
     githubRun: CsIimeGitHubWorkflowRunRecord;
     executionRun: CsIimeExecutionRunRecord | null;
@@ -1281,7 +1299,13 @@ export class CsIimeExecutionEngine {
       );
     }
 
-    const githubRun = await this.githubAdapter.reconcileGitHubEvidence(dispatchId, evidence, requestedBy, principal);
+    const githubRun = await this.githubAdapter.reconcileGitHubEvidence(
+      dispatchId,
+      evidence,
+      requestedBy,
+      principal,
+      options
+    );
     const parentRun = await this.ledger.getExecutionRun(githubRun.executionId, principal);
     if (!parentRun) {
       return { githubRun, executionRun: null };
