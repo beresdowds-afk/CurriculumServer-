@@ -283,8 +283,30 @@ export class NodeDnsTlsVerifier implements DomainDnsTlsVerifier {
 }
 
 // -----------------------------------------------------------------------------
-// Priority 8: Trusted Google Cloud Telemetry Capacity Provider
+// Priority 8 & Residual-Gap Remediation: Trusted Google Cloud Telemetry Provider
 // -----------------------------------------------------------------------------
+
+export type TelemetryMeasurementStatus =
+  | 'OBSERVED'
+  | 'UNAVAILABLE'
+  | 'UNSUPPORTED'
+  | 'UNVERIFIED'
+  | 'COLLECTION_FAILED'
+  | 'STALE';
+
+export type TelemetryFreshnessStatus = 'FRESH' | 'STALE' | 'UNKNOWN';
+
+export interface TelemetryMetricDetail {
+  readonly metricName: string;
+  readonly monitoredResourceType: string;
+  readonly value: number | null;
+  readonly unit: string;
+  readonly basis: 'observed' | 'configured' | 'estimated';
+  readonly status: TelemetryMeasurementStatus;
+  readonly freshness: TelemetryFreshnessStatus;
+  readonly pointTimestamp: string | null;
+  readonly reason?: string;
+}
 
 export interface GcpObservedCapacitySample {
   readonly projectId: string;
@@ -301,6 +323,15 @@ export interface GcpObservedCapacitySample {
   readonly providerObservationRef: string;
   readonly collectionStatus: 'collected';
   readonly observedAt: string;
+  readonly freshnessStatus?: TelemetryFreshnessStatus;
+  readonly measurementBasis?: {
+    readonly configuredCapacity: 'configured' | 'estimated';
+    readonly consumedCapacity: 'observed';
+  };
+  readonly instanceIdentity?: string;
+  readonly availabilityStatus?: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+  readonly metrics?: Readonly<Record<string, TelemetryMetricDetail>>;
+  readonly saturationIndicators?: readonly string[];
 }
 
 export interface GcpCapacityTelemetryProvider {
@@ -310,32 +341,267 @@ export interface GcpCapacityTelemetryProvider {
     region: string;
     serviceTarget: CsIimeCapacitySnapshot['serviceTarget'];
     activeTenantCount?: number;
+    instanceName?: string;
+    bucketName?: string;
+    nowMs?: number;
   }): Promise<GcpObservedCapacitySample>;
 }
 
+const SAFE_RESOURCE_NAME_PATTERN = /^[a-z][a-z0-9-]{1,62}$/;
+const SAFE_BUCKET_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
+const DEFAULT_MAX_TELEMETRY_STALE_MS = 15 * 60_000; // 15 minutes
+
+interface CloudMonitoringTimeSeriesResponse {
+  timeSeries?: Array<{
+    resource?: { type?: string; labels?: Record<string, string> };
+    metric?: { type?: string; labels?: Record<string, string> };
+    points?: Array<{
+      interval?: { startTime?: string; endTime?: string };
+      value?: { int64Value?: string; doubleValue?: number; boolValue?: boolean };
+    }>;
+  }>;
+}
+
 /**
- * Real Google Cloud Monitoring / Cloud Run / Cloud SQL telemetry collector.
- * Uses strictly hardcoded Google API hostnames (zero SSRF) and authenticated
- * GCP access tokens; fails closed (`TELEMETRY_UNAVAILABLE`) when unconfigured.
+ * Resolves Cloud SQL PostgreSQL max_connections from explicit instance databaseFlags
+ * first, falling back to documented Google Cloud SQL PostgreSQL tier defaults
+ * (clearly flagged as 'configured' vs 'estimated', never reported as 'observed').
+ */
+function resolveCloudSqlMaxConnections(instance: {
+  settings?: {
+    tier?: string;
+    databaseFlags?: Array<{ name?: string; value?: string }>;
+  };
+}): { maxConnections: number; basis: 'configured' | 'estimated'; detail: string } {
+  const flag = (instance.settings?.databaseFlags ?? []).find(
+    f => String(f.name || '').toLowerCase() === 'max_connections'
+  );
+  if (flag && flag.value !== undefined) {
+    const parsed = Number(flag.value);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return {
+        maxConnections: Math.floor(parsed),
+        basis: 'configured',
+        detail: `databaseFlags.max_connections=${Math.floor(parsed)}`
+      };
+    }
+  }
+
+  const tier = String(instance.settings?.tier || '').trim().toLowerCase();
+  if (tier === 'db-f1-micro') return { maxConnections: 25, basis: 'estimated', detail: 'tier-default(db-f1-micro=25)' };
+  if (tier === 'db-g1-small') return { maxConnections: 50, basis: 'estimated', detail: 'tier-default(db-g1-small=50)' };
+  const customMatch = tier.match(/^db-(?:custom|perf-optimized-n-\d+|n1-standard|n1-highmem)-(\d+)(?:-(\d+))?$/);
+  if (customMatch) {
+    const vcpus = Number(customMatch[1]);
+    const memMb = customMatch[2] ? Number(customMatch[2]) : vcpus * 3840;
+    // Documented Cloud SQL PostgreSQL default connection ceilings scale by RAM tier
+    const tierDefault =
+      memMb >= 65536 ? 1000 :
+      memMb >= 32768 ? 800 :
+      memMb >= 15360 ? 500 :
+      memMb >= 7680 ? 200 :
+      memMb >= 3840 ? 100 : 50;
+    return {
+      maxConnections: tierDefault,
+      basis: 'estimated',
+      detail: `tier-default(${tier}=${tierDefault})`
+    };
+  }
+  return { maxConnections: 100, basis: 'estimated', detail: `tier-default(${tier || 'unknown'}=100)` };
+}
+
+/**
+ * Real Google Cloud Monitoring / Cloud Run / Cloud SQL / Cloud Storage / Domain Mapping
+ * telemetry collector.
+ *
+ * Security & Honesty Guarantees:
+ *  - Uses strictly hardcoded Google API hostnames (zero SSRF) and authenticated GCP tokens.
+ *  - Fails closed (`TELEMETRY_UNAVAILABLE`) when credentials, metrics, or freshness fail.
+ *  - NEVER substitutes zero (`0`) for unavailable, unsupported, stale, or failed telemetry.
+ *  - Explicitly distinguishes observed zero utilization (`value === 0, status === 'OBSERVED'`)
+ *    from missing (`UNAVAILABLE`), stale (`STALE`), unsupported (`UNSUPPORTED`), or failed (`COLLECTION_FAILED`).
+ *  - Keeps `curriculum-server` and `curriculum-flow` measurements strictly separate.
  */
 export class GcpMonitoringTelemetryAdapter implements GcpCapacityTelemetryProvider {
-  public readonly providerId = 'gcp-monitoring-telemetry-v1';
+  public readonly providerId = 'gcp-monitoring-telemetry-v2';
 
   constructor(
     private readonly tokenProvider: GcpAccessTokenProvider = defaultGcpAccessTokenProvider,
-    private readonly fetchImpl: typeof fetch = fetch
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly options: {
+      maxStaleAgeMs?: number;
+      gcsCapacityBudgetGb?: number;
+      customDomainQuota?: number;
+    } = {}
   ) {}
+
+  private get maxStaleAgeMs(): number {
+    return Math.max(60_000, this.options.maxStaleAgeMs ?? DEFAULT_MAX_TELEMETRY_STALE_MS);
+  }
+
+  private async queryMonitoringMetric(params: {
+    projectId: string;
+    metricName: string;
+    monitoredResourceType: string;
+    filter: string;
+    unit: string;
+    headers: Record<string, string>;
+    nowMs: number;
+    windowMinutes?: number;
+    aggregateMode: 'sum' | 'mean' | 'max' | 'min';
+    scaleFactor?: number;
+  }): Promise<TelemetryMetricDetail> {
+    const windowMs = (params.windowMinutes ?? 10) * 60_000;
+    const endTime = new Date(params.nowMs);
+    const startTime = new Date(params.nowMs - windowMs);
+    const monUrl =
+      `https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(params.projectId)}/timeSeries` +
+      `?filter=${encodeURIComponent(params.filter)}` +
+      `&interval.startTime=${encodeURIComponent(startTime.toISOString())}` +
+      `&interval.endTime=${encodeURIComponent(endTime.toISOString())}`;
+
+    let monRes: Response;
+    try {
+      monRes = await this.fetchImpl(monUrl, { method: 'GET', headers: params.headers });
+    } catch (err: unknown) {
+      return {
+        metricName: params.metricName,
+        monitoredResourceType: params.monitoredResourceType,
+        value: null,
+        unit: params.unit,
+        basis: 'observed',
+        status: 'COLLECTION_FAILED',
+        freshness: 'UNKNOWN',
+        pointTimestamp: null,
+        reason: `Network failure querying Cloud Monitoring: ${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+
+    if (!monRes.ok) {
+      return {
+        metricName: params.metricName,
+        monitoredResourceType: params.monitoredResourceType,
+        value: null,
+        unit: params.unit,
+        basis: 'observed',
+        status: monRes.status === 404 ? 'UNSUPPORTED' : 'COLLECTION_FAILED',
+        freshness: 'UNKNOWN',
+        pointTimestamp: null,
+        reason: `Cloud Monitoring returned HTTP ${monRes.status} for '${params.metricName}'.`
+      };
+    }
+
+    const monJson = (await monRes.json()) as CloudMonitoringTimeSeriesResponse;
+    const seriesList = Array.isArray(monJson.timeSeries) ? monJson.timeSeries : [];
+    const values: number[] = [];
+    let latestPointMs: number | null = null;
+    let latestPointIso: string | null = null;
+
+    for (const ts of seriesList) {
+      const pt = ts.points?.[0];
+      if (!pt || !pt.value) continue;
+      let numeric: number | null = null;
+      if (typeof pt.value.doubleValue === 'number' && Number.isFinite(pt.value.doubleValue)) {
+        numeric = pt.value.doubleValue;
+      } else if (pt.value.int64Value !== undefined && pt.value.int64Value !== null && pt.value.int64Value !== '') {
+        const parsed = Number(pt.value.int64Value);
+        if (Number.isFinite(parsed)) numeric = parsed;
+      } else if (typeof pt.value.boolValue === 'boolean') {
+        numeric = pt.value.boolValue ? 1 : 0;
+      }
+      if (numeric === null) continue;
+      values.push(numeric);
+
+      const endIso = pt.interval?.endTime || pt.interval?.startTime || null;
+      if (endIso) {
+        const ms = Date.parse(endIso);
+        if (Number.isFinite(ms) && (latestPointMs === null || ms > latestPointMs)) {
+          latestPointMs = ms;
+          latestPointIso = new Date(ms).toISOString();
+        }
+      }
+    }
+
+    if (values.length === 0) {
+      return {
+        metricName: params.metricName,
+        monitoredResourceType: params.monitoredResourceType,
+        value: null,
+        unit: params.unit,
+        basis: 'observed',
+        status: 'UNAVAILABLE',
+        freshness: 'UNKNOWN',
+        pointTimestamp: null,
+        reason: `No timeSeries data points returned for '${params.metricName}' within the last ${params.windowMinutes ?? 10} minutes.`
+      };
+    }
+
+    let rawAgg: number;
+    if (params.aggregateMode === 'sum') {
+      rawAgg = values.reduce((a, b) => a + b, 0);
+    } else if (params.aggregateMode === 'max') {
+      rawAgg = Math.max(...values);
+    } else if (params.aggregateMode === 'min') {
+      rawAgg = Math.min(...values);
+    } else {
+      rawAgg = values.reduce((a, b) => a + b, 0) / values.length;
+    }
+
+    const scaled = Number((rawAgg * (params.scaleFactor ?? 1)).toFixed(4));
+    const isStale = latestPointMs !== null && params.nowMs - latestPointMs > this.maxStaleAgeMs;
+    const freshness: TelemetryFreshnessStatus =
+      latestPointMs === null ? 'UNKNOWN' : isStale ? 'STALE' : 'FRESH';
+
+    if (isStale) {
+      return {
+        metricName: params.metricName,
+        monitoredResourceType: params.monitoredResourceType,
+        value: scaled,
+        unit: params.unit,
+        basis: 'observed',
+        status: 'STALE',
+        freshness: 'STALE',
+        pointTimestamp: latestPointIso,
+        reason: `Latest data point (${latestPointIso}) is older than ${Math.round(this.maxStaleAgeMs / 60_000)}m freshness threshold.`
+      };
+    }
+
+    return {
+      metricName: params.metricName,
+      monitoredResourceType: params.monitoredResourceType,
+      value: scaled,
+      unit: params.unit,
+      basis: 'observed',
+      status: 'OBSERVED',
+      freshness,
+      pointTimestamp: latestPointIso
+    };
+  }
 
   async collect(input: {
     projectId: string;
     region: string;
     serviceTarget: CsIimeCapacitySnapshot['serviceTarget'];
     activeTenantCount?: number;
+    instanceName?: string;
+    bucketName?: string;
+    nowMs?: number;
   }): Promise<GcpObservedCapacitySample> {
-    const projectId = input.projectId.trim();
-    const region = input.region.trim();
+    const projectId = (input.projectId || '').trim();
+    const region = (input.region || '').trim();
+    const nowMs = input.nowMs ?? Date.now();
+
     if (!SAFE_PROJECT_PATTERN.test(projectId)) {
       throw new CsIimeCapacityError('INVALID_CAPACITY_INPUT', `Invalid GCP projectId '${projectId}'.`, 400);
+    }
+    if (!/^[a-z]+-[a-z]+\d+$/.test(region)) {
+      throw new CsIimeCapacityError('INVALID_CAPACITY_INPUT', `Invalid GCP region '${region}'.`, 400);
+    }
+    if (input.instanceName !== undefined && !SAFE_RESOURCE_NAME_PATTERN.test(input.instanceName.trim())) {
+      throw new CsIimeCapacityError('INVALID_CAPACITY_INPUT', `Invalid Cloud SQL instanceName '${input.instanceName}'.`, 400);
+    }
+    if (input.bucketName !== undefined && !SAFE_BUCKET_NAME_PATTERN.test(input.bucketName.trim())) {
+      throw new CsIimeCapacityError('INVALID_CAPACITY_INPUT', `Invalid Cloud Storage bucketName '${input.bucketName}'.`, 400);
     }
 
     const token = await this.tokenProvider();
@@ -347,106 +613,550 @@ export class GcpMonitoringTelemetryAdapter implements GcpCapacityTelemetryProvid
       );
     }
 
-    const observedAt = new Date().toISOString();
+    const observedAt = new Date(nowMs).toISOString();
     const headers = {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json'
     };
 
+    // -------------------------------------------------------------------------
+    // 1. Cloud Run Services — curriculum-flow & curriculum-server strictly separate
+    // -------------------------------------------------------------------------
     if (input.serviceTarget === 'curriculum-flow' || input.serviceTarget === 'curriculum-server') {
       const runUrl = `https://run.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(region)}/services/${encodeURIComponent(input.serviceTarget)}`;
       const runRes = await this.fetchImpl(runUrl, { method: 'GET', headers });
       if (!runRes.ok) {
         throw new CsIimeCapacityError(
           'TELEMETRY_UNAVAILABLE',
-          `Cloud Run service telemetry unavailable for '${input.serviceTarget}' (HTTP ${runRes.status}).`,
+          `Cloud Run service metadata unavailable for '${input.serviceTarget}' (HTTP ${runRes.status}).`,
           503
         );
       }
       const svc = (await runRes.json()) as {
-        template?: { scaling?: { maxInstanceCount?: number } };
+        template?: { scaling?: { maxInstanceCount?: number }; maxInstanceRequestConcurrency?: number };
         latestReadyRevision?: string;
       };
       const maxInstances = Math.max(1, Number(svc.template?.scaling?.maxInstanceCount ?? 10));
 
-      // Query Cloud Monitoring container/instance_count time series (last 5 minutes)
-      const endTime = new Date();
-      const startTime = new Date(endTime.getTime() - 5 * 60_000);
-      const filter = `metric.type="run.googleapis.com/container/instance_count" AND resource.labels.service_name="${input.serviceTarget}"`;
-      const monUrl =
-        `https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(projectId)}/timeSeries` +
-        `?filter=${encodeURIComponent(filter)}` +
-        `&interval.startTime=${encodeURIComponent(startTime.toISOString())}` +
-        `&interval.endTime=${encodeURIComponent(endTime.toISOString())}`;
+      const baseFilter =
+        `resource.type="cloud_run_revision" AND resource.labels.service_name="${input.serviceTarget}" AND resource.labels.location="${region}"`;
+      const [instanceCountMetric, cpuMetric, memMetric] = await Promise.all([
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'run.googleapis.com/container/instance_count',
+          monitoredResourceType: 'cloud_run_revision',
+          filter: `metric.type="run.googleapis.com/container/instance_count" AND ${baseFilter}`,
+          unit: 'instances',
+          headers,
+          nowMs,
+          windowMinutes: 5,
+          aggregateMode: 'sum'
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'run.googleapis.com/container/cpu/utilizations',
+          monitoredResourceType: 'cloud_run_revision',
+          filter: `metric.type="run.googleapis.com/container/cpu/utilizations" AND ${baseFilter}`,
+          unit: 'percent',
+          headers,
+          nowMs,
+          windowMinutes: 5,
+          aggregateMode: 'mean',
+          scaleFactor: 100
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'run.googleapis.com/container/memory/utilizations',
+          monitoredResourceType: 'cloud_run_revision',
+          filter: `metric.type="run.googleapis.com/container/memory/utilizations" AND ${baseFilter}`,
+          unit: 'percent',
+          headers,
+          nowMs,
+          windowMinutes: 5,
+          aggregateMode: 'mean',
+          scaleFactor: 100
+        })
+      ]);
 
-      const monRes = await this.fetchImpl(monUrl, { method: 'GET', headers });
-      if (!monRes.ok) {
+      if (instanceCountMetric.status !== 'OBSERVED' || instanceCountMetric.value === null) {
         throw new CsIimeCapacityError(
           'TELEMETRY_UNAVAILABLE',
-          `Cloud Monitoring timeSeries query failed for '${input.serviceTarget}' (HTTP ${monRes.status}).`,
+          `Cloud Run telemetry for '${input.serviceTarget}' is ${instanceCountMetric.status}: ${instanceCountMetric.reason || 'metric unavailable'}. Never substituting zero for missing telemetry.`,
           503
         );
       }
-      const monJson = (await monRes.json()) as {
-        timeSeries?: Array<{ points?: Array<{ value?: { int64Value?: string; doubleValue?: number } }> }>;
-      };
-      let activeInstances = 0;
-      for (const ts of monJson.timeSeries ?? []) {
-        const pt = ts.points?.[0]?.value;
-        const val = pt?.doubleValue ?? (pt?.int64Value ? Number(pt.int64Value) : 0);
-        if (Number.isFinite(val)) activeInstances += val;
-      }
+
+      const activeInstances = Math.max(0, instanceCountMetric.value);
+      const saturationIndicators: string[] = [];
+      if (activeInstances / maxInstances >= 0.8) saturationIndicators.push('instance_count_high');
+      if (cpuMetric.status === 'OBSERVED' && (cpuMetric.value ?? 0) >= 80) saturationIndicators.push('cpu_pressure');
+      if (memMetric.status === 'OBSERVED' && (memMetric.value ?? 0) >= 80) saturationIndicators.push('memory_pressure');
 
       return {
         projectId,
         region,
         serviceTarget: input.serviceTarget,
         configuredCapacity: maxInstances,
-        consumedCapacity: Math.max(0, activeInstances),
+        consumedCapacity: activeInstances,
         reservedCapacity: 0,
         predictedPeakCapacity: Math.round(activeInstances * 1.15),
         unit: 'instances',
-        activeTenantCount: input.activeTenantCount ?? 0,
+        activeTenantCount: input.serviceTarget === 'curriculum-server' ? 0 : (input.activeTenantCount ?? 0),
         metricName: 'run.googleapis.com/container/instance_count',
         measurementInterval: 'PT5M',
         providerObservationRef: `gcp-monitoring:${projectId}:${region}:${input.serviceTarget}:${svc.latestReadyRevision ?? 'latest'}`,
         collectionStatus: 'collected',
-        observedAt
+        observedAt: instanceCountMetric.pointTimestamp || observedAt,
+        freshnessStatus: instanceCountMetric.freshness,
+        measurementBasis: {
+          configuredCapacity: 'configured',
+          consumedCapacity: 'observed'
+        },
+        instanceIdentity: `projects/${projectId}/locations/${region}/services/${input.serviceTarget}`,
+        availabilityStatus: 'HEALTHY',
+        metrics: {
+          instanceCount: instanceCountMetric,
+          cpuUtilizationPercent: cpuMetric,
+          memoryUtilizationPercent: memMetric
+        },
+        saturationIndicators
       };
     }
 
+    // -------------------------------------------------------------------------
+    // 2. Cloud SQL PostgreSQL (Real Cloud Monitoring Metrics — ZERO Fabrication)
+    // -------------------------------------------------------------------------
     if (input.serviceTarget === 'cloud-sql-shared') {
-      const sqlUrl = `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances`;
+      const sqlUrl = input.instanceName
+        ? `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(input.instanceName.trim())}`
+        : `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances`;
       const sqlRes = await this.fetchImpl(sqlUrl, { method: 'GET', headers });
       if (!sqlRes.ok) {
         throw new CsIimeCapacityError(
           'TELEMETRY_UNAVAILABLE',
-          `Cloud SQL telemetry unavailable for project '${projectId}' (HTTP ${sqlRes.status}).`,
+          `Cloud SQL Admin API metadata unavailable for project '${projectId}' (HTTP ${sqlRes.status}).`,
           503
         );
       }
-      const sqlJson = (await sqlRes.json()) as { items?: Array<{ name?: string; settings?: { dataDiskSizeGb?: string } }> };
-      const count = sqlJson.items?.length ?? 0;
-      const maxConnections = Math.max(100, count * 200);
+
+      type CloudSqlInstanceItem = {
+        name?: string;
+        region?: string;
+        state?: string;
+        databaseVersion?: string;
+        settings?: {
+          tier?: string;
+          dataDiskSizeGb?: string;
+          databaseFlags?: Array<{ name?: string; value?: string }>;
+        };
+      };
+
+      const rawSql = (await sqlRes.json()) as CloudSqlInstanceItem & { items?: CloudSqlInstanceItem[] };
+      const allInstances: CloudSqlInstanceItem[] = input.instanceName
+        ? (rawSql?.name ? [rawSql] : [])
+        : (rawSql?.items ?? []);
+      const pgInstances = allInstances.filter(
+        i => i.name && (!i.databaseVersion || i.databaseVersion.toUpperCase().startsWith('POSTGRES'))
+      );
+
+      if (pgInstances.length === 0) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `No Cloud SQL PostgreSQL instances found in project '${projectId}'${input.instanceName ? ` matching '${input.instanceName}'` : ''}.`,
+          503
+        );
+      }
+
+      let totalMaxConnections = 0;
+      let totalDiskQuotaGb = 0;
+      let anyEstimatedMaxConnections = false;
+      let runnableCount = 0;
+      const instanceIds: string[] = [];
+
+      for (const inst of pgInstances) {
+        const connCfg = resolveCloudSqlMaxConnections(inst);
+        totalMaxConnections += connCfg.maxConnections;
+        if (connCfg.basis === 'estimated') anyEstimatedMaxConnections = true;
+        totalDiskQuotaGb += Math.max(0, Number(inst.settings?.dataDiskSizeGb || 0));
+        if (inst.state === 'RUNNABLE') runnableCount += 1;
+        instanceIds.push(`${projectId}:${inst.name}`);
+      }
+
+      // Build Monitoring filter scoped to the observed PostgreSQL Cloud SQL database_id(s)
+      const dbIdFilter =
+        instanceIds.length === 1
+          ? `resource.labels.database_id="${instanceIds[0]}"`
+          : `(${instanceIds.map(id => `resource.labels.database_id="${id}"`).join(' OR ')})`;
+      const baseSqlFilter = `resource.type="cloudsql_database" AND ${dbIdFilter}`;
+
+      const [connectionsMetric, cpuMetric, memoryMetric, diskUtilMetric, upMetric] = await Promise.all([
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'cloudsql.googleapis.com/database/postgresql/num_backends',
+          monitoredResourceType: 'cloudsql_database',
+          filter: `metric.type="cloudsql.googleapis.com/database/postgresql/num_backends" AND ${baseSqlFilter}`,
+          unit: 'connections',
+          headers,
+          nowMs,
+          windowMinutes: 10,
+          aggregateMode: 'sum'
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'cloudsql.googleapis.com/database/cpu/utilization',
+          monitoredResourceType: 'cloudsql_database',
+          filter: `metric.type="cloudsql.googleapis.com/database/cpu/utilization" AND ${baseSqlFilter}`,
+          unit: 'percent',
+          headers,
+          nowMs,
+          windowMinutes: 10,
+          aggregateMode: 'max',
+          scaleFactor: 100
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'cloudsql.googleapis.com/database/memory/utilization',
+          monitoredResourceType: 'cloudsql_database',
+          filter: `metric.type="cloudsql.googleapis.com/database/memory/utilization" AND ${baseSqlFilter}`,
+          unit: 'percent',
+          headers,
+          nowMs,
+          windowMinutes: 10,
+          aggregateMode: 'max',
+          scaleFactor: 100
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'cloudsql.googleapis.com/database/disk/utilization',
+          monitoredResourceType: 'cloudsql_database',
+          filter: `metric.type="cloudsql.googleapis.com/database/disk/utilization" AND ${baseSqlFilter}`,
+          unit: 'percent',
+          headers,
+          nowMs,
+          windowMinutes: 10,
+          aggregateMode: 'max',
+          scaleFactor: 100
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'cloudsql.googleapis.com/database/up',
+          monitoredResourceType: 'cloudsql_database',
+          filter: `metric.type="cloudsql.googleapis.com/database/up" AND ${baseSqlFilter}`,
+          unit: 'boolean',
+          headers,
+          nowMs,
+          windowMinutes: 10,
+          aggregateMode: 'min'
+        })
+      ]);
+
+      // CRITICAL: NEVER substitute 0 for missing, stale, unsupported, or failed connection telemetry!
+      if (connectionsMetric.status !== 'OBSERVED' || connectionsMetric.value === null) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `Cloud SQL connection metric 'cloudsql.googleapis.com/database/postgresql/num_backends' is ${connectionsMetric.status}: ${connectionsMetric.reason || 'no measurement'}. Refusing to substitute 0 for missing telemetry.`,
+          503
+        );
+      }
+
+      const activeConnections = Math.max(0, Math.round(connectionsMetric.value));
+      const connPct = Number(Math.min(100, (activeConnections / Math.max(1, totalMaxConnections)) * 100).toFixed(2));
+      const diskAvailableGb =
+        diskUtilMetric.status === 'OBSERVED' && diskUtilMetric.value !== null && totalDiskQuotaGb > 0
+          ? Number(Math.max(0, totalDiskQuotaGb * (1 - diskUtilMetric.value / 100)).toFixed(2))
+          : null;
+
+      const saturationIndicators: string[] = [];
+      if (connPct >= 80) saturationIndicators.push('connection_saturation');
+      if (cpuMetric.status === 'OBSERVED' && (cpuMetric.value ?? 0) >= 80) saturationIndicators.push('cpu_pressure');
+      if (memoryMetric.status === 'OBSERVED' && (memoryMetric.value ?? 0) >= 85) saturationIndicators.push('memory_pressure');
+      if (diskUtilMetric.status === 'OBSERVED' && (diskUtilMetric.value ?? 0) >= 80) saturationIndicators.push('storage_pressure');
+      if (runnableCount < pgInstances.length || (upMetric.status === 'OBSERVED' && upMetric.value === 0)) {
+        saturationIndicators.push('instance_unavailable');
+      }
+
+      const availabilityStatus: GcpObservedCapacitySample['availabilityStatus'] =
+        runnableCount === 0 || (upMetric.status === 'OBSERVED' && upMetric.value === 0)
+          ? 'UNAVAILABLE'
+          : runnableCount < pgInstances.length
+            ? 'DEGRADED'
+            : upMetric.status === 'OBSERVED' && upMetric.value === 1
+              ? 'HEALTHY'
+              : 'UNKNOWN';
+
       return {
         projectId,
         region,
         serviceTarget: 'cloud-sql-shared',
-        configuredCapacity: maxConnections,
-        consumedCapacity: 0,
+        configuredCapacity: totalMaxConnections,
+        consumedCapacity: activeConnections,
+        reservedCapacity: 0,
+        predictedPeakCapacity: Math.round(activeConnections * 1.2),
         unit: 'connections',
         activeTenantCount: input.activeTenantCount ?? 0,
         metricName: 'cloudsql.googleapis.com/database/postgresql/num_backends',
-        measurementInterval: 'PT5M',
-        providerObservationRef: `gcp-sqladmin:${projectId}:instances=${count}`,
+        measurementInterval: 'PT10M',
+        providerObservationRef: `gcp-monitoring:${instanceIds.join(',')}`,
         collectionStatus: 'collected',
-        observedAt
+        observedAt: connectionsMetric.pointTimestamp || observedAt,
+        freshnessStatus: connectionsMetric.freshness,
+        measurementBasis: {
+          configuredCapacity: anyEstimatedMaxConnections ? 'estimated' : 'configured',
+          consumedCapacity: 'observed'
+        },
+        instanceIdentity: instanceIds.join(','),
+        availabilityStatus,
+        metrics: {
+          connections: connectionsMetric,
+          connectionUtilizationPercent: {
+            metricName: 'derived:num_backends/max_connections',
+            monitoredResourceType: 'cloudsql_database',
+            value: connPct,
+            unit: 'percent',
+            basis: 'observed',
+            status: 'OBSERVED',
+            freshness: connectionsMetric.freshness,
+            pointTimestamp: connectionsMetric.pointTimestamp
+          },
+          maxConnections: {
+            metricName: 'sqladmin:settings.databaseFlags.max_connections',
+            monitoredResourceType: 'cloudsql_database',
+            value: totalMaxConnections,
+            unit: 'connections',
+            basis: anyEstimatedMaxConnections ? 'estimated' : 'configured',
+            status: 'OBSERVED',
+            freshness: 'FRESH',
+            pointTimestamp: observedAt
+          },
+          cpuUtilizationPercent: cpuMetric,
+          memoryUtilizationPercent: memoryMetric,
+          diskUtilizationPercent: diskUtilMetric,
+          diskAvailableGb: {
+            metricName: 'derived:disk_quota_gb*(1-disk_utilization)',
+            monitoredResourceType: 'cloudsql_database',
+            value: diskAvailableGb,
+            unit: 'gb',
+            basis: 'observed',
+            status: diskAvailableGb !== null ? 'OBSERVED' : diskUtilMetric.status,
+            freshness: diskUtilMetric.freshness,
+            pointTimestamp: diskUtilMetric.pointTimestamp,
+            reason: diskAvailableGb === null ? diskUtilMetric.reason : undefined
+          },
+          instanceUp: upMetric
+        },
+        saturationIndicators
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Cloud Storage (gcs-shared) — Cloud Storage API + Monitoring total_bytes
+    // -------------------------------------------------------------------------
+    if (input.serviceTarget === 'gcs-shared') {
+      const storageUrl = input.bucketName
+        ? `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(input.bucketName.trim())}`
+        : `https://storage.googleapis.com/storage/v1/b?project=${encodeURIComponent(projectId)}`;
+      const storageRes = await this.fetchImpl(storageUrl, { method: 'GET', headers });
+      if (!storageRes.ok) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `Cloud Storage API metadata unavailable for project '${projectId}' (HTTP ${storageRes.status}).`,
+          503
+        );
+      }
+      const rawStorage = (await storageRes.json()) as { name?: string; items?: Array<{ name?: string; location?: string }> };
+      const buckets = input.bucketName
+        ? (rawStorage.name ? [rawStorage.name] : [])
+        : (rawStorage.items ?? []).map(b => b.name).filter((n): n is string => Boolean(n));
+
+      if (buckets.length === 0) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `No Cloud Storage buckets discovered in project '${projectId}'.`,
+          503
+        );
+      }
+
+      const bucketFilter =
+        buckets.length === 1
+          ? `resource.labels.bucket_name="${buckets[0]}"`
+          : `(${buckets.map(b => `resource.labels.bucket_name="${b}"`).join(' OR ')})`;
+      const baseGcsFilter = `resource.type="gcs_bucket" AND ${bucketFilter}`;
+
+      const [bytesMetric, objectsMetric] = await Promise.all([
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'storage.googleapis.com/storage/total_bytes',
+          monitoredResourceType: 'gcs_bucket',
+          filter: `metric.type="storage.googleapis.com/storage/total_bytes" AND ${baseGcsFilter}`,
+          unit: 'bytes',
+          headers,
+          nowMs,
+          windowMinutes: 60, // GCS total_bytes is sampled periodically by Cloud Monitoring
+          aggregateMode: 'sum'
+        }),
+        this.queryMonitoringMetric({
+          projectId,
+          metricName: 'storage.googleapis.com/storage/object_count',
+          monitoredResourceType: 'gcs_bucket',
+          filter: `metric.type="storage.googleapis.com/storage/object_count" AND ${baseGcsFilter}`,
+          unit: 'objects',
+          headers,
+          nowMs,
+          windowMinutes: 60,
+          aggregateMode: 'sum'
+        })
+      ]);
+
+      if (bytesMetric.status !== 'OBSERVED' || bytesMetric.value === null) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `Cloud Storage metric 'storage.googleapis.com/storage/total_bytes' is ${bytesMetric.status}: ${bytesMetric.reason || 'unavailable'}.`,
+          503
+        );
+      }
+
+      const consumedGb = Number((Math.max(0, bytesMetric.value) / (1024 ** 3)).toFixed(4));
+      const envBudgetGb = Number(process.env.CSIIME_GCS_CAPACITY_BUDGET_GB || 1000);
+      const configuredGb = Math.max(
+        1,
+        this.options.gcsCapacityBudgetGb ?? (Number.isFinite(envBudgetGb) && envBudgetGb > 0 ? envBudgetGb : 1000)
+      );
+
+      return {
+        projectId,
+        region,
+        serviceTarget: 'gcs-shared',
+        configuredCapacity: configuredGb,
+        consumedCapacity: consumedGb,
+        reservedCapacity: 0,
+        predictedPeakCapacity: Number((consumedGb * 1.15).toFixed(4)),
+        unit: 'gib',
+        activeTenantCount: input.activeTenantCount ?? 0,
+        metricName: 'storage.googleapis.com/storage/total_bytes',
+        measurementInterval: 'PT60M',
+        providerObservationRef: `gcp-monitoring:${projectId}:gcs:${buckets.join(',')}`,
+        collectionStatus: 'collected',
+        observedAt: bytesMetric.pointTimestamp || observedAt,
+        freshnessStatus: bytesMetric.freshness,
+        measurementBasis: {
+          configuredCapacity: 'configured',
+          consumedCapacity: 'observed'
+        },
+        instanceIdentity: buckets.join(','),
+        availabilityStatus: 'HEALTHY',
+        metrics: {
+          totalBytes: bytesMetric,
+          objectCount: objectsMetric
+        },
+        saturationIndicators: consumedGb / configuredGb >= 0.8 ? ['storage_budget_pressure'] : []
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Custom Domains & Ingress Capacity (Cloud Run Domain Mappings API)
+    // -------------------------------------------------------------------------
+    if (input.serviceTarget === 'custom-domains') {
+      const dmUrl = `https://${encodeURIComponent(region)}-run.googleapis.com/apis/domains.cloudrun.com/v1/namespaces/${encodeURIComponent(projectId)}/domainmappings`;
+      const dmRes = await this.fetchImpl(dmUrl, { method: 'GET', headers });
+      if (!dmRes.ok) {
+        throw new CsIimeCapacityError(
+          'TELEMETRY_UNAVAILABLE',
+          `Cloud Run Domain Mappings API unavailable for '${projectId}/${region}' (HTTP ${dmRes.status}).`,
+          503
+        );
+      }
+      const dmJson = (await dmRes.json()) as {
+        items?: Array<{
+          metadata?: { name?: string };
+          spec?: { routeName?: string };
+          status?: { conditions?: Array<{ type?: string; status?: string }> };
+        }>;
+      };
+      const items = Array.isArray(dmJson.items) ? dmJson.items : [];
+      const totalMappings = items.length;
+      const readyMappings = items.filter(m =>
+        (m.status?.conditions ?? []).some(c => c.type === 'Ready' && c.status === 'True')
+      ).length;
+      const flowMappings = items.filter(m => m.spec?.routeName !== 'curriculum-server').length;
+      const serverMappings = items.filter(m => m.spec?.routeName === 'curriculum-server').length;
+
+      const envQuota = Number(process.env.CSIIME_CUSTOM_DOMAIN_QUOTA || 1000);
+      const configuredQuota = Math.max(
+        1,
+        this.options.customDomainQuota ?? (Number.isFinite(envQuota) && envQuota > 0 ? envQuota : 1000)
+      );
+
+      return {
+        projectId,
+        region,
+        serviceTarget: 'custom-domains',
+        configuredCapacity: configuredQuota,
+        consumedCapacity: totalMappings,
+        reservedCapacity: 0,
+        predictedPeakCapacity: totalMappings,
+        unit: 'domains',
+        activeTenantCount: input.activeTenantCount ?? flowMappings,
+        metricName: 'run.googleapis.com/domainmappings/count',
+        measurementInterval: 'PT1M',
+        providerObservationRef: `gcp-run-domainmappings:${projectId}:${region}`,
+        collectionStatus: 'collected',
+        observedAt,
+        freshnessStatus: 'FRESH',
+        measurementBasis: {
+          configuredCapacity: 'configured',
+          consumedCapacity: 'observed'
+        },
+        instanceIdentity: `projects/${projectId}/locations/${region}/domainmappings`,
+        availabilityStatus: totalMappings === 0 || readyMappings > 0 ? 'HEALTHY' : 'DEGRADED',
+        metrics: {
+          totalMappings: {
+            metricName: 'run.googleapis.com/domainmappings/total',
+            monitoredResourceType: 'cloud_run_domain_mapping',
+            value: totalMappings,
+            unit: 'domains',
+            basis: 'observed',
+            status: 'OBSERVED',
+            freshness: 'FRESH',
+            pointTimestamp: observedAt
+          },
+          readyMappings: {
+            metricName: 'run.googleapis.com/domainmappings/ready',
+            monitoredResourceType: 'cloud_run_domain_mapping',
+            value: readyMappings,
+            unit: 'domains',
+            basis: 'observed',
+            status: 'OBSERVED',
+            freshness: 'FRESH',
+            pointTimestamp: observedAt
+          },
+          curriculumFlowMappings: {
+            metricName: 'run.googleapis.com/domainmappings/curriculum_flow',
+            monitoredResourceType: 'cloud_run_domain_mapping',
+            value: flowMappings,
+            unit: 'domains',
+            basis: 'observed',
+            status: 'OBSERVED',
+            freshness: 'FRESH',
+            pointTimestamp: observedAt
+          },
+          curriculumServerMappings: {
+            metricName: 'run.googleapis.com/domainmappings/curriculum_server',
+            monitoredResourceType: 'cloud_run_domain_mapping',
+            value: serverMappings,
+            unit: 'domains',
+            basis: 'observed',
+            status: 'OBSERVED',
+            freshness: 'FRESH',
+            pointTimestamp: observedAt
+          }
+        },
+        saturationIndicators: totalMappings / configuredQuota >= 0.8 ? ['custom_domain_quota_pressure'] : []
       };
     }
 
     throw new CsIimeCapacityError(
       'TELEMETRY_UNAVAILABLE',
-      `Live Google Cloud telemetry collection is not configured for serviceTarget '${input.serviceTarget}'.`,
+      `Live Google Cloud telemetry collection is UNSUPPORTED for serviceTarget '${String(input.serviceTarget)}'.`,
       503
     );
   }
@@ -745,6 +1455,9 @@ export class CsIimeCapacityAndPlacementEngine {
       region?: string;
       serviceTarget: CsIimeCapacitySnapshot['serviceTarget'];
       activeTenantCount?: number;
+      instanceName?: string;
+      bucketName?: string;
+      nowMs?: number;
     },
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeCapacitySnapshot> {
@@ -754,8 +1467,19 @@ export class CsIimeCapacityAndPlacementEngine {
       projectId,
       region,
       serviceTarget: input.serviceTarget,
-      activeTenantCount: input.activeTenantCount
+      activeTenantCount: input.activeTenantCount,
+      instanceName: input.instanceName,
+      bucketName: input.bucketName,
+      nowMs: input.nowMs
     });
+
+    if (sample.freshnessStatus === 'STALE') {
+      throw new CsIimeCapacityError(
+        'TELEMETRY_UNAVAILABLE',
+        `Provider telemetry for '${sample.serviceTarget}' is STALE (observedAt=${sample.observedAt}); refusing to record stale observation as fresh provider_observed capacity.`,
+        503
+      );
+    }
 
     return this.persistCapacitySnapshotInternal(
       {
@@ -775,7 +1499,16 @@ export class CsIimeCapacityAndPlacementEngine {
           metricName: sample.metricName,
           measurementInterval: sample.measurementInterval,
           providerObservationRef: sample.providerObservationRef,
-          collectionStatus: sample.collectionStatus
+          collectionStatus: sample.collectionStatus,
+          freshnessStatus: sample.freshnessStatus ?? 'FRESH',
+          measurementBasis: sample.measurementBasis ?? {
+            configuredCapacity: 'configured',
+            consumedCapacity: 'observed'
+          },
+          instanceIdentity: sample.instanceIdentity ?? null,
+          availabilityStatus: sample.availabilityStatus ?? 'UNKNOWN',
+          metrics: sample.metrics ?? {},
+          saturationIndicators: sample.saturationIndicators ?? []
         }
       },
       principal
@@ -785,7 +1518,7 @@ export class CsIimeCapacityAndPlacementEngine {
   /**
    * Caller-submitted capacity snapshot endpoint.
    * Rejects `source: 'provider_observed'` (fail-closed) so untrusted callers cannot
-   * forge Google Cloud telemetry observations.
+   * forge Google Cloud telemetry observations or spoof tenant/provider identifiers.
    */
   async recordCapacitySnapshot(
     input: {
@@ -807,6 +1540,26 @@ export class CsIimeCapacityAndPlacementEngine {
       throw new CsIimeCapacityError(
         'UNTRUSTED_TELEMETRY_SOURCE_FORBIDDEN',
         'Callers cannot submit capacity snapshots labeled provider_observed; use collectProviderObservedCapacity() via trusted GCP telemetry adapter or label as caller_reported / telemetry_ingested.',
+        403
+      );
+    }
+    const meta = input.metadata ?? {};
+    for (const idField of ['tenantId', 'applicationInstanceId'] as const) {
+      if (meta[idField] !== undefined && meta[idField] !== null) {
+        const val = String(meta[idField]).trim();
+        if (!val || val.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(val)) {
+          throw new CsIimeCapacityError(
+            'INVALID_CAPACITY_INPUT',
+            `Invalid ${idField} '${String(meta[idField])}' supplied in capacity snapshot metadata.`,
+            400
+          );
+        }
+      }
+    }
+    if (meta.telemetryProvider !== undefined || meta.providerObservationRef !== undefined) {
+      throw new CsIimeCapacityError(
+        'UNTRUSTED_TELEMETRY_SOURCE_FORBIDDEN',
+        'Callers cannot supply providerObservationRef or telemetryProvider metadata on caller-reported snapshots.',
         403
       );
     }
@@ -880,8 +1633,121 @@ export class CsIimeCapacityAndPlacementEngine {
   }
 
   /**
+   * Computes a transparent, defensible shared-resource allocation across active
+   * Curriculum Flow tenants without misrepresenting allocated shares as direct
+   * per-tenant provider measurements.
+   */
+  async attributeSharedResourceCapacity(
+    input: {
+      projectId?: string;
+      serviceTarget: 'curriculum-flow' | 'cloud-sql-shared' | 'gcs-shared' | 'custom-domains';
+      nowMs?: number;
+      maxSnapshotAgeMs?: number;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<{
+    serviceTarget: string;
+    projectId: string;
+    measuredInfrastructureUsage: {
+      source: 'provider_observed';
+      observedAt: string;
+      freshnessStatus: TelemetryFreshnessStatus;
+      configuredCapacity: number;
+      consumedCapacity: number;
+      availableCapacity: number;
+      unit: CsIimeCapacitySnapshot['unit'];
+      isDirectProviderMeasurement: true;
+    };
+    allocatedTenantUsage: ReadonlyArray<{
+      tenantId: string;
+      schoolId: string | null;
+      applicationInstanceId: string;
+      weightBasis: 'expected_concurrent_users_and_students';
+      weightRatio: number;
+      allocatedConsumedCapacity: number;
+      isDirectProviderMeasurement: false;
+    }>;
+    unallocatedSharedCapacity: number;
+    attributionDisclaimer: string;
+  }> {
+    const projectId = (input.projectId || DEFAULT_PROJECT_ID).trim();
+    if (!SAFE_PROJECT_PATTERN.test(projectId)) {
+      throw new CsIimeCapacityError('INVALID_CAPACITY_INPUT', `Invalid GCP projectId '${projectId}'.`, 400);
+    }
+    const snapshots = await this.ledger.listCapacitySnapshots(
+      { projectId, serviceTarget: input.serviceTarget, limit: 10 },
+      principal
+    );
+    const latest = snapshots.find(s => s.source === 'provider_observed');
+    if (!latest) {
+      throw new CsIimeCapacityError(
+        'TELEMETRY_UNAVAILABLE',
+        `No provider_observed snapshot exists for '${input.serviceTarget}' in project '${projectId}'.`,
+        503
+      );
+    }
+
+    const nowMs = input.nowMs ?? Date.now();
+    const maxAgeMs = Math.max(60_000, input.maxSnapshotAgeMs ?? 30 * 60_000);
+    const obsMs = Date.parse(latest.observedAt);
+    const freshnessStatus: TelemetryFreshnessStatus =
+      !Number.isFinite(obsMs) ? 'UNKNOWN' : nowMs - obsMs > maxAgeMs ? 'STALE' : 'FRESH';
+
+    const placements = (await this.ledger.listWorkloadPlacements({ projectId }, principal)).filter(
+      p => p.status === 'active' && p.targetApplication === 'curriculum_flow'
+    );
+
+    const weights = placements.map(p => ({
+      placement: p,
+      weight: Math.max(1, Number(p.expectedConcurrentUsers || 0) * 5 + Number(p.expectedStudents || 0))
+    }));
+    const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
+
+    const allocatedTenantUsage =
+      totalWeight > 0
+        ? weights.map(({ placement, weight }) => {
+            const ratio = Number((weight / totalWeight).toFixed(6));
+            return {
+              tenantId: placement.tenantId,
+              schoolId: placement.schoolId,
+              applicationInstanceId: placement.applicationInstanceId,
+              weightBasis: 'expected_concurrent_users_and_students' as const,
+              weightRatio: ratio,
+              allocatedConsumedCapacity: Number((latest.consumedCapacity * ratio).toFixed(4)),
+              isDirectProviderMeasurement: false as const
+            };
+          })
+        : [];
+
+    const allocatedSum = allocatedTenantUsage.reduce((sum, r) => sum + r.allocatedConsumedCapacity, 0);
+    const unallocatedSharedCapacity =
+      allocatedTenantUsage.length === 0
+        ? latest.consumedCapacity
+        : Number(Math.max(0, latest.consumedCapacity - allocatedSum).toFixed(4));
+
+    return {
+      serviceTarget: input.serviceTarget,
+      projectId,
+      measuredInfrastructureUsage: {
+        source: 'provider_observed',
+        observedAt: latest.observedAt,
+        freshnessStatus,
+        configuredCapacity: latest.configuredCapacity,
+        consumedCapacity: latest.consumedCapacity,
+        availableCapacity: latest.availableCapacity,
+        unit: latest.unit,
+        isDirectProviderMeasurement: true
+      },
+      allocatedTenantUsage,
+      unallocatedSharedCapacity,
+      attributionDisclaimer:
+        'Measured infrastructure usage comes from aggregate Google Cloud provider telemetry; per-tenant figures are proportionally allocated estimates based on active workload placement weights, not direct per-tenant GCP metrics.'
+    };
+  }
+
+  /**
    * Evaluates whether a shared Curriculum Flow material capacity expansion may be
-   * triggered under strict cooldown and Curriculum Server isolation guardrails.
+   * triggered under strict freshness, cooldown, and Curriculum Server isolation guardrails.
    */
   async evaluateSharedFlowExpansionGuardrail(
     projectId: string = DEFAULT_PROJECT_ID,
@@ -908,6 +1774,18 @@ export class CsIimeCapacityAndPlacementEngine {
         scalesCurriculumServer: false,
         cooldownRemainingSeconds: 0,
         reason: 'No provider_observed Curriculum Flow telemetry snapshot exists; expansion requires trusted GCP telemetry.'
+      };
+    }
+
+    const observedMs = Date.parse(latest.observedAt);
+    if (!Number.isFinite(observedMs) || nowMs - observedMs > 30 * 60_000) {
+      return {
+        expansionEligible: false,
+        requiresPathBGovernance: true,
+        createsNewGcpProject: false,
+        scalesCurriculumServer: false,
+        cooldownRemainingSeconds: 0,
+        reason: `Latest provider_observed Curriculum Flow snapshot (${latest.observedAt}) is STALE; fresh telemetry is required before expansion.`
       };
     }
 

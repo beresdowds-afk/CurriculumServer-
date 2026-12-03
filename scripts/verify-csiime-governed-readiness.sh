@@ -64,11 +64,14 @@ if [ ! -d "${REPO_ROOT}" ]; then
 fi
 
 GCP_PROJECT_ID="${GCP_PROJECT_ID:-curious-subject-477114-e4}"
+GCP_PROJECT_NUMBER="${GCP_PROJECT_NUMBER:-797788066041}"
 GCP_REGION="${GCP_REGION:-europe-west1}"
 GITHUB_REPO="${GITHUB_REPO:-beresdowds-afk/CurriculumServer-}"
 WIF_POOL="${WIF_POOL:-github-actions-pool}"
 WIF_PROVIDER="${WIF_PROVIDER:-github-actions-provider}"
-DEPLOYER_SA="${DEPLOYER_SA:-curriculum-ci-deployer@${GCP_PROJECT_ID}.iam.gserviceaccount.com}"
+EXPECTED_DEPLOYER_SA="${EXPECTED_DEPLOYER_SA:-curriculum-ci-deployer@${GCP_PROJECT_ID}.iam.gserviceaccount.com}"
+DEPLOYER_SA="${DEPLOYER_SA:-${EXPECTED_DEPLOYER_SA}}"
+REQUIRED_DEPLOYER_ROLES="${REQUIRED_DEPLOYER_ROLES:-roles/run.admin,roles/iam.serviceAccountUser,roles/artifactregistry.writer}"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -350,64 +353,360 @@ fi
 # =============================================================================
 # SECTION D — Workload Identity Federation (WIF) & Least-Privilege Deployer SA
 # =============================================================================
-if ! skip_if_local_dev "D1" "D" "GCP Workload Identity Pool & Provider active for repository" \
-     "WIF provider ${WIF_PROVIDER} in pool ${WIF_POOL} ACTIVE and restricted to ${GITHUB_REPO}" \
-     "gcloud:iam workload-identity-pools" \
-     "Verify WIF provider ${WIF_PROVIDER} state and attribute_condition for ${GITHUB_REPO}"; then
+WF_FILE="${REPO_ROOT}/.github/workflows/csiime-governed-execution.yml"
+
+if ! skip_if_local_dev "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" \
+     "WIF pool & provider ACTIVE, OIDC issuer=GitHub, attributeCondition strictly scoped to ${GITHUB_REPO}, principalSet bound on ${DEPLOYER_SA}" \
+     "gcloud:iam workload-identity-pools+service-accounts" \
+     "Configure WIF pool/provider ACTIVE with exact attributeCondition for ${GITHUB_REPO} and principalSet binding on ${DEPLOYER_SA}"; then
   if ! command -v gcloud >/dev/null 2>&1; then
-    record_check "D1" "D" "GCP Workload Identity Pool & Provider active for repository" "UNVERIFIED" \
+    record_check "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" "UNVERIFIED" \
       "gcloud CLI not installed in this environment" \
-      "WIF provider ACTIVE" \
-      "cli:gcloud" "Install/authenticate gcloud CLI and re-run readiness gate"
+      "WIF pool & provider ACTIVE and restricted to ${GITHUB_REPO}" \
+      "cli:gcloud" "Install/authenticate gcloud CLI with read-only IAM viewer role and re-run readiness gate"
   else
-    if WIF_STATE="$(gcloud iam workload-identity-pools providers describe "${WIF_PROVIDER}" --project="${GCP_PROJECT_ID}" --location="global" --workload-identity-pool="${WIF_POOL}" --format='value(state)' 2>/dev/null)"; then
-      if [ "${WIF_STATE}" = "ACTIVE" ]; then
-        record_check "D1" "D" "GCP Workload Identity Pool & Provider active for repository" "PASS" \
-          "WIF provider state=${WIF_STATE}" \
-          "WIF provider ACTIVE" \
-          "gcloud:iam workload-identity-pools" "None"
-      else
-        record_check "D1" "D" "GCP Workload Identity Pool & Provider active for repository" "FAIL" \
-          "WIF provider state=${WIF_STATE}" \
-          "WIF provider ACTIVE" \
-          "gcloud:iam workload-identity-pools" "Restore ACTIVE state on WIF provider ${WIF_PROVIDER}"
-      fi
+    WIF_POOL_JSON=""
+    WIF_PROV_JSON=""
+    SA_POLICY_JSON=""
+    WIF_POOL_ERR=""
+    WIF_PROV_ERR=""
+    SA_POLICY_ERR=""
+
+    if ! WIF_POOL_JSON="$(gcloud iam workload-identity-pools describe "${WIF_POOL}" --project="${GCP_PROJECT_ID}" --location="global" --format=json 2>&1)"; then
+      WIF_POOL_ERR="${WIF_POOL_JSON}"
+      WIF_POOL_JSON=""
+    fi
+    if ! WIF_PROV_JSON="$(gcloud iam workload-identity-pools providers describe "${WIF_PROVIDER}" --project="${GCP_PROJECT_ID}" --location="global" --workload-identity-pool="${WIF_POOL}" --format=json 2>&1)"; then
+      WIF_PROV_ERR="${WIF_PROV_JSON}"
+      WIF_PROV_JSON=""
+    fi
+    if ! SA_POLICY_JSON="$(gcloud iam service-accounts get-iam-policy "${DEPLOYER_SA}" --project="${GCP_PROJECT_ID}" --format=json 2>&1)"; then
+      SA_POLICY_ERR="${SA_POLICY_JSON}"
+      SA_POLICY_JSON=""
+    fi
+
+    D1_EVAL="$(
+      WIF_POOL_JSON="${WIF_POOL_JSON}" \
+      WIF_PROV_JSON="${WIF_PROV_JSON}" \
+      SA_POLICY_JSON="${SA_POLICY_JSON}" \
+      WIF_POOL_ERR="${WIF_POOL_ERR}" \
+      WIF_PROV_ERR="${WIF_PROV_ERR}" \
+      SA_POLICY_ERR="${SA_POLICY_ERR}" \
+      GITHUB_REPO="${GITHUB_REPO}" \
+      GCP_PROJECT_NUMBER="${GCP_PROJECT_NUMBER}" \
+      WIF_POOL="${WIF_POOL}" \
+      WIF_PROVIDER="${WIF_PROVIDER}" \
+      DEPLOYER_SA="${DEPLOYER_SA}" \
+      WF_FILE="${WF_FILE}" \
+      node -e '
+        const fs = require("node:fs");
+        const repo = process.env.GITHUB_REPO;
+        const projNum = process.env.GCP_PROJECT_NUMBER;
+        const poolName = process.env.WIF_POOL;
+        const provName = process.env.WIF_PROVIDER;
+        const deployerSa = process.env.DEPLOYER_SA;
+        const wfFile = process.env.WF_FILE;
+
+        const isNotFound = (e) => /not_found|not found|does not exist|404/i.test(e || "");
+        const isAuthOrPerm = (e) => /permission|unauthenticated|login|credential|forbidden|403|401/i.test(e || "");
+
+        const failures = [];
+        const unverified = [];
+        const notes = [];
+
+        // 1. Pool check
+        if (!process.env.WIF_POOL_JSON) {
+          if (isNotFound(process.env.WIF_POOL_ERR)) failures.push(`WIF pool ${poolName} does not exist`);
+          else if (isAuthOrPerm(process.env.WIF_POOL_ERR)) unverified.push("Unable to describe WIF pool (unauthenticated or missing iam.workloadIdentityPools.get)");
+          else unverified.push(`Unable to describe WIF pool: ${(process.env.WIF_POOL_ERR || "").slice(0, 120)}`);
+        } else {
+          try {
+            const pool = JSON.parse(process.env.WIF_POOL_JSON);
+            if (pool.state !== "ACTIVE") failures.push(`WIF pool state is ${pool.state || "UNKNOWN"} (expected ACTIVE)`);
+            else notes.push(`pool=${poolName}:ACTIVE`);
+          } catch {
+            failures.push("WIF pool JSON parse failed");
+          }
+        }
+
+        // 2. Provider check (state, issuer, audience, attributeMapping, attributeCondition)
+        if (!process.env.WIF_PROV_JSON) {
+          if (isNotFound(process.env.WIF_PROV_ERR)) failures.push(`WIF provider ${provName} does not exist`);
+          else if (isAuthOrPerm(process.env.WIF_PROV_ERR)) unverified.push("Unable to describe WIF provider (unauthenticated or missing iam.workloadIdentityPoolProviders.get)");
+          else unverified.push(`Unable to describe WIF provider: ${(process.env.WIF_PROV_ERR || "").slice(0, 120)}`);
+        } else {
+          try {
+            const prov = JSON.parse(process.env.WIF_PROV_JSON);
+            if (prov.state !== "ACTIVE") failures.push(`WIF provider state is ${prov.state || "UNKNOWN"} (expected ACTIVE)`);
+            if (prov.disabled === true) failures.push("WIF provider is disabled");
+
+            const issuer = prov?.oidc?.issuerUri || "";
+            if (issuer !== "https://token.actions.githubusercontent.com") {
+              failures.push(`WIF provider OIDC issuer is "${issuer}" (expected https://token.actions.githubusercontent.com)`);
+            }
+            const audiences = Array.isArray(prov?.oidc?.allowedAudiences) ? prov.oidc.allowedAudiences : [];
+            if (audiences.some(a => !a || a === "*" || String(a).includes("*"))) {
+              failures.push(`WIF provider has unsafe wildcard allowedAudiences: ${JSON.stringify(audiences)}`);
+            }
+            const mapping = prov?.attributeMapping || {};
+            if (!mapping["google.subject"]) failures.push("WIF provider missing google.subject attributeMapping");
+            if (mapping["attribute.repository"] !== "assertion.repository") {
+              failures.push(`WIF provider attribute.repository mapping is "${mapping["attribute.repository"] || ""}" (expected assertion.repository)`);
+            }
+
+            const cond = String(prov?.attributeCondition || "").trim();
+            const escapedRepo = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const exactRepoCondRe = new RegExp(`(?:assertion|attribute)\\.repository\\s*==\\s*["\x27]${escapedRepo}["\x27]`);
+            if (!cond) {
+              failures.push(`WIF provider attributeCondition is empty; permits unintended repositories`);
+            } else if (!exactRepoCondRe.test(cond)) {
+              failures.push(`WIF provider attributeCondition "${cond}" does not strictly enforce repository == "${repo}"`);
+            } else if (/\|\|/.test(cond)) {
+              failures.push(`WIF provider attributeCondition "${cond}" contains permissive logical OR (||)`);
+            } else if (/startsWith|contains|matches|\*/i.test(cond)) {
+              failures.push(`WIF provider attributeCondition "${cond}" uses wildcard/prefix matching instead of exact equality`);
+            } else {
+              const hasRefGuard = /(?:assertion|attribute)\.(?:ref|ref_protected)/.test(cond);
+              notes.push(`provider=${provName}:ACTIVE,issuer=github,repo_cond=exact(${repo}),ref_cond=${hasRefGuard ? "present" : "enforced_in_workflow_and_api"}`);
+            }
+          } catch {
+            failures.push("WIF provider JSON parse failed");
+          }
+        }
+
+        // 3. Service account WIF principalSet impersonation binding
+        if (!process.env.SA_POLICY_JSON) {
+          if (isNotFound(process.env.SA_POLICY_ERR)) failures.push(`Service account ${deployerSa} not found when checking WIF binding`);
+          else if (isAuthOrPerm(process.env.SA_POLICY_ERR)) unverified.push(`Unable to read IAM policy on ${deployerSa}`);
+          else unverified.push(`Unable to read IAM policy on ${deployerSa}: ${(process.env.SA_POLICY_ERR || "").slice(0, 120)}`);
+        } else {
+          try {
+            const pol = JSON.parse(process.env.SA_POLICY_JSON);
+            const bindings = Array.isArray(pol?.bindings) ? pol.bindings : [];
+            const wifBindings = bindings.filter(b => b.role === "roles/iam.workloadIdentityUser");
+            const members = wifBindings.flatMap(b => Array.isArray(b.members) ? b.members : []);
+            const expectedPrincipal = `principalSet://iam.googleapis.com/projects/${projNum}/locations/global/workloadIdentityPools/${poolName}/attribute.repository/${repo}`;
+            const hasExpected = members.includes(expectedPrincipal);
+            const hasBroadOrForeign = members.some(m =>
+              m.endsWith("/*") ||
+              (m.includes(`/workloadIdentityPools/${poolName}/`) && m !== expectedPrincipal && !m.startsWith(`${expectedPrincipal}/`))
+            );
+            if (!hasExpected) {
+              failures.push(`Missing roles/iam.workloadIdentityUser binding for ${expectedPrincipal} on ${deployerSa}`);
+            } else if (hasBroadOrForeign) {
+              failures.push(`Overly broad or foreign WIF principalSet binding detected on ${deployerSa}: ${members.join(",")}`);
+            } else {
+              notes.push("principalSet_binding=verified_exact");
+            }
+          } catch {
+            failures.push("Service account IAM policy JSON parse failed");
+          }
+        }
+
+        // 4. Workflow consistency check
+        if (wfFile && fs.existsSync(wfFile)) {
+          const wf = fs.readFileSync(wfFile, "utf8");
+          if (!wf.includes("workload_identity_provider:") || !wf.includes("service_account:")) {
+            failures.push("Governed workflow does not configure keyless workload_identity_provider + service_account");
+          }
+          if (/credentials_json/i.test(wf)) {
+            failures.push("Governed workflow references static credentials_json instead of keyless WIF");
+          }
+        }
+
+        if (failures.length > 0) {
+          console.log("FAIL|" + failures.join("; "));
+        } else if (unverified.length > 0) {
+          console.log("UNVERIFIED|" + unverified.join("; "));
+        } else {
+          console.log("PASS|" + notes.join("; "));
+        }
+      '
+    )"
+
+    D1_STATUS="${D1_EVAL%%|*}"
+    D1_MSG="${D1_EVAL#*|}"
+    if [ "${D1_STATUS}" = "PASS" ]; then
+      record_check "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" "PASS" \
+        "${D1_MSG}" \
+        "WIF pool & provider ACTIVE, OIDC=GitHub, exact repo condition=${GITHUB_REPO}, exact principalSet on ${DEPLOYER_SA}" \
+        "gcloud:iam workload-identity-pools+service-accounts" "None"
+    elif [ "${D1_STATUS}" = "FAIL" ]; then
+      record_check "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" "FAIL" \
+        "${D1_MSG}" \
+        "WIF pool & provider ACTIVE, OIDC=GitHub, exact repo condition=${GITHUB_REPO}, exact principalSet on ${DEPLOYER_SA}" \
+        "gcloud:iam workload-identity-pools+service-accounts" "Fix WIF pool/provider state, exact repository attributeCondition, or principalSet binding via governed IAM change"
     else
-      record_check "D1" "D" "GCP Workload Identity Pool & Provider active for repository" "UNVERIFIED" \
-        "Unable to describe WIF provider via gcloud (unauthenticated or missing iam.workloadIdentityPoolProviders.get)" \
-        "WIF provider ACTIVE" \
-        "gcloud:iam workload-identity-pools" "Authenticate gcloud with read-only IAM viewer permissions"
+      record_check "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" "UNVERIFIED" \
+        "${D1_MSG}" \
+        "WIF pool & provider ACTIVE, OIDC=GitHub, exact repo condition=${GITHUB_REPO}, exact principalSet on ${DEPLOYER_SA}" \
+        "gcloud:iam workload-identity-pools+service-accounts" "Authenticate gcloud with read-only IAM viewer permissions to inspect WIF pool, provider, and SA IAM policy"
     fi
   fi
 fi
 
-if ! skip_if_local_dev "D2" "D" "Least-privilege deployer service account active (${DEPLOYER_SA})" \
-     "Service account enabled with no roles/owner or roles/editor broad bindings" \
-     "gcloud:iam service-accounts" \
-     "Verify ${DEPLOYER_SA} exists, is enabled, and holds only least-privilege roles"; then
+if ! skip_if_local_dev "D2" "D" "Least-privilege deployer service account IAM (${DEPLOYER_SA})" \
+     "Expected deployer SA enabled, zero user-managed keys, no broad roles (owner/editor/securityAdmin), required least-privilege roles verified" \
+     "gcloud:iam service-accounts+projects get-iam-policy" \
+     "Verify ${DEPLOYER_SA} matches expected identity, has zero user keys, no broad roles, and required least-privilege bindings"; then
   if ! command -v gcloud >/dev/null 2>&1; then
-    record_check "D2" "D" "Least-privilege deployer service account active (${DEPLOYER_SA})" "UNVERIFIED" \
+    record_check "D2" "D" "Least-privilege deployer service account IAM (${DEPLOYER_SA})" "UNVERIFIED" \
       "gcloud CLI not installed in this environment" \
-      "Service account active and least-privilege" \
+      "Deployer SA enabled with least-privilege IAM roles and zero user keys" \
       "cli:gcloud" "Install/authenticate gcloud CLI and re-run readiness gate"
   else
-    if SA_DISABLED="$(gcloud iam service-accounts describe "${DEPLOYER_SA}" --project="${GCP_PROJECT_ID}" --format='value(disabled)' 2>/dev/null)"; then
-      if [ "${SA_DISABLED}" = "True" ]; then
-        record_check "D2" "D" "Least-privilege deployer service account active (${DEPLOYER_SA})" "FAIL" \
-          "Service account ${DEPLOYER_SA} is disabled" \
-          "disabled=False" \
-          "gcloud:iam service-accounts" "Enable ${DEPLOYER_SA} or configure the approved least-privilege deployer SA"
-      else
-        record_check "D2" "D" "Least-privilege deployer service account active (${DEPLOYER_SA})" "PASS" \
-          "Service account ${DEPLOYER_SA} exists and is enabled" \
-          "Service account active" \
-          "gcloud:iam service-accounts" "None"
-      fi
+    SA_DESC_JSON=""
+    SA_DESC_ERR=""
+    SA_KEYS_JSON=""
+    SA_KEYS_ERR=""
+    PROJ_POLICY_JSON=""
+    PROJ_POLICY_ERR=""
+
+    if ! SA_DESC_JSON="$(gcloud iam service-accounts describe "${DEPLOYER_SA}" --project="${GCP_PROJECT_ID}" --format=json 2>&1)"; then
+      SA_DESC_ERR="${SA_DESC_JSON}"
+      SA_DESC_JSON=""
+    fi
+    if ! SA_KEYS_JSON="$(gcloud iam service-accounts keys list --iam-account="${DEPLOYER_SA}" --project="${GCP_PROJECT_ID}" --managed-by=user --format=json 2>&1)"; then
+      SA_KEYS_ERR="${SA_KEYS_JSON}"
+      SA_KEYS_JSON=""
+    fi
+    if ! PROJ_POLICY_JSON="$(gcloud projects get-iam-policy "${GCP_PROJECT_ID}" --format=json 2>&1)"; then
+      PROJ_POLICY_ERR="${PROJ_POLICY_JSON}"
+      PROJ_POLICY_JSON=""
+    fi
+
+    D2_EVAL="$(
+      SA_DESC_JSON="${SA_DESC_JSON}" \
+      SA_DESC_ERR="${SA_DESC_ERR}" \
+      SA_KEYS_JSON="${SA_KEYS_JSON}" \
+      SA_KEYS_ERR="${SA_KEYS_ERR}" \
+      PROJ_POLICY_JSON="${PROJ_POLICY_JSON}" \
+      PROJ_POLICY_ERR="${PROJ_POLICY_ERR}" \
+      DEPLOYER_SA="${DEPLOYER_SA}" \
+      EXPECTED_DEPLOYER_SA="${EXPECTED_DEPLOYER_SA}" \
+      REQUIRED_DEPLOYER_ROLES="${REQUIRED_DEPLOYER_ROLES}" \
+      WF_FILE="${WF_FILE}" \
+      node -e '
+        const fs = require("node:fs");
+        const deployerSa = process.env.DEPLOYER_SA;
+        const expectedSa = process.env.EXPECTED_DEPLOYER_SA;
+        const requiredRoles = String(process.env.REQUIRED_DEPLOYER_ROLES || "")
+          .split(",")
+          .map(r => r.trim())
+          .filter(Boolean);
+        const forbiddenBroadRoles = [
+          "roles/owner",
+          "roles/editor",
+          "roles/iam.securityAdmin",
+          "roles/resourcemanager.organizationAdmin",
+          "roles/resourcemanager.projectIamAdmin",
+          "roles/billing.admin"
+        ];
+        const isNotFound = (e) => /not_found|not found|does not exist|404/i.test(e || "");
+        const failures = [];
+        const unverified = [];
+        const notes = [];
+
+        if (deployerSa !== expectedSa) {
+          failures.push(`Wrong deployment service account "${deployerSa}" (expected "${expectedSa}")`);
+        }
+
+        // 1. Service account existence & enabled state
+        if (!process.env.SA_DESC_JSON) {
+          if (isNotFound(process.env.SA_DESC_ERR)) failures.push(`Service account ${deployerSa} does not exist`);
+          else unverified.push(`Unable to describe ${deployerSa} via gcloud`);
+        } else {
+          try {
+            const sa = JSON.parse(process.env.SA_DESC_JSON);
+            if (sa.disabled === true) failures.push(`Service account ${deployerSa} is disabled`);
+            else if (sa.email && sa.email !== deployerSa) failures.push(`Described SA email "${sa.email}" does not match "${deployerSa}"`);
+            else notes.push(`sa=${deployerSa}:enabled`);
+          } catch {
+            failures.push("Service account describe JSON parse failed");
+          }
+        }
+
+        // 2. Keyless WIF check (zero user-managed JSON keys)
+        if (process.env.SA_KEYS_JSON) {
+          try {
+            const keys = JSON.parse(process.env.SA_KEYS_JSON);
+            if (Array.isArray(keys) && keys.length > 0) {
+              failures.push(`Service account ${deployerSa} has ${keys.length} user-managed key(s); keyless WIF is mandatory`);
+            } else {
+              notes.push("user_managed_keys=0");
+            }
+          } catch {
+            unverified.push("Unable to parse service account keys list");
+          }
+        } else if (process.env.SA_KEYS_ERR) {
+          unverified.push("Unable to list user-managed SA keys (missing iam.serviceAccountKeys.list)");
+        }
+
+        // 3. Direct project IAM policy inspection (forbidden broad roles + required least-privilege roles)
+        if (!process.env.PROJ_POLICY_JSON) {
+          unverified.push("Unable to read project IAM policy (missing resourcemanager.projects.getIamPolicy)");
+        } else {
+          try {
+            const pol = JSON.parse(process.env.PROJ_POLICY_JSON);
+            const bindings = Array.isArray(pol?.bindings) ? pol.bindings : [];
+            const member = `serviceAccount:${deployerSa}`;
+            const grantedRoles = bindings
+              .filter(b => Array.isArray(b.members) && b.members.includes(member))
+              .map(b => String(b.role || ""));
+
+            const broadFound = grantedRoles.filter(r =>
+              forbiddenBroadRoles.some(f => f.toLowerCase() === r.toLowerCase())
+            );
+            if (broadFound.length > 0) {
+              failures.push(`Excessive/broad IAM roles granted to ${deployerSa}: ${broadFound.join(", ")}`);
+            }
+
+            const missingRequired = requiredRoles.filter(req => !grantedRoles.includes(req));
+            if (missingRequired.length > 0) {
+              failures.push(`Missing required least-privilege roles on ${deployerSa}: ${missingRequired.join(", ")}`);
+            }
+
+            notes.push(`policy_verification=direct_project_iam_policy; granted_roles=[${grantedRoles.join(",")}]`);
+          } catch {
+            failures.push("Project IAM policy JSON parse failed");
+          }
+        }
+
+        // 4. Workflow keyless identity check
+        if (process.env.WF_FILE && fs.existsSync(process.env.WF_FILE)) {
+          const wf = fs.readFileSync(process.env.WF_FILE, "utf8");
+          if (/credentials_json/i.test(wf)) {
+            failures.push("Governed workflow uses static credentials_json key");
+          }
+        }
+
+        if (failures.length > 0) {
+          console.log("FAIL|" + failures.join("; "));
+        } else if (unverified.length > 0) {
+          console.log("UNVERIFIED|" + unverified.join("; "));
+        } else {
+          console.log("PASS|" + notes.join("; "));
+        }
+      '
+    )"
+
+    D2_STATUS="${D2_EVAL%%|*}"
+    D2_MSG="${D2_EVAL#*|}"
+    if [ "${D2_STATUS}" = "PASS" ]; then
+      record_check "D2" "D" "Least-privilege deployer service account IAM (${DEPLOYER_SA})" "PASS" \
+        "${D2_MSG}" \
+        "Deployer SA enabled, zero user keys, no broad roles, required least-privilege roles present" \
+        "gcloud:iam service-accounts+projects get-iam-policy" "None"
+    elif [ "${D2_STATUS}" = "FAIL" ]; then
+      record_check "D2" "D" "Least-privilege deployer service account IAM (${DEPLOYER_SA})" "FAIL" \
+        "${D2_MSG}" \
+        "Deployer SA enabled, zero user keys, no broad roles, required least-privilege roles present" \
+        "gcloud:iam service-accounts+projects get-iam-policy" "Remediate IAM bindings/keys on ${DEPLOYER_SA} via governed least-privilege IAM change"
     else
-      record_check "D2" "D" "Least-privilege deployer service account active (${DEPLOYER_SA})" "UNVERIFIED" \
-        "Unable to describe ${DEPLOYER_SA} via gcloud" \
-        "Service account active" \
-        "gcloud:iam service-accounts" "Authenticate gcloud with read-only IAM viewer role"
+      record_check "D2" "D" "Least-privilege deployer service account IAM (${DEPLOYER_SA})" "UNVERIFIED" \
+        "${D2_MSG}" \
+        "Deployer SA enabled, zero user keys, no broad roles, required least-privilege roles present" \
+        "gcloud:iam service-accounts+projects get-iam-policy" "Authenticate gcloud with read-only IAM & Resource Manager viewer permissions"
     fi
   fi
 fi
@@ -416,13 +715,15 @@ fi
 # SECTION E — Migration 059 Artifact Integrity & Live PostgreSQL Control Plane
 # =============================================================================
 M059_FILE="${REPO_ROOT}/src/db/migrations/059_cs_iime_governed_execution_capacity_and_cost.sql"
+M059_SHA=""
 
 if [ -f "${M059_FILE}" ] \
    && grep -q "fk_cs_iime_route_placement_ownership" "${M059_FILE}" \
    && grep -q "claimed_by_run_id" "${M059_FILE}" \
    && grep -q "source_record_id" "${M059_FILE}" \
    && grep -q "verification_evidence" "${M059_FILE}"; then
-  M059_SHA="$(sha256sum "${M059_FILE}" 2>/dev/null | awk '{print $1}' || shasum -a 256 "${M059_FILE}" | awk '{print $1}')"
+  # Compute exact SHA-256 matching server/db/migrations.ts: createHash('sha256').update(readFileSync(f, 'utf8')).digest('hex')
+  M059_SHA="$(M059_FILE="${M059_FILE}" node -e 'const fs=require("node:fs"),c=require("node:crypto");process.stdout.write(c.createHash("sha256").update(fs.readFileSync(process.env.M059_FILE,"utf8")).digest("hex"));')"
   record_check "E1" "E" "Migration 059 SQL artifact present with hardened schema constraints" "PASS" \
     "Present (sha256=${M059_SHA})" \
     "Migration 059 present with claim, route ownership FK, TLS evidence, and billing dedup columns" \
@@ -434,33 +735,72 @@ else
     "static:${M059_FILE}" "Restore hardened src/db/migrations/059_cs_iime_governed_execution_capacity_and_cost.sql"
 fi
 
-if ! skip_if_local_dev "E2" "E" "Live PostgreSQL database has applied Migration 059" \
-     "schema_migrations contains version 59 with matching checksum" \
-     "psql:DATABASE_URL" \
-     "Apply Migration 059 against staging/production PostgreSQL via authoritative migration runner"; then
-  if [ -z "${DATABASE_URL:-}" ] || ! command -v psql >/dev/null 2>&1; then
-    record_check "E2" "E" "Live PostgreSQL database has applied Migration 059" "UNVERIFIED" \
-      "DATABASE_URL or psql CLI unavailable in this shell" \
-      "schema_migrations version 59 applied" \
+if ! skip_if_local_dev "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" \
+     "control_plane.schema_migrations has exactly 1 applied row for version 59 matching sha256=${M059_SHA:-unknown}" \
+     "psql:control_plane.schema_migrations" \
+     "Apply Migration 059 via authoritative runner (never rewrite applied migrations to hide checksum mismatch)"; then
+  if [ -z "${M059_SHA}" ]; then
+    record_check "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" "FAIL" \
+      "Cannot compare live checksum because authoritative local Migration 059 SQL file is missing/invalid" \
+      "Authoritative local Migration 059 checksum available and matched in control_plane.schema_migrations" \
+      "static:${M059_FILE}" "Restore authoritative Migration 059 file before checking live DB"
+  elif [ -z "${DATABASE_URL:-}" ] || ! command -v psql >/dev/null 2>&1; then
+    record_check "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" "UNVERIFIED" \
+      "DATABASE_URL or psql CLI unavailable in this shell (expected sha256=${M059_SHA})" \
+      "control_plane.schema_migrations version 59 status=applied checksum=${M059_SHA}" \
       "env:DATABASE_URL" "Run readiness gate with read-only DATABASE_URL and psql installed"
   else
-    if M59_ROW="$(psql "${DATABASE_URL}" -tAc "SELECT version FROM schema_migrations WHERE version = 59 LIMIT 1;" 2>/dev/null)"; then
-      if [ "${M59_ROW}" = "59" ]; then
-        record_check "E2" "E" "Live PostgreSQL database has applied Migration 059" "PASS" \
-          "schema_migrations version 59 verified in live PostgreSQL" \
-          "schema_migrations version 59 applied" \
-          "psql:schema_migrations" "None"
+    if M59_ROWS="$(psql "${DATABASE_URL}" -tAF '|' -c "SELECT version, status, checksum FROM control_plane.schema_migrations WHERE version = 59;" 2>/dev/null)"; then
+      E2_EVAL="$(
+        M59_ROWS="${M59_ROWS}" \
+        M059_SHA="${M059_SHA}" \
+        node -e '
+          const expected = (process.env.M059_SHA || "").trim().toLowerCase();
+          const lines = (process.env.M59_ROWS || "")
+            .split(/\r?\n/)
+            .map(l => l.trim())
+            .filter(Boolean);
+          if (lines.length === 0) {
+            console.log(`FAIL|Migration 059 is unapplied (0 rows in control_plane.schema_migrations; expected sha256=${expected})`);
+          } else if (lines.length > 1) {
+            console.log(`FAIL|Duplicate Migration 059 records detected in control_plane.schema_migrations (row_count=${lines.length})`);
+          } else {
+            const parts = lines[0].split("|");
+            const ver = (parts[0] || "").trim();
+            const status = (parts[1] || "").trim();
+            const recorded = (parts[2] || "").trim().toLowerCase();
+            if (ver !== "59") {
+              console.log(`FAIL|Unexpected migration version returned (${ver})`);
+            } else if (status !== "applied") {
+              console.log(`FAIL|Migration 059 status is "${status}" (expected "applied")`);
+            } else if (!/^[0-9a-f]{64}$/.test(recorded)) {
+              console.log(`FAIL|Migration 059 recorded checksum "${recorded}" is missing or invalid 64-hex SHA-256`);
+            } else if (recorded !== expected) {
+              console.log(`FAIL|Migration 059 checksum mismatch (recorded=${recorded}, expected=${expected})`);
+            } else {
+              console.log(`PASS|control_plane.schema_migrations version=59 status=applied checksum=${recorded} (exact SHA-256 match)`);
+            }
+          }
+        '
+      )"
+      E2_STATUS="${E2_EVAL%%|*}"
+      E2_MSG="${E2_EVAL#*|}"
+      if [ "${E2_STATUS}" = "PASS" ]; then
+        record_check "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" "PASS" \
+          "${E2_MSG}" \
+          "control_plane.schema_migrations version=59 status=applied checksum=${M059_SHA}" \
+          "psql:control_plane.schema_migrations" "None"
       else
-        record_check "E2" "E" "Live PostgreSQL database has applied Migration 059" "FAIL" \
-          "Migration 059 not yet recorded in schema_migrations" \
-          "schema_migrations version 59 applied" \
-          "psql:schema_migrations" "Run authoritative migration runner to apply Migration 059"
+        record_check "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" "FAIL" \
+          "${E2_MSG}" \
+          "control_plane.schema_migrations version=59 status=applied checksum=${M059_SHA}" \
+          "psql:control_plane.schema_migrations" "Apply Migration 059 via authoritative runner or investigate checksum drift without rewriting applied SQL"
       fi
     else
-      record_check "E2" "E" "Live PostgreSQL database has applied Migration 059" "UNVERIFIED" \
-        "Could not query schema_migrations via psql" \
-        "schema_migrations version 59 applied" \
-        "psql:DATABASE_URL" "Verify network connectivity and read-only DB credentials"
+      record_check "E2" "E" "Live PostgreSQL Migration 059 applied with matching SHA-256 checksum" "UNVERIFIED" \
+        "Could not connect to PostgreSQL or query control_plane.schema_migrations via psql" \
+        "control_plane.schema_migrations version=59 status=applied checksum=${M059_SHA}" \
+        "psql:DATABASE_URL" "Verify network connectivity and read-only PostgreSQL credentials"
     fi
   fi
 fi
@@ -607,20 +947,64 @@ else
     "static:${CAP_FILE}" "Implement GcpBillingExportAdapter and reject untrusted gcp_billing_export labels"
 fi
 
-if ! skip_if_local_dev "I2" "I" "Live BigQuery GCP Billing Export configuration" \
-     "GCP_BILLING_BQ_PROJECT_ID, GCP_BILLING_BQ_DATASET, and GCP_BILLING_BQ_TABLE configured" \
-     "env:GCP_BILLING_BQ_*" \
-     "Enable BigQuery Cloud Billing Export and configure GCP_BILLING_BQ_PROJECT_ID, DATASET, and TABLE"; then
-  if [ -n "${GCP_BILLING_BQ_PROJECT_ID:-}" ] && [ -n "${GCP_BILLING_BQ_DATASET:-}" ] && [ -n "${GCP_BILLING_BQ_TABLE:-}" ]; then
-    record_check "I2" "I" "Live BigQuery GCP Billing Export configuration" "PASS" \
-      "BigQuery export table configured (${GCP_BILLING_BQ_PROJECT_ID}.${GCP_BILLING_BQ_DATASET}.${GCP_BILLING_BQ_TABLE})" \
-      "All 3 GCP_BILLING_BQ_* variables set" \
-      "env:GCP_BILLING_BQ_*" "None"
+if ! skip_if_local_dev "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" \
+     "Canonical GCP_BILLING_EXPORT_PROJECT_ID, GCP_BILLING_EXPORT_DATASET, and GCP_BILLING_EXPORT_TABLE configured and verified readable via BigQuery API" \
+     "env:GCP_BILLING_EXPORT_*+bigquery" \
+     "Configure canonical GCP_BILLING_EXPORT_* variables and verify authenticated read-only BigQuery table access"; then
+  if [ -z "${GCP_BILLING_EXPORT_PROJECT_ID:-}" ] || [ -z "${GCP_BILLING_EXPORT_DATASET:-}" ] || [ -z "${GCP_BILLING_EXPORT_TABLE:-}" ]; then
+    if [ -n "${GCP_BILLING_BQ_PROJECT_ID:-}" ] || [ -n "${GCP_BILLING_BQ_DATASET:-}" ] || [ -n "${GCP_BILLING_BQ_TABLE:-}" ]; then
+      record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "FAIL" \
+        "Legacy GCP_BILLING_BQ_* variables detected without canonical GCP_BILLING_EXPORT_PROJECT_ID / DATASET / TABLE" \
+        "Canonical GCP_BILLING_EXPORT_* variables configured and verified" \
+        "env:GCP_BILLING_EXPORT_*" "Rename GCP_BILLING_BQ_* variables to canonical GCP_BILLING_EXPORT_PROJECT_ID, GCP_BILLING_EXPORT_DATASET, and GCP_BILLING_EXPORT_TABLE"
+    else
+      record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "UNVERIFIED" \
+        "Canonical GCP_BILLING_EXPORT_PROJECT_ID / DATASET / TABLE environment variables are not set in this shell" \
+        "Canonical GCP_BILLING_EXPORT_* variables configured and BigQuery table verified" \
+        "env:GCP_BILLING_EXPORT_*" "Enable Cloud Billing Export to BigQuery and supply GCP_BILLING_EXPORT_PROJECT_ID, GCP_BILLING_EXPORT_DATASET, and GCP_BILLING_EXPORT_TABLE"
+    fi
+  elif ! [[ "${GCP_BILLING_EXPORT_PROJECT_ID}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] \
+       || ! [[ "${GCP_BILLING_EXPORT_DATASET}" =~ ^[A-Za-z0-9_]{1,128}$ ]] \
+       || ! [[ "${GCP_BILLING_EXPORT_TABLE}" =~ ^[A-Za-z0-9_]{1,128}$ ]]; then
+    record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "FAIL" \
+      "One or more GCP_BILLING_EXPORT_* values failed strict GCP/BigQuery identifier validation" \
+      "Valid GCP project ID and BigQuery dataset/table identifiers" \
+      "env:GCP_BILLING_EXPORT_*" "Fix malformed GCP_BILLING_EXPORT_PROJECT_ID / DATASET / TABLE values"
+  elif [ "${OFFLINE_MODE}" = "true" ]; then
+    record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "UNVERIFIED" \
+      "Canonical variables set (${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE}), but live BigQuery verification skipped (--offline)" \
+      "Canonical GCP_BILLING_EXPORT_* configured and BigQuery table verified readable" \
+      "offline:bigquery" "Re-run without --offline using authenticated GCP credentials to verify live BigQuery table connectivity"
   else
-    record_check "I2" "I" "Live BigQuery GCP Billing Export configuration" "UNVERIFIED" \
-      "BigQuery billing export environment variables are not set in this shell" \
-      "GCP_BILLING_BQ_PROJECT_ID, GCP_BILLING_BQ_DATASET, and GCP_BILLING_BQ_TABLE configured" \
-      "env:GCP_BILLING_BQ_*" "Configure Cloud Billing Export to BigQuery and supply GCP_BILLING_BQ_* env vars"
+    BQ_TOKEN="${GCP_TELEMETRY_ACCESS_TOKEN:-}"
+    if [ -z "${BQ_TOKEN}" ] && command -v gcloud >/dev/null 2>&1; then
+      BQ_TOKEN="$(gcloud auth print-access-token 2>/dev/null || true)"
+    fi
+    if [ -z "${BQ_TOKEN}" ] || ! command -v curl >/dev/null 2>&1; then
+      record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "UNVERIFIED" \
+        "Canonical variables set (${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE}), but no authenticated GCP token or curl available to verify live BigQuery access" \
+        "Authenticated read-only BigQuery table check returns HTTP 200" \
+        "env:GCP_BILLING_EXPORT_*" "Authenticate gcloud or supply GCP_TELEMETRY_ACCESS_TOKEN to verify live BigQuery billing export connectivity"
+    else
+      BQ_URL="https://bigquery.googleapis.com/bigquery/v2/projects/${GCP_BILLING_EXPORT_PROJECT_ID}/datasets/${GCP_BILLING_EXPORT_DATASET}/tables/${GCP_BILLING_EXPORT_TABLE}"
+      BQ_HTTP="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 -H "Authorization: Bearer ${BQ_TOKEN}" -H "Accept: application/json" "${BQ_URL}" 2>/dev/null || echo "000")"
+      if [ "${BQ_HTTP}" = "200" ]; then
+        record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "PASS" \
+          "Canonical GCP_BILLING_EXPORT_* verified readable via BigQuery API (${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE}, HTTP 200)" \
+          "Canonical GCP_BILLING_EXPORT_* configured and BigQuery table readable (HTTP 200)" \
+          "bigquery:${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE}" "None"
+      elif [ "${BQ_HTTP}" = "000" ]; then
+        record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "UNVERIFIED" \
+          "Canonical variables set, but BigQuery API unreachable from current shell (HTTP 000)" \
+          "Authenticated read-only BigQuery table check returns HTTP 200" \
+          "bigquery:network" "Run readiness check from a network with outbound HTTPS access to bigquery.googleapis.com"
+      else
+        record_check "I2" "I" "Live BigQuery GCP Billing Export configuration & connectivity" "FAIL" \
+          "BigQuery billing export table verification failed for ${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE} (HTTP ${BQ_HTTP})" \
+          "Authenticated read-only BigQuery table check returns HTTP 200" \
+          "bigquery:${GCP_BILLING_EXPORT_PROJECT_ID}.${GCP_BILLING_EXPORT_DATASET}.${GCP_BILLING_EXPORT_TABLE}" "Verify BigQuery billing export table exists and service account holds roles/bigquery.dataViewer"
+      fi
+    fi
   fi
 fi
 
