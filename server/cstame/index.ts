@@ -1,3 +1,4 @@
+export * from './config';
 export * from './distributedCoordinator';
 export * from './repository';
 export * from './policyEngine';
@@ -5,5 +6,8 @@ export * from './applicationRouter';
 export * from './workloadScheduler';
 export * from './noisyNeighbourEngine';
 export * from './trafficIntelligence';
+export * from './cloudSqlTelemetry';
+export * from './billingIntegration';
 export * from './trafficGovernanceManager';
+export * from './requestPathMiddleware';
 export * from './routes';

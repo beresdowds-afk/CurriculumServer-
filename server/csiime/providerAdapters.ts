@@ -39,19 +39,17 @@ import {
   type DomainRegistrarAdapter
 } from '../domains/registrarAdapters';
 import { FORBIDDEN_BROAD_IAM_ROLES } from './authorizationGovernance';
+import {
+  CsIimeGcpResourceAdapterRegistry,
+  GcpRestTransport,
+  stripSensitiveGcpFields,
+  type GcpAccessTokenProvider
+} from './gcpResourceAdapters';
 import { sha256Hex } from './ledgerRepository';
 
-export type GcpAccessTokenProvider = () => Promise<string | null>;
+export type { GcpAccessTokenProvider };
 
 const SAFE_GCP_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-function assertSafeGcpIdentifier(value: string, label: string): string {
-  const trimmed = value.trim();
-  if (!SAFE_GCP_SEGMENT.test(trimmed)) {
-    throw new Error(`Invalid GCP ${label} identifier '${trimmed}'.`);
-  }
-  return encodeURIComponent(trimmed);
-}
 
 /**
  * Default token provider: checks GCP_ACCESS_TOKEN or GCE/Cloud Run metadata server
@@ -81,106 +79,54 @@ export const defaultGcpAccessTokenProvider: GcpAccessTokenProvider = async () =>
 };
 
 /**
- * 1. GCP REST Infrastructure Adapter (Fail-Closed, Zero SSRF, Metadata-Only Secrets).
+ * 1. GCP REST Infrastructure Adapter (Fail-Closed, Zero SSRF, Official Endpoints,
+ *    LRO Polling, Authoritative Independent Verification, Metadata-Only Secrets).
  */
 export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
   readonly providerId: CsIimeProviderId;
-  readonly adapterVersion = '1.0.0-gcp-rest';
+  readonly adapterVersion = '2.0.0-gcp-rest';
   readonly supportedResourceTypes: readonly CsIimeResourceType[] = [
     'gcp_project',
+    'cloud_billing_association',
+    'project_api_service',
     'service_account',
     'iam_binding',
     'cloud_sql_instance',
+    'cloud_sql_user',
+    'postgresql_database',
     'storage_bucket',
     'cloud_run_service',
     'cloud_run_job',
     'artifact_registry_repository',
+    'wif_pool',
     'pubsub_topic',
     'secret_metadata'
   ];
+
+  public readonly transport: GcpRestTransport;
+  public readonly resourceAdapters: CsIimeGcpResourceAdapterRegistry;
+  private readonly tokenProvider: GcpAccessTokenProvider;
 
   constructor(
     options?: {
       providerId?: CsIimeProviderId;
       tokenProvider?: GcpAccessTokenProvider;
       fetchImpl?: typeof fetch;
+      lroPollIntervalMs?: number;
+      lroMaxPolls?: number;
+      sleepImpl?: (ms: number) => Promise<void>;
     }
   ) {
     this.providerId = options?.providerId ?? 'gcp';
     this.tokenProvider = options?.tokenProvider ?? defaultGcpAccessTokenProvider;
-    this.fetchImpl = options?.fetchImpl ?? fetch;
-  }
-
-  private readonly tokenProvider: GcpAccessTokenProvider;
-  private readonly fetchImpl: typeof fetch;
-
-  /**
-   * Builds a strictly hardcoded https://*.googleapis.com URL for the given resource type.
-   * Never accepts arbitrary caller URLs.
-   */
-  private buildResourceReadUrl(
-    projectId: string,
-    region: string,
-    resourceType: CsIimeResourceType,
-    resourceIdentifier: string
-  ): string {
-    const p = assertSafeGcpIdentifier(projectId, 'projectId');
-    const r = assertSafeGcpIdentifier(region || 'europe-west1', 'region');
-    const id = assertSafeGcpIdentifier(resourceIdentifier, 'resourceIdentifier');
-
-    switch (resourceType) {
-      case 'gcp_project':
-        return `https://cloudresourcemanager.googleapis.com/v3/projects/${p}`;
-      case 'service_account':
-        return `https://iam.googleapis.com/v1/projects/${p}/serviceAccounts/${id}`;
-      case 'iam_binding':
-        return `https://cloudresourcemanager.googleapis.com/v3/projects/${p}:getIamPolicy`;
-      case 'cloud_sql_instance':
-        return `https://sqladmin.googleapis.com/v1/projects/${p}/instances/${id}`;
-      case 'storage_bucket':
-        return `https://storage.googleapis.com/storage/v1/b/${id}`;
-      case 'cloud_run_service':
-        return `https://run.googleapis.com/v2/projects/${p}/locations/${r}/services/${id}`;
-      case 'cloud_run_job':
-        return `https://run.googleapis.com/v2/projects/${p}/locations/${r}/jobs/${id}`;
-      case 'artifact_registry_repository':
-        return `https://artifactregistry.googleapis.com/v1/projects/${p}/locations/${r}/repositories/${id}`;
-      case 'pubsub_topic':
-        return `https://pubsub.googleapis.com/v1/projects/${p}/topics/${id}`;
-      case 'secret_metadata':
-        // Strictly metadata endpoint — NEVER /versions/*:access
-        return `https://secretmanager.googleapis.com/v1/projects/${p}/secrets/${id}`;
-      default:
-        throw new Error(`Unsupported GCP resource type '${resourceType}'.`);
-    }
-  }
-
-  private async gcpRequest(
-    url: string,
-    init: { method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: Record<string, unknown> }
-  ): Promise<{ ok: boolean; status: number; body: Record<string, any>; unavailable?: boolean }> {
-    const token = await this.tokenProvider();
-    if (!token) {
-      return {
-        ok: false,
-        status: 503,
-        body: { error: 'PROVIDER_UNAVAILABLE: No authenticated GCP OAuth2 access token provider is configured.' },
-        unavailable: true
-      };
-    }
-
-    const response = await this.fetchImpl(url, {
-      method: init.method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      ...(init.body ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(15_000)
+    this.transport = new GcpRestTransport({
+      tokenProvider: this.tokenProvider,
+      fetchImpl: options?.fetchImpl,
+      lroPollIntervalMs: options?.lroPollIntervalMs,
+      lroMaxPolls: options?.lroMaxPolls,
+      sleepImpl: options?.sleepImpl
     });
-
-    const parsed = (await response.json().catch(() => ({}))) as Record<string, any>;
-    return { ok: response.ok, status: response.status, body: parsed };
+    this.resourceAdapters = new CsIimeGcpResourceAdapterRegistry(this.transport);
   }
 
   async discover(input: {
@@ -190,21 +136,28 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
     resourceIdentifier?: string;
     tenantId?: string | null;
   }): Promise<CsIimeDiscoveredResource[]> {
+    const adapter = this.resourceAdapters.get(input.resourceType);
+    if (!adapter) {
+      throw new Error(`Unsupported GCP resource type '${input.resourceType}'.`);
+    }
     const targetId = input.resourceIdentifier || input.projectId;
-    const url = this.buildResourceReadUrl(input.projectId, input.region, input.resourceType, targetId);
-    const method = input.resourceType === 'iam_binding' ? 'POST' : 'GET';
-    const resp = await this.gcpRequest(url, { method });
-    if (resp.unavailable) {
+    const state = await adapter.discover({
+      projectId: input.projectId,
+      region: input.region || 'europe-west1',
+      resourceIdentifier: targetId,
+      expectedConfiguration: {}
+    });
+    if (state.unavailable) {
       throw new Error('PROVIDER_UNAVAILABLE: Live GCP discovery requires authenticated GCP credentials.');
     }
-    if (resp.status === 404) {
+    if (!state.exists || !state.state) {
+      if (state.httpStatus && state.httpStatus !== 404 && state.httpStatus >= 400) {
+        throw new Error(`GCP discovery failed with HTTP ${state.httpStatus} for ${input.resourceType}/${targetId}.`);
+      }
       return [];
     }
-    if (!resp.ok) {
-      throw new Error(`GCP discovery failed with HTTP ${resp.status} for ${input.resourceType}/${targetId}.`);
-    }
 
-    const observedConfig = this.stripSensitiveFields(resp.body);
+    const observedConfig = stripSensitiveGcpFields(state.state);
     const labels = (observedConfig.labels as Record<string, string> | undefined) ?? {};
     const observedTenantId = labels['curriculum-tenant-id'] ?? labels['tenant_id'] ?? null;
     const ownershipVerified = Boolean(
@@ -226,26 +179,14 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
         currentConfiguration: observedConfig,
         desiredConfigHash: null,
         observedConfigHash: sha256Hex(observedConfig),
-        lifecycleStatus: String(observedConfig.state || observedConfig.lifecycleState || 'ACTIVE'),
+        lifecycleStatus: state.lifecycleState,
         verificationLevel: 'provider_observed',
         discoveredAt: new Date().toISOString(),
         lastVerifiedAt: null,
-        evidenceSource: `gcp_rest:${this.adapterVersion}`,
-        evidenceRef: url
+        evidenceSource: `gcp_rest:${adapter.adapterVersion}`,
+        evidenceRef: state.endpointCalled
       }
     ];
-  }
-
-  private stripSensitiveFields(obj: Record<string, any>): Record<string, unknown> {
-    const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      if (/(?:payload|password|secretValue|privateKeyData|access_token)/i.test(k)) {
-        clean[k] = '[REDACTED]';
-      } else {
-        clean[k] = v;
-      }
-    }
-    return clean;
   }
 
   async validate(step: CsIimePlanStepSpec, _context: CsIimeProviderAdapterContext): Promise<{ valid: boolean; errors: string[] }> {
@@ -253,7 +194,8 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
     if (!this.supportedResourceTypes.includes(step.resourceType)) {
       errors.push(`Resource type '${step.resourceType}' is not supported by ${this.adapterVersion}.`);
     }
-    if (!SAFE_GCP_SEGMENT.test(step.resourceIdentifier.trim())) {
+    const idTrimmed = step.resourceIdentifier.trim();
+    if (!idTrimmed || (!SAFE_GCP_SEGMENT.test(idTrimmed) && !/^[a-zA-Z0-9._/@:-]{1,256}$/.test(idTrimmed))) {
       errors.push(`Invalid resourceIdentifier '${step.resourceIdentifier}'.`);
     }
     if (step.resourceType === 'iam_binding') {
@@ -266,6 +208,7 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
   }
 
   async plan(step: CsIimePlanStepSpec, _context: CsIimeProviderAdapterContext) {
+    const resourceAdapter = this.resourceAdapters.get(step.resourceType);
     const action = step.operation === 'decommission'
       ? 'decommission' as const
       : step.operation === 'verify'
@@ -275,9 +218,9 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
           : 'create' as const;
     return {
       action,
-      summary: `${action.toUpperCase()} ${step.resourceType} '${step.resourceIdentifier}' via ${this.adapterVersion}`,
+      summary: `${action.toUpperCase()} ${step.resourceType} '${step.resourceIdentifier}' via ${resourceAdapter?.adapterVersion ?? this.adapterVersion}`,
       expectedConfigHash: sha256Hex(step.expectedConfiguration),
-      rollbackSupported: step.rollbackSupported && !['gcp_project', 'cloud_sql_instance'].includes(step.resourceType)
+      rollbackSupported: step.rollbackSupported && Boolean(resourceAdapter?.reversible)
     };
   }
 
@@ -307,67 +250,110 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
       };
     }
 
-    const url = this.buildResourceReadUrl(context.projectId, context.region, step.resourceType, step.resourceIdentifier);
-    const method: 'POST' | 'PATCH' | 'DELETE' | 'GET' =
-      step.operation === 'decommission'
-        ? 'DELETE'
-        : step.operation === 'update' || step.operation === 'configure'
-          ? 'PATCH'
-          : step.operation === 'verify' || step.operation === 'discover'
-            ? 'GET'
-            : 'POST';
-
-    try {
-      const resp = await this.gcpRequest(url, {
-        method,
-        ...(method !== 'GET' && method !== 'DELETE' ? { body: step.expectedConfiguration } : {})
-      });
-      if (resp.status === 409 && step.operation === 'create') {
-        // Idempotent resource already exists — require independent verification
-        return {
-          status: 'PROVIDER_ACCEPTED',
-          providerOperationId: `existing:${step.resourceIdentifier}`,
-          providerResourceId: step.resourceIdentifier,
-          outputReference: url,
-          retryable: false,
-          metadata: { idempotentExisting: true }
-        };
-      }
-      if (!resp.ok) {
-        const retryable = resp.status === 429 || resp.status >= 500;
-        return {
-          status: 'FAILED',
-          providerOperationId: null,
-          providerResourceId: null,
-          outputReference: null,
-          retryable,
-          errorCode: `GCP_HTTP_${resp.status}`,
-          errorMessage: redactSensitiveOutput(`GCP provider returned HTTP ${resp.status} for ${step.resourceType}/${step.resourceIdentifier}.`),
-          metadata: { httpStatus: resp.status }
-        };
-      }
+    const adapter = this.resourceAdapters.get(step.resourceType);
+    if (!adapter) {
       return {
-        status: 'PROVIDER_ACCEPTED',
-        providerOperationId: String(resp.body.name || resp.body.id || `op:${context.executionId}:${step.stepKey}`),
-        providerResourceId: step.resourceIdentifier,
-        outputReference: url,
-        retryable: false,
-        metadata: { httpStatus: resp.status }
-      };
-    } catch (err: unknown) {
-      // Network timeout or ambiguous transport drop -> RECONCILIATION_REQUIRED
-      const msg = err instanceof Error ? err.message : 'Ambiguous GCP provider transport error.';
-      return {
-        status: 'RECONCILIATION_REQUIRED',
+        status: 'FAILED',
         providerOperationId: null,
-        providerResourceId: step.resourceIdentifier,
-        outputReference: url,
-        retryable: true,
-        errorCode: 'PROVIDER_AMBIGUOUS_OUTCOME',
-        errorMessage: redactSensitiveOutput(msg),
-        metadata: { ambiguous: true }
+        providerResourceId: null,
+        outputReference: null,
+        retryable: false,
+        errorCode: 'UNSUPPORTED_RESOURCE_TYPE',
+        errorMessage: `No GCP resource adapter registered for '${step.resourceType}'.`,
+        metadata: {}
       };
     }
+
+    const adapterInput = {
+      projectId: context.projectId,
+      region: context.region,
+      resourceIdentifier: step.resourceIdentifier,
+      expectedConfiguration: step.expectedConfiguration,
+      idempotencyKey: context.idempotencyKey,
+      dryRun: false
+    };
+
+    if (step.operation === 'verify' || step.operation === 'discover') {
+      const state = await adapter.getState(adapterInput);
+      if (state.unavailable) {
+        return {
+          status: 'UNAVAILABLE',
+          providerOperationId: null,
+          providerResourceId: null,
+          outputReference: state.endpointCalled,
+          retryable: true,
+          errorCode: 'PROVIDER_UNAVAILABLE',
+          errorMessage: state.errorMessage || 'GCP unavailable.',
+          metadata: { httpStatus: 503 }
+        };
+      }
+      return {
+        status: state.exists ? 'PROVIDER_ACCEPTED' : 'FAILED',
+        providerOperationId: `read:${context.executionId}:${step.stepKey}`,
+        providerResourceId: state.providerResourceId ?? step.resourceIdentifier,
+        outputReference: state.endpointCalled,
+        retryable: false,
+        ...(state.exists ? {} : { errorCode: 'GCP_NOT_FOUND', errorMessage: `Resource '${step.resourceIdentifier}' not found.` }),
+        metadata: { httpStatus: state.httpStatus, lifecycleState: state.lifecycleState }
+      };
+    }
+
+    const outcome = step.operation === 'decommission'
+      ? await adapter.delete(adapterInput)
+      : step.operation === 'update' || step.operation === 'configure'
+        ? await adapter.mutate(adapterInput)
+        : await adapter.create(adapterInput);
+
+    if (outcome.status === 'UNAVAILABLE') {
+      return {
+        status: 'UNAVAILABLE',
+        providerOperationId: null,
+        providerResourceId: null,
+        outputReference: outcome.endpointCalled,
+        retryable: true,
+        errorCode: outcome.errorCode ?? 'PROVIDER_UNAVAILABLE',
+        errorMessage: outcome.errorMessage ?? 'GCP credentials unavailable.',
+        metadata: { httpStatus: outcome.httpStatus }
+      };
+    }
+    if (outcome.status === 'AMBIGUOUS' || outcome.status === 'VERIFICATION_PENDING') {
+      return {
+        status: 'RECONCILIATION_REQUIRED',
+        providerOperationId: outcome.providerOperationId,
+        providerResourceId: outcome.providerResourceId ?? step.resourceIdentifier,
+        outputReference: outcome.endpointCalled,
+        retryable: true,
+        errorCode: outcome.errorCode ?? 'RECONCILIATION_REQUIRED',
+        errorMessage: outcome.errorMessage ?? 'Provider operation outcome requires independent verification/reconciliation.',
+        metadata: { httpStatus: outcome.httpStatus, lroPolled: outcome.lroPolled, lroState: outcome.lroState }
+      };
+    }
+    if (outcome.status === 'FAILED') {
+      return {
+        status: 'FAILED',
+        providerOperationId: outcome.providerOperationId,
+        providerResourceId: null,
+        outputReference: outcome.endpointCalled,
+        retryable: outcome.retryable,
+        errorCode: outcome.errorCode ?? `GCP_HTTP_${outcome.httpStatus ?? 'ERR'}`,
+        errorMessage: outcome.errorMessage ?? 'GCP mutation failed.',
+        metadata: { httpStatus: outcome.httpStatus, errorCategory: outcome.errorCategory }
+      };
+    }
+    return {
+      status: 'PROVIDER_ACCEPTED',
+      providerOperationId: outcome.providerOperationId ?? `op:${context.executionId}:${step.stepKey}`,
+      providerResourceId: outcome.providerResourceId ?? step.resourceIdentifier,
+      outputReference: outcome.endpointCalled,
+      retryable: false,
+      metadata: {
+        httpStatus: outcome.httpStatus,
+        httpMethod: outcome.httpMethod,
+        idempotentExisting: outcome.status === 'ALREADY_EXISTS',
+        lroPolled: outcome.lroPolled ?? false,
+        lroState: outcome.lroState ?? null
+      }
+    };
   }
 
   async verify(
@@ -376,55 +362,43 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
     providerResourceId?: string | null
   ): Promise<CsIimeVerificationEvidence> {
     const resourceId = providerResourceId || step.resourceIdentifier;
-    const verifiedAt = new Date().toISOString();
-    try {
-      const observed = await this.discover({
-        projectId: context.projectId,
-        region: context.region,
-        resourceType: step.resourceType,
-        resourceIdentifier: resourceId,
-        tenantId: context.tenantId
-      });
-      const exists = observed.length > 0;
-      const checks = [
-        {
-          check: 'provider_resource_exists',
-          passed: exists,
-          detail: exists
-            ? `Independently observed ${step.resourceType} '${resourceId}' in project '${context.projectId}'.`
-            : `Resource ${step.resourceType} '${resourceId}' was NOT found in project '${context.projectId}'.`
-        }
-      ];
-      if (exists && step.resourceType === 'storage_bucket') {
-        const cfg = observed[0].currentConfiguration as Record<string, any>;
-        const ubla = Boolean(cfg.iamConfiguration?.uniformBucketLevelAccess?.enabled);
-        const pap = cfg.iamConfiguration?.publicAccessPrevention === 'enforced';
-        checks.push(
-          {
-            check: 'uniform_bucket_level_access',
-            passed: ubla,
-            detail: ubla ? 'Uniform bucket-level access is enabled.' : 'Uniform bucket-level access is NOT enabled.'
-          },
-          {
-            check: 'public_access_prevention_enforced',
-            passed: pap,
-            detail: pap ? 'Public access prevention is enforced.' : 'Public access prevention is NOT enforced.'
-          }
-        );
-      }
-      const verified = checks.every(c => c.passed);
+    const adapter = this.resourceAdapters.get(step.resourceType);
+    if (!adapter) {
+      const verifiedAt = new Date().toISOString();
+      const checks = [{ check: 'adapter_registered', passed: false, detail: `No GCP verifier for '${step.resourceType}'.` }];
       return {
-        verified,
+        verified: false,
         verifier: this.adapterVersion,
         verifiedAt,
         resourceIdentifier: resourceId,
-        providerResourceId: exists ? observed[0].resourceIdentifier : null,
-        verificationLevel: verified ? 'independently_verified' : 'provider_observed',
+        providerResourceId: null,
+        verificationLevel: 'recorded',
         checks,
-        observedConfigHash: exists ? observed[0].observedConfigHash : null,
-        evidenceHash: sha256Hex({ resourceId, verified, checks, verifiedAt })
+        observedConfigHash: null,
+        evidenceHash: sha256Hex({ resourceId, verified: false, checks, verifiedAt })
+      };
+    }
+
+    try {
+      const report = await adapter.verify({
+        projectId: context.projectId,
+        region: context.region,
+        resourceIdentifier: resourceId,
+        expectedConfiguration: step.expectedConfiguration
+      });
+      return {
+        verified: report.verified,
+        verifier: report.verifier,
+        verifiedAt: report.verifiedAt,
+        resourceIdentifier: report.resourceIdentifier,
+        providerResourceId: report.providerResourceId,
+        verificationLevel: report.verified ? 'independently_verified' : report.observedState ? 'provider_observed' : 'recorded',
+        checks: report.checks,
+        observedConfigHash: report.observedConfigHash,
+        evidenceHash: report.evidenceHash
       };
     } catch (err: unknown) {
+      const verifiedAt = new Date().toISOString();
       const detail = redactSensitiveOutput(err instanceof Error ? err.message : 'Independent verification failed.');
       const checks = [{ check: 'provider_verification_reachable', passed: false, detail }];
       return {
@@ -483,7 +457,8 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
     context: CsIimeProviderAdapterContext,
     providerResourceId?: string | null
   ): Promise<CsIimeProviderRollbackResult> {
-    if (!step.rollbackSupported || ['gcp_project', 'cloud_sql_instance', 'postgresql_database'].includes(step.resourceType)) {
+    const adapter = this.resourceAdapters.get(step.resourceType);
+    if (!step.rollbackSupported || !adapter || !adapter.reversible) {
       return {
         supported: false,
         rolledBack: false,
@@ -494,34 +469,66 @@ export class GcpRestInfrastructureAdapter implements CsIimeProviderAdapter {
       };
     }
     const targetId = providerResourceId || step.resourceIdentifier;
-    const url = this.buildResourceReadUrl(context.projectId, context.region, step.resourceType, targetId);
-    const resp = await this.gcpRequest(url, { method: 'DELETE' });
-    if (resp.unavailable || !resp.ok) {
+    const outcome = await adapter.delete({
+      projectId: context.projectId,
+      region: context.region,
+      resourceIdentifier: targetId,
+      expectedConfiguration: step.expectedConfiguration
+    });
+    if (outcome.status === 'UNAVAILABLE' || outcome.status === 'FAILED' || outcome.status === 'AMBIGUOUS') {
       return {
         supported: true,
         rolledBack: false,
-        providerOperationId: null,
+        providerOperationId: outcome.providerOperationId,
         status: 'FAILED',
-        detail: `Rollback delete failed for ${step.resourceType}/${targetId} (HTTP ${resp.status}).`,
+        detail: `Rollback delete failed for ${step.resourceType}/${targetId} (${outcome.errorCode ?? outcome.httpStatus}).`,
         forwardRecoveryProcedure: step.recoveryStrategy
       };
     }
     return {
       supported: true,
       rolledBack: true,
-      providerOperationId: String(resp.body.name || `rollback:${targetId}`),
+      providerOperationId: outcome.providerOperationId ?? `rollback:${targetId}`,
       status: 'ROLLED_BACK',
-      detail: `Rolled back ${step.resourceType}/${targetId} via provider API.`,
+      detail: `Rolled back ${step.resourceType}/${targetId} via official Google Cloud REST API.`,
       forwardRecoveryProcedure: 'Resource removed cleanly.'
     };
   }
 
   async getOperationStatus(input: { projectId: string; region: string; providerOperationId: string }) {
-    return {
-      providerOperationId: input.providerOperationId,
-      state: 'UNKNOWN' as const,
-      error: 'Use reconcile() to independently inspect live target resource state.'
-    };
+    const op = (input.providerOperationId || '').trim();
+    if (!op) {
+      return { providerOperationId: op, state: 'UNKNOWN' as const, error: 'Empty operation ID.' };
+    }
+    const service: 'cloudresourcemanager' | 'serviceusage' | 'iam' | 'sqladmin' | 'artifactregistry' | 'run' =
+      op.startsWith('operations/cp.') || op.startsWith('operations/pc.')
+        ? 'cloudresourcemanager'
+        : op.includes('/locations/') && op.includes('/operations/')
+          ? 'artifactregistry'
+          : op.startsWith('operations/')
+            ? 'serviceusage'
+            : 'sqladmin';
+
+    try {
+      const result = await this.transport.pollLongRunningOperation({
+        service,
+        operationName: op,
+        projectId: input.projectId,
+        maxPolls: 1,
+        pollIntervalMs: 0
+      });
+      return {
+        providerOperationId: op,
+        state: result.state,
+        ...(result.errorMessage ? { error: result.errorMessage } : {})
+      };
+    } catch (err: unknown) {
+      return {
+        providerOperationId: op,
+        state: 'UNKNOWN' as const,
+        error: redactSensitiveOutput(err instanceof Error ? err.message : 'Unable to query LRO status.')
+      };
+    }
   }
 }
 

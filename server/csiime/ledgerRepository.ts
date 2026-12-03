@@ -11,14 +11,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import type {
   CsIimeAuditEvent,
   CsIimeCapacitySnapshot,
+  CsIimeConcreteOperationName,
   CsIimeCostAttributionRecord,
   CsIimeDiscoveredResource,
+  CsIimeExecutionCheckpointRecord,
   CsIimeExecutionContract,
   CsIimeExecutionLease,
   CsIimeExecutionPlan,
   CsIimeExecutionRunRecord,
   CsIimeGitHubWorkflowRunRecord,
   CsIimeIamChangeRegisterEntry,
+  CsIimeOperationExecutionRecord,
   CsIimeProjectAuthorizationRecord,
   CsIimeProviderId,
   CsIimeResourceType,
@@ -39,7 +42,8 @@ export class CsIimeLedgerError extends Error {
       | 'LEASE_CONFLICT'
       | 'NOT_FOUND'
       | 'DUPLICATE_IDEMPOTENCY_KEY'
-      | 'CONTROL_PLANE_AUTH_REQUIRED',
+      | 'CONTROL_PLANE_AUTH_REQUIRED'
+      | 'DURABLE_LEDGER_REQUIRED',
     message: string,
     public readonly httpStatus = 409
   ) {
@@ -88,6 +92,8 @@ export interface CsIimeAuditEventInput {
 }
 
 export interface CsIimeLedgerStore {
+  readonly storageBackend: 'postgresql' | 'in_memory';
+
   // Project Authorizations
   saveProjectAuthorization(record: CsIimeProjectAuthorizationRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeProjectAuthorizationRecord>;
   getProjectAuthorization(authorizationId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeProjectAuthorizationRecord | null>;
@@ -154,12 +160,25 @@ export interface CsIimeLedgerStore {
   saveCostAttributionRecord(record: CsIimeCostAttributionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord>;
   hasCostAttributionSourceRecord(sourceRecordId: string, principal?: VerifiedTenantPrincipal): Promise<boolean>;
   listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord[]>;
+
+  // Migration 061: Durable Operation Executions & Recovery Checkpoints
+  saveOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord>;
+  updateOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord>;
+  getOperationExecution(operationExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null>;
+  getOperationExecutionByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null>;
+  listOperationExecutions(filter?: { projectId?: string; tenantId?: string | null; parentWorkflowExecutionId?: string | null; operationName?: CsIimeConcreteOperationName }, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord[]>;
+  saveExecutionCheckpoint(checkpoint: CsIimeExecutionCheckpointRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord>;
+  getExecutionCheckpoint(workflowExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null>;
+  getExecutionCheckpointByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null>;
+  listExecutionCheckpoints(filter?: { projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord[]>;
 }
 
 /**
  * Isolated in-memory implementation for unit/acceptance tests and non-DB dry validation.
+ * NEVER permitted as a silent fallback in production.
  */
 export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
+  readonly storageBackend = 'in_memory' as const;
   private readonly projectAuthorizations = new Map<string, CsIimeProjectAuthorizationRecord>();
   private readonly plans = new Map<string, CsIimeExecutionPlan>();
   private readonly runs = new Map<string, CsIimeExecutionRunRecord>();
@@ -175,6 +194,10 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
   private readonly placements = new Map<string, CsIimeWorkloadPlacementRecord>();
   private readonly routesByHostname = new Map<string, CsIimeTenantWorkloadRoute>();
   private readonly costRecords: CsIimeCostAttributionRecord[] = [];
+  private readonly operationExecutions = new Map<string, CsIimeOperationExecutionRecord>();
+  private readonly operationExecutionByIdempotency = new Map<string, string>();
+  private readonly checkpoints = new Map<string, CsIimeExecutionCheckpointRecord>();
+  private readonly checkpointByIdempotency = new Map<string, string>();
 
   async saveProjectAuthorization(record: CsIimeProjectAuthorizationRecord): Promise<CsIimeProjectAuthorizationRecord> {
     this.projectAuthorizations.set(record.authorizationId, structuredClone(record));
@@ -562,13 +585,111 @@ export class InMemoryCsIimeLedgerStore implements CsIimeLedgerStore {
       .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
       .map(r => structuredClone(r));
   }
+
+  async saveOperationExecution(record: CsIimeOperationExecutionRecord): Promise<CsIimeOperationExecutionRecord> {
+    const existingId = this.operationExecutionByIdempotency.get(record.idempotencyKey);
+    if (existingId && existingId !== record.operationExecutionId) {
+      throw new CsIimeLedgerError(
+        'DUPLICATE_IDEMPOTENCY_KEY',
+        `An operation execution with idempotency key '${record.idempotencyKey}' already exists.`,
+        409
+      );
+    }
+    const clean: CsIimeOperationExecutionRecord = {
+      ...structuredClone(record),
+      sanitizedInput: sanitizeAuditDetails(record.sanitizedInput)
+    };
+    this.operationExecutions.set(clean.operationExecutionId, clean);
+    this.operationExecutionByIdempotency.set(clean.idempotencyKey, clean.operationExecutionId);
+    return structuredClone(clean);
+  }
+
+  async updateOperationExecution(record: CsIimeOperationExecutionRecord): Promise<CsIimeOperationExecutionRecord> {
+    if (!this.operationExecutions.has(record.operationExecutionId)) {
+      throw new CsIimeLedgerError('NOT_FOUND', `Operation execution '${record.operationExecutionId}' not found.`, 404);
+    }
+    const clean: CsIimeOperationExecutionRecord = {
+      ...structuredClone(record),
+      sanitizedInput: sanitizeAuditDetails(record.sanitizedInput)
+    };
+    this.operationExecutions.set(clean.operationExecutionId, clean);
+    return structuredClone(clean);
+  }
+
+  async getOperationExecution(operationExecutionId: string): Promise<CsIimeOperationExecutionRecord | null> {
+    const found = this.operationExecutions.get(operationExecutionId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async getOperationExecutionByIdempotencyKey(idempotencyKey: string): Promise<CsIimeOperationExecutionRecord | null> {
+    const id = this.operationExecutionByIdempotency.get(idempotencyKey);
+    return id ? this.getOperationExecution(id) : null;
+  }
+
+  async listOperationExecutions(filter?: {
+    projectId?: string;
+    tenantId?: string | null;
+    parentWorkflowExecutionId?: string | null;
+    operationName?: CsIimeConcreteOperationName;
+  }): Promise<CsIimeOperationExecutionRecord[]> {
+    return [...this.operationExecutions.values()]
+      .filter(r => {
+        if (filter?.projectId && r.projectId !== filter.projectId) return false;
+        if (filter?.tenantId !== undefined && r.tenantId !== filter.tenantId) return false;
+        if (filter?.parentWorkflowExecutionId !== undefined && r.parentWorkflowExecutionId !== filter.parentWorkflowExecutionId) return false;
+        if (filter?.operationName && r.operationName !== filter.operationName) return false;
+        return true;
+      })
+      .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+      .map(r => structuredClone(r));
+  }
+
+  async saveExecutionCheckpoint(checkpoint: CsIimeExecutionCheckpointRecord): Promise<CsIimeExecutionCheckpointRecord> {
+    const existingWf = this.checkpointByIdempotency.get(checkpoint.idempotencyKey);
+    if (existingWf && existingWf !== checkpoint.workflowExecutionId) {
+      throw new CsIimeLedgerError(
+        'DUPLICATE_IDEMPOTENCY_KEY',
+        `A workflow checkpoint with idempotency key '${checkpoint.idempotencyKey}' already exists.`,
+        409
+      );
+    }
+    const clean: CsIimeExecutionCheckpointRecord = {
+      ...structuredClone(checkpoint),
+      stateSnapshot: sanitizeAuditDetails(checkpoint.stateSnapshot)
+    };
+    this.checkpoints.set(clean.workflowExecutionId, clean);
+    this.checkpointByIdempotency.set(clean.idempotencyKey, clean.workflowExecutionId);
+    return structuredClone(clean);
+  }
+
+  async getExecutionCheckpoint(workflowExecutionId: string): Promise<CsIimeExecutionCheckpointRecord | null> {
+    const found = this.checkpoints.get(workflowExecutionId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async getExecutionCheckpointByIdempotencyKey(idempotencyKey: string): Promise<CsIimeExecutionCheckpointRecord | null> {
+    const id = this.checkpointByIdempotency.get(idempotencyKey);
+    return id ? this.getExecutionCheckpoint(id) : null;
+  }
+
+  async listExecutionCheckpoints(filter?: { projectId?: string; tenantId?: string | null }): Promise<CsIimeExecutionCheckpointRecord[]> {
+    return [...this.checkpoints.values()]
+      .filter(c => {
+        if (filter?.projectId && c.projectId !== filter.projectId) return false;
+        if (filter?.tenantId !== undefined && c.tenantId !== filter.tenantId) return false;
+        return true;
+      })
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .map(c => structuredClone(c));
+  }
 }
 
 /**
- * Durable PostgreSQL implementation backed by Migration 058 control_plane.cs_iime_* tables.
+ * Durable PostgreSQL implementation backed by Migrations 058, 059, and 061 `control_plane.cs_iime_*` tables.
  * Every query runs inside `withControlPlaneTransaction` with parameterized bindings only.
  */
 export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
+  readonly storageBackend = 'postgresql' as const;
   constructor(
     private readonly pool: DatabasePool,
     private readonly defaultPrincipal?: VerifiedTenantPrincipal
@@ -1739,6 +1860,235 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           recordedAt: new Date(row.recorded_at).toISOString()
         }))
         .filter(r => filter?.tenantId === undefined || r.tenantId === filter.tenantId);
+    });
+  }
+
+  private mapOperationExecution(row: Record<string, any>): CsIimeOperationExecutionRecord {
+    return {
+      operationExecutionId: String(row.operation_execution_id),
+      parentWorkflowExecutionId: row.parent_workflow_execution_id ? String(row.parent_workflow_execution_id) : null,
+      operationName: row.operation_name,
+      resourceType: row.resource_type,
+      resourceIdentifier: String(row.resource_identifier),
+      projectId: String(row.project_id),
+      region: String(row.region),
+      tenantId: row.tenant_id ? String(row.tenant_id) : null,
+      schoolId: row.school_id ? String(row.school_id) : null,
+      idempotencyKey: String(row.idempotency_key),
+      authorizationReference: row.authorization_reference ? String(row.authorization_reference) : null,
+      piamApprovalId: row.piam_approval_id ? String(row.piam_approval_id) : null,
+      executionIdentity: String(row.execution_identity),
+      requestedBy: String(row.requested_by),
+      status: row.status,
+      providerOperationId: row.provider_operation_id ? String(row.provider_operation_id) : null,
+      providerResourceId: row.provider_resource_id ? String(row.provider_resource_id) : null,
+      endpointCalled: row.endpoint_called ? String(row.endpoint_called) : null,
+      httpMethod: row.http_method ? String(row.http_method) : null,
+      reversible: Boolean(row.reversible),
+      retryCount: Number(row.retry_count || 0),
+      errorCategory: row.error_category ?? null,
+      errorCode: row.error_code ? String(row.error_code) : null,
+      errorMessage: row.error_message ? String(row.error_message) : null,
+      inputHash: String(row.input_hash).trim(),
+      sanitizedInput: row.sanitized_input && typeof row.sanitized_input === 'object' ? row.sanitized_input : {},
+      verificationReport: row.verification_report ?? null,
+      telemetry: Array.isArray(row.telemetry) ? row.telemetry : [],
+      startedAt: new Date(row.started_at).toISOString(),
+      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  }
+
+  private mapExecutionCheckpoint(row: Record<string, any>): CsIimeExecutionCheckpointRecord {
+    return {
+      checkpointId: String(row.checkpoint_id),
+      workflowExecutionId: String(row.workflow_execution_id),
+      workflowType: row.workflow_type,
+      projectId: String(row.project_id),
+      tenantId: row.tenant_id ? String(row.tenant_id) : null,
+      idempotencyKey: String(row.idempotency_key),
+      currentStepNumber: Number(row.current_step_number),
+      totalSteps: Number(row.total_steps),
+      currentStepKey: String(row.current_step_key),
+      status: row.status,
+      completedSteps: Array.isArray(row.completed_steps) ? row.completed_steps : [],
+      stateSnapshot: row.state_snapshot && typeof row.state_snapshot === 'object' ? row.state_snapshot : {},
+      failureCode: row.failure_code ? String(row.failure_code) : null,
+      failureMessage: row.failure_message ? String(row.failure_message) : null,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString()
+    };
+  }
+
+  async saveOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord> {
+    return this.runControlPlane(principal, async client => {
+      const sanitizedInput = sanitizeAuditDetails(record.sanitizedInput);
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_operation_executions (
+           operation_execution_id, parent_workflow_execution_id, operation_name, resource_type,
+           resource_identifier, project_id, region, tenant_id, school_id, idempotency_key,
+           authorization_reference, piam_approval_id, execution_identity, requested_by,
+           status, provider_operation_id, provider_resource_id, endpoint_called, http_method,
+           reversible, retry_count, error_category, error_code, error_message, input_hash,
+           sanitized_input, verification_report, telemetry, started_at, completed_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb,$27::jsonb,$28::jsonb,$29,$30,$31)
+         RETURNING *`,
+        [
+          record.operationExecutionId, record.parentWorkflowExecutionId, record.operationName,
+          record.resourceType, record.resourceIdentifier, record.projectId, record.region,
+          record.tenantId, record.schoolId, record.idempotencyKey, record.authorizationReference,
+          record.piamApprovalId, record.executionIdentity, record.requestedBy, record.status,
+          record.providerOperationId, record.providerResourceId, record.endpointCalled,
+          record.httpMethod, record.reversible, record.retryCount, record.errorCategory,
+          record.errorCode, record.errorMessage, record.inputHash, JSON.stringify(sanitizedInput),
+          record.verificationReport ? JSON.stringify(record.verificationReport) : null,
+          JSON.stringify(record.telemetry), record.startedAt, record.completedAt, record.updatedAt
+        ]
+      );
+      return this.mapOperationExecution(res.rows[0]);
+    });
+  }
+
+  async updateOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `UPDATE control_plane.cs_iime_operation_executions
+         SET status = $2,
+             provider_operation_id = $3,
+             provider_resource_id = $4,
+             endpoint_called = $5,
+             http_method = $6,
+             retry_count = $7,
+             error_category = $8,
+             error_code = $9,
+             error_message = $10,
+             verification_report = $11::jsonb,
+             telemetry = $12::jsonb,
+             completed_at = $13,
+             updated_at = now()
+         WHERE operation_execution_id = $1
+         RETURNING *`,
+        [
+          record.operationExecutionId, record.status, record.providerOperationId,
+          record.providerResourceId, record.endpointCalled, record.httpMethod, record.retryCount,
+          record.errorCategory, record.errorCode, record.errorMessage,
+          record.verificationReport ? JSON.stringify(record.verificationReport) : null,
+          JSON.stringify(record.telemetry), record.completedAt
+        ]
+      );
+      if (!res.rows[0]) {
+        throw new CsIimeLedgerError('NOT_FOUND', `Operation execution '${record.operationExecutionId}' not found.`, 404);
+      }
+      return this.mapOperationExecution(res.rows[0]);
+    });
+  }
+
+  async getOperationExecution(operationExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_operation_executions WHERE operation_execution_id = $1`,
+        [operationExecutionId]
+      );
+      return res.rows[0] ? this.mapOperationExecution(res.rows[0]) : null;
+    });
+  }
+
+  async getOperationExecutionByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_operation_executions WHERE idempotency_key = $1`,
+        [idempotencyKey]
+      );
+      return res.rows[0] ? this.mapOperationExecution(res.rows[0]) : null;
+    });
+  }
+
+  async listOperationExecutions(
+    filter?: {
+      projectId?: string;
+      tenantId?: string | null;
+      parentWorkflowExecutionId?: string | null;
+      operationName?: CsIimeConcreteOperationName;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<CsIimeOperationExecutionRecord[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_operation_executions
+         WHERE ($1::text IS NULL OR project_id = $1)
+           AND ($2::uuid IS NULL OR parent_workflow_execution_id = $2)
+           AND ($3::text IS NULL OR operation_name = $3)
+         ORDER BY started_at ASC LIMIT 500`,
+        [filter?.projectId ?? null, filter?.parentWorkflowExecutionId ?? null, filter?.operationName ?? null]
+      );
+      return res.rows
+        .map(r => this.mapOperationExecution(r))
+        .filter(r => filter?.tenantId === undefined || r.tenantId === filter.tenantId);
+    });
+  }
+
+  async saveExecutionCheckpoint(checkpoint: CsIimeExecutionCheckpointRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord> {
+    return this.runControlPlane(principal, async client => {
+      const sanitizedSnapshot = sanitizeAuditDetails(checkpoint.stateSnapshot);
+      const res = await client.query<Record<string, any>>(
+        `INSERT INTO control_plane.cs_iime_execution_checkpoints (
+           checkpoint_id, workflow_execution_id, workflow_type, project_id, tenant_id,
+           idempotency_key, current_step_number, total_steps, current_step_key, status,
+           completed_steps, state_snapshot, failure_code, failure_message, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14,$15,$16)
+         ON CONFLICT (workflow_execution_id) DO UPDATE SET
+           current_step_number = EXCLUDED.current_step_number,
+           current_step_key = EXCLUDED.current_step_key,
+           status = EXCLUDED.status,
+           completed_steps = EXCLUDED.completed_steps,
+           state_snapshot = EXCLUDED.state_snapshot,
+           failure_code = EXCLUDED.failure_code,
+           failure_message = EXCLUDED.failure_message,
+           updated_at = now()
+         RETURNING *`,
+        [
+          checkpoint.checkpointId, checkpoint.workflowExecutionId, checkpoint.workflowType,
+          checkpoint.projectId, checkpoint.tenantId, checkpoint.idempotencyKey,
+          checkpoint.currentStepNumber, checkpoint.totalSteps, checkpoint.currentStepKey,
+          checkpoint.status, JSON.stringify(checkpoint.completedSteps), JSON.stringify(sanitizedSnapshot),
+          checkpoint.failureCode, checkpoint.failureMessage, checkpoint.createdAt, checkpoint.updatedAt
+        ]
+      );
+      return this.mapExecutionCheckpoint(res.rows[0]);
+    });
+  }
+
+  async getExecutionCheckpoint(workflowExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_execution_checkpoints WHERE workflow_execution_id = $1`,
+        [workflowExecutionId]
+      );
+      return res.rows[0] ? this.mapExecutionCheckpoint(res.rows[0]) : null;
+    });
+  }
+
+  async getExecutionCheckpointByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_execution_checkpoints WHERE idempotency_key = $1`,
+        [idempotencyKey]
+      );
+      return res.rows[0] ? this.mapExecutionCheckpoint(res.rows[0]) : null;
+    });
+  }
+
+  async listExecutionCheckpoints(filter?: { projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord[]> {
+    return this.runControlPlane(principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM control_plane.cs_iime_execution_checkpoints
+         WHERE ($1::text IS NULL OR project_id = $1)
+         ORDER BY updated_at DESC LIMIT 200`,
+        [filter?.projectId ?? null]
+      );
+      return res.rows
+        .map(r => this.mapExecutionCheckpoint(r))
+        .filter(c => filter?.tenantId === undefined || c.tenantId === filter.tenantId);
     });
   }
 }

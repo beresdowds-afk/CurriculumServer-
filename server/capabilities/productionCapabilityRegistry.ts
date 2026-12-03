@@ -49,18 +49,48 @@ const staffUuidPath = () => new RegExp(`^/schools/me/staff/${uuid}$`, 'i');
 export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
   {
     id: 'platform_liveness',
-    description: 'Liveness, readiness, and PWA sync heartbeat endpoints.',
+    description: 'Liveness, readiness, and bounded dependency health endpoints.',
     routes: [
-      { method: 'GET', path: exact('/health', '/readiness', '/agent/health', '/agent/ready', '/flow/status', '/sync/status', '/sync/poll') },
-      { method: 'POST', path: exact('/sync/push') }
+      { method: 'GET', path: exact('/health', '/readyz', '/readiness', '/health/dependencies', '/agent/health', '/agent/ready', '/flow/status') }
     ],
     requiredRepositories: [],
     requiredMigrations: [],
     authentication: 'none',
     authorization: { rule: 'public', permissions: [] },
     tenantContext: 'none',
-    acceptanceTests: ['server/db/readiness.test.ts'],
-    readinessEvidence: ['static_health_handlers'],
+    acceptanceTests: ['server/db/readiness.test.ts', 'server/p3SecurityIntegrity.test.ts'],
+    readinessEvidence: ['static_health_handlers', 'distinct_liveness_readiness_dependency_probes'],
+    state: 'ready'
+  },
+  {
+    id: 'persistent_pwa_sync',
+    description: 'Authenticated, tenant-scoped, idempotent PostgreSQL persistent synchronization endpoints.',
+    routes: [
+      { method: 'GET', path: exact('/sync/status', '/sync/poll') },
+      { method: 'POST', path: exact('/sync/push') }
+    ],
+    requiredRepositories: ['PersistentSyncService'],
+    requiredMigrations: [63],
+    authentication: 'tenant_user_session',
+    authorization: { rule: 'tenant_member', permissions: ['sync.read', 'sync.write'] },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/p3SecurityIntegrity.test.ts'],
+    readinessEvidence: ['postgresql_persistent_sync_mutations_and_checkpoints_force_rls'],
+    state: 'ready'
+  },
+  {
+    id: 'p3_security_readiness',
+    description: 'Platform administrator machine-readable 15-check Priority 3 production security and operational readiness report.',
+    routes: [
+      { method: 'GET', path: exact('/server/admin/readiness/p3') }
+    ],
+    requiredRepositories: ['P3ProductionReadinessEvaluator'],
+    requiredMigrations: [60, 63],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'platform_administrator', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/p3SecurityIntegrity.test.ts'],
+    readinessEvidence: ['p3_15_check_machine_readable_readiness_evaluator'],
     state: 'ready'
   },
   {

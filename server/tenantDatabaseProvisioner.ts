@@ -309,7 +309,7 @@ export class TenantDatabaseProvisioningService {
           ? 'unavailable'
           : responseStatus;
       await this.repository.recordPiamVerification({
-        contract, contractHash, status: code,
+        contract, contractHash, status: code === 'cancelled' ? 'revoked' : code,
         verifier: this.piam.constructor.name || 'configured-adapter',
         evidenceReference: piamResult?.evidenceReference,
         evidenceHash: piamResult?.evidenceHash,

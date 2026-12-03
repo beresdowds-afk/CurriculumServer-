@@ -43,7 +43,7 @@ export type CsTameDeploymentModel =
   | 'dedicated_gcp_project'
   | 'central_control_plane';
 
-export type CsTameCoordinatorBackendKind = 'redis' | 'postgresql' | 'memory_dev_only';
+export type CsTameCoordinatorBackendKind = 'redis' | 'postgresql' | 'memory_dev_only' | 'unavailable';
 
 export type CsTameOverloadCondition =
   | 'TENANT_QUOTA_EXHAUSTED'
@@ -57,6 +57,7 @@ export type CsTameOverloadCondition =
   | 'PLATFORM_RESOURCE_EXHAUSTED'
   | 'DISTRIBUTED_LIMITER_UNAVAILABLE'
   | 'DATABASE_UNAVAILABLE'
+  | 'DB_POOL_EXHAUSTED'
   | 'AI_PROVIDER_UNAVAILABLE';
 
 export type CsTameTrafficEventType =
@@ -170,6 +171,9 @@ export interface CsTamePhysicalCapacityBaseline {
 export interface CsTameEvaluationRequest {
   readonly dimensions: CsTameTrafficDimensions;
   readonly priority?: CsTameWorkloadPriority;
+  readonly workloadClass?: CsTameWorkloadClass;
+  readonly capacityWeight?: number;
+  readonly maxExecutionTimeMs?: number;
   readonly securityCritical?: boolean;
   readonly idempotencyKey?: string;
   readonly requestBytes?: number;
@@ -191,6 +195,9 @@ export interface CsTameEvaluationDecision {
   readonly enforcementKey: string;
   readonly correlationId: string;
   readonly priority: CsTameWorkloadPriority;
+  readonly workloadClass?: CsTameWorkloadClass;
+  readonly capacityWeight?: number;
+  readonly coordinationLatencyMs?: number;
   readonly limit: number;
   readonly remaining: number;
   readonly resetAtEpochSeconds: number;
@@ -408,6 +415,239 @@ export interface CsTamePlatformTrafficOverview {
   readonly latencyMs: { p50: number; p95: number; p99: number };
   readonly activeRecommendationsCount: number;
   readonly timestamp: string;
+}
+
+export type CsTameWorkloadClass =
+  | 'health_probe'
+  | 'public_read'
+  | 'auth_login'
+  | 'lightweight_read'
+  | 'standard_write'
+  | 'database_heavy'
+  | 'ai_expensive'
+  | 'financial_operation'
+  | 'provisioning_operation'
+  | 'security_admin'
+  | 'background_worker'
+  | 'internal_service';
+
+export interface CsTameWorkloadClassification {
+  readonly workloadClass: CsTameWorkloadClass;
+  readonly serviceId: string;
+  readonly capabilityId: string;
+  readonly priority: CsTameWorkloadPriority;
+  readonly capacityWeight: number;
+  readonly estimatedDbConnections: number;
+  readonly maxExecutionTimeMs: number;
+  readonly failClosedOnCoordinatorOutage: boolean;
+  readonly exemptFromTenantQuotas: boolean;
+  readonly allowPublicUnauthenticated: boolean;
+}
+
+export interface CsTameCloudSqlPoolMetrics {
+  readonly configuredPoolMax: number;
+  readonly totalCount: number;
+  readonly idleCount: number;
+  readonly activeCount: number;
+  readonly waitingCount: number;
+  readonly acquisitionWaitMs: { p50: number; p95: number; max: number };
+  readonly connectionTimeouts: number;
+  readonly connectionFailures: number;
+  readonly sampleCount: number;
+}
+
+export interface CsTameCloudSqlBackendBreakdown {
+  readonly source: 'pg_stat_activity' | 'cloud_monitoring' | 'unavailable';
+  readonly instanceMaxConnections: number | null;
+  readonly totalBackends: number | null;
+  readonly activeBackends: number | null;
+  readonly idleBackends: number | null;
+  readonly idleInTransactionBackends: number | null;
+  readonly waitingBackends: number | null;
+  readonly byApplication: Readonly<Record<string, number>>;
+  readonly measurementTimestamp: string;
+  readonly detail?: string;
+}
+
+export interface CsTameCloudSqlCapacityModel {
+  readonly cloudSqlMaxConnections: number;
+  readonly reservedOperationalHeadroom: number;
+  readonly availableForApplicationConnections: number;
+  readonly unifiedBackendMaxInstances: number;
+  readonly pgPoolMaxPerReplica: number;
+  readonly workerReservedConnections: number;
+  readonly migrationReservedConnections: number;
+  readonly adminReservedConnections: number;
+  readonly totalPotentialConnections: number;
+  readonly withinSafeBudget: boolean;
+  readonly surplusOrDeficit: number;
+}
+
+export interface CsTameCloudSqlTelemetrySnapshot {
+  readonly capturedAt: string;
+  readonly replicaId: string;
+  readonly replicaPool: CsTameCloudSqlPoolMetrics;
+  readonly databaseBackends: CsTameCloudSqlBackendBreakdown;
+  readonly capacityModel: CsTameCloudSqlCapacityModel;
+  readonly aggregateUtilizationPercent: number | null;
+  readonly saturationLevel: 'healthy' | 'elevated' | 'saturated' | 'unobserved';
+  readonly connectionsByWorkloadClass: Readonly<Record<string, number>>;
+  readonly tenantAttribution: {
+    readonly attributionMode: 'measured_application_leases' | 'estimated_workload_share';
+    readonly byTenantActiveConnections: Readonly<Record<string, number>>;
+  };
+}
+
+export interface CsTameBillingSchemaValidationResult {
+  readonly configured: boolean;
+  readonly operational: boolean;
+  readonly schemaValid: boolean;
+  readonly exportType: 'standard' | 'detailed' | 'unknown';
+  readonly exportProjectId: string | null;
+  readonly dataset: string | null;
+  readonly table: string | null;
+  readonly location: string | null;
+  readonly numRows: number | null;
+  readonly missingRequiredColumns: readonly string[];
+  readonly presentColumns: readonly string[];
+  readonly lastModifiedTime: string | null;
+  readonly detail: string;
+}
+
+export type CsTameCostAttributionCategory =
+  | 'direct_tenant'
+  | 'shared_infrastructure'
+  | 'platform_overhead'
+  | 'unallocated';
+
+export interface CsTameBillingCostRecord {
+  readonly recordHash: string;
+  readonly billingAccountId: string;
+  readonly billingPeriod: string;
+  readonly projectId: string;
+  readonly serviceId: string;
+  readonly serviceDescription: string;
+  readonly skuId: string;
+  readonly skuDescription: string;
+  readonly resourceName: string | null;
+  readonly costType: 'regular' | 'tax' | 'adjustment' | 'rounding_error' | 'unknown';
+  readonly usageAmount: number;
+  readonly usageUnit: string;
+  readonly grossCost: number;
+  readonly creditsAmount: number;
+  readonly discountsAmount: number;
+  readonly netCost: number;
+  readonly currency: string;
+  readonly usageStartTime: string;
+  readonly usageEndTime: string;
+  readonly exportTime: string;
+  readonly isLateArriving: boolean;
+  readonly attributionCategory: CsTameCostAttributionCategory;
+  readonly directTenantId: string | null;
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+export interface CsTameBillingIngestionResult {
+  readonly configured: boolean;
+  readonly billingPeriod: string;
+  readonly recordsFetched: number;
+  readonly recordsInserted: number;
+  readonly recordsDeduplicated: number;
+  readonly lateArrivingRecords: number;
+  readonly latestExportTime: string | null;
+  readonly latestUsageEndTime: string | null;
+  readonly dataFreshnessLagHours: number | null;
+  readonly detail: string;
+}
+
+export interface CsTameCostAttributionReport {
+  readonly billingPeriod: string;
+  readonly currency: string;
+  readonly dataSource: 'gcp_bigquery_billing_export' | 'unconfigured';
+  readonly actualGcpBilledSummary: {
+    readonly grossCost: number;
+    readonly creditsAmount: number;
+    readonly discountsAmount: number;
+    readonly taxAmount: number;
+    readonly netBilledCost: number;
+  };
+  readonly breakdownByCategory: {
+    readonly directTenantCost: number;
+    readonly sharedInfrastructureCost: number;
+    readonly platformOverheadCost: number;
+    readonly unallocatedCost: number;
+  };
+  readonly reconciliationDelta: number;
+  readonly tenantAllocations: readonly {
+    readonly tenantId: string;
+    readonly directBilledCost: number;
+    readonly allocatedSharedCost: number;
+    readonly totalEstimatedCost: number;
+    readonly attributionBasis: 'direct_gcp_billing' | 'estimated_telemetry_allocation' | 'hybrid_direct_and_estimated';
+    readonly telemetryWeights: {
+      readonly requestShare: number;
+      readonly dbWorkloadShare: number;
+      readonly aiTokenShare: number;
+      readonly storageShare: number;
+      readonly compositeWeight: number;
+    };
+  }[];
+  readonly disclaimer: string;
+  readonly generatedAt: string;
+}
+
+export interface CsTameOperationalAlert {
+  readonly alertCode:
+    | 'TENANT_RATE_LIMIT_VIOLATIONS'
+    | 'GLOBAL_CAPACITY_EXHAUSTION'
+    | 'DISTRIBUTED_COORDINATOR_FAILURE'
+    | 'STALE_LEASES_DETECTED'
+    | 'CLOUD_SQL_SATURATION'
+    | 'UNFAIR_WORKLOAD_DISTRIBUTION'
+    | 'QUEUE_ACCUMULATION'
+    | 'BIGQUERY_INGESTION_FAILURE'
+    | 'BILLING_EXPORT_STALE'
+    | 'COST_ATTRIBUTION_GAP';
+  readonly severity: 'info' | 'warning' | 'critical';
+  readonly active: boolean;
+  readonly message: string;
+  readonly observedValue: number | string | null;
+  readonly thresholdValue: number | string | null;
+  readonly evaluatedAt: string;
+}
+
+export interface CsTameFairnessReport {
+  readonly algorithm: 'weighted_deficit_round_robin';
+  readonly jainsFairnessIndex: number;
+  readonly activeTenantCount: number;
+  readonly contentionDetected: boolean;
+  readonly perTenantShares: readonly {
+    readonly tenantId: string;
+    readonly admittedRequests: number;
+    readonly rejectedRequests: number;
+    readonly admittedWeightUnits: number;
+    readonly admissionRatePercent: number;
+    readonly shareOfCapacityPercent: number;
+  }[];
+  readonly evaluatedAt: string;
+}
+
+export interface CsTameProductionReadinessReport {
+  readonly readinessClassification: 'PRODUCTION_READY' | 'NOT_PRODUCTION_READY';
+  readonly environment: string;
+  readonly coordinatorBackend: CsTameCoordinatorBackendKind;
+  readonly requestPathIntegrated: boolean;
+  readonly distributedCoordinationVerified: boolean;
+  readonly cloudSqlCapacitySafe: boolean;
+  readonly bigQueryBillingOperational: boolean;
+  readonly liveGcpVerificationExecuted: boolean;
+  readonly acceptanceChecks: readonly {
+    readonly area: string;
+    readonly status: 'VERIFIED_LOCAL' | 'VERIFIED_LIVE' | 'UNVERIFIED_LIVE' | 'BLOCKED';
+    readonly detail: string;
+  }[];
+  readonly blockingItems: readonly string[];
+  readonly generatedAt: string;
 }
 
 /**

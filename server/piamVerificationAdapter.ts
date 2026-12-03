@@ -8,11 +8,12 @@ export type PiamVerificationStatus =
   | 'rejected'
   | 'expired'
   | 'revoked'
+  | 'cancelled'
   | 'reused'
   | 'invalid';
 
 export const PIAM_VERIFICATION_STATUSES: readonly PiamVerificationStatus[] = [
-  'verified', 'unavailable', 'pending', 'rejected', 'expired', 'revoked', 'reused', 'invalid'
+  'verified', 'unavailable', 'pending', 'rejected', 'expired', 'revoked', 'cancelled', 'reused', 'invalid'
 ];
 
 export type PiamVerificationOperation =
@@ -28,6 +29,8 @@ export interface PiamVerificationRequest {
   schoolId?: string | null;
   region?: string;
   authorizationPolicyHash?: string;
+  /** Canonical SHA-256 hash binding exact target operations, resources, and project scope. */
+  operationScopeHash?: string;
 }
 
 export interface PiamVerificationResult {
@@ -35,6 +38,7 @@ export interface PiamVerificationResult {
   verifier?: string;
   approvalId?: string;
   contractHash?: string;
+  operationScopeHash?: string;
   tenantId?: string;
   schoolId?: string | null;
   applicationInstanceId?: string;
@@ -55,8 +59,139 @@ export interface PiamVerificationResult {
 export interface PiamHealthCheckResult {
   configured: boolean;
   reachable: boolean;
+  authenticated?: boolean;
   verifier: string;
   detail: string;
+  checkedAt?: string;
+}
+
+export interface PiamApprovalConsumptionRecord {
+  approvalId: string;
+  contractHash: string;
+  operation: PiamVerificationOperation;
+  operationScopeHash?: string | null;
+  tenantId: string;
+  applicationInstanceId: string;
+  targetProjectId: string | null;
+  region: string;
+  requesterIdentity: string;
+  approverIdentity: string;
+  verifier: string;
+  evidenceReference: string;
+  evidenceHash: string;
+  expiresAt?: string | null;
+  consumedAt: string;
+  metadata?: Record<string, unknown>;
+}
+
+export type PiamConsumptionOutcome =
+  | { readonly consumed: true; readonly record: PiamApprovalConsumptionRecord }
+  | { readonly consumed: false; readonly reason: 'ALREADY_CONSUMED'; readonly existing: PiamApprovalConsumptionRecord };
+
+/**
+ * Durable server-side approval consumption store.
+ * Guarantees single-use enforcement across replicas and restarts via atomic unique-key insert.
+ */
+export interface PiamApprovalConsumptionStore {
+  recordConsumptionAtomically(record: PiamApprovalConsumptionRecord): Promise<PiamConsumptionOutcome>;
+  getConsumption(approvalId: string): Promise<PiamApprovalConsumptionRecord | null>;
+}
+
+export class InMemoryPiamApprovalConsumptionStore implements PiamApprovalConsumptionStore {
+  private readonly records = new Map<string, PiamApprovalConsumptionRecord>();
+
+  async recordConsumptionAtomically(record: PiamApprovalConsumptionRecord): Promise<PiamConsumptionOutcome> {
+    const key = record.approvalId.trim();
+    const existing = this.records.get(key);
+    if (existing) {
+      return { consumed: false, reason: 'ALREADY_CONSUMED', existing };
+    }
+    const stored: PiamApprovalConsumptionRecord = { ...record, approvalId: key };
+    this.records.set(key, stored);
+    return { consumed: true, record: stored };
+  }
+
+  async getConsumption(approvalId: string): Promise<PiamApprovalConsumptionRecord | null> {
+    return this.records.get(approvalId.trim()) ?? null;
+  }
+}
+
+export class PostgresPiamApprovalConsumptionStore implements PiamApprovalConsumptionStore {
+  constructor(private readonly pool: {
+    query<R extends Record<string, unknown> = Record<string, unknown>>(
+      text: string,
+      values?: unknown[]
+    ): Promise<{ rows: R[] }>;
+  }) {}
+
+  async recordConsumptionAtomically(record: PiamApprovalConsumptionRecord): Promise<PiamConsumptionOutcome> {
+    const approvalId = record.approvalId.trim();
+    const inserted = await this.pool.query<Record<string, unknown>>(
+      `INSERT INTO control_plane.piam_approval_consumptions (
+         approval_id, contract_hash, operation, operation_scope_hash,
+         tenant_id, application_instance_id, target_project_id, region,
+         requester_identity, approver_identity, verifier,
+         evidence_reference, evidence_hash, lifecycle_state, expires_at, consumed_at, metadata
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'consumed', $14::timestamptz, $15::timestamptz, $16::jsonb)
+       ON CONFLICT (approval_id) DO NOTHING
+       RETURNING *`,
+      [
+        approvalId,
+        record.contractHash,
+        record.operation,
+        record.operationScopeHash ?? null,
+        record.tenantId,
+        record.applicationInstanceId,
+        record.targetProjectId,
+        record.region,
+        record.requesterIdentity,
+        record.approverIdentity,
+        record.verifier,
+        record.evidenceReference,
+        record.evidenceHash,
+        record.expiresAt ?? null,
+        record.consumedAt,
+        JSON.stringify(record.metadata ?? {})
+      ]
+    );
+
+    if (inserted.rows.length === 1) {
+      return { consumed: true, record: { ...record, approvalId } };
+    }
+
+    const existing = await this.getConsumption(approvalId);
+    if (!existing) {
+      throw new Error('PIAM_CONSUMPTION_PERSISTENCE_FAILED');
+    }
+    return { consumed: false, reason: 'ALREADY_CONSUMED', existing };
+  }
+
+  async getConsumption(approvalId: string): Promise<PiamApprovalConsumptionRecord | null> {
+    const res = await this.pool.query<Record<string, unknown>>(
+      `SELECT * FROM control_plane.piam_approval_consumptions WHERE approval_id = $1 LIMIT 1`,
+      [approvalId.trim()]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      approvalId: String(row.approval_id),
+      contractHash: String(row.contract_hash),
+      operation: String(row.operation) as PiamVerificationOperation,
+      operationScopeHash: row.operation_scope_hash ? String(row.operation_scope_hash) : null,
+      tenantId: String(row.tenant_id),
+      applicationInstanceId: String(row.application_instance_id),
+      targetProjectId: row.target_project_id ? String(row.target_project_id) : null,
+      region: String(row.region || 'europe-west1'),
+      requesterIdentity: String(row.requester_identity),
+      approverIdentity: String(row.approver_identity),
+      verifier: String(row.verifier),
+      evidenceReference: String(row.evidence_reference),
+      evidenceHash: String(row.evidence_hash),
+      expiresAt: row.expires_at ? new Date(String(row.expires_at)).toISOString() : null,
+      consumedAt: row.consumed_at ? new Date(String(row.consumed_at)).toISOString() : new Date().toISOString(),
+      metadata: (row.metadata as Record<string, unknown>) ?? {}
+    };
+  }
 }
 
 export interface PiamVerificationAdapter {
@@ -73,8 +208,10 @@ export class UnavailablePiamVerificationAdapter implements PiamVerificationAdapt
     return {
       configured: false,
       reachable: false,
+      authenticated: false,
       verifier: 'unconfigured',
-      detail: 'CSIIME_PIAM_VERIFY_ENDPOINT and CSIIME_PIAM_API_TOKEN are not configured; privileged Path B operations fail closed.'
+      detail: 'CSIIME_PIAM_VERIFY_ENDPOINT and CSIIME_PIAM_API_TOKEN are not configured; privileged Path B operations fail closed.',
+      checkedAt: new Date().toISOString()
     };
   }
 }
@@ -188,6 +325,7 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
       targetProjectId: request.contract.customerProjectId ?? null,
       region: request.region ?? request.contract.region,
       authorizationPolicyHash: request.authorizationPolicyHash ?? null,
+      operationScopeHash: request.operationScopeHash ?? null,
       contract: {
         contractId: request.contract.contractId,
         version: request.contract.version,
@@ -265,6 +403,7 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
             : `http-piam:${this.endpointUrl.host}`,
           approvalId: typeof parsed.approvalId === 'string' ? parsed.approvalId : undefined,
           contractHash: typeof parsed.contractHash === 'string' ? parsed.contractHash : undefined,
+          operationScopeHash: typeof parsed.operationScopeHash === 'string' ? parsed.operationScopeHash : undefined,
           tenantId: typeof parsed.tenantId === 'string' ? parsed.tenantId : undefined,
           schoolId: typeof parsed.schoolId === 'string' ? parsed.schoolId : parsed.schoolId === null ? null : undefined,
           applicationInstanceId: typeof parsed.applicationInstanceId === 'string' ? parsed.applicationInstanceId : undefined,
@@ -325,23 +464,28 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
         signal: controller.signal
       });
       clearTimeout(timer);
+      const authenticated = res.status !== 401 && res.status !== 403;
       return {
         configured: true,
         reachable: res.ok,
+        authenticated: res.ok ? true : authenticated,
         verifier: `http-piam:${this.endpointUrl.host}`,
         detail: res.ok
           ? `PIAM health endpoint responded HTTP ${res.status}.`
-          : `PIAM health endpoint returned HTTP ${res.status}.`
+          : `PIAM health endpoint returned HTTP ${res.status}.`,
+        checkedAt: new Date().toISOString()
       };
     } catch (err: unknown) {
       clearTimeout(timer);
       return {
         configured: true,
         reachable: false,
+        authenticated: false,
         verifier: `http-piam:${this.endpointUrl.host}`,
         detail: err instanceof Error && err.name === 'AbortError'
           ? 'PIAM health probe timed out.'
-          : 'PIAM health endpoint unreachable.'
+          : 'PIAM health endpoint unreachable.',
+        checkedAt: new Date().toISOString()
       };
     }
   }
@@ -391,8 +535,21 @@ export function assertPiamApprovalMatchesContract(
   if (result.revoked === true || result.status === 'revoked') {
     throw new Error('PIAM_APPROVAL_REVOKED');
   }
+  if (result.status === 'cancelled') {
+    throw new Error('PIAM_APPROVAL_CANCELLED');
+  }
+  if (result.status === 'reused') {
+    throw new Error('PIAM_APPROVAL_REUSED');
+  }
   if (result.expiresAt && (!Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt) <= nowMs)) {
     throw new Error('PIAM_APPROVAL_EXPIRED');
+  }
+  if (
+    request.operationScopeHash &&
+    result.operationScopeHash &&
+    result.operationScopeHash !== request.operationScopeHash
+  ) {
+    throw new Error('PIAM_APPROVAL_SCOPE_MISMATCH');
   }
   if (
     request.requesterIdentity?.trim() &&

@@ -1,6 +1,23 @@
 name: Deploy Curriculum Server
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'apps/curriculum-server/**'
+      - 'vite.server.config.ts'
+      - 'src/**'
+      - 'packages/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'tailwind.config.*'
+      - 'postcss.config.*'
+      - '.dockerignore'
+      - '.github/workflows/deploy-curriculum-server.yml'
+
   push:
     branches:
       - main
@@ -38,7 +55,6 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
 
 env:
   PROJECT_ID: curious-subject-477114-e4
@@ -49,24 +65,22 @@ env:
   IMAGE_URI: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server
   WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
   CI_SERVICE_ACCOUNT: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  RUNTIME_SERVICE_ACCOUNT: vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
 
 jobs:
-  deploy:
-    name: Build, deploy and verify Curriculum Server
-    if: github.ref == 'refs/heads/main'
-    environment: production
+  validate:
+    name: Validate Curriculum Server build, tests & Docker image
     runs-on: ubuntu-latest
-    outputs:
-      commit_sha: ${{ steps.record.outputs.commit_sha }}
-      image_digest: ${{ steps.build_push.outputs.image_digest }}
-      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
@@ -91,28 +105,78 @@ jobs:
           test -f dist/server-app/index.html
           test -f dist/server-runtime/index.cjs
           test ! -e dist/flow-app
+          test ! -e dist/flow-runtime
           grep -q 'data-app-identity="curriculum_server"' dist/server-app/index.html
           grep -Eq 'assets/curriculum-server-[^"]+\.js' dist/server-app/index.html
 
+      - name: Verify Curriculum Server Dockerfile builds cleanly (dry-run, no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/curriculum-server/Dockerfile \
+            -t "curriculum-server-validate:${GITHUB_SHA}" \
+            .
+
+  deploy:
+    name: Build, deploy and verify Curriculum Server
+    needs: [validate]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      commit_sha: ${{ steps.record.outputs.commit_sha }}
+      image_digest: ${{ steps.build_push.outputs.image_digest }}
+      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
       - name: Authenticate to Google Cloud via Workload Identity Federation
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
         with:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: ${{ env.CI_SERVICE_ACCOUNT }}
 
       - name: Set up Google Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
         with:
           project_id: ${{ env.PROJECT_ID }}
+
+      - name: Verify active keyless GCP WIF identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIVE_ACCOUNT="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+          if [[ "${ACTIVE_ACCOUNT}" != "${CI_SERVICE_ACCOUNT}" ]]; then
+            echo "::error::Unexpected active WIF identity '${ACTIVE_ACCOUNT}' (expected '${CI_SERVICE_ACCOUNT}')."
+            exit 1
+          fi
+          echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
 
       - name: Configure Docker auth for Artifact Registry
         run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Snapshot Curriculum Flow revision before deployment (independence check)
-        id: snapshot_other
+      - name: Snapshot target runtime identity and Curriculum Flow revision before deployment
+        id: snapshot_pre
         shell: bash
         run: |
           set -euo pipefail
+          CURRENT_RUNTIME_SA="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.serviceAccountName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          if [[ "$CURRENT_RUNTIME_SA" != "UNAVAILABLE" && -n "$CURRENT_RUNTIME_SA" && "$CURRENT_RUNTIME_SA" != "$RUNTIME_SERVICE_ACCOUNT" ]]; then
+            echo "::error::Existing ${SERVICE_NAME} runtime SA '${CURRENT_RUNTIME_SA}' differs from expected '${RUNTIME_SERVICE_ACCOUNT}'. Refusing silent identity change."
+            exit 1
+          fi
+
           OTHER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
             --project="$PROJECT_ID" \
             --region="$REGION" \
@@ -121,6 +185,7 @@ jobs:
             --project="$PROJECT_ID" \
             --region="$REGION" \
             --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
+          echo "before_runtime_sa=${CURRENT_RUNTIME_SA}" >> "$GITHUB_OUTPUT"
           echo "before_revision=${OTHER_REV}" >> "$GITHUB_OUTPUT"
           echo "before_image=${OTHER_IMG}" >> "$GITHUB_OUTPUT"
 
@@ -145,16 +210,24 @@ jobs:
           echo "image_digest=${IMAGE_DIGEST_REF}" >> "$GITHUB_OUTPUT"
 
       - name: Deploy only Curriculum Server to Cloud Run by immutable digest
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          project_id: ${{ env.PROJECT_ID }}
-          service: ${{ env.SERVICE_NAME }}
-          image: ${{ steps.build_push.outputs.image_digest }}
-          region: ${{ env.REGION }}
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --image="$IMAGE_DIGEST" \
+            --service-account="$RUNTIME_SERVICE_ACCOUNT" \
+            --platform=managed \
+            --quiet
 
-      - name: Verify deployed Curriculum Server identity, health, and independence
+      - name: Verify deployed Curriculum Server identity, runtime SA, health, and independence
         id: verify_service
         shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ steps.build_push.outputs.image_digest }}
         run: |
           set -euo pipefail
 
@@ -166,9 +239,26 @@ jobs:
             --project="$PROJECT_ID" \
             --region="$REGION" \
             --format='value(status.latestReadyRevisionName)')"
+          DEPLOYED_IMG="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)')"
+          DEPLOYED_SA="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.serviceAccountName)')"
           echo "deployed_revision=${DEPLOYED_REV}" >> "$GITHUB_OUTPUT"
 
-          echo "Checking Cloud Run service: $SERVICE_URL (revision=${DEPLOYED_REV}, run_id=${GITHUB_RUN_ID})"
+          if [[ "$DEPLOYED_IMG" != "$EXPECTED_DIGEST" ]]; then
+            echo "ERROR: Deployed image '${DEPLOYED_IMG}' does not match pushed digest '${EXPECTED_DIGEST}'."
+            exit 1
+          fi
+          if [[ "$DEPLOYED_SA" != "$RUNTIME_SERVICE_ACCOUNT" || "$DEPLOYED_SA" == "$CI_SERVICE_ACCOUNT" ]]; then
+            echo "ERROR: Deployed runtime SA '${DEPLOYED_SA}' violates expected '${RUNTIME_SERVICE_ACCOUNT}' boundary."
+            exit 1
+          fi
+
+          echo "Checking Cloud Run service: $SERVICE_URL (revision=${DEPLOYED_REV}, runtime_sa=${DEPLOYED_SA}, run_id=${GITHUB_RUN_ID})"
 
           # 1. Verify /healthz JSON and identity headers
           curl --fail --show-error --silent --dump-header /tmp/server-health-headers.txt \
@@ -215,7 +305,7 @@ jobs:
             --region="$REGION" \
             --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
 
-          if [[ "$AFTER_REV" != "${{ steps.snapshot_other.outputs.before_revision }}" || "$AFTER_IMG" != "${{ steps.snapshot_other.outputs.before_image }}" ]]; then
+          if [[ "$AFTER_REV" != "${{ steps.snapshot_pre.outputs.before_revision }}" || "$AFTER_IMG" != "${{ steps.snapshot_pre.outputs.before_image }}" ]]; then
             echo "ERROR: Independence violation — ${OTHER_SERVICE_NAME} changed during ${SERVICE_NAME} deployment."
             exit 1
           fi
@@ -223,7 +313,7 @@ jobs:
           echo "PASS: Cloud Run serves Curriculum Server independently without affecting ${OTHER_SERVICE_NAME}."
 
       - name: Verify Curriculum Server public canonical domains
-        if: ${{ inputs.verify_public_domains != false }}
+        if: ${{ github.event_name == 'push' || inputs.verify_public_domains != false }}
         shell: bash
         run: |
           set -euo pipefail
@@ -266,8 +356,9 @@ jobs:
             echo "### Curriculum Server Deployment Summary"
             echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`)"
             echo "- **Deployer Identity**: \`${CI_SERVICE_ACCOUNT}\` (WIF)"
+            echo "- **Runtime Identity**: \`${RUNTIME_SERVICE_ACCOUNT}\` (preserved)"
             echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
             echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
             echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
-            echo "- **Independence Check**: \`${OTHER_SERVICE_NAME}\` unchanged at revision \`${{ steps.snapshot_other.outputs.before_revision }}\`"
+            echo "- **Independence Check**: \`${OTHER_SERVICE_NAME}\` unchanged at revision \`${{ steps.snapshot_pre.outputs.before_revision }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

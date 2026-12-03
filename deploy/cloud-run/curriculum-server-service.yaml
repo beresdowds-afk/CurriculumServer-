@@ -18,9 +18,11 @@ spec:
     spec:
       containerConcurrency: 80
       timeoutSeconds: 300
-      serviceAccountName: curriculum-server-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      # Preserves the established live runtime identity verified in deploy-curriculum-server.yml
+      # and deploy/provision-curriculum-gcp-foundation.sh. Never assign curriculum-ci-deployer here.
+      serviceAccountName: vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
       containers:
-        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server:IMAGE_TAG
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
           ports:
             - containerPort: 8080
               name: http1
@@ -45,3 +47,7 @@ spec:
               value: "production"
             - name: PORT
               value: "8080"
+            - name: APP_IDENTITY
+              value: "curriculum_server"
+            - name: UNIFIED_BACKEND_URL
+              value: "https://unified-backend-797788066041.europe-west1.run.app"

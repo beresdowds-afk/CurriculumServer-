@@ -28,7 +28,9 @@ import { assertContractReadyForExecution } from './executionPolicyEngine';
 import {
   assertPiamApprovalMatchesContract,
   hashProvisioningContract,
+  InMemoryPiamApprovalConsumptionStore,
   UnavailablePiamVerificationAdapter,
+  type PiamApprovalConsumptionStore,
   type PiamVerificationAdapter,
   type PiamVerificationResult
 } from '../piamVerificationAdapter';
@@ -64,6 +66,7 @@ export class CsIimeAuthorizationError extends Error {
       | 'UNAPPROVED_EXECUTION_IDENTITY'
       | 'PIAM_APPROVAL_REQUIRED'
       | 'PIAM_VERIFICATION_FAILED'
+      | 'PIAM_APPROVAL_REPLAY_DETECTED'
       | 'PROJECT_CREATION_GATE_FAILED'
       | 'DESTRUCTIVE_OPERATION_BLOCKED'
       | 'FORBIDDEN_BROAD_IAM_ROLE'
@@ -101,22 +104,25 @@ export interface CsIimeDestructiveGateInput {
 
 export class CsIimeAuthorizationGovernance {
   private readonly piamAdapter: PiamVerificationAdapter;
+  private readonly consumptionStore: PiamApprovalConsumptionStore;
 
   constructor(
     private readonly ledger: CsIimeLedgerStore,
     options?: {
       piamAdapter?: PiamVerificationAdapter;
+      consumptionStore?: PiamApprovalConsumptionStore;
     }
   ) {
     // Fail-closed default when PIAM adapter is not configured
     this.piamAdapter = options?.piamAdapter ?? new UnavailablePiamVerificationAdapter();
+    this.consumptionStore = options?.consumptionStore ?? new InMemoryPiamApprovalConsumptionStore();
   }
 
   isPiamConfigured(): boolean {
     return !(this.piamAdapter instanceof UnavailablePiamVerificationAdapter);
   }
 
-  async checkPiamHealth(): Promise<{ configured: boolean; reachable: boolean; verifier: string; detail: string }> {
+  async checkPiamHealth(): Promise<{ configured: boolean; reachable: boolean; authenticated?: boolean; verifier: string; detail: string; checkedAt?: string }> {
     if (this.piamAdapter.checkHealth) {
       return this.piamAdapter.checkHealth();
     }
@@ -124,9 +130,111 @@ export class CsIimeAuthorizationGovernance {
     return {
       configured,
       reachable: configured,
+      authenticated: configured,
       verifier: configured ? 'custom-piam-adapter' : 'unconfigured',
-      detail: configured ? 'Custom PIAM verification adapter injected.' : 'PIAM verification adapter unconfigured.'
+      detail: configured ? 'Custom PIAM verification adapter injected.' : 'PIAM verification adapter unconfigured.',
+      checkedAt: new Date().toISOString()
     };
+  }
+
+  /**
+   * Computes a deterministic SHA-256 scope hash binding the exact plan, project,
+   * ordered operations, resource types, and target resource identifiers.
+   */
+  computePlanOperationScopeHash(plan: CsIimeExecutionPlan): string {
+    return sha256Hex({
+      planId: plan.planId,
+      projectId: plan.projectId,
+      tenantId: plan.tenantId ?? null,
+      schoolId: plan.schoolId ?? null,
+      applicationInstanceId: plan.applicationInstanceId ?? null,
+      steps: (Array.isArray(plan.steps) ? plan.steps : []).map(step => ({
+        stepIndex: step.stepIndex,
+        operation: step.operation,
+        resourceType: step.resourceType,
+        resourceIdentifier: step.resourceIdentifier,
+        targetProjectId: step.targetProjectId ?? plan.projectId,
+        destructive: Boolean(step.destructive)
+      }))
+    });
+  }
+
+  private async enforceServerSideApprovalConsumption(params: {
+    approvalId: string;
+    contractHash: string;
+    operation: 'tenant_database_storage_provisioning' | 'csiime_governed_execution';
+    operationScopeHash: string;
+    tenantId: string;
+    applicationInstanceId: string;
+    targetProjectId: string | null;
+    region: string;
+    requesterIdentity: string;
+    result: PiamVerificationResult;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    const consumedAt = new Date().toISOString();
+    const outcome = await this.consumptionStore.recordConsumptionAtomically({
+      approvalId: params.approvalId,
+      contractHash: params.contractHash,
+      operation: params.operation,
+      operationScopeHash: params.operationScopeHash,
+      tenantId: params.tenantId,
+      applicationInstanceId: params.applicationInstanceId,
+      targetProjectId: params.targetProjectId,
+      region: params.region,
+      requesterIdentity: params.requesterIdentity,
+      approverIdentity: params.result.approverIdentity || 'unknown',
+      verifier: params.result.verifier || 'piam',
+      evidenceReference: params.result.evidenceReference || 'unreferenced',
+      evidenceHash: params.result.evidenceHash || sha256Hex(params.approvalId),
+      expiresAt: params.result.expiresAt ?? null,
+      consumedAt,
+      metadata: params.metadata
+    });
+
+    if (!outcome.consumed) {
+      await this.ledger.appendAuditEvent({
+        requestedBy: params.requesterIdentity,
+        authorizedBy: outcome.existing.approverIdentity,
+        executionIdentity: 'platform-admin-operator',
+        action: 'piam.approval.replay_blocked',
+        resourceIdentifier: params.approvalId,
+        verificationOutcome: 'failed',
+        outcome: 'blocked',
+        details: {
+          approvalId: params.approvalId,
+          originalConsumedAt: outcome.existing.consumedAt,
+          originalContractHash: outcome.existing.contractHash,
+          attemptedContractHash: params.contractHash,
+          originalOperationScopeHash: outcome.existing.operationScopeHash ?? null,
+          attemptedOperationScopeHash: params.operationScopeHash
+        }
+      });
+      throw new CsIimeAuthorizationError(
+        'PIAM_APPROVAL_REPLAY_DETECTED',
+        `PIAM approval '${params.approvalId}' has already been consumed at ${outcome.existing.consumedAt} and cannot be replayed or reused.`,
+        409
+      );
+    }
+
+    await this.ledger.appendAuditEvent({
+      requestedBy: params.requesterIdentity,
+      authorizedBy: params.result.approverIdentity || 'piam-approver',
+      executionIdentity: 'platform-admin-operator',
+      action: 'piam.approval.consumed',
+      resourceIdentifier: params.approvalId,
+      verificationOutcome: 'verified',
+      outcome: 'succeeded',
+      details: {
+        approvalId: params.approvalId,
+        contractHash: params.contractHash,
+        operationScopeHash: params.operationScopeHash,
+        operation: params.operation,
+        targetProjectId: params.targetProjectId,
+        evidenceReference: params.result.evidenceReference,
+        consumedAt
+      }
+    });
   }
 
   assertApprovedExecutionIdentity(identity: string): void {
@@ -356,7 +464,9 @@ export class CsIimeAuthorizationGovernance {
   }
 
   /**
-   * Verifies privileged approval through the independent PiamVerificationAdapter (fail-closed).
+   * Verifies privileged approval through the independent PiamVerificationAdapter (fail-closed),
+   * binds deterministically to the plan's exact operations/resources/project, and atomically
+   * consumes the approval server-side to prevent cross-replica replay.
    */
   async verifyPrivilegedPiamApproval(input: {
     approvalId?: string | null;
@@ -364,7 +474,8 @@ export class CsIimeAuthorizationGovernance {
     requesterIdentity: string;
     operation?: 'tenant_database_storage_provisioning';
   }): Promise<PiamVerificationResult> {
-    if (!input.approvalId?.trim()) {
+    const approvalId = input.approvalId?.trim();
+    if (!approvalId) {
       throw new CsIimeAuthorizationError(
         'PIAM_APPROVAL_REQUIRED',
         `Execution plan '${input.plan.planId}' requires an independent PIAM approval ID before execution.`,
@@ -372,17 +483,33 @@ export class CsIimeAuthorizationGovernance {
       );
     }
 
-    const nowIso = new Date().toISOString();
+    // Fast-fail pre-check before hitting remote PIAM on an already-consumed approval ID
+    const alreadyConsumed = await this.consumptionStore.getConsumption(approvalId);
+    if (alreadyConsumed) {
+      throw new CsIimeAuthorizationError(
+        'PIAM_APPROVAL_REPLAY_DETECTED',
+        `PIAM approval '${approvalId}' was already consumed at ${alreadyConsumed.consumedAt} and cannot be replayed.`,
+        409
+      );
+    }
+
+    const operationScopeHash = this.computePlanOperationScopeHash(input.plan);
+    const deterministicIssuedAt = input.plan.createdAt || '2026-01-01T00:00:00.000Z';
+    const issuedMs = Number.isFinite(Date.parse(deterministicIssuedAt))
+      ? Date.parse(deterministicIssuedAt)
+      : Date.now();
+    const deterministicExpiresAt = new Date(issuedMs + 900_000).toISOString();
+
     const contract: TenantProvisioningContract = {
       version: 1,
       contractId: input.plan.planId,
-      approvalId: input.approvalId.trim(),
+      approvalId,
       tenantId: input.plan.tenantId ?? 'platform-control-plane',
       applicationInstanceId: input.plan.applicationInstanceId ?? input.plan.planId,
       issuer: 'curriculum-server-csiime',
       audience: 'curriculum-tenant-database-provisioner',
-      issuedAt: nowIso,
-      expiresAt: new Date(Date.now() + 900_000).toISOString(),
+      issuedAt: deterministicIssuedAt,
+      expiresAt: deterministicExpiresAt,
       databaseStrategy: input.plan.tenantId ? 'shared_schema_isolated' : 'dedicated_customer_gcp_project',
       storageStrategy: 'platform_storage',
       region: 'europe-west1',
@@ -390,13 +517,15 @@ export class CsIimeAuthorizationGovernance {
     };
 
     const request = {
-      approvalId: input.approvalId.trim(),
+      approvalId,
       contractHash: hashProvisioningContract(contract),
       contract,
       operation: input.operation ?? ('tenant_database_storage_provisioning' as const),
       requesterIdentity: input.requesterIdentity.trim(),
       schoolId: input.plan.schoolId,
-      region: 'europe-west1'
+      region: 'europe-west1',
+      authorizationPolicyHash: operationScopeHash,
+      operationScopeHash
     };
 
     const result = await this.piamAdapter.verifyAndConsume(request);
@@ -409,23 +538,52 @@ export class CsIimeAuthorizationGovernance {
         403
       );
     }
+
+    await this.enforceServerSideApprovalConsumption({
+      approvalId,
+      contractHash: request.contractHash,
+      operation: request.operation,
+      operationScopeHash,
+      tenantId: contract.tenantId,
+      applicationInstanceId: contract.applicationInstanceId,
+      targetProjectId: contract.customerProjectId ?? null,
+      region: request.region,
+      requesterIdentity: request.requesterIdentity,
+      result,
+      metadata: {
+        planId: input.plan.planId,
+        stepCount: input.plan.steps.length
+      }
+    });
+
     return result;
   }
 
   /**
    * Verifies independent PIAM approval bound directly to an immutable CsIimeExecutionContract
-   * and its canonical SHA-256 `contractHash` before Path B GitHub Actions dispatch.
+   * and its canonical SHA-256 `contractHash` before Path B GitHub Actions dispatch, and atomically
+   * consumes the approval server-side to prevent replay across replicas.
    */
   async verifyGovernedContractPiamApproval(input: {
     approvalId?: string | null;
     contract: CsIimeExecutionContract;
     requesterIdentity: string;
   }): Promise<PiamVerificationResult> {
-    if (!input.approvalId?.trim()) {
+    const approvalId = input.approvalId?.trim();
+    if (!approvalId) {
       throw new CsIimeAuthorizationError(
         'PIAM_APPROVAL_REQUIRED',
         `Execution contract '${input.contract.contractId}' requires an independent PIAM approval ID before governed dispatch.`,
         403
+      );
+    }
+
+    const alreadyConsumed = await this.consumptionStore.getConsumption(approvalId);
+    if (alreadyConsumed) {
+      throw new CsIimeAuthorizationError(
+        'PIAM_APPROVAL_REPLAY_DETECTED',
+        `PIAM approval '${approvalId}' was already consumed at ${alreadyConsumed.consumedAt} and cannot be replayed.`,
+        409
       );
     }
 
@@ -439,10 +597,22 @@ export class CsIimeAuthorizationGovernance {
       );
     }
 
+    const operationScopeHash = sha256Hex({
+      contractId: input.contract.contractId,
+      contractHash: input.contract.contractHash,
+      operationType: input.contract.operationType,
+      targetProjectId: input.contract.targetProjectId,
+      region: input.contract.region,
+      tenantId: input.contract.tenantId ?? null,
+      schoolId: input.contract.schoolId ?? null,
+      applicationInstanceId: input.contract.applicationInstanceId ?? null,
+      infrastructureArchitecture: input.contract.infrastructureArchitecture
+    });
+
     const mappedContract: TenantProvisioningContract = {
       version: 1,
       contractId: input.contract.contractId,
-      approvalId: input.approvalId.trim(),
+      approvalId,
       tenantId: input.contract.tenantId ?? 'platform-control-plane',
       applicationInstanceId: input.contract.applicationInstanceId ?? input.contract.contractId,
       issuer: 'curriculum-server-csiime',
@@ -459,14 +629,15 @@ export class CsIimeAuthorizationGovernance {
     };
 
     const request = {
-      approvalId: input.approvalId.trim(),
+      approvalId,
       contractHash: input.contract.contractHash,
       contract: mappedContract,
       operation: 'csiime_governed_execution' as const,
       requesterIdentity: input.requesterIdentity.trim(),
       schoolId: input.contract.schoolId,
       region: input.contract.region,
-      authorizationPolicyHash: sha256Hex(input.contract.approvalPolicy)
+      authorizationPolicyHash: sha256Hex(input.contract.approvalPolicy),
+      operationScopeHash
     };
 
     const result = await this.piamAdapter.verifyAndConsume(request);
@@ -479,6 +650,24 @@ export class CsIimeAuthorizationGovernance {
         403
       );
     }
+
+    await this.enforceServerSideApprovalConsumption({
+      approvalId,
+      contractHash: request.contractHash,
+      operation: request.operation,
+      operationScopeHash,
+      tenantId: mappedContract.tenantId,
+      applicationInstanceId: mappedContract.applicationInstanceId,
+      targetProjectId: mappedContract.customerProjectId ?? null,
+      region: request.region,
+      requesterIdentity: request.requesterIdentity,
+      result,
+      metadata: {
+        contractId: input.contract.contractId,
+        operationType: input.contract.operationType
+      }
+    });
+
     return result;
   }
 

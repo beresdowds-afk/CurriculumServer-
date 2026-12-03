@@ -737,5 +737,136 @@ export function createCsTameRouters(options: CreateCsTameRoutersOptions = {}): {
     }
   });
 
+  // ===========================================================================
+  // Priority 2 — Cloud SQL Telemetry, BigQuery Billing, Config, Fairness, Alerts & Readiness
+  // ===========================================================================
+
+  adminRouter.get('/cloudsql/telemetry', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const snapshot = await manager.cloudSqlTelemetry.captureSnapshot();
+      res.json({ success: true, data: snapshot, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/billing/status', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const status = manager.billingService.getLastStatus();
+      res.json({ success: true, data: status, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.post('/billing/validate', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const validation = await manager.billingService.validateExportSchema();
+      res.status(validation.operational ? 200 : 422).json({
+        success: validation.operational,
+        data: validation,
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.post('/billing/ingest', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const billingPeriod =
+        typeof req.body?.billingPeriod === 'string' && /^\d{4}-\d{2}$/.test(req.body.billingPeriod.trim())
+          ? req.body.billingPeriod.trim()
+          : new Date().toISOString().slice(0, 7);
+      const result = await manager.billingService.ingestBillingExport({
+        billingPeriod,
+        sinceExportTime: typeof req.body?.sinceExportTime === 'string' ? req.body.sinceExportTime : undefined,
+        projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined
+      });
+      res.json({ success: true, data: result, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/billing/attribution', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const billingPeriod =
+        typeof req.query.billingPeriod === 'string' && /^\d{4}-\d{2}$/.test(req.query.billingPeriod.trim())
+          ? req.query.billingPeriod.trim()
+          : new Date().toISOString().slice(0, 7);
+      const consumptionRecords = await manager.repository.listConsumption({ limit: 5000 });
+      const report = await manager.billingService.generateTransparentCostAttribution({
+        billingPeriod,
+        consumptionRecords,
+        projectId: typeof req.query.projectId === 'string' ? req.query.projectId : undefined
+      });
+      res.json({ success: true, data: report, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/config/validation', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      res.status(manager.validatedConfig.valid ? 200 : 422).json({
+        success: manager.validatedConfig.valid,
+        data: manager.validatedConfig,
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/alerts', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const alerts = await manager.evaluateOperationalAlerts();
+      const activeAlerts = alerts.filter(a => a.active);
+      res.json({
+        success: true,
+        data: { alerts, activeCount: activeAlerts.length, totalEvaluated: alerts.length },
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/fairness', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const report = manager.getFairnessReport();
+      res.json({ success: true, data: report, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
+  adminRouter.get('/readiness', async (req: Request, res: Response) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const report = await manager.buildProductionReadinessReport();
+      res.status(report.readinessClassification === 'PRODUCTION_READY' ? 200 : 503).json({
+        success: report.readinessClassification === 'PRODUCTION_READY',
+        data: report,
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      sendCsTameError(res, err, correlationId);
+    }
+  });
+
   return { tenantRouter, adminRouter, manager };
 }

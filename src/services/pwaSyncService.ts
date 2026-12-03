@@ -154,41 +154,97 @@ class PwaSyncManager {
     }
   }
 
+  private getSyncAuthHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    };
+    if (typeof window !== 'undefined') {
+      try {
+        const token =
+          window.sessionStorage?.getItem('cf_school_flow_jwt') ||
+          window.sessionStorage?.getItem('cf_control_plane_jwt');
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+      } catch {}
+    }
+    return headers;
+  }
+
   public async triggerSync(): Promise<void> {
     if (this.state.isSyncing || !this.state.isOnline) return;
+
+    const authHeaders = this.getSyncAuthHeaders();
+    // Persistent sync is strictly authenticated; skip automatic background sync when no session is active
+    if (!authHeaders.Authorization) {
+      return;
+    }
 
     this.state.isSyncing = true;
     this.notifyListeners();
 
     try {
       const queue: PwaMutation[] = JSON.parse(localStorage.getItem('curriculum_pwa_mutation_queue') || '[]');
-      
+
       if (queue.length > 0) {
         const response = await fetch('/api/v1/sync/push', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json'
-          },
-          body: JSON.stringify({ mutations: queue })
+          headers: authHeaders,
+          body: JSON.stringify({
+            mutations: queue.map(item => ({
+              idempotencyKey: item.id,
+              entityType: item.type || 'pwa_record',
+              entityId: item.id,
+              operation: (item.type || '').toLowerCase().includes('delete') ? 'delete_tombstone' : 'upsert',
+              baseVersion: 0,
+              payload: item.payload,
+              clientTimestamp: new Date(item.timestamp).toISOString()
+            }))
+          })
         });
 
         if (!response.ok) {
           throw new Error(`Sync push failed with status ${response.status}`);
         }
 
-        const result = await this.parseJsonResponse<{ success?: boolean }>(response);
-        if (!result) {
-          throw new Error('Sync push endpoint returned a non-JSON response');
+        const result = await this.parseJsonResponse<{
+          success?: boolean;
+          persistenceMode?: string;
+          highestServerSequence?: number;
+        }>(response);
+        if (!result || result.success !== true || result.persistenceMode !== 'postgresql') {
+          throw new Error('Sync push endpoint did not confirm durable PostgreSQL persistence');
         }
-        if (result.success) {
-          localStorage.setItem('curriculum_pwa_mutation_queue', JSON.stringify([]));
-          this.state.pendingMutationsCount = 0;
+        localStorage.setItem('curriculum_pwa_mutation_queue', JSON.stringify([]));
+        this.state.pendingMutationsCount = 0;
+        if (typeof result.highestServerSequence === 'number') {
+          localStorage.setItem('curriculum_pwa_sync_cursor', String(result.highestServerSequence));
         }
       }
 
-      const statusRes = await fetch(`/api/v1/sync/status?since=${this.state.lastSyncedAt || 0}`, {
-        headers: { Accept: 'application/json' }
+      const lastCursor = Number(localStorage.getItem('curriculum_pwa_sync_cursor') || '0') || 0;
+      const pollRes = await fetch(`/api/v1/sync/poll?since=${lastCursor}`, {
+        headers: {
+          Authorization: authHeaders.Authorization,
+          Accept: 'application/json'
+        }
+      });
+      if (pollRes.ok) {
+        const pollData = await this.parseJsonResponse<{
+          success?: boolean;
+          nextCursor?: number;
+        }>(pollRes);
+        if (pollData?.success && typeof pollData.nextCursor === 'number') {
+          localStorage.setItem('curriculum_pwa_sync_cursor', String(pollData.nextCursor));
+        }
+      }
+
+      const statusRes = await fetch(`/api/v1/sync/status?since=${lastCursor}`, {
+        headers: {
+          Authorization: authHeaders.Authorization,
+          Accept: 'application/json'
+        }
       });
       if (statusRes.ok) {
         const statusData = await this.parseJsonResponse<{ serverVersion?: string }>(statusRes);

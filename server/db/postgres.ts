@@ -136,6 +136,12 @@ export function readPostgresConfig(
     ? false
     : { rejectUnauthorized: true };
 
+  const rawPoolMax = env.PG_POOL_MAX?.trim();
+  const parsedPoolMax = rawPoolMax ? Number(rawPoolMax) : 10;
+  if (rawPoolMax && (!Number.isInteger(parsedPoolMax) || parsedPoolMax < 1 || parsedPoolMax > 100)) {
+    throw configError('configuration_malformed');
+  }
+
   return {
     host,
     port,
@@ -143,13 +149,13 @@ export function readPostgresConfig(
     user,
     password,
     ssl,
-    max: 10,
+    max: parsedPoolMax,
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,
     query_timeout: 15_000,
     statement_timeout: 15_000,
     keepAlive: true,
-    application_name: 'curriculum-server'
+    application_name: env.K_SERVICE?.trim() || 'curriculum-server'
   };
 }
 
@@ -168,24 +174,109 @@ export function classifyDatabaseError(error: unknown): DatabaseFailureKind {
   return 'query';
 }
 
+export interface PostgresPoolLiveMetrics {
+  readonly configuredPoolMax: number;
+  readonly totalCount: number;
+  readonly idleCount: number;
+  readonly activeCount: number;
+  readonly waitingCount: number;
+  readonly acquisitionWaitMs: { p50: number; p95: number; max: number };
+  readonly connectionTimeouts: number;
+  readonly connectionFailures: number;
+  readonly sampleCount: number;
+}
+
+function poolPercentile(values: readonly number[], pct: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((pct / 100) * sorted.length) - 1));
+  return Number(sorted[idx].toFixed(2));
+}
+
 export class PostgresRuntime {
   private readonly pool?: DatabasePool;
   private readonly configurationFailure?: DatabaseFailure;
+  private readonly configuredMax: number;
+  private readonly waitSamplesMs: number[] = [];
+  private connectionTimeouts = 0;
+  private connectionFailures = 0;
 
   constructor(
     env: NodeJS.ProcessEnv = process.env,
     PoolType: PoolConstructor = Pool
   ) {
+    let maxPool = 10;
     try {
-      this.pool = new PoolType(readPostgresConfig(env));
-      this.pool.on('error', error => {
+      const cfg = readPostgresConfig(env);
+      maxPool = typeof cfg.max === 'number' ? cfg.max : 10;
+      const rawPool = new PoolType(cfg);
+      const originalConnect = rawPool.connect.bind(rawPool);
+      const self = this;
+
+      // Instrument pool.connect() transparently to measure real acquisition wait times, timeouts & failures
+      rawPool.connect = (async () => {
+        const start = Date.now();
+        try {
+          const client = await originalConnect();
+          self.recordAcquisitionWait(Date.now() - start);
+          return client;
+        } catch (err) {
+          self.recordAcquisitionWait(Date.now() - start);
+          const kind = classifyDatabaseError(err);
+          if (kind === 'timeout') self.connectionTimeouts += 1;
+          else self.connectionFailures += 1;
+          throw err;
+        }
+      }) as typeof rawPool.connect;
+
+      rawPool.on('error', error => {
         const kind = classifyDatabaseError(error);
+        if (kind === 'timeout') this.connectionTimeouts += 1;
+        else this.connectionFailures += 1;
         console.error(`PostgreSQL pool error (${kind}).`);
       });
+      this.pool = rawPool;
     } catch (error) {
       if (!(error instanceof DatabaseFailure)) throw error;
       this.configurationFailure = error;
     }
+    this.configuredMax = maxPool;
+  }
+
+  private recordAcquisitionWait(ms: number): void {
+    this.waitSamplesMs.push(Math.max(0, ms));
+    if (this.waitSamplesMs.length > 500) {
+      this.waitSamplesMs.shift();
+    }
+  }
+
+  getPoolMetrics(): PostgresPoolLiveMetrics {
+    const raw = this.pool as (DatabasePool & {
+      totalCount?: number;
+      idleCount?: number;
+      waitingCount?: number;
+    }) | undefined;
+    const totalCount = typeof raw?.totalCount === 'number' ? raw.totalCount : 0;
+    const idleCount = typeof raw?.idleCount === 'number' ? raw.idleCount : 0;
+    const waitingCount = typeof raw?.waitingCount === 'number' ? raw.waitingCount : 0;
+    const activeCount = Math.max(0, totalCount - idleCount);
+    const maxWait = this.waitSamplesMs.length > 0 ? Math.max(...this.waitSamplesMs) : 0;
+
+    return {
+      configuredPoolMax: this.configuredMax,
+      totalCount,
+      idleCount,
+      activeCount,
+      waitingCount,
+      acquisitionWaitMs: {
+        p50: poolPercentile(this.waitSamplesMs, 50),
+        p95: poolPercentile(this.waitSamplesMs, 95),
+        max: Number(maxWait.toFixed(2))
+      },
+      connectionTimeouts: this.connectionTimeouts,
+      connectionFailures: this.connectionFailures,
+      sampleCount: this.waitSamplesMs.length
+    };
   }
 
   get configured(): boolean {
@@ -236,6 +327,8 @@ export class PostgresRuntime {
     } catch (error) {
       if (error instanceof DatabaseFailure) throw error;
       const kind = classifyDatabaseError(error);
+      if (kind === 'timeout') this.connectionTimeouts += 1;
+      else if (kind === 'unavailable' || kind === 'authentication') this.connectionFailures += 1;
       throw new DatabaseFailure(kind, kind === 'authentication'
         ? 'PostgreSQL authentication failed.'
         : kind === 'timeout'

@@ -35,6 +35,7 @@ export interface DistributedRateLimitInput {
   readonly key: string;
   readonly limit: number;
   readonly windowMs: number;
+  readonly weight?: number;
   readonly idempotencyKey?: string;
   readonly nowMs?: number;
 }
@@ -55,6 +56,9 @@ export interface DistributedLeaseAcquireInput {
   readonly key: string;
   readonly maxConcurrency: number;
   readonly ttlMs: number;
+  readonly weight?: number;
+  readonly workloadClass?: string;
+  readonly idempotencyKey?: string;
   readonly replicaId: string;
   readonly correlationId: string;
   readonly tenantId?: string | null;
@@ -66,6 +70,7 @@ export interface DistributedLeaseAcquireInput {
 export interface DistributedLeaseAcquireResult {
   readonly acquired: boolean;
   readonly leaseId?: string;
+  readonly idempotentReplay?: boolean;
   readonly activeCount: number;
   readonly maxConcurrency: number;
   readonly expiresAtMs?: number;
@@ -77,7 +82,10 @@ export interface CsTameDistributedCoordinator {
   readonly backendKind: CsTameCoordinatorBackendKind;
   checkAndConsumeRateLimit(input: DistributedRateLimitInput): Promise<DistributedRateLimitResult>;
   acquireConcurrencyLease(input: DistributedLeaseAcquireInput): Promise<DistributedLeaseAcquireResult>;
+  renewConcurrencyLease?(key: string, leaseId: string, extendTtlMs: number, nowMs?: number): Promise<boolean>;
   releaseConcurrencyLease(key: string, leaseId: string): Promise<boolean>;
+  reapExpiredLeases?(key?: string, nowMs?: number): Promise<number>;
+  getStaleLeasesRecoveredCount?(): number;
   getActiveConcurrency(key: string, nowMs?: number): Promise<number>;
   checkHealth(): Promise<CsTameCoordinatorHealth>;
   reset?(): void;
@@ -98,13 +106,15 @@ export class CsTameCoordinatorUnavailableError extends Error {
 // -----------------------------------------------------------------------------
 
 interface InMemoryWindowBucket {
-  timestamps: number[];
+  entries: Array<{ ts: number; weight: number }>;
   seenIdempotencyKeys: Set<string>;
 }
 
 interface InMemoryLease {
   leaseId: string;
   key: string;
+  weight: number;
+  idempotencyKey?: string;
   replicaId: string;
   correlationId: string;
   expiresAtMs: number;
@@ -120,6 +130,7 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
   private readonly rateBuckets = new Map<string, InMemoryWindowBucket>();
   private readonly leasesByKey = new Map<string, Map<string, InMemoryLease>>();
   private simulatedFailure: Error | null = null;
+  private staleLeasesRecovered = 0;
 
   simulateOutage(error: Error | null): void {
     this.simulatedFailure = error;
@@ -136,24 +147,27 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     const now = input.nowMs ?? Date.now();
     const windowMs = Math.max(1_000, Math.floor(input.windowMs));
     const limit = Math.max(1, Math.floor(input.limit));
+    const weight = Math.max(1, Math.min(100, Math.floor(input.weight ?? 1)));
     const cutoff = now - windowMs;
 
     const bucket = this.rateBuckets.get(input.key) ?? {
-      timestamps: [],
+      entries: [],
       seenIdempotencyKeys: new Set<string>()
     };
-    bucket.timestamps = bucket.timestamps.filter(ts => ts > cutoff);
-    if (bucket.timestamps.length === 0) {
+    bucket.entries = bucket.entries.filter(e => e.ts > cutoff);
+    if (bucket.entries.length === 0) {
       bucket.seenIdempotencyKeys.clear();
     }
 
+    const currentWeight = bucket.entries.reduce((sum, e) => sum + e.weight, 0);
+
     if (input.idempotencyKey && bucket.seenIdempotencyKeys.has(input.idempotencyKey)) {
-      const oldest = bucket.timestamps[0] ?? now;
+      const oldest = bucket.entries[0]?.ts ?? now;
       return {
         allowed: true,
-        count: bucket.timestamps.length,
+        count: currentWeight,
         limit,
-        remaining: Math.max(0, limit - bucket.timestamps.length),
+        remaining: Math.max(0, limit - currentWeight),
         resetAtEpochSeconds: Math.ceil((oldest + windowMs) / 1000),
         retryAfterSeconds: 0,
         idempotentReplay: true,
@@ -162,15 +176,15 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
       };
     }
 
-    if (bucket.timestamps.length >= limit) {
-      const oldest = bucket.timestamps[0] ?? now;
+    if (currentWeight + weight > limit) {
+      const oldest = bucket.entries[0]?.ts ?? now;
       const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
       this.rateBuckets.set(input.key, bucket);
       return {
         allowed: false,
-        count: bucket.timestamps.length,
+        count: currentWeight,
         limit,
-        remaining: 0,
+        remaining: Math.max(0, limit - currentWeight),
         resetAtEpochSeconds: Math.ceil((oldest + windowMs) / 1000),
         retryAfterSeconds,
         idempotentReplay: false,
@@ -179,17 +193,18 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
       };
     }
 
-    bucket.timestamps.push(now);
+    bucket.entries.push({ ts: now, weight });
     if (input.idempotencyKey) {
       bucket.seenIdempotencyKeys.add(input.idempotencyKey);
     }
     this.rateBuckets.set(input.key, bucket);
-    const oldest = bucket.timestamps[0] ?? now;
+    const nextWeight = currentWeight + weight;
+    const oldest = bucket.entries[0]?.ts ?? now;
     return {
       allowed: true,
-      count: bucket.timestamps.length,
+      count: nextWeight,
       limit,
-      remaining: Math.max(0, limit - bucket.timestamps.length),
+      remaining: Math.max(0, limit - nextWeight),
       resetAtEpochSeconds: Math.ceil((oldest + windowMs) / 1000),
       retryAfterSeconds: 0,
       idempotentReplay: false,
@@ -198,32 +213,55 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     };
   }
 
-  private pruneExpiredLeases(key: string, now: number): Map<string, InMemoryLease> {
+  private pruneExpiredLeases(key: string, now: number): { map: Map<string, InMemoryLease>; reaped: number } {
     let map = this.leasesByKey.get(key);
     if (!map) {
       map = new Map<string, InMemoryLease>();
       this.leasesByKey.set(key, map);
-      return map;
+      return { map, reaped: 0 };
     }
+    let reaped = 0;
     for (const [leaseId, lease] of map.entries()) {
       if (lease.expiresAtMs <= now) {
         map.delete(leaseId);
+        reaped += 1;
+        this.staleLeasesRecovered += 1;
       }
     }
-    return map;
+    return { map, reaped };
   }
 
   async acquireConcurrencyLease(input: DistributedLeaseAcquireInput): Promise<DistributedLeaseAcquireResult> {
     this.assertAvailable();
     const now = input.nowMs ?? Date.now();
     const maxConcurrency = Math.max(1, Math.floor(input.maxConcurrency));
-    const ttlMs = Math.max(1_000, Math.floor(input.ttlMs));
-    const active = this.pruneExpiredLeases(input.key, now);
+    const ttlMs = Math.max(500, Math.floor(input.ttlMs));
+    const weight = Math.max(1, Math.min(100, Math.floor(input.weight ?? 1)));
+    const { map: active } = this.pruneExpiredLeases(input.key, now);
 
-    if (active.size >= maxConcurrency) {
+    // Duplicate execution protection: reject concurrent execution if identical idempotencyKey is already in-flight
+    if (input.idempotencyKey) {
+      for (const existing of active.values()) {
+        if (existing.idempotencyKey === input.idempotencyKey) {
+          const activeWeight = [...active.values()].reduce((sum, l) => sum + l.weight, 0);
+          return {
+            acquired: false,
+            idempotentReplay: true,
+            activeCount: activeWeight,
+            maxConcurrency,
+            expiresAtMs: existing.expiresAtMs,
+            backend: this.backendKind,
+            degradedMode: false
+          };
+        }
+      }
+    }
+
+    const activeWeight = [...active.values()].reduce((sum, l) => sum + l.weight, 0);
+    if (activeWeight + weight > maxConcurrency) {
       return {
         acquired: false,
-        activeCount: active.size,
+        activeCount: activeWeight,
         maxConcurrency,
         backend: this.backendKind,
         degradedMode: false
@@ -235,6 +273,8 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     active.set(leaseId, {
       leaseId,
       key: input.key,
+      weight,
+      idempotencyKey: input.idempotencyKey,
       replicaId: input.replicaId,
       correlationId: input.correlationId,
       expiresAtMs
@@ -243,12 +283,26 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     return {
       acquired: true,
       leaseId,
-      activeCount: active.size,
+      activeCount: activeWeight + weight,
       maxConcurrency,
       expiresAtMs,
       backend: this.backendKind,
       degradedMode: false
     };
+  }
+
+  async renewConcurrencyLease(
+    key: string,
+    leaseId: string,
+    extendTtlMs: number,
+    nowMs = Date.now()
+  ): Promise<boolean> {
+    this.assertAvailable();
+    const { map } = this.pruneExpiredLeases(key, nowMs);
+    const lease = map.get(leaseId);
+    if (!lease) return false;
+    lease.expiresAtMs = nowMs + Math.max(500, Math.floor(extendTtlMs));
+    return true;
   }
 
   async releaseConcurrencyLease(key: string, leaseId: string): Promise<boolean> {
@@ -262,9 +316,26 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     return deleted;
   }
 
+  async reapExpiredLeases(key?: string, nowMs = Date.now()): Promise<number> {
+    this.assertAvailable();
+    if (key) {
+      return this.pruneExpiredLeases(key, nowMs).reaped;
+    }
+    let total = 0;
+    for (const k of this.leasesByKey.keys()) {
+      total += this.pruneExpiredLeases(k, nowMs).reaped;
+    }
+    return total;
+  }
+
+  getStaleLeasesRecoveredCount(): number {
+    return this.staleLeasesRecovered;
+  }
+
   async getActiveConcurrency(key: string, nowMs = Date.now()): Promise<number> {
     this.assertAvailable();
-    return this.pruneExpiredLeases(key, nowMs).size;
+    const { map } = this.pruneExpiredLeases(key, nowMs);
+    return [...map.values()].reduce((sum, l) => sum + l.weight, 0);
   }
 
   async checkHealth(): Promise<CsTameCoordinatorHealth> {
@@ -294,6 +365,7 @@ export class SharedInMemoryCoordinator implements CsTameDistributedCoordinator {
     this.rateBuckets.clear();
     this.leasesByKey.clear();
     this.simulatedFailure = null;
+    this.staleLeasesRecovered = 0;
   }
 }
 
@@ -330,6 +402,7 @@ function createControlPlaneCoordinatorPrincipal(): VerifiedTenantPrincipal {
 
 export class PostgresDistributedCoordinator implements CsTameDistributedCoordinator {
   public readonly backendKind: CsTameCoordinatorBackendKind = 'postgresql';
+  private staleLeasesRecovered = 0;
 
   constructor(private readonly pool: DatabasePool) {}
 
@@ -337,6 +410,7 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
     const now = input.nowMs ?? Date.now();
     const windowMs = Math.max(1_000, Math.floor(input.windowMs));
     const limit = Math.max(1, Math.floor(input.limit));
+    const weight = Math.max(1, Math.min(100, Math.floor(input.weight ?? 1)));
     const windowStartMs = Math.floor(now / windowMs) * windowMs;
     const windowEndMs = windowStartMs + windowMs;
     const expiresAt = new Date(windowEndMs + windowMs).toISOString();
@@ -372,13 +446,13 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
         };
       }
 
-      if (currentCount >= limit) {
+      if (currentCount + weight > limit) {
         const retryAfterSeconds = Math.max(1, Math.ceil((windowEndMs - now) / 1000));
         return {
           allowed: false,
           count: currentCount,
           limit,
-          remaining: 0,
+          remaining: Math.max(0, limit - currentCount),
           resetAtEpochSeconds: Math.ceil(windowEndMs / 1000),
           retryAfterSeconds,
           idempotentReplay: false,
@@ -387,7 +461,7 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
         };
       }
 
-      const nextCount = currentCount + 1;
+      const nextCount = currentCount + weight;
       const nextKeys = input.idempotencyKey
         ? [...seenKeys.slice(-200), input.idempotencyKey]
         : seenKeys;
@@ -422,7 +496,8 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
   async acquireConcurrencyLease(input: DistributedLeaseAcquireInput): Promise<DistributedLeaseAcquireResult> {
     const now = input.nowMs ?? Date.now();
     const maxConcurrency = Math.max(1, Math.floor(input.maxConcurrency));
-    const ttlMs = Math.max(1_000, Math.floor(input.ttlMs));
+    const ttlMs = Math.max(500, Math.floor(input.ttlMs));
+    const weight = Math.max(1, Math.min(100, Math.floor(input.weight ?? 1)));
     const expiresAtMs = now + ttlMs;
     const principal = createControlPlaneCoordinatorPrincipal();
 
@@ -430,12 +505,15 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`cstame:lease:${input.key}`]);
 
       // Expire stale leases automatically so crashed replicas never leak slots
-      await client.query(
+      const reapedRes = await client.query(
         `UPDATE control_plane.cs_tame_concurrency_leases
          SET released_at = now()
          WHERE enforcement_key = $1 AND released_at IS NULL AND expires_at <= $2::timestamptz`,
         [input.key, new Date(now).toISOString()]
       );
+      if ((reapedRes.rowCount ?? 0) > 0) {
+        this.staleLeasesRecovered += reapedRes.rowCount ?? 0;
+      }
 
       const countResult = await client.query<{ active_count: string }>(
         `SELECT count(*)::text AS active_count
@@ -445,7 +523,7 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
       );
       const activeCount = Number(countResult.rows[0]?.active_count ?? 0);
 
-      if (activeCount >= maxConcurrency) {
+      if (activeCount + weight > maxConcurrency) {
         return {
           acquired: false,
           activeCount,
@@ -482,13 +560,33 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
       return {
         acquired: true,
         leaseId,
-        activeCount: activeCount + 1,
+        activeCount: activeCount + weight,
         maxConcurrency,
         expiresAtMs,
         backend: this.backendKind,
         degradedMode: false
       };
     });
+  }
+
+  async renewConcurrencyLease(
+    key: string,
+    leaseId: string,
+    extendTtlMs: number,
+    nowMs = Date.now()
+  ): Promise<boolean> {
+    if (!UUID_RE.test(leaseId)) return false;
+    const principal = createControlPlaneCoordinatorPrincipal();
+    const nextExpiry = new Date(nowMs + Math.max(500, Math.floor(extendTtlMs))).toISOString();
+    const res = await withControlPlaneTransaction(this.pool, principal, client =>
+      client.query(
+        `UPDATE control_plane.cs_tame_concurrency_leases
+         SET expires_at = $3::timestamptz
+         WHERE lease_id = $1 AND enforcement_key = $2 AND released_at IS NULL AND expires_at > $4::timestamptz`,
+        [leaseId, key, nextExpiry, new Date(nowMs).toISOString()]
+      )
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
   async releaseConcurrencyLease(key: string, leaseId: string): Promise<boolean> {
@@ -503,6 +601,32 @@ export class PostgresDistributedCoordinator implements CsTameDistributedCoordina
       )
     );
     return (res.rowCount ?? 0) > 0;
+  }
+
+  async reapExpiredLeases(key?: string, nowMs = Date.now()): Promise<number> {
+    const principal = createControlPlaneCoordinatorPrincipal();
+    const res = await withControlPlaneTransaction(this.pool, principal, client =>
+      key
+        ? client.query(
+            `UPDATE control_plane.cs_tame_concurrency_leases
+             SET released_at = now()
+             WHERE enforcement_key = $1 AND released_at IS NULL AND expires_at <= $2::timestamptz`,
+            [key, new Date(nowMs).toISOString()]
+          )
+        : client.query(
+            `UPDATE control_plane.cs_tame_concurrency_leases
+             SET released_at = now()
+             WHERE released_at IS NULL AND expires_at <= $1::timestamptz`,
+            [new Date(nowMs).toISOString()]
+          )
+    );
+    const reaped = res.rowCount ?? 0;
+    this.staleLeasesRecovered += reaped;
+    return reaped;
+  }
+
+  getStaleLeasesRecoveredCount(): number {
+    return this.staleLeasesRecovered;
   }
 
   async getActiveConcurrency(key: string, nowMs = Date.now()): Promise<number> {
@@ -967,6 +1091,24 @@ export class CircuitBreakingCoordinator implements CsTameDistributedCoordinator 
     return this.acquireConcurrencyLeaseWithPolicy(input, false);
   }
 
+  async renewConcurrencyLease(
+    key: string,
+    leaseId: string,
+    extendTtlMs: number,
+    nowMs = Date.now()
+  ): Promise<boolean> {
+    if (!this.isOpen(nowMs) && this.primary.renewConcurrencyLease) {
+      try {
+        const renewed = await this.primary.renewConcurrencyLease(key, leaseId, extendTtlMs, nowMs);
+        this.recordSuccess();
+        if (renewed) return true;
+      } catch (err) {
+        this.recordFailure(err, nowMs);
+      }
+    }
+    return this.emergencyLocal.renewConcurrencyLease(key, leaseId, extendTtlMs, nowMs);
+  }
+
   async releaseConcurrencyLease(key: string, leaseId: string): Promise<boolean> {
     const releasedLocal = await this.emergencyLocal.releaseConcurrencyLease(key, leaseId);
     try {
@@ -975,6 +1117,26 @@ export class CircuitBreakingCoordinator implements CsTameDistributedCoordinator 
     } catch {
       return releasedLocal;
     }
+  }
+
+  async reapExpiredLeases(key?: string, nowMs = Date.now()): Promise<number> {
+    let total = await this.emergencyLocal.reapExpiredLeases(key, nowMs);
+    if (!this.isOpen(nowMs) && this.primary.reapExpiredLeases) {
+      try {
+        total += await this.primary.reapExpiredLeases(key, nowMs);
+        this.recordSuccess();
+      } catch (err) {
+        this.recordFailure(err, nowMs);
+      }
+    }
+    return total;
+  }
+
+  getStaleLeasesRecoveredCount(): number {
+    return (
+      (this.primary.getStaleLeasesRecoveredCount?.() ?? 0) +
+      this.emergencyLocal.getStaleLeasesRecoveredCount()
+    );
   }
 
   async getActiveConcurrency(key: string, nowMs = Date.now()): Promise<number> {
@@ -1010,17 +1172,151 @@ export class CircuitBreakingCoordinator implements CsTameDistributedCoordinator 
   }
 }
 
+// -----------------------------------------------------------------------------
+// 5. LoopbackHttpCoordinator (Multi-Process Distributed Integration Test Client)
+// -----------------------------------------------------------------------------
+
+export class LoopbackHttpCoordinator implements CsTameDistributedCoordinator {
+  public readonly backendKind: CsTameCoordinatorBackendKind = 'postgresql';
+  private readonly baseUrl: string;
+  private staleRecovered = 0;
+
+  constructor(baseUrl: string, private readonly fetchImpl: typeof fetch = fetch) {
+    const parsed = new URL(baseUrl);
+    if (
+      parsed.protocol !== 'http:' ||
+      !['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname)
+    ) {
+      throw new Error('LoopbackHttpCoordinator is strictly restricted to loopback addresses.');
+    }
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+  }
+
+  private async rpc<T>(path: string, body: Record<string, unknown>): Promise<T> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      throw new Error(`Coordinator RPC ${path} failed with HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  async checkAndConsumeRateLimit(input: DistributedRateLimitInput): Promise<DistributedRateLimitResult> {
+    const res = await this.rpc<DistributedRateLimitResult>('/rate-limit', input as unknown as Record<string, unknown>);
+    return { ...res, backend: this.backendKind };
+  }
+
+  async acquireConcurrencyLease(input: DistributedLeaseAcquireInput): Promise<DistributedLeaseAcquireResult> {
+    const res = await this.rpc<DistributedLeaseAcquireResult>('/lease/acquire', input as unknown as Record<string, unknown>);
+    return { ...res, backend: this.backendKind };
+  }
+
+  async renewConcurrencyLease(key: string, leaseId: string, extendTtlMs: number, nowMs?: number): Promise<boolean> {
+    const res = await this.rpc<{ renewed: boolean }>('/lease/renew', { key, leaseId, extendTtlMs, nowMs });
+    return Boolean(res.renewed);
+  }
+
+  async releaseConcurrencyLease(key: string, leaseId: string): Promise<boolean> {
+    const res = await this.rpc<{ released: boolean }>('/lease/release', { key, leaseId });
+    return Boolean(res.released);
+  }
+
+  async reapExpiredLeases(key?: string, nowMs?: number): Promise<number> {
+    const res = await this.rpc<{ reaped: number }>('/lease/reap', { key, nowMs });
+    this.staleRecovered += Number(res.reaped || 0);
+    return Number(res.reaped || 0);
+  }
+
+  getStaleLeasesRecoveredCount(): number {
+    return this.staleRecovered;
+  }
+
+  async getActiveConcurrency(key: string, nowMs?: number): Promise<number> {
+    const res = await this.rpc<{ activeCount: number }>('/lease/active', { key, nowMs });
+    return Number(res.activeCount || 0);
+  }
+
+  async checkHealth(): Promise<CsTameCoordinatorHealth> {
+    const start = Date.now();
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/health`);
+      return {
+        backend: this.backendKind,
+        reachable: res.ok,
+        latencyMs: Date.now() - start,
+        circuitState: res.ok ? 'closed' : 'open',
+        consecutiveFailures: res.ok ? 0 : 1,
+        lastCheckedAt: new Date().toISOString()
+      };
+    } catch (err) {
+      return {
+        backend: this.backendKind,
+        reachable: false,
+        latencyMs: Date.now() - start,
+        circuitState: 'open',
+        consecutiveFailures: 1,
+        lastCheckedAt: new Date().toISOString(),
+        error: err instanceof Error ? err.message : 'Coordinator unreachable'
+      };
+    }
+  }
+}
+
+export class FailClosedUnavailableCoordinator implements CsTameDistributedCoordinator {
+  public readonly backendKind: CsTameCoordinatorBackendKind = 'unavailable';
+
+  constructor(private readonly reason: string) {}
+
+  async checkAndConsumeRateLimit(): Promise<DistributedRateLimitResult> {
+    throw new CsTameCoordinatorUnavailableError(this.reason);
+  }
+
+  async acquireConcurrencyLease(): Promise<DistributedLeaseAcquireResult> {
+    throw new CsTameCoordinatorUnavailableError(this.reason);
+  }
+
+  async renewConcurrencyLease(): Promise<boolean> {
+    return false;
+  }
+
+  async releaseConcurrencyLease(): Promise<boolean> {
+    return false;
+  }
+
+  async getActiveConcurrency(): Promise<number> {
+    return 0;
+  }
+
+  async checkHealth(): Promise<CsTameCoordinatorHealth> {
+    return {
+      backend: 'unavailable',
+      reachable: false,
+      latencyMs: 0,
+      circuitState: 'open',
+      consecutiveFailures: 1,
+      lastCheckedAt: new Date().toISOString(),
+      error: this.reason
+    };
+  }
+}
+
 /**
  * Resolves the appropriate distributed coordinator from environment and DB availability:
  * - `CSTAME_REDIS_URL` -> `RedisRespCoordinator` (Memorystore for Redis)
  * - `pool` configured -> `PostgresDistributedCoordinator`
- * - Otherwise (dev/test) -> `SharedInMemoryCoordinator`
+ * - In production (`NODE_ENV === 'production'` or `CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR === 'true'`):
+ *   FAILS CLOSED — NEVER silently activates process-local in-memory coordination!
+ * - In dev/test -> `SharedInMemoryCoordinator`
  * Always wrapped in `CircuitBreakingCoordinator`.
  */
 export function createCsTameCoordinator(options: {
   pool?: DatabasePool;
   env?: NodeJS.ProcessEnv;
   overrideCoordinator?: CsTameDistributedCoordinator;
+  allowUnavailableHealthOnly?: boolean;
 } = {}): CircuitBreakingCoordinator {
   if (options.overrideCoordinator) {
     return options.overrideCoordinator instanceof CircuitBreakingCoordinator
@@ -1030,12 +1326,25 @@ export function createCsTameCoordinator(options: {
   const env = options.env ?? process.env;
   const redisUrl = (env.CSTAME_REDIS_URL || '').trim();
   const requestedBackend = (env.CSTAME_COORDINATOR_BACKEND || '').trim().toLowerCase();
+  const requireDistributed =
+    (env.NODE_ENV || '').trim().toLowerCase() === 'production' ||
+    env.CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR === 'true';
 
-  if (redisUrl && (requestedBackend === '' || requestedBackend === 'redis')) {
+  if (redisUrl && (requestedBackend === '' || requestedBackend === 'auto' || requestedBackend === 'redis')) {
     return new CircuitBreakingCoordinator(new RedisRespCoordinator({ url: redisUrl }));
   }
-  if (options.pool && (requestedBackend === '' || requestedBackend === 'postgresql')) {
+  if (options.pool && (requestedBackend === '' || requestedBackend === 'auto' || requestedBackend === 'postgresql')) {
     return new CircuitBreakingCoordinator(new PostgresDistributedCoordinator(options.pool));
+  }
+  if (requireDistributed) {
+    const reason =
+      'Production CS-TAME refuses process-local in-memory fallback: configure PostgreSQL (DATABASE_URL/PG*) or Memorystore Redis (CSTAME_REDIS_URL).';
+    if (options.allowUnavailableHealthOnly && env.CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR !== 'true') {
+      return new CircuitBreakingCoordinator(new FailClosedUnavailableCoordinator(reason), {
+        failureThreshold: 1
+      });
+    }
+    throw new CsTameCoordinatorUnavailableError(reason);
   }
   return new CircuitBreakingCoordinator(new SharedInMemoryCoordinator());
 }

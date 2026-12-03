@@ -1,0 +1,90 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: unified-backend
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    managed-by: cs-iime
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "20"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+        run.googleapis.com/cloudsql-instances: curious-subject-477114-e4:europe-west1:curriculum-postgres-prod
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      serviceAccountName: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      containers:
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/unified-backend@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          ports:
+            - containerPort: 8080
+              name: http1
+          resources:
+            limits:
+              cpu: "2000m"
+              memory: "2048Mi"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 15
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: UNIFIED_BACKEND_API_ONLY
+              value: "true"
+            - name: GOOGLE_CLOUD_PROJECT
+              value: "curious-subject-477114-e4"
+            - name: GOOGLE_CLOUD_LOCATION
+              value: "europe-west1"
+            - name: GOOGLE_GENAI_USE_VERTEXAI
+              value: "true"
+            - name: GCP_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: GCP_REGION
+              value: "europe-west1"
+            - name: PG_POOL_MAX
+              value: "4"
+            - name: CSTAME_COORDINATOR_BACKEND
+              value: "postgresql"
+            - name: CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR
+              value: "true"
+            - name: CSTAME_CLOUD_SQL_MAX_CONNECTIONS
+              value: "100"
+            - name: CSTAME_CLOUD_SQL_RESERVED_HEADROOM
+              value: "15"
+            - name: CSTAME_UNIFIED_BACKEND_MAX_INSTANCES
+              value: "20"
+            - name: CSTAME_MIGRATION_DB_CONNECTIONS
+              value: "2"
+            - name: CSTAME_ADMIN_DB_CONNECTIONS
+              value: "2"
+            - name: GCP_BILLING_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: GCP_BILLING_EXPORT_LOCATION
+              value: "EU"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-postgres-runtime-url
+                  key: latest
+            - name: CONTROL_PLANE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-control-plane-secret
+                  key: latest

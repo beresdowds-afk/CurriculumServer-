@@ -5,14 +5,20 @@ on:
     branches: [main]
   push:
     branches: [main, feature/school-administration-identity-stage2]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
     name: Typecheck, PostgreSQL tests, and production builds
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -30,32 +36,38 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+          cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies reproducibly
+        run: npm ci
 
-      - name: Apply migrations to disposable PostgreSQL
+      - name: Apply migrations and verify checksums on disposable PostgreSQL
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
           NODE_ENV: test
-        run: npm run db:migrate
+        run: |
+          npm run db:migrate
+          npm run db:migrate:status
 
-      - name: Create non-owner runtime role
+      - name: Create non-owner runtime role with least-privilege schema grants
         run: |
           psql postgres://postgres:postgres@localhost:5432/curriculum_platform \
             -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE curriculum_runtime LOGIN PASSWORD 'runtime-test'; \
-                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance TO curriculum_runtime; \
-                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance TO curriculum_runtime; \
-                REVOKE ALL ON control_plane.authorization_context_keys FROM curriculum_runtime; \
-                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance TO curriculum_runtime;"
+            -c "CREATE ROLE curriculum_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'runtime-test'; \
+                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO curriculum_runtime; \
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT USAGE, SELECT ON SEQUENCES TO curriculum_runtime; \
+                REVOKE ALL ON control_plane.authorization_context_keys FROM PUBLIC; \
+                REVOKE ALL ON control_plane.authorization_context_keys FROM curriculum_runtime;"
 
       - name: Typecheck
         run: npm run lint
@@ -66,6 +78,7 @@ jobs:
           TEST_DATABASE_SSLMODE: disable
           DATABASE_TEST_DISPOSABLE: '1'
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+          NODE_ENV: test
         run: npm test
 
       - name: Run mandatory PostgreSQL acceptance tests (no skips permitted)
@@ -76,7 +89,15 @@ jobs:
           DATABASE_TEST_DISPOSABLE: '1'
           POSTGRES_ACCEPTANCE: '1'
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+          NODE_ENV: test
         run: npm run test:postgres:acceptance
 
-      - name: Build all production applications
-        run: npm run build:all
+      - name: Build and verify all production applications
+        run: |
+          set -euo pipefail
+          npm run build:all
+          test -f dist/server.cjs
+          test -f dist/server-app/index.html
+          test -f dist/server-runtime/index.cjs
+          test -f dist/flow-app/index.html
+          test -f dist/flow-runtime/index.cjs

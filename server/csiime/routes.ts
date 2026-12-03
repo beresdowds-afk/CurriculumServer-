@@ -15,7 +15,10 @@ import { PLATFORM_ADMIN_ROLE } from '../authorization/permissions';
 import type { AuthorizationMiddleware } from '../authorization/middleware';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
-import { createProductionPiamVerificationAdapter } from '../piamVerificationAdapter';
+import {
+  createProductionPiamVerificationAdapter,
+  PostgresPiamApprovalConsumptionStore
+} from '../piamVerificationAdapter';
 import {
   CfipreScriptExecutionEngine,
   ScriptOrchestrationError,
@@ -52,8 +55,14 @@ import {
 import {
   CsIimeProviderAdapterRegistry,
   DatabaseMigrationCoordinationAdapter,
+  GcpRestInfrastructureAdapter,
   ShellScriptExecutionAdapter
 } from './providerAdapters';
+import {
+  CsIimeOperationDispatcher,
+  CsIimeOperationError
+} from './operationAdapters';
+import { CsIimeGovernedProjectProvisioningWorkflow } from './projectProvisioningWorkflow';
 
 export interface CreateCsIimeRouterOptions {
   readonly getPool?: () => DatabasePool | undefined;
@@ -98,6 +107,7 @@ function handleCsIimeError(res: Response, err: unknown): void {
     err instanceof CsIimeAuthorizationError ||
     err instanceof CsIimePlanningError ||
     err instanceof CsIimeExecutionError ||
+    err instanceof CsIimeOperationError ||
     err instanceof CsIimeLedgerError ||
     err instanceof CsIimePolicyError ||
     err instanceof CsIimeGitHubError ||
@@ -127,10 +137,23 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   const buildEngine = (): CsIimeExecutionEngine => {
     if (options.engine) return options.engine;
     const pool = options.getPool?.();
+    // Phase G: Fail closed in production when PostgreSQL durable ledger is unavailable.
+    // Never silently fall back to InMemoryCsIimeLedgerStore in production.
+    const requireDurableLedger =
+      process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_DURABLE_LEDGER === 'true';
+    if (!pool && requireDurableLedger) {
+      throw new CsIimeLedgerError(
+        'DURABLE_LEDGER_REQUIRED',
+        'CS-IIME durable PostgreSQL execution ledger is required in production; database pool is unavailable.',
+        503
+      );
+    }
     const ledger = pool ? new PostgresCsIimeLedgerRepository(pool) : new InMemoryCsIimeLedgerStore();
-    // Priority 1: Always wire the real fail-closed production PIAM verification adapter (never mock).
+    // Priority 1 & 3: Always wire real fail-closed production PIAM verification adapter
+    // and durable PostgreSQL single-use approval consumption store when pool is available.
     const governance = new CsIimeAuthorizationGovernance(ledger, {
-      piamAdapter: createProductionPiamVerificationAdapter()
+      piamAdapter: createProductionPiamVerificationAdapter(),
+      ...(pool ? { consumptionStore: new PostgresPiamApprovalConsumptionStore(pool) } : {})
     });
     const adapters = CsIimeProviderAdapterRegistry.createDefault({
       pool: pool ?? null,
@@ -141,14 +164,34 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     return new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
   };
 
-  // Lazy singleton when using default in-memory ledger (when DB is unconfigured in dev),
+  // Lazy singleton when using default in-memory ledger (non-production tests/dev only),
   // or per-request Postgres-backed engine when pool is available.
   let fallbackEngine: CsIimeExecutionEngine | null = null;
   const getEngine = (): CsIimeExecutionEngine => {
     if (options.engine) return options.engine;
     if (options.getPool?.()) return buildEngine();
+    if (process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_DURABLE_LEDGER === 'true') {
+      // Never reuse a cached non-durable engine when production durable ledger is enforced
+      return buildEngine();
+    }
     if (!fallbackEngine) fallbackEngine = buildEngine();
     return fallbackEngine;
+  };
+
+  const getOperationDispatcher = (): CsIimeOperationDispatcher => {
+    const eng = getEngine();
+    const gcpAdapter = eng.adapters.get('gcp');
+    const resourceAdapters =
+      gcpAdapter instanceof GcpRestInfrastructureAdapter
+        ? gcpAdapter.resourceAdapters
+        : new GcpRestInfrastructureAdapter().resourceAdapters;
+    return new CsIimeOperationDispatcher(eng.ledger, eng.governance, resourceAdapters, {
+      pool: options.getPool?.() ?? null
+    });
+  };
+
+  const getProjectProvisioningWorkflow = (): CsIimeGovernedProjectProvisioningWorkflow => {
+    return new CsIimeGovernedProjectProvisioningWorkflow(getOperationDispatcher());
   };
 
   let fallbackCapacityEngine: CsIimeCapacityAndPlacementEngine | null = null;
@@ -1337,6 +1380,142 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         monthlyBudgetCapNgn: req.body?.monthlyBudgetCapNgn !== undefined ? Number(req.body.monthlyBudgetCapNgn) : null
       });
       res.json({ success: true, estimate });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 11. Priority 1 Concrete Operations, 20-Step Project Provisioning & Readiness
+  // ---------------------------------------------------------------------------
+  router.get('/readiness', (req: Request, res: Response) => {
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+      const region = typeof req.query.region === 'string' ? req.query.region : undefined;
+      const report = getOperationDispatcher().buildExecutionReadinessReport({ projectId, region });
+      res.json({ success: true, readiness: report });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/operations/execute', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getOperationDispatcher().executeOperation(
+        {
+          operationName: String(req.body?.operationName || ''),
+          projectId: String(req.body?.projectId || ''),
+          region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+          resourceIdentifier: String(req.body?.resourceIdentifier || ''),
+          expectedConfiguration: req.body?.expectedConfiguration && typeof req.body.expectedConfiguration === 'object'
+            ? req.body.expectedConfiguration
+            : {},
+          idempotencyKey: String(req.body?.idempotencyKey || ''),
+          executionIdentity: String(req.body?.executionIdentity || 'curriculum-infra-provisioner'),
+          requestedBy: caller.userId,
+          tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : null,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          humanApprover: typeof req.body?.humanApprover === 'string' ? req.body.humanApprover : null,
+          organizationOrFolder: typeof req.body?.organizationOrFolder === 'string' ? req.body.organizationOrFolder : null,
+          billingConstraint: typeof req.body?.billingConstraint === 'string' ? req.body.billingConstraint : null,
+          bootstrapScope: Array.isArray(req.body?.bootstrapScope) ? req.body.bootstrapScope : undefined
+        },
+        caller.principal
+      );
+      const httpStatus = record.status === 'VERIFIED' ? 200 : record.status === 'VERIFICATION_PENDING' ? 202 : 422;
+      res.status(httpStatus).json({ success: record.status === 'VERIFIED', execution: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/operations', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const operations = await getEngine().ledger.listOperationExecutions(
+        {
+          projectId: typeof req.query.projectId === 'string' ? req.query.projectId : undefined,
+          parentWorkflowExecutionId: typeof req.query.parentWorkflowExecutionId === 'string' ? req.query.parentWorkflowExecutionId : undefined
+        },
+        caller.principal
+      );
+      res.json({ success: true, operations });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/operations/:executionId', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const execution = await getEngine().ledger.getOperationExecution(req.params.executionId, caller.principal);
+      if (!execution) {
+        res.status(404).json({ success: false, code: 'OPERATION_EXECUTION_NOT_FOUND', error: 'Operation execution not found.' });
+        return;
+      }
+      res.json({ success: true, execution });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/operations/:executionId/verify', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const execution = await getOperationDispatcher().reverifyOperationExecution(req.params.executionId, caller.principal);
+      res.json({ success: execution.status === 'VERIFIED', execution });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/projects/provision', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getProjectProvisioningWorkflow().execute(
+        {
+          ...req.body,
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      const httpStatus = result.status === 'COMPLETED' ? 201 : result.status === 'VERIFICATION_PENDING' ? 202 : 422;
+      res.status(httpStatus).json({ success: result.status === 'COMPLETED', provisioning: result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/projects/provision/:workflowExecutionId/resume', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getProjectProvisioningWorkflow().resumeProvisioning(
+        req.params.workflowExecutionId,
+        {
+          ...req.body,
+          requestedBy: caller.userId
+        },
+        caller.principal
+      );
+      const httpStatus = result.status === 'COMPLETED' ? 200 : result.status === 'VERIFICATION_PENDING' ? 202 : 422;
+      res.status(httpStatus).json({ success: result.status === 'COMPLETED', provisioning: result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/checkpoints/:workflowExecutionId', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const checkpoint = await getEngine().ledger.getExecutionCheckpoint(req.params.workflowExecutionId, caller.principal);
+      if (!checkpoint) {
+        res.status(404).json({ success: false, code: 'OPERATION_EXECUTION_NOT_FOUND', error: 'Execution checkpoint not found.' });
+        return;
+      }
+      res.json({ success: true, checkpoint });
     } catch (err) {
       handleCsIimeError(res, err);
     }

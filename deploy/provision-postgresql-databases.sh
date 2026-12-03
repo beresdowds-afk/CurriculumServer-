@@ -288,13 +288,13 @@ END \$\$;
     echo "  [PLANNED] REVOKE ALL ON control_plane.authorization_context_keys FROM '${RUNTIME_ROLE}', PUBLIC"
   else
     run_sql_file_or_stdin "$migration_url" "
-GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance TO ${RUNTIME_ROLE};
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance TO ${RUNTIME_ROLE};
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance TO ${RUNTIME_ROLE};
+GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
 
-ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance
+ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${RUNTIME_ROLE};
-ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance
+ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing
   GRANT USAGE, SELECT ON SEQUENCES TO ${RUNTIME_ROLE};
 
 REVOKE ALL ON TABLE control_plane.authorization_context_keys FROM PUBLIC;
@@ -479,7 +479,7 @@ SELECT
   local migrations_applied_count="${BASH_REMATCH[3]}"
   (( shared_perms_count >= 12 )) || die "Expected >= 12 shared permissions, found ${shared_perms_count}"
   (( csiime_rls_count >= 8 )) || die "Expected >= 8 CS-IIME tables with Forced RLS, found ${csiime_rls_count}"
-  (( migrations_applied_count >= 58 )) || die "Expected >= 58 applied migrations, found ${migrations_applied_count}"
+  (( migrations_applied_count >= 60 )) || die "Expected >= 60 applied migrations, found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {

@@ -1,8 +1,8 @@
 import express, { NextFunction, Request, Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
 import { NERDC_SUBJECTS_DATABASE, NERDC_STATS } from './src/data/nerdcDatabase';
 import { ClassGrade } from './src/types';
 import { NerdcAnnualUpdateWorkerService } from './src/services/nerdcAnnualUpdateWorker';
@@ -77,7 +77,11 @@ import {
   type PersistedProvisioningOperation,
   type PersistedSchoolProvisioning
 } from './server/db/schoolProvisioningRepository';
-import { createVerifiedTenantPrincipal } from './server/db/tenantContext';
+import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from './server/db/tenantContext';
+import { createStrictCorsMiddleware, buildCorsPolicyConfig } from './server/security/corsPolicy';
+import { evaluateP3ProductionReadiness } from './server/security/p3ProductionReadiness';
+import { PersistentSyncError, PersistentSyncService } from './server/sync/persistentSyncService';
+import { createProductionPiamVerificationAdapter } from './server/piamVerificationAdapter';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
 import { createAuthorizationMiddleware } from './server/authorization/middleware';
@@ -143,7 +147,11 @@ import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
 import { createCfipreRouter } from './server/cfipre/routes';
 import { createCsIimeRouter } from './server/csiime/routes';
-import { createCsTameRouters, getDefaultCsTameManager } from './server/cstame';
+import {
+  createAuthoritativeCsTameGatewayMiddleware,
+  createCsTameRouters,
+  getDefaultCsTameManager
+} from './server/cstame';
 import {
   hashInvitationToken,
   hashPassword,
@@ -242,9 +250,60 @@ function productionPersistenceUnavailable(req: Request, res: Response, capabilit
 }
 
 app.get('/healthz', (_req: Request, res: Response) => {
-  res.status(200).json({ status: 'alive', timestamp: new Date().toISOString() });
+  const aiCfg = resolveGeminiRuntimeConfig();
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(200).json({
+    status: 'alive',
+    probe: 'liveness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    postgresConfigured: postgresRuntime.configured,
+    aiGateway: {
+      authMode: aiCfg.authMode,
+      region: aiCfg.gcpLocation
+    },
+    timestamp: new Date().toISOString()
+  });
 });
- 
+
+app.get('/livez', (_req: Request, res: Response) => {
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(200).json({
+    status: 'alive',
+    probe: 'liveness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/readyz', async (_req: Request, res: Response) => {
+  const corsCfg = buildCorsPolicyConfig();
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind
+  );
+  const corsValid = corsCfg.invalidConfiguredOrigins.length === 0;
+  const ready = readiness.ready && corsValid;
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
+    corsPolicyValid: corsValid,
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Correlation ID & Request Tracing Middleware
 app.use((req: Request, res: Response, next: express.NextFunction) => {
@@ -255,26 +314,36 @@ app.use((req: Request, res: Response, next: express.NextFunction) => {
     : `req_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   (req as any).correlationId = correlationId;
   res.setHeader('X-Correlation-ID', correlationId);
-
-  // Authoritative Cross-Origin Resource Sharing (CORS) Configuration
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Correlation-ID, X-Tenant-ID, X-Application-Instance-ID, X-Application-ID, X-Requested-With, Idempotency-Key');
-  }
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
-
   next();
 });
 
+// Priority 3 (P3.6): Strict Allowlist-Based CORS Enforcement
+// Never reflects arbitrary origins or permits wildcard origins with credentials.
+app.use(createStrictCorsMiddleware());
+
 // Every API namespace must pass the capability registry before route registration.
 app.use('/api', createApiCapabilityGateMiddleware());
+
+// CS-TAME Authoritative Request-Path Traffic Governance Gateway:
+// Enforces verified tenant identity, forged-header blocking, workload classification,
+// Cloud SQL connection admission control, weighted distributed rate limits, and
+// TTL-protected concurrency leases on EVERY /api/* route before business handlers run.
+const csTameManager = getDefaultCsTameManager(
+  postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+  {
+    getPoolMetrics: () => postgresRuntime.getPoolMetrics(),
+    allowUnavailableHealthOnly: process.env.CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR !== 'true',
+    requestPathIntegrated: true
+  }
+);
+app.use(
+  '/api',
+  createAuthoritativeCsTameGatewayMiddleware({
+    manager: csTameManager,
+    verifyBearerToken: token => ServerTenantTokenService.verifyTenantToken(token),
+    serviceName: process.env.K_SERVICE || 'unified-backend'
+  })
+);
 
 // Server-side authorization guard for Control Plane operations (Hardened against header spoofing & weak tokens)
 function requireSuperAdmin(req: Request, res: Response, next: express.NextFunction) {
@@ -553,10 +622,6 @@ function getCmagRouters() {
   return cachedCmagRouters;
 }
 
-const csTameManager = getDefaultCsTameManager(
-  postgresRuntime.configured ? postgresRuntime.getPool() : undefined
-);
-
 const sharedServiceRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.SHARED_SERVICE_RATE_LIMIT_MAX || 240)),
@@ -567,34 +632,39 @@ const sharedServiceRateLimiter = createSlidingWindowRateLimiter({
 const questionBankRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.QUESTION_BANK_RATE_LIMIT_MAX || 180)),
-  serviceLabel: 'instance-question-bank'
+  serviceLabel: 'instance-question-bank',
+  csTameManager
 });
 
 const authLoginRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(5, Number(process.env.AUTH_RATE_LIMIT_MAX || 30)),
-  serviceLabel: 'school-auth-login'
+  serviceLabel: 'school-auth-login',
+  csTameManager
 });
 
 const billingPaymentsRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.BILLING_PAYMENTS_RATE_LIMIT_MAX || 120)),
   serviceLabel: 'billing-payments',
-  keyGenerator: req => req.ip || 'anonymous'
+  keyGenerator: req => req.ip || 'anonymous',
+  csTameManager
 });
 
 const protectedBillingRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.BILLING_PAYMENTS_RATE_LIMIT_MAX || 120)),
   serviceLabel: 'protected-billing-operations',
-  keyGenerator: req => req.ip || 'anonymous'
+  keyGenerator: req => req.ip || 'anonymous',
+  csTameManager
 });
 
 const attendanceRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.ATTENDANCE_RATE_LIMIT_MAX || 240)),
   serviceLabel: 'attendance-devices',
-  keyGenerator: req => req.get('X-Device-Identity')?.trim() || req.ip || 'anonymous'
+  keyGenerator: req => req.get('X-Device-Identity')?.trim() || req.ip || 'anonymous',
+  csTameManager
 });
 
 function requireSharedServiceAccess(
@@ -875,8 +945,23 @@ async function delegateLegacyAiRoute(
 // -------------------------------------------------------------
 // CORE CURRICULUM APIS
 // -------------------------------------------------------------
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({ status: 'alive', platform: 'CurriculumFlow', time: new Date().toISOString() });
+app.get('/api/health', (_req: Request, res: Response) => {
+  const aiCfg = resolveGeminiRuntimeConfig();
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.json({
+    status: 'alive',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    platform: 'CurriculumFlow',
+    postgresConfigured: postgresRuntime.configured,
+    aiGateway: {
+      authMode: aiCfg.authMode,
+      region: aiCfg.gcpLocation
+    },
+    time: new Date().toISOString()
+  });
 });
 
 // Domain Ingress & DNS Diagnostic Endpoint for curriculumflow.ai.studio and custom domains
@@ -4017,7 +4102,7 @@ app.get('/api/v1/flow/status', (req: Request, res: Response) => {
 // UNIFIED BACKEND CONNECTIVITY AND INTEGRATION CONTRACT (UBCIC) APIS
 // -------------------------------------------------------------
 
-// 1. Shared Unified Health Check & Integration Test Suite
+// 1. Shared Unified Health, Readiness & Dependency Diagnostics
 app.get('/api/v1/health', async (_req: Request, res: Response) => {
   const readiness = await inspectPlatformReadiness(
     postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
@@ -4026,13 +4111,106 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
   );
   res.status(readiness.ready ? 200 : 503).json({
     status: readiness.ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
     platform: 'Curriculum Unified Platform (Server + Flow)',
-    version: '1.4.0',
-
+    version: '1.5.0',
     database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
     provisioning: readiness.provisioning,
-
     timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/readyz', async (_req: Request, res: Response) => {
+  const corsCfg = buildCorsPolicyConfig();
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind
+  );
+  const ready = readiness.ready && corsCfg.invalidConfiguredOrigins.length === 0;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
+    corsPolicyValid: corsCfg.invalidConfiguredOrigins.length === 0,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/health/dependencies', async (_req: Request, res: Response) => {
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind
+  );
+  const piamAdapter = createProductionPiamVerificationAdapter();
+  const piamHealth = piamAdapter.checkHealth
+    ? await piamAdapter.checkHealth()
+    : { configured: false, reachable: false, authenticated: false, verifier: 'unconfigured', detail: 'PIAM adapter unconfigured.' };
+  const corsCfg = buildCorsPolicyConfig();
+  const allCriticalHealthy =
+    readiness.database.connectionVerified &&
+    readiness.migrationIntegrity.checksumValid &&
+    readiness.migrationIntegrity.migration060Status === 'applied_verified' &&
+    hasSecureControlPlaneSecret() &&
+    corsCfg.invalidConfiguredOrigins.length === 0;
+
+  res.status(allCriticalHealthy ? 200 : 503).json({
+    status: allCriticalHealthy ? 'healthy' : 'degraded',
+    probe: 'dependency_health',
+    service: process.env.K_SERVICE || 'unified-backend',
+    dependencies: {
+      postgresql: {
+        configured: readiness.database.configured,
+        connected: readiness.database.connectionVerified,
+        runtimePermissionsVerified: readiness.migrationIntegrity.runtimePermissionsVerified,
+        error: readiness.database.error ?? null
+      },
+      migrations: {
+        filesAvailable: readiness.migrationIntegrity.migrationFilesAvailable,
+        checksumValid: readiness.migrationIntegrity.checksumValid,
+        checksumMismatchCount: readiness.migrationIntegrity.checksumMismatches.length,
+        migration060Status: readiness.migrationIntegrity.migration060Status,
+        migration060TablesAvailable: readiness.migrationIntegrity.migration060TablesAvailable,
+        schemaReady: readiness.migrationIntegrity.schemaReady
+      },
+      authentication: {
+        signingSecretConfigured: hasSecureControlPlaneSecret(),
+        platformAdminConfigured: hasConfiguredPlatformAdminAccounts()
+      },
+      piam: {
+        configured: piamHealth.configured,
+        reachable: piamHealth.reachable,
+        authenticated: piamHealth.authenticated ?? false,
+        verifier: piamHealth.verifier
+      },
+      persistentSync: {
+        persistenceMode: postgresRuntime.configured ? 'postgresql' : 'unavailable',
+        ready: readiness.database.connectionVerified && readiness.database.rlsPoliciesAvailable
+      },
+      cors: {
+        strictAllowlistEnforced: true,
+        invalidConfiguredOriginCount: corsCfg.invalidConfiguredOrigins.length
+      }
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/server/admin/readiness/p3', requireProvisioningPlatformAdmin, async (_req: Request, res: Response) => {
+  const report = await evaluateP3ProductionReadiness({
+    repoRoot: process.cwd(),
+    env: process.env,
+    pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresConfigured: postgresRuntime.configured,
+    postgresConfigError: postgresRuntime.configurationFailureKind
+  });
+  res.status(report.productionSignOffEligible ? 200 : 503).json({
+    success: report.productionSignOffEligible,
+    report
   });
 });
 
@@ -7966,44 +8144,155 @@ app.all('/api/v1/agent/requests/:requestId', respondProvisioningUnavailable);
 app.all('/api/v1/agent/requests/:requestId/:operation', respondProvisioningUnavailable);
 
 // -------------------------------------------------------------
-// PWA REAL-TIME SYNC API ENDPOINTS
+// PRIORITY 3 (P3.5): AUTHENTICATED, TENANT-SCOPED, DURABLE POSTGRESQL SYNC API
 // -------------------------------------------------------------
-app.get('/api/v1/sync/status', (req: Request, res: Response) => {
-  res.json({
-    success: true,
-    serverVersion: '2.4.0-prod',
-    timestamp: Date.now(),
-    syncStatus: 'ACTIVE',
-    activeConnections: 1
-  });
-});
+function requireAuthenticatedSyncPrincipal(req: Request, res: Response): VerifiedTenantPrincipal | null {
+  if (!hasSecureControlPlaneSecret()) {
+    res.status(503).json({
+      success: false,
+      code: 'AUTH_CONFIGURATION_UNAVAILABLE',
+      error: 'Sync authentication is unavailable until secure token signing is configured.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
 
-app.post('/api/v1/sync/push', (req: Request, res: Response) => {
+  const authHeader = (req.headers.authorization || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({
+      success: false,
+      code: 'SYNC_AUTHENTICATION_REQUIRED',
+      error: 'Valid Bearer token authentication is required for persistent sync operations.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  const verification = ServerTenantTokenService.verifyTenantToken(token);
+  const ctx = verification.context;
+  if (!verification.valid || !ctx || !ctx.tenantId || typeof ctx.role !== 'string') {
+    res.status(401).json({
+      success: false,
+      code: 'SYNC_TOKEN_INVALID',
+      error: verification.error || 'Bearer token is invalid or expired.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  // Reject any attempt to spoof a different tenant via X-Tenant-ID header
+  const claimedTenantHeader = typeof req.headers['x-tenant-id'] === 'string'
+    ? req.headers['x-tenant-id'].trim()
+    : '';
+  if (claimedTenantHeader && claimedTenantHeader !== ctx.tenantId) {
+    res.status(403).json({
+      success: false,
+      code: 'SYNC_CROSS_TENANT_FORBIDDEN',
+      error: 'Header X-Tenant-ID does not match the cryptographically verified session tenant.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  return createVerifiedTenantPrincipal(verification);
+}
+
+function getPersistentSyncService(req: Request, res: Response): PersistentSyncService | null {
+  if (!postgresRuntime.configured) {
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_UNAVAILABLE',
+      error: 'Durable PostgreSQL sync persistence is unavailable; refusing to accept unpersisted mutations.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+  return new PersistentSyncService(postgresRuntime.getPool());
+}
+
+function getSyncApplicationInstanceId(req: Request, candidate?: unknown): string | undefined {
+  if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  const headerVal = req.headers['x-application-instance-id'];
+  if (typeof headerVal === 'string' && headerVal.trim()) return headerVal.trim();
+  return undefined;
+}
+
+app.get('/api/v1/sync/status', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
   try {
-    const { mutations } = req.body;
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ success: false, error: 'Invalid mutations payload format. Expected array.' });
+    const status = await syncService.getStatus(principal, {
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
+    });
+    res.json({ success: true, ...status });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
       return;
     }
-    console.log(`[PWA Sync] Received ${mutations.length} offline batched mutations from pre-installed PWA.`);
-    res.json({
-      success: true,
-      processedCount: mutations.length,
-      timestamp: Date.now()
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to query persistent sync status from PostgreSQL.'
     });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-app.get('/api/v1/sync/poll', (req: Request, res: Response) => {
-  const since = Number(req.query.since) || 0;
-  res.json({
-    success: true,
-    since,
-    timestamp: Date.now(),
-    deltas: []
-  });
+app.post('/api/v1/sync/push', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const result = await syncService.pushMutations(principal, {
+      mutations: req.body?.mutations,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.body?.applicationInstanceId),
+      clientId: typeof req.body?.clientId === 'string' ? req.body.clientId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to persist sync mutations to PostgreSQL.'
+    });
+  }
+});
+
+app.get('/api/v1/sync/poll', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const since = Number(req.query.since) || 0;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+    const result = await syncService.pollDeltas(principal, {
+      since,
+      limit,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to poll persisted sync deltas from PostgreSQL.'
+    });
+  }
 });
 
 app.use('/api', (req: Request, res: Response) => {
@@ -8026,6 +8315,7 @@ async function startServer() {
     }
   }
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { 
         middlewareMode: true,
@@ -8036,10 +8326,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (process.env.UNIFIED_BACKEND_API_ONLY !== 'true' && fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      app.get('/', (_req: Request, res: Response) => {
+        res.status(200).json({
+          status: 'alive',
+          service: process.env.K_SERVICE || 'unified-backend',
+          runtime: 'unified-backend',
+          commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+          timestamp: new Date().toISOString()
+        });
+      });
+    }
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

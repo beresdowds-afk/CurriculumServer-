@@ -225,7 +225,7 @@ export class CsTameTrafficIntelligence {
     physical: CsTamePhysicalCapacityBaseline;
     activeConcurrency: number;
     activeDbConnections: number;
-    coordinatorBackend: 'redis' | 'postgresql' | 'memory_dev_only';
+    coordinatorBackend: 'redis' | 'postgresql' | 'memory_dev_only' | 'unavailable';
     horizonHours?: number;
     examPeriodSurgeFactor?: number;
     persist?: boolean;

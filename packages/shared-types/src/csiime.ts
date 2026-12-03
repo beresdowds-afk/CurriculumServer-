@@ -372,20 +372,232 @@ export type CsIimeProviderId =
 
 export type CsIimeResourceType =
   | 'gcp_project'
+  | 'cloud_billing_association'
+  | 'project_api_service'
   | 'service_account'
   | 'iam_binding'
   | 'cloud_sql_instance'
+  | 'cloud_sql_user'
   | 'postgresql_database'
   | 'postgresql_schema'
   | 'storage_bucket'
   | 'cloud_run_service'
   | 'cloud_run_job'
   | 'artifact_registry_repository'
+  | 'wif_pool'
+  | 'wif_provider'
   | 'dns_record'
   | 'pubsub_topic'
   | 'secret_metadata'
   | 'script_target'
   | 'github_workflow_run';
+
+export type CsIimeConcreteOperationName =
+  | 'CREATE_PROJECT'
+  | 'GET_PROJECT'
+  | 'UPDATE_PROJECT'
+  | 'ASSOCIATE_BILLING_ACCOUNT'
+  | 'VERIFY_BILLING_ASSOCIATION'
+  | 'ENABLE_PROJECT_APIS'
+  | 'CREATE_SERVICE_ACCOUNT'
+  | 'UPDATE_IAM_POLICY'
+  | 'BIND_IAM_ROLE'
+  | 'VERIFY_IAM_BINDING'
+  | 'CREATE_CLOUD_SQL_INSTANCE'
+  | 'CONFIGURE_CLOUD_SQL_INSTANCE'
+  | 'CREATE_CLOUD_SQL_DATABASE'
+  | 'CREATE_CLOUD_SQL_USER'
+  | 'VERIFY_CLOUD_SQL_INSTANCE'
+  | 'VERIFY_DATABASE_READINESS'
+  | 'CREATE_ARTIFACT_REGISTRY'
+  | 'CREATE_REQUIRED_BOOTSTRAP_RESOURCES'
+  | 'VERIFY_INFRASTRUCTURE_BOOTSTRAP';
+
+export type CsIimeIndependentVerificationStatus =
+  | 'VERIFIED'
+  | 'VERIFICATION_PENDING'
+  | 'DRIFT_DETECTED'
+  | 'FAILED';
+
+export type CsIimeErrorCategory =
+  | 'auth_denied'
+  | 'not_found'
+  | 'already_exists'
+  | 'precondition_failed'
+  | 'rate_limited'
+  | 'transient_server_error'
+  | 'timeout'
+  | 'validation_error'
+  | 'provider_unavailable'
+  | 'unknown_error';
+
+export type CsIimeOperationExecutionStatus =
+  | 'PENDING'
+  | 'EXECUTING'
+  | 'PROVIDER_ACCEPTED'
+  | 'VERIFICATION_PENDING'
+  | 'VERIFIED'
+  | 'DRIFT_DETECTED'
+  | 'FAILED'
+  | 'BLOCKED'
+  | 'COMPENSATED'
+  | 'MANUAL_RECOVERY_REQUIRED';
+
+export interface CsIimeOperationDriftItem {
+  readonly field: string;
+  readonly expected: unknown;
+  readonly observed: unknown;
+  readonly severity: 'low' | 'medium' | 'high' | 'critical';
+}
+
+export interface CsIimeOperationVerificationReport {
+  readonly status: CsIimeIndependentVerificationStatus;
+  readonly verified: boolean;
+  readonly verifier: string;
+  readonly verifiedAt: string;
+  readonly resourceType: CsIimeResourceType;
+  readonly resourceIdentifier: string;
+  readonly providerResourceId: string | null;
+  readonly endpointCalled: string | null;
+  readonly checks: readonly {
+    readonly check: string;
+    readonly passed: boolean;
+    readonly detail: string;
+  }[];
+  readonly drift: readonly CsIimeOperationDriftItem[];
+  readonly observedState: Record<string, unknown> | null;
+  readonly observedConfigHash: string | null;
+  readonly evidenceHash: string;
+}
+
+export interface CsIimeOperationExecutionRecord {
+  readonly operationExecutionId: string;
+  readonly parentWorkflowExecutionId: string | null;
+  readonly operationName: CsIimeConcreteOperationName;
+  readonly resourceType: CsIimeResourceType;
+  readonly resourceIdentifier: string;
+  readonly projectId: string;
+  readonly region: string;
+  readonly tenantId: string | null;
+  readonly schoolId: string | null;
+  readonly idempotencyKey: string;
+  readonly authorizationReference: string | null;
+  readonly piamApprovalId: string | null;
+  readonly executionIdentity: string;
+  readonly requestedBy: string;
+  readonly status: CsIimeOperationExecutionStatus;
+  readonly providerOperationId: string | null;
+  readonly providerResourceId: string | null;
+  readonly endpointCalled: string | null;
+  readonly httpMethod: string | null;
+  readonly reversible: boolean;
+  readonly retryCount: number;
+  readonly errorCategory: CsIimeErrorCategory | null;
+  readonly errorCode: string | null;
+  readonly errorMessage: string | null;
+  readonly inputHash: string;
+  readonly sanitizedInput: Record<string, unknown>;
+  readonly verificationReport: CsIimeOperationVerificationReport | null;
+  readonly telemetry: readonly CsIimeExecutionTelemetryEvent[];
+  readonly startedAt: string;
+  readonly completedAt: string | null;
+  readonly updatedAt: string;
+}
+
+export interface CsIimeExecutionCheckpointRecord {
+  readonly checkpointId: string;
+  readonly workflowExecutionId: string;
+  readonly workflowType: 'governed_project_provisioning' | 'operation_sequence';
+  readonly projectId: string;
+  readonly tenantId: string | null;
+  readonly idempotencyKey: string;
+  readonly currentStepNumber: number;
+  readonly totalSteps: number;
+  readonly currentStepKey: string;
+  readonly status:
+    | 'IN_PROGRESS'
+    | 'COMPLETED'
+    | 'FAILED'
+    | 'BLOCKED'
+    | 'VERIFICATION_PENDING'
+    | 'COMPENSATION_REQUIRED'
+    | 'MANUAL_RECOVERY_REQUIRED';
+  readonly completedSteps: readonly {
+    readonly stepNumber: number;
+    readonly stepKey: string;
+    readonly operationName: CsIimeConcreteOperationName | 'WORKFLOW_GATE';
+    readonly status: 'COMPLETED' | 'SKIPPED' | 'FAILED' | 'VERIFICATION_PENDING';
+    readonly reversible: boolean;
+    readonly resourceIdentifier: string;
+    readonly operationExecutionId: string | null;
+    readonly verifiedAt: string | null;
+    readonly evidenceHash: string | null;
+  }[];
+  readonly stateSnapshot: Record<string, unknown>;
+  readonly failureCode: string | null;
+  readonly failureMessage: string | null;
+  readonly updatedAt: string;
+  readonly createdAt: string;
+}
+
+export interface CsIimeExecutionTelemetryEvent {
+  readonly eventId: string;
+  readonly timestamp: string;
+  readonly operationName: string;
+  readonly resourceType: string;
+  readonly resourceIdentifier: string;
+  readonly projectId: string;
+  readonly executionId: string;
+  readonly phase: 'authorize' | 'discover' | 'mutate' | 'poll_lro' | 'verify' | 'ledger' | 'compensate';
+  readonly outcome: 'started' | 'succeeded' | 'failed' | 'blocked' | 'pending' | 'retrying';
+  readonly durationMs: number;
+  readonly httpStatus?: number | null;
+  readonly providerOperationId?: string | null;
+  readonly errorCategory?: CsIimeErrorCategory | null;
+  readonly detail: string;
+}
+
+export interface CsIimeExecutionReadinessReport {
+  readonly generatedAt: string;
+  readonly projectId: string;
+  readonly region: string;
+  readonly productionReady: boolean;
+  readonly readinessClassification: 'NOT_PRODUCTION_READY' | 'CONDITIONALLY_READY' | 'PRODUCTION_READY';
+  readonly durableLedger: {
+    readonly backend: 'postgresql' | 'in_memory';
+    readonly productionFailClosedEnforced: boolean;
+    readonly postgresqlConfigured: boolean;
+    readonly migrationsAppliedVerified: boolean;
+  };
+  readonly coverage: {
+    readonly totalRegisteredOperations: number;
+    readonly operationsWithResourceAdapter: number;
+    readonly operationsWithRealMutationLogic: number;
+    readonly operationsWithIndependentVerification: number;
+    readonly operationsWithDurableLedgerSupport: number;
+    readonly operationsWithRecoveryCheckpoints: number;
+    readonly operationsVerifiedAgainstLiveGcp: number;
+  };
+  readonly adapterMatrix: readonly {
+    readonly operationName: CsIimeConcreteOperationName;
+    readonly resourceType: CsIimeResourceType;
+    readonly adapterRegistered: boolean;
+    readonly mutationImplemented: boolean;
+    readonly lroPollingSupported: boolean;
+    readonly independentVerificationImplemented: boolean;
+    readonly reversible: boolean;
+    readonly liveGcpIntegrationStatus: 'VERIFIED' | 'UNVERIFIED';
+    readonly endpointTemplate: string;
+  }[];
+  readonly identitySeparation: {
+    readonly separateIdentitiesEnforced: boolean;
+    readonly serviceAccountKeysProhibited: boolean;
+    readonly wifRequiredForCiCd: boolean;
+    readonly forbiddenBroadRolesBlocked: readonly string[];
+    readonly approvedExecutionIdentities: readonly string[];
+  };
+  readonly blockingGaps: readonly string[];
+}
 
 export type CsIimeOperationType =
   | 'discover'

@@ -14,7 +14,7 @@ spec:
       maxRetries: 2
       timeout: 900s
       containers:
-        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/payment-provider-provisioner:IMAGE_TAG
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/payment-provider-provisioner@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
           env:
             - name: GCP_PROJECT_ID
               value: curious-subject-477114-e4

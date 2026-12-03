@@ -1,10 +1,15 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { createFrontendBackendProxyHandler } from '../../server/security/frontendBackendProxy';
 
 export interface StandaloneServerOptions {
   staticDir?: string;
   commitSha?: string;
+  upstreamBackendUrl?: string;
+  proxyTimeoutMs?: number;
+  allowInsecureLocalhostProxy?: boolean;
+  fetchImpl?: typeof fetch;
 }
 
 export const CURRICULUM_SERVER_IDENTITY = {
@@ -26,9 +31,18 @@ export function createCurriculumServerApp(options: StandaloneServerOptions = {})
   const staticDir = resolveCurriculumServerStaticDir(options.staticDir);
   const indexHtmlPath = path.join(staticDir, 'index.html');
   const commitSha = options.commitSha || process.env.BUILD_COMMIT_SHA || 'dev';
+  const rawUpstreamUrl = options.upstreamBackendUrl ?? process.env.UNIFIED_BACKEND_URL ?? process.env.API_UPSTREAM_URL;
+  const backendProxy = createFrontendBackendProxyHandler({
+    upstreamUrl: rawUpstreamUrl,
+    sourceService: 'curriculum-server',
+    sourceAppIdentity: 'curriculum_server',
+    timeoutMs: options.proxyTimeoutMs,
+    allowInsecureLocalhost: options.allowInsecureLocalhostProxy,
+    fetchImpl: options.fetchImpl
+  });
 
   app.disable('x-powered-by');
-  app.use(express.json());
+  app.use(express.json({ limit: '5mb' }));
 
   // Attach immutable application identity and baseline security headers on every response
   app.use((_req, res, next) => {
@@ -54,74 +68,108 @@ export function createCurriculumServerApp(options: StandaloneServerOptions = {})
     })
   );
 
-  // Health check endpoint for Cloud Run probes and CI verification
+  // Liveness probe endpoints (process/bundle alive; never fail on transient external dependency outages)
   app.get('/healthz', (_req, res) => {
     const bundleReady = fs.existsSync(indexHtmlPath);
     res.status(bundleReady ? 200 : 503).json({
       status: bundleReady ? 'healthy' : 'unhealthy',
+      probe: 'liveness',
       service: CURRICULUM_SERVER_IDENTITY.service,
       runtime: CURRICULUM_SERVER_IDENTITY.runtime,
       appIdentity: CURRICULUM_SERVER_IDENTITY.appIdentity,
       canonicalDomains: CURRICULUM_SERVER_IDENTITY.canonicalDomains,
+      backendProxyConfigured: backendProxy.configured,
       commitSha,
       bundleReady,
       timestamp: new Date().toISOString()
     });
   });
 
-  // Explicit application identity endpoint for deployment acceptance checks
-  app.get('/api/v1/identity', (_req, res) => {
+  app.get('/livez', (_req, res) => {
     res.status(200).json({
-      ...CURRICULUM_SERVER_IDENTITY,
+      status: 'alive',
+      probe: 'liveness',
+      service: CURRICULUM_SERVER_IDENTITY.service,
+      appIdentity: CURRICULUM_SERVER_IDENTITY.appIdentity,
       commitSha,
       timestamp: new Date().toISOString()
     });
   });
 
-  // PWA sync endpoints so frontend never receives SPA HTML for sync roundtrips
-  app.get('/api/v1/sync/status', (_req, res) => {
-    res.status(200).json({
-      success: true,
-      serverVersion: '2.4.0-prod',
+  // Readiness probe endpoint (requires bundle AND valid UNIFIED_BACKEND_URL in production)
+  app.get('/readyz', (_req, res) => {
+    const bundleReady = fs.existsSync(indexHtmlPath);
+    const requireBackendProxy = process.env.NODE_ENV === 'production';
+    const ready = bundleReady && (!requireBackendProxy || backendProxy.configured);
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'ready' : 'not_ready',
+      probe: 'readiness',
       service: CURRICULUM_SERVER_IDENTITY.service,
-      timestamp: Date.now(),
-      syncStatus: 'ACTIVE',
-      activeConnections: 1
+      appIdentity: CURRICULUM_SERVER_IDENTITY.appIdentity,
+      bundleReady,
+      backendProxyConfigured: backendProxy.configured,
+      backendUpstreamOrigin: backendProxy.upstreamOrigin,
+      commitSha,
+      timestamp: new Date().toISOString()
     });
   });
 
-  app.post('/api/v1/sync/push', (req, res) => {
-    const mutations = req.body?.mutations;
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ success: false, error: 'Invalid mutations payload format. Expected array.' });
-      return;
-    }
+  // Explicit application identity endpoint for deployment acceptance checks (always local)
+  app.get('/api/v1/identity', (_req, res) => {
     res.status(200).json({
-      success: true,
-      processedCount: mutations.length,
-      timestamp: Date.now()
+      ...CURRICULUM_SERVER_IDENTITY,
+      backendProxyConfigured: backendProxy.configured,
+      commitSha,
+      timestamp: new Date().toISOString()
     });
   });
 
-  app.get('/api/v1/sync/poll', (req, res) => {
-    const since = Number(req.query.since) || 0;
-    res.status(200).json({
-      success: true,
-      since,
-      timestamp: Date.now(),
-      deltas: []
+  // When UNIFIED_BACKEND_URL is configured, route ALL /api/* requests cleanly to unified-backend
+  if (backendProxy.configured) {
+    app.use('/api', (req, res) => {
+      void backendProxy.handler(req, res);
     });
-  });
+  } else {
+    // Fail-closed behavior when UNIFIED_BACKEND_URL is not configured (never fake persistent sync writes)
+    app.get('/api/v1/sync/status', (_req, res) => {
+      res.status(200).json({
+        success: true,
+        serverVersion: '3.0.0-frontend-unproxied',
+        service: CURRICULUM_SERVER_IDENTITY.service,
+        timestamp: Date.now(),
+        syncStatus: 'BACKEND_PROXY_UNCONFIGURED',
+        persistentBackendConnected: false
+      });
+    });
 
-  // Never fall through to index.html for unmatched API routes
-  app.use('/api', (req, res) => {
-    res.status(404).json({
-      success: false,
-      code: 'API_ROUTE_NOT_FOUND',
-      service: CURRICULUM_SERVER_IDENTITY.service,
-      error: `API route not found: ${req.method} ${req.originalUrl}`
+    app.post('/api/v1/sync/push', (_req, res) => {
+      res.status(503).json({
+        success: false,
+        code: 'BACKEND_UPSTREAM_UNCONFIGURED',
+        service: CURRICULUM_SERVER_IDENTITY.service,
+        error: 'UNIFIED_BACKEND_URL is not configured on curriculum-server; refusing to accept unpersisted sync writes.'
+      });
     });
-  });
+
+    app.get('/api/v1/sync/poll', (_req, res) => {
+      res.status(503).json({
+        success: false,
+        code: 'BACKEND_UPSTREAM_UNCONFIGURED',
+        service: CURRICULUM_SERVER_IDENTITY.service,
+        error: 'UNIFIED_BACKEND_URL is not configured on curriculum-server; refusing to return empty fabricated sync deltas.'
+      });
+    });
+
+    // Never fall through to index.html for unmatched API routes
+    app.use('/api', (req, res) => {
+      res.status(404).json({
+        success: false,
+        code: 'API_ROUTE_NOT_FOUND',
+        service: CURRICULUM_SERVER_IDENTITY.service,
+        error: `API route not found: ${req.method} ${req.originalUrl}`
+      });
+    });
+  }
 
   // SPA fallback for client-side routing (serves ONLY dist/server-app/index.html)
   app.get('*', (_req, res) => {

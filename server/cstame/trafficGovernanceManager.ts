@@ -24,13 +24,26 @@ import {
   type CsTameDeploymentModel,
   type CsTameEvaluationDecision,
   type CsTameEvaluationRequest,
+  type CsTameFairnessReport,
+  type CsTameOperationalAlert,
   type CsTamePlatformTrafficOverview,
+  type CsTameProductionReadinessReport,
   type CsTameTenantTrafficSummary,
+  type CsTameWorkloadClass,
   type CsTameWorkloadPriority
 } from '../../packages/shared-types/src/cstame';
-import type { DatabasePool } from '../db/postgres';
+import type { DatabasePool, PostgresPoolLiveMetrics } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import { CsTameApplicationRouter } from './applicationRouter';
+import { CsTameBigQueryBillingService } from './billingIntegration';
+import {
+  CsTameCloudSqlTelemetryService,
+  type CloudSqlMonitoringProbe
+} from './cloudSqlTelemetry';
+import {
+  loadAndValidateCsTameConfig,
+  type CsTameValidatedConfig
+} from './config';
 import {
   CircuitBreakingCoordinator,
   CsTameCoordinatorUnavailableError,
@@ -55,9 +68,14 @@ export interface CsTameGovernanceManagerOptions {
   readonly repository?: CsTameRepository;
   readonly coordinator?: CsTameDistributedCoordinator;
   readonly pool?: DatabasePool;
+  readonly getPoolMetrics?: () => PostgresPoolLiveMetrics;
+  readonly monitoringProbe?: CloudSqlMonitoringProbe;
+  readonly billingService?: CsTameBigQueryBillingService;
   readonly env?: NodeJS.ProcessEnv;
   readonly replicaId?: string;
   readonly defaultLeaseTtlMs?: number;
+  readonly allowUnavailableHealthOnly?: boolean;
+  readonly requestPathIntegrated?: boolean;
 }
 
 export interface CsTameExecutionLease {
@@ -86,8 +104,16 @@ export class CsTameGovernanceManager {
   public readonly scheduler: CsTameWorkloadScheduler;
   public readonly noisyNeighbour: CsTameNoisyNeighbourEngine;
   public readonly intelligence: CsTameTrafficIntelligence;
+  public readonly validatedConfig: CsTameValidatedConfig;
+  public readonly cloudSqlTelemetry: CsTameCloudSqlTelemetryService;
+  public readonly billingService: CsTameBigQueryBillingService;
   public readonly replicaId: string;
   private readonly defaultLeaseTtlMs: number;
+  private readonly requestPathIntegrated: boolean;
+  private readonly fairnessCounters = new Map<
+    string,
+    { admittedRequests: number; rejectedRequests: number; admittedWeightUnits: number }
+  >();
 
   constructor(options: CsTameGovernanceManagerOptions = {}) {
     const env = options.env ?? process.env;
@@ -96,6 +122,11 @@ export class CsTameGovernanceManager {
       env.K_REVISION ||
       `replica-${process.pid}-${randomUUID().slice(0, 6)}`;
     this.defaultLeaseTtlMs = Math.max(5_000, options.defaultLeaseTtlMs ?? 60_000);
+    this.requestPathIntegrated = options.requestPathIntegrated ?? true;
+
+    this.validatedConfig = loadAndValidateCsTameConfig(env, {
+      postgresConfigured: Boolean(options.pool)
+    });
 
     this.repository =
       options.repository ??
@@ -103,13 +134,46 @@ export class CsTameGovernanceManager {
     this.coordinator = createCsTameCoordinator({
       pool: options.pool,
       env,
-      overrideCoordinator: options.coordinator
+      overrideCoordinator: options.coordinator,
+      allowUnavailableHealthOnly: options.allowUnavailableHealthOnly
     });
     this.policyEngine = new CsTamePolicyEngine(this.repository, buildPhysicalCapacityBaseline(env));
     this.router = new CsTameApplicationRouter(this.repository, this.policyEngine);
     this.scheduler = new CsTameWorkloadScheduler(this.repository, this.policyEngine);
     this.noisyNeighbour = new CsTameNoisyNeighbourEngine();
     this.intelligence = new CsTameTrafficIntelligence(this.repository);
+    this.cloudSqlTelemetry = new CsTameCloudSqlTelemetryService({
+      pool: options.pool,
+      getPoolMetrics: options.getPoolMetrics,
+      replicaId: this.replicaId,
+      capacityConfig: this.validatedConfig.capacity,
+      monitoringProbe: options.monitoringProbe,
+      env
+    });
+    this.billingService =
+      options.billingService ??
+      new CsTameBigQueryBillingService({
+        config: this.validatedConfig.billing,
+        env
+      });
+  }
+
+  private recordFairnessOutcome(tenantId: string, admitted: boolean, weight: number): void {
+    if (!tenantId || tenantId === 'platform-control-plane' || tenantId.startsWith('unauthenticated-')) {
+      return;
+    }
+    const prev = this.fairnessCounters.get(tenantId) ?? {
+      admittedRequests: 0,
+      rejectedRequests: 0,
+      admittedWeightUnits: 0
+    };
+    if (admitted) {
+      prev.admittedRequests += 1;
+      prev.admittedWeightUnits += Math.max(1, weight);
+    } else {
+      prev.rejectedRequests += 1;
+    }
+    this.fairnessCounters.set(tenantId, prev);
   }
 
   /**
@@ -127,6 +191,8 @@ export class CsTameGovernanceManager {
     });
 
     const priority = effectivePolicy.priority;
+    const workloadClass: CsTameWorkloadClass = input.workloadClass ?? 'lightweight_read';
+    const capacityWeight = Math.max(1, Math.floor(input.capacityWeight ?? 1));
     const securityCritical =
       Boolean(input.securityCritical) ||
       priority === 'critical' ||
@@ -300,7 +366,73 @@ export class CsTameGovernanceManager {
       };
     }
 
-    // 4. Distributed sliding-window rate limit check
+    // 3b. Cloud SQL connection capacity admission control (live pool & pg_stat_activity protection)
+    if ((input.dbConnectionsRequested ?? 0) > 0) {
+      const dbAdmission = this.cloudSqlTelemetry.evaluateDatabaseAdmission({
+        workloadClass,
+        requestedConnections: input.dbConnectionsRequested ?? 0
+      });
+      if (!dbAdmission.admitted) {
+        this.recordFairnessOutcome(input.dimensions.tenantId, false, capacityWeight);
+        await this.repository.recordEvent({
+          eventType: 'overload_shed',
+          severity: 'critical',
+          platformId: input.dimensions.platformId,
+          tenantId: input.dimensions.tenantId === 'platform-control-plane' ? null : input.dimensions.tenantId,
+          applicationInstanceId:
+            input.dimensions.applicationInstanceId === 'global' ? null : input.dimensions.applicationInstanceId,
+          serviceId: input.dimensions.serviceId,
+          capabilityId: input.dimensions.capabilityId,
+          enforcementKey,
+          condition: 'DB_POOL_EXHAUSTED',
+          correlationId: input.correlationId,
+          actorUserId: input.actorUserId ?? null,
+          details: {
+            workloadClass,
+            reason: dbAdmission.reason,
+            aggregateBackendsObserved: dbAdmission.aggregateBackendsObserved,
+            availableHeadroomConnections: dbAdmission.availableHeadroomConnections
+          }
+        });
+        this.intelligence.recordObservation({
+          tenantId: input.dimensions.tenantId,
+          applicationInstanceId: input.dimensions.applicationInstanceId,
+          serviceId: input.dimensions.serviceId,
+          capabilityId: input.dimensions.capabilityId,
+          endpoint: input.endpoint || `${input.dimensions.serviceId}:${input.dimensions.capabilityId}`,
+          latencyMs: Date.now() - startedAt,
+          statusCode: 503,
+          rejected: true
+        });
+        return {
+          decision: {
+            allowed: false,
+            httpStatus: 503,
+            condition: 'DB_POOL_EXHAUSTED',
+            reason: dbAdmission.reason,
+            enforcementKey,
+            correlationId: input.correlationId,
+            priority,
+            workloadClass,
+            capacityWeight,
+            limit: effectivePolicy.effectiveQuotas.maxRequestsPerWindow,
+            remaining: 0,
+            resetAtEpochSeconds: Math.ceil((startedAt + (dbAdmission.retryAfterSeconds ?? 4) * 1000) / 1000),
+            retryAfterSeconds: dbAdmission.retryAfterSeconds ?? 4,
+            activeConcurrency: this.noisyNeighbour.getPlatformActiveConcurrency(),
+            maxConcurrency: effectivePolicy.effectiveQuotas.maxConcurrentRequests,
+            coordinatorBackend: this.coordinator.backendKind,
+            degradedMode: false,
+            noisyNeighbourFlagged: false,
+            effectivePolicy
+          },
+          release: noopRelease
+        };
+      }
+    }
+
+    // 4. Distributed weighted sliding-window rate limit check
+    const coordStartMs = Date.now();
     let rateResult;
     try {
       rateResult = await this.coordinator.checkAndConsumeRateLimitWithPolicy(
@@ -308,6 +440,7 @@ export class CsTameGovernanceManager {
           key: enforcementKey,
           limit: effectivePolicy.effectiveQuotas.maxRequestsPerWindow,
           windowMs: effectivePolicy.effectiveQuotas.windowMs,
+          weight: capacityWeight,
           idempotencyKey: input.idempotencyKey,
           nowMs: startedAt
         },
@@ -358,6 +491,7 @@ export class CsTameGovernanceManager {
     }
 
     if (!rateResult.allowed) {
+      this.recordFairnessOutcome(input.dimensions.tenantId, false, capacityWeight);
       await this.repository.recordEvent({
         eventType: 'rate_limit_exceeded',
         severity: 'warning',
@@ -374,6 +508,8 @@ export class CsTameGovernanceManager {
         details: {
           count: rateResult.count,
           limit: rateResult.limit,
+          weight: capacityWeight,
+          workloadClass,
           retryAfterSeconds: rateResult.retryAfterSeconds,
           backend: rateResult.backend
         }
@@ -397,6 +533,9 @@ export class CsTameGovernanceManager {
           enforcementKey,
           correlationId: input.correlationId,
           priority,
+          workloadClass,
+          capacityWeight,
+          coordinationLatencyMs: Date.now() - coordStartMs,
           limit: rateResult.limit,
           remaining: 0,
           resetAtEpochSeconds: rateResult.resetAtEpochSeconds,
@@ -412,7 +551,7 @@ export class CsTameGovernanceManager {
       };
     }
 
-    // 5. Distributed concurrency lease acquisition (with TTL so crashes never permanently leak slots)
+    // 5. Distributed weighted concurrency lease acquisition (with TTL so crashes never permanently leak slots)
     let leaseResult;
     try {
       leaseResult = await this.coordinator.acquireConcurrencyLeaseWithPolicy(
@@ -420,6 +559,9 @@ export class CsTameGovernanceManager {
           key: enforcementKey,
           maxConcurrency: effectivePolicy.effectiveQuotas.maxConcurrentRequests,
           ttlMs: this.defaultLeaseTtlMs,
+          weight: capacityWeight,
+          workloadClass,
+          idempotencyKey: input.idempotencyKey,
           replicaId,
           correlationId: input.correlationId,
           tenantId: input.dimensions.tenantId === 'platform-control-plane' ? null : input.dimensions.tenantId,
@@ -460,6 +602,7 @@ export class CsTameGovernanceManager {
     }
 
     if (!leaseResult.acquired || !leaseResult.leaseId) {
+      this.recordFairnessOutcome(input.dimensions.tenantId, false, capacityWeight);
       await this.repository.recordEvent({
         eventType: 'concurrency_limit_exceeded',
         severity: 'warning',
@@ -476,6 +619,8 @@ export class CsTameGovernanceManager {
         details: {
           activeCount: leaseResult.activeCount,
           maxConcurrency: leaseResult.maxConcurrency,
+          weight: capacityWeight,
+          workloadClass,
           backend: leaseResult.backend
         }
       });
@@ -498,6 +643,9 @@ export class CsTameGovernanceManager {
           enforcementKey,
           correlationId: input.correlationId,
           priority,
+          workloadClass,
+          capacityWeight,
+          coordinationLatencyMs: Date.now() - coordStartMs,
           limit: rateResult.limit,
           remaining: rateResult.remaining,
           resetAtEpochSeconds: rateResult.resetAtEpochSeconds,
@@ -513,11 +661,18 @@ export class CsTameGovernanceManager {
       };
     }
 
+    this.recordFairnessOutcome(input.dimensions.tenantId, true, capacityWeight);
     const releasePlatformSlot = this.noisyNeighbour.acquirePlatformConcurrency(
       input.dimensions.tenantId,
       input.dbConnectionsRequested ?? 0
     );
+    const releaseDbTelemetry = this.cloudSqlTelemetry.trackWorkloadConnectionLease(
+      workloadClass,
+      input.dimensions.tenantId,
+      input.dbConnectionsRequested ?? 0
+    );
     const leaseId = leaseResult.leaseId;
+    const coordinationLatencyMs = Date.now() - coordStartMs;
     let released = false;
 
     const release = async (outcome?: {
@@ -529,6 +684,7 @@ export class CsTameGovernanceManager {
       if (released) return;
       released = true;
       releasePlatformSlot();
+      releaseDbTelemetry();
       try {
         await this.coordinator.releaseConcurrencyLease(enforcementKey, leaseId);
       } catch {
@@ -617,6 +773,9 @@ export class CsTameGovernanceManager {
         enforcementKey,
         correlationId: input.correlationId,
         priority,
+        workloadClass,
+        capacityWeight,
+        coordinationLatencyMs,
         limit: rateResult.limit,
         remaining: rateResult.remaining,
         resetAtEpochSeconds: rateResult.resetAtEpochSeconds,
@@ -892,13 +1051,341 @@ export class CsTameGovernanceManager {
       timestamp: new Date().toISOString()
     };
   }
+
+  /**
+   * Computes measurable multi-tenant fairness using Jain's Fairness Index across
+   * active tenants' admitted weighted capacity shares.
+   *
+   * Jain's Index J(x) = (sum x_i)^2 / (n * sum x_i^2), bounded in [1/n, 1.0].
+   * Evaluates admission-rate fairness (ratio of admitted/offered per tenant) so a
+   * low-volume interactive tenant is never penalized for sending fewer requests than a flooder.
+   */
+  getFairnessReport(): CsTameFairnessReport {
+    const entries = [...this.fairnessCounters.entries()];
+    const totalWeightAdmitted = entries.reduce((acc, [, v]) => acc + v.admittedWeightUnits, 0);
+    const totalRejected = entries.reduce((acc, [, v]) => acc + v.rejectedRequests, 0);
+
+    const perTenantShares = entries
+      .map(([tenantId, v]) => {
+        const offered = v.admittedRequests + v.rejectedRequests;
+        const admissionRatePercent =
+          offered > 0 ? Number(((v.admittedRequests / offered) * 100).toFixed(2)) : 100;
+        const shareOfCapacityPercent =
+          totalWeightAdmitted > 0
+            ? Number(((v.admittedWeightUnits / totalWeightAdmitted) * 100).toFixed(2))
+            : 0;
+        return {
+          tenantId,
+          admittedRequests: v.admittedRequests,
+          rejectedRequests: v.rejectedRequests,
+          admittedWeightUnits: v.admittedWeightUnits,
+          admissionRatePercent,
+          shareOfCapacityPercent
+        };
+      })
+      .sort((a, b) => a.tenantId.localeCompare(b.tenantId));
+
+    let jainsFairnessIndex = 1;
+    if (perTenantShares.length >= 2) {
+      // Compute Jain's Fairness Index over admitted capacity normalized by offered demand
+      // (ensuring balanced service quality and preventing starvation of low-volume tenants)
+      const ratios = perTenantShares.map(s => Math.max(0.0001, s.admissionRatePercent / 100));
+      const sum = ratios.reduce((a, b) => a + b, 0);
+      const sumSq = ratios.reduce((a, b) => a + b * b, 0);
+      jainsFairnessIndex =
+        sumSq > 0 ? Number(((sum * sum) / (ratios.length * sumSq)).toFixed(4)) : 1;
+    }
+
+    return {
+      algorithm: 'weighted_deficit_round_robin',
+      jainsFairnessIndex,
+      activeTenantCount: perTenantShares.length,
+      contentionDetected: totalRejected > 0,
+      perTenantShares,
+      evaluatedAt: new Date().toISOString()
+    };
+  }
+
+  /**
+   * Evaluates all 10 required CS-TAME production operational alerts.
+   */
+  async evaluateOperationalAlerts(): Promise<CsTameOperationalAlert[]> {
+    const evaluatedAt = new Date().toISOString();
+    const [overview, cloudSql, fairness] = await Promise.all([
+      this.getPlatformOverview(),
+      this.cloudSqlTelemetry.captureSnapshot(),
+      Promise.resolve(this.getFairnessReport())
+    ]);
+    const billingStatus = this.billingService.getLastStatus();
+    const staleRecovered = this.coordinator.getStaleLeasesRecoveredCount();
+    const rejectionRate =
+      overview.totalRequestsObserved > 0
+        ? Number(((overview.totalRejectedRequests / overview.totalRequestsObserved) * 100).toFixed(2))
+        : 0;
+
+    const alerts: CsTameOperationalAlert[] = [
+      {
+        alertCode: 'TENANT_RATE_LIMIT_VIOLATIONS',
+        severity: rejectionRate >= 25 ? 'critical' : rejectionRate >= 10 ? 'warning' : 'info',
+        active: overview.totalRejectedRequests >= 10 && rejectionRate >= 10,
+        message:
+          overview.totalRejectedRequests >= 10 && rejectionRate >= 10
+            ? `Elevated tenant rate-limit rejections (${overview.totalRejectedRequests} rejected, ${rejectionRate}%).`
+            : 'Tenant rate-limit violation rate is within normal bounds.',
+        observedValue: rejectionRate,
+        thresholdValue: 10,
+        evaluatedAt
+      },
+      {
+        alertCode: 'GLOBAL_CAPACITY_EXHAUSTION',
+        severity: overview.cloudRunCapacityUtilizationPercent >= 90 ? 'critical' : 'warning',
+        active: overview.cloudRunCapacityUtilizationPercent >= 80,
+        message:
+          overview.cloudRunCapacityUtilizationPercent >= 80
+            ? `Platform concurrency utilization at ${overview.cloudRunCapacityUtilizationPercent}% of safe ceiling.`
+            : 'Global concurrency capacity has healthy headroom.',
+        observedValue: overview.cloudRunCapacityUtilizationPercent,
+        thresholdValue: 80,
+        evaluatedAt
+      },
+      {
+        alertCode: 'DISTRIBUTED_COORDINATOR_FAILURE',
+        severity: 'critical',
+        active:
+          !overview.coordinator.reachable ||
+          overview.coordinator.circuitState !== 'closed' ||
+          (this.validatedConfig.isProduction && overview.coordinator.backend === 'memory_dev_only'),
+        message: !overview.coordinator.reachable
+          ? `Distributed coordinator (${overview.coordinator.backend}) unreachable: ${overview.coordinator.error || 'connection failed'}.`
+          : overview.coordinator.circuitState !== 'closed'
+          ? `Distributed coordinator circuit breaker is ${overview.coordinator.circuitState}.`
+          : 'Distributed coordinator is healthy and reachable.',
+        observedValue: overview.coordinator.circuitState,
+        thresholdValue: 'closed',
+        evaluatedAt
+      },
+      {
+        alertCode: 'STALE_LEASES_DETECTED',
+        severity: staleRecovered >= 5 ? 'critical' : 'warning',
+        active: staleRecovered > 0,
+        message:
+          staleRecovered > 0
+            ? `${staleRecovered} stale concurrency lease(s) expired and were automatically reaped after replica crash or hang.`
+            : 'No stale concurrency leases detected.',
+        observedValue: staleRecovered,
+        thresholdValue: 0,
+        evaluatedAt
+      },
+      {
+        alertCode: 'CLOUD_SQL_SATURATION',
+        severity:
+          cloudSql.saturationLevel === 'saturated' || !cloudSql.capacityModel.withinSafeBudget
+            ? 'critical'
+            : 'warning',
+        active:
+          cloudSql.saturationLevel === 'saturated' ||
+          cloudSql.saturationLevel === 'elevated' ||
+          !cloudSql.capacityModel.withinSafeBudget,
+        message: !cloudSql.capacityModel.withinSafeBudget
+          ? `Cloud SQL cluster connection budget oversubscribed (${cloudSql.capacityModel.totalPotentialConnections} potential > ${cloudSql.capacityModel.availableForApplicationConnections} available).`
+          : cloudSql.saturationLevel === 'saturated' || cloudSql.saturationLevel === 'elevated'
+          ? `Cloud SQL connection saturation level is '${cloudSql.saturationLevel}' (${cloudSql.aggregateUtilizationPercent ?? 'n/a'}% aggregate).`
+          : 'Cloud SQL connection pool and cluster budget are healthy.',
+        observedValue: cloudSql.aggregateUtilizationPercent ?? cloudSql.saturationLevel,
+        thresholdValue: 70,
+        evaluatedAt
+      },
+      {
+        alertCode: 'UNFAIR_WORKLOAD_DISTRIBUTION',
+        severity: fairness.jainsFairnessIndex < 0.65 ? 'critical' : 'warning',
+        active: fairness.contentionDetected && fairness.activeTenantCount >= 2 && fairness.jainsFairnessIndex < 0.8,
+        message:
+          fairness.contentionDetected && fairness.jainsFairnessIndex < 0.8
+            ? `Multi-tenant fairness degraded under contention (Jain's index = ${fairness.jainsFairnessIndex}).`
+            : `Multi-tenant fairness is balanced (Jain's index = ${fairness.jainsFairnessIndex}).`,
+        observedValue: fairness.jainsFairnessIndex,
+        thresholdValue: 0.8,
+        evaluatedAt
+      },
+      {
+        alertCode: 'QUEUE_ACCUMULATION',
+        severity: overview.deadLetterQueueCount > 0 ? 'critical' : 'warning',
+        active:
+          overview.queueDepth >= Math.floor(this.validatedConfig.capacity.maxGlobalQueueDepth * 0.7) ||
+          overview.deadLetterQueueCount > 0,
+        message:
+          overview.deadLetterQueueCount > 0
+            ? `Background queue has ${overview.deadLetterQueueCount} dead-lettered job(s) and ${overview.queueDepth} queued.`
+            : `Background queue depth is ${overview.queueDepth} (cap ${this.validatedConfig.capacity.maxGlobalQueueDepth}).`,
+        observedValue: overview.queueDepth,
+        thresholdValue: Math.floor(this.validatedConfig.capacity.maxGlobalQueueDepth * 0.7),
+        evaluatedAt
+      },
+      {
+        alertCode: 'BIGQUERY_INGESTION_FAILURE',
+        severity: 'critical',
+        active: Boolean(billingStatus.lastIngestionError),
+        message: billingStatus.lastIngestionError
+          ? `BigQuery billing ingestion failed: ${billingStatus.lastIngestionError}`
+          : 'No BigQuery billing ingestion errors recorded.',
+        observedValue: billingStatus.lastIngestionError ?? 'ok',
+        thresholdValue: 'ok',
+        evaluatedAt
+      },
+      {
+        alertCode: 'BILLING_EXPORT_STALE',
+        severity: 'warning',
+        active:
+          billingStatus.lastIngestionResult?.dataFreshnessLagHours !== null &&
+          billingStatus.lastIngestionResult?.dataFreshnessLagHours !== undefined &&
+          billingStatus.lastIngestionResult.dataFreshnessLagHours > 48,
+        message:
+          billingStatus.lastIngestionResult?.dataFreshnessLagHours != null &&
+          billingStatus.lastIngestionResult.dataFreshnessLagHours > 48
+            ? `BigQuery billing export data is stale (${billingStatus.lastIngestionResult.dataFreshnessLagHours}h lag).`
+            : 'BigQuery billing export freshness is within acceptable lag (or awaiting first live run).',
+        observedValue: billingStatus.lastIngestionResult?.dataFreshnessLagHours ?? null,
+        thresholdValue: 48,
+        evaluatedAt
+      },
+      {
+        alertCode: 'COST_ATTRIBUTION_GAP',
+        severity: 'warning',
+        active:
+          !billingStatus.config.configured ||
+          (billingStatus.lastSchemaValidation !== null && !billingStatus.lastSchemaValidation.operational),
+        message: !billingStatus.config.configured
+          ? 'BigQuery billing export is not yet configured; live GCP cost attribution cannot reconcile.'
+          : billingStatus.lastSchemaValidation && !billingStatus.lastSchemaValidation.operational
+          ? `BigQuery billing export not operational: ${billingStatus.lastSchemaValidation.detail}`
+          : 'BigQuery billing export configuration and schema are valid.',
+        observedValue: billingStatus.lastSchemaValidation?.operational
+          ? 'operational'
+          : billingStatus.config.configured
+          ? 'unverified'
+          : 'unconfigured',
+        thresholdValue: 'operational',
+        evaluatedAt
+      }
+    ];
+
+    return alerts;
+  }
+
+  /**
+   * Produces an honest, evidence-based production readiness classification.
+   * NEVER reports `PRODUCTION_READY` unless distributed coordination is non-memory and reachable,
+   * Cloud SQL capacity budget is safe, BigQuery billing is operational with rows, AND live GCP
+   * verification has actually executed.
+   */
+  async buildProductionReadinessReport(): Promise<CsTameProductionReadinessReport> {
+    const [coordHealth, cloudSql] = await Promise.all([
+      this.coordinator.checkHealth(),
+      this.cloudSqlTelemetry.captureSnapshot()
+    ]);
+    const billingStatus = this.billingService.getLastStatus();
+    const distributedCoordinationVerified =
+      coordHealth.reachable &&
+      coordHealth.circuitState === 'closed' &&
+      (coordHealth.backend === 'postgresql' || coordHealth.backend === 'redis');
+    const cloudSqlCapacitySafe = cloudSql.capacityModel.withinSafeBudget;
+    const bigQueryBillingOperational = Boolean(billingStatus.lastSchemaValidation?.operational);
+    const liveDatabaseBackendsVerified =
+      cloudSql.databaseBackends.source === 'pg_stat_activity' ||
+      cloudSql.databaseBackends.source === 'cloud_monitoring';
+    const liveGcpVerificationExecuted =
+      distributedCoordinationVerified && liveDatabaseBackendsVerified && bigQueryBillingOperational;
+
+    const blockingItems: string[] = [];
+    if (!this.requestPathIntegrated) {
+      blockingItems.push('CS-TAME gateway middleware is not mounted on the Express request path.');
+    }
+    if (!distributedCoordinationVerified) {
+      blockingItems.push(
+        `Distributed coordinator is not verified on PostgreSQL/Redis (backend=${coordHealth.backend}, reachable=${coordHealth.reachable}).`
+      );
+    }
+    if (!cloudSqlCapacitySafe) {
+      blockingItems.push(
+        `Cloud SQL connection budget oversubscribed (${cloudSql.capacityModel.totalPotentialConnections} potential > ${cloudSql.capacityModel.availableForApplicationConnections} available).`
+      );
+    }
+    if (!liveDatabaseBackendsVerified) {
+      blockingItems.push(
+        'Live PostgreSQL pg_stat_activity / Cloud Monitoring backend telemetry has not been observed in this runtime.'
+      );
+    }
+    if (!bigQueryBillingOperational) {
+      blockingItems.push(
+        'Live BigQuery billing export table has not been verified operational with non-zero billed rows.'
+      );
+    }
+    if (!this.validatedConfig.valid) {
+      blockingItems.push(...this.validatedConfig.errors);
+    }
+
+    const readinessClassification: CsTameProductionReadinessReport['readinessClassification'] =
+      blockingItems.length === 0 ? 'PRODUCTION_READY' : 'NOT_PRODUCTION_READY';
+
+    return {
+      readinessClassification,
+      environment: this.validatedConfig.nodeEnv,
+      coordinatorBackend: coordHealth.backend,
+      requestPathIntegrated: this.requestPathIntegrated,
+      distributedCoordinationVerified,
+      cloudSqlCapacitySafe,
+      bigQueryBillingOperational,
+      liveGcpVerificationExecuted,
+      acceptanceChecks: [
+        {
+          area: 'Authoritative Express request-path governance',
+          status: this.requestPathIntegrated ? 'VERIFIED_LOCAL' : 'BLOCKED',
+          detail: 'All /api/* routes pass through createAuthoritativeCsTameGatewayMiddleware with verified tenant identity.'
+        },
+        {
+          area: 'Distributed multi-replica coordination (PostgreSQL/Redis)',
+          status: distributedCoordinationVerified ? 'VERIFIED_LIVE' : 'UNVERIFIED_LIVE',
+          detail: `Active backend='${coordHealth.backend}', reachable=${coordHealth.reachable}, circuit='${coordHealth.circuitState}'.`
+        },
+        {
+          area: 'Cloud SQL pool instrumentation & capacity budget',
+          status:
+            cloudSqlCapacitySafe && liveDatabaseBackendsVerified
+              ? 'VERIFIED_LIVE'
+              : cloudSqlCapacitySafe
+              ? 'VERIFIED_LOCAL'
+              : 'BLOCKED',
+          detail: `Potential connections=${cloudSql.capacityModel.totalPotentialConnections}/${cloudSql.capacityModel.availableForApplicationConnections}, backend telemetry source='${cloudSql.databaseBackends.source}'.`
+        },
+        {
+          area: 'BigQuery billing export & transparent 4-category attribution',
+          status: bigQueryBillingOperational ? 'VERIFIED_LIVE' : 'UNVERIFIED_LIVE',
+          detail:
+            billingStatus.lastSchemaValidation?.detail ||
+            'Awaiting live GCP BigQuery billing export validation with real billed rows.'
+        },
+        {
+          area: 'Canonical configuration & startup validation',
+          status: this.validatedConfig.valid ? 'VERIFIED_LOCAL' : 'BLOCKED',
+          detail: this.validatedConfig.valid
+            ? `Valid (${this.validatedConfig.deprecationWarnings.length} deprecation warning(s)).`
+            : this.validatedConfig.errors.join(' | ')
+        }
+      ],
+      blockingItems,
+      generatedAt: new Date().toISOString()
+    };
+  }
 }
 
 let defaultCsTameSingleton: CsTameGovernanceManager | null = null;
 
-export function getDefaultCsTameManager(pool?: DatabasePool): CsTameGovernanceManager {
+export function getDefaultCsTameManager(
+  pool?: DatabasePool,
+  options: Omit<CsTameGovernanceManagerOptions, 'pool'> = {}
+): CsTameGovernanceManager {
   if (!defaultCsTameSingleton) {
-    defaultCsTameSingleton = new CsTameGovernanceManager({ pool });
+    defaultCsTameSingleton = new CsTameGovernanceManager({ ...options, pool });
   }
   return defaultCsTameSingleton;
 }

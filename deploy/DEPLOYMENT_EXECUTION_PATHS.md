@@ -6,15 +6,13 @@
 
 ---
 
-## 1. Canonical Public Production Destinations
+## 1. Canonical Public & Backend Production Destinations
 
-| Public Domain | Target Cloud Run Service | Application Identity | Runtime Bundle |
-|---|---|---|---|
-| `https://curriculumserver.com.ng` | `curriculum-server` | `curriculum_server` | `dist/server-app` + `dist/server-runtime/index.cjs` |
-| `https://www.curriculumserver.com.ng` | `curriculum-server` | `curriculum_server` | `dist/server-app` + `dist/server-runtime/index.cjs` |
-| `https://curriculumflow.com.ng` | `curriculum-flow` | `curriculum_flow` | `dist/flow-app` + `dist/flow-runtime/index.cjs` |
-| `https://www.curriculumflow.com.ng` | `curriculum-flow` | `curriculum_flow` | `dist/flow-app` + `dist/flow-runtime/index.cjs` |
-| `https://<tenant>.curriculumflow.com.ng` | `curriculum-flow` | `curriculum_flow` (`instance_homepage` mode) | `dist/flow-app` + `dist/flow-runtime/index.cjs` |
+| Destination / Target | Target Cloud Run Service | Application Identity / Role | Runtime Bundle | Preserved Runtime Service Account |
+|---|---|---|---|---|
+| `https://curriculumserver.com.ng` (`www.`) | `curriculum-server` | `curriculum_server` (Control-plane frontend) | `dist/server-app` + `dist/server-runtime/index.cjs` | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` |
+| `https://curriculumflow.com.ng` (`www.` + `<tenant>.`) | `curriculum-flow` | `curriculum_flow` (School-facing frontend) | `dist/flow-app` + `dist/flow-runtime/index.cjs` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
+| Unified Backend API & AI Gateway | `unified-backend` | `unified-backend` (API, PostgreSQL & Vertex AI) | `dist/server.cjs` + `src/db/migrations/` | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 
 ---
 
@@ -22,24 +20,25 @@
 
 | Execution Path | Trigger Mode | Deployer Identity | Scope |
 |---|---|---|---|
-| `.github/workflows/deploy-curriculum-server.yml` | Primary automated (`push` on `main` with path filters, or `workflow_dispatch`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` via WIF (`projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider`) | Builds, pushes, deploys, and verifies **only** `curriculum-server` using immutable `@sha256:` image digest. |
-| `.github/workflows/deploy-curriculum-flow.yml` | Primary automated (`push` on `main` with path filters, or `workflow_dispatch`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` via WIF | Builds, pushes, deploys, and verifies **only** `curriculum-flow` using immutable `@sha256:` image digest. |
+| `.github/workflows/deploy-curriculum-server.yml` | Primary automated (`pull_request` validate-only; `push` on `main` with Server path filters, or `workflow_dispatch`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` via WIF (`projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider`) | Builds, pushes, deploys, and verifies **only** `curriculum-server` using immutable `@sha256:` image digest; preserves `vertex-express` runtime SA. |
+| `.github/workflows/deploy-curriculum-flow.yml` | Primary automated (`pull_request` validate-only; `push` on `main` with Flow path filters, or `workflow_dispatch`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` via WIF | Builds, pushes, deploys, and verifies **only** `curriculum-flow` using immutable `@sha256:` image digest; preserves `cf-frontend-runtime` runtime SA. |
+| `.github/workflows/deploy-unified-backend.yml` | Primary automated (`pull_request` validate-only; `push` on `main` with backend path filters, or `workflow_dispatch`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` via WIF | Builds, tests, pushes, deploys, and verifies **only** `unified-backend` using immutable `@sha256:` image digest; preserves `backend-runtime` runtime SA, env vars, and Secret Manager bindings. |
 | `cloudbuild.yaml` | Secondary manual / emergency only (`gcloud builds submit` or manual trigger) | Dedicated Cloud Build deployer service account configured on the manual invocation | Fail-closed (`_DEPLOY_TARGET=UNSET`). Requires explicit `_DEPLOY_TARGET=curriculum-server`, `_DEPLOY_TARGET=curriculum-flow`, or `_DEPLOY_TARGET=both` with `_COORDINATED_BOTH_APPROVAL=CONFIRMED_COORDINATED_DEPLOY`. |
 
 ### Anti-Race Guarantees
-1. **GitHub Actions Concurrency**: Each workflow declares an independent `concurrency` group (`deploy-curriculum-server-${{ github.ref }}` and `deploy-curriculum-flow-${{ github.ref }}`) with `cancel-in-progress: false`.
+1. **GitHub Actions Concurrency**: Each deployment workflow declares an independent `concurrency` group (`deploy-curriculum-server-${{ github.ref }}`, `deploy-curriculum-flow-${{ github.ref }}`, `deploy-unified-backend-${{ github.ref }}`) with `cancel-in-progress: false`.
 2. **Cloud Build Fail-Closed Default**: `cloudbuild.yaml` defaults `_DEPLOY_TARGET` to `UNSET` so any accidental push trigger fails immediately before building or deploying. Do **not** enable automatic push-to-`main` Cloud Build triggers while GitHub Actions deployment workflows are active on `main`.
 3. **Immutable Image References**: `:latest` is banned across Dockerfiles, GitHub Actions, and `cloudbuild.yaml`. All deployments resolve and deploy immutable Artifact Registry `@sha256:...` digests tagged by `$COMMIT_SHA` / `$GITHUB_SHA`.
+4. **Runtime Identity Separation**: The CI deployer SA (`curriculum-ci-deployer`) is never assigned as a Cloud Run runtime service account.
 
 ---
 
-## 3. Preserved Runtime Service Accounts
+## 3. Required Least-Privilege IAM for `curriculum-ci-deployer`
 
-Per `deploy/provision-curriculum-gcp-foundation.sh`, live Cloud Run runtime service accounts are preserved without modification by CI/CD deployments:
-- `curriculum-server` → `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com`
-- `curriculum-flow` → `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com`
-
-> Note: `deploy/cloud-run/curriculum-server-service.yaml` and `deploy/cloud-run/curriculum-flow-service.yaml` are reference Knative specs and must not be applied directly without confirming runtime `serviceAccountName` alignment and obtaining explicit approval.
+- `roles/artifactregistry.writer` on Artifact Registry repository `europe-west1 / curriculum-registry`
+- `roles/run.developer` on Cloud Run services `curriculum-server`, `curriculum-flow`, and `unified-backend` (note: `unified-backend` binding requires operator approval before first live deploy)
+- `roles/iam.serviceAccountUser` on runtime service accounts `vertex-express`, `cf-frontend-runtime`, and `backend-runtime` (note: `backend-runtime` `actAs` binding requires operator approval before first live deploy)
+- `roles/iam.workloadIdentityUser` on `curriculum-ci-deployer` for `principalSet://iam.googleapis.com/projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-`
 
 ---
 
@@ -47,4 +46,5 @@ Per `deploy/provision-curriculum-gcp-foundation.sh`, live Cloud Run runtime serv
 
 ```bash
 bash scripts/verify-gcp-domain-separation.sh
+bash scripts/verify-csiime-governed-readiness.sh --mode=production
 ```
