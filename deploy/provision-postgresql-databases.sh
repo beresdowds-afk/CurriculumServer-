@@ -37,6 +37,14 @@ VERIFY_ONLY="false"
 SKIP_MIGRATE="false"
 SEED_NERDC_BASELINE="false"
 
+# Scope Governance:
+#   - Strictly PostgreSQL-only provisioning & migration script.
+#   - Firestore is EXPRESSLY EXCLUDED; central Firebase Auth/Storage are out of scope here.
+#   - WIF / CI service-account bindings are unchanged.
+#   - Instance-name discrepancy note (preserved without silent renaming): this script and
+#     .github/workflows/provision-postgresql-databases.yml default to `curriculum-postgres-prod`,
+#     while Phase 1 / infrastructure planning docs reference `curriculum-postgres-primary`.
+#     Tracked explicitly for separate operator reconciliation.
 # GCP / Cloud SQL defaults aligned with deploy/provision-curriculum-gcp-foundation.sh
 PROJECT_ID="${PROJECT_ID:-curious-subject-477114-e4}"
 REGION="${REGION:-europe-west1}"

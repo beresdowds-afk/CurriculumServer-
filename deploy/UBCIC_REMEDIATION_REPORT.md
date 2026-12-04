@@ -50,7 +50,13 @@ The platform is structured into two independently deployable frontends backed by
                                          v
 +---------------------------------------------------------------------------------+
 |                        POSTGRESQL RELATIONAL DATA STORE                         |
-|                    (Authoritative Storage - Strictly Zero Firebase)             |
+|           (Authoritative Relational & Authorization System of Record)           |
++---------------------------------------------------------------------------------+
+|  Approved Central Identity & Object Storage Boundary (Shared Across All Schools)|
+|   • Firebase Authentication : Central identity authentication only              |
+|   • Firebase Storage        : Centrally governed tenant-scoped file storage     |
+|   • Firestore               : EXPRESSLY EXCLUDED (must not be provisioned)      |
+|   • WIF                     : Keyless GitHub Actions auth (PG workflow PG-only) |
 +---------------------------------------------------------------------------------+
 ```
 
@@ -170,17 +176,30 @@ The platform is structured into two independently deployable frontends backed by
 | **ID-01** | Shared Identity | Role Boundary Enforcement | **PASSED** | Verified school principal token cannot access Control Plane routes. |
 | **ID-02** | Shared Identity | Cryptographic Tamper-Proof Token Protection | **PASSED** | Tampered token signature was rejected immediately. |
 | **TI-01** | Tenant Isolation | Strict Cross-Tenant Access Rejection | **PASSED** | School A token attempting to access School B was blocked and logged. |
-| **DB-01** | Database & Storage | PostgreSQL Relational Authority & Zero Firebase | **PASSED** | All database shards operate on PostgreSQL 16 LTS with zero Firebase. |
-| **DB-02** | Database & Storage | Customer Storage Portability | **PASSED** | Private Drive, GCS Platform, and Hybrid storage all operational. |
+| **DB-01** | Database & Storage | PostgreSQL Relational Authority | **PROVIDER-GATED** | PostgreSQL 16 LTS is the authoritative relational system of record (replaces invalid hardcoded `zeroFirebase = true` check). |
+| **DB-02** | Database & Storage | Customer Storage Portability | **PROVIDER-GATED** | Private Drive, GCS Platform, and Hybrid storage adapters preserved. |
+| **FB-AUTH-01** | Shared Identity | Central Firebase Authentication Governance | **NOT IMPLEMENTED (SPEC VERIFIED)** | Single central Firebase Auth architecture enforced; zero per-school Firebase Auth provisioning; live runtime integration pending. |
+| **FB-STOR-01** | Database & Storage | Central Firebase Storage Tenant Boundary | **NOT IMPLEMENTED (SPEC VERIFIED)** | Single central Firebase Storage boundary with tenant-aware backend authorization enforced; live runtime integration pending. |
+| **FS-EXCL-01** | Database & Storage | Firestore Express Exclusion | **PASSED (STATIC)** | Zero Firestore SDK dependencies and zero Firestore provisioning steps across workflows and scripts. |
 
 ---
 
-## 8. Classification of Findings and Deliverables
+## 8. Approved Technology Responsibility Matrix & Deliverable Classification
 
-- **Curriculum Server Frontend**: **Verified Operational**
-- **Curriculum Flow Frontend**: **Verified Operational**
-- **Unified Backend Service**: **Verified Operational**
-- **PostgreSQL Database Isolation**: **Verified Operational**
-- **Customer-Selectable Storage (Private Drive, GCS, Hybrid)**: **Verified Operational**
-- **Cryptographic Token Verification & Cross-Tenant Guards**: **Verified Operational**
-- **Integration Test Suite**: **Verified Operational** (12/12 passing)
+| Technology | Responsibility |
+| :--- | :--- |
+| **Firebase Authentication** | Central identity authentication shared by Curriculum Server, Curriculum Flow, and all authorized school instances (identity only; backend + PostgreSQL govern roles, ownership, and tenant membership) |
+| **Firebase Storage** | Centrally governed file/object storage shared across platform and school instances with backend-controlled tenant authorization and restrictive storage security rules |
+| **PostgreSQL** | Authoritative relational system of record and authorization store |
+| **Firestore** | Not required; expressly excluded — must not be provisioned or added as an SDK dependency |
+| **WIF** | Keyless GitHub Actions authentication for approved GCP workflows |
+
+- **Curriculum Server Frontend**: **Verified Independently Deployable**
+- **Curriculum Flow Frontend**: **Verified Independently Deployable**
+- **Unified Backend Service**: **Verified Operational (Local/CI)**
+- **PostgreSQL Database Isolation**: **Authoritative Relational Store (Live Cloud SQL Pending Billing)**
+- **Existing Storage Adapters (Private Drive, GCS, Hybrid)**: **Preserved & Verified Locally**
+- **Central Firebase Authentication Integration**: **Architecture & Interfaces Defined — Runtime Integration Not Yet Implemented/Verified**
+- **Central Firebase Storage Integration**: **Architecture & Interfaces Defined — Runtime Integration Not Yet Implemented/Verified**
+- **Firestore Exclusion Enforcement**: **Verified via Automated Static Checks**
+- **Cryptographic Token Verification & Cross-Tenant Guards**: **Verified Locally**

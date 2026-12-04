@@ -4,9 +4,20 @@
 Phase 7 establishes the authoritative relational database and customer-selectable storage architecture for **Curriculum Server** and **Curriculum Flow**. 
 
 **Primary Design Mandate**: 
-- **PostgreSQL 16 LTS** remains the exclusive, authoritative relational data engine for all control plane and academic instance operations.
-- **Strictly Zero Firebase**: Firebase is neither used nor introduced into the runtime architecture.
-- **Provider-Independent Storage**: Customers have full sovereignty over their institutional documents, examination records, financial receipts, and learning media with three distinct storage choices: **Private Drive** (Google Drive, Microsoft OneDrive, Dropbox), **Platform Storage** (Google Cloud Storage), or **Hybrid Storage**.
+- **PostgreSQL 16 LTS** remains the exclusive, authoritative relational system of record for all control-plane activities, tenant governance, school membership, roles, ownership authorization, and academic instance records. Firebase must never replace PostgreSQL.
+- **Centrally Governed Firebase Authentication & Firebase Storage**: Curriculum Server, Curriculum Flow, and all authorized school instances share **one** centrally governed Firebase Authentication environment (identity authentication only) and **one** centrally governed Firebase Storage service for shared platform and authorized school-instance files under backend-controlled tenant authorization and restrictive storage security rules. Automatic per-school Firebase projects, auth environments, or storage infrastructure are prohibited.
+- **Firestore Expressly Excluded**: Firestore is not required and must not be provisioned, enabled, or added as an SDK dependency.
+- **Preserved Provider-Independent Storage Adapters**: Existing Google Cloud Storage (`platform_storage`), Private Drive (`google_drive`, OneDrive, Dropbox), and Hybrid storage adapters remain intact and are not unnecessarily replaced.
+
+### Approved Technology Responsibility Matrix
+
+| Technology | Responsibility |
+| :--- | :--- |
+| **Firebase Authentication** | Central identity authentication (shared across Curriculum Server, Curriculum Flow, and all authorized school instances) |
+| **Firebase Storage** | Centrally governed file/object storage with backend-controlled tenant authorization and restrictive security rules |
+| **PostgreSQL** | Authoritative relational data and authorization records |
+| **Firestore** | Not required; must not be provisioned |
+| **WIF** | Keyless GitHub Actions authentication for approved GCP workflows |
 
 ---
 
@@ -87,11 +98,11 @@ Institutional document and media storage is completely decoupled from any single
 
 ---
 
-## 7. Verification Results (Phase 7 Audit Suite)
+## 7. Verification Results (Phase 7 & Central Storage Governance)
 
-All 5 technical acceptance checks pass with 100% compliance:
-- `PostgreSQL Relational Authority Verification`: **PASSED** (100% PostgreSQL 16 LTS; 0% Firebase).
-- `Database Tenant Isolation Verification`: **PASSED** (Schema namespaces and RLS row-level policies verified).
-- `Provider-Independent Customer Storage Verification`: **PASSED** (Private Drive, GCS Platform, and Hybrid strategies operational).
-- `Encrypted Token Vault & Security Verification`: **PASSED** (AES-256-GCM encrypted tokens; zero client-side credential exposure).
-- `Verified File Migration and Checksum Integrity`: **PASSED** (Lossless migration with SHA-256 validation verified).
+- `PostgreSQL Relational Authority Verification`: **AUTHORITATIVE** (PostgreSQL 16 LTS relational system of record; Firestore expressly excluded via static verification).
+- `Database Tenant Isolation Verification`: **VERIFIED LOCALLY** (Schema namespaces and Forced RLS row-level policies verified).
+- `Provider-Independent Customer Storage Verification`: **PRESERVED** (Private Drive, GCS Platform, and Hybrid adapters retained).
+- `Central Firebase Storage Governance Verification`: **SPECIFICATION & BOUNDARY CHECKS VERIFIED; LIVE RUNTIME INTEGRATION NOT YET IMPLEMENTED** (shared central storage boundary and tenant-scoped path/rule validators implemented in `server/security/centralFirebaseArchitecture.ts`).
+- `Encrypted Token Vault & Security Verification`: **VERIFIED LOCALLY** (AES-256-GCM encrypted tokens; zero client-side credential exposure).
+- `Verified File Migration and Checksum Integrity`: **VERIFIED LOCALLY** (Lossless migration with SHA-256 validation verified).

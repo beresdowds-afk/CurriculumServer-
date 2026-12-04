@@ -3,9 +3,19 @@
 ## 1. Environment & Scope Verification
 - **GCP Project ID**: `curious-subject-477114-e4`
 - **Region**: `europe-west1` (Belgium)
-- **Database Engine**: Cloud SQL for PostgreSQL 15+ (`curriculum-postgres-primary`)
+- **Database Engine**: Cloud SQL for PostgreSQL 16 (`curriculum-postgres-primary` — see discrepancy note in Section 3)
 - **Schemas**: `control_plane`, `curriculum_flow`
-- **Firebase**: Prohibited (excluded from architecture)
+- **Approved Central Firebase & Database Architecture**:
+
+| Technology | Responsibility |
+| :--- | :--- |
+| **Firebase Authentication** | Central identity authentication shared across Curriculum Server, Curriculum Flow, and all authorized school instances (never provisioned per school; identity only — backend & PostgreSQL govern membership, roles, ownership, and entitlements) |
+| **Firebase Storage** | Centrally governed file/object storage shared across platform and authorized school instances with backend-controlled tenant authorization and restrictive storage security rules (never provisioned per school) |
+| **PostgreSQL** | Authoritative relational system of record and authorization store |
+| **Firestore** | **Not required; expressly excluded — must not be provisioned, enabled, or added as an SDK dependency** |
+| **WIF** | Keyless GitHub Actions authentication for approved GCP workflows; `.github/workflows/provision-postgresql-databases.yml` remains strictly PostgreSQL-only |
+
+> **Implementation Status**: Central Firebase Authentication and Central Firebase Storage runtime integrations are **not yet implemented or provisioned in GCP**. No Firebase projects, Auth apps, Storage buckets, or Firestore databases have been created.
 
 ## 2. Service Identities Inventory & Verification
 In accordance with mandatory instructions, pre-created service identities are mapped to workloads without modifying their IAM bindings or permissions:
@@ -19,7 +29,8 @@ In accordance with mandatory instructions, pre-created service identities are ma
 - `curriculum-ci-deployer` → Designated for GitHub Actions Workload Identity Federation
 
 ## 3. Cloud SQL PostgreSQL Specification (`curriculum-postgres-primary`)
-- **Instance Name**: `curriculum-postgres-primary`
+- **Instance Name (Documented in Phase 1 / Infrastructure Readiness Specs)**: `curriculum-postgres-primary`
+- **Recorded Instance-Name Discrepancy (Tracked for Separate Resolution)**: `.github/workflows/provision-postgresql-databases.yml`, `deploy/provision-postgresql-databases.sh`, and `deploy/cloud-run/unified-backend-service.yaml` currently default to `curriculum-postgres-prod`, whereas Phase 1 and infrastructure readiness documents reference `curriculum-postgres-primary`. This discrepancy is explicitly recorded for separate reconciliation and has **not** been silently renamed.
 - **Database**: `curriculum_platform`
 - **Schemas**: `control_plane`, `curriculum_flow`
 - **Tier**: Enterprise (2 vCPU, 8 GB RAM, 100 GB SSD)

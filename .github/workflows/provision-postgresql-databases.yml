@@ -61,6 +61,15 @@ concurrency:
   group: provision-postgresql-${{ github.ref }}
   cancel-in-progress: false
 
+# Scope Governance:
+#   - Strictly PostgreSQL-only provisioning & migration verification.
+#   - Firestore is EXPRESSLY EXCLUDED and must never be provisioned by this workflow.
+#   - Central Firebase Auth / Storage are NOT provisioned here; WIF provider and CI
+#     service account bindings remain unchanged.
+#   - Instance-name discrepancy note (do not rename silently): this workflow and
+#     deploy/provision-postgresql-databases.sh reference `curriculum-postgres-prod`,
+#     whereas Phase 1 / infrastructure planning docs reference `curriculum-postgres-primary`.
+#     Keep both explicitly tracked for separate operator resolution.
 env:
   PROJECT_ID: curious-subject-477114-e4
   REGION: europe-west1
@@ -104,12 +113,13 @@ jobs:
       - name: Install dependencies reproducibly
         run: npm ci
 
-      - name: Validate provisioning script syntax & static migration inventory
+      - name: Validate provisioning script syntax, static migration inventory & no-Firestore boundary
         run: |
           mkdir -p artifacts/pg-provision
           test -f deploy/provision-postgresql-databases.sh
           bash -n deploy/provision-postgresql-databases.sh
           npm run test:migrations:static | tee artifacts/pg-provision/static-migrations.json
+          npx tsx --test server/security/centralFirebaseArchitecture.test.ts | tee artifacts/pg-provision/no-firestore-boundary.log
 
       - name: Run provisioning script & checksum verification against ephemeral PostgreSQL 16
         env:
