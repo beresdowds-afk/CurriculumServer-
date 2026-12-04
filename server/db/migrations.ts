@@ -77,6 +77,147 @@ async function readHistory(pool: DatabasePool): Promise<Map<number, { checksum: 
   ]));
 }
 
+export type Migration060Status =
+  | 'not_present'
+  | 'present_not_applied'
+  | 'applied_checksum_mismatch'
+  | 'applied_verified'
+  | 'blocked_by_earlier_migration';
+
+export interface MigrationChecksumMismatch {
+  version: number;
+  name: string;
+  recordedChecksum: string;
+  fileChecksum: string;
+}
+
+export interface MigrationIntegrityReport {
+  migrationFilesAvailable: boolean;
+  migrationCount: number;
+  highestVersion: number;
+  historyTableAvailable: boolean;
+  checksumValid: boolean;
+  checksumMismatches: MigrationChecksumMismatch[];
+  appliedCount: number;
+  pendingVersions: number[];
+  failedVersions: number[];
+  migration060Status: Migration060Status;
+  migration060FileChecksum: string | null;
+  migrationsCurrent: boolean;
+}
+
+export async function inspectLocalMigrationFiles(directory: string): Promise<{
+  available: boolean;
+  count: number;
+  highestVersion: number;
+  versions: number[];
+  migration060Present: boolean;
+  migration060Checksum: string | null;
+  error?: string;
+}> {
+  try {
+    const migrations = await discoverMigrations(directory);
+    const m060 = migrations.find(m => m.version === 60) ?? null;
+    return {
+      available: migrations.length > 0,
+      count: migrations.length,
+      highestVersion: migrations.length > 0 ? migrations[migrations.length - 1].version : 0,
+      versions: migrations.map(m => m.version),
+      migration060Present: Boolean(m060),
+      migration060Checksum: m060?.checksum ?? null
+    };
+  } catch (err: unknown) {
+    return {
+      available: false,
+      count: 0,
+      highestVersion: 0,
+      versions: [],
+      migration060Present: false,
+      migration060Checksum: null,
+      error: err instanceof Error ? err.message : 'Unable to discover migration files.'
+    };
+  }
+}
+
+export async function inspectMigrationIntegrity(
+  pool: DatabasePool,
+  migrations: MigrationFile[]
+): Promise<MigrationIntegrityReport> {
+  const ordered = orderMigrations(migrations);
+  const historyExists = await pool.query<{ exists: boolean }>(
+    `SELECT to_regclass('${HISTORY_TABLE}') IS NOT NULL AS exists`
+  );
+  const historyTableAvailable = historyExists.rows[0]?.exists === true;
+  const history = historyTableAvailable ? await readHistory(pool) : new Map();
+
+  const checksumMismatches: MigrationChecksumMismatch[] = [];
+  const pendingVersions: number[] = [];
+  const failedVersions: number[] = [];
+  let appliedCount = 0;
+
+  for (const migration of ordered) {
+    const record = history.get(migration.version);
+    if (record?.status === 'applied') {
+      if (record.checksum !== migration.checksum) {
+        checksumMismatches.push({
+          version: migration.version,
+          name: migration.name,
+          recordedChecksum: record.checksum,
+          fileChecksum: migration.checksum
+        });
+      } else {
+        appliedCount += 1;
+      }
+    } else if (record?.status === 'failed') {
+      failedVersions.push(migration.version);
+    } else {
+      pendingVersions.push(migration.version);
+    }
+  }
+
+  const m060 = ordered.find(m => m.version === 60) ?? null;
+  let migration060Status: Migration060Status = 'not_present';
+  if (m060) {
+    const rec060 = history.get(60);
+    if (rec060?.status === 'applied') {
+      migration060Status =
+        rec060.checksum === m060.checksum ? 'applied_verified' : 'applied_checksum_mismatch';
+    } else {
+      const blockedByEarlier = ordered
+        .filter(m => m.version < 60)
+        .some(earlier => {
+          const rec = history.get(earlier.version);
+          return !rec || rec.status !== 'applied' || rec.checksum !== earlier.checksum;
+        });
+      migration060Status = blockedByEarlier
+        ? 'blocked_by_earlier_migration'
+        : 'present_not_applied';
+    }
+  }
+
+  const checksumValid = checksumMismatches.length === 0;
+  const migrationsCurrent =
+    ordered.length > 0 &&
+    checksumValid &&
+    pendingVersions.length === 0 &&
+    failedVersions.length === 0;
+
+  return {
+    migrationFilesAvailable: ordered.length > 0,
+    migrationCount: ordered.length,
+    highestVersion: ordered.length > 0 ? ordered[ordered.length - 1].version : 0,
+    historyTableAvailable,
+    checksumValid,
+    checksumMismatches,
+    appliedCount,
+    pendingVersions,
+    failedVersions,
+    migration060Status,
+    migration060FileChecksum: m060?.checksum ?? null,
+    migrationsCurrent
+  };
+}
+
 export async function inspectMigrations(
   pool: DatabasePool,
   migrations: MigrationFile[]

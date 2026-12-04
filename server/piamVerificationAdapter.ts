@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { TenantProvisioningContract } from './tenantDatabaseProvisioner';
 
 export type PiamVerificationStatus =
@@ -20,6 +20,267 @@ export type PiamVerificationOperation =
   | 'tenant_database_storage_provisioning'
   | 'csiime_governed_execution';
 
+export type PiamOperationRiskClass = 'low' | 'medium' | 'high' | 'critical';
+
+export type PiamGovernanceAction =
+  | 'health_check'
+  | 'read_only_inspection'
+  | 'compatibility_evaluation'
+  | 'audit_export_read'
+  | 'configuration_update'
+  | 'feature_bundle_rollout'
+  | 'schema_migration_check'
+  | 'tenant_database_storage_provisioning'
+  | 'production_deployment_mutation'
+  | 'payment_gateway_onboarding'
+  | 'secret_rotation_privileged'
+  | 'create_gcp_project'
+  | 'tenant_dedicated_project_provision'
+  | 'destructive_operation'
+  | 'decommission'
+  | 'iam_policy_change'
+  | 'billing_account_mutation'
+  | 'csiime_governed_execution';
+
+export interface PiamOperationRiskDecision {
+  readonly action: PiamGovernanceAction;
+  readonly riskClass: PiamOperationRiskClass;
+  readonly requiresHumanPiamApproval: boolean;
+  readonly requiresSeparationOfDuties: boolean;
+  readonly requiresSingleUseConsumption: boolean;
+  readonly requiresMfaAssurance: boolean;
+  readonly maxApprovalTtlSeconds: number;
+  readonly reason: string;
+}
+
+/**
+ * Declarative operation-risk classification policy (CS-PROD-03).
+ *
+ * High-risk and critical privileged operations strictly require independent human PIAM
+ * verification, requester/approver separation of duties, MFA assurance, and single-use
+ * atomic consumption. Routine non-privileged read/health/compatibility operations do NOT
+ * force human approval.
+ */
+export const PIAM_OPERATION_RISK_POLICY: Readonly<Record<PiamGovernanceAction, Omit<PiamOperationRiskDecision, 'action'>>> = Object.freeze({
+  health_check: {
+    riskClass: 'low',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: false,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Routine non-privileged health check does not require human PIAM approval.'
+  },
+  read_only_inspection: {
+    riskClass: 'low',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: false,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Routine read-only inspection does not mutate infrastructure or require human PIAM approval.'
+  },
+  compatibility_evaluation: {
+    riskClass: 'low',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: false,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Read-only feature/application compatibility evaluation requires no human PIAM approval.'
+  },
+  audit_export_read: {
+    riskClass: 'low',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Read-only audit export requires authenticated MFA session without human PIAM approval.'
+  },
+  configuration_update: {
+    riskClass: 'medium',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Standard non-privileged tenant configuration update requires MFA-authenticated authorization.'
+  },
+  feature_bundle_rollout: {
+    riskClass: 'medium',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Standard tenant feature bundle rollout within approved boundary requires MFA authorization.'
+  },
+  schema_migration_check: {
+    riskClass: 'medium',
+    requiresHumanPiamApproval: false,
+    requiresSeparationOfDuties: false,
+    requiresSingleUseConsumption: false,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 0,
+    reason: 'Non-mutating schema migration status check requires no human PIAM approval.'
+  },
+  tenant_database_storage_provisioning: {
+    riskClass: 'high',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 900,
+    reason: 'Provisioning tenant database or storage infrastructure requires independent human PIAM approval.'
+  },
+  production_deployment_mutation: {
+    riskClass: 'high',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 900,
+    reason: 'Production deployment infrastructure mutations require independent human PIAM approval.'
+  },
+  payment_gateway_onboarding: {
+    riskClass: 'high',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 900,
+    reason: 'Financial payment gateway onboarding requires independent human PIAM approval.'
+  },
+  secret_rotation_privileged: {
+    riskClass: 'high',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'Privileged platform secret rotation requires independent human PIAM approval.'
+  },
+  create_gcp_project: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'Creating a new GCP project is critical and strictly requires independent human PIAM approval.'
+  },
+  tenant_dedicated_project_provision: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'Provisioning a dedicated customer GCP project requires independent human PIAM approval.'
+  },
+  destructive_operation: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 300,
+    reason: 'Destructive infrastructure operations strictly require short-lived human PIAM approval.'
+  },
+  decommission: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 300,
+    reason: 'Resource decommissioning strictly requires short-lived human PIAM approval.'
+  },
+  iam_policy_change: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'IAM policy and identity privilege mutations strictly require independent human PIAM approval.'
+  },
+  billing_account_mutation: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'Cloud billing account mutations strictly require independent human PIAM approval.'
+  },
+  csiime_governed_execution: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 900,
+    reason: 'CS-IIME governed Path B infrastructure dispatch strictly requires independent human PIAM approval.'
+  }
+});
+
+/**
+ * Evaluates whether an operation requires human PIAM approval based on its declared
+ * action classification and optional escalation flags (e.g. destructive or cross-tenant).
+ * Unknown actions fail closed to `critical` with mandatory human PIAM approval.
+ */
+export function evaluatePiamApprovalRequirement(input: {
+  action: PiamGovernanceAction | string;
+  destructive?: boolean;
+  crossTenant?: boolean;
+  escalatedToPrivileged?: boolean;
+}): PiamOperationRiskDecision {
+  const rawAction = String(input.action || '').trim();
+  const entry = (PIAM_OPERATION_RISK_POLICY as Record<string, Omit<PiamOperationRiskDecision, 'action'> | undefined>)[rawAction];
+  if (!entry) {
+    return {
+      action: 'csiime_governed_execution',
+      riskClass: 'critical',
+      requiresHumanPiamApproval: true,
+      requiresSeparationOfDuties: true,
+      requiresSingleUseConsumption: true,
+      requiresMfaAssurance: true,
+      maxApprovalTtlSeconds: 600,
+      reason: `Unclassified operation '${rawAction || 'unknown'}' fails closed and requires human PIAM approval.`
+    };
+  }
+  if (input.destructive) {
+    return {
+      action: rawAction as PiamGovernanceAction,
+      riskClass: 'critical',
+      requiresHumanPiamApproval: true,
+      requiresSeparationOfDuties: true,
+      requiresSingleUseConsumption: true,
+      requiresMfaAssurance: true,
+      maxApprovalTtlSeconds: 300,
+      reason: `Operation '${rawAction}' marked destructive escalates to critical and requires human PIAM approval.`
+    };
+  }
+  if (input.crossTenant || input.escalatedToPrivileged) {
+    return {
+      action: rawAction as PiamGovernanceAction,
+      riskClass: entry.riskClass === 'critical' ? 'critical' : 'high',
+      requiresHumanPiamApproval: true,
+      requiresSeparationOfDuties: true,
+      requiresSingleUseConsumption: true,
+      requiresMfaAssurance: true,
+      maxApprovalTtlSeconds: entry.maxApprovalTtlSeconds > 0 ? entry.maxApprovalTtlSeconds : 600,
+      reason: `Operation '${rawAction}' escalated (${input.crossTenant ? 'cross-tenant' : 'privileged'}) and requires human PIAM approval.`
+    };
+  }
+  return {
+    action: rawAction as PiamGovernanceAction,
+    ...entry
+  };
+}
+
 export interface PiamVerificationRequest {
   approvalId: string;
   contractHash: string;
@@ -31,6 +292,14 @@ export interface PiamVerificationRequest {
   authorizationPolicyHash?: string;
   /** Canonical SHA-256 hash binding exact target operations, resources, and project scope. */
   operationScopeHash?: string;
+  /** Optional explicit target resource identifier bound to the approval. */
+  targetResource?: string;
+  /** Optional explicit list of scopes requested for execution (cannot exceed approvedScopes). */
+  requestedScopes?: readonly string[];
+  /** Optional operation risk class for explicit authority policy validation. */
+  riskClass?: PiamOperationRiskClass;
+  /** When true, assertPiamApprovalMatchesContract fails closed if result.expiresAt is absent. */
+  requireExplicitExpiry?: boolean;
 }
 
 export interface PiamVerificationResult {
@@ -39,6 +308,9 @@ export interface PiamVerificationResult {
   approvalId?: string;
   contractHash?: string;
   operationScopeHash?: string;
+  targetResource?: string;
+  approvedScopes?: readonly string[];
+  requestNonce?: string;
   tenantId?: string;
   schoolId?: string | null;
   applicationInstanceId?: string;
@@ -50,6 +322,7 @@ export interface PiamVerificationResult {
   requesterApproverSeparated?: boolean;
   consumed?: boolean;
   revoked?: boolean;
+  issuedAt?: string;
   expiresAt?: string;
   evidenceReference?: string;
   evidenceHash?: string;
@@ -63,6 +336,78 @@ export interface PiamHealthCheckResult {
   verifier: string;
   detail: string;
   checkedAt?: string;
+}
+
+export function validatePiamVerificationRequest(request: PiamVerificationRequest): {
+  valid: boolean;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  if (!request || typeof request !== 'object') {
+    return { valid: false, errors: ['PIAM_REQUEST_OBJECT_REQUIRED'] };
+  }
+  if (!request.approvalId || typeof request.approvalId !== 'string' || !request.approvalId.trim()) {
+    errors.push('PIAM_APPROVAL_ID_REQUIRED');
+  }
+  if (!request.contractHash || !/^[0-9a-f]{64}$/i.test(request.contractHash)) {
+    errors.push('PIAM_CONTRACT_HASH_INVALID');
+  }
+  if (request.operation !== 'tenant_database_storage_provisioning' && request.operation !== 'csiime_governed_execution') {
+    errors.push('PIAM_OPERATION_INVALID');
+  }
+  if (!request.contract || typeof request.contract !== 'object') {
+    errors.push('PIAM_CONTRACT_REQUIRED');
+  } else {
+    if (!request.contract.tenantId?.trim()) errors.push('PIAM_CONTRACT_TENANT_REQUIRED');
+    if (!request.contract.applicationInstanceId?.trim()) errors.push('PIAM_CONTRACT_INSTANCE_REQUIRED');
+    if (!request.contract.contractId?.trim()) errors.push('PIAM_CONTRACT_ID_REQUIRED');
+  }
+  if (request.operationScopeHash !== undefined && !/^[0-9a-f]{64}$/i.test(request.operationScopeHash)) {
+    errors.push('PIAM_OPERATION_SCOPE_HASH_INVALID');
+  }
+  if (request.requestedScopes !== undefined) {
+    if (!Array.isArray(request.requestedScopes) || request.requestedScopes.some(s => typeof s !== 'string' || !s.trim())) {
+      errors.push('PIAM_REQUESTED_SCOPES_INVALID');
+    }
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+export function validatePiamVerificationResponse(raw: unknown): {
+  valid: boolean;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valid: false, errors: ['PIAM_RESPONSE_OBJECT_REQUIRED'] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const status = typeof obj.status === 'string' ? obj.status.trim() : '';
+  if (!PIAM_VERIFICATION_STATUSES.includes(status as PiamVerificationStatus)) {
+    errors.push('PIAM_RESPONSE_STATUS_INVALID');
+  }
+  if (obj.expiresAt !== undefined && obj.expiresAt !== null) {
+    if (typeof obj.expiresAt !== 'string' || !Number.isFinite(Date.parse(obj.expiresAt))) {
+      errors.push('PIAM_RESPONSE_EXPIRES_AT_INVALID');
+    }
+  }
+  if (obj.approvedScopes !== undefined) {
+    if (!Array.isArray(obj.approvedScopes) || obj.approvedScopes.some(s => typeof s !== 'string' || !s.trim())) {
+      errors.push('PIAM_RESPONSE_APPROVED_SCOPES_INVALID');
+    }
+  }
+  if (status === 'verified') {
+    if (typeof obj.approverIdentity !== 'string' || !obj.approverIdentity.trim()) {
+      errors.push('PIAM_RESPONSE_APPROVER_REQUIRED');
+    }
+    if (typeof obj.evidenceReference !== 'string' || !obj.evidenceReference.trim()) {
+      errors.push('PIAM_RESPONSE_EVIDENCE_REF_REQUIRED');
+    }
+    if (typeof obj.evidenceHash !== 'string' || !/^[0-9a-f]{64}$/.test(obj.evidenceHash)) {
+      errors.push('PIAM_RESPONSE_EVIDENCE_HASH_INVALID');
+    }
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 export interface PiamApprovalConsumptionRecord {
@@ -223,6 +568,12 @@ export interface HttpPiamVerificationAdapterOptions {
   apiToken: string;
   /** Optional HMAC-SHA256 signing secret for request integrity (`X-PIAM-Request-Signature`). */
   signingSecret?: string;
+  /** Optional HMAC-SHA256 secret for verifying PIAM authority response signatures (`X-PIAM-Response-Signature`). Defaults to signingSecret when requireSignedResponses is true. */
+  responseSigningSecret?: string;
+  /** When true, rejects unsigned responses from the PIAM verification authority. */
+  requireSignedResponses?: boolean;
+  /** Maximum acceptable clock skew / replay window in ms for signed responses (default 300000 = 5 min). */
+  maxResponseClockSkewMs?: number;
   /** Request timeout in milliseconds (bounded 1000..15000, default 8000). */
   timeoutMs?: number;
   /** Maximum retries on transient 502/503/504/network failures (bounded 0..1, default 1). */
@@ -262,11 +613,27 @@ function validatePiamEndpointUrl(rawEndpoint: string, allowInsecureLocalhostForT
 }
 
 /**
+ * Signs a PIAM authority response body using HMAC-SHA256 for response-integrity verification.
+ */
+export function signPiamAuthorityResponse(
+  rawBody: string,
+  timestampIso: string,
+  secret: string
+): string {
+  const digest = createHmac('sha256', secret)
+    .update(`${timestampIso}.${rawBody}`, 'utf8')
+    .digest('hex');
+  return `sha256=${digest}`;
+}
+
+/**
  * Real production server-to-server PIAM verification adapter.
  *
  * Security invariants:
+ *  - Validates request schema before transmitting.
  *  - Validates HTTPS endpoint URL (preventing SSRF / credential-embedded URLs).
- *  - Authenticates server-to-server with Bearer token + optional HMAC-SHA256 signature.
+ *  - Authenticates server-to-server with Bearer token, request nonce, and optional HMAC-SHA256 signature.
+ *  - Verifies PIAM authority response signatures and replay timestamps in constant time when configured or supplied.
  *  - Enforces bounded timeouts and at most 1 retry on transient 5xx/network outages.
  *  - Never logs secrets, tokens, or raw credentials.
  *  - Fails closed (`status: 'unavailable'` or `'invalid'`) on every unexpected response.
@@ -275,6 +642,9 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
   private readonly endpointUrl: URL;
   private readonly apiToken: string;
   private readonly signingSecret?: string;
+  private readonly responseSigningSecret?: string;
+  private readonly requireSignedResponses: boolean;
+  private readonly maxResponseClockSkewMs: number;
   private readonly timeoutMs: number;
   private readonly maxTransientRetries: number;
   private readonly fetchImpl: typeof fetch;
@@ -290,17 +660,25 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
     }
     this.apiToken = token;
     this.signingSecret = options.signingSecret?.trim() || undefined;
+    this.responseSigningSecret = options.responseSigningSecret?.trim() || this.signingSecret;
+    this.requireSignedResponses = Boolean(options.requireSignedResponses);
+    if (this.requireSignedResponses && !this.responseSigningSecret) {
+      throw new Error('PIAM_RESPONSE_SIGNING_SECRET_REQUIRED: requireSignedResponses requires a signingSecret or responseSigningSecret.');
+    }
+    this.maxResponseClockSkewMs = Math.min(900_000, Math.max(5_000, Math.floor(options.maxResponseClockSkewMs ?? 300_000)));
     this.timeoutMs = Math.min(15_000, Math.max(1_000, Math.floor(options.timeoutMs ?? 8_000)));
     this.maxTransientRetries = Math.min(1, Math.max(0, Math.floor(options.maxTransientRetries ?? 1)));
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  private buildHeaders(bodyJson: string): Record<string, string> {
+  private buildHeaders(bodyJson: string, requestNonce: string): Record<string, string> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiToken}`,
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'curriculum-server-csiime-piam/1.0'
+      'User-Agent': 'curriculum-server-csiime-piam/2.0',
+      'X-PIAM-Protocol-Version': '2',
+      'X-PIAM-Request-Nonce': requestNonce
     };
     if (this.signingSecret) {
       const timestamp = new Date().toISOString();
@@ -313,7 +691,46 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
     return headers;
   }
 
+  private verifyResponseIntegrity(
+    res: Response,
+    rawBody: string
+  ): { ok: true } | { ok: false; reason: string } {
+    const respSig = res.headers?.get?.('x-piam-response-signature')?.trim() || '';
+    const respTs = res.headers?.get?.('x-piam-response-timestamp')?.trim() || '';
+
+    if (!respSig && !this.requireSignedResponses) {
+      return { ok: true };
+    }
+    if (!this.responseSigningSecret) {
+      return { ok: false, reason: 'PIAM_RESPONSE_SIGNING_SECRET_MISSING' };
+    }
+    if (!respSig || !respTs) {
+      return { ok: false, reason: 'PIAM_RESPONSE_SIGNATURE_MISSING' };
+    }
+    const tsMs = Date.parse(respTs);
+    if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > this.maxResponseClockSkewMs) {
+      return { ok: false, reason: 'PIAM_RESPONSE_TIMESTAMP_OUT_OF_WINDOW' };
+    }
+    const expected = signPiamAuthorityResponse(rawBody, respTs, this.responseSigningSecret);
+    const suppliedBuf = Buffer.from(respSig, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (suppliedBuf.length !== expectedBuf.length || !timingSafeEqual(suppliedBuf, expectedBuf)) {
+      return { ok: false, reason: 'PIAM_RESPONSE_SIGNATURE_INVALID' };
+    }
+    return { ok: true };
+  }
+
   async verifyAndConsume(request: PiamVerificationRequest): Promise<PiamVerificationResult> {
+    const validation = validatePiamVerificationRequest(request);
+    if (!validation.valid) {
+      return {
+        status: 'invalid',
+        verifier: `http-piam:${this.endpointUrl.host}`,
+        reason: validation.errors.join(',')
+      };
+    }
+
+    const requestNonce = randomBytes(16).toString('hex');
     const payload = {
       approvalId: request.approvalId,
       contractHash: request.contractHash,
@@ -323,6 +740,10 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
       schoolId: request.schoolId ?? null,
       applicationInstanceId: request.contract.applicationInstanceId,
       targetProjectId: request.contract.customerProjectId ?? null,
+      targetResource: request.targetResource ?? null,
+      requestedScopes: request.requestedScopes ? [...request.requestedScopes] : undefined,
+      riskClass: request.riskClass ?? undefined,
+      requestNonce,
       region: request.region ?? request.contract.region,
       authorizationPolicyHash: request.authorizationPolicyHash ?? null,
       operationScopeHash: request.operationScopeHash ?? null,
@@ -348,7 +769,7 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
       try {
         const res = await this.fetchImpl(this.endpointUrl.toString(), {
           method: 'POST',
-          headers: this.buildHeaders(bodyJson),
+          headers: this.buildHeaders(bodyJson, requestNonce),
           body: bodyJson,
           signal: controller.signal
         });
@@ -376,9 +797,29 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
           };
         }
 
+        let rawBody: string;
+        try {
+          rawBody = await res.text();
+        } catch {
+          return {
+            status: 'invalid',
+            verifier: `http-piam:${this.endpointUrl.host}`,
+            reason: 'PIAM_RESPONSE_READ_FAILED'
+          };
+        }
+
+        const integrity = this.verifyResponseIntegrity(res, rawBody);
+        if (integrity.ok === false) {
+          return {
+            status: 'invalid',
+            verifier: `http-piam:${this.endpointUrl.host}`,
+            reason: integrity.reason
+          };
+        }
+
         let parsed: Record<string, unknown>;
         try {
-          parsed = (await res.json()) as Record<string, unknown>;
+          parsed = JSON.parse(rawBody) as Record<string, unknown>;
         } catch {
           return {
             status: 'invalid',
@@ -387,15 +828,24 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
           };
         }
 
-        const rawStatus = String(parsed.status || '').trim() as PiamVerificationStatus;
-        if (!PIAM_VERIFICATION_STATUSES.includes(rawStatus)) {
+        const responseValidation = validatePiamVerificationResponse(parsed);
+        if (!responseValidation.valid) {
           return {
             status: 'invalid',
             verifier: `http-piam:${this.endpointUrl.host}`,
-            reason: 'PIAM_UNKNOWN_STATUS'
+            reason: responseValidation.errors.join(',')
           };
         }
 
+        if (typeof parsed.requestNonce === 'string' && parsed.requestNonce.trim() !== requestNonce) {
+          return {
+            status: 'invalid',
+            verifier: `http-piam:${this.endpointUrl.host}`,
+            reason: 'PIAM_RESPONSE_NONCE_MISMATCH'
+          };
+        }
+
+        const rawStatus = String(parsed.status || '').trim() as PiamVerificationStatus;
         return {
           status: rawStatus,
           verifier: typeof parsed.verifier === 'string' && parsed.verifier.trim()
@@ -404,6 +854,11 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
           approvalId: typeof parsed.approvalId === 'string' ? parsed.approvalId : undefined,
           contractHash: typeof parsed.contractHash === 'string' ? parsed.contractHash : undefined,
           operationScopeHash: typeof parsed.operationScopeHash === 'string' ? parsed.operationScopeHash : undefined,
+          targetResource: typeof parsed.targetResource === 'string' ? parsed.targetResource : undefined,
+          approvedScopes: Array.isArray(parsed.approvedScopes)
+            ? parsed.approvedScopes.filter((s): s is string => typeof s === 'string')
+            : undefined,
+          requestNonce: typeof parsed.requestNonce === 'string' ? parsed.requestNonce : undefined,
           tenantId: typeof parsed.tenantId === 'string' ? parsed.tenantId : undefined,
           schoolId: typeof parsed.schoolId === 'string' ? parsed.schoolId : parsed.schoolId === null ? null : undefined,
           applicationInstanceId: typeof parsed.applicationInstanceId === 'string' ? parsed.applicationInstanceId : undefined,
@@ -419,6 +874,7 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
           requesterApproverSeparated: parsed.requesterApproverSeparated === true,
           consumed: parsed.consumed === true,
           revoked: parsed.revoked === true,
+          issuedAt: typeof parsed.issuedAt === 'string' ? parsed.issuedAt : undefined,
           expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : undefined,
           evidenceReference: typeof parsed.evidenceReference === 'string' ? parsed.evidenceReference : undefined,
           evidenceHash: typeof parsed.evidenceHash === 'string' ? parsed.evidenceHash : undefined,
@@ -459,7 +915,7 @@ export class HttpPiamVerificationAdapter implements PiamVerificationAdapter {
         headers: {
           Authorization: `Bearer ${this.apiToken}`,
           Accept: 'application/json',
-          'User-Agent': 'curriculum-server-csiime-piam/1.0'
+          'User-Agent': 'curriculum-server-csiime-piam/2.0'
         },
         signal: controller.signal
       });
@@ -509,6 +965,8 @@ export function createProductionPiamVerificationAdapter(
       endpoint,
       apiToken,
       signingSecret: env.CSIIME_PIAM_SIGNING_SECRET?.trim() || undefined,
+      responseSigningSecret: env.CSIIME_PIAM_RESPONSE_SIGNING_SECRET?.trim() || undefined,
+      requireSignedResponses: env.CSIIME_PIAM_REQUIRE_SIGNED_RESPONSES === 'true',
       timeoutMs: env.CSIIME_PIAM_TIMEOUT_MS ? Number(env.CSIIME_PIAM_TIMEOUT_MS) : 8_000
     });
   } catch {
@@ -541,15 +999,35 @@ export function assertPiamApprovalMatchesContract(
   if (result.status === 'reused') {
     throw new Error('PIAM_APPROVAL_REUSED');
   }
-  if (result.expiresAt && (!Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt) <= nowMs)) {
-    throw new Error('PIAM_APPROVAL_EXPIRED');
+  if (result.expiresAt !== undefined) {
+    if (typeof result.expiresAt !== 'string' || !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt) <= nowMs) {
+      throw new Error('PIAM_APPROVAL_EXPIRED');
+    }
+  } else if (request.requireExplicitExpiry) {
+    throw new Error('PIAM_APPROVAL_EXPIRY_REQUIRED');
   }
   if (
     request.operationScopeHash &&
-    result.operationScopeHash &&
+    result.operationScopeHash !== undefined &&
     result.operationScopeHash !== request.operationScopeHash
   ) {
     throw new Error('PIAM_APPROVAL_SCOPE_MISMATCH');
+  }
+  if (request.targetResource) {
+    if (!result.targetResource || result.targetResource.trim() !== request.targetResource.trim()) {
+      throw new Error('PIAM_APPROVAL_TARGET_RESOURCE_MISMATCH');
+    }
+  }
+  if (request.requestedScopes && request.requestedScopes.length > 0) {
+    if (!Array.isArray(result.approvedScopes) || result.approvedScopes.length === 0) {
+      throw new Error('PIAM_APPROVAL_SCOPE_EXPANSION_FORBIDDEN');
+    }
+    const approvedSet = new Set(result.approvedScopes.map(s => s.trim()));
+    for (const requestedScope of request.requestedScopes) {
+      if (!approvedSet.has(requestedScope.trim())) {
+        throw new Error('PIAM_APPROVAL_SCOPE_EXPANSION_FORBIDDEN');
+      }
+    }
   }
   if (
     request.requesterIdentity?.trim() &&

@@ -10,6 +10,12 @@ import {
   verifyGoogleServiceIdentityToken,
   type GoogleServiceIdentity
 } from './googleServiceIdentity';
+import {
+  createPrivilegedMfaMiddleware,
+  createProductionPrivilegedMfaVerifier,
+  type PrivilegedMfaAssuranceVerifier,
+  type PrivilegedMfaOperationClass
+} from '../security/privilegedMfaAssurance';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -22,6 +28,7 @@ export interface AuthorizationMiddlewareDependencies {
   signingConfigured: () => boolean;
   authorization: () => AuthorizationSource;
   platformAdministratorAllowed?: (email: string) => boolean;
+  privilegedMfaVerifier?: () => PrivilegedMfaAssuranceVerifier;
   internalServiceKey?: () => string | undefined;
   internalServiceAudience?: () => string | undefined;
   authorizedInternalCallers?: () => readonly string[];
@@ -290,6 +297,19 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     next();
   };
 
+  const defaultMfaVerifier = () => createProductionPrivilegedMfaVerifier();
+  const requirePrivilegedMfa = (operationClass: PrivilegedMfaOperationClass): RequestHandler => {
+    const mfaStepUp = createPrivilegedMfaMiddleware(
+      deps.privilegedMfaVerifier ?? defaultMfaVerifier,
+      operationClass
+    );
+    return (req, res, next) => {
+      platformAdministrator(req, res, () => {
+        mfaStepUp(req, res, next);
+      });
+    };
+  };
+
   return {
     authenticated,
     activeMembership,
@@ -298,6 +318,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     requireResourcePermission,
     tenantAdministrator,
     platformAdministrator,
+    requirePrivilegedMfa,
     internalService
   };
 }

@@ -24,6 +24,7 @@ interface DatabaseContext {
   actor: string;
   sessionId: string;
   role: string;
+  applicationInstanceId?: string;
   issuedAt: number;
   expiresAt: number;
 }
@@ -108,7 +109,45 @@ export async function withTenantTransaction<T>(
       tenantId: principal.tenantId,
       actor: principal.userId || principal.email || 'authenticated-tenant-user',
       sessionId: principal.sessionId || '',
-      role: principal.role
+      role: principal.role,
+      ...(principal.applicationInstanceId?.trim()
+        ? { applicationInstanceId: principal.applicationInstanceId.trim() }
+        : {})
+    });
+    return operation(client);
+  });
+}
+
+/**
+ * Runs a tenant-scoped transaction bound cryptographically to a verified `applicationInstanceId`.
+ * Rejects any attempt to bind an instance ID that conflicts with `principal.applicationInstanceId`.
+ */
+export async function withTenantInstanceTransaction<T>(
+  pool: DatabasePool,
+  principal: VerifiedTenantPrincipal,
+  verifiedApplicationInstanceId: string,
+  operation: (client: DatabaseClient) => Promise<T>
+): Promise<T> {
+  assertVerifiedPrincipal(principal);
+  if (principal.role === 'super_admin') {
+    throw new Error('Tenant-scoped operations require a tenant principal.');
+  }
+  const normalizedInstanceId = verifiedApplicationInstanceId?.trim() || '';
+  if (!normalizedInstanceId) {
+    throw new Error('A verified applicationInstanceId is required.');
+  }
+  if (principal.applicationInstanceId?.trim() &&
+      principal.applicationInstanceId.trim() !== normalizedInstanceId) {
+    throw new Error('CROSS_INSTANCE_ACCESS_FORBIDDEN: Application instance does not match authenticated principal.');
+  }
+  return inTransaction(pool, async client => {
+    await setTenantContext(client, {
+      kind: 'tenant',
+      tenantId: principal.tenantId,
+      actor: principal.userId || principal.email || 'authenticated-tenant-user',
+      sessionId: principal.sessionId || '',
+      role: principal.role,
+      applicationInstanceId: normalizedInstanceId
     });
     return operation(client);
   });

@@ -81,7 +81,11 @@ import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from './s
 import { createStrictCorsMiddleware, buildCorsPolicyConfig } from './server/security/corsPolicy';
 import { evaluateP3ProductionReadiness } from './server/security/p3ProductionReadiness';
 import { PersistentSyncError, PersistentSyncService } from './server/sync/persistentSyncService';
-import { createProductionPiamVerificationAdapter } from './server/piamVerificationAdapter';
+import {
+  createProductionPiamVerificationAdapter,
+  UnavailablePiamVerificationAdapter
+} from './server/piamVerificationAdapter';
+import { createProductionPrivilegedMfaVerifier } from './server/security/privilegedMfaAssurance';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
 import { createAuthorizationMiddleware } from './server/authorization/middleware';
@@ -565,7 +569,8 @@ const authorizationMiddleware = createAuthorizationMiddleware({
       operations as string[]
     ]));
   },
-  internalServiceKey: () => process.env.INTERNAL_SERVICE_KEY
+  internalServiceKey: () => process.env.INTERNAL_SERVICE_KEY,
+  privilegedMfaVerifier: () => createProductionPrivilegedMfaVerifier()
 });
 app.use('/api/v1/platform/attendance', createAttendanceProvisioningRouter(
   requireProvisioningPlatformAdmin,
@@ -8105,12 +8110,14 @@ app.get('/api/v1/agent/ready', (req: Request, res: Response) => {
     postgresRuntime.configured,
     postgresRuntime.configurationFailureKind
   ).then(readiness => {
+    const mfaConfigured = createProductionPrivilegedMfaVerifier().isConfigured();
+    const piamConfigured = !(createProductionPiamVerificationAdapter() instanceof UnavailablePiamVerificationAdapter);
     res.status(503).json({
       status: 'not_ready',
       dependencies: {
         database: readiness.database,
-        mfaVerifier: 'not_configured',
-        piam: 'not_enforced',
+        mfaVerifier: mfaConfigured ? 'oidc_jwt_configured' : 'not_configured',
+        piam: piamConfigured ? 'http_configured' : 'not_enforced',
         orchestrator: 'not_configured'
       },
       provisioning: readiness.provisioning,
@@ -8226,6 +8233,7 @@ app.get('/api/v1/sync/status', async (req: Request, res: Response) => {
   try {
     const status = await syncService.getStatus(principal, {
       applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
       clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
     });
     res.json({ success: true, ...status });
@@ -8251,6 +8259,7 @@ app.post('/api/v1/sync/push', async (req: Request, res: Response) => {
     const result = await syncService.pushMutations(principal, {
       mutations: req.body?.mutations,
       applicationInstanceId: getSyncApplicationInstanceId(req, req.body?.applicationInstanceId),
+      tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined,
       clientId: typeof req.body?.clientId === 'string' ? req.body.clientId : undefined
     });
     res.json({ success: true, ...result });
@@ -8279,6 +8288,7 @@ app.get('/api/v1/sync/poll', async (req: Request, res: Response) => {
       since,
       limit,
       applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
       clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
     });
     res.json({ success: true, ...result });
@@ -8291,6 +8301,33 @@ app.get('/api/v1/sync/poll', async (req: Request, res: Response) => {
       success: false,
       code: 'SYNC_PERSISTENCE_ERROR',
       error: 'Unable to poll persisted sync deltas from PostgreSQL.'
+    });
+  }
+});
+
+app.post('/api/v1/sync/conflicts/:conflictMutationId/resolve', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const result = await syncService.resolveConflict(principal, {
+      conflictMutationId: req.params.conflictMutationId,
+      strategy: req.body?.strategy,
+      mergedPayload: req.body?.mergedPayload,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.body?.applicationInstanceId),
+      tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to resolve persisted sync conflict in PostgreSQL.'
     });
   }
 });

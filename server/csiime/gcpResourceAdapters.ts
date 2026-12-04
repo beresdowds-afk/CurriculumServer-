@@ -49,7 +49,10 @@ export const ALLOWED_GCP_API_HOSTS = new Set<string>([
   'storage.googleapis.com',
   'secretmanager.googleapis.com',
   'run.googleapis.com',
-  'pubsub.googleapis.com'
+  'pubsub.googleapis.com',
+  'vpcaccess.googleapis.com',
+  'compute.googleapis.com',
+  'certificatemanager.googleapis.com'
 ]);
 
 export function assertSafeGcpSegment(value: string, label: string): string {

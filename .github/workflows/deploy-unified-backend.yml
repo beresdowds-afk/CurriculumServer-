@@ -49,6 +49,11 @@ on:
 
   workflow_dispatch:
     inputs:
+      confirm_gcp_deploy:
+        description: 'Explicitly authorize GCP Artifact Registry push and Cloud Run deployment (false = software validation only)'
+        required: false
+        default: false
+        type: boolean
       verify_health:
         description: 'Verify Cloud Run /healthz and /api/health endpoints after deployment'
         required: false
@@ -96,14 +101,21 @@ jobs:
       - name: TypeScript static check
         run: npm run lint
 
-      - name: Run backend unit and governance tests
+      - name: Static database migration discovery and checksum validation
+        run: |
+          mkdir -p artifacts/unified-backend
+          npm run test:migrations:static | tee artifacts/unified-backend/static-migrations.json
+
+      - name: Run backend unit, security, and governance tests
         env:
           NODE_ENV: test
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
         run: |
+          set -o pipefail
           npx tsx --test \
             server/independentDeployment.test.ts \
             server/releasePipelineGovernance.test.ts \
+            server/p3SecurityIntegrity.test.ts \
             server/ai/*.test.ts \
             server/authorization/*.test.ts \
             server/capabilities/*.test.ts \
@@ -114,7 +126,7 @@ jobs:
             server/db/readiness.test.ts \
             server/sharedServices/*.test.ts \
             server/tenantTokenService.test.ts \
-            server/schoolProvisioning.test.ts
+            server/schoolProvisioning.test.ts | tee artifacts/unified-backend/backend-tests.log
 
       - name: Build only Unified Backend production bundle
         run: |
@@ -156,11 +168,21 @@ jobs:
             -f apps/unified-backend/Dockerfile \
             -t "unified-backend-validate:${GITHUB_SHA}" \
             .
+          ls -lh dist/server.cjs > artifacts/unified-backend/build-manifest.txt
+
+      - name: Upload Unified Backend validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unified-backend-validation-${{ github.run_id }}
+          path: artifacts/unified-backend/
+          retention-days: 14
+          if-no-files-found: warn
 
   deploy:
-    name: Build, publish, deploy and verify Unified Backend
+    name: Build, publish, deploy and verify Unified Backend (GCP-dependent, explicitly gated)
     needs: [validate]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (vars.ENABLE_GCP_DEPLOYMENTS == 'true' || (github.event_name == 'workflow_dispatch' && inputs.confirm_gcp_deploy == true))
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -352,4 +374,30 @@ jobs:
             echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
             echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
             echo "- **Cross-Service Isolation**: \`curriculum-server\` (\`${{ steps.snapshot_pre.outputs.before_cs_revision }}\`) and \`curriculum-flow\` (\`${{ steps.snapshot_pre.outputs.before_cf_revision }}\`) unchanged"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deployment-status:
+    name: Publish honest software validation vs GCP deployment status
+    needs: [validate, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and GCP deployment gate status
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+        run: |
+          {
+            echo "### Unified Backend Pipeline Status"
+            echo "- **Software Validation (typecheck, security/unit tests, static migrations, API-only smoke test, Docker dry-run)**: \`${VALIDATE_RESULT}\`"
+            if [[ "${VALIDATE_RESULT}" != "success" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by software validation: ${VALIDATE_RESULT})\`"
+            elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED / GATED\` (not deployed — requires \`main\` branch and \`vars.ENABLE_GCP_DEPLOYMENTS=true\` or manual \`confirm_gcp_deploy=true\`)"
+            else
+              echo "- **GCP Cloud Run Deployment**: \`${DEPLOY_RESULT}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

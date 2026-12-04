@@ -17,6 +17,7 @@ COPY tsconfig.json vite.server.config.ts ./
 COPY public ./public
 COPY packages ./packages
 COPY src ./src
+COPY server/security/frontendBackendProxy.ts ./server/security/frontendBackendProxy.ts
 COPY apps/curriculum-server ./apps/curriculum-server
 
 # Build standalone Curriculum Server frontend bundle (dist/server-app)

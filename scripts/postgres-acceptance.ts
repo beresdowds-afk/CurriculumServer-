@@ -68,17 +68,23 @@ async function main() {
   process.stdout.write(migrated.stdout || '');
   if (migrated.status !== 0) fail('migrations failed.');
 
+  const statusCheck = run('npm', ['run', 'db:migrate:status']);
+  process.stdout.write(statusCheck.stdout || '');
+  if (statusCheck.status !== 0) fail('migration status/checksum verification failed.');
+
   await verifyRuntimeRole();
 
-  const result = run('npx', [
-    'tsx', '--test',
+  const acceptanceFiles = [
     'server/db/postgres.integration.test.ts',
     'server/db/authorization.integration.test.ts',
     'server/db/securityRoutes.integration.test.ts',
     'server/db/schoolAdministration.integration.test.ts',
     'server/logistics/logisticsRepository.integration.test.ts',
-    'server/logistics/hostelAllocation.integration.test.ts'
-  ], {
+    'server/logistics/hostelAllocation.integration.test.ts',
+    'server/db/migrations061to064.integration.test.ts'
+  ];
+
+  const result = run('npx', ['tsx', '--test', ...acceptanceFiles], {
     POSTGRES_ACCEPTANCE_REQUIRED: '1'
   });
   const output = result.stdout || '';
@@ -87,9 +93,10 @@ async function main() {
   const count = (label: string) => Number(
     output.match(new RegExp(`(?:ℹ ${label} |# ${label} )(\\d+)`))?.[1] ?? NaN
   );
-  if (count('tests') !== 6 || count('pass') !== 6 ||
+  const totalTests = count('tests');
+  if (totalTests < acceptanceFiles.length || count('pass') !== totalTests ||
       count('skipped') !== 0 || count('fail') !== 0) {
-    fail('acceptance run was incomplete (tests skipped or missing).');
+    fail(`acceptance run was incomplete (tests=${totalTests}, pass=${count('pass')}, skipped=${count('skipped')}, fail=${count('fail')}).`);
   }
 }
 

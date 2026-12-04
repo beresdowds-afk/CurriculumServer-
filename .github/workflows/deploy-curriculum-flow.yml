@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'apps/curriculum-flow/**'
+      - 'server/security/frontendBackendProxy.ts'
       - 'vite.flow.config.ts'
       - 'src/**'
       - 'packages/**'
@@ -24,6 +25,7 @@ on:
     paths:
       # Curriculum Flow-specific source and configuration
       - 'apps/curriculum-flow/**'
+      - 'server/security/frontendBackendProxy.ts'
       - 'vite.flow.config.ts'
 
       # Shared application dependencies
@@ -42,6 +44,11 @@ on:
 
   workflow_dispatch:
     inputs:
+      confirm_gcp_deploy:
+        description: 'Explicitly authorize GCP Artifact Registry push and Cloud Run deployment (false = software validation only)'
+        required: false
+        default: false
+        type: boolean
       verify_public_domains:
         description: 'Verify custom public domains after Cloud Run deployment'
         required: false
@@ -113,16 +120,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p artifacts/curriculum-flow
           docker build \
             --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
             -f apps/curriculum-flow/Dockerfile \
             -t "curriculum-flow-validate:${GITHUB_SHA}" \
             .
+          ls -lh dist/flow-app/index.html dist/flow-runtime/index.cjs > artifacts/curriculum-flow/build-manifest.txt
+
+      - name: Upload Curriculum Flow validation artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: curriculum-flow-validation-${{ github.run_id }}
+          path: |
+            artifacts/curriculum-flow/
+            dist/flow-app/index.html
+          retention-days: 14
+          if-no-files-found: warn
 
   deploy:
-    name: Build, deploy and verify Curriculum Flow
+    name: Build, deploy and verify Curriculum Flow (GCP-dependent, explicitly gated)
     needs: [validate]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (vars.ENABLE_GCP_DEPLOYMENTS == 'true' || (github.event_name == 'workflow_dispatch' && inputs.confirm_gcp_deploy == true))
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -361,4 +381,30 @@ jobs:
             echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
             echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
             echo "- **Independence Check**: \`${OTHER_SERVICE_NAME}\` unchanged at revision \`${{ steps.snapshot_pre.outputs.before_revision }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deployment-status:
+    name: Publish honest software validation vs GCP deployment status
+    needs: [validate, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and GCP deployment gate status
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+        run: |
+          {
+            echo "### Curriculum Flow Pipeline Status"
+            echo "- **Software Validation (typecheck, tests, isolated build, Docker dry-run)**: \`${VALIDATE_RESULT}\`"
+            if [[ "${VALIDATE_RESULT}" != "success" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by software validation: ${VALIDATE_RESULT})\`"
+            elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED / GATED\` (not deployed — requires \`main\` branch and \`vars.ENABLE_GCP_DEPLOYMENTS=true\` or manual \`confirm_gcp_deploy=true\`)"
+            else
+              echo "- **GCP Cloud Run Deployment**: \`${DEPLOY_RESULT}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

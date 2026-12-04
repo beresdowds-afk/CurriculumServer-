@@ -1,6 +1,11 @@
 import type { DatabasePool } from './postgres';
 import { classifyDatabaseError, DatabaseFailure, postgresRuntime } from './postgres';
-import { discoverMigrations, inspectMigrations } from './migrations';
+import {
+  discoverMigrations,
+  inspectMigrationIntegrity,
+  type Migration060Status,
+  type MigrationChecksumMismatch
+} from './migrations';
 import {
   APPLICATION_TEMPLATE_REGISTRY,
   SUPPORTED_APPLICATION_TEMPLATES
@@ -205,6 +210,16 @@ const REQUIRED_TABLES = [
   'production.pickup_emergency_releases'
 ];
 
+export const MIGRATION_060_REQUIRED_TABLES: readonly string[] = [
+  'control_plane.cs_tame_traffic_policies',
+  'control_plane.cs_tame_distributed_counters',
+  'control_plane.cs_tame_concurrency_leases',
+  'control_plane.cs_tame_traffic_consumption',
+  'control_plane.cs_tame_traffic_events',
+  'control_plane.cs_tame_capacity_intelligence',
+  'control_plane.cs_tame_background_jobs'
+];
+
 export interface CapabilityReadiness {
   ready: boolean;
   // What was actually checked; absent when nothing could be verified.
@@ -250,6 +265,22 @@ function allUnverified(reason: string): SchoolAdministrationCapabilities {
   };
 }
 
+export interface MigrationReadinessDetails {
+  migrationFilesAvailable: boolean;
+  migrationCount: number;
+  highestVersion: number;
+  checksumValid: boolean;
+  checksumMismatches: MigrationChecksumMismatch[];
+  appliedCount: number;
+  pendingVersions: number[];
+  failedVersions: number[];
+  migration060Status: Migration060Status;
+  migration060TablesAvailable: boolean;
+  schemaReady: boolean;
+  dbConnectivity: boolean;
+  runtimePermissionsVerified: boolean;
+}
+
 export interface PlatformReadiness {
   alive: true;
   database: {
@@ -262,6 +293,7 @@ export interface PlatformReadiness {
     tenantSecurityAvailable: boolean;
     error?: string;
   };
+  migrationIntegrity: MigrationReadinessDetails;
   provisioning: {
     executionAvailable: boolean;
     invitationDeliveryAvailable: boolean;
@@ -276,6 +308,22 @@ export async function inspectPlatformReadiness(
   configured = postgresRuntime.configured,
   configurationError = postgresRuntime.configurationFailureKind
 ): Promise<PlatformReadiness> {
+  const defaultMigrationIntegrity: MigrationReadinessDetails = {
+    migrationFilesAvailable: false,
+    migrationCount: 0,
+    highestVersion: 0,
+    checksumValid: false,
+    checksumMismatches: [],
+    appliedCount: 0,
+    pendingVersions: [],
+    failedVersions: [],
+    migration060Status: 'not_present',
+    migration060TablesAvailable: false,
+    schemaReady: false,
+    dbConnectivity: false,
+    runtimePermissionsVerified: false
+  };
+
   if (!configured || !pool) {
     return {
       alive: true,
@@ -289,6 +337,7 @@ export async function inspectPlatformReadiness(
         tenantSecurityAvailable: false,
         error: configurationError || 'configuration_missing'
       },
+      migrationIntegrity: defaultMigrationIntegrity,
       provisioning: {
         executionAvailable: false,
         invitationDeliveryAvailable: false,
@@ -306,6 +355,8 @@ export async function inspectPlatformReadiness(
   let tenantSecurityAvailable = false;
   let authorizationContextKeyAvailable = false;
   let runtimeCanAccessAuthorizationContextKey = true;
+  let migration060TablesAvailable = false;
+  let migrationIntegrity: MigrationReadinessDetails = { ...defaultMigrationIntegrity };
   let error: string | undefined;
   let identity = unverified('Not verified.');
   let membership = unverified('Not verified.');
@@ -316,9 +367,23 @@ export async function inspectPlatformReadiness(
     await pool.query('SELECT 1');
     connectionVerified = true;
     const migrations = await discoverMigrations(`${process.cwd()}/src/db/migrations`);
-    const migrationStatus = await inspectMigrations(pool, migrations);
-    migrationsCurrent = migrationStatus.length > 0 &&
-      migrationStatus.every(migration => migration.status === 'applied');
+    const integrity = await inspectMigrationIntegrity(pool, migrations);
+    migrationsCurrent = integrity.migrationsCurrent;
+    migrationIntegrity = {
+      migrationFilesAvailable: integrity.migrationFilesAvailable,
+      migrationCount: integrity.migrationCount,
+      highestVersion: integrity.highestVersion,
+      checksumValid: integrity.checksumValid,
+      checksumMismatches: integrity.checksumMismatches,
+      appliedCount: integrity.appliedCount,
+      pendingVersions: integrity.pendingVersions,
+      failedVersions: integrity.failedVersions,
+      migration060Status: integrity.migration060Status,
+      migration060TablesAvailable: false,
+      schemaReady: false,
+      dbConnectivity: true,
+      runtimePermissionsVerified: false
+    };
 
     const relations = await pool.query<{
       relation_name: string;
@@ -405,11 +470,32 @@ export async function inspectPlatformReadiness(
       outboxSchema = row.outbox_dead_letter && row.invitation_token_version;
       lifecycleSchema = row.lifecycle_column;
     }
+    const m060Relations = await pool.query<{ relation_name: string }>(
+      `SELECT n.nspname || '.' || c.relname AS relation_name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname || '.' || c.relname = ANY($1::text[])`,
+      [[...MIGRATION_060_REQUIRED_TABLES]]
+    );
+    migration060TablesAvailable = MIGRATION_060_REQUIRED_TABLES.every(name =>
+      m060Relations.rows.some(row => row.relation_name === name)
+    );
+
     const trustedTenantContextAvailable = rlsPoliciesAvailable &&
       authorizationContextKeyAvailable && !runtimeCanAccessAuthorizationContextKey &&
       hasSecureControlPlaneSecret();
     tenantSecurityAvailable = trustedTenantContextAvailable;
-    if (!migrationsCurrent) error = 'migrations_not_current';
+    migrationIntegrity = {
+      ...migrationIntegrity,
+      migration060TablesAvailable,
+      schemaReady: requiredTablesAvailable && migration060TablesAvailable,
+      dbConnectivity: connectionVerified,
+      runtimePermissionsVerified: rlsPoliciesAvailable && !runtimeCanAccessAuthorizationContextKey
+    };
+    if (!migrationIntegrity.checksumValid) error = 'migration_checksum_mismatch';
+    else if (migrationIntegrity.migration060Status !== 'applied_verified' || !migration060TablesAvailable) {
+      error = 'migration_060_not_applied';
+    }
+    else if (!migrationsCurrent) error = 'migrations_not_current';
     else if (!requiredTablesAvailable) error = 'required_tables_unavailable';
     else if (!rlsPoliciesAvailable) error = 'tenant_security_unavailable';
     else if (!trustedTenantContextAvailable) error = 'trusted_tenant_context_unavailable';
@@ -504,6 +590,7 @@ export async function inspectPlatformReadiness(
       tenantSecurityAvailable,
       ...(error ? { error } : {})
     },
+    migrationIntegrity,
     provisioning: {
       executionAvailable: provisioningReady && capabilities.provisioning.ready,
       invitationDeliveryAvailable,

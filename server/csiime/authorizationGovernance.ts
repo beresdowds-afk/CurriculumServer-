@@ -27,10 +27,13 @@ import type {
 import { assertContractReadyForExecution } from './executionPolicyEngine';
 import {
   assertPiamApprovalMatchesContract,
+  evaluatePiamApprovalRequirement,
   hashProvisioningContract,
   InMemoryPiamApprovalConsumptionStore,
   UnavailablePiamVerificationAdapter,
   type PiamApprovalConsumptionStore,
+  type PiamGovernanceAction,
+  type PiamOperationRiskDecision,
   type PiamVerificationAdapter,
   type PiamVerificationResult
 } from '../piamVerificationAdapter';
@@ -137,6 +140,15 @@ export class CsIimeAuthorizationGovernance {
     };
   }
 
+  evaluateOperationPiamPolicy(input: {
+    action: PiamGovernanceAction | string;
+    destructive?: boolean;
+    crossTenant?: boolean;
+    escalatedToPrivileged?: boolean;
+  }): PiamOperationRiskDecision {
+    return evaluatePiamApprovalRequirement(input);
+  }
+
   /**
    * Computes a deterministic SHA-256 scope hash binding the exact plan, project,
    * ordered operations, resource types, and target resource identifiers.
@@ -192,7 +204,7 @@ export class CsIimeAuthorizationGovernance {
       metadata: params.metadata
     });
 
-    if (!outcome.consumed) {
+    if (outcome.consumed === false) {
       await this.ledger.appendAuditEvent({
         requestedBy: params.requesterIdentity,
         authorizedBy: outcome.existing.approverIdentity,
@@ -223,7 +235,7 @@ export class CsIimeAuthorizationGovernance {
       executionIdentity: 'platform-admin-operator',
       action: 'piam.approval.consumed',
       resourceIdentifier: params.approvalId,
-      verificationOutcome: 'verified',
+      verificationOutcome: 'passed',
       outcome: 'succeeded',
       details: {
         approvalId: params.approvalId,

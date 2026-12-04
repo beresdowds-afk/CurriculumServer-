@@ -6,9 +6,12 @@ import type { SchoolSettlementProvider as SettlementProvider } from '../../packa
 import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { resolveApplicationInstanceIdFromRequest } from '../features/featureLifecycleService';
 import { BursaryEngineError, BursaryPspMultiSplitService } from './bursaryService';
-import { createDefaultPspAdapters, PspGatewayError } from './pspPaymentAdapters';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import {
+  createDefaultPspAdapters,
+  PspGatewayError,
+  type PspPaymentAdapter
+} from './pspPaymentAdapters';
+import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 
 function sendBursaryError(req: Request, res: Response, err: unknown): void {
   if (err instanceof BursaryEngineError || err instanceof PspGatewayError) {
@@ -30,14 +33,71 @@ function sendBursaryError(req: Request, res: Response, err: unknown): void {
   });
 }
 
+/**
+ * CS-PROD-07: Enforces strict server-verified tenant and application-instance identity
+ * on all authenticated bursary endpoints. Rejects any client-supplied header, query,
+ * or payload attempt to spoof or override `tenantId` or `applicationInstanceId`.
+ */
+export function assertBursaryTenantIdentityIntegrity(
+  req: Request,
+  principal: VerifiedTenantPrincipal
+): void {
+  const headerTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
+  const queryTenant = typeof req.query?.tenantId === 'string' ? req.query.tenantId.trim() : '';
+  const bodyObj = (req.body && typeof req.body === 'object' && !Array.isArray(req.body))
+    ? (req.body as Record<string, unknown>)
+    : {};
+  const bodyTenant = typeof bodyObj.tenantId === 'string' ? bodyObj.tenantId.trim() : '';
+
+  for (const claimed of [headerTenant, queryTenant, bodyTenant]) {
+    if (claimed && claimed !== principal.tenantId) {
+      TamperEvidentAuditService.logPlatformAction({
+        actor: principal.userId || principal.email || 'authenticated-user',
+        actorRole: principal.role,
+        tenantId: principal.tenantId,
+        action: 'bursary.tenant_spoofing_blocked' as any,
+        target: req.originalUrl || req.path,
+        result: 'BLOCKED',
+        outcome: 'BLOCKED',
+        details: JSON.stringify({ claimedTenantId: claimed }),
+        ipAddress: req.ip || '127.0.0.1'
+      });
+      throw new BursaryEngineError(
+        'TENANT_SPOOFING_REJECTED',
+        'Supplied tenantId header, query, or body conflicts with the cryptographically verified tenant session.',
+        403
+      );
+    }
+  }
+
+  if (principal.applicationInstanceId?.trim()) {
+    const headerInst = typeof req.headers['x-application-instance-id'] === 'string'
+      ? req.headers['x-application-instance-id'].trim()
+      : '';
+    const bodyInst = typeof bodyObj.applicationInstanceId === 'string'
+      ? bodyObj.applicationInstanceId.trim()
+      : '';
+    for (const claimedInst of [headerInst, bodyInst]) {
+      if (claimedInst && claimedInst !== principal.applicationInstanceId.trim()) {
+        throw new BursaryEngineError(
+          'CROSS_INSTANCE_ACCESS_FORBIDDEN',
+          'Supplied applicationInstanceId conflicts with the verified session application instance.',
+          403
+        );
+      }
+    }
+  }
+}
+
 export interface CreateBursaryRouterOptions {
   getPool: () => DatabasePool | undefined;
   authorizationMiddleware: Pick<AuthorizationMiddleware, 'requirePermission'>;
+  adapters?: Record<SettlementProvider, PspPaymentAdapter>;
 }
 
 export function createBursaryRouter(options: CreateBursaryRouterOptions): Router {
   const router = express.Router();
-  const adapters = createDefaultPspAdapters();
+  const adapters = options.adapters ?? createDefaultPspAdapters();
 
   const getService = () => {
     const pool = options.getPool();
@@ -53,6 +113,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const schoolId = typeof req.query.schoolId === 'string' && req.query.schoolId.trim()
           ? req.query.schoolId.trim()
           : undefined;
@@ -81,6 +142,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const schedule = await getService().createFeeSchedule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -107,6 +169,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const invoice = await getService().issueStudentInvoice(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -132,6 +195,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const rule = await getService().createAllocationRule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -154,6 +218,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().approveAllocationRule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -175,6 +240,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
@@ -199,6 +265,14 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     }
   );
 
+  /**
+   * CS-PROD-07 Hardened PSP Webhook Endpoint:
+   *  1. Cryptographically verifies provider HMAC signature over exact raw body FIRST.
+   *  2. NEVER trusts `X-Tenant-ID`, `X-School-ID`, or unverified metadata to attribute a tenant.
+   *  3. Resolves authoritative `(tenantId, schoolId)` strictly from PostgreSQL
+   *     `school_finance.psp_transactions` by `(provider, reference)`.
+   *  4. Rejects any header spoofing or metadata cross-tenant mismatch with 403.
+   */
   router.post(
     '/bursary/webhooks/:provider',
     async (req: Request, res: Response) => {
@@ -207,57 +281,115 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
         if (provider !== 'paystack' && provider !== 'flutterwave' && provider !== 'opay') {
           throw new BursaryEngineError('VALIDATION_ERROR', `Unsupported PSP webhook provider '${req.params.provider}'.`, 400);
         }
+
+        // Reject untrusted tenant attribution override headers on public webhook callbacks
+        const untrustedTenantHeader = typeof req.headers['x-tenant-id'] === 'string'
+          ? req.headers['x-tenant-id'].trim()
+          : '';
+        if (untrustedTenantHeader && !(req as any).trustedTenantContext) {
+          TamperEvidentAuditService.logPlatformAction({
+            actor: `webhook@${provider}.psp`,
+            actorRole: 'webhook_untrusted',
+            tenantId: 'platform_control_plane',
+            action: 'bursary.webhook.untrusted_tenant_header_rejected' as any,
+            target: `/bursary/webhooks/${provider}`,
+            result: 'BLOCKED',
+            outcome: 'BLOCKED',
+            details: JSON.stringify({ suppliedHeaderTenantId: untrustedTenantHeader }),
+            ipAddress: req.ip || '127.0.0.1'
+          });
+          throw new BursaryEngineError(
+            'UNTRUSTED_TENANT_HEADER_REJECTED',
+            'X-Tenant-ID header is never trusted for PSP webhook tenant attribution.',
+            403
+          );
+        }
+
         const rawBody =
           Buffer.isBuffer((req as any).rawBody)
             ? ((req as any).rawBody as Buffer).toString('utf8')
             : typeof req.body === 'string'
             ? req.body
             : JSON.stringify(req.body || {});
+
+        // Step 1: Verify cryptographic webhook signature BEFORE any DB lookup or principal construction
+        const adapter = adapters[provider];
+        if (!adapter.verifyWebhookSignature(rawBody, req.headers)) {
+          TamperEvidentAuditService.logPlatformAction({
+            actor: `webhook@${provider}.psp`,
+            actorRole: 'webhook_unverified',
+            tenantId: 'platform_control_plane',
+            action: 'bursary.webhook.signature_rejected' as any,
+            target: `/bursary/webhooks/${provider}`,
+            result: 'BLOCKED',
+            outcome: 'BLOCKED',
+            details: JSON.stringify({ provider }),
+            ipAddress: req.ip || '127.0.0.1'
+          });
+          throw new PspGatewayError('INVALID_SIGNATURE', `Invalid ${provider} webhook HMAC signature.`, 401);
+        }
+
         const body = (typeof req.body === 'object' && req.body ? req.body : {}) as Record<string, any>;
         const dataNode = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, any>;
         const metadata = (dataNode.metadata && typeof dataNode.metadata === 'object' ? dataNode.metadata : {}) as Record<string, any>;
+        const reference = String(dataNode.reference || dataNode.tx_ref || body.reference || '').trim();
+        const externalEventId = String(body.id || dataNode.id || '').trim();
 
-        const tenantId = String(
-          (req as any).trustedTenantContext?.tenantId ||
-          req.headers['x-tenant-id'] ||
-          metadata.tenantId ||
-          ''
-        ).trim();
-        const schoolId = String(req.headers['x-school-id'] || metadata.schoolId || body.schoolId || '').trim();
-        if (!UUID_REGEX.test(tenantId) || !UUID_REGEX.test(schoolId)) {
-          throw new BursaryEngineError('VALIDATION_ERROR', 'Valid tenantId and schoolId metadata or headers are required for webhook attribution.', 400);
+        if (!reference || !externalEventId) {
+          throw new BursaryEngineError(
+            'VALIDATION_ERROR',
+            'Webhook payload must include a non-empty payment reference and external event ID.',
+            400
+          );
         }
 
-        const principal: VerifiedTenantPrincipal =
-          ((req as any).trustedTenantContext as VerifiedTenantPrincipal) ||
-          createVerifiedTenantPrincipal({
-            valid: true,
-            context: {
-              tenantId,
-              appId: 'bursary_psp_webhook',
-              schoolName: '',
-              subscriptionTier: 'enterprise',
-              status: 'ACTIVE',
-              databaseName: 'postgres',
-              storageNamespace: tenantId,
-              issuer: 'psp_webhook',
-              audience: 'curriculum_flow',
-              role: 'webhook_service',
-              issuedAt: Math.floor(Date.now() / 1000),
-              expiresAt: Math.floor(Date.now() / 1000) + 120,
-              tokenSignature: 'hmac-verified-webhook',
-              permissions: [],
-              userId: '00000000-0000-0000-0000-000000000000',
-              email: `webhook@${provider}.psp`
-            }
-          });
-
-        const result = await getService().ingestVerifiedWebhook(principal, {
-          schoolId,
+        // Step 2: Resolve authoritative (tenantId, schoolId) strictly from persisted transaction record
+        const service = getService();
+        const authoritative = await service.resolveAuthoritativeWebhookTarget({
           provider,
-          externalEventId: String(body.id || dataNode.id || dataNode.reference || ''),
-          eventType: String(body.event || body.type || 'charge.success'),
-          reference: String(dataNode.reference || dataNode.tx_ref || body.reference || ''),
+          reference,
+          claimedMetadataTenantId: typeof metadata.tenantId === 'string' ? metadata.tenantId : undefined,
+          claimedMetadataSchoolId: typeof metadata.schoolId === 'string' ? metadata.schoolId : undefined
+        });
+
+        // If an authenticated context is also attached, enforce it matches the authoritative transaction tenant
+        if ((req as any).trustedTenantContext?.tenantId &&
+            (req as any).trustedTenantContext.tenantId !== authoritative.tenantId) {
+          throw new BursaryEngineError(
+            'CROSS_TENANT_PAYMENT_MISMATCH',
+            'Authenticated session tenant does not match the authoritative payment transaction tenant.',
+            403
+          );
+        }
+
+        const principal: VerifiedTenantPrincipal = createVerifiedTenantPrincipal({
+          valid: true,
+          context: {
+            tenantId: authoritative.tenantId,
+            appId: 'bursary_psp_webhook',
+            schoolName: '',
+            subscriptionTier: 'enterprise',
+            status: 'ACTIVE',
+            databaseName: 'postgres',
+            storageNamespace: authoritative.tenantId,
+            issuer: 'psp_webhook_verified',
+            audience: authoritative.tenantId,
+            role: 'webhook_service',
+            issuedAt: Math.floor(Date.now() / 1000),
+            expiresAt: Math.floor(Date.now() / 1000) + 120,
+            tokenSignature: 'hmac-verified-webhook',
+            permissions: [],
+            userId: '00000000-0000-0000-0000-000000000000',
+            email: `webhook@${provider}.psp`
+          }
+        });
+
+        const result = await service.ingestVerifiedWebhook(principal, {
+          schoolId: authoritative.schoolId,
+          provider,
+          externalEventId,
+          eventType: String(body.event || body.type || ''),
+          reference,
           rawBody,
           headers: req.headers,
           payload: body
@@ -275,6 +407,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().runReconciliation(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -298,13 +431,15 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const refund = await getService().issueRefund(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
           transactionId: String(body.transactionId || ''),
           amountMinor: Number(body.amountMinor || 0),
-          reason: String(body.reason || '')
+          reason: String(body.reason || ''),
+          idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined
         });
         res.status(201).json({ success: true, refund });
       } catch (err) {
@@ -319,6 +454,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const schoolId = typeof req.query.schoolId === 'string' ? req.query.schoolId : undefined;
         const deadLetters = await getService().listDeadLetters(
           principal,
@@ -338,6 +474,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        assertBursaryTenantIdentityIntegrity(req, principal);
         const result = await getService().retryDeadLetter(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           deadLetterId: req.params.deadLetterId

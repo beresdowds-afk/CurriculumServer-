@@ -1,0 +1,262 @@
+/**
+ * WP-F: Least-Privilege IAM & Service-Account Specification Registry
+ *
+ * Machine-verifiable IAM governance specification for GCP project
+ * `curious-subject-477114-e4` (project number `797788066041`, region `europe-west1`).
+ *
+ * Strictly software-only preparation — performs ZERO live IAM mutations.
+ * Preserves established runtime identities:
+ *  - `vertex-express` (Curriculum Server frontend runtime — preserved pending live verification)
+ *  - `cf-frontend-runtime` (Curriculum Flow frontend runtime)
+ *  - `backend-runtime` (Unified Backend & Central AI Gateway runtime)
+ *  - `provisioning-agent-runtime` (Provisioning Agent runtime)
+ *  - `curriculum-ci-deployer` (GitHub Actions WIF deployment identity — NO user refresh tokens)
+ */
+
+export interface IamGrantSpecification {
+  readonly grantId: string;
+  /** 1. Principal (service account or WIF principalSet). */
+  readonly principal: string;
+  /** 2. Purpose. */
+  readonly purpose: string;
+  /** 3. Exact permissions or narrow predefined role (NEVER roles/owner or roles/editor). */
+  readonly exactPermissionsOrRole: string;
+  /** 4. Resource scope (narrowest resource level possible). */
+  readonly resourceScope: string;
+  /** 5. Permanent vs temporary grant classification. */
+  readonly grantType: 'permanent' | 'temporary';
+  /** 6. Required duration or scheduled quarterly review date. */
+  readonly durationOrReviewDate: string;
+  /** 7. Exact read-only live verification procedure. */
+  readonly verificationProcedure: string;
+  /** 8. Removal procedure where temporary (or decommission procedure). */
+  readonly removalProcedure: string;
+  readonly identityStatus: 'PRESERVED_EXISTING_CANDIDATE' | 'WIF_FEDERATED_CI' | 'FUTURE_PHASE5_PROPOSED';
+  readonly liveBindingVerified: false;
+}
+
+const PROJECT_ID = 'curious-subject-477114-e4';
+const PROJECT_NUM = '797788066041';
+const REGION = 'europe-west1';
+
+export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
+  // 1. Preserved Curriculum Server frontend runtime
+  {
+    grantId: 'iam-cs-frontend-logs',
+    principal: `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Emit structured Cloud Run request/runtime logs for Curriculum Server frontend while preserving legacy attachment',
+    exactPermissionsOrRole: 'roles/logging.logWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud run services describe curriculum-server --region=${REGION} --format="value(spec.template.spec.serviceAccountName)" && gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:vertex-express@"`,
+    removalProcedure: 'N/A (permanent runtime telemetry; detach only if service migrates to dedicated frontend SA after live dependency audit)',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 2. Preserved Curriculum Flow frontend runtime
+  {
+    grantId: 'iam-cf-frontend-logs',
+    principal: `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Emit structured Cloud Run runtime logs for Curriculum Flow frontend (zero direct Cloud SQL or Secret Manager access)',
+    exactPermissionsOrRole: 'roles/logging.logWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud run services describe curriculum-flow --region=${REGION} --format="value(spec.template.spec.serviceAccountName)"`,
+    removalProcedure: 'N/A (permanent least-privilege frontend identity)',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 3. Preserved Unified Backend runtime — Cloud SQL Client
+  {
+    grantId: 'iam-backend-cloudsql-client',
+    principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Connect to Cloud SQL primary instance via Cloud SQL Auth Proxy / Unix socket from unified-backend',
+    exactPermissionsOrRole: 'roles/cloudsql.client',
+    resourceScope: `projects/${PROJECT_ID}/instances/curriculum-postgres-primary`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:backend-runtime@ AND bindings.role:roles/cloudsql.client"`,
+    removalProcedure: 'Remove binding via gcloud projects remove-iam-policy-binding if unified-backend is decommissioned',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 4. Unified Backend runtime — Per-Secret Accessor (resource-scoped, NOT project-wide)
+  {
+    grantId: 'iam-backend-secret-accessor',
+    principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Read specific runtime secrets (DATABASE_URL, CONTROL_PLANE_SECRET, PSP_WEBHOOK_SECRETS, GEMINI_API_KEY) at resource scope only',
+    exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
+    resourceScope: `projects/${PROJECT_ID}/secrets/{DATABASE_URL,CONTROL_PLANE_SECRET,GEMINI_API_KEY,PSP_WEBHOOK_SECRETS}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud secrets get-iam-policy DATABASE_URL --project=${PROJECT_ID}`,
+    removalProcedure: 'gcloud secrets remove-iam-policy-binding <SECRET_NAME> --member=serviceAccount:backend-runtime@... --role=roles/secretmanager.secretAccessor',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 5. Unified Backend runtime — Vertex AI User & Tenant Object Storage (bucket-scoped)
+  {
+    grantId: 'iam-backend-vertex-ai-user',
+    principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Invoke Vertex AI / Gemini models through Central AI Gateway',
+    exactPermissionsOrRole: 'roles/aiplatform.user',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:backend-runtime@ AND bindings.role:roles/aiplatform.user"`,
+    removalProcedure: 'Revoke role if Central AI Gateway migrates to a dedicated AI service account',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  {
+    grantId: 'iam-backend-storage-object-user',
+    principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Read/write tenant-prefixed objects in dedicated Curriculum Server storage bucket (bucket-level scope only)',
+    exactPermissionsOrRole: 'roles/storage.objectUser',
+    resourceScope: `projects/_/buckets/curriculum-server-assets-${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud storage buckets get-iam-policy gs://curriculum-server-assets-${PROJECT_ID}`,
+    removalProcedure: `gcloud storage buckets remove-iam-policy-binding gs://curriculum-server-assets-${PROJECT_ID} --member=serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/storage.objectUser`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 6. GitHub Actions WIF Trust Binding (NO user refresh tokens or static JSON keys!)
+  {
+    grantId: 'iam-ci-wif-federation-trust',
+    principal: `principalSet://iam.googleapis.com/projects/${PROJECT_NUM}/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-`,
+    purpose: 'Allow GitHub Actions workflows in beresdowds-afk/CurriculumServer- to federate into curriculum-ci-deployer via OIDC WIF (zero static SA keys or refresh tokens)',
+    exactPermissionsOrRole: 'roles/iam.workloadIdentityUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly WIF attribute-condition audit (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --member="principalSet://..." --role=roles/iam.workloadIdentityUser`,
+    identityStatus: 'WIF_FEDERATED_CI',
+    liveBindingVerified: false
+  },
+  // 7. CI Deployer — Artifact Registry Writer (repository-scoped)
+  {
+    grantId: 'iam-ci-artifact-registry-writer',
+    principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Push immutable SHA-256 container images to the Curriculum Server Artifact Registry repository',
+    exactPermissionsOrRole: 'roles/artifactregistry.writer',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/repositories/curriculum-images`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud artifacts repositories get-iam-policy curriculum-images --location=${REGION} --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud artifacts repositories remove-iam-policy-binding curriculum-images --location=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/artifactregistry.writer`,
+    identityStatus: 'WIF_FEDERATED_CI',
+    liveBindingVerified: false
+  },
+  // 8. CI Deployer — Cloud Run Developer (service-scoped)
+  {
+    grantId: 'iam-ci-cloudrun-developer',
+    principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Deploy revisions strictly to curriculum-server, curriculum-flow, and unified-backend Cloud Run services',
+    exactPermissionsOrRole: 'roles/run.developer',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/services/{curriculum-server,curriculum-flow,unified-backend}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud run services get-iam-policy unified-backend --region=${REGION} --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud run services remove-iam-policy-binding <SERVICE> --region=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/run.developer`,
+    identityStatus: 'WIF_FEDERATED_CI',
+    liveBindingVerified: false
+  },
+  // 9. CI Deployer — Narrow actAs ONLY on the 3 target runtime service accounts
+  {
+    grantId: 'iam-ci-actas-runtime-sas',
+    principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Attach runtime service accounts during Cloud Run deployment (scoped strictly to individual target SAs, NEVER project-wide)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{vertex-express,cf-frontend-runtime,backend-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding <RUNTIME_SA> --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
+    identityStatus: 'WIF_FEDERATED_CI',
+    liveBindingVerified: false
+  },
+  // 10. Temporary Bootstrap / Acceptance Grant (explicitly time-bounded with mandatory removal)
+  {
+    grantId: 'iam-temp-bootstrap-sql-admin',
+    principal: `serviceAccount:infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Temporary PIAM-approved Cloud SQL & VPC bootstrap execution window after billing restoration',
+    exactPermissionsOrRole: 'roles/cloudsql.admin, roles/vpcaccess.admin (scoped to bootstrap window only)',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'temporary',
+    durationOrReviewDate: 'Maximum 4 hours per PIAM-approved change window (auto-expire via IAM Condition request.time)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[]" --filter="bindings.members:infrastructure-deployer@"`,
+    removalProcedure: `Immediately upon bootstrap verification completion (or IAM condition expiry), execute gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=serviceAccount:infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=<ROLE> and verify absence via get-iam-policy`,
+    identityStatus: 'FUTURE_PHASE5_PROPOSED',
+    liveBindingVerified: false
+  }
+];
+
+const FORBIDDEN_BROAD_ROLES = ['roles/owner', 'roles/editor', 'roles/iam.securityAdmin'];
+
+export interface IamSpecificationAuditResult {
+  readonly valid: boolean;
+  readonly grantCount: number;
+  readonly permanentGrants: number;
+  readonly temporaryGrants: number;
+  readonly wifPreserved: boolean;
+  readonly establishedIdentitiesPreserved: boolean;
+  readonly violations: string[];
+}
+
+export function validateIamSpecificationRegistry(
+  grants: readonly IamGrantSpecification[] = IAM_GRANT_SPECIFICATIONS
+): IamSpecificationAuditResult {
+  const violations: string[] = [];
+
+  for (const g of grants) {
+    for (const forbidden of FORBIDDEN_BROAD_ROLES) {
+      if (g.exactPermissionsOrRole.includes(forbidden)) {
+        violations.push(`[${g.grantId}] Uses forbidden broad role '${forbidden}'.`);
+      }
+    }
+    if (/refresh_token|client_secret|static_json_key/i.test(g.purpose + g.verificationProcedure)) {
+      violations.push(`[${g.grantId}] References forbidden static key or user refresh token.`);
+    }
+    if (g.grantType === 'temporary' && (!g.removalProcedure || g.removalProcedure.startsWith('N/A'))) {
+      violations.push(`[${g.grantId}] Temporary grant MUST define an explicit removalProcedure.`);
+    }
+    if (!g.principal || !g.purpose || !g.exactPermissionsOrRole || !g.resourceScope || !g.durationOrReviewDate || !g.verificationProcedure) {
+      violations.push(`[${g.grantId}] Missing one or more mandatory 8-field IAM specification attributes.`);
+    }
+  }
+
+  const principals = new Set(grants.map(g => g.principal));
+  const wifPreserved = grants.some(
+    g =>
+      g.principal.startsWith('principalSet://iam.googleapis.com/') &&
+      g.exactPermissionsOrRole === 'roles/iam.workloadIdentityUser'
+  );
+  if (!wifPreserved) {
+    violations.push('GitHub Actions Workload Identity Federation trust binding is missing.');
+  }
+
+  const requiredEstablished = [
+    `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
+  ];
+  const establishedIdentitiesPreserved = requiredEstablished.every(p => principals.has(p));
+  if (!establishedIdentitiesPreserved) {
+    violations.push('One or more established runtime/CI service-account identities are missing.');
+  }
+
+  return {
+    valid: violations.length === 0,
+    grantCount: grants.length,
+    permanentGrants: grants.filter(g => g.grantType === 'permanent').length,
+    temporaryGrants: grants.filter(g => g.grantType === 'temporary').length,
+    wifPreserved,
+    establishedIdentitiesPreserved,
+    violations
+  };
+}

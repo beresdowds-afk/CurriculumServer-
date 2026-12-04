@@ -1,5 +1,6 @@
 -- Migration 063: Priority 3 — Durable PIAM Approval Consumption & Persistent Tenant Sync
 -- Forward-only migration (preserves all historical migrations 001–062 and their checksums).
+-- Note: Executed atomically within the migration runner transaction (no nested BEGIN/COMMIT).
 --
 -- Creates:
 --   1. control_plane.piam_approval_consumptions
@@ -11,8 +12,6 @@
 --        with optimistic versioning, monotonic server_sequence, and strict RLS.
 --   3. production.pwa_sync_checkpoints
 --        Per-tenant / per-application-instance sync cursor and health state with strict RLS.
-
-BEGIN;
 
 -- =============================================================================
 -- 1. Durable PIAM Approval Consumption Ledger (Control Plane)
@@ -118,14 +117,24 @@ DROP POLICY IF EXISTS pwa_sync_mutations_tenant_isolation ON production.pwa_sync
 CREATE POLICY pwa_sync_mutations_tenant_isolation
   ON production.pwa_sync_mutations
   FOR ALL
-  USING (tenant_id = production.current_tenant_id())
-  WITH CHECK (tenant_id = production.current_tenant_id());
+  USING (
+    tenant_id::text = production.current_tenant_id()::text
+    OR production.is_verified_control_plane_context()
+  )
+  WITH CHECK (
+    tenant_id::text = production.current_tenant_id()::text
+    OR production.is_verified_control_plane_context()
+  );
 
 DROP POLICY IF EXISTS pwa_sync_checkpoints_tenant_isolation ON production.pwa_sync_checkpoints;
 CREATE POLICY pwa_sync_checkpoints_tenant_isolation
   ON production.pwa_sync_checkpoints
   FOR ALL
-  USING (tenant_id = production.current_tenant_id())
-  WITH CHECK (tenant_id = production.current_tenant_id());
-
-COMMIT;
+  USING (
+    tenant_id::text = production.current_tenant_id()::text
+    OR production.is_verified_control_plane_context()
+  )
+  WITH CHECK (
+    tenant_id::text = production.current_tenant_id()::text
+    OR production.is_verified_control_plane_context()
+  );

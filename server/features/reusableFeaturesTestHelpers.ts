@@ -1031,6 +1031,10 @@ export function createMockReusableFeaturesPool(): {
       const row = state.pspTransactions.find(t => t.tenant_id === values[0] && t.school_id === values[1] && t.id === values[2]);
       return qr<R>((row ? [row] : []) as unknown as R[]);
     }
+    if (sql.includes('FROM school_finance.psp_transactions WHERE provider = $1 AND reference = $2')) {
+      const row = state.pspTransactions.find(t => t.provider === values[0] && t.reference === values[1]);
+      return qr<R>((row ? [row] : []) as unknown as R[]);
+    }
     if (sql.includes('FROM school_finance.psp_transactions WHERE tenant_id = $1 AND reference = $2')) {
       const row = state.pspTransactions.find(t => t.tenant_id === values[0] && t.reference === values[1]);
       return qr<R>((row ? [row] : []) as unknown as R[]);
@@ -1068,9 +1072,14 @@ export function createMockReusableFeaturesPool(): {
       return qr<R>([{ id: rec.id } as unknown as R], 'INSERT', 1);
     }
     if (sql.startsWith("UPDATE school_finance.psp_transactions SET status = 'succeeded'")) {
-      const t = state.pspTransactions.find(x => x.tenant_id === values[0] && x.id === values[1]);
-      if (t) t.status = 'succeeded';
-      return qr<R>([], 'UPDATE', t ? 1 : 0);
+      const t = state.pspTransactions.find(
+        x => x.tenant_id === values[0] && x.id === values[1] && (x.status === 'initialized' || x.status === 'pending')
+      );
+      if (t) {
+        t.status = 'succeeded';
+        return qr<R>([{ id: t.id } as unknown as R], 'UPDATE', 1);
+      }
+      return qr<R>([], 'UPDATE', 0);
     }
     if (sql.startsWith('UPDATE school_finance.psp_transactions SET status = CASE WHEN $1 >= amount_minor')) {
       const t = state.pspTransactions.find(x => x.tenant_id === values[1] && x.id === values[2]);
@@ -1212,6 +1221,12 @@ export function createMockReusableFeaturesPool(): {
       };
       state.reconciliations.push(rec);
       return qr<R>([{ id: rec.id } as unknown as R], 'INSERT', 1);
+    }
+    if (sql.includes('SUM(amount_minor)') && sql.includes('FROM school_finance.refunds_and_reversals')) {
+      const sum = state.refunds
+        .filter(r => r.tenant_id === values[0] && r.transaction_id === values[1] && r.status !== 'failed')
+        .reduce((acc, r) => acc + Number(r.amount_minor || 0), 0);
+      return qr<R>([{ refunded_total: String(sum) } as unknown as R]);
     }
     if (sql.startsWith('INSERT INTO school_finance.refunds_and_reversals')) {
       const rec = {

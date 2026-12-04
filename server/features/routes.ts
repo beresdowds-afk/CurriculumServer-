@@ -12,6 +12,11 @@ import {
   resolveApplicationInstanceIdFromRequest,
   type FeatureLifecycleAction
 } from './featureLifecycleService';
+import {
+  evaluateFeatureCompatibility,
+  getFeatureIntelligenceCatalogSnapshot,
+  type FeatureCompatibilityEvaluationRequest
+} from './featureIntelligenceCompatibilityEngine';
 
 function sendFeatureError(req: Request, res: Response, err: unknown): void {
   if (err instanceof FeatureLifecycleError) {
@@ -166,6 +171,42 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           featureSettings: (body.featureSettings && typeof body.featureSettings === 'object' ? body.featureSettings : undefined) as any
         });
         res.status(201).json({ success: true, features: records });
+      } catch (err) {
+        sendFeatureError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/feature-intelligence/catalog',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.featuresLifecycleRead),
+    (_req: Request, res: Response) => {
+      res.json({
+        success: true,
+        catalog: getFeatureIntelligenceCatalogSnapshot()
+      });
+    }
+  );
+
+  router.post(
+    '/feature-intelligence/compatibility',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.featuresLifecycleRead),
+    (req: Request, res: Response) => {
+      try {
+        const body = (req.body || {}) as Partial<FeatureCompatibilityEvaluationRequest>;
+        if (!body.provisioningModel || typeof body.provisioningModel !== 'string') {
+          res.status(400).json({
+            success: false,
+            code: 'INVALID_COMPATIBILITY_REQUEST',
+            error: 'provisioningModel is required for feature intelligence compatibility evaluation.'
+          });
+          return;
+        }
+        const evaluation = evaluateFeatureCompatibility(body as FeatureCompatibilityEvaluationRequest);
+        res.status(200).json({
+          success: true,
+          evaluation
+        });
       } catch (err) {
         sendFeatureError(req, res, err);
       }

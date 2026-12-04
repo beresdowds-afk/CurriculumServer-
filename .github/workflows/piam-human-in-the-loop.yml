@@ -156,8 +156,8 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/piam-governance/cli.mjs verify-reference
-      - name: Install repository dependencies
-        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install repository dependencies reproducibly
+        run: npm ci
       - name: Apply migrations to disposable PostgreSQL
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
@@ -168,11 +168,12 @@ jobs:
         run: |
           psql postgres://postgres:postgres@localhost:5432/curriculum_platform \
             -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE curriculum_runtime LOGIN PASSWORD 'runtime-test'; \
-                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing TO curriculum_runtime; \
-                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing TO curriculum_runtime; \
+            -c "CREATE ROLE curriculum_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'runtime-test'; \
+                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing, cloud_billing TO curriculum_runtime; \
+                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing, cloud_billing TO curriculum_runtime; \
+                REVOKE ALL ON control_plane.authorization_context_keys FROM PUBLIC; \
                 REVOKE ALL ON control_plane.authorization_context_keys FROM curriculum_runtime; \
-                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing TO curriculum_runtime;"
+                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, attendance, school_finance, billing, cloud_billing TO curriculum_runtime;"
       - name: TypeScript validation
         run: npm run lint
       - name: PIAM boundary and repository unit tests
@@ -249,8 +250,8 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - name: Install repository dependencies
-        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install repository dependencies reproducibly
+        run: npm ci
       - name: Re-run provisioning and PIAM governance tests
         id: validation
         env:
@@ -326,7 +327,7 @@ jobs:
         run: node scripts/piam-governance/cli.mjs write-report
       - name: Upload restricted governance report
         if: always() && hashFiles('piam-governance-report.json') != ''
-        uses: actions/upload-artifact@0b7f8abb1508181956e8e162db84b466c27e18d3 # v4.4.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: piam-governance-${{ github.run_id }}
           path: piam-governance-report.json

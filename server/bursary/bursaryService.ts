@@ -1,15 +1,57 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
-import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
+import {
+  createVerifiedTenantPrincipal,
+  withControlPlaneTransaction,
+  withTenantTransaction,
+  type VerifiedTenantPrincipal
+} from '../db/tenantContext';
 import type { SchoolSettlementProvider as SettlementProvider } from '../../packages/shared-types/src/schoolSettlementAccounts';
 import { FeatureLifecycleError, FeatureLifecycleService } from '../features/featureLifecycleService';
 import type { BursaryPspMultiSplitConfigSettings } from '../../packages/shared-types/src/reusableFeatures';
+import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import {
   createDefaultPspAdapters,
   PspGatewayError,
   type PspPaymentAdapter,
   type PspSplitLine
 } from './pspPaymentAdapters';
+
+const SETTLEMENT_EVENT_TYPES = new Set([
+  'charge.success',
+  'charge.completed',
+  'payment.succeeded',
+  'payment.completed',
+  'transaction.successful',
+  'transfer.success'
+]);
+
+const ALLOWED_SETTLEMENT_FROM_STATUSES = new Set(['initialized', 'pending']);
+
+function recordPaymentAudit(params: {
+  tenantId: string;
+  actor: string;
+  actorRole?: string;
+  action: string;
+  target: string;
+  result: 'SUCCESS' | 'DENIED' | 'FAILED';
+  details?: Record<string, unknown>;
+}): void {
+  try {
+    TamperEvidentAuditService.logPlatformAction({
+      actor: params.actor,
+      actorRole: params.actorRole || 'system',
+      action: params.action as any,
+      target: params.target,
+      tenantId: params.tenantId,
+      result: params.result === 'DENIED' ? 'BLOCKED' : params.result,
+      outcome: params.result === 'DENIED' ? 'BLOCKED' : params.result === 'FAILED' ? 'FAILURE' : 'SUCCESS',
+      details: JSON.stringify(params.details || {})
+    });
+  } catch {
+    // Audit emission never masks security denials
+  }
+}
 
 export class BursaryEngineError extends Error {
   constructor(
@@ -19,7 +61,14 @@ export class BursaryEngineError extends Error {
       | 'CONFLICT'
       | 'FORBIDDEN'
       | 'FEATURE_NOT_ENABLED'
-      | 'LEDGER_IMBALANCE',
+      | 'LEDGER_IMBALANCE'
+      | 'TENANT_SPOOFING_REJECTED'
+      | 'UNTRUSTED_TENANT_HEADER_REJECTED'
+      | 'CROSS_INSTANCE_ACCESS_FORBIDDEN'
+      | 'CROSS_TENANT_PAYMENT_MISMATCH'
+      | 'PAYMENT_AMOUNT_MISMATCH'
+      | 'PAYMENT_CURRENCY_MISMATCH'
+      | 'REFUND_EXCEEDS_ELIGIBLE_AMOUNT',
     message: string,
     public readonly httpStatus = 400
   ) {
@@ -550,6 +599,135 @@ export class BursaryPspMultiSplitService {
     });
   }
 
+  /**
+   * Resolves the authoritative `(tenantId, schoolId)` for a cryptographically verified
+   * PSP webhook strictly from the server-persisted `school_finance.psp_transactions`
+   * record by `(provider, reference)` — NEVER from untrusted headers or metadata.
+   * Rejects any cross-tenant or cross-school metadata tampering with 403.
+   */
+  async resolveAuthoritativeWebhookTarget(input: {
+    provider: SettlementProvider;
+    reference: string;
+    claimedMetadataTenantId?: string;
+    claimedMetadataSchoolId?: string;
+  }): Promise<{
+    transactionId: string;
+    tenantId: string;
+    schoolId: string;
+    amountMinor: number;
+    currency: string;
+    status: string;
+  }> {
+    const reference = String(input.reference || '').trim();
+    if (!reference) {
+      throw new BursaryEngineError('VALIDATION_ERROR', 'Webhook payment reference is required.', 400);
+    }
+    const resolverPrincipal = createVerifiedTenantPrincipal({
+      valid: true,
+      context: {
+        tenantId: 'platform-control-plane',
+        appId: 'bursary-webhook-resolver',
+        schoolName: 'Control Plane',
+        subscriptionTier: 'platform',
+        status: 'ACTIVE',
+        databaseName: 'postgres',
+        storageNamespace: 'platform-control-plane',
+        issuer: 'CurriculumServer-ControlPlane',
+        audience: 'platform-control-plane',
+        role: 'super_admin',
+        issuedAt: Math.floor(Date.now() / 1000),
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        tokenSignature: 'a'.repeat(64),
+        permissions: ['read'],
+        email: `webhook-resolver@${input.provider}.internal`
+      }
+    });
+
+    return withControlPlaneTransaction(this.pool, resolverPrincipal, async client => {
+      const res = await client.query<{
+        id: string;
+        tenant_id: string;
+        school_id: string;
+        amount_minor: string | number;
+        currency: string;
+        status: string;
+      }>(
+        `SELECT id, tenant_id, school_id, amount_minor, currency, status
+         FROM school_finance.psp_transactions
+         WHERE provider = $1 AND reference = $2
+         LIMIT 1`,
+        [input.provider, reference]
+      );
+
+      const row = res.rows[0];
+      if (!row) {
+        recordPaymentAudit({
+          tenantId: 'platform_control_plane',
+          actor: `webhook@${input.provider}.psp`,
+          action: 'bursary.webhook.transaction_not_found',
+          target: `${input.provider}:${reference}`,
+          result: 'DENIED',
+          details: { provider: input.provider, reference }
+        });
+        throw new BursaryEngineError(
+          'NOT_FOUND',
+          `No persisted payment transaction found for provider '${input.provider}' and reference '${reference}'.`,
+          404
+        );
+      }
+
+      const persistedTenantId = String(row.tenant_id);
+      const persistedSchoolId = String(row.school_id);
+
+      if (input.claimedMetadataTenantId?.trim() && input.claimedMetadataTenantId.trim() !== persistedTenantId) {
+        recordPaymentAudit({
+          tenantId: persistedTenantId,
+          actor: `webhook@${input.provider}.psp`,
+          action: 'bursary.webhook.cross_tenant_mismatch_rejected',
+          target: `${input.provider}:${reference}`,
+          result: 'DENIED',
+          details: {
+            persistedTenantId,
+            claimedMetadataTenantId: input.claimedMetadataTenantId.trim()
+          }
+        });
+        throw new BursaryEngineError(
+          'CROSS_TENANT_PAYMENT_MISMATCH',
+          'Webhook metadata tenantId does not match the authoritative persisted payment transaction.',
+          403
+        );
+      }
+
+      if (input.claimedMetadataSchoolId?.trim() && input.claimedMetadataSchoolId.trim() !== persistedSchoolId) {
+        recordPaymentAudit({
+          tenantId: persistedTenantId,
+          actor: `webhook@${input.provider}.psp`,
+          action: 'bursary.webhook.cross_school_mismatch_rejected',
+          target: `${input.provider}:${reference}`,
+          result: 'DENIED',
+          details: {
+            persistedSchoolId,
+            claimedMetadataSchoolId: input.claimedMetadataSchoolId.trim()
+          }
+        });
+        throw new BursaryEngineError(
+          'CROSS_TENANT_PAYMENT_MISMATCH',
+          'Webhook metadata schoolId does not match the authoritative persisted payment transaction.',
+          403
+        );
+      }
+
+      return {
+        transactionId: String(row.id),
+        tenantId: persistedTenantId,
+        schoolId: persistedSchoolId,
+        amountMinor: Number(row.amount_minor),
+        currency: String(row.currency),
+        status: String(row.status)
+      };
+    });
+  }
+
   async ingestVerifiedWebhook(
     principal: VerifiedTenantPrincipal,
     input: {
@@ -566,16 +744,38 @@ export class BursaryPspMultiSplitService {
     const adapter = this.adapters[input.provider];
     const sigOk = adapter.verifyWebhookSignature(input.rawBody, input.headers);
     if (!sigOk) {
+      recordPaymentAudit({
+        tenantId: principal.tenantId,
+        actor: principal.email || `webhook@${input.provider}.psp`,
+        action: 'bursary.webhook.signature_rejected',
+        target: `${input.provider}:${input.reference || 'unknown'}`,
+        result: 'DENIED',
+        details: { provider: input.provider, externalEventId: input.externalEventId }
+      });
       throw new PspGatewayError('INVALID_SIGNATURE', `Invalid ${input.provider} webhook HMAC signature.`, 401);
+    }
+
+    const externalEventId = String(input.externalEventId || '').trim();
+    const reference = String(input.reference || '').trim();
+    if (!externalEventId || !reference) {
+      throw new BursaryEngineError('VALIDATION_ERROR', 'Webhook externalEventId and reference are required.', 400);
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
       const existingEv = await client.query<{ id: string; processing_status: string }>(
         `SELECT id, processing_status FROM school_finance.webhook_events
          WHERE tenant_id = $1 AND provider = $2 AND external_event_id = $3`,
-        [principal.tenantId, input.provider, input.externalEventId]
+        [principal.tenantId, input.provider, externalEventId]
       );
       if (existingEv.rows.length > 0) {
+        recordPaymentAudit({
+          tenantId: principal.tenantId,
+          actor: principal.email || `webhook@${input.provider}.psp`,
+          action: 'bursary.webhook.duplicate_ignored',
+          target: `${input.provider}:${reference}`,
+          result: 'SUCCESS',
+          details: { webhookEventId: existingEv.rows[0].id, externalEventId }
+        });
         return { webhookEventId: existingEv.rows[0].id, status: 'ignored_duplicate' };
       }
 
@@ -589,9 +789,9 @@ export class BursaryPspMultiSplitService {
           principal.tenantId,
           input.schoolId,
           input.provider,
-          input.externalEventId,
+          externalEventId,
           input.eventType,
-          input.reference,
+          reference,
           JSON.stringify(input.payload)
         ]
       );
@@ -600,7 +800,7 @@ export class BursaryPspMultiSplitService {
       const txRes = await client.query<Record<string, any>>(
         `SELECT * FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND reference = $2 FOR UPDATE`,
-        [principal.tenantId, input.reference]
+        [principal.tenantId, reference]
       );
       if (txRes.rows.length === 0) {
         await client.query(
@@ -617,6 +817,91 @@ export class BursaryPspMultiSplitService {
       }
 
       const tx = txRes.rows[0];
+      if (String(tx.provider) !== input.provider || String(tx.school_id) !== input.schoolId) {
+        recordPaymentAudit({
+          tenantId: principal.tenantId,
+          actor: principal.email || `webhook@${input.provider}.psp`,
+          action: 'bursary.webhook.cross_scope_mismatch',
+          target: `${input.provider}:${reference}`,
+          result: 'DENIED',
+          details: { expectedProvider: tx.provider, gotProvider: input.provider, expectedSchool: tx.school_id, gotSchool: input.schoolId }
+        });
+        throw new BursaryEngineError(
+          'CROSS_TENANT_PAYMENT_MISMATCH',
+          'Webhook provider or school boundary does not match the persisted payment transaction.',
+          403
+        );
+      }
+
+      // Verify webhook payload amount and currency (when supplied by PSP) match persisted transaction
+      const payloadData = (input.payload?.data && typeof input.payload.data === 'object'
+        ? input.payload.data
+        : input.payload) as Record<string, unknown>;
+      if (typeof payloadData?.amount === 'number' && Number.isFinite(payloadData.amount)) {
+        if (Math.round(payloadData.amount) !== Number(tx.amount_minor)) {
+          recordPaymentAudit({
+            tenantId: principal.tenantId,
+            actor: principal.email || `webhook@${input.provider}.psp`,
+            action: 'bursary.webhook.amount_mismatch_rejected',
+            target: `${input.provider}:${reference}`,
+            result: 'DENIED',
+            details: { expectedAmountMinor: Number(tx.amount_minor), webhookAmount: payloadData.amount }
+          });
+          throw new BursaryEngineError(
+            'PAYMENT_AMOUNT_MISMATCH',
+            'Webhook settlement amount does not match the authorized transaction amount.',
+            409
+          );
+        }
+      }
+      if (typeof payloadData?.currency === 'string' && payloadData.currency.trim()) {
+        if (payloadData.currency.trim().toUpperCase() !== String(tx.currency || '').trim().toUpperCase()) {
+          recordPaymentAudit({
+            tenantId: principal.tenantId,
+            actor: principal.email || `webhook@${input.provider}.psp`,
+            action: 'bursary.webhook.currency_mismatch_rejected',
+            target: `${input.provider}:${reference}`,
+            result: 'DENIED',
+            details: { expectedCurrency: tx.currency, webhookCurrency: payloadData.currency }
+          });
+          throw new BursaryEngineError(
+            'PAYMENT_CURRENCY_MISMATCH',
+            'Webhook settlement currency does not match the authorized transaction currency.',
+            409
+          );
+        }
+      }
+
+      const normalizedEventType = String(input.eventType || '').trim().toLowerCase();
+      if (!SETTLEMENT_EVENT_TYPES.has(normalizedEventType)) {
+        await client.query(
+          `UPDATE school_finance.webhook_events
+           SET processing_status = 'processed', processed_at = now()
+           WHERE tenant_id = $1 AND id = $2`,
+          [principal.tenantId, webhookEventId]
+        );
+        return { webhookEventId, status: 'ignored_non_settlement_event' };
+      }
+
+      // Guard against duplicate settlement when a second webhook arrives with a new external_event_id
+      if (!ALLOWED_SETTLEMENT_FROM_STATUSES.has(String(tx.status))) {
+        await client.query(
+          `UPDATE school_finance.webhook_events
+           SET processing_status = 'processed', processed_at = now()
+           WHERE tenant_id = $1 AND id = $2`,
+          [principal.tenantId, webhookEventId]
+        );
+        recordPaymentAudit({
+          tenantId: principal.tenantId,
+          actor: principal.email || `webhook@${input.provider}.psp`,
+          action: 'bursary.settlement.duplicate_blocked',
+          target: String(tx.id),
+          result: 'SUCCESS',
+          details: { currentStatus: tx.status, externalEventId, reference }
+        });
+        return { webhookEventId, status: 'already_settled', transactionStatus: String(tx.status) };
+      }
+
       const settled = await this.settleTransactionTx(client, {
         tenantId: principal.tenantId,
         schoolId: String(tx.school_id),
@@ -635,7 +920,24 @@ export class BursaryPspMultiSplitService {
         [principal.tenantId, webhookEventId]
       );
 
-      return { webhookEventId, status: 'processed', ...settled };
+      recordPaymentAudit({
+        tenantId: principal.tenantId,
+        actor: principal.email || `webhook@${input.provider}.psp`,
+        action: 'bursary.payment.settled',
+        target: String(tx.id),
+        result: 'SUCCESS',
+        details: {
+          provider: input.provider,
+          reference,
+          externalEventId,
+          amountMinor: Number(tx.amount_minor),
+          currency: String(tx.currency),
+          invoiceId: String(tx.invoice_id),
+          alreadySettled: Boolean((settled as any).alreadySettled)
+        }
+      });
+
+      return { webhookEventId, status: (settled as any).alreadySettled ? 'already_settled' : 'processed', ...settled };
     });
   }
 
@@ -652,12 +954,23 @@ export class BursaryPspMultiSplitService {
       actorUserId: string | null;
     }
   ) {
-    await client.query(
+    // Atomic guarded status transition: ONLY transitions from initialized/pending -> succeeded once.
+    // Prevents double-crediting invoices across retries or distinct webhook event IDs.
+    const transitionRes = await client.query<{ id: string }>(
       `UPDATE school_finance.psp_transactions
        SET status = 'succeeded', verified_at = now(), updated_at = now()
-       WHERE tenant_id = $1 AND id = $2 AND status <> 'succeeded'`,
+       WHERE tenant_id = $1 AND id = $2 AND status IN ('initialized', 'pending')
+       RETURNING id`,
       [params.tenantId, params.transactionId]
     );
+    if ((transitionRes.rowCount ?? transitionRes.rows.length) === 0) {
+      return {
+        alreadySettled: true,
+        invoiceStatus: 'paid',
+        receiptNumber: null,
+        verificationHash: null
+      };
+    }
 
     const invRes = await client.query<{ net_amount_minor: string; paid_amount_minor: string }>(
       `UPDATE school_finance.student_invoices
@@ -880,6 +1193,7 @@ export class BursaryPspMultiSplitService {
       transactionId: string;
       amountMinor: number;
       reason: string;
+      idempotencyKey?: string;
     }
   ) {
     if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
@@ -902,8 +1216,37 @@ export class BursaryPspMultiSplitService {
       if (tx.status !== 'succeeded') {
         throw new BursaryEngineError('CONFLICT', 'Only succeeded transactions can be refunded or reversed.', 409);
       }
-      if (input.amountMinor > Number(tx.amount_minor)) {
-        throw new BursaryEngineError('VALIDATION_ERROR', 'Refund amount cannot exceed original settled amount.', 400);
+
+      // Enforce cumulative refund cap across all prior partial refunds on this transaction
+      const priorRefundsRes = await client.query<{ refunded_total: string }>(
+        `SELECT COALESCE(SUM(amount_minor), 0)::text AS refunded_total
+         FROM school_finance.refunds_and_reversals
+         WHERE tenant_id = $1 AND transaction_id = $2 AND status <> 'failed'`,
+        [principal.tenantId, input.transactionId]
+      );
+      const alreadyRefundedMinor = Number(priorRefundsRes.rows[0]?.refunded_total || 0);
+      const cumulativeRefundedMinor = alreadyRefundedMinor + input.amountMinor;
+      const originalAmountMinor = Number(tx.amount_minor);
+      if (cumulativeRefundedMinor > originalAmountMinor) {
+        recordPaymentAudit({
+          tenantId: principal.tenantId,
+          actor: principal.userId || principal.email || 'bursary-operator',
+          actorRole: principal.role,
+          action: 'bursary.refund.overcap_blocked',
+          target: input.transactionId,
+          result: 'DENIED',
+          details: {
+            originalAmountMinor,
+            alreadyRefundedMinor,
+            requestedAmountMinor: input.amountMinor,
+            remainingEligibleMinor: Math.max(0, originalAmountMinor - alreadyRefundedMinor)
+          }
+        });
+        throw new BursaryEngineError(
+          'REFUND_EXCEEDS_ELIGIBLE_AMOUNT',
+          `Cumulative refund (${cumulativeRefundedMinor}) exceeds original settled amount (${originalAmountMinor}); remaining refundable amount is ${Math.max(0, originalAmountMinor - alreadyRefundedMinor)}.`,
+          409
+        );
       }
 
       const refRes = await client.query<{ id: string }>(
@@ -930,7 +1273,7 @@ export class BursaryPspMultiSplitService {
          SET status = CASE WHEN $1 >= amount_minor THEN 'refunded' ELSE status END,
              updated_at = now()
          WHERE tenant_id = $2 AND id = $3`,
-        [input.amountMinor, principal.tenantId, input.transactionId]
+        [cumulativeRefundedMinor, principal.tenantId, input.transactionId]
       );
 
       await client.query(
@@ -944,6 +1287,22 @@ export class BursaryPspMultiSplitService {
          WHERE tenant_id = $2 AND id = $3`,
         [input.amountMinor, principal.tenantId, tx.invoice_id]
       );
+
+      recordPaymentAudit({
+        tenantId: principal.tenantId,
+        actor: principal.userId || principal.email || 'bursary-operator',
+        actorRole: principal.role,
+        action: 'bursary.refund.issued',
+        target: refundId,
+        result: 'SUCCESS',
+        details: {
+          transactionId: input.transactionId,
+          amountMinor: input.amountMinor,
+          cumulativeRefundedMinor,
+          originalAmountMinor,
+          reason: input.reason.trim()
+        }
+      });
 
       await this.postBalancedJournalTx(client, {
         tenantId: principal.tenantId,

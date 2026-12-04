@@ -17,6 +17,7 @@ COPY tsconfig.json vite.flow.config.ts ./
 COPY public ./public
 COPY packages ./packages
 COPY src ./src
+COPY server/security/frontendBackendProxy.ts ./server/security/frontendBackendProxy.ts
 COPY apps/curriculum-flow ./apps/curriculum-flow
 
 # Build standalone Curriculum Flow frontend bundle (dist/flow-app)

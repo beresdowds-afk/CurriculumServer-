@@ -230,3 +230,35 @@ test('migration status is read-only when history has not yet been created', asyn
   assert.equal(statuses[0].status, 'pending');
   assert.equal(pool.historyExists, false);
 });
+
+test('WP-C CS-PROD-05: migrations 061-064 are discovered cleanly, avoid nested transactions and UUID=TEXT RLS bugs, and recover cleanly after failed migration rollback', async () => {
+  const discovered = await discoverMigrations(path.join(process.cwd(), 'src/db/migrations'));
+  assert.ok(discovered.length >= 64, `Expected >= 64 migrations, found ${discovered.length}`);
+  const m061 = discovered.find(m => m.version === 61);
+  const m062 = discovered.find(m => m.version === 62);
+  const m063 = discovered.find(m => m.version === 63);
+  const m064 = discovered.find(m => m.version === 64);
+  assert.ok(m061 && m062 && m063 && m064);
+
+  // Verify no nested BEGIN/COMMIT in 061-064 and verify 063 uses UUID::text cast for current_tenant_id()
+  for (const m of [m061, m062, m063, m064]) {
+    assert.doesNotMatch(m.sql, /(?:^|\n)\s*BEGIN\s*;/i, `${m.name} must not contain nested BEGIN;`);
+    assert.match(m.sql, /FORCE ROW LEVEL SECURITY/i, `${m.name} must enforce FORCE ROW LEVEL SECURITY`);
+  }
+  assert.doesNotMatch(m063.sql, /USING\s*\(\s*tenant_id\s*=\s*production\.current_tenant_id\(\)\s*\)/i);
+  assert.match(m063.sql, /tenant_id::text\s*=\s*production\.current_tenant_id\(\)::text/i);
+  assert.match(m064.sql, /production\.current_application_instance_id\(\)/i);
+
+  // Verify failed migration rolls back and subsequent fixed migration recovers cleanly
+  const pool = new MigrationMemoryPool();
+  const m1 = migration(1, '001_ok.sql', 'SELECT MIGRATION_MARKER;');
+  const m2Bad = migration(2, '002_broken.sql', 'FAIL');
+  await assert.rejects(applyMigrations(pool, [m1, m2Bad]), (err: unknown) => err instanceof DatabaseFailure);
+  assert.equal(pool.history.get(1)?.status, 'applied');
+  assert.equal(pool.history.get(2)?.status, 'failed');
+
+  const m2Fixed = migration(2, '002_broken.sql', 'SELECT MIGRATION_MARKER;');
+  const recovered = await applyMigrations(pool, [m1, m2Fixed]);
+  assert.equal(recovered.find(r => r.version === 2)?.status, 'applied');
+  assert.equal(pool.history.get(2)?.status, 'applied');
+});

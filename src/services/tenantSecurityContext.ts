@@ -1,3 +1,14 @@
+export interface VerifiedMfaAssuranceClaim {
+  readonly assuranceLevel: 'AAL1_ORDINARY' | 'AAL2_PRIVILEGED_MFA' | 'AAL3_HARDWARE_MFA_FRESH';
+  readonly issuer: string;
+  readonly audience: string;
+  readonly subject: string;
+  readonly amr: readonly string[];
+  readonly acr: string | null;
+  readonly authTime: number;
+  readonly evidenceHash: string;
+}
+
 export interface TenantSecurityContext {
   tenantId: string;
   appId: string;
@@ -20,6 +31,8 @@ export interface TenantSecurityContext {
   // Server-bound school application instance and membership identifiers (SIRAT).
   applicationInstanceId?: string;
   membershipId?: string;
+  // Server-verified IdP MFA assurance evidence (stamped only after cryptographic OIDC verification).
+  mfaAssurance?: VerifiedMfaAssuranceClaim;
 }
 
 export interface SecurityViolationEvent {

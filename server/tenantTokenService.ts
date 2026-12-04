@@ -59,7 +59,11 @@ export class ServerTenantTokenService {
     );
   }
 
-  static issuePlatformAdminToken(email: string, ttlSeconds = PLATFORM_TOKEN_TTL_SECONDS): string {
+  static issuePlatformAdminToken(
+    email: string,
+    ttlSeconds = PLATFORM_TOKEN_TTL_SECONDS,
+    verifiedMfaAssurance?: import('../src/services/tenantSecurityContext').VerifiedMfaAssuranceClaim
+  ): string {
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!normalizedEmail || !isPlatformAdminEmail(normalizedEmail)) {
       throw new Error('Platform administrator is not allowlisted.');
@@ -67,13 +71,27 @@ export class ServerTenantTokenService {
     if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > PLATFORM_TOKEN_TTL_SECONDS) {
       throw new Error('Platform token lifetime is invalid.');
     }
+    if (verifiedMfaAssurance !== undefined) {
+      if (
+        !verifiedMfaAssurance ||
+        typeof verifiedMfaAssurance !== 'object' ||
+        !verifiedMfaAssurance.issuer?.trim() ||
+        !verifiedMfaAssurance.audience?.trim() ||
+        !verifiedMfaAssurance.subject?.trim() ||
+        !/^[0-9a-f]{64}$/.test(verifiedMfaAssurance.evidenceHash || '') ||
+        !Number.isInteger(verifiedMfaAssurance.authTime) ||
+        verifiedMfaAssurance.authTime <= 0
+      ) {
+        throw new Error('Invalid verified MFA assurance claim.');
+      }
+    }
     return this.issueToken({
       id: PLATFORM_TENANT_ID,
       appId: 'curriculum-server-control-plane',
       schoolName: 'Curriculum Server Control Plane',
       subscriptionTier: 'platform',
       status: 'active'
-    }, 'super_admin', ttlSeconds, normalizedEmail);
+    }, 'super_admin', ttlSeconds, normalizedEmail, undefined, undefined, undefined, undefined, verifiedMfaAssurance);
   }
 
   private static issueToken(
@@ -84,7 +102,8 @@ export class ServerTenantTokenService {
     userId?: string,
     sessionId?: string,
     applicationInstanceId?: string,
-    membershipId?: string
+    membershipId?: string,
+    mfaAssurance?: import('../src/services/tenantSecurityContext').VerifiedMfaAssuranceClaim
   ): string {
     const now = Math.floor(Date.now() / 1000);
     const payload = {
@@ -103,6 +122,7 @@ export class ServerTenantTokenService {
       sessionId,
       ...(applicationInstanceId ? { applicationInstanceId } : {}),
       ...(membershipId ? { membershipId } : {}),
+      ...(mfaAssurance ? { mfaAssurance } : {}),
       issuedAt: now,
       expiresAt: now + ttlSeconds
     };

@@ -10,6 +10,7 @@ on:
       - 'server/db/migrations.ts'
       - 'server/db/readiness.ts'
       - 'scripts/postgres-acceptance.ts'
+      - 'scripts/verify-migrations-static.ts'
       - '.github/workflows/provision-postgresql-databases.yml'
   push:
     branches: [main]
@@ -20,6 +21,7 @@ on:
       - 'server/db/migrations.ts'
       - 'server/db/readiness.ts'
       - 'scripts/postgres-acceptance.ts'
+      - 'scripts/verify-migrations-static.ts'
       - '.github/workflows/provision-postgresql-databases.yml'
   workflow_dispatch:
     inputs:
@@ -35,6 +37,11 @@ on:
         description: 'Run in dry-run inspection mode without mutations'
         required: false
         default: true
+        type: boolean
+      confirm_gcp_infrastructure:
+        description: 'Explicitly authorize live GCP Cloud SQL execution (requires active billing & ENABLE_GCP_DEPLOYMENTS=true)'
+        required: false
+        default: false
         type: boolean
       piam_approval_reference:
         description: 'Verified PIAM approval reference (required when dry_run=false for live production apply)'
@@ -64,7 +71,7 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning, migrations (001-060) & acceptance tests
+    name: Verify PostgreSQL 16 provisioning, migrations (001-063) & acceptance tests (GCP-independent)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -97,10 +104,12 @@ jobs:
       - name: Install dependencies reproducibly
         run: npm ci
 
-      - name: Validate provisioning script syntax & permissions
+      - name: Validate provisioning script syntax & static migration inventory
         run: |
-          test -x deploy/provision-postgresql-databases.sh
+          mkdir -p artifacts/pg-provision
+          test -f deploy/provision-postgresql-databases.sh
           bash -n deploy/provision-postgresql-databases.sh
+          npm run test:migrations:static | tee artifacts/pg-provision/static-migrations.json
 
       - name: Run provisioning script & checksum verification against ephemeral PostgreSQL 16
         env:
@@ -110,11 +119,12 @@ jobs:
           CONTROL_PLANE_SECRET: ci-only-hmac-context-signing-key-32chars
           NODE_ENV: test
         run: |
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only
-          npm run db:migrate:status
+          set -o pipefail
+          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes | tee artifacts/pg-provision/apply.log
+          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only | tee artifacts/pg-provision/verify.log
+          npm run db:migrate:status | tee artifacts/pg-provision/migrate-status.log
 
-      - name: Run mandatory PostgreSQL acceptance, RLS, and CS-IIME suites
+      - name: Run mandatory PostgreSQL acceptance, RLS, P3 security, and CS-IIME suites
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           TEST_DATABASE_URL: postgres://curriculum_runtime:ci-runtime-password-32-characters@localhost:5432/curriculum_platform?sslmode=disable
@@ -124,13 +134,26 @@ jobs:
           CONTROL_PLANE_SECRET: ci-only-hmac-context-signing-key-32chars
           NODE_ENV: test
         run: |
-          npm run test:postgres:acceptance
-          npx tsx --test server/csiime/*.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts
+          set -o pipefail
+          npm run test:postgres:acceptance | tee artifacts/pg-provision/acceptance.log
+          npx tsx --test server/p3SecurityIntegrity.test.ts server/csiime/*.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts | tee artifacts/pg-provision/governance-tests.log
+
+      - name: Upload ephemeral PostgreSQL verification reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pg-ephemeral-verification-${{ github.run_id }}
+          path: artifacts/pg-provision/
+          retention-days: 14
+          if-no-files-found: warn
 
   provision-target-postgresql:
-    name: Governed live PostgreSQL provisioning (manual dispatch + environment approval)
+    name: Governed live PostgreSQL provisioning (manual dispatch + environment approval + infra gate)
     needs: verify-postgresql-provisioning
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'direct-postgres' || vars.ENABLE_GCP_DEPLOYMENTS == 'true' || inputs.confirm_gcp_infrastructure == true)
     environment: provisioning-production
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -216,7 +239,7 @@ jobs:
           if [[ "${SEED_NERDC_BASELINE}" == "true" ]]; then
             EXTRA_ARGS+=(--seed-nerdc-baseline)
           fi
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
+          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
         if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
@@ -243,7 +266,7 @@ jobs:
           fi
           echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
 
-      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-060)
+      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-063)
         if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
         shell: bash
         env:
@@ -261,4 +284,30 @@ jobs:
           if [[ "${SEED_NERDC_BASELINE}" == "true" ]]; then
             EXTRA_ARGS+=(--seed-nerdc-baseline)
           fi
-          ./deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
+          bash deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
+
+  provisioning-status:
+    name: Publish honest PostgreSQL validation vs live infrastructure status
+    needs: [verify-postgresql-provisioning, provision-target-postgresql]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and infrastructure provisioning status
+        env:
+          VERIFY_RESULT: ${{ needs.verify-postgresql-provisioning.result }}
+          PROVISION_RESULT: ${{ needs.provision-target-postgresql.result }}
+        run: |
+          {
+            echo "### PostgreSQL Validation & Provisioning Status"
+            echo "- **Ephemeral PostgreSQL 16 Software Validation (migrations 001-063, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
+            if [[ "${VERIFY_RESULT}" != "success" ]]; then
+              echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED (blocked by ephemeral PostgreSQL validation: ${VERIFY_RESULT})\`"
+            elif [[ "${PROVISION_RESULT}" == "skipped" ]]; then
+              echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED / GATED\` (requires manual \`workflow_dispatch\` on \`main\` with \`ENABLE_GCP_DEPLOYMENTS=true\` or \`confirm_gcp_infrastructure=true\`)"
+            else
+              echo "- **Live Infrastructure Provisioning**: \`${PROVISION_RESULT}\`"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

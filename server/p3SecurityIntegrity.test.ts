@@ -43,6 +43,7 @@ import {
   MIGRATION_060_REQUIRED_TABLES
 } from './db/readiness';
 import os from 'node:os';
+import type { QueryResult, QueryResultRow } from 'pg';
 import type { DatabaseClient, DatabasePool } from './db/postgres';
 import { createVerifiedTenantPrincipal } from './db/tenantContext';
 import type { TenantSecurityContext } from '../src/services/tenantSecurityContext';
@@ -50,9 +51,14 @@ import { PersistentSyncService } from './sync/persistentSyncService';
 import { createCurriculumServerApp } from '../apps/curriculum-server/server';
 import { createCurriculumFlowApp } from '../apps/curriculum-flow/server';
 
-interface MockQueryResult<T = Record<string, unknown>> {
-  rows: T[];
-  rowCount: number;
+function makeQueryResult<T extends QueryResultRow>(rows: T[]): QueryResult<T> {
+  return {
+    rows,
+    rowCount: rows.length,
+    command: 'SELECT',
+    oid: 0,
+    fields: []
+  };
 }
 
 function buildTestTenantContext(tenantId: string, userId: string, appId: string): TenantSecurityContext {
@@ -421,20 +427,22 @@ test('P3.4 Database: Local migration inventory, non-mutating checksum verificati
   ) {
     const executedSql: string[] = [];
     const pool: DatabasePool = {
-      async query<T = Record<string, unknown>>(text: string): Promise<MockQueryResult<T>> {
+      async query<T extends QueryResultRow = QueryResultRow>(text: string): Promise<QueryResult<T>> {
         executedSql.push(text);
         if (text.includes('to_regclass')) {
-          return { rows: [{ exists: true } as unknown as T], rowCount: 1 };
+          return makeQueryResult([{ exists: true } as unknown as T]);
         }
         if (text.includes('schema_migrations')) {
-          return { rows: appliedRows as unknown as T[], rowCount: appliedRows.length };
+          return makeQueryResult(appliedRows as unknown as T[]);
         }
-        return { rows: [], rowCount: 0 };
+        return makeQueryResult<T>([]);
       },
       async connect(): Promise<DatabaseClient> {
         throw new Error('connect not expected');
       },
-      on() {},
+      on() {
+        return this;
+      },
       async end() {}
     };
     return { pool, executedSql };
@@ -488,25 +496,27 @@ test('P3.4 Database: Platform readiness distinguishes migration checksum mismatc
     .map(m => ({ version: m.version, name: m.name, checksum: m.checksum, status: 'applied' }));
 
   const mockPool: DatabasePool = {
-    async query<T = Record<string, unknown>>(text: string): Promise<MockQueryResult<T>> {
+    async query<T extends QueryResultRow = QueryResultRow>(text: string): Promise<QueryResult<T>> {
       if (text.includes('SELECT 1')) {
-        return { rows: [{ ok: 1 } as unknown as T], rowCount: 1 };
+        return makeQueryResult([{ ok: 1 } as unknown as T]);
       }
       if (text.includes('to_regclass')) {
-        return { rows: [{ exists: true } as unknown as T], rowCount: 1 };
+        return makeQueryResult([{ exists: true } as unknown as T]);
       }
       if (text.includes('schema_migrations')) {
-        return { rows: upTo059Rows as unknown as T[], rowCount: upTo059Rows.length };
+        return makeQueryResult(upTo059Rows as unknown as T[]);
       }
       if (text.includes('information_schema.tables')) {
-        return { rows: [], rowCount: 0 };
+        return makeQueryResult<T>([]);
       }
-      return { rows: [], rowCount: 0 };
+      return makeQueryResult<T>([]);
     },
     async connect(): Promise<DatabaseClient> {
       throw new Error('not used');
     },
-    on() {},
+    on() {
+      return this;
+    },
     async end() {}
   };
 
@@ -692,19 +702,22 @@ test('P3.5 Integration: PersistentSyncService persists mutations idempotently, d
   let seqCounter = 0;
 
   const mockPool: DatabasePool = {
-    async query<T = Record<string, unknown>>(): Promise<MockQueryResult<T>> {
-      return { rows: [], rowCount: 0 };
+    async query<T extends QueryResultRow = QueryResultRow>(): Promise<QueryResult<T>> {
+      return makeQueryResult<T>([]);
     },
     async connect(): Promise<DatabaseClient> {
       let activeTenantId = '';
       return {
-        async query<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<MockQueryResult<T>> {
+        async query<T extends QueryResultRow = QueryResultRow>(
+          text: string,
+          params: unknown[] = []
+        ): Promise<QueryResult<T>> {
           if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
-            return { rows: [], rowCount: 0 };
+            return makeQueryResult<T>([]);
           }
           if (text.includes("set_config('app.tenant_id'")) {
             activeTenantId = String(params[0] || '');
-            return { rows: [], rowCount: 1 };
+            return makeQueryResult<T>([]);
           }
           if (text.includes('idempotency_key = $3')) {
             const [tenantId, appId, idem] = params.map(String);
@@ -712,10 +725,9 @@ test('P3.5 Integration: PersistentSyncService persists mutations idempotently, d
             const found = rows.find(
               r => r.tenant_id === tenantId && r.application_instance_id === appId && r.idempotency_key === idem
             );
-            return {
-              rows: (found ? [{ ...found, server_sequence: String(found.server_sequence) }] : []) as unknown as T[],
-              rowCount: found ? 1 : 0
-            };
+            return makeQueryResult(
+              (found ? [{ ...found, server_sequence: String(found.server_sequence) }] : []) as unknown as T[]
+            );
           }
           if (text.includes('ORDER BY applied_version DESC')) {
             const [tenantId, appId, entityType, entityId] = params.map(String);
@@ -729,10 +741,11 @@ test('P3.5 Integration: PersistentSyncService persists mutations idempotently, d
                   r.status === 'applied'
               )
               .sort((a, b) => b.applied_version - a.applied_version);
-            return {
-              rows: (matching[0] ? [{ applied_version: matching[0].applied_version, payload: matching[0].payload }] : []) as unknown as T[],
-              rowCount: matching[0] ? 1 : 0
-            };
+            return makeQueryResult(
+              (matching[0]
+                ? [{ applied_version: matching[0].applied_version, payload: matching[0].payload }]
+                : []) as unknown as T[]
+            );
           }
           if (text.includes('INSERT INTO production.pwa_sync_mutations')) {
             seqCounter += 1;
@@ -755,19 +768,16 @@ test('P3.5 Integration: PersistentSyncService persists mutations idempotently, d
               persisted_at: new Date().toISOString()
             };
             rows.push(row);
-            return {
-              rows: [
-                {
-                  applied_version: row.applied_version,
-                  server_sequence: String(row.server_sequence),
-                  persisted_at: row.persisted_at
-                } as unknown as T
-              ],
-              rowCount: 1
-            };
+            return makeQueryResult([
+              {
+                applied_version: row.applied_version,
+                server_sequence: String(row.server_sequence),
+                persisted_at: row.persisted_at
+              } as unknown as T
+            ]);
           }
           if (text.includes('INSERT INTO production.pwa_sync_checkpoints')) {
-            return { rows: [], rowCount: 1 };
+            return makeQueryResult<T>([]);
           }
           if (text.includes('FROM production.pwa_sync_mutations') && text.includes('server_sequence > $3')) {
             const tenantId = String(params[0]);
@@ -784,14 +794,16 @@ test('P3.5 Integration: PersistentSyncService persists mutations idempotently, d
               )
               .slice(0, limit)
               .map(r => ({ ...r, server_sequence: String(r.server_sequence) }));
-            return { rows: matched as unknown as T[], rowCount: matched.length };
+            return makeQueryResult(matched as unknown as T[]);
           }
-          return { rows: [], rowCount: 0 };
+          return makeQueryResult<T>([]);
         },
         release() {}
       };
     },
-    on() {},
+    on() {
+      return this;
+    },
     async end() {}
   };
 

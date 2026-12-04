@@ -315,3 +315,137 @@ test('Blocker 5: Compiled unified-backend bundle (dist/server.cjs) boots cleanly
     });
   }
 });
+
+test('P0 Remediation: Software validation is decoupled from GCP deployment/billing and reports skipped deploys honestly', () => {
+  const ciWf = readRepoFile('.github/workflows/ci.yml');
+  assert.match(ciWf, /^\s*software-validation:/m, 'ci.yml must expose an independent software-validation job');
+  assert.match(ciWf, /^\s*postgres-integration:/m, 'ci.yml must expose an independent postgres-integration job');
+  assert.match(ciWf, /npm run test:migrations:static/, 'ci.yml must run static migration discovery & integrity verification');
+  assert.match(ciWf, /verify-p3-production-readiness\.ts/, 'ci.yml must execute the static P3 security readiness evaluator');
+  assert.match(ciWf, /actions\/upload-artifact@[0-9a-f]{40}/, 'ci.yml must upload validation artifacts with SHA-pinned action');
+  assert.doesNotMatch(ciWf, /google-github-actions\/auth/, 'ci.yml must remain completely GCP-independent');
+
+  const deployWorkflows = [
+    '.github/workflows/deploy-curriculum-server.yml',
+    '.github/workflows/deploy-curriculum-flow.yml',
+    '.github/workflows/deploy-unified-backend.yml'
+  ];
+
+  for (const wfPath of deployWorkflows) {
+    const wf = readRepoFile(wfPath);
+    assert.match(
+      wf,
+      /confirm_gcp_deploy:/,
+      `${wfPath} must declare confirm_gcp_deploy workflow_dispatch boolean input`
+    );
+    assert.match(
+      wf,
+      /vars\.ENABLE_GCP_DEPLOYMENTS == 'true' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.confirm_gcp_deploy == true\)/,
+      `${wfPath} deploy job must require explicit GCP deployment authorization (ENABLE_GCP_DEPLOYMENTS or confirm_gcp_deploy)`
+    );
+    assert.match(
+      wf,
+      /^\s*deployment-status:/m,
+      `${wfPath} must include an honest deployment-status summary job`
+    );
+    assert.match(
+      wf,
+      /NOT_EXECUTED \/ GATED/,
+      `${wfPath} must explicitly classify skipped GCP deploys as NOT_EXECUTED / GATED`
+    );
+    assert.match(
+      wf,
+      /actions\/upload-artifact@[0-9a-f]{40}/,
+      `${wfPath} must upload validation artifacts with SHA-pinned action`
+    );
+  }
+
+  // Both frontend workflows must also trigger when shared frontend-backend proxy changes
+  for (const feWfPath of [
+    '.github/workflows/deploy-curriculum-server.yml',
+    '.github/workflows/deploy-curriculum-flow.yml'
+  ]) {
+    const feWf = readRepoFile(feWfPath);
+    assert.match(
+      feWf,
+      /server\/security\/frontendBackendProxy\.ts/,
+      `${feWfPath} must watch server/security/frontendBackendProxy.ts`
+    );
+  }
+
+  // Unified backend validate job must verify static migrations and P3 security integrity
+  const backendWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
+  assert.match(backendWf, /npm run test:migrations:static/);
+  assert.match(backendWf, /server\/p3SecurityIntegrity\.test\.ts/);
+
+  // PostgreSQL provisioning workflow must separate ephemeral validation from target GCP provisioning
+  const pgWf = readRepoFile('.github/workflows/provision-postgresql-databases.yml');
+  assert.match(pgWf, /npm run test:migrations:static/);
+  assert.match(pgWf, /server\/p3SecurityIntegrity\.test\.ts/);
+  assert.match(pgWf, /confirm_gcp_infrastructure:/);
+  assert.match(
+    pgWf,
+    /inputs\.mode == 'direct-postgres' \|\| vars\.ENABLE_GCP_DEPLOYMENTS == 'true' \|\| inputs\.confirm_gcp_infrastructure == true/,
+    'provision-postgresql-databases.yml must gate GCP Cloud SQL target provisioning behind explicit authorization'
+  );
+  assert.match(pgWf, /^\s*provisioning-status:/m);
+  assert.match(pgWf, /NOT_EXECUTED \/ GATED/);
+  assert.match(pgWf, /actions\/upload-artifact@[0-9a-f]{40}/);
+});
+
+test('P0 Remediation: PIAM workflow uses reproducible npm ci, least-privilege runtime role, and zero static GCP credentials across all workflows', () => {
+  const piamWf = readRepoFile('.github/workflows/piam-human-in-the-loop.yml');
+  assert.match(piamWf, /run:\s*npm ci\b/, 'piam-human-in-the-loop.yml must use npm ci');
+  assert.doesNotMatch(piamWf, /run:\s*npm install\b/, 'piam-human-in-the-loop.yml must not use npm install');
+  assert.match(piamWf, /NOSUPERUSER/, 'piam-human-in-the-loop.yml must enforce NOSUPERUSER');
+  assert.match(piamWf, /NOBYPASSRLS/, 'piam-human-in-the-loop.yml must enforce NOBYPASSRLS');
+  assert.match(piamWf, /\bcloud_billing\b/, 'piam-human-in-the-loop.yml must include cloud_billing schema');
+
+  const workflowFiles = fs
+    .readdirSync(WORKFLOWS_DIR)
+    .filter((file) => file.endsWith('.yml') || file.endsWith('.yaml'));
+
+  for (const file of workflowFiles) {
+    const content = readRepoFile(`.github/workflows/${file}`);
+    assert.doesNotMatch(
+      content,
+      /\b(GCP_SA_KEY|GOOGLE_APPLICATION_CREDENTIALS_JSON|credentials_json)\b/,
+      `${file} must never use static GCP service account key secrets`
+    );
+  }
+});
+
+test('P0 Remediation: Frontend Dockerfiles copy shared frontendBackendProxy.ts and Postgres workflow invokes provisioning script via bash', () => {
+  const csDockerfile = readRepoFile('apps/curriculum-server/Dockerfile');
+  const cfDockerfile = readRepoFile('apps/curriculum-flow/Dockerfile');
+  assert.match(
+    csDockerfile,
+    /COPY server\/security\/frontendBackendProxy\.ts \.\/server\/security\/frontendBackendProxy\.ts/,
+    'apps/curriculum-server/Dockerfile must copy server/security/frontendBackendProxy.ts for build:server:runtime'
+  );
+  assert.match(
+    cfDockerfile,
+    /COPY server\/security\/frontendBackendProxy\.ts \.\/server\/security\/frontendBackendProxy\.ts/,
+    'apps/curriculum-flow/Dockerfile must copy server/security/frontendBackendProxy.ts for build:flow:runtime'
+  );
+
+  const pgWf = readRepoFile('.github/workflows/provision-postgresql-databases.yml');
+  assert.match(pgWf, /bash deploy\/provision-postgresql-databases\.sh/);
+  assert.doesNotMatch(pgWf, /test -x deploy\/provision-postgresql-databases\.sh/);
+  assert.match(pgWf, /NOT_EXECUTED \(blocked by ephemeral PostgreSQL validation:/);
+
+  for (const wfPath of [
+    '.github/workflows/deploy-curriculum-server.yml',
+    '.github/workflows/deploy-curriculum-flow.yml',
+    '.github/workflows/deploy-unified-backend.yml'
+  ]) {
+    const wf = readRepoFile(wfPath);
+    assert.match(
+      wf,
+      /NOT_EXECUTED \(blocked by software validation:/,
+      `${wfPath} must distinguish validation-blocked skips from gated skips`
+    );
+  }
+});
+
+
