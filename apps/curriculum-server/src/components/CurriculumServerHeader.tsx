@@ -1,18 +1,15 @@
 import React from 'react';
 import { 
-  Plus, 
-  ShieldCheck, 
   ArrowRight, 
-  RefreshCw, 
-  ExternalLink,
-  Cpu,
-  Layers,
-  Activity,
   Menu,
-  PanelLeftClose
+  LogOut,
+  Link2,
+  Unlink,
+  ShieldCheck
 } from 'lucide-react';
 import { ServerNavTab } from './CurriculumServerSidebar';
 import { PwaSyncIndicator } from '../../../../src/components/PwaSyncIndicator';
+import type { PlatformAdminAuthSessionResponse } from '../../../../src/services/unifiedApiClient';
 
 interface CurriculumServerHeaderProps {
   activeTab: ServerNavTab;
@@ -23,17 +20,25 @@ interface CurriculumServerHeaderProps {
   onViewPublicHomepage?: () => void;
   onToggleSidebar?: () => void;
   isSidebarCollapsed?: boolean;
+  adminSession?: PlatformAdminAuthSessionResponse | null;
+  onLogout?: () => void;
+  onLinkGoogle?: () => void;
+  onUnlinkGoogle?: () => void;
+  isAuthBusy?: boolean;
 }
 
 export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
   activeTab,
-  tenantCount,
-  onOpenProvisionModal,
   onOpenUniversalWizard,
   onSwitchToFlowApp,
   onViewPublicHomepage,
   onToggleSidebar,
-  isSidebarCollapsed
+  isSidebarCollapsed,
+  adminSession,
+  onLogout,
+  onLinkGoogle,
+  onUnlinkGoogle,
+  isAuthBusy
 }) => {
   const getBreadcrumb = (tab: ServerNavTab): string => {
     switch (tab) {
@@ -59,10 +64,13 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
     }
   };
 
+  const admin = adminSession?.authenticated ? adminSession.administrator : null;
+  const primaryRole = admin?.roles?.[0] || 'platform_admin';
+
   return (
-    <header className="h-16 border-b border-slate-800 bg-[#0B0F17] px-6 flex items-center justify-between shrink-0 text-slate-300">
+    <header className="h-16 border-b border-slate-800 bg-[#0B0F17] px-6 flex items-center justify-between gap-3 shrink-0 text-slate-300">
       {/* Breadcrumb Trail & Sidebar Toggle */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 min-w-0">
         {onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
@@ -73,7 +81,7 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
             <span className="hidden md:inline">{isSidebarCollapsed ? "Expand Menu" : "Collapse Menu"}</span>
           </button>
         )}
-        <span className="text-xs font-mono text-purple-400 font-bold bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/20 hidden sm:inline">
+        <span className="text-xs font-mono text-purple-400 font-bold bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/20 hidden sm:inline shrink-0">
           CONTROL PLANE
         </span>
         <span className="text-xs font-semibold text-slate-400 truncate max-w-md">
@@ -81,23 +89,22 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
         </span>
       </div>
 
-      {/* Global Actions & App Switcher */}
-      <div className="flex items-center gap-3">
+      {/* Global Actions & Authenticated Administrator Session */}
+      <div className="flex items-center gap-2.5 shrink-0">
         {onViewPublicHomepage && (
           <button
             onClick={onViewPublicHomepage}
-            className="px-3 py-1.5 rounded-xl bg-purple-950/80 hover:bg-purple-900 border border-purple-700/80 text-purple-300 text-xs font-bold transition-all shadow-sm hidden sm:inline-flex"
+            className="px-3 py-1.5 rounded-xl bg-purple-950/80 hover:bg-purple-900 border border-purple-700/80 text-purple-300 text-xs font-bold transition-all shadow-sm hidden lg:inline-flex"
             title="View Public Corporate Homepage"
           >
             <span>Corporate Homepage</span>
           </button>
         )}
 
-        {/* Universal Onboarding Wizard Button */}
         {onOpenUniversalWizard && (
           <button
             onClick={onOpenUniversalWizard}
-            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-emerald-950/40"
+            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold hidden xl:flex items-center gap-1.5 transition-all shadow-lg shadow-emerald-950/40"
             title="Launch Universal Customer Onboarding Wizard (Phase 8)"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
@@ -105,18 +112,70 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
           </button>
         )}
 
-        {/* Switch to Curriculum Flow (School ERP) button */}
         <button
           onClick={onSwitchToFlowApp}
-          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-indigo-300 flex items-center gap-1.5 transition-all shadow-sm"
+          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-indigo-300 hidden md:flex items-center gap-1.5 transition-all shadow-sm"
           title="Switch to Curriculum Flow (School Academic ERP)"
         >
           <span>Curriculum Flow</span>
           <ArrowRight className="w-3.5 h-3.5 text-indigo-400" />
         </button>
 
-        {/* Real-time PWA Sync Indicator */}
         <PwaSyncIndicator appType="curriculum_server" />
+
+        {admin && (
+          <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
+            <div className="hidden sm:flex flex-col items-end leading-tight max-w-[180px]">
+              <span className="text-xs font-semibold text-white truncate max-w-full" title={admin.email}>
+                {admin.email}
+              </span>
+              <span className="text-[10px] font-mono text-purple-300 flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-purple-400" />
+                <span>{primaryRole}</span>
+                {admin.googleLinked && <span className="text-emerald-400">· Google SSO</span>}
+              </span>
+            </div>
+
+            {adminSession?.authMethod === 'google_oidc' && !admin.googleLinked && onLinkGoogle && (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={onLinkGoogle}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
+                title="Link Google account"
+              >
+                <Link2 className="w-3.5 h-3.5 text-purple-400" />
+                <span className="hidden xl:inline">Link Google</span>
+              </button>
+            )}
+
+            {adminSession?.authMethod === 'google_oidc' && admin.googleLinked && onUnlinkGoogle && (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={onUnlinkGoogle}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-300 flex items-center gap-1 transition-colors cursor-pointer"
+                title="Unlink Google identity (revokes active Google sessions)"
+              >
+                <Unlink className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden xl:inline">Unlink Google</span>
+              </button>
+            )}
+
+            {onLogout && (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={onLogout}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-800/70 text-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Sign out of Administration Plane"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );

@@ -28,6 +28,18 @@ export interface AuthorizationMiddlewareDependencies {
   signingConfigured: () => boolean;
   authorization: () => AuthorizationSource;
   platformAdministratorAllowed?: (email: string) => boolean;
+  resolvePlatformSessionCookie?: (cookieHeader: string | undefined) => Promise<{
+    sessionId: string;
+    adminId: string;
+    email: string;
+    roles: readonly string[];
+    permissions: readonly string[];
+    surface?: 'curriculum_server' | 'curriculum_flow';
+    centralSessionGroupId?: string;
+    canAccessCurriculumServer?: boolean;
+    canAccessCurriculumFlow?: boolean;
+  } | null>;
+  assertPlatformSessionActive?: (sessionId: string) => Promise<boolean>;
   privilegedMfaVerifier?: () => PrivilegedMfaAssuranceVerifier;
   internalServiceKey?: () => string | undefined;
   internalServiceAudience?: () => string | undefined;
@@ -212,14 +224,53 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
   };
 
   // Platform administrators are never tenant users and never hold tenant roles.
-  const platformAdministrator: RequestHandler = (req, res, next) => {
-    authenticated(req, res, () => {
+  const platformAdministrator: RequestHandler = async (req, res, next) => {
+    const token = bearer(req);
+    if (!token && deps.resolvePlatformSessionCookie) {
+      try {
+        const cookieSession = await deps.resolvePlatformSessionCookie(req.headers.cookie);
+        if (
+          cookieSession &&
+          cookieSession.canAccessCurriculumServer !== false &&
+          cookieSession.roles.includes(PLATFORM_ADMIN_ROLE)
+        ) {
+          (req as any).trustedTenantContext = {
+            tenantId: 'platform-control-plane',
+            role: PLATFORM_ADMIN_ROLE,
+            email: cookieSession.email,
+            userId: cookieSession.adminId,
+            sessionId: cookieSession.sessionId,
+            issuer: 'CurriculumServer-ControlPlane',
+            audience: 'platform-control-plane',
+            tokenSignature: 'cookie-session-verified'
+          };
+          (req as any).platformAdminSession = cookieSession;
+          next();
+          return;
+        }
+        if (cookieSession) {
+          reject(req, res, 403, 'SUPER_ADMIN_REQUIRED', 'Platform super-administrator authorization is required.');
+          return;
+        }
+      } catch {
+        reject(req, res, 401, 'UNAUTHENTICATED', 'Administration Plane session is invalid, expired, or revoked.');
+        return;
+      }
+    }
+
+    authenticated(req, res, async () => {
       const verification = (req as any).verifiedToken;
       const email = verification.context.email;
+      const sessionId = verification.context.sessionId as string | undefined;
       let allowed = false;
       try {
-        allowed = Boolean(email && isPlatformAdminTokenContext(verification.context) &&
-          deps.platformAdministratorAllowed?.(email));
+        if (email && isPlatformAdminTokenContext(verification.context)) {
+          if (sessionId && deps.assertPlatformSessionActive) {
+            allowed = await deps.assertPlatformSessionActive(sessionId);
+          } else {
+            allowed = Boolean(deps.platformAdministratorAllowed?.(email));
+          }
+        }
       } catch {
         allowed = false;
       }
@@ -231,6 +282,99 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       next();
     });
   };
+
+  /**
+   * Independent Central IAM authorization guard for Curriculum Flow administrative
+   * and operational endpoints (provisioning, tenant configuration, feature provisioning,
+   * operational monitoring).
+   *
+   * Security guarantees:
+   *  - Accepts first-party HttpOnly `cs_admin_session` cookie (preferred) OR verified
+   *    Central IAM platform-admin Bearer token.
+   *  - Strictly rejects school-instance SIRAT tenant tokens (`403 PLATFORM_ADMIN_REQUIRED`).
+   *  - Strictly rejects Curriculum Server-only admins without Flow permissions (`403 FLOW_ACCESS_FORBIDDEN`).
+   *  - Enforces every required `flow.*` permission independently unless `super_admin` / `platform.control_plane.all`.
+   */
+  const curriculumFlowAdministrator = (requiredPermissions: readonly string[] = []): RequestHandler =>
+    async (req, res, next) => {
+      const token = bearer(req);
+      if (!token && deps.resolvePlatformSessionCookie) {
+        try {
+          const cookieSession = await deps.resolvePlatformSessionCookie(req.headers.cookie);
+          if (cookieSession) {
+            const isSuperAdmin =
+              cookieSession.roles.includes(PLATFORM_ADMIN_ROLE) ||
+              cookieSession.permissions.includes('platform.control_plane.all');
+            const canAccessFlow =
+              cookieSession.canAccessCurriculumFlow === true ||
+              isSuperAdmin ||
+              cookieSession.permissions.some(p => p.startsWith('flow.'));
+            const hasAllRequired =
+              isSuperAdmin ||
+              requiredPermissions.every(perm => cookieSession.permissions.includes(perm));
+
+            if (!canAccessFlow || !hasAllRequired) {
+              reject(
+                req,
+                res,
+                403,
+                'FLOW_ACCESS_FORBIDDEN',
+                'Central IAM authorization for this Curriculum Flow operation is required.'
+              );
+              return;
+            }
+            (req as any).trustedTenantContext = {
+              tenantId: 'platform-control-plane',
+              role: isSuperAdmin ? PLATFORM_ADMIN_ROLE : cookieSession.roles[0] || 'platform_operator',
+              email: cookieSession.email,
+              userId: cookieSession.adminId,
+              sessionId: cookieSession.sessionId,
+              issuer: 'CurriculumServer-ControlPlane',
+              audience: 'platform-control-plane',
+              tokenSignature: 'cookie-session-verified'
+            };
+            (req as any).platformAdminSession = cookieSession;
+            next();
+            return;
+          }
+        } catch {
+          reject(req, res, 401, 'UNAUTHENTICATED', 'Curriculum Flow administrative session is invalid, expired, or revoked.');
+          return;
+        }
+      }
+
+      authenticated(req, res, async () => {
+        const verification = (req as any).verifiedToken;
+        const email = verification.context.email;
+        const sessionId = verification.context.sessionId as string | undefined;
+        if (!email || !isPlatformAdminTokenContext(verification.context)) {
+          reject(
+            req,
+            res,
+            403,
+            'PLATFORM_ADMIN_REQUIRED',
+            'Central IAM platform administrator authorization is required for Curriculum Flow operations.'
+          );
+          return;
+        }
+        let allowed = false;
+        try {
+          if (sessionId && deps.assertPlatformSessionActive) {
+            allowed = await deps.assertPlatformSessionActive(sessionId);
+          } else {
+            allowed = Boolean(deps.platformAdministratorAllowed?.(email));
+          }
+        } catch {
+          allowed = false;
+        }
+        if (!allowed) {
+          reject(req, res, 403, 'FLOW_ACCESS_FORBIDDEN', 'Curriculum Flow administrative authorization is required.');
+          return;
+        }
+        (req as any).trustedTenantContext = createVerifiedTenantPrincipal(verification);
+        next();
+      });
+    };
 
   const internalService: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
     const identityTokenHeader = req.headers['x-serverless-authorization'];
@@ -318,6 +462,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     requireResourcePermission,
     tenantAdministrator,
     platformAdministrator,
+    curriculumFlowAdministrator,
     requirePrivilegedMfa,
     internalService
   };

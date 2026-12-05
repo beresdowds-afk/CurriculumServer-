@@ -36,6 +36,7 @@ interface CurriculumFlowPublicHomeProps {
   onOpenWorkspaceTab?: (tab: string) => void;
   onOpenUniversalOnboarding?: () => void;
   onSwitchToServer: () => void;
+  onOpenFlowAdminConsole?: () => void;
   initialFooter?: LandingFooterConfig;
 }
 
@@ -45,6 +46,7 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
   onOpenWorkspaceTab,
   onOpenUniversalOnboarding,
   onSwitchToServer,
+  onOpenFlowAdminConsole,
   initialFooter
 }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('principal');
@@ -183,6 +185,16 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
               <span>Platform SaaS</span>
               <ExternalLink className="w-3.5 h-3.5 text-purple-400" />
             </button>
+            {onOpenFlowAdminConsole && (
+              <button
+                type="button"
+                onClick={onOpenFlowAdminConsole}
+                className="hidden md:flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-300 hover:text-white bg-teal-950/60 hover:bg-teal-900/70 border border-teal-800/70 rounded-xl transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-teal-400" />
+                <span>Flow Admin SSO</span>
+              </button>
+            )}
             <a
               href="#portal-login"
               onClick={(e) => scrollToSection(e, 'portal-login')}

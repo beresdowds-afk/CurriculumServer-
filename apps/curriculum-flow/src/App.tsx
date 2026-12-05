@@ -51,13 +51,21 @@ import {
 import { INITIAL_SCHOOL_BRAND } from '../../../src/data/brandManagementData';
 import { UserProfile, SubjectCurriculum, UserRole } from '../../../src/types';
 import { NERDC_SUBJECTS_DATABASE } from '../../../src/data/nerdcDatabase';
-import { unifiedApiClient, type AuthenticatedSessionClaims } from '../../../src/services/unifiedApiClient';
+import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAuthSessionResponse } from '../../../src/services/unifiedApiClient';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
 import { SchoolRegistrationWizard } from '../../../src/components/SchoolRegistrationWizard';
+import { CurriculumFlowAdminLoginGate } from './components/CurriculumFlowAdminLoginGate';
+import { CurriculumFlowOperationsConsole } from './components/CurriculumFlowOperationsConsole';
+import { Loader2 } from 'lucide-react';
 
 export const CurriculumFlowApp: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_workspace'>('public_homepage');
+  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_workspace' | 'flow_admin'>('public_homepage');
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
+  const [flowAdminSession, setFlowAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
+  const [isCheckingFlowAuth, setIsCheckingFlowAuth] = useState(true);
+  const [flowAuthErrorCode, setFlowAuthErrorCode] = useState<string | null>(null);
+  const [flowAuthNotice, setFlowAuthNotice] = useState<string | null>(null);
+  const [isFlowAuthBusy, setIsFlowAuthBusy] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile>(MOCK_USERS[0]); // Default: Principal Dr. Mustapha
   const [activeTab, setActiveTab] = useState<FlowNavTab>('command_center');
   const [schoolBrand, setSchoolBrand] = useState(INITIAL_SCHOOL_BRAND);
@@ -113,6 +121,23 @@ export const CurriculumFlowApp: React.FC = () => {
 
 const handleHash = () => {
   const hash = window.location.hash.replace('#/', '').replace('#', '');
+
+  // Protected Curriculum Flow administrative/operations hashes require Central IAM Google SSO
+  const flowAdminHashes = [
+    'flow_admin',
+    'flow-admin',
+    'flow_operations',
+    'provisioning',
+    'flow_provisioning',
+    'tenant_config',
+    'feature_provisioning',
+    'platform_monitoring'
+  ];
+
+  if (flowAdminHashes.includes(hash)) {
+    setViewMode('flow_admin');
+    return;
+  }
 
   // These hashes belong to the public landing page.
   const publicLandingAnchors = [
@@ -225,6 +250,71 @@ const handleHash = () => {
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
 
+  // Restore server-verified Curriculum Flow Central IAM session & redeem single-use cross-surface handoff codes
+  useEffect(() => {
+    let isMounted = true;
+    const params = new URLSearchParams(window.location.search);
+    const handoffCode = params.get('handoff_code');
+    const handoffReturn = params.get('handoff_return');
+    const callbackError = params.get('auth_error');
+    const ssoOk = params.get('sso');
+
+    if (handoffCode || callbackError || ssoOk || handoffReturn) {
+      if (callbackError) {
+        setFlowAuthErrorCode(callbackError);
+        setViewMode('flow_admin');
+      } else if (handoffCode || ssoOk === 'ok') {
+        setViewMode('flow_admin');
+      }
+      params.delete('handoff_code');
+      params.delete('handoff_return');
+      params.delete('auth_error');
+      params.delete('sso');
+      const cleanedQuery = params.toString();
+      const targetHash = handoffReturn && handoffReturn.startsWith('/#/')
+        ? handoffReturn.slice(1)
+        : window.location.hash || (handoffCode || callbackError || ssoOk ? '#/flow_admin' : '');
+      const nextUrl = `${window.location.pathname}${cleanedQuery ? `?${cleanedQuery}` : ''}${targetHash}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+
+    const initializeFlowAuth = async () => {
+      try {
+        if (handoffCode) {
+          const exchanged = await unifiedApiClient.exchangePlatformCrossSurfaceHandoff(
+            handoffCode,
+            'curriculum_flow'
+          );
+          if (!isMounted) return;
+          setFlowAdminSession(exchanged);
+          setFlowAuthErrorCode(null);
+          setFlowAuthNotice(null);
+          return;
+        }
+        const session = await unifiedApiClient.getPlatformAuthSession('curriculum_flow');
+        if (!isMounted) return;
+        setFlowAdminSession(session);
+      } catch (err: any) {
+        if (!isMounted) return;
+        if (err?.code) {
+          setFlowAuthErrorCode(err.code);
+        }
+        setFlowAdminSession({
+          authenticated: false,
+          authDomain: 'curriculum_server_administration_plane',
+          surface: 'curriculum_flow'
+        });
+      } finally {
+        if (isMounted) setIsCheckingFlowAuth(false);
+      }
+    };
+
+    void initializeFlowAuth();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   const handleSelectTab = (tab: FlowNavTab) => {
     setActiveTab(tab);
     window.location.hash = `#/${tab}`;
@@ -279,6 +369,91 @@ const handleHash = () => {
     setActiveApplication('curriculum_server');
   };
 
+  const handleOpenFlowAdminConsole = () => {
+    setViewMode('flow_admin');
+    window.location.hash = '#/flow_admin';
+  };
+
+  const handleFlowAdminLogout = async () => {
+    setIsFlowAuthBusy(true);
+    try {
+      await unifiedApiClient.logoutPlatformSession('all_surfaces');
+    } finally {
+      setFlowAdminSession({
+        authenticated: false,
+        authDomain: 'curriculum_server_administration_plane',
+        surface: 'curriculum_flow',
+        googleSsoConfigured: flowAdminSession?.googleSsoConfigured
+      });
+      setFlowAuthErrorCode(null);
+      setFlowAuthNotice('Signed out across both Curriculum Flow and Curriculum Server.');
+      setIsFlowAuthBusy(false);
+    }
+  };
+
+  const handleHandoffToServerPlane = async () => {
+    if (flowAdminSession?.authenticated && flowAdminSession.administrator?.canAccessCurriculumServer) {
+      try {
+        const isProdFlowHost =
+          typeof window !== 'undefined' &&
+          window.location.hostname.toLowerCase().includes('curriculumflow');
+        if (isProdFlowHost) {
+          const handoff = await unifiedApiClient.createPlatformCrossSurfaceHandoff(
+            'curriculum_server',
+            '/#/platform_overview'
+          );
+          if (handoff?.redirectUrl) {
+            window.location.assign(handoff.redirectUrl);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to local domain router switch when running single-origin dev preview
+      }
+    }
+    setActiveApplication('curriculum_server');
+  };
+
+  if (viewMode === 'flow_admin') {
+    if (isCheckingFlowAuth) {
+      return (
+        <div className="min-h-screen w-full bg-slate-950 text-slate-300 flex items-center justify-center gap-3 text-sm">
+          <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+          <span>Verifying Curriculum Flow Central IAM session...</span>
+        </div>
+      );
+    }
+
+    const isAuthorizedFlowAdmin = Boolean(
+      flowAdminSession?.authenticated &&
+        flowAdminSession.administrator?.canAccessCurriculumFlow !== false
+    );
+
+    if (!isAuthorizedFlowAdmin) {
+      return (
+        <CurriculumFlowAdminLoginGate
+          initialErrorCode={flowAuthErrorCode}
+          noticeMessage={flowAuthNotice}
+          googleSsoConfigured={flowAdminSession?.googleSsoConfigured}
+          returnTo="/#/flow_admin"
+          onBackToHomepage={handleViewPublicHomepage}
+          onOpenSchoolWorkspace={() => handleOpenWorkspaceTab('command_center')}
+        />
+      );
+    }
+
+    return (
+      <CurriculumFlowOperationsConsole
+        session={flowAdminSession!}
+        onLogout={handleFlowAdminLogout}
+        onSwitchToServerPlane={handleHandoffToServerPlane}
+        onOpenSchoolWorkspace={() => handleOpenWorkspaceTab('command_center')}
+        onViewPublicHomepage={handleViewPublicHomepage}
+        isAuthBusy={isFlowAuthBusy}
+      />
+    );
+  }
+
   if (viewMode === 'public_homepage') {
     return (
       <div className="relative w-full min-h-screen bg-slate-950">
@@ -302,6 +477,7 @@ const handleHash = () => {
           }}
           onOpenUniversalOnboarding={() => setIsOnboardingModalOpen(true)}
           onSwitchToServer={handleSwitchToServer}
+          onOpenFlowAdminConsole={handleOpenFlowAdminConsole}
         />
 
         {isOnboardingModalOpen && (
@@ -335,6 +511,7 @@ const handleHash = () => {
           currentUser={currentUser}
           onChangeUserRole={setCurrentUser}
           onSwitchToServerApp={handleSwitchToServer}
+          onOpenFlowAdminConsole={handleOpenFlowAdminConsole}
           onViewPublicHomepage={handleViewPublicHomepage}
           schoolName={schoolBrand.schoolName}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}

@@ -17,6 +17,7 @@ interface CurriculumFlowHeaderProps {
   currentUser: UserProfile;
   onChangeUserRole: (user: UserProfile) => void;
   onSwitchToServerApp: () => void;
+  onOpenFlowAdminConsole?: () => void;
   onViewPublicHomepage?: () => void;
   schoolName: string;
   onToggleSidebar?: () => void;
@@ -27,6 +28,7 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
   currentUser,
   onChangeUserRole,
   onSwitchToServerApp,
+  onOpenFlowAdminConsole,
   onViewPublicHomepage,
   schoolName,
   onToggleSidebar,
@@ -63,6 +65,18 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
             title="View Public Education Homepage"
           >
             <span>Public Education Home</span>
+          </button>
+        )}
+
+        {onOpenFlowAdminConsole && (
+          <button
+            type="button"
+            onClick={onOpenFlowAdminConsole}
+            className="px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 border border-teal-200 dark:border-teal-800/70 text-xs font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+            title="Sign in to Curriculum Flow Operations Plane via Google SSO"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            <span className="hidden md:inline">Flow Admin SSO</span>
           </button>
         )}
 

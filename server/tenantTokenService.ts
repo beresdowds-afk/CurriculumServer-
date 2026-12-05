@@ -62,10 +62,16 @@ export class ServerTenantTokenService {
   static issuePlatformAdminToken(
     email: string,
     ttlSeconds = PLATFORM_TOKEN_TTL_SECONDS,
-    verifiedMfaAssurance?: import('../src/services/tenantSecurityContext').VerifiedMfaAssuranceClaim
+    verifiedMfaAssurance?: import('../src/services/tenantSecurityContext').VerifiedMfaAssuranceClaim,
+    options?: {
+      sessionId?: string;
+      adminId?: string;
+      allowNonAllowlistedVerifiedCentralIam?: boolean;
+    }
   ): string {
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-    if (!normalizedEmail || !isPlatformAdminEmail(normalizedEmail)) {
+    const allowedViaCentralIam = options?.allowNonAllowlistedVerifiedCentralIam === true;
+    if (!normalizedEmail || (!allowedViaCentralIam && !isPlatformAdminEmail(normalizedEmail))) {
       throw new Error('Platform administrator is not allowlisted.');
     }
     if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > PLATFORM_TOKEN_TTL_SECONDS) {
@@ -91,7 +97,7 @@ export class ServerTenantTokenService {
       schoolName: 'Curriculum Server Control Plane',
       subscriptionTier: 'platform',
       status: 'active'
-    }, 'super_admin', ttlSeconds, normalizedEmail, undefined, undefined, undefined, undefined, verifiedMfaAssurance);
+    }, 'super_admin', ttlSeconds, normalizedEmail, options?.adminId, options?.sessionId, undefined, undefined, verifiedMfaAssurance);
   }
 
   private static issueToken(

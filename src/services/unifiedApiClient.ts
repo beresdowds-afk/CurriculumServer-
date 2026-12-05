@@ -102,6 +102,96 @@ export interface AuthenticatedSessionClaims {
   expiresAt: number;
 }
 
+export type PlatformAdminSurfaceKey = 'curriculum_server' | 'curriculum_flow';
+
+export interface PlatformAdminAuthSessionResponse {
+  authenticated: boolean;
+  authDomain: 'curriculum_server_administration_plane';
+  surface?: PlatformAdminSurfaceKey;
+  centralSessionGroupId?: string;
+  authorizedSurfaces?: readonly PlatformAdminSurfaceKey[];
+  googleSsoConfigured?: boolean;
+  sessionId?: string;
+  authMethod?: 'google_oidc' | 'security_key';
+  expiresAt?: string;
+  idleExpiresAt?: string;
+  returnTo?: string;
+  administrator?: {
+    id: string;
+    email: string;
+    fullName: string;
+    status: 'active' | 'suspended' | 'revoked';
+    roles: string[];
+    permissions: string[];
+    flowPermissions?: string[];
+    isSuperAdmin: boolean;
+    canAccessCurriculumServer?: boolean;
+    canAccessCurriculumFlow?: boolean;
+    googleLinked: boolean;
+    googleEmail?: string | null;
+  };
+  controlPlaneToken?: string;
+}
+
+export interface PlatformGoogleStartResponse {
+  authorizationUrl: string;
+  expiresAt: string;
+  intent: 'login' | 'link';
+  surface?: PlatformAdminSurfaceKey;
+  targetOrigin?: string;
+}
+
+export interface PlatformCrossSurfaceHandoffResponse {
+  handoffCode: string;
+  sourceSurface: PlatformAdminSurfaceKey;
+  targetSurface: PlatformAdminSurfaceKey;
+  targetOrigin: string;
+  returnTo: string;
+  redirectUrl: string;
+  expiresAt: string;
+}
+
+export interface CurriculumFlowAdminOverviewResponse {
+  surface: 'curriculum_flow';
+  authority: 'central_iam';
+  operator: {
+    adminId: string;
+    email: string;
+    roles: string[];
+    permissions: string[];
+  };
+  provisioningReady: boolean;
+  databaseConnected: boolean;
+  migrationIntegrity: {
+    verified: boolean;
+    appliedCount?: number;
+    expectedCount?: number;
+    status?: string;
+  };
+  timestamp: string;
+}
+
+export interface CurriculumFlowProvisioningStatusResponse {
+  surface: 'curriculum_flow';
+  provisioning: {
+    executionAvailable?: boolean;
+    invitationDeliveryAvailable?: boolean;
+    ready?: boolean;
+    reason?: string;
+  };
+  database: {
+    configured?: boolean;
+    connectionVerified?: boolean;
+  };
+  migrationIntegrity: {
+    verified: boolean;
+    appliedCount?: number;
+    expectedCount?: number;
+    status?: string;
+  };
+  timestamp: string;
+}
+
 class UnifiedApiClient {
   private static instance: UnifiedApiClient;
   private baseUrl: string;
@@ -145,6 +235,15 @@ class UnifiedApiClient {
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage?.setItem('cf_school_flow_jwt', token);
+      } catch {}
+    }
+  }
+
+  public clearControlPlaneToken() {
+    this.controlPlaneToken = null;
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.removeItem('cf_control_plane_jwt');
       } catch {}
     }
   }
@@ -237,6 +336,7 @@ class UnifiedApiClient {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Correlation-ID': correlationId,
+      'X-Requested-With': 'fetch',
       ...sanitizedHeaders
     };
 
@@ -258,6 +358,7 @@ class UnifiedApiClient {
     try {
       const response = await fetch(url, {
         ...options,
+        credentials: options.credentials ?? 'include',
         headers
       });
 
@@ -390,6 +491,141 @@ class UnifiedApiClient {
     );
     if (res.data?.token) {
       this.setControlPlaneToken(res.data.token);
+    }
+    return res.data;
+  }
+
+  public async getPlatformAuthSession(
+    surface?: PlatformAdminSurfaceKey
+  ): Promise<PlatformAdminAuthSessionResponse> {
+    const query = surface ? `?surface=${encodeURIComponent(surface)}` : '';
+    const res = await this.request<{ success: boolean; data: PlatformAdminAuthSessionResponse }>(
+      `/api/v1/platform/auth/session${query}`,
+      { method: 'GET' },
+      'none'
+    );
+    if (res.data?.authenticated && res.data.controlPlaneToken) {
+      this.setControlPlaneToken(res.data.controlPlaneToken);
+    }
+    return res.data;
+  }
+
+  public async startPlatformGoogleSso(
+    returnTo = '/#/platform_overview',
+    surface: PlatformAdminSurfaceKey = 'curriculum_server',
+    targetOrigin?: string
+  ): Promise<PlatformGoogleStartResponse> {
+    const qs = new URLSearchParams({ mode: 'json', returnTo, surface });
+    if (targetOrigin) {
+      qs.set('targetOrigin', targetOrigin);
+    }
+    const res = await this.request<{ success: boolean; data: PlatformGoogleStartResponse }>(
+      `/api/v1/platform/auth/google/start?${qs.toString()}`,
+      { method: 'GET' },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async createPlatformCrossSurfaceHandoff(
+    targetSurface: PlatformAdminSurfaceKey,
+    returnTo?: string,
+    targetOrigin?: string
+  ): Promise<PlatformCrossSurfaceHandoffResponse> {
+    const res = await this.request<{ success: boolean; data: PlatformCrossSurfaceHandoffResponse }>(
+      '/api/v1/platform/auth/handoff/create',
+      {
+        method: 'POST',
+        body: JSON.stringify({ targetSurface, returnTo, targetOrigin })
+      },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async exchangePlatformCrossSurfaceHandoff(
+    handoffCode: string,
+    targetSurface?: PlatformAdminSurfaceKey
+  ): Promise<PlatformAdminAuthSessionResponse> {
+    const res = await this.request<{ success: boolean; data: PlatformAdminAuthSessionResponse }>(
+      '/api/v1/platform/auth/handoff/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify({ handoffCode, targetSurface })
+      },
+      'none'
+    );
+    if (res.data?.authenticated && res.data.controlPlaneToken) {
+      this.setControlPlaneToken(res.data.controlPlaneToken);
+    }
+    return res.data;
+  }
+
+  public async refreshPlatformAuthSession(): Promise<PlatformAdminAuthSessionResponse> {
+    const res = await this.request<{ success: boolean; data: PlatformAdminAuthSessionResponse }>(
+      '/api/v1/platform/auth/refresh',
+      { method: 'POST', body: JSON.stringify({}) },
+      'none'
+    );
+    if (res.data?.authenticated && res.data.controlPlaneToken) {
+      this.setControlPlaneToken(res.data.controlPlaneToken);
+    }
+    return res.data;
+  }
+
+  public async logoutPlatformSession(
+    scope: 'all_surfaces' | 'current_surface' = 'all_surfaces'
+  ): Promise<{ loggedOut: true; revokedSessionId?: string; revokedCount?: number; scope?: string }> {
+    try {
+      const res = await this.request<{
+        success: boolean;
+        data: { loggedOut: true; revokedSessionId?: string; revokedCount?: number; scope?: string };
+      }>(
+        '/api/v1/platform/auth/logout',
+        { method: 'POST', body: JSON.stringify({ scope }) },
+        'none'
+      );
+      return res.data;
+    } finally {
+      this.clearControlPlaneToken();
+    }
+  }
+
+  public async getCurriculumFlowAdminOverview(): Promise<CurriculumFlowAdminOverviewResponse> {
+    const res = await this.request<{ success: boolean; data: CurriculumFlowAdminOverviewResponse }>(
+      '/api/v1/flow/admin/overview',
+      { method: 'GET' },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async getCurriculumFlowProvisioningStatus(): Promise<CurriculumFlowProvisioningStatusResponse> {
+    const res = await this.request<{ success: boolean; data: CurriculumFlowProvisioningStatusResponse }>(
+      '/api/v1/flow/admin/provisioning-status',
+      { method: 'GET' },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async startPlatformGoogleLink(returnTo = '/#/iam_governance'): Promise<PlatformGoogleStartResponse> {
+    const res = await this.request<{ success: boolean; data: PlatformGoogleStartResponse }>(
+      '/api/v1/platform/auth/google/link/start',
+      { method: 'POST', body: JSON.stringify({ returnTo }) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async unlinkPlatformGoogleIdentity(reason = 'self_service_unlink'): Promise<{ unlinked: boolean; revokedSessions: number }> {
+    const res = await this.request<{ success: boolean; data: { unlinked: boolean; revokedSessions: number } }>(
+      '/api/v1/platform/auth/google/unlink',
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      'none'
+    );
+    if (res.data?.unlinked) {
+      this.clearControlPlaneToken();
     }
     return res.data;
   }

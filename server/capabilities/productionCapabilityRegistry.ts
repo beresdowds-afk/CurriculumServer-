@@ -1796,6 +1796,104 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     state: 'ready'
   },
   {
+    id: 'platform_admin_google_sso_public',
+    description: 'Shared Curriculum Server Administration Plane & Curriculum Flow Google OAuth 2.0 / OIDC SSO handshake, callback verification, single-use cross-surface handoff exchange, session restoration, refresh-token rotation, and cross-surface logout endpoints.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/platform/auth/google/start',
+          '/platform/auth/google/callback',
+          '/platform/auth/google/callback/',
+          '/platform/auth/session'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/platform/auth/handoff/exchange',
+          '/platform/auth/refresh',
+          '/platform/auth/logout'
+        )
+      }
+    ],
+    requiredRepositories: ['PlatformAdminGoogleSsoService'],
+    requiredMigrations: [8, 10, 65, 66],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/authorization/platformAdminGoogleSso.test.ts'],
+    readinessEvidence: [
+      'google_oidc_pkce_s256_jwks_verification',
+      'central_iam_independent_dual_surface_authorization',
+      'short_lived_single_use_cross_surface_handoff_codes',
+      'http_only_session_and_refresh_token_rotation',
+      'strict_separation_from_school_sirat_auth'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'platform_admin_google_sso_management',
+    description: 'Authenticated shared Administration Plane & Curriculum Flow Google identity linking, unlinking, cross-surface handoff issuance, centralized session revocation, and correlated authentication audit inspection.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact('/platform/auth/audit')
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/platform/auth/handoff/create',
+          '/platform/auth/google/link/start',
+          '/platform/auth/google/unlink',
+          '/platform/auth/sessions/revoke'
+        )
+      }
+    ],
+    requiredRepositories: ['PlatformAdminGoogleSsoService'],
+    requiredMigrations: [8, 10, 65, 66],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'central_iam_platform_admin', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/authorization/platformAdminGoogleSso.test.ts'],
+    readinessEvidence: [
+      'explicit_one_to_one_google_identity_linking',
+      'cross_surface_central_revocation_and_append_only_audit_log'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'curriculum_flow_admin_operations',
+    description: 'Curriculum Flow administrative and operational surface endpoints for provisioning status, tenant configuration overview, and feature provisioning evaluation protected by Central IAM Flow authorization.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/flow/admin/overview',
+          '/flow/admin/provisioning-status'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact('/flow/admin/feature-flags/evaluate')
+      }
+    ],
+    requiredRepositories: ['PlatformAdminGoogleSsoService'],
+    requiredMigrations: [8, 10, 65, 66],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'central_iam_curriculum_flow_admin',
+      permissions: ['flow.admin.access', 'flow.monitoring.read', 'flow.features.manage']
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/authorization/platformAdminGoogleSso.test.ts'],
+    readinessEvidence: [
+      'independent_central_iam_curriculum_flow_rbac',
+      'server_only_admins_and_sirat_tokens_rejected_from_flow_admin'
+    ],
+    state: 'ready'
+  },
+  {
     id: 'central_iam_school_ownership_authority',
     description: 'Curriculum Server Central IAM authoritative School Ownership Registry, legal entity and representative verification, evidence vault isolation, short-lived signed ownership assertions, principal and ICT staff appointment authority chain, formal ownership transfers, and revocation propagation.',
     routes: [

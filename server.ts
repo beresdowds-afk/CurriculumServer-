@@ -132,6 +132,17 @@ import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/a
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
 import { createSiratAuthRouter } from './server/authorization/siratRoutes';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  InMemoryPlatformAdminAuthStore,
+  PlatformAdminGoogleSsoService,
+  PostgresPlatformAdminAuthStore,
+  loadConfiguredPlatformAdminAccountsFromEnv
+} from './server/authorization/platformAdminGoogleSsoService';
+import {
+  createPlatformAdminGoogleSsoRouter,
+  parseCookies
+} from './server/authorization/platformAdminGoogleSsoRoutes';
 import { createCentralOwnershipRouter } from './server/authorization/centralOwnershipRoutes';
 import { createHrManagementRouter } from './server/hr/routes';
 import { CmagEventHooks } from './server/messaging/eventHooks';
@@ -178,6 +189,7 @@ dotenv.config();
 TamperEvidentAuditService.setServerBackend(serverAuditLedger);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 const getCustomerOnboardingManager = () => CustomerOnboardingManager.getInstance();
 const getSchoolProvisioningRepository = () => new SchoolProvisioningRepository(postgresRuntime.getPool());
@@ -548,11 +560,53 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
   }
 }
 
+let cachedPlatformAdminSsoService: PlatformAdminGoogleSsoService | undefined;
+function getPlatformAdminGoogleSsoService(): PlatformAdminGoogleSsoService {
+  if (cachedPlatformAdminSsoService) return cachedPlatformAdminSsoService;
+  if (postgresRuntime.configured) {
+    cachedPlatformAdminSsoService = new PlatformAdminGoogleSsoService({
+      store: new PostgresPlatformAdminAuthStore(postgresRuntime.getPool())
+    });
+  } else {
+    const store = new InMemoryPlatformAdminAuthStore();
+    for (const admin of loadConfiguredPlatformAdminAccountsFromEnv(process.env)) {
+      store.upsertAdmin(admin);
+    }
+    cachedPlatformAdminSsoService = new PlatformAdminGoogleSsoService({ store });
+  }
+  return cachedPlatformAdminSsoService;
+}
+
 const authorizationMiddleware = createAuthorizationMiddleware({
   verifyToken: token => ServerTenantTokenService.verifyTenantToken(token),
   signingConfigured: hasSecureControlPlaneSecret,
   authorization: () => new AuthorizationRepository(postgresRuntime.getPool()),
   platformAdministratorAllowed: isPlatformAdminEmail,
+  resolvePlatformSessionCookie: async cookieHeader => {
+    const cookies = parseCookies(cookieHeader);
+    const sessionToken = cookies[ADMIN_SESSION_COOKIE_NAME];
+    if (!sessionToken) return null;
+    const validated = await getPlatformAdminGoogleSsoService().validateSessionToken(sessionToken);
+    return {
+      sessionId: validated.session.id,
+      adminId: validated.administrator.id,
+      email: validated.administrator.email,
+      roles: validated.administrator.centralIamRoles,
+      permissions: validated.administrator.centralIamPermissions,
+      surface: validated.session.surface,
+      centralSessionGroupId: validated.session.centralSessionGroupId,
+      canAccessCurriculumServer: validated.publicView.administrator.canAccessCurriculumServer,
+      canAccessCurriculumFlow: validated.publicView.administrator.canAccessCurriculumFlow
+    };
+  },
+  assertPlatformSessionActive: async sessionId => {
+    try {
+      const { administrator } = await getPlatformAdminGoogleSsoService().assertSessionIdActive(sessionId);
+      return administrator.centralIamRoles.includes('super_admin');
+    } catch {
+      return false;
+    }
+  },
   internalServiceAudience: () => process.env.INTERNAL_SERVICE_AUDIENCE,
   authorizedInternalCallers: () => (process.env.INTERNAL_SERVICE_CALLERS || '')
     .split(',').map(email => email.trim().toLowerCase()).filter(Boolean),
@@ -4103,6 +4157,90 @@ app.get('/api/v1/flow/status', (req: Request, res: Response) => {
   });
 });
 
+// Protected Curriculum Flow Operational & Provisioning Administration Endpoints
+// (Central IAM `curriculum_flow` surface authorization — isolated from school SIRAT)
+app.get(
+  '/api/v1/flow/admin/overview',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.admin.access']),
+  async (req: Request, res: Response) => {
+    const adminSession = (req as any).platformAdminSession as
+      | { adminId: string; email: string; roles: readonly string[]; permissions: readonly string[]; surface?: string }
+      | undefined;
+    const readiness = await inspectPlatformReadiness(
+      postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+      postgresRuntime.configured,
+      postgresRuntime.configurationFailureKind
+    );
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        authority: 'central_iam',
+        operator: {
+          adminId: adminSession?.adminId ?? (req as any).trustedTenantContext?.userId ?? 'verified',
+          email: adminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+          roles: adminSession?.roles ?? ['super_admin'],
+          permissions: adminSession?.permissions ?? ['platform.control_plane.all']
+        },
+        provisioningReady: readiness.provisioning.executionAvailable,
+        databaseConnected: readiness.database.connectionVerified,
+        migrationIntegrity: readiness.migrationIntegrity,
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
+app.get(
+  '/api/v1/flow/admin/provisioning-status',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.monitoring.read']),
+  async (_req: Request, res: Response) => {
+    const readiness = await inspectPlatformReadiness(
+      postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+      postgresRuntime.configured,
+      postgresRuntime.configurationFailureKind
+    );
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        provisioning: readiness.provisioning,
+        database: readiness.database,
+        migrationIntegrity: readiness.migrationIntegrity,
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
+app.post(
+  '/api/v1/flow/admin/feature-flags/evaluate',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.features.manage']),
+  (req: Request, res: Response) => {
+    const featureKey = typeof req.body?.featureKey === 'string' ? req.body.featureKey.trim() : '';
+    const targetTenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim() : '';
+    if (!featureKey) {
+      res.status(400).json({
+        success: false,
+        code: 'INVALID_REQUEST',
+        error: 'featureKey is required.'
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        featureKey,
+        tenantId: targetTenantId || null,
+        evaluatedBy: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+        policySource: 'central_iam_flow_governance',
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
 // -------------------------------------------------------------
 // UNIFIED BACKEND CONNECTIVITY AND INTEGRATION CONTRACT (UBCIC) APIS
 // -------------------------------------------------------------
@@ -6197,6 +6335,15 @@ app.use('/api/v1/schools/auth/refresh', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/recovery', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/register', authLoginRateLimiter);
 app.use('/api/v1', siratAuth.router);
+app.use('/api/v1/platform/auth/google', authLoginRateLimiter);
+app.use('/api/v1/platform/auth/handoff', authLoginRateLimiter);
+app.use('/api/v1/platform/auth/refresh', authLoginRateLimiter);
+app.use(
+  '/api/v1',
+  createPlatformAdminGoogleSsoRouter({
+    getService: getPlatformAdminGoogleSsoService
+  })
+);
 app.use(
   '/api/v1',
   createCentralOwnershipRouter({

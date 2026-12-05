@@ -191,6 +191,26 @@ export function createFrontendBackendProxyHandler(options: FrontendBackendProxyO
             res.setHeader(headerName, val);
           }
         }
+
+        // Preserve multiple Set-Cookie headers for HTTP-only authentication & OIDC transaction cookies
+        const setCookieValues =
+          typeof (upstreamRes.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie === 'function'
+            ? (upstreamRes.headers as Headers & { getSetCookie: () => string[] }).getSetCookie()
+            : upstreamRes.headers.get('set-cookie')
+            ? [upstreamRes.headers.get('set-cookie') as string]
+            : [];
+        if (setCookieValues.length > 0) {
+          res.setHeader('set-cookie', setCookieValues);
+        }
+
+        // Preserve safe Location header on 3xx responses (e.g. OAuth 2.0 redirects)
+        if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+          const location = upstreamRes.headers.get('location');
+          if (location && !/^\s*(?:javascript|data|vbscript):/i.test(location)) {
+            res.setHeader('location', location);
+          }
+        }
+
         res.setHeader('X-Curriculum-Proxied-By', options.sourceService);
 
         const rawPayload = Buffer.from(await upstreamRes.arrayBuffer());

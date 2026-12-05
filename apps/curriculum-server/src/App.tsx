@@ -58,13 +58,17 @@ import {
   INITIAL_SECURITY_POLICY, 
   INITIAL_IAM_AUDIT_LOGS 
 } from '../../../src/data/iamAuthData';
-import { Sparkles, Pencil, ShieldCheck, Copyright, MapPin, Mail, Phone } from 'lucide-react';
+import { Sparkles, Pencil, ShieldCheck, Copyright, MapPin, Mail, Phone, Loader2 } from 'lucide-react';
 import { TenantSchoolApp } from '../../../src/types';
-import { unifiedApiClient } from '../../../src/services/unifiedApiClient';
+import {
+  unifiedApiClient,
+  type PlatformAdminAuthSessionResponse
+} from '../../../src/services/unifiedApiClient';
 import { EditFooterModal } from '../../../src/components/EditFooterModal';
 import { homepageClient } from '../../../src/services/homepageClient';
 import { createDefaultLandingFooter } from '../../../src/data/homepageTemplatesData';
 import type { LandingFooterAppKey, LandingFooterConfig } from '../../../src/types/homepageEngine';
+import { PlatformAdminLoginGate } from './components/PlatformAdminLoginGate';
 
 export const CurriculumServerApp: React.FC = () => {
   const [viewMode, setViewMode] = useState<'public_homepage' | 'control_plane'>('public_homepage');
@@ -94,6 +98,13 @@ export const CurriculumServerApp: React.FC = () => {
     homepageClient.getCachedPlatformFooter('curriculum_flow')
   );
 
+  // Administration Plane Authentication & Session State (Google SSO + Central IAM)
+  const [adminSession, setAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [isAuthActionBusy, setIsAuthActionBusy] = useState(false);
+
   useEffect(() => {
     void homepageClient.getPlatformFooter('curriculum_server').then(setServerFooterConfig);
     void homepageClient.getPlatformFooter('curriculum_flow').then(setFlowFooterConfig);
@@ -105,8 +116,102 @@ export const CurriculumServerApp: React.FC = () => {
     };
   }, []);
 
-  // Synchronize state with authoritative unified backend
+  // Restore server-verified Administration Plane session on mount & process callback / cross-surface handoff status
   useEffect(() => {
+    let isMounted = true;
+    const params = new URLSearchParams(window.location.search);
+    const handoffCode = params.get('handoff_code');
+    const handoffReturn = params.get('handoff_return');
+    const callbackError = params.get('auth_error');
+    const googleLinked = params.get('google_linked');
+    const ssoOk = params.get('sso');
+
+    if (handoffCode || handoffReturn || callbackError || googleLinked || ssoOk) {
+      if (callbackError) {
+        setAuthErrorCode(callbackError);
+        setViewMode('control_plane');
+      } else if (googleLinked === '1') {
+        setAuthNotice('Your Google identity has been linked to your platform administrator account.');
+        setViewMode('control_plane');
+      } else if (handoffCode || ssoOk === 'ok') {
+        setViewMode('control_plane');
+      }
+      params.delete('handoff_code');
+      params.delete('handoff_return');
+      params.delete('auth_error');
+      params.delete('google_linked');
+      params.delete('sso');
+      const cleanedQuery = params.toString();
+      const targetHash =
+        handoffReturn && handoffReturn.startsWith('/#/')
+          ? handoffReturn.slice(1)
+          : window.location.hash;
+      const nextUrl = `${window.location.pathname}${cleanedQuery ? `?${cleanedQuery}` : ''}${targetHash}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+
+    const restoreSession = async () => {
+      try {
+        if (handoffCode) {
+          const exchanged = await unifiedApiClient.exchangePlatformCrossSurfaceHandoff(
+            handoffCode,
+            'curriculum_server'
+          );
+          if (!isMounted) return;
+          setAdminSession(exchanged);
+          setAuthErrorCode(null);
+          return;
+        }
+        const session = await unifiedApiClient.getPlatformAuthSession('curriculum_server');
+        if (!isMounted) return;
+        if (session?.authenticated) {
+          setAdminSession(session);
+        } else if (unifiedApiClient.isAuthenticated('control_plane')) {
+          const claims = unifiedApiClient.getControlPlaneSession();
+          setAdminSession({
+            authenticated: true,
+            authDomain: 'curriculum_server_administration_plane',
+            surface: 'curriculum_server',
+            googleSsoConfigured: session?.googleSsoConfigured,
+            authMethod: 'security_key',
+            administrator: {
+              id: 'recovery-admin',
+              email: claims?.email || 'admin@curriculumserver.local',
+              fullName: claims?.email || 'Platform Administrator',
+              status: 'active',
+              roles: [claims?.role || 'super_admin'],
+              permissions: ['platform.control_plane.all', 'platform.admin.access'],
+              isSuperAdmin: (claims?.role || 'super_admin') === 'super_admin',
+              canAccessCurriculumServer: true,
+              canAccessCurriculumFlow: (claims?.role || 'super_admin') === 'super_admin',
+              googleLinked: false
+            }
+          });
+        } else {
+          setAdminSession(session);
+        }
+      } catch (err: any) {
+        if (!isMounted) return;
+        if (err?.code) {
+          setAuthErrorCode(err.code);
+        }
+        setAdminSession({
+          authenticated: false,
+          authDomain: 'curriculum_server_administration_plane',
+          surface: 'curriculum_server'
+        });
+      } finally {
+        if (isMounted) setIsCheckingAuth(false);
+      }
+    };
+
+    void restoreSession();
+    return () => { isMounted = false; };
+  }, []);
+
+  // Synchronize state with authoritative unified backend once authenticated
+  useEffect(() => {
+    if (!adminSession?.authenticated) return;
     let isMounted = true;
     const fetchBackendData = async () => {
       try {
@@ -142,7 +247,7 @@ export const CurriculumServerApp: React.FC = () => {
     };
     fetchBackendData();
     return () => { isMounted = false; };
-  }, []);
+  }, [adminSession?.authenticated]);
 
   const handleToggleTenantStatus = async (id: string) => {
     try {
@@ -359,8 +464,76 @@ export const CurriculumServerApp: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSwitchToFlow = () => {
+  const handleSwitchToFlow = async () => {
+    if (adminSession?.authenticated && adminSession.administrator?.canAccessCurriculumFlow) {
+      const isProdServerHost =
+        typeof window !== 'undefined' &&
+        window.location.hostname.toLowerCase().includes('curriculumserver');
+      if (isProdServerHost) {
+        try {
+          const handoff = await unifiedApiClient.createPlatformCrossSurfaceHandoff(
+            'curriculum_flow',
+            '/#/flow_admin'
+          );
+          if (handoff?.redirectUrl) {
+            window.location.assign(handoff.redirectUrl);
+            return;
+          }
+        } catch {
+          // Fall through to standard navigation if handoff cannot be initiated
+        }
+      }
+    }
     setActiveApplication('curriculum_flow');
+  };
+
+  const handleLogout = async () => {
+    setIsAuthActionBusy(true);
+    try {
+      await unifiedApiClient.logoutPlatformSession('all_surfaces');
+    } finally {
+      setAdminSession({
+        authenticated: false,
+        authDomain: 'curriculum_server_administration_plane',
+        surface: 'curriculum_server',
+        googleSsoConfigured: adminSession?.googleSsoConfigured
+      });
+      setAuthErrorCode(null);
+      setAuthNotice('You have been securely signed out across Curriculum Server and Curriculum Flow.');
+      setIsAuthActionBusy(false);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    setIsAuthActionBusy(true);
+    try {
+      const started = await unifiedApiClient.startPlatformGoogleLink(`/#/${activeTab}`);
+      if (started?.authorizationUrl) {
+        window.location.assign(started.authorizationUrl);
+      }
+    } catch (err: any) {
+      setAuthErrorCode(err?.code || null);
+      setIsAuthActionBusy(false);
+    }
+  };
+
+  const handleUnlinkGoogle = async () => {
+    setIsAuthActionBusy(true);
+    try {
+      const result = await unifiedApiClient.unlinkPlatformGoogleIdentity('admin_header_unlink');
+      if (result.unlinked) {
+        setAdminSession({
+          authenticated: false,
+          authDomain: 'curriculum_server_administration_plane',
+          googleSsoConfigured: adminSession?.googleSsoConfigured
+        });
+        setAuthNotice('Google identity unlinked and active Google sessions revoked.');
+      }
+    } catch (err: any) {
+      setAuthErrorCode(err?.code || null);
+    } finally {
+      setIsAuthActionBusy(false);
+    }
   };
 
   if (viewMode === 'public_homepage') {
@@ -385,6 +558,36 @@ export const CurriculumServerApp: React.FC = () => {
     );
   }
 
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen w-full bg-[#070A0F] text-slate-300 flex items-center justify-center gap-3 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-purple-400" />
+        <span>Verifying Administration Plane session...</span>
+      </div>
+    );
+  }
+
+  if (!adminSession?.authenticated) {
+    return (
+      <PlatformAdminLoginGate
+        initialErrorCode={authErrorCode}
+        noticeMessage={authNotice}
+        googleSsoConfigured={adminSession?.googleSsoConfigured}
+        returnTo={`/#/${activeTab}`}
+        onAuthenticated={(session) => {
+          setAuthErrorCode(null);
+          setAuthNotice(null);
+          setAdminSession(session);
+        }}
+        onBackToHomepage={handleViewPublicHomepage}
+      />
+    );
+  }
+
+  const authenticatedAdminEmail = adminSession.administrator?.email || 'admin@curriculumserver.local';
+  const authenticatedAdminName = adminSession.administrator?.fullName || authenticatedAdminEmail;
+  const authenticatedAdminId = adminSession.administrator?.id || 'usr_platform_admin';
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#0B0F17] text-slate-100 font-sans antialiased">
       {/* Enterprise Sidebar */}
@@ -408,6 +611,11 @@ export const CurriculumServerApp: React.FC = () => {
           onViewPublicHomepage={handleViewPublicHomepage}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           isSidebarCollapsed={isSidebarCollapsed}
+          adminSession={adminSession}
+          onLogout={handleLogout}
+          onLinkGoogle={handleLinkGoogle}
+          onUnlinkGoogle={handleUnlinkGoogle}
+          isAuthBusy={isAuthActionBusy}
         />
 
         {/* Viewport Content */}
@@ -560,7 +768,7 @@ export const CurriculumServerApp: React.FC = () => {
               <LandingPageGeneratorPanel
                 tenants={[...tenants, ...clonedTenants].filter((item, idx, arr) => arr.findIndex(x => x.id === item.id) === idx)}
                 actorRole="super_admin"
-                actorEmail="admin@curriculumserver.ng"
+                actorEmail={authenticatedAdminEmail}
                 onEnterWorkspace={handleSwitchToFlow}
                 onPreviewInstance={(instanceId) => setActiveApplication('instance_homepage', instanceId)}
               />
@@ -643,12 +851,12 @@ export const CurriculumServerApp: React.FC = () => {
             {activeTab === 'pricing_management' && (
               <PricingOffersManagementPortal
                 currentUser={{
-                  id: 'usr_superadmin',
-                  name: 'Curriculum Server Root Administrator',
-                  title: 'Platform Infrastructure Super Admin',
+                  id: authenticatedAdminId,
+                  name: authenticatedAdminName,
+                  title: 'Platform Administrator',
                   role: 'super_admin',
                   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-                  email: 'admin@curriculumserver.ng'
+                  email: authenticatedAdminEmail
                 }}
                 tenants={tenants}
                 subscriptionPlans={INITIAL_SUBSCRIPTION_PLANS}
@@ -690,12 +898,12 @@ export const CurriculumServerApp: React.FC = () => {
             {activeTab === 'iam_governance' && (
               <IAMGovernanceTab
                 currentUser={{
-                  id: 'usr_superadmin',
-                  name: 'Curriculum Server Root Administrator',
-                  title: 'Platform Infrastructure Super Admin',
+                  id: authenticatedAdminId,
+                  name: authenticatedAdminName,
+                  title: 'Platform Administrator',
                   role: 'super_admin',
                   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-                  email: 'admin@curriculumserver.ng'
+                  email: authenticatedAdminEmail
                 }}
                 allAccounts={INITIAL_AUTH_ACCOUNTS}
                 adminRoles={INITIAL_ADMIN_ROLES}
@@ -707,12 +915,12 @@ export const CurriculumServerApp: React.FC = () => {
             {activeTab === 'export_governance' && (
               <ExportGovernanceTab
                 currentUser={{
-                  id: 'usr_superadmin',
-                  name: 'Curriculum Server Root Administrator',
-                  title: 'Platform Infrastructure Super Admin',
+                  id: authenticatedAdminId,
+                  name: authenticatedAdminName,
+                  title: 'Platform Administrator',
                   role: 'super_admin',
                   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-                  email: 'admin@curriculumserver.ng'
+                  email: authenticatedAdminEmail
                 }}
               />
             )}
@@ -870,7 +1078,7 @@ export const CurriculumServerApp: React.FC = () => {
         <HomepageVisualEditor
           instanceId={selectedTenantForLandingEditor.id}
           actorRole="super_admin"
-          actorEmail="admin@curriculumserver.ng"
+          actorEmail={authenticatedAdminEmail}
           tenantMeta={{
             schoolName: selectedTenantForLandingEditor.schoolName,
             schoolSlug: selectedTenantForLandingEditor.schoolSlug,
@@ -906,7 +1114,7 @@ export const CurriculumServerApp: React.FC = () => {
           onSave={async (vals) => {
             const res = await homepageClient.updatePlatformFooter(editingPlatformFooterKey, vals, {
               role: 'super_admin',
-              email: 'admin@curriculumserver.ng'
+              email: authenticatedAdminEmail
             });
             if (editingPlatformFooterKey === 'curriculum_server') {
               setServerFooterConfig(res.config);
