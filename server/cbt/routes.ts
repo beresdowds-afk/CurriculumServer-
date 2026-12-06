@@ -12,6 +12,7 @@ function sendCbtError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
+      ...(err.details ? { details: err.details } : {}),
       correlationId: (req as any).correlationId,
       timestamp: new Date().toISOString()
     });
@@ -76,7 +77,38 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
           passMark: Number(body.passMark ?? 50),
           scheduledStartAt: String(body.scheduledStartAt || new Date().toISOString()),
           scheduledEndAt: String(body.scheduledEndAt || new Date(Date.now() + 7200000).toISOString()),
-          questions: Array.isArray(body.questions) ? body.questions : [],
+          questions: Array.isArray(body.questions) ? body.questions : undefined,
+          questionIds: Array.isArray(body.questionIds) ? body.questionIds.map(String) : undefined,
+          examSnapshotId: typeof body.examSnapshotId === 'string' ? body.examSnapshotId : undefined,
+          examConfigurationId: typeof body.examConfigurationId === 'string' ? body.examConfigurationId : undefined,
+          eligibleStudentIds: Array.isArray(body.eligibleStudentIds) ? body.eligibleStudentIds.map(String) : [],
+          requiresDualApproval: typeof body.requiresDualApproval === 'boolean' ? body.requiresDualApproval : undefined
+        });
+        res.status(201).json({ success: true, exam });
+      } catch (err) {
+        sendCbtError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/cbt/exams/from-snapshot',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsManage),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const body = (req.body || {}) as Record<string, any>;
+        const exam = await getService().createExamFromPublishedSnapshot(principal, {
+          applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
+          schoolId: String(body.schoolId || ''),
+          examSnapshotId: typeof body.examSnapshotId === 'string' ? body.examSnapshotId : undefined,
+          examConfigurationId: typeof body.examConfigurationId === 'string' ? body.examConfigurationId : undefined,
+          title: typeof body.title === 'string' ? body.title : undefined,
+          subjectName: typeof body.subjectName === 'string' ? body.subjectName : undefined,
+          classId: typeof body.classId === 'string' ? body.classId : undefined,
+          passMark: typeof body.passMark === 'number' ? body.passMark : undefined,
+          scheduledStartAt: String(body.scheduledStartAt || new Date().toISOString()),
+          scheduledEndAt: String(body.scheduledEndAt || new Date(Date.now() + 7200000).toISOString()),
           eligibleStudentIds: Array.isArray(body.eligibleStudentIds) ? body.eligibleStudentIds.map(String) : [],
           requiresDualApproval: typeof body.requiresDualApproval === 'boolean' ? body.requiresDualApproval : undefined
         });
@@ -162,6 +194,12 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
         const result = await getService().recordLockdownIncident(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           sessionId: req.params.sessionId,
+          sessionToken:
+            typeof body.sessionToken === 'string'
+              ? body.sessionToken
+              : typeof req.headers['x-cbt-session-token'] === 'string'
+              ? req.headers['x-cbt-session-token']
+              : undefined,
           eventType: body.eventType || 'tab_switch',
           details: (body.details && typeof body.details === 'object' ? body.details : {}) as Record<string, unknown>
         });
@@ -185,9 +223,16 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
             : typeof req.headers['idempotency-key'] === 'string'
             ? req.headers['idempotency-key']
             : '';
+        const sessionToken =
+          typeof body.sessionToken === 'string'
+            ? body.sessionToken
+            : typeof req.headers['x-cbt-session-token'] === 'string'
+            ? req.headers['x-cbt-session-token']
+            : undefined;
         const result = await getService().submitSession(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           sessionId: req.params.sessionId,
+          sessionToken,
           idempotencyKey,
           submissionMode: body.submissionMode || 'candidate_submit'
         });

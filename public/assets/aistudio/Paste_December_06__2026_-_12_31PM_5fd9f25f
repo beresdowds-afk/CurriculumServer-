@@ -1,0 +1,722 @@
+CURRICULUM SERVER — PRODUCTION READINESS AND INTEGRITY IMPLEMENTATION
+
+1. Mission
+
+Conduct a thorough, evidence-based inspection of the existing Curriculum Server GitHub repository and bring the following four examination-content mechanisms to production grade:
+
+1. Curated sample examination paper seed dataset.
+2. Bulk sample-paper import.
+3. Enforced question approval when constructing examination papers.
+4. Fully verified examination-paper printing and Computer-Based Testing (CBT) workflow.
+
+This is a production-readiness and integrity remediation exercise.
+
+Do not rebuild the Curriculum Server question-bank or assessment architecture. The repository already contains question-bank services, textbook-grounded Gemini assessment generation, PostgreSQL persistence, assessment blueprints, question-review capabilities and immutable examination snapshots.
+
+Your responsibility is to determine precisely what already works, what is incomplete, what is unsafe, and what must be implemented to achieve a reliable production workflow.
+
+Implement only verified gaps.
+
+2. Repository and execution boundaries
+
+Repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+Work against the latest default-branch state.
+
+Before modifying any file:
+
+- Confirm the repository and active default branch.
+- Record the starting commit SHA.
+- Inspect the existing implementation and its tests.
+- Identify the relevant database migrations and API contracts.
+- Establish the actual application integration paths.
+- Produce a baseline findings report.
+
+Create a dedicated feature branch. Do not commit directly to the default branch.
+
+Absolute infrastructure restrictions
+
+This assignment is software-only.
+
+You MUST NOT:
+
+- Deploy any Cloud Run service.
+- Create, resize or provision Cloud SQL instances.
+- Create or modify GCP resources.
+- Enable GCP APIs.
+- Modify IAM permissions or service accounts.
+- Create buckets or other paid storage resources.
+- Trigger production deployments.
+- Run database migrations against production.
+- Change GitHub Actions deployment permissions or initiate deployment workflows.
+
+Do not attempt to overcome the existing Google billing restriction.
+
+Use local or repository-supported tests, mocks, fixtures, static analysis and software-only validation. If a test requires unavailable infrastructure, identify it clearly and report it as not executed rather than pretending it passed.
+
+3. Mandatory investigation before implementation
+
+Inspect the actual current implementations, not merely filenames or documentation.
+
+At minimum, investigate these existing areas:
+
+Question bank
+
+- "server/questionBank/routes.ts"
+- "server/questionBank/instanceQuestionBankRepository.ts"
+- "server/questionBank/instanceQuestionBankTypes.ts"
+- "server/questionBank/instanceQuestionBankService.ts"
+- "server/questionBank/instanceQuestionBank.test.ts"
+- "data/academic/questions.json"
+- "server/serverAcademicPersistence.ts"
+
+Assessment and examination generation
+
+- "server/assessments/assessmentGenerationService.ts"
+- "server/assessments/centralTextbookRetrievalAdapter.ts"
+- "server/assessments/geminiAssessmentClient.ts"
+- "server/assessments/questionValidator.ts"
+- "server/assessments/uniquenessEngine.ts"
+- "server/assessments/routes.ts"
+- "server/assessments/assessmentRepository.ts"
+
+Frontend integration
+
+- "src/components/QuestionBankTab.tsx"
+- "src/components/PastQuestionsProvenanceTab.tsx"
+- "src/components/ExamBuilderModal.tsx"
+- "src/components/SecureExaminationTab.tsx"
+- "src/services/schoolAssessmentApiClient.ts"
+
+Database and provisioning
+
+- "src/db/migrations/054_school_gemini_assessment_generation_engine.sql"
+- Relevant subsequent migrations.
+- School-instance provisioning and feature-catalogue integration.
+- Existing assessment, examination, CBT, printing and student-delivery modules wherever they are actually implemented.
+
+Do not assume this list is exhaustive. Search the repository for all relevant routes, services, components, schemas, migrations and tests.
+
+Required baseline report
+
+Before implementation, produce a concise but detailed table containing:
+
+Area| Existing implementation| Evidence| Gap| Required remediation
+Sample-paper seed dataset| | | | 
+Bulk import| | | | 
+Approval enforcement| | | | 
+Examination construction| | | | 
+Examination printing| | | | 
+CBT delivery| | | | 
+Immutable publication| | | | 
+Security and tenant isolation| | | | 
+
+Classify each finding as:
+
+- Implemented and verified.
+- Implemented but incompletely integrated.
+- Implemented but unsafe.
+- Partially implemented.
+- Not implemented.
+- Cannot be verified.
+
+Do not describe a feature as production-ready merely because an API endpoint or React component exists.
+
+4. Mechanism One: Curated, versioned sample examination paper seed dataset
+
+Objective
+
+Establish a genuine, curated and version-controlled sample examination paper dataset suitable for initializing school question banks.
+
+This must be a structured content package, not a small collection of illustrative questions.
+
+Dataset requirements
+
+The package must support:
+
+- Subject.
+- Class or academic level.
+- Curriculum version.
+- Examination type.
+- Academic session or applicable period, where relevant.
+- Topic and subtopic.
+- Learning objectives.
+- Question type: objective, theory or practical.
+- Question text and structured answer options.
+- Correct answer, where applicable.
+- Expected answer and marking criteria for theory questions.
+- Practical instructions and assessment criteria, where applicable.
+- Difficulty level.
+- Marks allocation.
+- Recommended duration.
+- Source and provenance.
+- Verification status.
+- Editorial review information.
+- Dataset version.
+- Content revision history.
+
+Provenance and verification
+
+Every seeded question must have explicit provenance.
+
+Support distinguishable source categories, such as:
+
+- Officially sourced past examination material.
+- Licensed examination material.
+- School-authorised sample material.
+- Teacher-authored material.
+- Approved editorially curated material.
+- AI-generated material.
+
+Do not misrepresent teacher-authored or illustrative content as official past examination questions.
+
+A question may only receive a verified status when its source and verification requirements have actually been satisfied.
+
+Verification records must identify the reviewer, verification date, source evidence and applicable dataset version.
+
+Where copyright or licensing is uncertain, do not silently redistribute the material. Flag it for rights review and ensure the dataset does not imply permission that has not been established.
+
+Dataset architecture
+
+Implement the dataset as a curated, versioned package that can be:
+
+- Reviewed independently of a school instance.
+- Validated before release.
+- Imported idempotently into an eligible school instance.
+- Updated through controlled dataset versions.
+- Audited after installation.
+
+The dataset must not become a second authoritative question-bank database.
+
+Seeded records must ultimately be persisted through the existing school-instance PostgreSQL-backed question-bank repository.
+
+Seed execution safeguards
+
+- Make seeding explicitly controlled.
+- Support dry-run validation.
+- Prevent duplicate installation.
+- Record dataset version and installation history.
+- Preserve school-specific changes.
+- Never overwrite approved or edited school questions during a dataset update.
+- Allow schools to choose whether starter content is installed.
+- Support partial installation by selected subjects and classes.
+- Report inserted, skipped, rejected and updated records.
+
+Do not automatically populate every school with a large dataset during tenant provisioning unless the school has explicitly selected that option.
+
+5. Mechanism Two: Production-grade bulk sample-paper import
+
+Objective
+
+Strengthen the existing bulk-import implementation so schools can import structured examination papers and questions safely and reliably.
+
+Reuse existing bulk-import routes and PostgreSQL repository capabilities wherever they already satisfy the requirements.
+
+Supported import capabilities
+
+Inspect existing supported formats first.
+
+Where feasible, support structured imports such as:
+
+- CSV.
+- XLSX.
+- JSON.
+- Supported document formats only where reliable parsing and validation already exist or can be added safely.
+
+Do not claim support for PDF, Word or image-based question extraction unless it is actually implemented and tested.
+
+Import workflow
+
+Implement or complete the following workflow:
+
+1. Upload or select the import file.
+2. Validate file type, size and structure.
+3. Parse the content.
+4. Map subjects, classes, curriculum versions, topics and question types.
+5. Preview the parsed records.
+6. Identify missing or invalid fields.
+7. Detect exact and near-duplicate questions.
+8. Validate answer options, answer keys and marking criteria.
+9. Validate provenance and source information.
+10. Present a complete import report.
+11. Require authorised confirmation.
+12. Persist valid records through the school-instance PostgreSQL repository.
+13. Place imported questions into the appropriate review state.
+14. Record the import batch and audit history.
+
+Reliability requirements
+
+- Use transactional or safely staged persistence.
+- Support large imports within documented application limits.
+- Provide batch-level and row-level error reporting.
+- Prevent duplicate batch processing through idempotency.
+- Prevent partially committed imports from being represented as successful.
+- Support safe retry after recoverable failures.
+- Preserve the original import source or a suitable auditable reference.
+- Track uploader, tenant, school instance, date, batch ID and import version.
+- Never silently discard invalid records.
+
+If partial acceptance is supported, the interface must clearly distinguish accepted, rejected and pending records.
+
+Security
+
+Enforce:
+
+- File validation.
+- Safe parsing.
+- Upload-size limits.
+- Tenant isolation.
+- School-instance authorization.
+- Protection against malicious spreadsheet formulas and unsafe document content.
+- No cross-school data access.
+- No untrusted file content being executed.
+
+Imported questions must never become approved simply because the import succeeded.
+
+6. Mechanism Three: Mandatory approval enforcement during examination construction
+
+Objective
+
+Make approval status a non-bypassable requirement when selecting questions for examination papers.
+
+This is a critical examination-integrity requirement.
+
+Required approval lifecycle
+
+Support a controlled question lifecycle, using the existing status model where possible:
+
+- Draft.
+- Pending review.
+- Approved.
+- Rejected.
+- Withdrawn or archived.
+
+Do not create a parallel approval engine.
+
+Enforcement rules
+
+The examination-generation and examination-construction services must enforce approval at the backend.
+
+A question may only be selected for an examination if:
+
+- It belongs to the correct school instance.
+- Its subject and class are compatible with the examination.
+- Its curriculum and topic references are valid.
+- Its content has passed required validation.
+- Its approval status is approved.
+- Its version is eligible for use.
+- Its provenance meets the applicable school policy.
+
+The frontend must also filter out ineligible questions, but frontend filtering is not a security boundary.
+
+Critical bypass prevention
+
+Inspect and secure all relevant paths:
+
+- Manual question selection.
+- Bulk question selection.
+- Assessment blueprint execution.
+- AI-generated examination construction.
+- Imported question selection.
+- Automatic examination generation.
+- Existing legacy question-bank routes.
+- Any administrative or internal API that can create or modify examination contents.
+
+Do not rely on the frontend to enforce approval.
+
+The backend must reject attempts to include unapproved, rejected, withdrawn or otherwise ineligible questions.
+
+Return a clear, machine-readable error identifying the reason for rejection without leaking confidential information.
+
+AI-generated questions
+
+AI-generated questions must also pass validation and the required review/approval process before being eligible for a published examination.
+
+Generation is not approval.
+
+A successful Gemini response must not automatically confer approved status.
+
+Approval audit
+
+Record:
+
+- Question ID and version.
+- Reviewer identity.
+- Reviewer role and authorization.
+- Previous status.
+- New status.
+- Timestamp.
+- Review decision.
+- Rejection reason, where applicable.
+- Relevant validation and provenance information.
+
+Ensure approval decisions cannot be forged by client-supplied fields.
+
+7. Mechanism Four: Verified examination printing and CBT workflow
+
+Objective
+
+Establish a complete, secure and verifiable workflow from question selection to examination administration.
+
+Reuse the existing assessment-generation service, assessment repository, examination APIs, immutable snapshot implementation and student-delivery capabilities.
+
+Do not create another examination engine or CBT engine if an existing implementation can be completed.
+
+Required examination lifecycle
+
+The expected lifecycle is:
+
+1. Configure examination.
+2. Select approved questions or generate a paper from an approved blueprint.
+3. Validate subject, class, curriculum, topics and marks allocation.
+4. Validate question count and examination duration.
+5. Validate answer keys and marking schemes.
+6. Conduct examination review.
+7. Obtain authorised approval.
+8. Publish an immutable examination snapshot.
+9. Generate a secure printable examination paper.
+10. Deliver the corresponding examination to eligible CBT students.
+11. Record examination attendance and submission events.
+12. Preserve examination responses.
+13. Apply authorised marking and grading.
+14. Record results and audit history.
+
+Identify which stages already exist and complete only missing stages.
+
+Immutable snapshot integrity
+
+Reuse the existing "publishImmutableExamSnapshot()" implementation and its associated database protections.
+
+Verify that the published snapshot contains the exact versions of:
+
+- Questions.
+- Answer options.
+- Marks allocation.
+- Examination instructions.
+- Examination configuration.
+- Marking scheme.
+- Approval history.
+- Content provenance.
+- Relevant generation metadata.
+
+The published examination must remain unchanged even if its source questions are later edited.
+
+Do not weaken existing immutable snapshot protections.
+
+Printing integrity
+
+Printed examination papers must be generated from the published immutable snapshot, not reconstructed from mutable question-bank records.
+
+Implement or verify:
+
+- Correct school and examination identity.
+- Subject and class.
+- Examination session.
+- Duration and total marks.
+- Consistent question numbering.
+- Correct page layout and pagination.
+- Appropriate school branding where configured.
+- Examination instructions.
+- Paper version or unique publication reference.
+- Appropriate access control.
+- Audit records for generation and download.
+
+If multiple paper variants are supported, ensure each is traceable to its authorised publication and has an appropriate version identifier.
+
+Do not expose answer keys or marking schemes in student-facing printable papers.
+
+CBT integrity
+
+Verify that CBT delivery uses the same published examination snapshot as printing.
+
+Implement or verify:
+
+- Student eligibility and examination assignment.
+- Secure student authentication.
+- Correct tenant and school-instance context.
+- Examination availability and timing controls.
+- Server-authoritative start and submission timestamps.
+- Protection against unauthorised examination access.
+- Reliable answer autosaving where supported.
+- Submission recovery and idempotency.
+- Handling of interrupted sessions.
+- Prevention of unauthorised duplicate submissions.
+- Appropriate examination audit events.
+- Student-safe response payloads.
+- Secure marking and result processing.
+
+Do not trust client-side timers, scores, marks or publication status as authoritative.
+
+Marking-scheme confidentiality
+
+Marking schemes and answer keys must be separately protected.
+
+Verify that:
+
+- Student examination endpoints never expose confidential answers.
+- Generation-only permissions cannot automatically access confidential marking material.
+- Marking-scheme access requires the appropriate permission.
+- Marking operations are audited.
+- Teachers and examiners can access only the materials authorised for their roles.
+
+8. Reuse the existing architecture
+
+The following existing architectural components must be evaluated and reused where suitable:
+
+- "instanceQuestionBankService"
+- "instanceQuestionBankRepository"
+- "SchoolAssessmentGenerationService"
+- "CentralTextbookRetrievalAdapter"
+- "GeminiAssessmentClient"
+- "questionValidator"
+- "uniquenessEngine"
+- "PostgresSchoolAssessmentRepository"
+- Existing assessment blueprints.
+- Existing question-review and approval services.
+- Existing examination routes.
+- "publishImmutableExamSnapshot()"
+- Existing student-view and marking-scheme endpoints.
+- Existing generation jobs and usage records.
+- Existing tenant and school-instance security boundaries.
+
+The existing PostgreSQL-backed implementation must remain the production persistence authority.
+
+Do not introduce:
+
+- A second question-bank repository.
+- A second assessment-generation service.
+- A separate approval engine.
+- A competing examination publication system.
+- A duplicate CBT engine.
+- File-based or in-memory production persistence.
+- A second central textbook retrieval system.
+
+If an existing module is defective, correct it rather than creating a replacement without compelling technical evidence.
+
+9. Database and tenant isolation
+
+Review existing migrations before proposing new migrations.
+
+Any necessary schema change must:
+
+- Be additive and backward-compatible where feasible.
+- Follow existing migration conventions.
+- Include appropriate indexes and constraints.
+- Preserve existing tenant and school-instance isolation.
+- Avoid destructive changes.
+- Include migration tests or equivalent validation.
+- Avoid requiring immediate production database provisioning.
+
+All question-bank, import, approval, examination and response records must be scoped to the correct school instance.
+
+Never allow one school to read or modify another school's questions, examination papers, confidential marking schemes or CBT responses.
+
+10. User interface and integration
+
+Inspect the actual frontend navigation and component mounting paths.
+
+Do not assume that an implemented React component is available to users merely because its source file exists.
+
+Ensure that the existing user interface provides a coherent workflow for:
+
+- Viewing available sample-paper datasets.
+- Selecting and installing starter content.
+- Uploading and previewing sample papers.
+- Reviewing import errors.
+- Reviewing and approving questions.
+- Constructing examinations from approved questions.
+- Reviewing and approving examination papers.
+- Publishing examination papers.
+- Printing the published paper.
+- Assigning and administering CBT examinations.
+- Accessing authorised marking and results.
+
+Use existing components and API clients wherever possible.
+
+Investigate any mismatch between frontend API payloads and backend contracts, including the possibility of topic titles being passed where topic reference IDs are required.
+
+Ensure UI actions are connected to real backend operations rather than local demonstration state.
+
+Do not leave production workflows dependent on mock data, local-only arrays or hardcoded sample records.
+
+11. Testing and acceptance criteria
+
+Create or extend tests for the following.
+
+A. Curated seed dataset
+
+- Dataset schema validation.
+- Required metadata and provenance.
+- Verification-state validation.
+- Dataset version management.
+- Idempotent installation.
+- Duplicate detection.
+- Protection of school-edited questions.
+- Partial installation.
+- Installation audit records.
+
+B. Bulk import
+
+- Valid CSV/XLSX/JSON imports for supported formats.
+- Invalid file rejection.
+- Missing-field validation.
+- Invalid answer and marking-scheme validation.
+- Duplicate detection.
+- Provenance validation.
+- Cross-tenant rejection.
+- Idempotent retry.
+- Transaction rollback.
+- Accurate import reports.
+- Pending-review status after successful import.
+
+C. Approval enforcement
+
+- Approved questions can be selected.
+- Draft questions cannot be selected.
+- Pending-review questions cannot be selected.
+- Rejected questions cannot be selected.
+- Withdrawn questions cannot be selected.
+- Client-supplied approval claims are ignored.
+- AI-generated questions require approval.
+- Legacy routes cannot bypass approval.
+- Assessment blueprint execution cannot bypass approval.
+
+D. Immutable publication
+
+- Only authorised reviewers can approve examinations.
+- Only approved examinations can be published.
+- Published snapshots cannot be altered.
+- Published question versions remain fixed.
+- Published answer keys remain confidential.
+- Student endpoints exclude marking schemes.
+- Marking-scheme endpoints enforce separate authorization.
+- Publication is idempotent and auditable.
+
+E. Printing and CBT
+
+- Printed papers use the immutable snapshot.
+- CBT uses the same published snapshot.
+- Student identity and eligibility are checked.
+- Examination timing is server-authoritative.
+- Answer saving and submission are reliable.
+- Duplicate submissions are handled safely.
+- Interrupted-session recovery works as designed.
+- Student payloads contain no confidential answers.
+- Marking and result access are authorized.
+- Examination audit events are recorded.
+
+F. Tenant isolation and security
+
+- Cross-school question access is rejected.
+- Cross-school examination access is rejected.
+- Cross-school marking-scheme access is rejected.
+- Cross-school CBT response access is rejected.
+- Unauthorized publication is rejected.
+- Client-supplied tenant identity cannot override trusted server context.
+
+Required software-only validation
+
+Run all applicable repository-supported checks, including:
+
+- Relevant unit tests.
+- Integration tests that can run locally.
+- TypeScript type checking.
+- Linting.
+- Build checks.
+- Migration/schema validation.
+- Security-focused tests.
+- Relevant regression tests.
+
+Report the exact commands and their results.
+
+Do not report an unexecuted test as passing.
+
+12. Implementation discipline
+
+Follow this sequence:
+
+Stage 1 — Baseline inspection
+
+Inspect the repository and document existing capabilities, integration paths and genuine production gaps.
+
+Stage 2 — Remediation plan
+
+Provide a file-by-file implementation plan.
+
+For each proposed change, state:
+
+- Existing defect or missing capability.
+- Evidence.
+- Exact files affected.
+- Proposed correction.
+- Tests required.
+- Database implications, if any.
+- Security implications.
+
+Stage 3 — Implementation
+
+Implement only approved, evidence-backed gaps.
+
+Keep changes focused and avoid unrelated refactoring.
+
+Stage 4 — Validation
+
+Run the relevant tests and software-only validation. Fix regressions caused by the implementation.
+
+Stage 5 — Final review
+
+Inspect the complete diff for:
+
+- Duplicate services.
+- Unnecessary migrations.
+- Security regressions.
+- Tenant-isolation weaknesses.
+- Unused or disconnected components.
+- Mock or demo data accidentally used in production paths.
+- Inconsistent API contracts.
+- Accidental deployment or infrastructure changes.
+
+Stage 6 — Branch and pull request
+
+Commit the completed changes to the dedicated feature branch and create a pull request against the default branch.
+
+Do not merge the pull request.
+
+Do not deploy.
+
+13. Final deliverables
+
+Provide:
+
+1. Starting commit SHA and feature branch name.
+2. Baseline architecture and production-gap report.
+3. File-by-file implementation summary.
+4. Dataset structure, versioning and provenance design.
+5. Bulk import workflow and supported formats.
+6. Approval enforcement evidence.
+7. Examination printing and CBT workflow evidence.
+8. Database migration summary, if applicable.
+9. Security and tenant-isolation findings.
+10. Tests executed and exact results.
+11. Tests not executed and reasons.
+12. Remaining production blockers.
+13. Pull request URL.
+14. Explicit confirmation that no GCP resources were modified, no Cloud SQL was provisioned and no deployment was initiated.
+
+14. Definition of completion
+
+This assignment is complete only when:
+
+- The sample examination dataset is curated, versioned, traceable and auditable.
+- Bulk imports are validated, secure, idempotent and persisted through the school-instance PostgreSQL repository.
+- Examination construction cannot bypass question approval.
+- Examination publication produces a protected immutable snapshot.
+- Printing and CBT use the same published examination content.
+- Student-facing delivery does not expose confidential marking materials.
+- Tenant isolation is enforced across the complete workflow.
+- The relevant software-only validation passes, with any unavailable tests explicitly identified.
+- The changes are available in a dedicated branch and pull request.
+
+Final architectural principle: Improve and complete Curriculum Server's existing examination architecture. Do not build a competing architecture. The result must be a reliable foundation that the subsequent optional School Question Bank & Content Provisioning feature can reuse without duplicating services or creating another assessment lifecycle.

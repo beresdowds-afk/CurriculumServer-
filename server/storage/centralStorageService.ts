@@ -11,7 +11,8 @@ export type CentralStorageConsumerModule =
   | 'school_administration'
   | 'academic_records'
   | 'examinations'
-  | 'hr_management';
+  | 'hr_management'
+  | 'question_bank_textbooks';
 export type MalwareScanStatus = 'pending' | 'clean' | 'blocked';
 
 export const ALLOWED_STORAGE_CONSUMER_MODULES: readonly CentralStorageConsumerModule[] = [
@@ -20,7 +21,8 @@ export const ALLOWED_STORAGE_CONSUMER_MODULES: readonly CentralStorageConsumerMo
   'school_administration',
   'academic_records',
   'examinations',
-  'hr_management'
+  'hr_management',
+  'question_bank_textbooks'
 ];
 
 export const ALLOWED_STORAGE_MIME_TYPES = new Set<string>([

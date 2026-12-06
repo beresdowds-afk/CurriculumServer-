@@ -485,6 +485,56 @@ export function createSchoolAssessmentRouter(deps: SchoolAssessmentRouterDeps): 
     }
   );
 
+  // GET /api/v1/assessments/exams/:examId/printable — Official printable examination paper strictly from published snapshot (NO answer keys!)
+  const handlePrintableExamPaper = async (req: Request, res: Response) => {
+    const correlationId = (req as unknown as { correlationId?: string }).correlationId;
+    try {
+      const { service, repository } = buildRuntime();
+      const actor = await resolveVerifiedActor(req, repository);
+      const examId = String(req.params.examId || '').trim();
+      if (!UUID_REGEX.test(examId)) {
+        throw new SchoolAssessmentError('VALIDATION_ERROR', 'Valid examId UUID is required.', 400);
+      }
+      const source = (req.method === 'POST' ? req.body || {} : req.query || {}) as Record<string, unknown>;
+      const variantRaw = String(source.paperVariant || 'A').toUpperCase();
+      const paperVariant = (variantRaw === 'B' || variantRaw === 'C' || variantRaw === 'D' ? variantRaw : 'A') as
+        | 'A'
+        | 'B'
+        | 'C'
+        | 'D';
+      const includeOmrSheet =
+        source.includeOmrSheet === undefined
+          ? true
+          : source.includeOmrSheet === true || String(source.includeOmrSheet).toLowerCase() === 'true';
+
+      const printableDocument = await service.getPrintableExamPaper(actor, examId, {
+        paperVariant,
+        includeOmrSheet,
+        ...(typeof source.schoolName === 'string' ? { schoolName: source.schoolName } : {}),
+        ...(typeof source.schoolAddress === 'string' ? { schoolAddress: source.schoolAddress } : {}),
+        ...(typeof source.schoolMotto === 'string' ? { schoolMotto: source.schoolMotto } : {}),
+        ...(typeof source.centerCode === 'string' ? { centerCode: source.centerCode } : {}),
+        ...(typeof source.principalName === 'string' ? { principalName: source.principalName } : {}),
+        ...(typeof source.subjectTeacherName === 'string' ? { subjectTeacherName: source.subjectTeacherName } : {})
+      });
+      res.json({ success: true, printableDocument, correlationId, timestamp: new Date().toISOString() });
+    } catch (err) {
+      sendAssessmentError(res, err, correlationId);
+    }
+  };
+
+  router.get(
+    '/assessments/exams/:examId/printable',
+    requireInstancePermission(PERMISSIONS.assessmentsRead),
+    handlePrintableExamPaper
+  );
+
+  router.post(
+    '/assessments/exams/:examId/printable',
+    requireInstancePermission(PERMISSIONS.assessmentsRead),
+    handlePrintableExamPaper
+  );
+
   // GET /api/v1/assessments/exams/:examId/marking-scheme — Confidential staff-only marking scheme & answer keys
   router.get(
     '/assessments/exams/:examId/marking-scheme',

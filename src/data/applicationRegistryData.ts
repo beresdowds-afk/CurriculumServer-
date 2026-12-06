@@ -1295,14 +1295,19 @@ export function validateProvisionableFeatures(
 
 export {
   ALL_CANONICAL_FEATURES_AND_FOUNDATION,
+  CAMPUS_LOGISTICS_CHILD_CAPABILITIES,
   CANONICAL_APPLICATION_OWNERSHIP_MAP,
   CANONICAL_CENTRAL_SERVICES,
   CANONICAL_FEATURE_SUITES,
   CANONICAL_FOUNDATION_DEFINITION,
   CANONICAL_SCHOOL_FEATURES,
   RETIRED_FEATURE_CONSOLIDATION_MAP,
+  evaluateCanonicalFeatureEntitlements,
   evaluateCanonicalFeatureEvidenceReadiness,
+  evaluateChildCapabilityEvidenceReadiness,
+  getCampusLogisticsChildCapability,
   getCanonicalFeatureDefinition,
   getRetiredFeatureConsolidation,
-  resolveToCanonicalIdentity
+  resolveToCanonicalIdentity,
+  validateCampusLogisticsChildConfiguration
 } from './canonicalSchoolFeatureCatalog';

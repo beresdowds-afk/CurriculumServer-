@@ -31,13 +31,18 @@ import { discoverMigrations } from '../db/migrations';
 import type { DatabasePool } from '../db/postgres';
 import {
   ALL_CANONICAL_FEATURES_AND_FOUNDATION,
+  CAMPUS_LOGISTICS_CHILD_CAPABILITIES,
   evaluateCanonicalFeatureEvidenceReadiness,
+  evaluateChildCapabilityEvidenceReadiness,
+  getCampusLogisticsChildCapability,
   getCanonicalFeatureDefinition,
   resolveToCanonicalIdentity
 } from '../../src/data/canonicalSchoolFeatureCatalog';
 import type {
+  CampusLogisticsCapabilityId,
   CanonicalFeatureOrFoundationId,
-  DerivedCanonicalReadiness
+  DerivedCanonicalReadiness,
+  DerivedChildCapabilityReadiness
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 const CAPABILITY_BY_FEATURE: Readonly<Record<RemediatedFeatureId, string[]>> = {
@@ -1043,10 +1048,74 @@ export async function evaluateAllSevenFeaturesReadiness(
 export interface CanonicalFeatureRepoReadinessReport extends DerivedCanonicalReadiness {
   inputId: string;
   wasRetiredAlias: boolean;
+  independentProvisioningProhibited: boolean;
+  childCapabilityId?: CampusLogisticsCapabilityId;
+  childCapabilityReadiness?: DerivedChildCapabilityReadiness[];
   migrationsVerifiedOnDisk: boolean;
   acceptanceTestsVerifiedOnDisk: boolean;
   missingDiskArtifacts: string[];
   evaluatedAt: string;
+}
+
+export interface CampusLogisticsChildRepoReadinessReport extends DerivedChildCapabilityReadiness {
+  migrationsVerifiedOnDisk: boolean;
+  acceptanceTestsVerifiedOnDisk: boolean;
+  missingDiskArtifacts: string[];
+  evaluatedAt: string;
+}
+
+/**
+ * Independent on-disk readiness verification for a single F15 campus_logistics child capability.
+ */
+export async function evaluateCampusLogisticsChildReadiness(
+  capabilityId: CampusLogisticsCapabilityId,
+  options: EvaluateReadinessOptions = {}
+): Promise<CampusLogisticsChildRepoReadinessReport | null> {
+  const childDef = getCampusLogisticsChildCapability(capabilityId);
+  if (!childDef) return null;
+
+  const root = options.workspaceRoot || process.cwd();
+  const discovered = await discoverMigrations(path.resolve(root, 'src/db/migrations')).catch(() => []);
+  const migrationVersions = new Set(discovered.map(m => m.version));
+
+  const missingDiskArtifacts: string[] = [];
+  for (const version of childDef.requiredMigrations) {
+    if (!migrationVersions.has(version)) {
+      missingDiskArtifacts.push(`migration:${String(version).padStart(3, '0')}`);
+    }
+  }
+  for (const testRelPath of childDef.acceptanceTests) {
+    if (!existsSync(path.resolve(root, testRelPath))) {
+      missingDiskArtifacts.push(`test:${testRelPath}`);
+    }
+  }
+
+  const evidenceEval = evaluateChildCapabilityEvidenceReadiness(childDef);
+  const migrationsVerifiedOnDisk = childDef.requiredMigrations.every(v => migrationVersions.has(v));
+  const acceptanceTestsVerifiedOnDisk = childDef.acceptanceTests.every(p => existsSync(path.resolve(root, p)));
+
+  const blockingReasons = [...evidenceEval.blockingReasons];
+  if (!migrationsVerifiedOnDisk) {
+    blockingReasons.push(`Missing required SQL migrations on disk for F15 child capability '${capabilityId}'.`);
+  }
+  if (!acceptanceTestsVerifiedOnDisk) {
+    blockingReasons.push(`Missing acceptance test files on disk for F15 child capability '${capabilityId}'.`);
+  }
+
+  const productionProvisioningAllowed =
+    evidenceEval.productionProvisioningAllowed &&
+    migrationsVerifiedOnDisk &&
+    acceptanceTestsVerifiedOnDisk;
+
+  return {
+    ...evidenceEval,
+    productionProvisioningAllowed,
+    blockingReasons: [...new Set(blockingReasons)],
+    migrationsVerifiedOnDisk,
+    acceptanceTestsVerifiedOnDisk,
+    missingDiskArtifacts,
+    evaluatedAt: new Date().toISOString()
+  };
 }
 
 /**
@@ -1093,10 +1162,31 @@ export async function evaluateCanonicalFeatureReadiness(
     blockingReasons.push(`Missing acceptance test files on disk for '${def.canonicalId}'.`);
   }
 
+  let childCapabilityReadiness: DerivedChildCapabilityReadiness[] | undefined;
+  let childProvisionableOk = true;
+  if (def.canonicalId === 'campus_logistics') {
+    const targetChildren = resolved.childCapabilityId
+      ? CAMPUS_LOGISTICS_CHILD_CAPABILITIES.filter(c => c.capabilityId === resolved.childCapabilityId)
+      : CAMPUS_LOGISTICS_CHILD_CAPABILITIES;
+    const childReports = (
+      await Promise.all(targetChildren.map(c => evaluateCampusLogisticsChildReadiness(c.capabilityId, options)))
+    ).filter((r): r is CampusLogisticsChildRepoReadinessReport => r !== null);
+    childCapabilityReadiness = childReports;
+    if (resolved.childCapabilityId && childReports.length === 1) {
+      const targetReport = childReports[0];
+      missingDiskArtifacts.push(...targetReport.missingDiskArtifacts);
+      if (!targetReport.productionProvisioningAllowed) {
+        childProvisionableOk = false;
+        blockingReasons.push(...targetReport.blockingReasons);
+      }
+    }
+  }
+
   const productionProvisioningAllowed =
     evidenceEval.productionProvisioningAllowed &&
     migrationsVerifiedOnDisk &&
-    acceptanceTestsVerifiedOnDisk;
+    acceptanceTestsVerifiedOnDisk &&
+    childProvisionableOk;
 
   return {
     ...evidenceEval,
@@ -1104,9 +1194,12 @@ export async function evaluateCanonicalFeatureReadiness(
     blockingReasons: [...new Set(blockingReasons)],
     inputId: featureIdOrAlias,
     wasRetiredAlias: resolved.wasRetiredAlias,
+    independentProvisioningProhibited: resolved.independentProvisioningProhibited,
+    ...(resolved.childCapabilityId ? { childCapabilityId: resolved.childCapabilityId } : {}),
+    ...(childCapabilityReadiness ? { childCapabilityReadiness } : {}),
     migrationsVerifiedOnDisk,
     acceptanceTestsVerifiedOnDisk,
-    missingDiskArtifacts,
+    missingDiskArtifacts: [...new Set(missingDiskArtifacts)],
     evaluatedAt: new Date().toISOString()
   };
 }

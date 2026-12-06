@@ -620,7 +620,11 @@ export function createMockReusableFeaturesPool(): {
         status: 'pending_dual_approval',
         lockdown_policy: typeof values[14] === 'string' ? JSON.parse(values[14]) : values[14],
         requires_dual_approval: Boolean(values[15]),
-        created_by: values[16]
+        created_by: values[16],
+        exam_configuration_id: values[17] ?? null,
+        exam_snapshot_id: values[18] ?? null,
+        snapshot_sha256: values[19] ?? null,
+        source_mode: values[20] ?? 'legacy_inline'
       };
       state.cbtExams.push(rec);
       return qr<R>([rec as unknown as R], 'INSERT', 1);

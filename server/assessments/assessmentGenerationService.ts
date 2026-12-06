@@ -8,11 +8,14 @@ import type {
   GenerateSchoolAssessmentRequest,
   GenerateSchoolQuestionsRequest,
   GenerateVariableQuestionsRequest,
+  PrintableExamDocumentDto,
+  PrintableExamSectionDto,
   PublishedExamSnapshotDto,
   SchoolAiUsageSummaryDto,
   SchoolAssessmentCategory,
   SchoolAssessmentQuestionType,
   SchoolExamConfigurationDto,
+  StudentSafeSnapshotQuestionDto,
   TextbookGroundingReference
 } from '../../packages/shared-types/src/assessmentGeneration';
 import {
@@ -30,6 +33,10 @@ import {
   evaluateAssessmentCompositionUniqueness,
   evaluateQuestionUniqueness
 } from './uniquenessEngine';
+import {
+  evaluateQuestionsEligibilityForExam,
+  type QuestionEligibilityCandidate
+} from '../questionBank/questionEligibility';
 
 export interface QuestionGenerationOutcome {
   job: AssessmentGenerationJobDto;
@@ -914,7 +921,7 @@ export class SchoolAssessmentGenerationService {
         startedAt: new Date().toISOString()
       });
 
-      // 4. Optional explicitly authorized within-school question reuse (NEVER cross-school)
+      // 4. Optional explicitly authorized within-school question reuse (NEVER cross-school, MUST be approved)
       let reusedQuestions: GeneratedAssessmentQuestionDto[] = [];
       const reuseCanonicalHashes = new Set<string>();
       if (request.authorizedReuseQuestionIds && request.authorizedReuseQuestionIds.length > 0) {
@@ -923,6 +930,40 @@ export class SchoolAssessmentGenerationService {
           actor.applicationInstanceId,
           request.authorizedReuseQuestionIds
         );
+        const reuseEligibility = evaluateQuestionsEligibilityForExam(
+          request.authorizedReuseQuestionIds,
+          reusedQuestions.map(
+            (q): QuestionEligibilityCandidate => ({
+              id: q.id,
+              tenantId: q.tenantId,
+              applicationInstanceId: q.applicationInstanceId,
+              subjectReferenceId: q.subjectReferenceId,
+              classGradeName: q.classGradeName,
+              reviewStatus: q.reviewStatus,
+              archivedAt: null,
+              sourceType: q.sourceType,
+              stem: q.stem,
+              questionType: q.questionType,
+              options: q.options,
+              correctAnswer: q.correctAnswer,
+              marks: q.marks
+            })
+          ),
+          {
+            tenantId: actor.tenant.tenantId,
+            applicationInstanceId: actor.applicationInstanceId,
+            subjectReferenceId: grounding.subjectId,
+            classGradeName: grounding.classGradeName
+          }
+        );
+        if (!reuseEligibility.eligible) {
+          throw new SchoolAssessmentError(
+            reuseEligibility.errorCode || 'UNAPPROVED_QUESTIONS_BLOCKED',
+            `Authorized reuse blocked: ${reuseEligibility.message}`,
+            422,
+            { ineligibleQuestions: reuseEligibility.ineligibleQuestions }
+          );
+        }
         for (const rq of reusedQuestions) {
           if (rq.canonicalStemHash) reuseCanonicalHashes.add(rq.canonicalStemHash);
         }
@@ -1061,11 +1102,12 @@ export class SchoolAssessmentGenerationService {
         }
       );
 
+      const canReadMarkingScheme = actor.permissions.has('assessments.marking_scheme.read');
       return {
         job: completedJob,
         exam,
         questions: allQuestions,
-        markingScheme,
+        markingScheme: canReadMarkingScheme ? markingScheme : [],
         textbookGrounding,
         uniquenessReport: {
           tier,
@@ -1157,7 +1199,202 @@ export class SchoolAssessmentGenerationService {
     if (!snapshot) {
       throw new SchoolAssessmentError('NOT_FOUND', 'Published examination snapshot not found.', 404);
     }
+    if (this.repository.recordMarkingSchemeAccessAudit) {
+      await this.repository.recordMarkingSchemeAccessAudit(actor.tenant, {
+        schoolId: actor.schoolId,
+        applicationInstanceId: actor.applicationInstanceId,
+        examConfigurationId: snapshot.examConfigurationId,
+        snapshotId: snapshot.id,
+        actorUserId: actor.userId,
+        actorRole: actor.role
+      });
+    }
     return snapshot;
+  }
+
+  async getPrintableExamPaper(
+    actor: VerifiedAssessmentActor,
+    examId: string,
+    options?: {
+      paperVariant?: 'A' | 'B' | 'C' | 'D';
+      includeOmrSheet?: boolean;
+      schoolName?: string;
+      schoolAddress?: string;
+      schoolMotto?: string;
+      centerCode?: string;
+      principalName?: string;
+      subjectTeacherName?: string;
+    }
+  ): Promise<PrintableExamDocumentDto> {
+    this.assertAuthorized(actor, 'assessments.read');
+    const snapshot = await this.repository.getPublishedExamSnapshot(
+      actor.tenant,
+      actor.applicationInstanceId,
+      examId,
+      { includeConfidentialKeys: false }
+    );
+    if (!snapshot || snapshot.publicationStatus !== 'published') {
+      throw new SchoolAssessmentError(
+        'NOT_FOUND',
+        'Printable examination papers can only be generated from an approved, published immutable examination snapshot.',
+        404
+      );
+    }
+
+    const paperVariant: 'A' | 'B' | 'C' | 'D' =
+      options?.paperVariant === 'B' || options?.paperVariant === 'C' || options?.paperVariant === 'D'
+        ? options.paperVariant
+        : 'A';
+    const includeOmrSheet = options?.includeOmrSheet !== false;
+
+    // Group student-safe questions strictly from the immutable snapshot (zero answer keys / marking schemes)
+    const sectionOrder = [
+      { code: 'A', title: 'Section A (Objective)' },
+      { code: 'B', title: 'Section B (Theory)' },
+      { code: 'C', title: 'Section C (Practical)' }
+    ];
+
+    const grouped = new Map<string, StudentSafeSnapshotQuestionDto[]>();
+    for (const q of snapshot.studentQuestions) {
+      const safeQuestion: StudentSafeSnapshotQuestionDto = {
+        questionNumber: q.questionNumber,
+        section: q.section,
+        questionId: q.questionId,
+        questionVersion: q.questionVersion,
+        questionType: q.questionType,
+        stem: q.stem,
+        options: q.options ? q.options.map(o => ({ key: o.key, text: o.text })) : null,
+        marks: q.marks,
+        difficulty: q.difficulty,
+        topicReferenceId: q.topicReferenceId,
+        diagramDescription: q.diagramDescription ?? null
+      };
+      const list = grouped.get(safeQuestion.section) || [];
+      list.push(safeQuestion);
+      grouped.set(safeQuestion.section, list);
+    }
+
+    // Deterministic, reproducible shuffling of Section A for variants B/C/D
+    if (paperVariant !== 'A') {
+      const objList = grouped.get('Section A (Objective)');
+      if (objList && objList.length > 1) {
+        const sorted = [...objList].sort((a, b) => {
+          const ha = crypto
+            .createHash('sha256')
+            .update(`${snapshot.snapshotSha256}:${paperVariant}:${a.questionId}`)
+            .digest('hex');
+          const hb = crypto
+            .createHash('sha256')
+            .update(`${snapshot.snapshotSha256}:${paperVariant}:${b.questionId}`)
+            .digest('hex');
+          return ha.localeCompare(hb);
+        });
+        grouped.set('Section A (Objective)', sorted);
+      }
+    }
+
+    let runningNumber = 1;
+    const sections: PrintableExamSectionDto[] = [];
+    for (const def of sectionOrder) {
+      const items = grouped.get(def.title);
+      if (!items || items.length === 0) continue;
+      const renumbered = items.map(item => ({
+        ...item,
+        questionNumber: runningNumber++
+      }));
+      sections.push({
+        sectionCode: def.code,
+        sectionTitle: def.title,
+        questionCount: renumbered.length,
+        sectionMarks: renumbered.reduce((sum, q) => sum + Number(q.marks || 0), 0),
+        questions: renumbered
+      });
+      grouped.delete(def.title);
+    }
+
+    for (const [customTitle, items] of grouped.entries()) {
+      if (items.length === 0) continue;
+      const renumbered = items.map(item => ({
+        ...item,
+        questionNumber: runningNumber++
+      }));
+      sections.push({
+        sectionCode: String.fromCharCode(65 + sections.length),
+        sectionTitle: customTitle,
+        questionCount: renumbered.length,
+        sectionMarks: renumbered.reduce((sum, q) => sum + Number(q.marks || 0), 0),
+        questions: renumbered
+      });
+    }
+
+    let printAuditId: string | null = null;
+    let generatedAt = new Date().toISOString();
+    if (this.repository.recordExamPrintAudit) {
+      const audit = await this.repository.recordExamPrintAudit(actor.tenant, {
+        schoolId: actor.schoolId,
+        applicationInstanceId: actor.applicationInstanceId,
+        examConfigurationId: snapshot.examConfigurationId,
+        snapshotId: snapshot.id,
+        snapshotVersion: snapshot.snapshotVersion,
+        snapshotSha256: snapshot.snapshotSha256,
+        paperVariant,
+        includeOmrSheet,
+        printedBy: actor.userId,
+        printedByRole: actor.role,
+        metadata: {
+          schoolName: options?.schoolName || null,
+          centerCode: options?.centerCode || null,
+          totalQuestions: runningNumber - 1
+        }
+      });
+      printAuditId = audit.id;
+      generatedAt = audit.printedAt;
+    }
+
+    return {
+      documentKind: 'official_student_examination_paper',
+      printAuditId,
+      generatedAt,
+      printedBy: actor.userId,
+      printedByRole: actor.role,
+      schoolIdentity: {
+        tenantId: snapshot.tenantId,
+        schoolId: snapshot.schoolId,
+        applicationInstanceId: snapshot.applicationInstanceId,
+        schoolName: options?.schoolName?.trim() || 'Authorized Curriculum Server School',
+        ...(options?.schoolAddress ? { schoolAddress: options.schoolAddress.trim() } : {}),
+        ...(options?.schoolMotto ? { schoolMotto: options.schoolMotto.trim() } : {}),
+        ...(options?.centerCode ? { centerCode: options.centerCode.trim() } : {}),
+        ...(options?.principalName ? { principalName: options.principalName.trim() } : {}),
+        ...(options?.subjectTeacherName ? { subjectTeacherName: options.subjectTeacherName.trim() } : {})
+      },
+      examinationIdentity: {
+        examConfigurationId: snapshot.examConfigurationId,
+        snapshotId: snapshot.id,
+        snapshotVersion: snapshot.snapshotVersion,
+        snapshotSha256: snapshot.snapshotSha256,
+        verificationReference: `CS-SNAP-${snapshot.snapshotSha256.slice(0, 12).toUpperCase()}-V${snapshot.snapshotVersion}-${paperVariant}`,
+        examCode: snapshot.examCode,
+        title: snapshot.title,
+        subjectReferenceId: snapshot.subjectReferenceId,
+        classGradeName: snapshot.classGradeName,
+        assessmentCategory: snapshot.assessmentCategory,
+        examBodyStandard: snapshot.examBodyStandard,
+        academicSession: snapshot.academicSession,
+        term: snapshot.term,
+        curriculumVersionId: snapshot.curriculumVersionId,
+        durationMinutes: snapshot.durationMinutes,
+        totalMarks: snapshot.totalMarks,
+        paperVariant,
+        includeOmrSheet,
+        publishedAt: snapshot.publishedAt,
+        publishedBy: snapshot.publishedBy
+      },
+      instructions: snapshot.instructions,
+      sections,
+      totalQuestions: runningNumber - 1,
+      containsConfidentialAnswerKeys: false
+    };
   }
 
   async editQuestionBankItem(

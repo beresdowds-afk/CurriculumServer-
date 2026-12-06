@@ -10,7 +10,7 @@ All routes are implemented in `server/cfipre/routes.ts` and mounted under `/api/
 | Features | `GET /features` | Authenticated | List F0 + F1–F15, refactoring manifest & CF-HR audit | `401 UNAUTHENTICATED` |
 | Features | `GET /features/:featureId` | Authenticated | Resolve canonical or legacy alias ID | `404 FEATURE_NOT_FOUND` |
 | Features | `GET /features/:featureId/dependencies` | Authenticated | Mandatory/optional deps, shared services, migrations, scripts | `404 FEATURE_NOT_FOUND` |
-| Features | `GET /features/:featureId/compatibility` | Authenticated | Supported apps, conflicts & F1–F17 links | `404 FEATURE_NOT_FOUND` |
+| Features | `GET /features/:featureId/compatibility` | Authenticated | Supported apps, conflicts, F0–F15 catalog link & historical F1–F17 traceability | `404 FEATURE_NOT_FOUND` |
 | Features | `POST /features/discover` | Authenticated | Natural-language feature & suite discovery | `400 INVALID_DISCOVERY_QUERY` |
 | Compositions | `POST /compositions/resolve` | Authenticated | Resolve multi-app, suite, feature, NL & sub-capability graph | `422` on invalid composition |
 | Compositions | `POST /compositions/validate` | Authenticated | Validate dependencies, conflicts & circular deps | `422` on errors |

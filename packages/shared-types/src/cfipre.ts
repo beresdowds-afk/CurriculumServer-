@@ -1,160 +1,57 @@
 /**
- * Curriculum Feature Intelligence and Provisioning Readiness Engine (CFIPRE)
- * Authoritative Shared Type Contracts
+ * CFIPRE — Curriculum Flow Intelligent Provisioning & Readiness Engine
+ * Shared TypeScript Contracts (Modules 1–15, Parts 1–17)
  *
- * Consolidates:
- *  - F0 Mandatory Foundation + 15-Feature Canonical Curriculum Flow Business Inventory (F1–F15)
- *  - Independent sub-capability governance under F15 (campus_logistics)
- *  - Full F1–F17 -> 15-feature Canonical Refactoring Manifest & legacy alias preservation
- *  - Multi-application, application-suite, feature-suite, individual, and NL discovery composition
- *  - Authoritative evidence-based readiness with evidence freshness/expiry
- *  - Immutable SHA-256 Provisioning Contracts & PIAM approval binding
- *  - Controlled Shell Script Execution Registry & Orchestration Lifecycle
- *  - PostgreSQL Migration Planning, Target Resolution & Execution Evidence
- *  - Central IAM Ownership + SIRAT + CF-HR Activation Verification & Lifecycle Reconciliation
+ * Strictly imports and re-exports the single authoritative F0–F15 canonical feature
+ * architecture from ./canonicalSchoolFeatureArchitecture.ts (zero duplicate inventories).
  */
 
-import type {
-  CanonicalApplicationId,
-  CanonicalCentralServiceId,
-  CanonicalFeatureOrFoundationId,
-  CanonicalFeatureSuiteId
+import {
+  CAMPUS_LOGISTICS_CAPABILITY_IDS,
+  CANONICAL_FOUNDATION_ID,
+  CANONICAL_SCHOOL_FEATURE_IDS,
+  isCampusLogisticsCapabilityId,
+  type CampusLogisticsCapabilityId,
+  type CanonicalApplicationId,
+  type CanonicalCentralServiceId,
+  type CanonicalFeatureOrFoundationId,
+  type CanonicalFeatureSuiteId,
+  type CanonicalFoundationId,
+  type CanonicalSchoolFeatureId
 } from './canonicalSchoolFeatureArchitecture';
 import type { DeploymentTargetOption, InstanceArchitectureProfile } from '../../../src/types/iiapEngine';
 
 // ============================================================================
-// PART 4 — 15-FEATURE CANONICAL BUSINESS INVENTORY + F0 MANDATORY FOUNDATION
+// 1. CANONICAL F0 + 15-FEATURE BUSINESS INVENTORY (SINGLE SOURCE OF TRUTH)
 // ============================================================================
 
-export const CFIPRE_FOUNDATION_ID = 'school_instance_iam' as const;
+export const CFIPRE_FOUNDATION_ID: CanonicalFoundationId = CANONICAL_FOUNDATION_ID;
+export type CfipreFoundationId = CanonicalFoundationId;
 
-export const CFIPRE_15_CANONICAL_FEATURE_IDS = [
-  'school_administration',
-  'student_guardian_management',
-  'cf_hr',
-  'attendance_punctuality',
-  'curriculum_intelligence',
-  'lesson_planning_delivery',
-  'question_bank_assessment',
-  'secure_cbt',
-  'adaptive_learning_remedial',
-  'academic_records_reporting',
-  'school_finance',
-  'parent_guardian_engagement',
-  'school_communications',
-  'gate_security_pickup',
-  'campus_logistics'
-] as const;
+/** Re-exported directly from canonicalSchoolFeatureArchitecture.ts (no duplicate F1–F15 list). */
+export const CFIPRE_15_CANONICAL_FEATURE_IDS = CANONICAL_SCHOOL_FEATURE_IDS;
 
-export type Cfipre15FeatureId = typeof CFIPRE_15_CANONICAL_FEATURE_IDS[number];
-export type CfipreCanonicalId = typeof CFIPRE_FOUNDATION_ID | Cfipre15FeatureId;
+export type Cfipre15FeatureId = CanonicalSchoolFeatureId;
+export type CfipreCanonicalId = CanonicalFeatureOrFoundationId;
 
-export const CAMPUS_LOGISTICS_CAPABILITY_IDS = [
-  'digital_library',
-  'boarding_hostel',
-  'school_transport',
-  'central_vehicle_tracking_integration'
-] as const;
-
-export type CampusLogisticsCapabilityId = typeof CAMPUS_LOGISTICS_CAPABILITY_IDS[number];
-
-export const CFIPRE_APPLICATION_SUITE_IDS = [
-  'suite_school_digital_platform',
-  'suite_sovereign_assessment_campus',
-  'suite_complete_education_enterprise'
-] as const;
-
-export type CfipreApplicationSuiteId = typeof CFIPRE_APPLICATION_SUITE_IDS[number];
+export {
+  CAMPUS_LOGISTICS_CAPABILITY_IDS,
+  isCampusLogisticsCapabilityId,
+  type CampusLogisticsCapabilityId
+};
 
 export type CfipreResourceClassification =
   | 'mandatory_foundation'
+  | 'mandatory_platform_foundation'
   | 'school_owned_reusable_feature'
   | 'centrally_operated_shared_service'
   | 'external_service_provider'
   | 'infrastructure_resource';
 
-export type CfipreLifecycleStage =
-  | 'registered'
-  | 'schema_ready'
-  | 'api_ready'
-  | 'ui_ready'
-  | 'security_verified'
-  | 'storage_verified'
-  | 'template_verified'
-  | 'integration_verified'
-  | 'readiness_verified'
-  | 'provisionable'
-  | 'deprecated'
-  | 'retired';
-
-export interface CfipreSubCapabilityDefinition {
-  readonly capabilityId: CampusLogisticsCapabilityId;
-  readonly parentFeatureId: 'campus_logistics';
-  readonly displayName: string;
-  readonly legacyFeatureIds: readonly string[];
-  readonly templateId: string;
-  readonly templateVersion: string;
-  readonly independentlyConfigurable: true;
-  readonly independentlyReadinessEvaluable: true;
-  readonly mandatoryDependencies: readonly CfipreCanonicalId[];
-  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
-  readonly migrationVersions: readonly number[];
-  readonly apiPrefixes: readonly string[];
-  readonly permissions: readonly string[];
-  readonly scriptIds: readonly string[];
-  readonly defaultEnabled: boolean;
-  readonly notes: string;
-}
-
-export interface Cfipre15FeatureDefinition {
-  readonly code: `F${number}`;
-  readonly featureId: CfipreCanonicalId;
-  readonly displayName: string;
-  readonly classification: 'mandatory_foundation' | 'school_owned_reusable_feature';
-  readonly owningApplicationId: CanonicalApplicationId;
-  readonly supportedApplications: readonly CanonicalApplicationId[];
-  readonly owningEngine: string;
-  readonly templateId: string;
-  readonly templateVersion: string;
-  readonly underlyingCanonical17Ids: readonly CanonicalFeatureOrFoundationId[];
-  readonly legacyAliases: readonly string[];
-  readonly mandatoryDependencies: readonly CfipreCanonicalId[];
-  readonly optionalDependencies: readonly CfipreCanonicalId[];
-  readonly incompatibleWith: readonly CfipreCanonicalId[];
-  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
-  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
-  readonly migrationVersions: readonly number[];
-  readonly apiPrefixes: readonly string[];
-  readonly databaseTables: readonly string[];
-  readonly scriptIds: readonly string[];
-  readonly permissions: readonly string[];
-  readonly keywords: readonly string[];
-  readonly subCapabilities?: readonly CfipreSubCapabilityDefinition[];
-  readonly independentSchoolOwnedData: boolean;
-  readonly description: string;
-}
-
-export interface CanonicalRefactoringManifestEntry {
-  readonly oldFeatureId: string;
-  readonly oldCode: string;
-  readonly newCanonicalFeatureId: CfipreCanonicalId;
-  readonly newCode: `F${number}`;
-  readonly childCapabilityId: CampusLogisticsCapabilityId | null;
-  readonly oldTemplateId: string;
-  readonly newTemplateId: string;
-  readonly affectedMigrations: readonly number[];
-  readonly affectedApis: readonly string[];
-  readonly affectedEngines: readonly string[];
-  readonly affectedPermissions: readonly string[];
-  readonly dataOwnershipImpact: string;
-  readonly backwardCompatibilityPolicy: 'preserved_alias_and_dual_resolution' | 'parent_feature_with_independent_child_capability';
-  readonly deprecationVersion: string;
-  readonly existingInstanceMigrationPolicy: string;
-}
-
-// ============================================================================
-// PART 5 — APPLICATION, DISCOVERY, COMPOSITION & READINESS INTELLIGENCE
-// ============================================================================
+export type CfipreApplicationSuiteId =
+  | 'suite_school_digital_platform'
+  | 'suite_sovereign_assessment_campus'
+  | 'suite_complete_education_enterprise';
 
 export interface CfipreApplicationDefinition {
   readonly applicationId: CanonicalApplicationId;
@@ -182,6 +79,148 @@ export interface CfipreApplicationSuiteDefinition {
   readonly description: string;
 }
 
+export interface CfipreSubCapabilityDefinition {
+  readonly capabilityId: CampusLogisticsCapabilityId;
+  readonly parentFeatureId: 'campus_logistics';
+  readonly displayName: string;
+  readonly legacyFeatureIds: readonly string[];
+  readonly templateId: string;
+  readonly templateVersion: string;
+  readonly independentlyConfigurable: boolean;
+  readonly independentlyReadinessEvaluable: boolean;
+  readonly operationalStatus: 'provisionable' | 'readiness_gated_deferred';
+  readonly mandatoryDependencies: readonly CfipreCanonicalId[];
+  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
+  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
+  readonly migrationVersions: readonly number[];
+  readonly apiPrefixes: readonly string[];
+  readonly permissions: readonly string[];
+  readonly scriptIds: readonly string[];
+  readonly defaultEnabled: boolean;
+  readonly notes: string;
+}
+
+export type CfipreCampusLogisticsSubCapability = CfipreSubCapabilityDefinition;
+
+export interface Cfipre15FeatureDefinition {
+  readonly code:
+    | 'F0' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
+    | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15';
+  readonly featureId: CfipreCanonicalId;
+  readonly displayName: string;
+  readonly classification: CfipreResourceClassification;
+  readonly owningApplicationId: CanonicalApplicationId;
+  readonly supportedApplications: readonly CanonicalApplicationId[];
+  readonly owningEngine: string;
+  readonly templateId: string;
+  readonly templateVersion: string;
+  /** Authoritative canonical feature identity (matches featureId). */
+  readonly canonicalFeatureId: CfipreCanonicalId;
+  /** Historical F1–F17 predecessor identifiers preserved solely for audit/migration traceability. */
+  readonly historicalCanonical17Ids: readonly string[];
+  readonly legacyAliases: readonly string[];
+  readonly mandatoryDependencies: readonly CfipreCanonicalId[];
+  readonly optionalDependencies: readonly CfipreCanonicalId[];
+  readonly incompatibleWith: readonly CfipreCanonicalId[];
+  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
+  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
+  readonly migrationVersions: readonly number[];
+  readonly apiPrefixes: readonly string[];
+  readonly databaseTables: readonly string[];
+  readonly scriptIds: readonly string[];
+  readonly permissions: readonly string[];
+  readonly keywords: readonly string[];
+  readonly subCapabilities?: readonly CfipreSubCapabilityDefinition[];
+  readonly independentSchoolOwnedData: boolean;
+  readonly description: string;
+}
+
+export interface CanonicalRefactoringManifestEntry {
+  readonly oldFeatureId: string;
+  readonly oldCode: string;
+  readonly newCanonicalFeatureId: CfipreCanonicalId;
+  readonly newCode: Cfipre15FeatureDefinition['code'];
+  readonly childCapabilityId: CampusLogisticsCapabilityId | null;
+  readonly oldTemplateId: string;
+  readonly newTemplateId: string;
+  readonly affectedMigrations: readonly number[];
+  readonly affectedApis: readonly string[];
+  readonly affectedEngines: readonly string[];
+  readonly affectedPermissions: readonly string[];
+  readonly dataOwnershipImpact: string;
+  readonly backwardCompatibilityPolicy:
+    | 'preserved_alias_and_dual_resolution'
+    | 'parent_feature_with_independent_child_capability';
+  readonly deprecationVersion: string;
+  readonly existingInstanceMigrationPolicy: string;
+}
+
+// ============================================================================
+// 2. COMPOSITION, DISCOVERY & TEMPLATE RESOLUTION
+// ============================================================================
+
+export interface CfipreCompositionRequest {
+  readonly applicationId?: CanonicalApplicationId;
+  readonly applicationIds?: readonly CanonicalApplicationId[];
+  readonly applicationSuites?: readonly CfipreApplicationSuiteId[];
+  readonly featureSuites?: readonly CanonicalFeatureSuiteId[];
+  readonly includeOptionalSuiteFeatures?: readonly Cfipre15FeatureId[];
+  readonly optionalSuiteFeatures?: readonly Cfipre15FeatureId[];
+  readonly features?: readonly string[];
+  readonly campusLogisticsCapabilities?: readonly string[];
+  readonly naturalLanguageRequest?: string;
+  readonly allowPartialReadySubset?: boolean;
+  /**
+   * When false, retired/legacy aliases are rejected from direct provisioning.
+   * Defaults to true for backwards-compatible resolution while recording warnings
+   * and independentProvisioningProhibited=true.
+   */
+  readonly allowLegacyAliases?: boolean;
+  /** Optional explicit feature entitlements (canonical or legacy IDs) for entitlement enforcement. */
+  readonly entitledFeatures?: readonly string[];
+  /** Optional explicit F15 child capability entitlements. */
+  readonly entitledCampusLogisticsCapabilities?: readonly string[];
+  /** Optional custom dependency overrides for testing circular/conflict resolution */
+  readonly customDependencyOverrides?: Record<string, readonly string[]>;
+  readonly customConflictOverrides?: Record<string, readonly string[]>;
+}
+
+export interface CfipreResolvedTemplateBinding {
+  readonly templateId: string;
+  readonly templateVersion: string;
+  readonly featureId: CfipreCanonicalId;
+  readonly subCapabilityId?: CampusLogisticsCapabilityId;
+  readonly applicationId: CanonicalApplicationId;
+  readonly verifiedOnDisk: boolean;
+}
+
+export interface CfipreCompositionResult {
+  readonly valid: boolean;
+  readonly resolvedApplications: readonly CanonicalApplicationId[];
+  readonly mandatoryFoundation: CfipreFoundationId | null;
+  readonly resolvedFeatures: readonly CfipreCanonicalId[];
+  readonly resolvedCampusLogisticsCapabilities: readonly CampusLogisticsCapabilityId[];
+  readonly installOrder: readonly CfipreCanonicalId[];
+  readonly autoIncludedDependencies: readonly CfipreCanonicalId[];
+  readonly deduplicatedInputs: readonly string[];
+  readonly legacyAliasResolutions: ReadonlyArray<{
+    readonly inputId: string;
+    readonly canonicalFeatureId: CfipreCanonicalId;
+    readonly childCapabilityId: CampusLogisticsCapabilityId | null;
+    readonly independentProvisioningProhibited: boolean;
+    readonly warning: string;
+  }>;
+  readonly resolvedTemplates: readonly CfipreResolvedTemplateBinding[];
+  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
+  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
+  readonly requiredMigrations: readonly number[];
+  readonly requiredScripts: readonly string[];
+  readonly circularDependencies: readonly (readonly string[])[];
+  readonly conflicts: ReadonlyArray<{ readonly left: string; readonly right: string; readonly reason: string }>;
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+}
+
 export interface CfipreNaturalLanguageDiscoveryRequest {
   readonly query: string;
   readonly preferredApplicationId?: CanonicalApplicationId;
@@ -189,7 +228,7 @@ export interface CfipreNaturalLanguageDiscoveryRequest {
 
 export interface CfipreNaturalLanguageMatch {
   readonly featureId: CfipreCanonicalId;
-  readonly code: `F${number}`;
+  readonly code: Cfipre15FeatureDefinition['code'];
   readonly displayName: string;
   readonly subCapabilityIds: readonly CampusLogisticsCapabilityId[];
   readonly matchedKeywords: readonly string[];
@@ -205,57 +244,9 @@ export interface CfipreNaturalLanguageDiscoveryResult {
   readonly unresolvedTerms: readonly string[];
 }
 
-export interface CfipreCompositionRequest {
-  readonly applicationId?: CanonicalApplicationId;
-  readonly applicationIds?: readonly CanonicalApplicationId[];
-  readonly applicationSuites?: readonly CfipreApplicationSuiteId[];
-  readonly featureSuites?: readonly CanonicalFeatureSuiteId[];
-  readonly features?: readonly string[];
-  readonly campusLogisticsCapabilities?: readonly CampusLogisticsCapabilityId[];
-  readonly naturalLanguageRequest?: string;
-  readonly includeOptionalSuiteFeatures?: readonly string[];
-  readonly allowPartialReadySubset?: boolean;
-  readonly customDependencyOverrides?: Readonly<Record<string, readonly string[]>>;
-  readonly customConflictOverrides?: Readonly<Record<string, readonly string[]>>;
-}
-
-export interface CfipreResolvedTemplateBinding {
-  readonly templateId: string;
-  readonly templateVersion: string;
-  readonly featureId: CfipreCanonicalId;
-  readonly subCapabilityId?: CampusLogisticsCapabilityId;
-  readonly applicationId: CanonicalApplicationId;
-  readonly verifiedOnDisk: boolean;
-}
-
-export interface CfipreCompositionResult {
-  readonly valid: boolean;
-  readonly resolvedApplications: readonly CanonicalApplicationId[];
-  readonly mandatoryFoundation: typeof CFIPRE_FOUNDATION_ID | null;
-  readonly resolvedFeatures: readonly CfipreCanonicalId[];
-  readonly resolvedCampusLogisticsCapabilities: readonly CampusLogisticsCapabilityId[];
-  readonly installOrder: readonly CfipreCanonicalId[];
-  readonly autoIncludedDependencies: readonly CfipreCanonicalId[];
-  readonly deduplicatedInputs: readonly string[];
-  readonly legacyAliasResolutions: ReadonlyArray<{
-    readonly inputId: string;
-    readonly canonicalFeatureId: CfipreCanonicalId;
-    readonly childCapabilityId: CampusLogisticsCapabilityId | null;
-  }>;
-  readonly resolvedTemplates: readonly CfipreResolvedTemplateBinding[];
-  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
-  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
-  readonly requiredMigrations: readonly number[];
-  readonly requiredScripts: readonly string[];
-  readonly circularDependencies: readonly (readonly string[])[];
-  readonly conflicts: ReadonlyArray<{
-    readonly left: string;
-    readonly right: string;
-    readonly reason: string;
-  }>;
-  readonly errors: readonly string[];
-  readonly warnings: readonly string[];
-}
+// ============================================================================
+// 3. AUTHORITATIVE READINESS & EVIDENCE FRESHNESS (MODULE 8)
+// ============================================================================
 
 export type CfipreReadinessStatus =
   | 'ready'
@@ -263,25 +254,42 @@ export type CfipreReadinessStatus =
   | 'partial_subset_ready'
   | 'blocked';
 
+export type CfipreReadinessBlockerCode =
+  | 'INCOMPATIBLE_COMPOSITION'
+  | 'UNREGISTERED_FEATURE'
+  | 'UNPROVISIONABLE_APPLICATION'
+  | 'UNAVAILABLE_MANDATORY_DEPENDENCY'
+  | 'CIRCULAR_DEPENDENCY'
+  | 'MISSING_TEMPLATE'
+  | 'MISSING_MIGRATION'
+  | 'MIGRATION_CHECKSUM_MISMATCH'
+  | 'MISSING_API_CAPABILITY'
+  | 'SECURITY_EVIDENCE_MISSING'
+  | 'STORAGE_EVIDENCE_MISSING'
+  | 'STALE_ACCEPTANCE_EVIDENCE'
+  | 'UNAVAILABLE_SHARED_SERVICE'
+  | 'DEFERRED_CAPABILITY_REQUESTED'
+  | 'CHILD_CAPABILITY_UNSUPPORTED'
+  | 'ENTITLEMENT_DENIED';
+
 export interface CfipreReadinessBlocker {
   readonly blockerId: string;
-  readonly code:
-    | 'UNREGISTERED_FEATURE'
-    | 'UNAVAILABLE_MANDATORY_DEPENDENCY'
-    | 'MISSING_TEMPLATE'
-    | 'MISSING_MIGRATION'
-    | 'MIGRATION_CHECKSUM_MISMATCH'
-    | 'MISSING_API_CAPABILITY'
-    | 'STALE_ACCEPTANCE_EVIDENCE'
-    | 'UNAVAILABLE_SHARED_SERVICE'
-    | 'SECURITY_EVIDENCE_MISSING'
-    | 'STORAGE_EVIDENCE_MISSING'
-    | 'UNPROVISIONABLE_APPLICATION'
-    | 'INCOMPATIBLE_COMPOSITION';
+  readonly code: CfipreReadinessBlockerCode;
   readonly severity: 'blocking' | 'optional_degraded';
   readonly featureId: string;
   readonly subCapabilityId?: CampusLogisticsCapabilityId;
-  readonly dimension: string;
+  readonly dimension:
+    | 'composition'
+    | 'template'
+    | 'dependency'
+    | 'migration'
+    | 'migration_checksum'
+    | 'api_capability'
+    | 'security'
+    | 'storage'
+    | 'acceptance_tests'
+    | 'shared_service'
+    | 'entitlement';
   readonly message: string;
   readonly remediation: string;
 }
@@ -289,6 +297,7 @@ export interface CfipreReadinessBlocker {
 export interface CfipreEvidenceCheck {
   readonly evidenceId: string;
   readonly featureId: string;
+  readonly subCapabilityId?: CampusLogisticsCapabilityId;
   readonly dimension:
     | 'template'
     | 'migration'
@@ -296,14 +305,29 @@ export interface CfipreEvidenceCheck {
     | 'api_capability'
     | 'security'
     | 'storage'
+    | 'acceptance_tests'
     | 'shared_service'
-    | 'acceptance_tests';
+    | 'entitlement';
   readonly passed: boolean;
   readonly verifiedAt: string;
   readonly expiresAt: string;
   readonly fresh: boolean;
   readonly sha256: string;
   readonly summary: string;
+}
+
+export interface CfipreChildCapabilityReadiness {
+  readonly parentFeatureId: 'campus_logistics';
+  readonly capabilityId: CampusLogisticsCapabilityId;
+  readonly templateId: string;
+  readonly templateVersion: string;
+  readonly operationalStatus: 'provisionable' | 'readiness_gated_deferred';
+  readonly status: 'ready' | 'blocked';
+  readonly provisionable: boolean;
+  readonly blockers: readonly CfipreReadinessBlocker[];
+  readonly requiredSharedServices: readonly CanonicalCentralServiceId[];
+  readonly optionalSharedServices: readonly CanonicalCentralServiceId[];
+  readonly requiredMigrations: readonly number[];
 }
 
 export interface CfipreReadinessAssessment {
@@ -316,6 +340,10 @@ export interface CfipreReadinessAssessment {
   readonly blockedFeatures: readonly string[];
   readonly optionalBlockedFeatures: readonly string[];
   readonly eligibleSubsetFeatures: readonly CfipreCanonicalId[];
+  /** Independent per-child readiness evaluations for selected F15 campus_logistics capabilities. */
+  readonly childCapabilityReadiness: readonly CfipreChildCapabilityReadiness[];
+  readonly eligibleCampusLogisticsCapabilities: readonly CampusLogisticsCapabilityId[];
+  readonly blockedCampusLogisticsCapabilities: readonly CampusLogisticsCapabilityId[];
   readonly evidence: readonly CfipreEvidenceCheck[];
   readonly evidenceHashes: Readonly<Record<string, string>>;
   readonly blockers: readonly CfipreReadinessBlocker[];
@@ -327,50 +355,39 @@ export interface CfipreReadinessAssessment {
 }
 
 // ============================================================================
-// PART 6 — CONTROLLED SHELL SCRIPT EXECUTION REGISTRY & ORCHESTRATOR
+// 4. CONTROLLED SHELL SCRIPT EXECUTION REGISTRY (PART 6)
 // ============================================================================
 
 export type CfipreScriptCategory =
-  | 'database_migration'
   | 'database_provisioning'
+  | 'database_migration'
   | 'storage_provisioning'
   | 'authentication_provisioning'
   | 'feature_provisioning'
   | 'infrastructure_verification'
-  | 'gcp_foundation_apply'
-  | 'textbook_database_ops';
+  | 'gcp_foundation_apply';
 
-export type CfipreScriptLifecycleState =
-  | 'REGISTERED'
+export type CfipreScriptExecutionState =
+  | 'PLANNED'
   | 'VALIDATED'
-  | 'APPROVED'
-  | 'QUEUED'
+  | 'AWAITING_APPROVAL'
   | 'EXECUTING'
   | 'VERIFYING'
   | 'SUCCEEDED'
-  | 'BLOCKED'
   | 'FAILED'
-  | 'RETRY_PENDING'
-  | 'CANCELLED'
-  | 'ROLLBACK_PENDING'
+  | 'BLOCKED'
+  | 'TIMED_OUT'
   | 'RECOVERY_REQUIRED';
 
 export interface CfipreScriptArgumentSpec {
   readonly name: string;
   readonly position?: number;
   readonly flag?: string;
-  readonly type: 'uuid' | 'enum' | 'boolean_flag' | 'identifier';
+  readonly type: 'uuid' | 'slug' | 'gcp_project_id' | 'region' | 'boolean_flag' | 'enum' | 'safe_identifier';
   readonly required: boolean;
   readonly allowedValues?: readonly string[];
   readonly pattern?: string;
   readonly description: string;
-}
-
-export interface CfipreScriptVerificationContract {
-  readonly verifierId: string;
-  readonly description: string;
-  readonly requiresIndependentStateCheck: true;
-  readonly expectedChecks: readonly string[];
 }
 
 export interface CfipreRegisteredScript {
@@ -382,7 +399,7 @@ export interface CfipreRegisteredScript {
   readonly sha256Checksum: string;
   readonly owningEngine: string;
   readonly category: CfipreScriptCategory;
-  readonly requiredRuntime: 'bash';
+  readonly requiredRuntime: 'bash' | 'node_tsx';
   readonly requiredOsTools: readonly string[];
   readonly requiredPermissions: readonly string[];
   readonly allowedExecutionIdentities: readonly string[];
@@ -401,7 +418,12 @@ export interface CfipreRegisteredScript {
     readonly backoffMs: number;
   };
   readonly outputRedactionPatterns: readonly string[];
-  readonly verificationContract: CfipreScriptVerificationContract;
+  readonly verificationContract: {
+    readonly verifierId: string;
+    readonly description: string;
+    readonly requiresIndependentStateCheck: boolean;
+    readonly expectedChecks: readonly string[];
+  };
   readonly requiresHumanApproval: boolean;
   readonly requiresPiamForProductionApply: boolean;
   readonly mutatesProductionInfrastructure: boolean;
@@ -410,17 +432,16 @@ export interface CfipreRegisteredScript {
 
 export interface CfipreScriptExecutionRequest {
   readonly scriptId: string;
-  readonly args?: readonly string[];
-  readonly envOverrides?: Readonly<Record<string, string>>;
+  readonly args: readonly string[];
   readonly dryRun?: boolean;
   readonly executionIdentity: string;
-  readonly deploymentTarget?: DeploymentTargetOption;
   readonly environment: 'ci' | 'staging' | 'production' | 'local';
   readonly idempotencyKey: string;
   readonly contractId?: string;
   readonly contractHash?: string;
   readonly piamApprovalId?: string;
   readonly timeoutMs?: number;
+  readonly envOverrides?: Readonly<Record<string, string>>;
 }
 
 export interface CfipreScriptVerificationOutcome {
@@ -440,7 +461,7 @@ export interface CfipreScriptExecutionRecord {
   readonly scriptId: string;
   readonly scriptVersion: string;
   readonly scriptChecksum: string;
-  readonly state: CfipreScriptLifecycleState;
+  readonly state: CfipreScriptExecutionState;
   readonly dryRun: boolean;
   readonly executionIdentity: string;
   readonly environment: 'ci' | 'staging' | 'production' | 'local';
@@ -461,12 +482,13 @@ export interface CfipreScriptExecutionRecord {
 }
 
 // ============================================================================
-// PART 7 — DATABASE MIGRATION PLANNING & EXECUTION INTEGRATION
+// 5. DATABASE MIGRATION INTEGRATION (PART 7)
 // ============================================================================
 
 export interface CfipreMigrationTargetResolution {
   readonly resolved: boolean;
   readonly sourceEnvVar: 'MIGRATION_DATABASE_URL' | 'DATABASE_URL' | 'none';
+  /** Redacted safe target identifier: postgres://<host>:<port>/<db> (never contains credentials) */
   readonly targetIdentifier: string | null;
   readonly contractTargetMatched: boolean;
   readonly error?: string;
@@ -477,7 +499,7 @@ export interface CfipreMigrationPlanItem {
   readonly name: string;
   readonly checksum: string;
   readonly requiredByFeatures: readonly string[];
-  readonly currentStatus: 'pending' | 'applied' | 'running' | 'failed' | 'checksum_mismatch';
+  readonly currentStatus: 'applied' | 'pending' | 'failed' | 'checksum_mismatch';
 }
 
 export interface CfipreMigrationPlan {
@@ -502,7 +524,7 @@ export interface CfipreMigrationExecutionRecord {
   readonly dryRun: boolean;
   readonly executionIdentity: string;
   readonly idempotencyKey: string;
-  readonly status: 'planned' | 'dry_run_succeeded' | 'succeeded' | 'failed' | 'reconciled' | 'blocked';
+  readonly status: 'dry_run_succeeded' | 'succeeded' | 'failed' | 'blocked' | 'reconciled';
   readonly appliedVersions: readonly number[];
   readonly skippedVersions: readonly number[];
   readonly failedVersion: number | null;
@@ -510,11 +532,11 @@ export interface CfipreMigrationExecutionRecord {
   readonly forcedRlsVerified: boolean;
   readonly error: string | null;
   readonly startedAt: string;
-  readonly completedAt: string | null;
+  readonly completedAt: string;
 }
 
 // ============================================================================
-// PART 13, 14, 15 — IMMUTABLE PROVISIONING CONTRACT, PIAM & EXECUTION
+// 6. IMMUTABLE PROVISIONING CONTRACT, PIAM & ACTIVATION GATES (MODULES 11–15)
 // ============================================================================
 
 export type CfiprePrivilegedOperationType =
@@ -567,6 +589,7 @@ export interface CfipreProvisioningContractV1 {
     readonly migrationWorkerSa: string;
     readonly scriptExecutorSa: string;
   };
+  /** Secret Manager references ONLY — never raw secrets */
   readonly secretManagerRefs: readonly string[];
   readonly requiredScripts: readonly string[];
   readonly requiredMigrations: readonly number[];
@@ -579,7 +602,8 @@ export interface CfipreProvisioningContractV1 {
   readonly idempotencyKey: string;
   readonly issuedAt: string;
   readonly expiresAt: string;
-  readonly issuer: string;
+  readonly issuer: 'CurriculumServer-CFIPRE';
+  /** Canonical SHA-256 hash covering all contract fields above */
   readonly contractHash: string;
 }
 
@@ -588,6 +612,7 @@ export interface CfipreActivationEvidenceBundle {
   readonly siratAuthVerified: boolean;
   readonly schoolIsolationVerified: boolean;
   readonly localMembershipsVerified: boolean;
+  /** Signed Central IAM ownership assertion token issued by CentralOwnershipAssertionService */
   readonly ownershipAssertionToken: string | null;
   readonly ownershipRecordRevoked?: boolean;
   readonly proprietorActivationCompleted: boolean;
@@ -600,18 +625,6 @@ export interface CfipreActivationEvidenceBundle {
   readonly domainTlsVerified?: boolean;
 }
 
-export type CfipreProvisioningRunState =
-  | 'REQUESTED'
-  | 'PLANNED'
-  | 'AWAITING_PIAM_APPROVAL'
-  | 'EXECUTING'
-  | 'VERIFYING'
-  | 'ACTIVE'
-  | 'INACTIVE_FAILED'
-  | 'BLOCKED'
-  | 'SUSPENDED'
-  | 'DECOMMISSIONED';
-
 export interface CfipreExecutionStepRecord {
   readonly stepNumber: number;
   readonly stepName: string;
@@ -619,7 +632,7 @@ export interface CfipreExecutionStepRecord {
   readonly executionIdentity: string;
   readonly approvalRequired: boolean;
   readonly idempotencyKey: string;
-  readonly status: 'pending' | 'succeeded' | 'failed' | 'blocked' | 'skipped';
+  readonly status: 'pending' | 'succeeded' | 'failed' | 'blocked';
   readonly verificationEvidence: string | null;
   readonly error: string | null;
 }
@@ -634,7 +647,7 @@ export interface CfipreProvisioningRun {
   readonly schoolId: string;
   readonly applicationInstanceId: string;
   readonly idempotencyKey: string;
-  readonly state: CfipreProvisioningRunState;
+  readonly state: 'PENDING' | 'PROVISIONING' | 'VERIFYING' | 'ACTIVE' | 'INACTIVE_FAILED';
   readonly active: boolean;
   readonly provisionedResourceKeys: readonly string[];
   readonly piamApprovalId: string | null;

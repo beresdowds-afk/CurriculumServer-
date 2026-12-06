@@ -166,17 +166,20 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/question-bank/generate-theory',
           '/question-bank/generate-practical',
           '/question-bank/bulk-import',
+          '/question-bank/bulk-import/preview',
           '/assessment-blueprints',
           '/assessments/exams',
           '/assessments/records'
         )
       },
+      { method: 'POST', path: /^\/question-bank\/seed-datasets\/[a-z0-9._-]+\/install$/i },
+      { method: 'POST', path: new RegExp(`^/assessment-blueprints/${uuid}/construct-exam$`, 'i') },
       { method: 'PATCH', path: new RegExp(`^/question-bank/categories/${uuid}$`, 'i') },
       { method: 'POST', path: new RegExp(`^/question-bank/items/${uuid}/(?:submit|review|archive)$`, 'i') },
       { method: 'DELETE', path: new RegExp(`^/question-bank/items/${uuid}$`, 'i') }
     ],
     requiredRepositories: ['InstanceQuestionBankRepository', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 15, 25, 35, 51],
+    requiredMigrations: [8, 10, 15, 25, 35, 51, 67, 68],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission_and_resource_scope',
@@ -884,10 +887,22 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     id: 'instance_question_bank_and_assessments',
     description: 'Strictly school-instance-owned Question Bank read endpoints for categories, items, blueprints, exam configurations, and assessment records.',
     routes: [
-      { method: 'GET', path: exact('/question-bank', '/question-bank/categories', '/assessment-blueprints', '/assessments/exams', '/assessments/records') }
+      {
+        method: 'GET',
+        path: exact(
+          '/question-bank',
+          '/question-bank/categories',
+          '/question-bank/seed-datasets',
+          '/question-bank/seed-datasets/installations',
+          '/question-bank/bulk-import/batches',
+          '/assessment-blueprints',
+          '/assessments/exams',
+          '/assessments/records'
+        )
+      }
     ],
     requiredRepositories: ['InstanceQuestionBankRepository', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 15, 25, 35],
+    requiredMigrations: [8, 10, 15, 25, 35, 67],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission_and_resource_scope',
@@ -1246,7 +1261,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     description: 'Independent Secure CBT Lockdown engine with dual-approval release, randomized exam variants, single-active-session lock, server-timed autosave, lockdown incident escalation, invigilator console, and moderated result publication.',
     routes: [
       { method: 'GET', path: exact('/cbt/exams', '/cbt/invigilator/sessions') },
-      { method: 'POST', path: exact('/cbt/exams', '/cbt/sessions/start') },
+      { method: 'POST', path: exact('/cbt/exams', '/cbt/exams/from-snapshot', '/cbt/sessions/start') },
       { method: 'POST', path: new RegExp(`^/cbt/exams/${uuid}/approve$`, 'i') },
       { method: 'PUT', path: new RegExp(`^/cbt/sessions/${uuid}/answers$`, 'i') },
       { method: 'POST', path: new RegExp(`^/cbt/sessions/${uuid}/(?:incidents|submit)$`, 'i') },
@@ -1254,7 +1269,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'POST', path: new RegExp(`^/cbt/marking/${uuid}/publish$`, 'i') }
     ],
     requiredRepositories: ['SecureCbtLockdownService', 'FeatureLifecycleService'],
-    requiredMigrations: [8, 10, 41, 44],
+    requiredMigrations: [8, 10, 41, 44, 67],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'feature_entitlement_and_database_permission',
@@ -2053,27 +2068,11 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'immutable_employment_history_and_audit_triggers'
     ],
     state: 'ready'
-  }
-];
-
-export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
-  {
-    id: 'legacy_liveness',
-    description: 'Legacy public liveness endpoint.',
-    routes: [{ method: 'GET', path: exact('/health') }],
-    requiredRepositories: [],
-    requiredMigrations: [],
-    authentication: 'none',
-    authorization: { rule: 'public', permissions: [] },
-    tenantContext: 'none',
-    acceptanceTests: ['server/authorization/schoolAdministrationGuards.test.ts'],
-    readinessEvidence: ['static_health_handler'],
-    state: 'ready'
   },
   {
     id: 'school_gemini_assessment_generation_engine',
     description:
-      'Multi-tenant, school-specific Gemini AI question, variable question, test, continuous assessment, and examination generation engine grounded in approved central textbooks with cross-school uniqueness enforcement, durable generation jobs, and immutable published exam snapshots.',
+      'Multi-tenant, school-specific Gemini AI question, variable question, test, continuous assessment, and examination generation engine grounded in approved central textbooks with cross-school uniqueness enforcement, durable generation jobs, immutable published exam snapshots, and snapshot-bound printable papers.',
     routes: [
       {
         method: 'POST',
@@ -2106,11 +2105,11 @@ export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
       },
       {
         method: 'POST',
-        path: new RegExp(`^/assessments/exams/${uuid}/(?:review|publish)$`, 'i')
+        path: new RegExp(`^/assessments/exams/${uuid}/(?:review|publish|printable)$`, 'i')
       },
       {
         method: 'GET',
-        path: new RegExp(`^/assessments/exams/${uuid}/(?:student-view|marking-scheme)$`, 'i')
+        path: new RegExp(`^/assessments/exams/${uuid}/(?:student-view|marking-scheme|printable)$`, 'i')
       }
     ],
     requiredRepositories: [
@@ -2118,7 +2117,7 @@ export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
       'CentralTextbookRetrievalAdapter',
       'GeminiAssessmentClient'
     ],
-    requiredMigrations: [8, 10, 15, 16, 25, 35, 54],
+    requiredMigrations: [8, 10, 15, 16, 25, 35, 54, 67],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission_and_instance_scope',
@@ -2133,13 +2132,109 @@ export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
       ]
     },
     tenantContext: 'transaction_local_tenant',
-    acceptanceTests: ['server/assessments/schoolAssessmentGeneration.test.ts'],
+    acceptanceTests: [
+      'server/assessments/schoolAssessmentGeneration.test.ts',
+      'server/assessments/examinationProductionIntegrity.test.ts'
+    ],
     readinessEvidence: [
       'approved_central_textbook_grounding',
       'privacy_preserving_cross_school_uniqueness_registry',
       'immutable_published_exam_snapshots',
+      'snapshot_bound_official_printable_papers',
       'forced_postgresql_rls_school_assessment_persistence'
     ],
+    state: 'ready'
+  },
+  {
+    id: 'school_question_bank_content_provisioning',
+    description:
+      'Optional, provisionable school-instance Question Bank & Content Provisioning supporting mutually exclusive Mode A (school-owned textbooks, starter packages, bulk imports, blueprints, review) and Mode B (approved central AI textbook bank via Gemini), with encrypted external backup credentials, storage/AI entitlement governance, and resumable checkpointed initialization jobs.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/question-bank/provisioning/config',
+          '/question-bank/provisioning/overview',
+          '/question-bank/provisioning/jobs',
+          '/question-bank/textbooks'
+        )
+      },
+      {
+        method: 'PUT',
+        path: exact('/question-bank/provisioning/config')
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/question-bank/provisioning/switch-mode',
+          '/question-bank/provisioning/disable',
+          '/question-bank/provisioning/initialize',
+          '/question-bank/textbooks'
+        )
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/question-bank/provisioning/jobs/${uuid}$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/question-bank/provisioning/jobs/${uuid}/(?:retry|cancel)$`, 'i')
+      },
+      {
+        method: 'PATCH',
+        path: new RegExp(`^/question-bank/textbooks/${uuid}$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(`^/question-bank/textbooks/${uuid}/review$`, 'i')
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/question-bank/textbooks/${uuid}/versions$`, 'i')
+      }
+    ],
+    requiredRepositories: [
+      'QuestionBankProvisioningService',
+      'SchoolTextbookRepository',
+      'InstanceQuestionBankRepository',
+      'CentralStorageService'
+    ],
+    requiredMigrations: [8, 10, 15, 25, 35, 47, 51, 54, 67, 68],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'database_permission_and_instance_scope',
+      permissions: [
+        'question_bank.provisioning.read',
+        'question_bank.provisioning.manage',
+        'question_bank.textbooks.read',
+        'question_bank.textbooks.manage',
+        'question_bank.textbooks.review'
+      ]
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/questionBank/questionBankProvisioning.test.ts'],
+    readinessEvidence: [
+      'mutually_exclusive_mode_a_and_mode_b_provisioning',
+      'forced_rls_school_textbook_repository_and_versions',
+      'encrypted_external_backup_vault_and_storage_quota_enforcement',
+      'resumable_checkpointed_initialization_jobs_and_ai_caps'
+    ],
+    state: 'ready'
+  }
+];
+
+export const LEGACY_API_CAPABILITIES: readonly CapabilityRegistration[] = [
+  {
+    id: 'legacy_liveness',
+    description: 'Legacy public liveness endpoint.',
+    routes: [{ method: 'GET', path: exact('/health') }],
+    requiredRepositories: [],
+    requiredMigrations: [],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/authorization/schoolAdministrationGuards.test.ts'],
+    readinessEvidence: ['static_health_handler'],
     state: 'ready'
   },
   {

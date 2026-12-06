@@ -143,6 +143,8 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [smsSenderId, setSmsSenderId] = useState('CurricFlow');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [messagingAuthPolicy, setMessagingAuthPolicy] = useState<'sms_only' | 'whatsapp_only' | 'sms_then_whatsapp' | 'whatsapp_then_sms'>('sms_then_whatsapp');
+  const [questionBankProvisioningEnabled, setQuestionBankProvisioningEnabled] = useState(false);
+  const [questionBankSourceMode, setQuestionBankSourceMode] = useState<'school_owned_textbooks' | 'central_ai_textbook_bank'>('school_owned_textbooks');
   const [stepError, setStepError] = useState('');
 
   // Step 4: Provisioning Animation & Result State
@@ -905,6 +907,71 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     }
                   </p>
                 </div>
+              </div>
+
+              {/* Optional Question Bank & Content Provisioning Selector (Disabled by Default) */}
+              <div className="p-4 rounded-2xl border border-slate-800 bg-slate-950/70 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h5 className="text-xs font-bold text-white">
+                      Optional: Question Bank &amp; Content Provisioning (school_question_bank_content_provisioning)
+                    </h5>
+                    <p className="text-[11px] text-slate-400">
+                      Opt-in only. Disabled by default so no extra storage is allocated and no background AI usage runs unless explicitly selected.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-emerald-300 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={questionBankProvisioningEnabled}
+                      onChange={e => setQuestionBankProvisioningEnabled(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-900"
+                    />
+                    Enable
+                  </label>
+                </div>
+                {questionBankProvisioningEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <label
+                      className={`p-3 rounded-xl border text-[11px] cursor-pointer ${
+                        questionBankSourceMode === 'school_owned_textbooks'
+                          ? 'border-emerald-500 bg-emerald-950/30 text-emerald-100'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="provisionQbSourceMode"
+                        checked={questionBankSourceMode === 'school_owned_textbooks'}
+                        onChange={() => setQuestionBankSourceMode('school_owned_textbooks')}
+                        className="mr-2"
+                      />
+                      <strong>A. School-owned textbooks &amp; materials</strong>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Starter packages, bulk imports, blueprints, review &amp; optional school textbook storage (no central AI required).
+                      </p>
+                    </label>
+                    <label
+                      className={`p-3 rounded-xl border text-[11px] cursor-pointer ${
+                        questionBankSourceMode === 'central_ai_textbook_bank'
+                          ? 'border-indigo-500 bg-indigo-950/30 text-indigo-100'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="provisionQbSourceMode"
+                        checked={questionBankSourceMode === 'central_ai_textbook_bank'}
+                        onChange={() => setQuestionBankSourceMode('central_ai_textbook_bank')}
+                        className="mr-2"
+                      />
+                      <strong>B. Central AI textbook bank</strong>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Approved central textbooks via Gemini into school PostgreSQL bank (pending review, AI entitlement caps enforced).
+                      </p>
+                    </label>
+                  </div>
+                )}
               </div>
 
               {/* Central SMS & WhatsApp Communication Gateway Toggle & Policy */}

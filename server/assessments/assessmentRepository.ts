@@ -26,6 +26,10 @@ import {
   type ValidatedQuestionCandidate
 } from './assessmentTypes';
 import { computeCentroidVector, sha256Hex } from './uniquenessEngine';
+import {
+  evaluateQuestionsEligibilityForExam,
+  type QuestionEligibilityCandidate
+} from '../questionBank/questionEligibility';
 
 export interface SchoolAssessmentRepositoryContract {
   resolveSchoolIdForInstance(principal: TenantPrincipal, applicationInstanceId: string): Promise<string>;
@@ -236,6 +240,33 @@ export interface SchoolAssessmentRepositoryContract {
     examId: string,
     options: { includeConfidentialKeys: boolean }
   ): Promise<PublishedExamSnapshotDto | null>;
+  recordExamPrintAudit?(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      examConfigurationId: string;
+      snapshotId: string;
+      snapshotVersion: number;
+      snapshotSha256: string;
+      paperVariant: string;
+      includeOmrSheet: boolean;
+      printedBy: string;
+      printedByRole: string;
+      metadata?: Record<string, unknown>;
+    }
+  ): Promise<{ id: string; printedAt: string }>;
+  recordMarkingSchemeAccessAudit?(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      examConfigurationId: string;
+      snapshotId: string;
+      actorUserId: string;
+      actorRole: string;
+    }
+  ): Promise<void>;
   recordAiUsage(
     principal: TenantPrincipal,
     input: {
@@ -1377,6 +1408,50 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
           ? 'pending_review'
           : 'draft';
 
+      if (input.decision === 'approved') {
+        const qRows = await client.query<Record<string, unknown>>(
+          `SELECT id, tenant_id, application_instance_id, subject_reference_id, class_grade_name,
+                  review_status, archived_at, source_type, copyright_status, stem, question_type,
+                  options, correct_answer, marks
+           FROM production.instance_question_bank_items
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND id = ANY($3::uuid[])`,
+          [principal.tenantId, input.applicationInstanceId, existing.selectedQuestionIds]
+        );
+        const eligibility = evaluateQuestionsEligibilityForExam(
+          existing.selectedQuestionIds,
+          qRows.rows.map(r => ({
+            id: String(r.id),
+            tenantId: String(r.tenant_id),
+            applicationInstanceId: String(r.application_instance_id),
+            subjectReferenceId: String(r.subject_reference_id),
+            classGradeName: String(r.class_grade_name),
+            reviewStatus: String(r.review_status),
+            archivedAt: r.archived_at ? new Date(String(r.archived_at)).toISOString() : null,
+            sourceType: String(r.source_type),
+            copyrightStatus: r.copyright_status ? String(r.copyright_status) : null,
+            stem: String(r.stem || ''),
+            questionType: String(r.question_type || ''),
+            options: Array.isArray(r.options) ? (r.options as Array<{ key?: string; text?: string }>) : null,
+            correctAnswer: r.correct_answer ? String(r.correct_answer) : null,
+            marks: Number(r.marks || 0)
+          }) satisfies QuestionEligibilityCandidate),
+          {
+            tenantId: principal.tenantId,
+            applicationInstanceId: input.applicationInstanceId,
+            subjectReferenceId: existing.subjectReferenceId,
+            classGradeName: existing.classGradeName
+          }
+        );
+        if (!eligibility.eligible) {
+          throw new SchoolAssessmentError(
+            eligibility.errorCode || 'UNAPPROVED_QUESTIONS_BLOCKED',
+            `Cannot approve examination: ${eligibility.message}`,
+            422,
+            { ineligibleQuestions: eligibility.ineligibleQuestions }
+          );
+        }
+      }
+
       const updRes = await client.query<Record<string, unknown>>(
         `UPDATE production.instance_exam_configurations
          SET publication_status = $4,
@@ -1452,11 +1527,48 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
       }
 
       // Load exact current versions of selected questions for immutable snapshot capture
+      // and enforce non-bypassable question approval & eligibility verification.
       const qRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.instance_question_bank_items
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = ANY($3::uuid[])`,
         [principal.tenantId, input.applicationInstanceId, exam.selectedQuestionIds]
       );
+
+      const eligibility = evaluateQuestionsEligibilityForExam(
+        exam.selectedQuestionIds,
+        qRes.rows.map(r => ({
+          id: String(r.id),
+          tenantId: String(r.tenant_id),
+          applicationInstanceId: String(r.application_instance_id),
+          subjectReferenceId: String(r.subject_reference_id),
+          classGradeName: String(r.class_grade_name),
+          reviewStatus: String(r.review_status),
+          archivedAt: r.archived_at ? new Date(String(r.archived_at)).toISOString() : null,
+          sourceType: String(r.source_type),
+          copyrightStatus: r.copyright_status ? String(r.copyright_status) : null,
+          stem: String(r.stem || ''),
+          questionType: String(r.question_type || ''),
+          options: Array.isArray(r.options) ? (r.options as Array<{ key?: string; text?: string }>) : null,
+          correctAnswer: r.correct_answer ? String(r.correct_answer) : null,
+          marks: Number(r.marks || 0)
+        }) satisfies QuestionEligibilityCandidate),
+        {
+          tenantId: principal.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          subjectReferenceId: exam.subjectReferenceId,
+          classGradeName: exam.classGradeName
+        }
+      );
+
+      if (!eligibility.eligible) {
+        throw new SchoolAssessmentError(
+          eligibility.errorCode || 'UNAPPROVED_QUESTIONS_BLOCKED',
+          `Cannot publish immutable examination snapshot: ${eligibility.message}`,
+          422,
+          { ineligibleQuestions: eligibility.ineligibleQuestions }
+        );
+      }
+
       const qMap = new Map(qRes.rows.map(r => [String(r.id), mapQuestionRow(r)]));
       const orderedQuestions = exam.selectedQuestionIds
         .map(id => qMap.get(id))
@@ -1593,6 +1705,11 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
             orderedQuestions.map(q => ({
               questionId: q.id,
               version: q.version,
+              sourceType: q.sourceType,
+              provenanceOrigin: q.provenanceOrigin,
+              reviewStatus: q.reviewStatus,
+              reviewerId: q.reviewerId,
+              approvalTimestamp: q.approvalTimestamp,
               textbookId: q.textbookId,
               chapterId: q.chapterId,
               sectionId: q.sectionId,
@@ -1663,6 +1780,86 @@ export class PostgresSchoolAssessmentRepository implements SchoolAssessmentRepos
       );
       if (!res.rows[0]) return null;
       return mapSnapshotRow(res.rows[0], options.includeConfidentialKeys);
+    });
+  }
+
+  async recordExamPrintAudit(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      examConfigurationId: string;
+      snapshotId: string;
+      snapshotVersion: number;
+      snapshotSha256: string;
+      paperVariant: string;
+      includeOmrSheet: boolean;
+      printedBy: string;
+      printedByRole: string;
+      metadata?: Record<string, unknown>;
+    }
+  ): Promise<{ id: string; printedAt: string }> {
+    const pool = this.requirePool();
+    return withTenantTransaction(pool, principal, async client => {
+      const res = await client.query<{ id: string; printed_at: string }>(
+        `INSERT INTO production.instance_exam_print_audits (
+           tenant_id, school_id, application_instance_id, exam_configuration_id,
+           snapshot_id, snapshot_version, snapshot_sha256, paper_variant,
+           include_omr_sheet, printed_by, printed_by_role, metadata
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+         RETURNING id, printed_at`,
+        [
+          principal.tenantId,
+          input.schoolId,
+          input.applicationInstanceId,
+          input.examConfigurationId,
+          input.snapshotId,
+          input.snapshotVersion,
+          input.snapshotSha256,
+          input.paperVariant,
+          input.includeOmrSheet,
+          input.printedBy,
+          input.printedByRole,
+          JSON.stringify(input.metadata || {})
+        ]
+      );
+      return {
+        id: String(res.rows[0].id),
+        printedAt: new Date(res.rows[0].printed_at).toISOString()
+      };
+    });
+  }
+
+  async recordMarkingSchemeAccessAudit(
+    principal: TenantPrincipal,
+    input: {
+      schoolId: string;
+      applicationInstanceId: string;
+      examConfigurationId: string;
+      snapshotId: string;
+      actorUserId: string;
+      actorRole: string;
+    }
+  ): Promise<void> {
+    const pool = this.requirePool();
+    await withTenantTransaction(pool, principal, async client => {
+      await client.query(
+        `INSERT INTO production.audit_events (
+           tenant_id, actor_user_id, actor_role, action, resource_type, resource_id, status, payload
+         ) VALUES ($1, $2, $3, 'assessment.marking_scheme.accessed', 'exam_snapshot', $4, 'success', $5::jsonb)`,
+        [
+          principal.tenantId,
+          input.actorUserId,
+          input.actorRole,
+          input.snapshotId,
+          JSON.stringify({
+            schoolId: input.schoolId,
+            applicationInstanceId: input.applicationInstanceId,
+            examConfigurationId: input.examConfigurationId,
+            snapshotId: input.snapshotId
+          })
+        ]
+      );
     });
   }
 

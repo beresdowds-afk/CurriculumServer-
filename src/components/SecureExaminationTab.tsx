@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   UserProfile, 
   SecureExaminationPaper, 
@@ -55,7 +55,47 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   onOpenExamBuilder = () => {}
 }) => {
   const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
-  const exams = propExams || (isAuthenticated ? [] : MOCK_SECURE_EXAMS);
+  const [serverExams, setServerExams] = useState<SecureExaminationPaper[]>([]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let mounted = true;
+    schoolAssessmentApiClient
+      .listAssessmentPapers()
+      .then(list => {
+        if (!mounted) return;
+        const mapped: SecureExaminationPaper[] = list.map(ex => ({
+          id: ex.id,
+          examId: ex.examCode,
+          title: ex.title,
+          subjectName: ex.subjectReferenceId,
+          classGrade: ex.classGradeName as ClassGrade,
+          term: ex.term as SecureExaminationPaper['term'],
+          academicYear: ex.academicSession,
+          durationMinutes: ex.durationMinutes,
+          totalMarks: ex.totalMarks,
+          generalInstructions: ex.instructions,
+          sectionA: { title: 'Section A (Objective)', instructions: 'Answer all questions.', marks: 0, questions: [] } as any,
+          sectionB: { title: 'Section B (Theory)', instructions: 'Answer all questions.', marks: 0, questions: [] } as any,
+          generationHash: ex.generationHash,
+          markingSchemeId: `scheme-${ex.id}`,
+          isLocked: ex.isLocked,
+          isAuthorizedByPrincipal: ex.authorizedByPrincipal,
+          markingSchemeUnlocked: ex.markingSchemeUnlocked,
+          securityAuditLog: [],
+          createdAt: ex.createdAt
+        }));
+        setServerExams(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
+
+  const exams = isAuthenticated && serverExams.length > 0
+    ? serverExams
+    : propExams || (isAuthenticated ? [] : MOCK_SECURE_EXAMS);
   const markingSchemes = propSchemes || (isAuthenticated ? [] : MOCK_MARKING_SCHEMES);
 
   // Main Suite Mode Switcher

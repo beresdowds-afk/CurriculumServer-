@@ -1,330 +1,406 @@
 /**
- * Authoritative Provisioning Composition Engine (Models A, B, C, D)
+ * Authoritative Provisioning Composition Engine (F0–F15 Canonical Architecture)
  *
- * Resolves school application provisioning requests using the Canonical School Feature
- * Architecture (F0 - F17), Standardised Feature Suites (5), and Central Shared Services (10):
- *  - Model A: Application only (+ mandatory foundation F0 school_instance_iam)
- *  - Model B: Application + feature suites
- *  - Model C: Application + individual features
- *  - Model D: Application + feature suites + individual features
+ * Supports all 4 canonical school provisioning models:
+ *  - Model A: application_only (app + mandatory Foundation F0: school_instance_iam)
+ *  - Model B: application_plus_suites (app + F0 + selected standardised suites + optional suite features)
+ *  - Model C: application_plus_features (app + F0 + individual canonical features + optional/child capabilities)
+ *  - Model D: application_plus_suites_and_features (app + F0 + suites + individual features, cleanly deduplicated)
  *
- * Guarantees:
- *  - Mandatory foundation F0 (school_instance_iam) is always injected for school apps.
- *  - Duplicate selections across suites and individual features are automatically deduplicated.
- *  - Retired feature IDs are blocked from silent independent provisioning.
- *  - Optional suite features (cf_hr in Administration, secure_cbt in Assessment) remain strictly optional.
- *  - Transitive dependencies are resolved in deterministic topological order.
- *  - Incompatible feature combinations & non-provisionable apps are rejected with explanations.
- *  - Unavailable/deferred central services (e.g. central_vehicle_tracking) produce explicit
- *    readiness blocks or explicitly supported degraded configurations — never silent false success.
- *  - Evidence-based readiness cannot be bypassed by bare published/provisionable flags.
+ * Architectural Guarantees:
+ *  1. Mandatory Foundation F0 (school_instance_iam) is ALWAYS injected for school applications.
+ *  2. F15 (campus_logistics) distinguishes parent feature from its 4 independently configurable,
+ *     independently entitled, and independently readiness-evaluable child capabilities:
+ *     digital_library, boarding_hostel, school_transport, central_vehicle_tracking_integration.
+ *  3. Selecting F15 or logistics_support alone NEVER auto-activates unselected child capabilities.
+ *  4. Legacy/retired feature IDs (including old F15–F17 IDs) cannot be independently provisioned
+ *     unless resolveLegacyAliases=true, in which case they map strictly to canonical parent + exact
+ *     child capability with compatibility warnings (never activating unselected siblings).
+ *  5. Central shared services are evaluated per active parent feature AND per active child capability
+ *     so Digital Library storage never blocks Boarding-only or Transport-only schools, and deferred
+ *     central_vehicle_tracking blocks only central_vehicle_tracking_integration.
+ *  6. Evidence-based readiness cannot be bypassed by publication/provisionable flags.
  */
 
 import {
+  CANONICAL_CENTRAL_SERVICE_IDS,
   CANONICAL_FOUNDATION_ID,
-  isCanonicalCentralServiceId,
+  isCampusLogisticsCapabilityId,
   isCanonicalFeatureOrFoundationId,
-  isCanonicalFeatureSuiteId,
+  type CampusLogisticsCapabilityId,
   type CanonicalCentralServiceId,
+  type CanonicalChildCapabilityDefinition,
   type CanonicalFeatureDefinition,
   type CanonicalFeatureOrFoundationId,
-  type CanonicalFeatureSuiteId,
-  type CentralServiceProvisioningAssessment,
+  type CentralServiceAssessmentItem,
+  type ChildCapabilityCompositionReadiness,
   type ProvisioningCompositionRequest,
   type ProvisioningCompositionResult
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
-import type { ApplicationBuilderConfigurationV1 } from '../../packages/shared-types/src/apiContracts';
 import {
+  evaluateCanonicalFeatureEntitlements,
   evaluateCanonicalFeatureEvidenceReadiness,
+  evaluateChildCapabilityEvidenceReadiness,
+  getCampusLogisticsChildCapability,
   getCanonicalApplicationOwnership,
   getCanonicalCentralServiceDefinition,
   getCanonicalFeatureDefinition,
   getCanonicalFeatureSuite,
   resolveToCanonicalIdentity
 } from './canonicalSchoolFeatureCatalog';
-import { SIRAT_AUTHENTICATION_TEMPLATE } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import {
-  INITIAL_REGISTERED_APPLICATIONS,
-  INITIAL_REGISTERED_FEATURES,
-  deriveFeatureReadiness
-} from './applicationRegistryData';
+  SUPPORTED_APPLICATION_TEMPLATES,
+  buildApplicationInstanceConfiguration,
+  type ApplicationInstanceConfiguration
+} from './applicationInstanceConfiguration';
+import { INITIAL_REGISTERED_FEATURES, deriveFeatureReadiness } from './applicationRegistryData';
 
-export interface ComposeProvisioningOptions {
-  /** Optional feature definition override map (used for testing evidence bypass & custom incompatibilities). */
-  featureOverrides?: Readonly<Record<string, Partial<CanonicalFeatureDefinition>>>;
+export interface CompositionEvaluationOptions {
+  /** Optional feature definition overrides (used for unit tests simulating unready or incompatible states) */
+  featureOverrides?: Partial<Record<CanonicalFeatureOrFoundationId, Partial<CanonicalFeatureDefinition>>>;
+  /** Optional child capability definition overrides for testing independent F15 child readiness */
+  childCapabilityOverrides?: Partial<Record<CampusLogisticsCapabilityId, Partial<CanonicalChildCapabilityDefinition>>>;
+  /** Optional custom dependency overrides (used to verify cycle detection) */
+  customDependencies?: Partial<Record<CanonicalFeatureOrFoundationId, readonly CanonicalFeatureOrFoundationId[]>>;
 }
 
 function getEffectiveFeature(
   id: CanonicalFeatureOrFoundationId,
-  options?: ComposeProvisioningOptions
+  options?: CompositionEvaluationOptions
 ): CanonicalFeatureDefinition | undefined {
   const base = getCanonicalFeatureDefinition(id);
   if (!base) return undefined;
   const override = options?.featureOverrides?.[id];
-  if (!override) return base;
+  const depOverride = options?.customDependencies?.[id];
+  if (!override && !depOverride) return base;
   return {
     ...base,
     ...override,
-    readinessEvidence: override.readinessEvidence
-      ? { ...base.readinessEvidence, ...override.readinessEvidence }
-      : base.readinessEvidence
+    dependencies: depOverride ?? override?.dependencies ?? base.dependencies
   };
 }
 
-/**
- * Maps canonical features back to production-approved legacy capability IDs when emitting
- * a backward-compatible ApplicationBuilderConfigurationV1 for existing provisioning pipelines.
- */
-function resolveBackwardCompatibleLegacyCapabilities(
-  applicationId: string,
-  canonicalIds: readonly CanonicalFeatureOrFoundationId[]
-): { legacyCapabilities: string[]; legacyDependencies: Record<string, string[]> } {
-  const legacySet = new Set<string>();
-  const regMap = new Map(INITIAL_REGISTERED_FEATURES.map(f => [f.featureId, f]));
+function getEffectiveChildCapability(
+  id: CampusLogisticsCapabilityId,
+  options?: CompositionEvaluationOptions
+): CanonicalChildCapabilityDefinition | undefined {
+  const base = getCampusLogisticsChildCapability(id);
+  if (!base) return undefined;
+  const override = options?.childCapabilityOverrides?.[id];
+  if (!override) return base;
+  return {
+    ...base,
+    ...override
+  };
+}
 
-  const addWithDeps = (legacyId: string): boolean => {
-    const reg = regMap.get(legacyId);
-    if (!reg || !deriveFeatureReadiness(reg).productionReady || reg.applicationAssociation !== applicationId) {
-      return false;
-    }
-    // Only include if all its legacy dependencies are also compatible with this application
-    for (const dep of reg.dependencies) {
-      const depReg = regMap.get(dep);
-      if (!depReg || !deriveFeatureReadiness(depReg).productionReady || depReg.applicationAssociation !== applicationId) {
-        return false;
-      }
-    }
-    for (const dep of reg.dependencies) {
-      addWithDeps(dep);
-    }
-    legacySet.add(legacyId);
-    return true;
+function toLegacyCapabilities(
+  canonicalIds: readonly CanonicalFeatureOrFoundationId[],
+  activeCampusLogisticsChildren: readonly CampusLogisticsCapabilityId[]
+): string[] {
+  const map: Record<CanonicalFeatureOrFoundationId, string[]> = {
+    school_instance_iam: ['school_instance_authentication_template'],
+    school_administration: ['feat_school_administration_identity'],
+    student_guardian_management: ['feat_student_registration', 'parent_ward_security_hub'],
+    cf_hr: ['feat_hr_management'],
+    attendance_punctuality: ['feat_biometric_attendance'],
+    curriculum_intelligence: ['ai_curriculum_advisor'],
+    lesson_planning_delivery: ['feat_lesson_planning_approval', 'feat_teacher_delivery_tracking'],
+    question_bank_assessment: ['feat_question_bank'],
+    secure_cbt: ['secure_cbt_lockdown'],
+    adaptive_learning_remedial: ['adaptive_remedial_engine'],
+    academic_records_reporting: ['feat_academic_analytics'],
+    school_finance: ['feat_bursary_billing', 'bursary_psp_multi_split'],
+    parent_guardian_engagement: ['parent_ward_security_hub'],
+    school_communications: ['whatsapp_sms_broadcast'],
+    gate_security_pickup: ['feat_logistics_gate_security'],
+    campus_logistics: []
   };
 
-  for (const cid of canonicalIds) {
-    if (cid === CANONICAL_FOUNDATION_ID) continue;
-    const def = getCanonicalFeatureDefinition(cid);
-    if (!def) continue;
-    for (const legacyId of def.provisioningRequirements.legacyCompatibilityIds) {
-      if (addWithDeps(legacyId)) break;
+  const childMap: Record<CampusLogisticsCapabilityId, string[]> = {
+    digital_library: ['feat_logistics_elibrary'],
+    boarding_hostel: ['feat_logistics_boarding_house'],
+    school_transport: ['feat_logistics_transportation'],
+    central_vehicle_tracking_integration: []
+  };
+
+  const legacy = new Set<string>();
+  for (const id of canonicalIds) {
+    for (const item of map[id] || []) {
+      legacy.add(item);
     }
   }
-
-  if (legacySet.size === 0 || canonicalIds.includes('school_administration')) {
-    addWithDeps('feat_school_administration_identity');
+  if (canonicalIds.includes('campus_logistics')) {
+    for (const childId of activeCampusLogisticsChildren) {
+      for (const item of childMap[childId] || []) {
+        legacy.add(item);
+      }
+    }
   }
+  return [...legacy];
+}
 
-  const legacyCapabilities = [...legacySet];
-  const legacyDependencies: Record<string, string[]> = {};
-  for (const id of legacyCapabilities) {
-    legacyDependencies[id] = [...(regMap.get(id)?.dependencies ?? [])];
+function toLegacySharedServiceId(id: CanonicalCentralServiceId): string | null {
+  switch (id) {
+    case 'central_curriculum':
+    case 'central_textbooks':
+    case 'central_messaging':
+    case 'central_ai_gateway':
+      return id;
+    default:
+      return null;
   }
-  return { legacyCapabilities, legacyDependencies };
 }
 
 export function composeSchoolApplicationProvisioning(
   request: ProvisioningCompositionRequest,
-  options?: ComposeProvisioningOptions
+  options?: CompositionEvaluationOptions
 ): ProvisioningCompositionResult {
   const errors: string[] = [];
   const migrationWarnings: string[] = [];
-  const deploymentArch = request.deploymentArchitecture ?? 'shared_database';
+  const legacyAliasResolutions: ProvisioningCompositionResult['legacyAliasResolutions'] = [];
+
+  const deploymentStrategy = request.deploymentArchitecture ?? 'shared_schema_isolated';
   const storageStrategy = request.storageStrategy ?? 'platform_storage';
-  const requireReadiness = request.requireProductionReadiness !== false;
 
-  const emptyResult = (): ProvisioningCompositionResult => ({
-    valid: false,
-    applicationId: request.applicationId,
-    compositionModel: request.compositionModel,
-    mandatoryFoundations: [],
-    selectedSuites: [],
-    resolvedCanonicalFeatures: [],
-    resolvedInstallOrder: [],
-    deduplicatedFeatures: [],
-    autoIncludedDependencies: [],
-    enabledOptionalCapabilities: {},
-    centralServiceAssessments: [],
-    readinessBlockedFeatures: [],
-    migrationWarnings,
-    errors: [...new Set(errors)],
-    databaseArchitecture: {
-      engine: 'postgresql',
-      isolation: deploymentArch,
-      tenantIsolationMode: 'forced_rls_tenant_scoped',
-      schoolLocalTables: []
-    },
-    storageArchitecture: {
-      strategy: storageStrategy,
-      schoolIsolatedBuckets: [],
-      quotaEnforced: true
-    }
-  });
-
-  // 1. Validate Application Registration vs Provisioning Readiness
-  const appOwnership = getCanonicalApplicationOwnership(request.applicationId);
-  if (!appOwnership) {
+  // 1. Validate target application ownership and provisioning readiness
+  const appDef = getCanonicalApplicationOwnership(request.applicationId);
+  if (!appDef) {
     errors.push(`Unknown application '${request.applicationId}'.`);
-    return emptyResult();
-  }
-  if (appOwnership.applicationRole === 'control_plane') {
+  } else if (appDef.provisioningReadinessStatus !== 'production_provisionable') {
     errors.push(
-      `Application '${appOwnership.appId}' is the Curriculum Server control-plane and cannot be provisioned as a school instance.`
+      `Application '${appDef.appId}' (${appDef.name}) has provisioning status '${appDef.provisioningReadinessStatus}' and cannot be provisioned as a school instance.`
     );
-    return emptyResult();
-  }
-  if (appOwnership.provisioningReadinessStatus !== 'production_provisionable' || !appOwnership.provisioningTemplateId) {
-    errors.push(
-      `Application '${appOwnership.appId}' is registered (${appOwnership.registrationStatus}) but has no production-ready provisioning template (${appOwnership.provisioningReadinessStatus}).`
-    );
-    return emptyResult();
   }
 
-  // 2. Validate Composition Model semantics
-  const rawSuites = request.selectedSuites ?? [];
-  const rawFeatures = request.selectedFeatures ?? [];
-  const rawOptionalSuiteFeatures = request.optionalSuiteFeatures ?? [];
+  const mandatoryFoundations = appDef ? [...appDef.mandatoryFoundationIds] : [CANONICAL_FOUNDATION_ID];
 
-  if (request.compositionModel === 'application_only' && (rawSuites.length > 0 || rawFeatures.length > 0)) {
-    errors.push('Model A (application_only) must not specify selectedSuites or selectedFeatures.');
-  }
-  if (request.compositionModel === 'application_plus_suites' && rawSuites.length === 0) {
-    errors.push('Model B (application_plus_suites) requires at least one feature suite.');
-  }
-  if (request.compositionModel === 'application_plus_suites' && rawFeatures.length > 0) {
-    errors.push('Model B (application_plus_suites) must not specify individual selectedFeatures (use Model D instead).');
-  }
-  if (request.compositionModel === 'application_plus_features' && rawFeatures.length === 0) {
-    errors.push('Model C (application_plus_features) requires at least one individual feature.');
-  }
-  if (request.compositionModel === 'application_plus_features' && rawSuites.length > 0) {
-    errors.push('Model C (application_plus_features) must not specify selectedSuites (use Model D instead).');
-  }
-  if (request.compositionModel === 'application_plus_suites_and_features' && (rawSuites.length === 0 || rawFeatures.length === 0)) {
-    errors.push('Model D (application_plus_suites_and_features) requires both selectedSuites and selectedFeatures.');
+  // 2. Validate composition model inputs
+  const selectedSuites = [...new Set(request.selectedSuites ?? [])];
+  const selectedFeaturesRaw = [...(request.selectedFeatures ?? [])];
+  const optionalSuiteFeaturesRaw = [...(request.optionalSuiteFeatures ?? [])];
+
+  if (request.compositionModel === 'application_only') {
+    if (selectedSuites.length > 0 || selectedFeaturesRaw.length > 0) {
+      errors.push('Model A (application_only) does not permit selectedSuites or selectedFeatures.');
+    }
+  } else if (request.compositionModel === 'application_plus_suites') {
+    if (selectedSuites.length === 0) {
+      errors.push('Model B (application_plus_suites) requires at least one selected suite.');
+    }
+    if (selectedFeaturesRaw.length > 0) {
+      errors.push(
+        'Model B (application_plus_suites) does not permit individual selectedFeatures; use application_plus_suites_and_features (Model D) instead.'
+      );
+    }
+  } else if (request.compositionModel === 'application_plus_features') {
+    if (selectedFeaturesRaw.length === 0) {
+      errors.push('Model C (application_plus_features) requires at least one selected feature.');
+    }
+    if (selectedSuites.length > 0) {
+      errors.push(
+        'Model C (application_plus_features) does not permit selectedSuites; use application_plus_suites_and_features (Model D) instead.'
+      );
+    }
+  } else if (request.compositionModel === 'application_plus_suites_and_features') {
+    if (selectedSuites.length === 0 && selectedFeaturesRaw.length === 0) {
+      errors.push(
+        'Model D (application_plus_suites_and_features) requires at least one selected suite or individual feature.'
+      );
+    }
   }
 
-  // 3. Always Inject Mandatory Foundations (F0: school_instance_iam)
-  const mandatoryFoundations = [...appOwnership.mandatoryFoundationIds];
+  // 3. Expand suites & resolve individual selections with strict deduplication
   const requestedCanonicalOrder: CanonicalFeatureOrFoundationId[] = [];
   const seenCounts = new Map<CanonicalFeatureOrFoundationId, number>();
   const enabledOptionalCapabilities: Record<string, string[]> = {};
+  const requestedCampusLogisticsChildren = new Set<CampusLogisticsCapabilityId>();
 
   const recordSelection = (id: CanonicalFeatureOrFoundationId) => {
-    seenCounts.set(id, (seenCounts.get(id) ?? 0) + 1);
-    if (!requestedCanonicalOrder.includes(id)) {
-      requestedCanonicalOrder.push(id);
-    }
+    const count = seenCounts.get(id) ?? 0;
+    seenCounts.set(id, count + 1);
+    if (count === 0) requestedCanonicalOrder.push(id);
   };
 
-  for (const fnd of mandatoryFoundations) {
-    recordSelection(fnd);
+  const addCampusLogisticsChild = (rawCap: string, sourceLabel: string) => {
+    const trimmed = rawCap.trim();
+    if (!trimmed) return;
+    if (!isCampusLogisticsCapabilityId(trimmed)) {
+      errors.push(`Unsupported Campus Logistics child capability '${trimmed}' supplied in ${sourceLabel}.`);
+      return;
+    }
+    requestedCampusLogisticsChildren.add(trimmed);
+  };
+
+  // Inject mandatory foundations (F0)
+  for (const foundationId of mandatoryFoundations) {
+    recordSelection(foundationId);
   }
 
-  // 4. Expand Selected Suites Strictly to Canonical Feature IDs
-  const validatedSuites: CanonicalFeatureSuiteId[] = [];
+  // Expand selected suites (never auto-includes optional suite features OR unselected F15 children)
   const allowedOptionalFromSelectedSuites = new Set<CanonicalFeatureOrFoundationId>();
-
-  for (const suiteId of rawSuites) {
-    if (!isCanonicalFeatureSuiteId(suiteId)) {
+  for (const suiteId of selectedSuites) {
+    const suite = getCanonicalFeatureSuite(suiteId);
+    if (!suite) {
       errors.push(`Unknown feature suite '${suiteId}'.`);
       continue;
     }
-    const suite = getCanonicalFeatureSuite(suiteId);
-    if (!suite) {
-      errors.push(`Feature suite '${suiteId}' not found in canonical catalog.`);
-      continue;
-    }
-    if (suite.owningApplicationId !== appOwnership.appId) {
-      errors.push(`Feature suite '${suiteId}' does not belong to application '${appOwnership.appId}'.`);
-      continue;
-    }
-    if (!validatedSuites.includes(suiteId)) {
-      validatedSuites.push(suiteId);
+    if (appDef && suite.owningApplicationId !== appDef.appId) {
+      errors.push(`Feature suite '${suiteId}' belongs to '${suite.owningApplicationId}', not '${appDef.appId}'.`);
     }
     for (const fid of suite.requiredFeatureIds) {
       recordSelection(fid);
     }
-    for (const optFid of suite.optionalFeatureIds) {
-      allowedOptionalFromSelectedSuites.add(optFid);
+    for (const optId of suite.optionalFeatureIds) {
+      allowedOptionalFromSelectedSuites.add(optId);
+    }
+    const defaultChildCaps = suite.provisioningConfiguration.defaultChildCapabilities?.campus_logistics ?? [];
+    for (const capId of defaultChildCaps) {
+      requestedCampusLogisticsChildren.add(capId);
     }
   }
 
-  // Optional suite features (e.g. cf_hr in administration, secure_cbt in assessment)
-  for (const optFid of rawOptionalSuiteFeatures) {
+  // Explicitly selected optional suite features (e.g., cf_hr in administration, secure_cbt in assessment)
+  for (const optFid of optionalSuiteFeaturesRaw) {
     if (!allowedOptionalFromSelectedSuites.has(optFid)) {
       errors.push(
-        `Optional suite feature '${optFid}' is not an optional member of any selected suite (${validatedSuites.join(', ') || 'none'}).`
+        `Optional suite feature '${optFid}' is not an eligible optional feature of the selected suites [${selectedSuites.join(', ')}].`
       );
       continue;
     }
     recordSelection(optFid);
   }
 
-  // 5. Resolve Individual Feature Selections (Prevent Silent Provisioning of Retired IDs!)
-  for (const rawFeatureId of rawFeatures) {
+  // Resolve individual selected features (rejecting retired IDs unless resolveLegacyAliases=true)
+  for (const rawFeatureId of selectedFeaturesRaw) {
+    if (rawFeatureId.trim() === 'school_question_bank_content_provisioning') {
+      recordSelection('question_bank_assessment');
+      const list = enabledOptionalCapabilities.question_bank_assessment ?? [];
+      if (!list.includes('school_question_bank_content_provisioning')) {
+        list.push('school_question_bank_content_provisioning');
+      }
+      enabledOptionalCapabilities.question_bank_assessment = list;
+      continue;
+    }
     const resolution = resolveToCanonicalIdentity(rawFeatureId);
     if (!resolution.found || !resolution.canonicalId) {
       errors.push(`Unknown feature '${rawFeatureId}'.`);
       continue;
     }
-
     if (resolution.destinationKind === 'central_service') {
       errors.push(
-        `Central shared service '${rawFeatureId}' (canonical '${resolution.canonicalId}') cannot be selected as a school-owned feature; consume it via central service contracts.`
+        `Central shared service '${resolution.canonicalId}' (from '${rawFeatureId}') cannot be provisioned as a school-owned feature; consume it via central service entitlement contracts.`
       );
       continue;
     }
-
     if (resolution.wasRetiredAlias) {
       if (!request.resolveLegacyAliases) {
         errors.push(
-          `Retired feature ID '${rawFeatureId}' cannot be independently provisioned. Migrate to canonical feature '${resolution.canonicalId}'${resolution.optionalCapabilityId ? ` (optional capability '${resolution.optionalCapabilityId}')` : ''}.`
+          `Retired feature ID '${rawFeatureId}' cannot be independently provisioned. Use canonical feature '${resolution.canonicalId}'${resolution.childCapabilityId ? ` with child capability '${resolution.childCapabilityId}'` : resolution.optionalCapabilityId ? ` with optional capability '${resolution.optionalCapabilityId}'` : ''} (or pass resolveLegacyAliases=true for controlled migration).`
         );
         continue;
       }
-      migrationWarnings.push(
-        `Normalized retired feature ID '${rawFeatureId}' -> '${resolution.canonicalId}'${resolution.optionalCapabilityId ? ` [capability: ${resolution.optionalCapabilityId}]` : ''}.`
-      );
-      if (resolution.optionalCapabilityId) {
-        const key = resolution.canonicalId;
-        enabledOptionalCapabilities[key] = Array.from(
-          new Set([...(enabledOptionalCapabilities[key] ?? []), resolution.optionalCapabilityId])
-        );
+      const warning =
+        resolution.compatibilityWarning ||
+        `Migrated retired feature ID '${rawFeatureId}' to canonical feature '${resolution.canonicalId}'${resolution.childCapabilityId ? ` (child capability '${resolution.childCapabilityId}')` : resolution.optionalCapabilityId ? ` (optional capability '${resolution.optionalCapabilityId}')` : ''}.`;
+      migrationWarnings.push(warning);
+      if (isCanonicalFeatureOrFoundationId(resolution.canonicalId)) {
+        legacyAliasResolutions.push({
+          inputId: rawFeatureId,
+          canonicalId: resolution.canonicalId,
+          ...(resolution.childCapabilityId ? { childCapabilityId: resolution.childCapabilityId } : {}),
+          ...(resolution.optionalCapabilityId ? { optionalCapabilityId: resolution.optionalCapabilityId } : {}),
+          warning
+        });
       }
     }
-
     if (isCanonicalFeatureOrFoundationId(resolution.canonicalId)) {
       recordSelection(resolution.canonicalId);
-    }
-  }
-
-  // Merge explicitly requested optional capabilities
-  if (request.optionalCapabilities) {
-    for (const [fid, caps] of Object.entries(request.optionalCapabilities)) {
-      const def = getEffectiveFeature(fid as CanonicalFeatureOrFoundationId, options);
-      if (!def) {
-        errors.push(`Cannot configure optional capabilities for unknown canonical feature '${fid}'.`);
-        continue;
-      }
-      const validCapIds = new Set(def.optionalCapabilities.map(c => c.capabilityId));
-      for (const capId of caps) {
-        if (!validCapIds.has(capId)) {
-          errors.push(`Unknown optional capability '${capId}' on feature '${fid}'.`);
-        } else {
-          enabledOptionalCapabilities[fid] = Array.from(
-            new Set([...(enabledOptionalCapabilities[fid] ?? []), capId])
-          );
+      if (resolution.canonicalId === 'campus_logistics' && resolution.childCapabilityId) {
+        requestedCampusLogisticsChildren.add(resolution.childCapabilityId);
+      } else if (resolution.optionalCapabilityId) {
+        const list = enabledOptionalCapabilities[resolution.canonicalId] ?? [];
+        if (!list.includes(resolution.optionalCapabilityId)) {
+          list.push(resolution.optionalCapabilityId);
         }
+        enabledOptionalCapabilities[resolution.canonicalId] = list;
       }
     }
   }
 
-  // Track which features appeared more than once across suites + individual selections
-  const deduplicatedFeatures = [...seenCounts.entries()]
-    .filter(([, count]) => count > 1)
-    .map(([id]) => id);
+  // Collect explicit F15 child capabilities from all supported request fields
+  for (const rawCap of request.campusLogisticsCapabilities ?? []) {
+    addCampusLogisticsChild(rawCap, 'campusLogisticsCapabilities');
+  }
+  for (const rawCap of request.childCapabilities?.campus_logistics ?? []) {
+    addCampusLogisticsChild(rawCap, 'childCapabilities.campus_logistics');
+  }
+  for (const rawCap of request.optionalCapabilities?.campus_logistics ?? []) {
+    addCampusLogisticsChild(rawCap, 'optionalCapabilities.campus_logistics');
+  }
+  const parentLogisticsCfg = request.featureConfigurations?.campus_logistics;
+  if (parentLogisticsCfg && Array.isArray(parentLogisticsCfg.enabledChildCapabilities)) {
+    for (const rawCap of parentLogisticsCfg.enabledChildCapabilities) {
+      addCampusLogisticsChild(String(rawCap), 'featureConfigurations.campus_logistics.enabledChildCapabilities');
+    }
+  }
 
-  // 6. Resolve Transitive Dependencies in Deterministic Topological Order + Detect Cycles/Incompatibilities
+  // If child capabilities were explicitly requested for campus_logistics, ensure parent F15 is selected
+  if (requestedCampusLogisticsChildren.size > 0 && !seenCounts.has('campus_logistics')) {
+    recordSelection('campus_logistics');
+  }
+
+  // If school_transport child configuration explicitly turns on live GPS telemetry, engage central_vehicle_tracking_integration
+  const transportChildCfg = request.childCapabilityConfigurations?.school_transport;
+  if (
+    transportChildCfg &&
+    (transportChildCfg.enableLiveGpsTelemetry === true ||
+      transportChildCfg.telemetryMode === 'central_vehicle_tracking')
+  ) {
+    requestedCampusLogisticsChildren.add('central_vehicle_tracking_integration');
+    if (!seenCounts.has('campus_logistics')) {
+      recordSelection('campus_logistics');
+    }
+  }
+
+  // Validate explicit optionalCapabilities for non-F15 features
+  for (const [fid, caps] of Object.entries(request.optionalCapabilities ?? {})) {
+    if (!caps || fid === 'campus_logistics') continue;
+    if (!isCanonicalFeatureOrFoundationId(fid)) {
+      errors.push(`Cannot configure optional capabilities for unknown feature '${fid}'.`);
+      continue;
+    }
+    const def = getEffectiveFeature(fid, options);
+    if (!def) continue;
+    const validCapIds = new Set(def.optionalCapabilities.map(c => c.capabilityId));
+    for (const capId of caps) {
+      if (!validCapIds.has(capId)) {
+        errors.push(`Feature '${fid}' does not declare optional capability '${capId}'.`);
+      } else {
+        const list = enabledOptionalCapabilities[fid] ?? [];
+        if (!list.includes(capId)) list.push(capId);
+        enabledOptionalCapabilities[fid] = list;
+      }
+    }
+  }
+
+  // 4. Optional school-level entitlement enforcement (parent + child)
+  if (request.entitledFeatures || request.entitledChildCapabilities) {
+    const entitlementEval = evaluateCanonicalFeatureEntitlements({
+      entitledFeatures: request.entitledFeatures ?? [],
+      entitledChildCapabilities: request.entitledChildCapabilities,
+      requestedFeatures: requestedCanonicalOrder.filter(id => id !== CANONICAL_FOUNDATION_ID),
+      requestedCampusLogisticsCapabilities: [...requestedCampusLogisticsChildren]
+    });
+    if (!entitlementEval.allowed) {
+      errors.push(...entitlementEval.errors);
+    }
+    for (const mig of entitlementEval.legacyEntitlementMigrations) {
+      migrationWarnings.push(mig.warning);
+    }
+  }
+
+  // 5. Dependency graph resolution, cycle detection, and deterministic topological install order
   const visited = new Set<CanonicalFeatureOrFoundationId>();
   const activeStack: CanonicalFeatureOrFoundationId[] = [];
   const installOrder: CanonicalFeatureOrFoundationId[] = [];
@@ -333,27 +409,36 @@ export function composeSchoolApplicationProvisioning(
   const visit = (fid: CanonicalFeatureOrFoundationId) => {
     const stackIdx = activeStack.indexOf(fid);
     if (stackIdx !== -1) {
-      errors.push(`Circular feature dependency detected: ${[...activeStack.slice(stackIdx), fid].join(' -> ')}.`);
+      const cycle = [...activeStack.slice(stackIdx), fid];
+      errors.push(`Circular dependency detected: ${cycle.join(' -> ')}.`);
       return;
     }
     if (visited.has(fid)) return;
 
     const def = getEffectiveFeature(fid, options);
     if (!def) {
-      errors.push(`Canonical feature '${fid}' missing definition.`);
-      return;
-    }
-    if (!def.supportedApplications.includes(appOwnership.appId)) {
-      errors.push(`Feature '${fid}' is not compatible with application '${appOwnership.appId}'.`);
+      errors.push(`Feature '${fid}' is not registered in the canonical catalog.`);
       return;
     }
 
     activeStack.push(fid);
-    for (const depId of def.dependencies) {
-      if (!requestedCanonicalOrder.includes(depId)) {
-        autoIncludedDeps.add(depId);
+    for (const dep of def.dependencies) {
+      if (!seenCounts.has(dep)) {
+        autoIncludedDeps.add(dep);
       }
-      visit(depId);
+      visit(dep);
+    }
+    // Also include mandatory dependencies of any selected F15 child capabilities
+    if (fid === 'campus_logistics') {
+      for (const capId of requestedCampusLogisticsChildren) {
+        const childDef = getEffectiveChildCapability(capId, options);
+        for (const dep of childDef?.dependencies ?? []) {
+          if (dep !== 'campus_logistics') {
+            if (!seenCounts.has(dep)) autoIncludedDeps.add(dep);
+            visit(dep);
+          }
+        }
+      }
     }
     activeStack.pop();
     visited.add(fid);
@@ -364,12 +449,14 @@ export function composeSchoolApplicationProvisioning(
     visit(fid);
   }
 
+  // 6. Check application compatibility & pairwise incompatibilities
   const resolvedSet = new Set<CanonicalFeatureOrFoundationId>(installOrder);
-
-  // Check explicit incompatibilities
   for (const fid of installOrder) {
     const def = getEffectiveFeature(fid, options);
     if (!def) continue;
+    if (appDef && !def.supportedApplications.includes(appDef.appId)) {
+      errors.push(`Feature '${fid}' does not support application '${appDef.appId}'.`);
+    }
     for (const incompat of def.incompatibleWith) {
       if (resolvedSet.has(incompat) && fid < incompat) {
         errors.push(`Incompatible feature combination: '${fid}' cannot be provisioned alongside '${incompat}'.`);
@@ -377,303 +464,452 @@ export function composeSchoolApplicationProvisioning(
     }
   }
 
-  // 7. Validate Feature Configurations & Evidence-Based Production Readiness
+  // 7. Evidence-based parent readiness + parent configuration validation
   const readinessBlockedFeatures: Array<{ featureId: CanonicalFeatureOrFoundationId; reasons: string[] }> = [];
-  const resolvedFeatureConfigs: Record<string, { templateId: string; templateVersion: string; settings: Record<string, unknown> }> = {};
-
   for (const fid of installOrder) {
     const def = getEffectiveFeature(fid, options);
     if (!def) continue;
 
-    // Evidence-based readiness check (cannot be bypassed by publishedFlag/provisionableFlag)
-    if (requireReadiness) {
-      const readiness = evaluateCanonicalFeatureEvidenceReadiness(def);
-      if (!readiness.productionProvisioningAllowed) {
-        readinessBlockedFeatures.push({ featureId: fid, reasons: readiness.blockingReasons });
-        errors.push(
-          `Feature '${fid}' failed evidence-based production readiness gate (${readiness.derivedLifecycleStage}): ${readiness.blockingReasons.join(' ')}`
-        );
-      }
+    const readiness = evaluateCanonicalFeatureEvidenceReadiness(def);
+    if (!readiness.productionProvisioningAllowed) {
+      readinessBlockedFeatures.push({ featureId: fid, reasons: readiness.blockingReasons });
+      errors.push(
+        `Feature '${fid}' is blocked from production provisioning (stage=${readiness.derivedLifecycleStage}): ${readiness.blockingReasons.join(' ')}`
+      );
     }
 
-    // Validate supplied or default configuration
-    const suppliedConfig = request.featureConfigurations?.[fid] ?? def.defaultConfiguration;
-    const configValidation = def.validateConfiguration(suppliedConfig);
-    if (!configValidation.valid) {
-      for (const err of configValidation.errors) {
-        errors.push(`Configuration error for '${fid}': ${err}`);
+    const suppliedCfg = request.featureConfigurations?.[fid];
+    if (suppliedCfg !== undefined) {
+      const cfgValidation = def.validateConfiguration(suppliedCfg);
+      if (!cfgValidation.valid) {
+        errors.push(`Invalid configuration for '${fid}': ${cfgValidation.errors.join(' ')}`);
       }
-    } else {
-      resolvedFeatureConfigs[fid] = {
-        templateId: def.provisioningRequirements.templateId,
-        templateVersion: def.provisioningRequirements.templateVersion,
-        settings: configValidation.sanitizedSettings ?? suppliedConfig
-      };
     }
   }
 
-  // 8. Evaluate Central Shared-Service Dependencies, Entitlements & Readiness (Honest Deferred Handling!)
-  const entitledServices = new Set<CanonicalCentralServiceId>(
-    request.entitledCentralServices ?? [
-      'central_iam',
-      'central_curriculum',
-      'central_textbooks',
-      'central_ai_gateway',
-      'central_messaging',
-      'central_storage',
-      'central_payment_connectivity',
-      'central_custom_domain_whitelabel',
-      'central_hybrid_edge_sync'
-    ]
-  );
+  // 8. Independent F15 child capability readiness, configuration, and central service evaluation
+  const entitledServicesSet = request.entitledCentralServices
+    ? new Set<CanonicalCentralServiceId>(request.entitledCentralServices)
+    : new Set<CanonicalCentralServiceId>(CANONICAL_CENTRAL_SERVICE_IDS);
 
-  const requiredServiceModes = new Map<CanonicalCentralServiceId, { mode: 'mandatory' | 'optional' | 'conditional'; consumers: string[] }>();
+  const childCapabilityReadiness: ChildCapabilityCompositionReadiness[] = [];
+  const activeCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
 
-  const registerServiceDep = (
+  if (resolvedSet.has('campus_logistics')) {
+    for (const capId of requestedCampusLogisticsChildren) {
+      const childDef = getEffectiveChildCapability(capId, options);
+      if (!childDef) {
+        errors.push(`Unsupported Campus Logistics child capability '${capId}'.`);
+        continue;
+      }
+
+      const reasons: string[] = [];
+      let status: ChildCapabilityCompositionReadiness['status'] = 'ready';
+
+      // Child configuration validation
+      const suppliedChildCfg = request.childCapabilityConfigurations?.[capId];
+      if (suppliedChildCfg !== undefined) {
+        const cfgVal = childDef.validateConfiguration(suppliedChildCfg);
+        if (!cfgVal.valid) {
+          status = 'blocked_config';
+          reasons.push(...cfgVal.errors);
+        }
+      }
+
+      // Independent child evidence readiness
+      const childEvidence = evaluateChildCapabilityEvidenceReadiness(childDef);
+      if (!childEvidence.productionProvisioningAllowed) {
+        if (childDef.operationalStatus === 'readiness_gated_deferred') {
+          status = 'blocked_deferred';
+        } else if (status === 'ready') {
+          status = 'blocked_evidence';
+        }
+        reasons.push(...childEvidence.blockingReasons);
+      }
+
+      // Independent child mandatory central service checks
+      for (const cdep of childDef.centralServiceDependencies) {
+        if (cdep.mode !== 'mandatory') continue;
+        const svc = getCanonicalCentralServiceDefinition(cdep.serviceId);
+        if (!svc || !svc.actuallyOperational || svc.operationalStatus === 'planned_deferred') {
+          status = 'blocked_deferred';
+          reasons.push(
+            `Child capability '${capId}' requires central service '${cdep.serviceId}', which is '${svc?.operationalStatus ?? 'unknown'}' and cannot be provisioned.`
+          );
+        } else if (!entitledServicesSet.has(cdep.serviceId)) {
+          if (status === 'ready') status = 'blocked_entitlement';
+          reasons.push(
+            `Child capability '${capId}' requires entitlement for mandatory central service '${cdep.serviceId}'.`
+          );
+        }
+      }
+
+      const uniqueReasons = [...new Set(reasons)];
+      const ready = uniqueReasons.length === 0;
+      childCapabilityReadiness.push({
+        parentFeatureId: 'campus_logistics',
+        capabilityId: capId,
+        templateId: childDef.templateId,
+        templateVersion: childDef.templateVersion,
+        ready,
+        status: ready ? 'ready' : status,
+        reasons: uniqueReasons
+      });
+
+      if (ready) {
+        activeCampusLogisticsCapabilities.push(capId);
+      } else if (
+        request.allowPartialReadyChildCapabilities &&
+        capId === 'central_vehicle_tracking_integration'
+      ) {
+        migrationWarnings.push(
+          `Excluded deferred optional child capability 'central_vehicle_tracking_integration' (${uniqueReasons.join(' ')}); unrelated Campus Logistics capabilities remain provisionable.`
+        );
+      } else {
+        errors.push(`Campus Logistics child capability '${capId}' blocked: ${uniqueReasons.join(' ')}`);
+      }
+    }
+  }
+
+  if (activeCampusLogisticsCapabilities.length > 0) {
+    enabledOptionalCapabilities.campus_logistics = [...activeCampusLogisticsCapabilities];
+  }
+
+  // 9. Central shared service dependency, entitlement, and honest readiness evaluation
+  //    (Aggregated across active parent features AND active child capabilities ONLY!)
+  const serviceUsage = new Map<
+    CanonicalCentralServiceId,
+    { requiredBy: Set<CanonicalFeatureOrFoundationId>; mode: 'mandatory' | 'optional' | 'conditional'; active: boolean }
+  >();
+
+  const recordServiceUsage = (
     serviceId: CanonicalCentralServiceId,
+    fid: CanonicalFeatureOrFoundationId,
     mode: 'mandatory' | 'optional' | 'conditional',
-    consumer: string
+    active: boolean
   ) => {
-    const existing = requiredServiceModes.get(serviceId);
-    const rank = { optional: 0, conditional: 1, mandatory: 2 };
+    const existing = serviceUsage.get(serviceId);
     if (!existing) {
-      requiredServiceModes.set(serviceId, { mode, consumers: [consumer] });
+      serviceUsage.set(serviceId, { requiredBy: new Set([fid]), mode, active });
     } else {
-      if (rank[mode] > rank[existing.mode]) existing.mode = mode;
-      if (!existing.consumers.includes(consumer)) existing.consumers.push(consumer);
+      existing.requiredBy.add(fid);
+      if (mode === 'mandatory') existing.mode = 'mandatory';
+      else if (mode === 'conditional' && existing.mode === 'optional') existing.mode = 'conditional';
+      if (active) existing.active = true;
     }
   };
 
   for (const fid of installOrder) {
     const def = getEffectiveFeature(fid, options);
     if (!def) continue;
-    const activeCaps = new Set(enabledOptionalCapabilities[fid] ?? []);
-    const activeSettings = resolvedFeatureConfigs[fid]?.settings ?? def.defaultConfiguration;
 
     for (const cdep of def.centralServiceDependencies) {
-      let effectiveMode = cdep.mode;
-      // Activate conditional dependencies when their triggering setting or optional capability is enabled
-      if (fid === 'school_transport' && cdep.serviceId === 'central_vehicle_tracking') {
-        const liveGpsRequested =
-          activeCaps.has('central_gps_telemetry_tracking') ||
-          activeSettings.enableLiveGpsTelemetry === true ||
-          activeSettings.telemetryMode === 'central_vehicle_tracking';
-        effectiveMode = liveGpsRequested ? 'mandatory' : 'conditional';
-      }
-      if (fid === 'school_finance' && cdep.serviceId === 'central_payment_connectivity') {
-        const pspRequested =
-          activeCaps.has('bursary_psp_multi_split') ||
-          activeSettings.enableBursaryPspMultiSplit === true;
-        effectiveMode = pspRequested ? 'mandatory' : 'conditional';
-      }
-      if (fid === 'question_bank_assessment' && cdep.serviceId === 'central_ai_gateway') {
-        if (activeSettings.enableAiGroundedGeneration === true) {
-          effectiveMode = 'conditional';
+      let active = cdep.mode === 'mandatory';
+      if (cdep.mode === 'conditional') {
+        const optCaps = enabledOptionalCapabilities[fid] ?? [];
+        const cfg = (request.featureConfigurations?.[fid] ?? def.defaultConfiguration) as Record<string, any>;
+        if (fid === 'school_finance' && cdep.serviceId === 'central_payment_connectivity') {
+          active = optCaps.includes('bursary_psp_multi_split');
+        } else if (fid === 'question_bank_assessment') {
+          const qbProvCfg =
+            (cfg?.questionBankContentProvisioning as Record<string, any> | undefined) ??
+            ((request.featureConfigurations as Record<string, any> | undefined)?.school_question_bank_content_provisioning as
+              | Record<string, any>
+              | undefined);
+          const qbProvEnabled =
+            optCaps.includes('school_question_bank_content_provisioning') || qbProvCfg?.enabled === true;
+          const sourceMode = qbProvCfg?.sourceMode as string | undefined;
+          const storageArrangement = qbProvCfg?.storageArrangement as string | undefined;
+
+          if (cdep.serviceId === 'central_ai_gateway') {
+            if (qbProvEnabled && sourceMode === 'school_owned_textbooks') {
+              active = false;
+            } else if (qbProvEnabled && sourceMode === 'central_ai_textbook_bank') {
+              active = true;
+            } else {
+              active = optCaps.includes('ai_question_generation') || cfg?.allowAiGeneration === true;
+            }
+          } else if (cdep.serviceId === 'central_textbooks') {
+            if (qbProvEnabled && sourceMode === 'school_owned_textbooks') {
+              active = false;
+            } else if (qbProvEnabled && sourceMode === 'central_ai_textbook_bank') {
+              active = true;
+            } else {
+              active = optCaps.includes('ai_question_generation') || cfg?.allowAiGeneration === true;
+            }
+          } else if (cdep.serviceId === 'central_storage') {
+            active =
+              qbProvEnabled &&
+              sourceMode === 'school_owned_textbooks' &&
+              storageArrangement === 'additional_managed_storage';
+          }
         }
       }
-      registerServiceDep(cdep.serviceId, effectiveMode, fid);
+      recordServiceUsage(cdep.serviceId, fid, cdep.mode, active);
+    }
+
+    if (fid === 'campus_logistics') {
+      // Evaluate central services ONLY for selected child capabilities (never leak Digital Library's central_storage into Boarding-only!)
+      for (const capId of requestedCampusLogisticsChildren) {
+        const childDef = getEffectiveChildCapability(capId, options);
+        if (!childDef) continue;
+        for (const cdep of childDef.centralServiceDependencies) {
+          recordServiceUsage(cdep.serviceId, 'campus_logistics', cdep.mode, cdep.mode === 'mandatory');
+        }
+      }
+      // If school_transport is selected without central_vehicle_tracking_integration, disclose central_vehicle_tracking as degraded_deferred
+      if (
+        requestedCampusLogisticsChildren.has('school_transport') &&
+        !requestedCampusLogisticsChildren.has('central_vehicle_tracking_integration')
+      ) {
+        recordServiceUsage('central_vehicle_tracking', 'campus_logistics', 'conditional', false);
+      }
     }
   }
 
-  const centralServiceAssessments: CentralServiceProvisioningAssessment[] = [];
-  for (const [serviceId, info] of requiredServiceModes.entries()) {
+  const centralServiceAssessments: CentralServiceAssessmentItem[] = [];
+  for (const [serviceId, usage] of serviceUsage.entries()) {
     const svc = getCanonicalCentralServiceDefinition(serviceId);
-    if (!svc) {
-      errors.push(`Unknown central shared service dependency '${serviceId}'.`);
-      continue;
-    }
-    const entitled = entitledServices.has(serviceId);
+    if (!svc) continue;
+    const entitled = entitledServicesSet.has(serviceId);
+    const requiredBy = [...usage.requiredBy];
 
-    if (!svc.actuallyOperational || svc.operationalStatus === 'planned_deferred') {
-      if (info.mode === 'mandatory') {
+    if (svc.operationalStatus === 'planned_deferred' || !svc.actuallyOperational) {
+      if (usage.active && !request.allowPartialReadyChildCapabilities) {
         centralServiceAssessments.push({
           serviceId,
-          mode: info.mode,
+          requiredBy,
+          mode: usage.mode,
           operationalStatus: svc.operationalStatus,
           entitled,
-          status: 'blocked_unavailable',
-          detail: `Central service '${serviceId}' is ${svc.operationalStatus} and cannot satisfy mandatory requirement for ${info.consumers.join(', ')}.`
+          status: 'blocked_not_ready',
+          explanation: `Central service '${serviceId}' is '${svc.operationalStatus}' and cannot be provisioned.`
         });
         errors.push(
-          `Unavailable central service '${serviceId}' (${svc.operationalStatus}) blocks provisioning of ${info.consumers.join(', ')}.`
+          `Requested capability requires central service '${serviceId}', which is currently '${svc.operationalStatus}' and not operational.`
         );
       } else {
         centralServiceAssessments.push({
           serviceId,
-          mode: info.mode,
+          requiredBy,
+          mode: usage.mode,
           operationalStatus: svc.operationalStatus,
           entitled,
           status: 'degraded_deferred',
-          detail: `Central service '${serviceId}' is ${svc.operationalStatus}; ${info.consumers.join(', ')} provisioned in explicitly supported degraded mode without claiming live telemetry.`
+          explanation: `Central service '${serviceId}' is '${svc.operationalStatus}'; school transport operates in degraded_route_management_only mode while live GPS telemetry remains disabled.`
         });
       }
       continue;
     }
 
-    if (!entitled) {
-      if (info.mode === 'mandatory') {
-        centralServiceAssessments.push({
-          serviceId,
-          mode: info.mode,
-          operationalStatus: svc.operationalStatus,
-          entitled: false,
-          status: 'blocked_not_entitled',
-          detail: `Missing required central service entitlement for '${serviceId}' needed by ${info.consumers.join(', ')}.`
-        });
-        errors.push(
-          `Missing entitlement for mandatory central service '${serviceId}' required by ${info.consumers.join(', ')}.`
-        );
-      } else {
-        centralServiceAssessments.push({
-          serviceId,
-          mode: info.mode,
-          operationalStatus: svc.operationalStatus,
-          entitled: false,
-          status: 'degraded_deferred',
-          detail: `Optional/conditional central service '${serviceId}' is not entitled; dependent features operate in degraded mode.`
-        });
-      }
+    if (usage.active && !entitled) {
+      centralServiceAssessments.push({
+        serviceId,
+        requiredBy,
+        mode: usage.mode,
+        operationalStatus: svc.operationalStatus,
+        entitled: false,
+        status: 'blocked_unentitled',
+        explanation: `School lacks required entitlement for mandatory central service '${serviceId}'.`
+      });
+      errors.push(`Missing entitlement for mandatory central service '${serviceId}' required by [${requiredBy.join(', ')}].`);
       continue;
     }
 
     centralServiceAssessments.push({
       serviceId,
-      mode: info.mode,
+      requiredBy,
+      mode: usage.mode,
       operationalStatus: svc.operationalStatus,
-      entitled: true,
+      entitled,
       status: 'ready',
-      detail: `Entitled and operational (${svc.operationalStatus}) for ${info.consumers.join(', ')}.`
+      explanation:
+        svc.operationalStatus === 'operational_with_provider_credentials'
+          ? `Central service '${serviceId}' is operational (external provider secrets required for live cloud dispatch).`
+          : `Central service '${serviceId}' is operational and entitled.`
     });
   }
 
-  // 9. Aggregate Tenant-Local Database & Storage Architecture Requirements
-  const schoolLocalTables = new Set<string>();
-  const schoolIsolatedBuckets = new Set<string>();
+  // 10. Aggregate database, storage, IAM, and parent-plus-child template bindings
+  const requiredMigrations = new Set<number>();
+  const databaseTables = new Set<string>();
+  const storageBuckets = new Set<string>();
+  let storageQuotaEnforced = false;
+  const requiredRoles = new Set<string>();
+  const requiredPermissions = new Set<string>();
+  const resolvedTemplateBindings: ProvisioningCompositionResult['resolvedTemplateBindings'] = [];
+
   for (const fid of installOrder) {
     const def = getEffectiveFeature(fid, options);
     if (!def) continue;
-    for (const tbl of def.dataBoundary.databaseTables) schoolLocalTables.add(tbl);
-    if (def.dataBoundary.storageInfrastructure === 'central_storage_school_isolated' && def.dataBoundary.storageNamespacePattern) {
-      schoolIsolatedBuckets.add(def.dataBoundary.storageNamespacePattern);
+
+    resolvedTemplateBindings.push({
+      featureId: fid,
+      templateId: def.provisioningRequirements.templateId,
+      templateVersion: def.provisioningRequirements.templateVersion
+    });
+
+    for (const m of def.dataBoundary.requiredMigrations) requiredMigrations.add(m);
+    if (fid !== 'campus_logistics') {
+      for (const t of def.dataBoundary.databaseTables) databaseTables.add(t);
+    }
+    if (def.dataBoundary.storageNamespacePattern) {
+      storageBuckets.add(def.dataBoundary.storageNamespacePattern);
+    }
+    if (def.dataBoundary.storageQuotaEnforced) storageQuotaEnforced = true;
+    for (const r of def.iamRequirements.requiredRoles) requiredRoles.add(r);
+    for (const p of def.iamRequirements.requiredPermissions) requiredPermissions.add(p);
+
+    if (fid === 'campus_logistics') {
+      for (const capId of activeCampusLogisticsCapabilities) {
+        const childDef = getEffectiveChildCapability(capId, options);
+        if (!childDef) continue;
+        resolvedTemplateBindings.push({
+          featureId: 'campus_logistics',
+          childCapabilityId: capId,
+          templateId: childDef.templateId,
+          templateVersion: childDef.templateVersion
+        });
+        for (const m of childDef.requiredMigrations) requiredMigrations.add(m);
+        for (const t of childDef.databaseTables) databaseTables.add(t);
+        if (childDef.storageNamespacePattern) {
+          storageBuckets.add(childDef.storageNamespacePattern);
+        }
+        if (childDef.storageQuotaEnforced) storageQuotaEnforced = true;
+        for (const r of childDef.requiredRoles) requiredRoles.add(r);
+        for (const p of childDef.requiredPermissions) requiredPermissions.add(p);
+      }
     }
   }
 
-  const valid = errors.length === 0;
+  const deduplicatedFeatures = [...seenCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([fid]) => fid);
 
-  // 10. Generate Valid Standardized ApplicationBuilderConfigurationV1
-  let builderConfiguration: ApplicationBuilderConfigurationV1 | undefined;
-  if (valid) {
-    const registeredApp = INITIAL_REGISTERED_APPLICATIONS.find(a => a.appId === appOwnership.appId);
-    const { legacyCapabilities, legacyDependencies } = resolveBackwardCompatibleLegacyCapabilities(
-      appOwnership.appId,
-      installOrder
-    );
-    const capabilityVersions: Record<string, string> = {};
-    for (const fid of installOrder) {
-      const def = getEffectiveFeature(fid, options);
-      if (!def) continue;
-      capabilityVersions[fid] = def.version;
+  const uniqueErrors = [...new Set(errors)];
+  const valid = uniqueErrors.length === 0;
+
+  // 11. Build compatible ApplicationInstanceConfiguration for downstream builders
+  let builderConfiguration: ApplicationInstanceConfiguration | null = null;
+  if (valid && appDef) {
+    const appTemplate = SUPPORTED_APPLICATION_TEMPLATES.find(t => t.applicationId === appDef.appId);
+    const legacyCapsSet = new Set<string>(toLegacyCapabilities(installOrder, activeCampusLogisticsCapabilities));
+    if (legacyCapsSet.size === 0) {
+      legacyCapsSet.add('feat_school_administration_identity');
     }
-
-    const readyCentralDeps = centralServiceAssessments
-      .filter(a => a.status === 'ready' && isCanonicalCentralServiceId(a.serviceId))
-      .map(a => a.serviceId);
-
-    const authConfig = resolvedFeatureConfigs[CANONICAL_FOUNDATION_ID]?.settings ?? {};
-    const enabledMethods = Array.isArray(request.authenticationOverrides?.enabledMethods)
-      ? request.authenticationOverrides.enabledMethods
-      : Array.isArray(authConfig.enabledMethods)
-      ? (authConfig.enabledMethods as string[])
-      : ['email_password', 'google_sso', 'phone_otp', 'email_otp'];
-
-    builderConfiguration = {
-      schemaVersion: 1,
-      contractVersion: 1,
-      applicationId: appOwnership.appId,
-      applicationVersion: registeredApp?.version ?? '2.4.0',
-      templates: [{ templateId: appOwnership.provisioningTemplateId, templateVersion: '1' }],
-      enabledCapabilities: legacyCapabilities,
-      capabilityDependencies: legacyDependencies,
-      centralServiceDependencies: readyCentralDeps,
-      configurationVersion: 1,
-      deploymentArchitecture: deploymentArch,
-      databaseStrategy: {
-        engine: 'postgresql',
-        isolation: deploymentArch
-      },
-      validationEvidence: {
-        validatedAt: new Date().toISOString(),
-        validator: 'application-configuration-contract',
-        capabilityVersions,
-        checks: [
-          'canonical_application_ownership_verified',
-          'mandatory_foundation_school_instance_iam_included',
-          'suite_expansion_deduplicated',
-          'feature_dependencies_resolved',
-          'evidence_based_readiness_verified',
-          'central_service_entitlements_and_readiness_checked',
-          'tenant_database_and_storage_isolation_preserved'
-        ]
-      },
-      featureConfigurations: resolvedFeatureConfigs,
-      authenticationFoundation: {
-        templateId: 'school_instance_authentication_template',
-        templateVersion: SIRAT_AUTHENTICATION_TEMPLATE.templateVersion,
-        mandatory: true,
-        enabledMethods,
-        registrationPolicy:
-          request.authenticationOverrides?.registrationPolicy ??
-          (authConfig.registrationPolicy as 'invitation_only' | 'approved_self_registration' | 'admin_created_only') ??
-          'invitation_only',
-        loginPolicy:
-          request.authenticationOverrides?.loginPolicy ??
-          (authConfig.loginPolicy as 'standard' | 'mfa_privileged' | 'mfa_all') ??
-          'mfa_privileged'
-      },
-      compositionModel: request.compositionModel,
-      mandatoryFoundations,
-      selectedSuites: validatedSuites,
-      canonicalFeatures: installOrder,
-      optionalCapabilities: enabledOptionalCapabilities,
-      storageArchitecture: {
-        strategy: storageStrategy,
-        schoolIsolatedBuckets: [...schoolIsolatedBuckets],
-        quotaEnforced: true
-      },
-      centralServiceReadiness: centralServiceAssessments.map(a => ({
-        serviceId: a.serviceId,
-        status: a.status,
-        detail: a.detail
-      }))
+    // Ensure legacy registry dependencies for mapped capabilities are also satisfied in the builder contract,
+    // strictly filtering to capabilities compatible with the target app and approved for production provisioning.
+    const registeredById = new Map(INITIAL_REGISTERED_FEATURES.map(f => [f.featureId, f]));
+    const isBuilderCompatible = (featureId: string): boolean => {
+      const reg = registeredById.get(featureId);
+      if (!reg) return false;
+      if (reg.applicationAssociation !== appDef.appId) return false;
+      return deriveFeatureReadiness(reg).productionReady;
     };
+
+    for (const capId of [...legacyCapsSet]) {
+      if (!isBuilderCompatible(capId)) {
+        legacyCapsSet.delete(capId);
+      }
+    }
+
+    let added = true;
+    while (added) {
+      added = false;
+      for (const capId of [...legacyCapsSet]) {
+        const reg = registeredById.get(capId);
+        if (!reg) {
+          legacyCapsSet.delete(capId);
+          continue;
+        }
+        const incompatibleDep = reg.dependencies.find(dep => !isBuilderCompatible(dep));
+        if (incompatibleDep) {
+          legacyCapsSet.delete(capId);
+          continue;
+        }
+        for (const dep of reg.dependencies) {
+          if (!legacyCapsSet.has(dep)) {
+            legacyCapsSet.add(dep);
+            added = true;
+          }
+        }
+      }
+    }
+    if (legacyCapsSet.size === 0) {
+      legacyCapsSet.add('feat_school_administration_identity');
+    }
+
+    const legacyCentralServices = [
+      ...new Set(
+        centralServiceAssessments
+          .filter(a => a.status === 'ready')
+          .map(a => toLegacySharedServiceId(a.serviceId))
+          .filter((s): s is string => s !== null)
+      )
+    ];
+
+    if (appTemplate) {
+      const built = buildApplicationInstanceConfiguration({
+        applicationId: appDef.appId,
+        templateId: appTemplate.templateId,
+        templateVersion: appTemplate.versions[0],
+        enabledCapabilities: [...legacyCapsSet],
+        centralServiceDependencies: legacyCentralServices,
+        deploymentArchitecture: deploymentStrategy === 'shared_database' ? 'shared_database' : 'shared_database'
+      });
+      builderConfiguration = {
+        ...built,
+        compositionModel: request.compositionModel,
+        selectedSuites,
+        canonicalFeatures: installOrder,
+        campusLogisticsCapabilities: [...activeCampusLogisticsCapabilities],
+        optionalCapabilities: enabledOptionalCapabilities
+      };
+    }
   }
+
+  const resolvedChildCapabilities: Record<string, string[]> =
+    resolvedSet.has('campus_logistics')
+      ? { campus_logistics: [...activeCampusLogisticsCapabilities] }
+      : {};
 
   return {
     valid,
-    applicationId: appOwnership.appId,
+    applicationId: request.applicationId,
     compositionModel: request.compositionModel,
     mandatoryFoundations,
-    selectedSuites: validatedSuites,
-    resolvedCanonicalFeatures: [...installOrder],
-    resolvedInstallOrder: installOrder,
-    deduplicatedFeatures,
+    selectedSuites,
+    directlySelectedFeatures: requestedCanonicalOrder,
     autoIncludedDependencies: [...autoIncludedDeps],
+    deduplicatedFeatures,
+    resolvedInstallOrder: installOrder,
+    resolvedRollbackOrder: [...installOrder].reverse(),
     enabledOptionalCapabilities,
+    resolvedCampusLogisticsCapabilities: activeCampusLogisticsCapabilities,
+    resolvedChildCapabilities,
+    childCapabilityReadiness,
+    resolvedTemplateBindings,
     centralServiceAssessments,
-    readinessBlockedFeatures,
-    migrationWarnings,
-    errors: [...new Set(errors)],
     databaseArchitecture: {
-      engine: 'postgresql',
-      isolation: deploymentArch,
+      strategy: deploymentStrategy,
       tenantIsolationMode: 'forced_rls_tenant_scoped',
-      schoolLocalTables: [...schoolLocalTables]
+      requiredMigrations: [...requiredMigrations].sort((a, b) => a - b),
+      databaseTables: [...databaseTables]
     },
     storageArchitecture: {
       strategy: storageStrategy,
-      schoolIsolatedBuckets: [...schoolIsolatedBuckets],
-      quotaEnforced: true
+      schoolIsolatedBuckets: [...storageBuckets],
+      quotaEnforced: storageQuotaEnforced
     },
-    ...(builderConfiguration ? { builderConfiguration } : {})
+    iamRequirements: {
+      mandatoryFoundation: CANONICAL_FOUNDATION_ID,
+      requiredRoles: [...requiredRoles],
+      requiredPermissions: [...requiredPermissions]
+    },
+    readinessBlockedFeatures,
+    legacyAliasResolutions,
+    migrationWarnings: [...new Set(migrationWarnings)],
+    errors: uniqueErrors,
+    builderConfiguration
   };
 }

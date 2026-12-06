@@ -22,6 +22,7 @@ function createScopedPool() {
   const blueprints: Array<Record<string, any>> = [];
   const exams: Array<Record<string, any>> = [];
   const records: Array<Record<string, any>> = [];
+  const seedInstallations: Array<Record<string, any>> = [];
   const queries: Array<{ sql: string; values?: unknown[] }> = [];
 
   const instanceOwners = new Map<string, string>([
@@ -295,6 +296,35 @@ function createScopedPool() {
       const filtered = records.filter(r => r.tenant_id === values?.[0] && r.application_instance_id === values?.[1]);
       return { rows: filtered as unknown as R[], rowCount: filtered.length, command: 'SELECT', oid: 0, fields: [] };
     }
+    if (sql.includes('INSERT INTO production.instance_seed_dataset_installations')) {
+      const row = {
+        id: values?.[0],
+        tenant_id: values?.[1],
+        application_instance_id: values?.[2],
+        dataset_id: values?.[3],
+        dataset_version: values?.[4],
+        idempotency_key: values?.[5],
+        dry_run: Boolean(values?.[6]),
+        selected_subjects: JSON.parse(String(values?.[7] || '[]')),
+        selected_classes: JSON.parse(String(values?.[8] || '[]')),
+        inserted_count: Number(values?.[9] ?? 0),
+        skipped_count: Number(values?.[10] ?? 0),
+        updated_count: Number(values?.[11] ?? 0),
+        rejected_count: Number(values?.[12] ?? 0),
+        report_json: JSON.parse(String(values?.[13] || '{}')),
+        installed_by: values?.[14],
+        installed_at: new Date()
+      };
+      seedInstallations.push(row);
+      return { rows: [row as unknown as R], rowCount: 1, command: 'INSERT', oid: 0, fields: [] };
+    }
+    if (sql.includes('FROM production.instance_seed_dataset_installations')) {
+      const hasKey = sql.includes('idempotency_key = $3');
+      const filtered = seedInstallations.filter(
+        s => s.tenant_id === values?.[0] && s.application_instance_id === values?.[1] && (!hasKey || (s.idempotency_key === values?.[2] && !s.dry_run))
+      );
+      return { rows: filtered as unknown as R[], rowCount: filtered.length, command: 'SELECT', oid: 0, fields: [] };
+    }
     return { rows: [], rowCount: 0, command: 'SELECT', oid: 0, fields: [] };
   };
 
@@ -353,6 +383,24 @@ test('InstanceQuestionBankService isolates questions, categories, blueprints, ex
     totalMarks: 2,
     difficultyMix: { Easy: 100 }
   });
+  // Unapproved (pending_review) questions MUST be blocked from official exam construction
+  await assert.rejects(
+    () => service.createExamConfiguration(pA, instanceA, {
+      blueprintId: bp.id,
+      examCode: 'MTH-SS3-MOCK-01',
+      title: 'SS 3 Mathematics Mock',
+      subjectReferenceId: 'sub-math',
+      classGradeName: 'SS 3',
+      term: 'First Term',
+      selectedQuestionIds: [qA.id],
+      generationHash: 'sha256-mock-hash'
+    }),
+    (err: unknown) => err instanceof InstanceQuestionBankError && err.code === 'UNAPPROVED_QUESTIONS_BLOCKED'
+  );
+
+  // Explicit approval enables exam construction
+  await service.reviewQuestion(pA, instanceA, qA.id, 'approved');
+
   const exam = await service.createExamConfiguration(pA, instanceA, {
     blueprintId: bp.id,
     examCode: 'MTH-SS3-MOCK-01',

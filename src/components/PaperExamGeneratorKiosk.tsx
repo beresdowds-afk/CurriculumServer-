@@ -8,7 +8,8 @@ import {
 } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { generateExamPdf, ExamPdfOptions } from '../services/examPdfGenerator';
-import { aiGatewayClient } from '../services/aiGatewayClient';
+import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   FileText, 
   Download, 
@@ -84,6 +85,7 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
   const [activePreviewMode, setActivePreviewMode] = useState<'paper' | 'omr' | 'marking_scheme'>('paper');
   const [isCompiling, setIsCompiling] = useState<boolean>(false);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
+  const [printError, setPrintError] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
 
   // Logo file upload handler
@@ -100,11 +102,97 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
     }
   };
 
-  // Download PDF Handler using jsPDF
-  const handleDownloadPdf = (mode: 'full' | 'paper_only' | 'omr_only' | 'scheme_only') => {
+  // Download PDF Handler using jsPDF — strictly sourced from published immutable snapshot when authenticated
+  const handleDownloadPdf = async (mode: 'full' | 'paper_only' | 'omr_only' | 'scheme_only') => {
     if (!activeExam) return;
+    setPrintError(null);
 
     try {
+      let paperForPdf: SecureExaminationPaper = activeExam;
+      let schemeForPdf: SecureMarkingScheme | undefined = activeScheme;
+
+      if (unifiedApiClient.isAuthenticated('school_flow')) {
+        if (mode === 'scheme_only') {
+          const schemeResp = await schoolAssessmentApiClient.getConfidentialMarkingScheme(activeExam.id);
+          schemeForPdf = {
+            id: `scheme-${schemeResp.snapshotId}`,
+            examId: activeExam.examId,
+            examTitle: activeExam.title,
+            subjectName: activeExam.subjectName,
+            classGrade: activeExam.classGrade,
+            term: activeExam.term,
+            schoolName,
+            schoolAddress,
+            principalName,
+            subjectTeacherName,
+            generalExaminerNotes: [
+              `Snapshot SHA-256: ${schemeResp.snapshotSha256}`,
+              'Confidential staff-only marking scheme retrieved via audited RBAC endpoint.'
+            ],
+            sectionARubric: schemeResp.answerKeys.map(k => ({
+              questionNumber: k.questionNumber,
+              correctOption: k.correctAnswer,
+              explanation: k.explanation
+            })) as any,
+            sectionBRubric: schemeResp.markingSchemes.map(m => ({
+              questionNumber: m.questionNumber,
+              totalMarks: m.totalMarks,
+              steps: m.stepBreakdown
+            })) as any
+          };
+        } else {
+          // Official student paper printing strictly fetches the published immutable snapshot (never mutable drafts, zero answer keys)
+          const printable = await schoolAssessmentApiClient.getPrintableExamPaper(activeExam.id, {
+            paperVariant,
+            includeOmrSheet: mode === 'full' || mode === 'omr_only',
+            schoolName,
+            schoolAddress,
+            schoolMotto,
+            centerCode,
+            principalName,
+            subjectTeacherName
+          });
+          const secA = printable.sections.find(s => s.sectionCode === 'A');
+          const secB = printable.sections.find(s => s.sectionCode !== 'A');
+          paperForPdf = {
+            ...activeExam,
+            examId: printable.examinationIdentity.examCode,
+            generationHash: printable.examinationIdentity.snapshotSha256,
+            title: printable.examinationIdentity.title,
+            subjectName: printable.examinationIdentity.subjectReferenceId,
+            classGrade: printable.examinationIdentity.classGradeName as ClassGrade,
+            term: printable.examinationIdentity.term as any,
+            academicSession: printable.examinationIdentity.academicSession,
+            durationMinutes: printable.examinationIdentity.durationMinutes,
+            totalMarks: printable.examinationIdentity.totalMarks,
+            generalInstructions: printable.instructions,
+            sectionA: {
+              title: secA?.sectionTitle || 'Section A (Objective)',
+              instructions: 'Answer all questions in Section A.',
+              marks: secA?.sectionMarks || 0,
+              questions: (secA?.questions || []).map(q => ({
+                prompt: q.stem,
+                options: (q.options || []).map(o => `[${o.key}] ${o.text}`),
+                marks: q.marks
+              }))
+            },
+            sectionB: {
+              title: secB?.sectionTitle || 'Section B (Theory)',
+              instructions: 'Answer all questions in Section B clearly.',
+              marks: secB?.sectionMarks || 0,
+              questions: (secB?.questions || []).map(q => ({
+                prompt: q.stem,
+                marks: q.marks
+              }))
+            },
+            isLocked: true,
+            isAuthorizedByPrincipal: true
+          } as SecureExaminationPaper;
+          // Student printouts NEVER include confidential marking schemes
+          schemeForPdf = undefined;
+        }
+      }
+
       const options: ExamPdfOptions = {
         schoolName,
         schoolAddress,
@@ -117,60 +205,60 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
         academicSession,
         paperVariant,
         includeOmrSheet: mode === 'full' || mode === 'omr_only',
-        includeMarkingScheme: (mode === 'full' || mode === 'scheme_only') && (activeExam.markingSchemeUnlocked || currentUser.role === 'principal'),
+        includeMarkingScheme: mode === 'scheme_only' && Boolean(schemeForPdf),
         examinerName: currentUser.name
       };
 
-      const doc = generateExamPdf(activeExam, activeScheme, options);
-      const cleanSubject = activeExam.subjectName.replace(/[^a-zA-Z0-9]/g, '_');
-      const filename = `${cleanSubject}_${activeExam.classGrade.replace(/\s+/g, '')}_Var${paperVariant}_${mode.toUpperCase()}.pdf`;
+      const doc = generateExamPdf(paperForPdf, schemeForPdf, options);
+      const cleanSubject = paperForPdf.subjectName.replace(/[^a-zA-Z0-9]/g, '_');
+      const filename = `${cleanSubject}_${paperForPdf.classGrade.replace(/\s+/g, '')}_Var${paperVariant}_${mode.toUpperCase()}.pdf`;
       
       doc.save(filename);
-      setDownloadSuccess(`Generated and downloaded ${filename}`);
-      setTimeout(() => setDownloadSuccess(null), 4000);
+      setDownloadSuccess(`Verified immutable snapshot PDF generated and audited: ${filename}`);
+      setTimeout(() => setDownloadSuccess(null), 5000);
     } catch (err: any) {
-      console.error('PDF generation error:', err);
+      setPrintError(
+        err?.error ||
+          err?.message ||
+          'Official exam printing requires an approved, published immutable snapshot.'
+      );
     }
   };
 
-  // Compile new exam from form
+  // Compile new examination draft via backend assessment generation pipeline (pending review — never client-auto-locked)
   const handleCompileNewPaper = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsCompiling(true);
+    setPrintError(null);
 
     try {
-      // Call Central AI Gateway (fail closed if unavailable or unauthenticated; never synthesize fake exams)
-      const examEnvelope = await aiGatewayClient.generateAssessment<any>({
-        applicationId: 'CURRICULUM_FLOW',
-        capability: 'EXAMINATION_GENERATION',
-        taskType: 'secure_exam',
-        payload: {
-          subjectName: selectedSubject.name,
-          classGrade,
-          term,
-          totalQuestions: mcqCount + theoryCount,
-          mcqCount,
-          theoryCount,
-          targetExam: examType
-        }
+      const response = await schoolAssessmentApiClient.generateAssessmentPaper({
+        title: `${selectedSubject.name} ${classGrade} ${term} ${examType}`,
+        assessmentCategory: 'end_of_term_exam',
+        examBodyStandard: 'NERDC',
+        subjectReferenceId: selectedSubject.name,
+        classGradeName: classGrade,
+        term,
+        academicSession,
+        objectiveCount: Math.max(1, mcqCount),
+        theoryCount: Math.max(1, theoryCount),
+        durationMinutes
       });
 
-      const examData = examEnvelope.data;
-
-      const newExamId = `CF-EXAM-${classGrade.replace(/\s+/g, '')}-${selectedSubject.code}-${term.replace(/\s+/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const newHash = `sha256-${Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
+      const objQuestions = response.questions.filter(q => q.questionType === 'objective');
+      const theoryQuestions = response.questions.filter(q => q.questionType !== 'objective');
 
       const newExam: SecureExaminationPaper = {
-        id: `exam-${Date.now()}`,
-        examId: newExamId,
-        generationHash: newHash,
-        subjectName: selectedSubject.name,
-        classGrade,
-        term: term as any,
-        academicSession,
-        title: examData.title || `${selectedSubject.name} ${classGrade} ${term} ${examType}`,
-        durationMinutes: examData.durationMinutes || durationMinutes,
-        totalMarks: examData.totalMarks || 100,
+        id: response.exam.id,
+        examId: response.exam.examCode,
+        generationHash: response.exam.generationHash,
+        subjectName: response.exam.subjectReferenceId,
+        classGrade: response.exam.classGradeName as ClassGrade,
+        term: response.exam.term as any,
+        academicSession: response.exam.academicSession,
+        title: response.exam.title,
+        durationMinutes: response.exam.durationMinutes,
+        totalMarks: response.exam.totalMarks,
         schoolName,
         schoolAddress,
         schoolMotto,
@@ -179,45 +267,39 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
         principalName,
         subjectTeacherName,
         centerNumber: centerCode,
-        generalInstructions: examData.instructions || [
-          'Answer ALL Section A questions and selected Section B questions.',
-          'Shade clearly on the OMR bubble sheet provided.'
-        ],
+        generalInstructions: response.exam.instructions,
         sectionA: {
-          title: examData.sections?.[0]?.sectionName || 'Section A (Objective/MCQ)',
-          instructions: examData.sections?.[0]?.instructions || 'Answer all questions.',
-          marks: examData.sections?.[0]?.marks || mcqCount,
-          questions: examData.sections?.[0]?.questions?.map((q: any) => ({
-            prompt: q.questionText,
-            options: q.options?.map((o: any) => `[${o.key}] ${o.text}`) || [],
-            marks: q.marks || 1
-          })) || []
+          title: 'Section A (Objective/MCQ)',
+          instructions: 'Answer all objective questions in Section A.',
+          marks: objQuestions.reduce((sum, q) => sum + q.marks, 0),
+          questions: objQuestions.map(q => ({
+            prompt: q.stem,
+            options: (q.options || []).map(o => `[${o.key}] ${o.text}`),
+            marks: q.marks
+          }))
         },
         sectionB: {
-          title: examData.sections?.[1]?.sectionName || 'Section B (Theory & Structured)',
-          instructions: examData.sections?.[1]?.instructions || 'Answer any 3 questions.',
-          marks: examData.sections?.[1]?.marks || 45,
-          questions: examData.sections?.[1]?.questions?.map((q: any) => ({
-            prompt: q.questionText,
-            marks: q.marks || 15
-          })) || []
+          title: 'Section B (Theory & Structured)',
+          instructions: 'Answer all theory questions clearly.',
+          marks: theoryQuestions.reduce((sum, q) => sum + q.marks, 0),
+          questions: theoryQuestions.map(q => ({
+            prompt: q.stem,
+            marks: q.marks
+          }))
         },
-        markingSchemeId: `scheme-${Date.now()}`,
-        isLocked: true,
-        lockedAt: new Date().toISOString(),
-        lockedBy: currentUser.name,
-        isAuthorizedByPrincipal: true,
-        authorizedBy: currentUser.name,
-        markingSchemeUnlocked: true,
+        markingSchemeId: `scheme-${response.exam.id}`,
+        isLocked: response.exam.isLocked,
+        isAuthorizedByPrincipal: response.exam.authorizedByPrincipal,
+        markingSchemeUnlocked: response.exam.markingSchemeUnlocked,
         securityAuditLog: [
           {
-            action: 'pdf_paper_synthesized',
+            action: 'exam_generated_pending_review',
             performedBy: currentUser.name,
-            timestamp: new Date().toISOString(),
-            ipHash: '102.89.44.12'
+            timestamp: response.exam.createdAt,
+            ipHash: `textbook:${response.textbookGrounding.textbookId}`
           }
         ],
-        createdAt: new Date().toISOString()
+        createdAt: response.exam.createdAt
       };
 
       const newScheme: SecureMarkingScheme = {
@@ -232,35 +314,19 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
         principalName,
         subjectTeacherName,
         generalExaminerNotes: [
-          'Award full marks for exact scientific terms and units.',
-          'Follow standard WAEC/NECO step-marking protocols: M1 (Method), A1 (Accuracy), B1 (Independent statement).',
-          'Penalize arithmetic transcription errors by a maximum of 1 mark per question.'
+          `Grounded in approved textbook: ${response.textbookGrounding.textbookTitle}`,
+          'Approve all constituent questions and publish an immutable snapshot before official printing.'
         ],
-        sectionARubric: Array.from({ length: mcqCount }).map((_, i) => {
-          const keys = ['A', 'B', 'C', 'D'];
-          return {
-            questionNumber: i + 1,
-            correctOption: keys[i % 4],
-            explanation: `Derived from curriculum syllabus theme 1, standard concept rule.`
-          };
-        }),
-        sectionBRubric: Array.from({ length: theoryCount }).map((_, i) => ({
-          questionNumber: i + 1,
-          totalMarks: 15,
-          steps: [
-            { step: 'Correct statement of relevant definitions and underlying principles', allocatedMarks: 'M2, B1 [3 Marks]' },
-            { step: 'Appropriate formula substitution or analytical categorization', allocatedMarks: 'M3, A2 [5 Marks]' },
-            { step: 'Accurate computation, final simplification, and unit tagging', allocatedMarks: 'M2, A3 [5 Marks]' },
-            { step: 'Real-world application or contextual conclusion', allocatedMarks: 'B2 [2 Marks]' }
-          ],
-          partialCreditRules: 'Award M marks if the method is sound even if an arithmetic slip occurs.'
-        }))
+        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as any,
+        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as any
       };
 
-      onAddExam?.(newExam, newScheme);
+      if (onAddExam) onAddExam(newExam, newScheme);
       setSelectedExamId(newExam.id);
-    } catch (err) {
-      console.error('Error compiling new paper:', err);
+      setDownloadSuccess('Exam draft generated in PostgreSQL (pending_review). Approve questions and publish snapshot before official printing.');
+      setTimeout(() => setDownloadSuccess(null), 5000);
+    } catch (err: any) {
+      setPrintError(err?.error || err?.message || 'Failed to generate examination draft via backend.');
     } finally {
       setIsCompiling(false);
     }
@@ -275,6 +341,12 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
 
   return (
     <div className="space-y-8 animate-fadeIn">
+      {printError && (
+        <div className="px-4 py-3 rounded-2xl bg-rose-950/60 border border-rose-700/80 text-rose-200 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+          <span>{printError}</span>
+        </div>
+      )}
       {/* Header Banner */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">

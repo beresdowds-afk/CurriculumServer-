@@ -137,7 +137,7 @@ export interface ApplicationBuilderConfigurationV1 {
     loginPolicy: 'standard' | 'mfa_privileged' | 'mfa_all';
     allowedRedirectUris?: string[];
   };
-  /** Standardized canonical architecture composition fields (F0-F17, 5 suites, 10 central services). */
+  /** Standardized canonical architecture composition fields (F0-F15, 5 suites, 10 central services). */
   compositionModel?:
     | 'application_only'
     | 'application_plus_suites'
@@ -146,6 +146,7 @@ export interface ApplicationBuilderConfigurationV1 {
   mandatoryFoundations?: string[];
   selectedSuites?: string[];
   canonicalFeatures?: string[];
+  campusLogisticsCapabilities?: string[];
   optionalCapabilities?: Record<string, string[]>;
   storageArchitecture?: {
     strategy: 'platform_storage' | 'private_drive' | 'hybrid';

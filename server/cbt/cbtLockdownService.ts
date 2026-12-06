@@ -3,6 +3,14 @@ import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { FeatureLifecycleError, FeatureLifecycleService } from '../features/featureLifecycleService';
 import type { SecureCbtLockdownConfigSettings } from '../../packages/shared-types/src/reusableFeatures';
+import type {
+  ConfidentialAnswerKeyDto,
+  StudentSafeSnapshotQuestionDto
+} from '../../packages/shared-types/src/assessmentGeneration';
+import {
+  evaluateQuestionsEligibilityForExam,
+  type QuestionEligibilityCandidate
+} from '../questionBank/questionEligibility';
 
 export class CbtLockdownError extends Error {
   constructor(
@@ -14,9 +22,12 @@ export class CbtLockdownError extends Error {
       | 'FEATURE_NOT_ENABLED'
       | 'SESSION_LOCKED'
       | 'DEADLINE_EXPIRED'
-      | 'SECRET_UNAVAILABLE',
+      | 'SECRET_UNAVAILABLE'
+      | 'UNAPPROVED_QUESTIONS_BLOCKED'
+      | 'INELIGIBLE_QUESTIONS_BLOCKED',
     message: string,
-    public readonly httpStatus = 400
+    public readonly httpStatus = 400,
+    public readonly details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'CbtLockdownError';
@@ -30,6 +41,9 @@ export interface CbtQuestionSpec {
   options?: string[];
   correctOption?: string;
   marks: number;
+  questionVersion?: number;
+  section?: string;
+  questionNumber?: number;
 }
 
 function getCbtSessionSecret(): string {
@@ -98,6 +112,17 @@ export class SecureCbtLockdownService {
     this.featureService = new FeatureLifecycleService(pool);
   }
 
+  private assertStaffRole(principal: VerifiedTenantPrincipal, action: string): void {
+    const role = String(principal.role || '').trim().toLowerCase();
+    if (role === 'student' || role === 'parent' || role === 'guardian') {
+      throw new CbtLockdownError(
+        'FORBIDDEN',
+        `Role "${principal.role}" is not permitted to ${action}.`,
+        403
+      );
+    }
+  }
+
   private async ensureActive(
     client: DatabaseClient,
     tenantId: string,
@@ -119,6 +144,51 @@ export class SecureCbtLockdownService {
     }
   }
 
+  async createExamFromPublishedSnapshot(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      applicationInstanceId: string;
+      schoolId: string;
+      examSnapshotId?: string;
+      examConfigurationId?: string;
+      title?: string;
+      subjectName?: string;
+      classId?: string;
+      passMark?: number;
+      scheduledStartAt: string;
+      scheduledEndAt: string;
+      eligibleStudentIds: string[];
+      requiresDualApproval?: boolean;
+    }
+  ) {
+    if (!input.examSnapshotId && !input.examConfigurationId) {
+      throw new CbtLockdownError(
+        'VALIDATION_ERROR',
+        'Either examSnapshotId or examConfigurationId of a published examination snapshot is required.',
+        400
+      );
+    }
+    return this.createExam(principal, {
+      applicationInstanceId: input.applicationInstanceId,
+      schoolId: input.schoolId,
+      examSnapshotId: input.examSnapshotId,
+      examConfigurationId: input.examConfigurationId,
+      title: input.title || '',
+      subjectId: '',
+      subjectName: input.subjectName || '',
+      classId: input.classId,
+      academicSession: '',
+      term: '',
+      durationMinutes: 0,
+      passMark: input.passMark ?? 50,
+      scheduledStartAt: input.scheduledStartAt,
+      scheduledEndAt: input.scheduledEndAt,
+      questions: [],
+      eligibleStudentIds: input.eligibleStudentIds,
+      requiresDualApproval: input.requiresDualApproval
+    });
+  }
+
   async createExam(
     principal: VerifiedTenantPrincipal,
     input: {
@@ -134,64 +204,227 @@ export class SecureCbtLockdownService {
       passMark: number;
       scheduledStartAt: string;
       scheduledEndAt: string;
-      questions: CbtQuestionSpec[];
+      questions?: CbtQuestionSpec[];
+      questionIds?: string[];
+      examSnapshotId?: string;
+      examConfigurationId?: string;
       eligibleStudentIds: string[];
       requiresDualApproval?: boolean;
     }
   ) {
-    if (!input.title.trim() || !Array.isArray(input.questions) || input.questions.length === 0) {
-      throw new CbtLockdownError('VALIDATION_ERROR', 'Exam title and at least one question are required.', 400);
-    }
+    this.assertStaffRole(principal, 'create CBT examinations');
     const startMs = Date.parse(input.scheduledStartAt);
     const endMs = Date.parse(input.scheduledEndAt);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
       throw new CbtLockdownError('VALIDATION_ERROR', 'scheduledEndAt must be strictly after scheduledStartAt.', 400);
     }
-    const totalMarks = input.questions.reduce((sum, q) => sum + Number(q.marks || 0), 0);
-    if (totalMarks <= 0) {
-      throw new CbtLockdownError('VALIDATION_ERROR', 'Total exam marks must be positive.', 400);
+
+    const isSnapshotBound = Boolean(input.examSnapshotId || input.examConfigurationId);
+    const isQuestionBankBound = !isSnapshotBound && Array.isArray(input.questionIds) && input.questionIds.length > 0;
+
+    if (!isSnapshotBound && !isQuestionBankBound) {
+      if (!input.title.trim() || !Array.isArray(input.questions) || input.questions.length === 0) {
+        throw new CbtLockdownError('VALIDATION_ERROR', 'Exam title and at least one question are required.', 400);
+      }
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+
+      let resolvedTitle = input.title.trim();
+      let resolvedSubjectId = input.subjectId;
+      let resolvedSubjectName = input.subjectName;
+      let resolvedAcademicSession = input.academicSession;
+      let resolvedTerm = input.term;
+      let resolvedDurationMinutes = input.durationMinutes;
+      let resolvedQuestions: CbtQuestionSpec[] = Array.isArray(input.questions) ? [...input.questions] : [];
+      let boundExamConfigId: string | null = null;
+      let boundExamSnapshotId: string | null = null;
+      let boundSnapshotSha256: string | null = null;
+      let sourceMode: 'snapshot_bound' | 'approved_question_bank' | 'legacy_inline' = 'legacy_inline';
+
+      if (isSnapshotBound) {
+        const snapRes = await client.query<Record<string, any>>(
+          input.examSnapshotId
+            ? `SELECT * FROM production.instance_exam_snapshots
+               WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3 AND publication_status = 'published'
+               LIMIT 1`
+            : `SELECT * FROM production.instance_exam_snapshots
+               WHERE tenant_id = $1 AND application_instance_id = $2 AND exam_configuration_id = $3 AND publication_status = 'published'
+               ORDER BY snapshot_version DESC
+               LIMIT 1`,
+          [
+            principal.tenantId,
+            input.applicationInstanceId,
+            input.examSnapshotId || input.examConfigurationId
+          ]
+        );
+        if (snapRes.rows.length === 0) {
+          throw new CbtLockdownError(
+            'NOT_FOUND',
+            'Published immutable examination snapshot not found for this school instance. Approve and publish the examination before launching CBT delivery.',
+            404
+          );
+        }
+        const snap = snapRes.rows[0];
+        const studentQuestions = (Array.isArray(snap.student_questions_json)
+          ? snap.student_questions_json
+          : []) as StudentSafeSnapshotQuestionDto[];
+        const answerKeys = (Array.isArray(snap.answer_keys_json)
+          ? snap.answer_keys_json
+          : []) as ConfidentialAnswerKeyDto[];
+        const keyMap = new Map(answerKeys.map(k => [k.questionId, k]));
+
+        if (studentQuestions.length === 0) {
+          throw new CbtLockdownError(
+            'VALIDATION_ERROR',
+            'Published examination snapshot contains zero deliverable questions.',
+            422
+          );
+        }
+
+        resolvedTitle = resolvedTitle || String(snap.title);
+        resolvedSubjectId = resolvedSubjectId || String(snap.subject_reference_id);
+        resolvedSubjectName = resolvedSubjectName || String(snap.subject_reference_id);
+        resolvedAcademicSession = resolvedAcademicSession || String(snap.academic_session);
+        resolvedTerm = resolvedTerm || String(snap.term);
+        resolvedDurationMinutes = resolvedDurationMinutes > 0 ? resolvedDurationMinutes : Number(snap.duration_minutes || 60);
+        boundExamConfigId = String(snap.exam_configuration_id);
+        boundExamSnapshotId = String(snap.id);
+        boundSnapshotSha256 = String(snap.snapshot_sha256);
+        sourceMode = 'snapshot_bound';
+
+        resolvedQuestions = studentQuestions.map(q => {
+          const key = keyMap.get(q.questionId);
+          return {
+            id: q.questionId,
+            prompt: q.stem,
+            questionType: q.questionType === 'objective' ? 'objective' : 'subjective',
+            options: Array.isArray(q.options)
+              ? q.options.map(o => `${o.key}. ${o.text}`)
+              : [],
+            correctOption: key?.correctAnswer || undefined,
+            marks: Number(q.marks || 1),
+            questionVersion: q.questionVersion,
+            section: q.section,
+            questionNumber: q.questionNumber
+          };
+        });
+      } else if (isQuestionBankBound) {
+        const requestedIds = input.questionIds || [];
+        const qRes = await client.query<Record<string, any>>(
+          `SELECT id, tenant_id, application_instance_id, subject_reference_id, class_grade_name,
+                  review_status, archived_at, source_type, copyright_status, stem, question_type,
+                  options, correct_answer, marks, version
+           FROM production.instance_question_bank_items
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND id = ANY($3::uuid[])`,
+          [principal.tenantId, input.applicationInstanceId, requestedIds]
+        );
+        const eligibility = evaluateQuestionsEligibilityForExam(
+          requestedIds,
+          qRes.rows.map(
+            (r): QuestionEligibilityCandidate => ({
+              id: String(r.id),
+              tenantId: String(r.tenant_id),
+              applicationInstanceId: String(r.application_instance_id),
+              subjectReferenceId: String(r.subject_reference_id),
+              classGradeName: String(r.class_grade_name),
+              reviewStatus: String(r.review_status),
+              archivedAt: r.archived_at ? new Date(String(r.archived_at)).toISOString() : null,
+              sourceType: String(r.source_type),
+              copyrightStatus: r.copyright_status ? String(r.copyright_status) : null,
+              stem: String(r.stem || ''),
+              questionType: String(r.question_type || ''),
+              options: Array.isArray(r.options) ? r.options : null,
+              correctAnswer: r.correct_answer ? String(r.correct_answer) : null,
+              marks: Number(r.marks || 0)
+            })
+          ),
+          {
+            tenantId: principal.tenantId,
+            applicationInstanceId: input.applicationInstanceId,
+            ...(input.subjectId ? { subjectReferenceId: input.subjectId } : {})
+          }
+        );
+        if (!eligibility.eligible) {
+          throw new CbtLockdownError(
+            eligibility.errorCode || 'UNAPPROVED_QUESTIONS_BLOCKED',
+            `Cannot create CBT examination: ${eligibility.message}`,
+            422,
+            { ineligibleQuestions: eligibility.ineligibleQuestions }
+          );
+        }
+        const byId = new Map(qRes.rows.map(r => [String(r.id), r]));
+        resolvedQuestions = requestedIds.map((id, idx) => {
+          const r = byId.get(id)!;
+          const opts = Array.isArray(r.options)
+            ? (r.options as Array<{ key: string; text: string }>).map(o => `${o.key}. ${o.text}`)
+            : [];
+          return {
+            id: String(r.id),
+            prompt: String(r.stem),
+            questionType: String(r.question_type) === 'objective' ? 'objective' : 'subjective',
+            options: opts,
+            correctOption: r.correct_answer ? String(r.correct_answer) : undefined,
+            marks: Number(r.marks || 1),
+            questionVersion: Number(r.version || 1),
+            questionNumber: idx + 1
+          };
+        });
+        sourceMode = 'approved_question_bank';
+      }
+
+      const totalMarks = resolvedQuestions.reduce((sum, q) => sum + Number(q.marks || 0), 0);
+      if (totalMarks <= 0) {
+        throw new CbtLockdownError('VALIDATION_ERROR', 'Total exam marks must be positive.', 400);
+      }
+
       const examRes = await client.query<Record<string, any>>(
         `INSERT INTO production.cbt_exams (
            tenant_id, application_instance_id, school_id, title,
            subject_id, subject_name, class_id, academic_session, term,
            duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at,
-           status, lockdown_policy, requires_dual_approval, created_by
+           status, lockdown_policy, requires_dual_approval, created_by,
+           exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz, $14::timestamptz,
-                   'pending_dual_approval', $15::jsonb, $16, $17)
+                   'pending_dual_approval', $15::jsonb, $16, $17, $18, $19, $20, $21)
          RETURNING *`,
         [
           principal.tenantId,
           input.applicationInstanceId,
           input.schoolId,
-          input.title.trim(),
-          input.subjectId,
-          input.subjectName,
+          resolvedTitle,
+          resolvedSubjectId,
+          resolvedSubjectName,
           input.classId ?? null,
-          input.academicSession,
-          input.term,
-          input.durationMinutes,
+          resolvedAcademicSession,
+          resolvedTerm,
+          resolvedDurationMinutes,
           totalMarks,
           input.passMark,
           new Date(startMs).toISOString(),
           new Date(endMs).toISOString(),
           JSON.stringify(cfg),
           input.requiresDualApproval ?? cfg.requireDualReleaseApproval ?? true,
-          principal.userId || randomUUID()
+          principal.userId || randomUUID(),
+          boundExamConfigId,
+          boundExamSnapshotId,
+          boundSnapshotSha256,
+          sourceMode
         ]
       );
       const examId = String(examRes.rows[0].id);
 
-      const sanitizedQuestions = input.questions.map(q => ({
+      const sanitizedQuestions = resolvedQuestions.map((q, idx) => ({
         id: q.id,
         prompt: q.prompt,
         questionType: q.questionType,
         options: q.options ?? [],
         marks: q.marks,
-        correctOption: q.correctOption ?? null
+        correctOption: q.correctOption ?? null,
+        questionVersion: q.questionVersion ?? 1,
+        section: q.section ?? (q.questionType === 'objective' ? 'Section A (Objective)' : 'Section B (Theory)'),
+        questionNumber: q.questionNumber ?? idx + 1
       }));
       const answerKeyHash = hashSha256(JSON.stringify(sanitizedQuestions.map(q => [q.id, q.correctOption])));
 
@@ -216,8 +449,12 @@ export class SecureCbtLockdownService {
         title: String(examRes.rows[0].title),
         status: String(examRes.rows[0].status),
         totalMarks,
-        durationMinutes: input.durationMinutes,
-        eligibleCount: input.eligibleStudentIds.length
+        durationMinutes: resolvedDurationMinutes,
+        eligibleCount: input.eligibleStudentIds.length,
+        examConfigurationId: boundExamConfigId,
+        examSnapshotId: boundExamSnapshotId,
+        snapshotSha256: boundSnapshotSha256,
+        sourceMode
       };
     });
   }
@@ -231,6 +468,7 @@ export class SecureCbtLockdownService {
       notes?: string;
     }
   ) {
+    this.assertStaffRole(principal, 'approve or release CBT examinations');
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
       const examRes = await client.query<Record<string, any>>(
@@ -298,6 +536,13 @@ export class SecureCbtLockdownService {
     if (!input.deviceFingerprint.trim()) {
       throw new CbtLockdownError('VALIDATION_ERROR', 'Device fingerprint is required to launch a locked CBT session.', 400);
     }
+    if (principal.role === 'student' && principal.userId && principal.userId !== input.studentId) {
+      throw new CbtLockdownError(
+        'FORBIDDEN',
+        'Students may only start or resume their own CBT examination session.',
+        403
+      );
+    }
     const fingerprintHash = hashSha256(input.deviceFingerprint.trim());
 
     const result = await withTenantTransaction(this.pool, principal, async client => {
@@ -356,6 +601,37 @@ export class SecureCbtLockdownService {
            RETURNING *`,
           [principal.tenantId, existing.id]
         );
+        const variantRes = await client.query<{ id: string; question_payload: CbtQuestionSpec[] }>(
+          existing.variant_id
+            ? `SELECT id, question_payload FROM production.cbt_exam_variants WHERE tenant_id = $1 AND id = $2 LIMIT 1`
+            : `SELECT id, question_payload FROM production.cbt_exam_variants WHERE tenant_id = $1 AND exam_id = $2 ORDER BY created_at ASC LIMIT 1`,
+          [principal.tenantId, existing.variant_id || input.examId]
+        );
+        const resumedQuestions = (variantRes.rows[0]?.question_payload || []).map(q => ({
+          id: q.id,
+          prompt: q.prompt,
+          questionType: q.questionType,
+          options: q.options || [],
+          marks: q.marks,
+          questionVersion: q.questionVersion ?? 1,
+          section: q.section,
+          questionNumber: q.questionNumber
+          // correctOption NEVER returned to candidate client
+        }));
+        const savedAnsRes = await client.query<Record<string, any>>(
+          `SELECT question_id, selected_option, written_response, flagged_by_student, saved_at
+           FROM production.cbt_candidate_answers
+           WHERE tenant_id = $1 AND session_id = $2`,
+          [principal.tenantId, existing.id]
+        );
+        const savedAnswers = savedAnsRes.rows.map(r => ({
+          questionId: String(r.question_id),
+          selectedOption: r.selected_option ? String(r.selected_option) : undefined,
+          writtenResponse: r.written_response ? String(r.written_response) : undefined,
+          flaggedByStudent: Boolean(r.flagged_by_student),
+          savedAt: r.saved_at ? new Date(String(r.saved_at)).toISOString() : undefined
+        }));
+
         const deadlineSec = Math.floor(new Date(reconnectRes.rows[0].server_deadline_at).getTime() / 1000);
         const token = signCandidateSessionToken({
           sessionId: String(existing.id),
@@ -369,7 +645,12 @@ export class SecureCbtLockdownService {
           sessionToken: token,
           resumed: true,
           reconnectCount: Number(reconnectRes.rows[0].reconnect_count),
+          serverNow: new Date().toISOString(),
           serverDeadlineAt: new Date(reconnectRes.rows[0].server_deadline_at).toISOString(),
+          questions: resumedQuestions,
+          savedAnswers,
+          examSnapshotId: exam.exam_snapshot_id ? String(exam.exam_snapshot_id) : null,
+          snapshotSha256: exam.snapshot_sha256 ? String(exam.snapshot_sha256) : null,
           lockdownPolicy: cfg
         };
       }
@@ -385,7 +666,10 @@ export class SecureCbtLockdownService {
         prompt: q.prompt,
         questionType: q.questionType,
         options: q.options || [],
-        marks: q.marks
+        marks: q.marks,
+        questionVersion: q.questionVersion ?? 1,
+        section: q.section,
+        questionNumber: q.questionNumber
         // correctOption NEVER returned to candidate client
       }));
 
@@ -433,8 +717,12 @@ export class SecureCbtLockdownService {
         sessionToken,
         resumed: false,
         reconnectCount: 0,
+        serverNow: new Date().toISOString(),
         serverDeadlineAt: serverDeadline.toISOString(),
         questions,
+        savedAnswers: [],
+        examSnapshotId: exam.exam_snapshot_id ? String(exam.exam_snapshot_id) : null,
+        snapshotSha256: exam.snapshot_sha256 ? String(exam.snapshot_sha256) : null,
         lockdownPolicy: cfg,
         honestKioskDisclosure:
           'Browser JS enforces focus, fullscreen, and clipboard telemetry; OS-level process blocking requires a managed kiosk profile.'
@@ -494,6 +782,12 @@ export class SecureCbtLockdownService {
       );
       if (sessRes.rows.length === 0) throw new CbtLockdownError('NOT_FOUND', 'CBT session not found.', 404);
       const sess = sessRes.rows[0];
+      if (sess.application_instance_id && String(sess.application_instance_id) !== input.applicationInstanceId) {
+        throw new CbtLockdownError('FORBIDDEN', 'CBT session belongs to a different school application instance.', 403);
+      }
+      if (principal.role === 'student' && principal.userId && String(sess.student_id) !== principal.userId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Students may only save answers for their own CBT session.', 403);
+      }
       if (sess.status !== 'active') {
         throw new CbtLockdownError('SESSION_LOCKED', `Session is '${sess.status}' and cannot save answers.`, 409);
       }
@@ -539,6 +833,7 @@ export class SecureCbtLockdownService {
     input: {
       applicationInstanceId: string;
       sessionId: string;
+      sessionToken?: string;
       eventType:
         | 'tab_switch'
         | 'window_blur'
@@ -551,6 +846,12 @@ export class SecureCbtLockdownService {
       details?: Record<string, unknown>;
     }
   ) {
+    if (input.sessionToken) {
+      const tokenData = verifyCandidateSessionToken(input.sessionToken);
+      if (tokenData.sessionId !== input.sessionId || tokenData.tenantId !== principal.tenantId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Candidate session token mismatch.', 403);
+      }
+    }
     return withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
       const sessRes = await client.query<Record<string, any>>(
@@ -559,6 +860,12 @@ export class SecureCbtLockdownService {
       );
       if (sessRes.rows.length === 0) throw new CbtLockdownError('NOT_FOUND', 'CBT session not found.', 404);
       const sess = sessRes.rows[0];
+      if (sess.application_instance_id && String(sess.application_instance_id) !== input.applicationInstanceId) {
+        throw new CbtLockdownError('FORBIDDEN', 'CBT session belongs to a different school application instance.', 403);
+      }
+      if (principal.role === 'student' && principal.userId && String(sess.student_id) !== principal.userId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Students may only report incidents for their own CBT session.', 403);
+      }
 
       const severity =
         input.eventType === 'devtools_shortcut' || input.eventType === 'device_mismatch'
@@ -683,12 +990,19 @@ export class SecureCbtLockdownService {
     input: {
       applicationInstanceId: string;
       sessionId: string;
+      sessionToken?: string;
       idempotencyKey: string;
       submissionMode?: 'candidate_submit' | 'timer_expired' | 'invigilator_force_submit';
     }
   ) {
     if (!input.idempotencyKey.trim()) {
       throw new CbtLockdownError('VALIDATION_ERROR', 'idempotencyKey is required for CBT submission.', 400);
+    }
+    if (input.sessionToken) {
+      const tokenData = verifyCandidateSessionToken(input.sessionToken);
+      if (tokenData.sessionId !== input.sessionId || tokenData.tenantId !== principal.tenantId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Candidate session token mismatch.', 403);
+      }
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
@@ -701,6 +1015,9 @@ export class SecureCbtLockdownService {
       );
       if (existingSub.rows.length > 0) {
         const sub = existingSub.rows[0];
+        if (principal.role === 'student' && principal.userId && String(sub.student_id) !== principal.userId) {
+          throw new CbtLockdownError('FORBIDDEN', 'Students may only submit their own CBT session.', 403);
+        }
         if (sub.idempotency_key === input.idempotencyKey) {
           return {
             submissionId: String(sub.id),
@@ -719,6 +1036,12 @@ export class SecureCbtLockdownService {
       );
       if (sessRes.rows.length === 0) throw new CbtLockdownError('NOT_FOUND', 'CBT session not found.', 404);
       const sess = sessRes.rows[0];
+      if (sess.application_instance_id && String(sess.application_instance_id) !== input.applicationInstanceId) {
+        throw new CbtLockdownError('FORBIDDEN', 'CBT session belongs to a different school application instance.', 403);
+      }
+      if (principal.role === 'student' && principal.userId && String(sess.student_id) !== principal.userId) {
+        throw new CbtLockdownError('FORBIDDEN', 'Students may only submit their own CBT session.', 403);
+      }
       if (!['active', 'paused'].includes(String(sess.status)) && input.submissionMode !== 'invigilator_force_submit') {
         throw new CbtLockdownError('SESSION_LOCKED', `Session is '${sess.status}' and cannot be submitted.`, 409);
       }
@@ -809,6 +1132,7 @@ export class SecureCbtLockdownService {
       publish: boolean;
     }
   ) {
+    this.assertStaffRole(principal, 'mark or publish CBT examination results');
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
@@ -889,7 +1213,8 @@ export class SecureCbtLockdownService {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
       const res = await client.query<Record<string, any>>(
         `SELECT id, title, subject_id, subject_name, academic_session, term,
-                duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status
+                duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status,
+                exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
          FROM production.cbt_exams
          WHERE tenant_id = $1 AND application_instance_id = $2
          ORDER BY scheduled_start_at DESC`,

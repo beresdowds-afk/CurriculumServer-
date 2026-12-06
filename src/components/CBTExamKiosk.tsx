@@ -5,6 +5,12 @@ import {
   SecureMarkingScheme,
   ClassGrade
 } from '../types';
+import {
+  schoolAssessmentApiClient,
+  type CbtExamSummaryDto,
+  type CbtSessionStartResponse
+} from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   Monitor, 
   Clock, 
@@ -43,6 +49,19 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
   exams,
   markingSchemes
 }) => {
+  const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
+  const [serverCbtExams, setServerCbtExams] = useState<CbtExamSummaryDto[]>([]);
+  const [cbtSession, setCbtSession] = useState<CbtSessionStartResponse | null>(null);
+  const [serverSubmission, setServerSubmission] = useState<{
+    submissionId: string;
+    objectiveScore: number;
+    totalScore: number;
+    receiptHash: string;
+    idempotentReplay: boolean;
+  } | null>(null);
+  const [cbtError, setCbtError] = useState<string | null>(null);
+  const [clientSequence, setClientSequence] = useState<number>(1);
+
   // Session Configuration State
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id || '');
   const activeExam = exams.find(e => e.id === selectedExamId) || exams[0];
@@ -51,15 +70,15 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
   // Kiosk Session State
   const [isTestActive, setIsTestActive] = useState<boolean>(false);
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
-  const [studentRegNo, setStudentRegNo] = useState<string>('2026/SS2/SCI/042');
-  const [candidateName, setCandidateName] = useState<string>('Chinedu Eze');
+  const [studentRegNo, setStudentRegNo] = useState<string>(currentUser.id || '2026/SS2/SCI/042');
+  const [candidateName, setCandidateName] = useState<string>(currentUser.name || 'Candidate');
   const [candidateArm, setCandidateArm] = useState<string>('SS 2 Science A');
 
   // Test Runner State
   const [currentQIndex, setCurrentQIndex] = useState<number>(0);
   const [userAnswers, setUserAnswers] = useState<{ [qIndex: number]: string }>({});
   const [flaggedQuestions, setFlaggedQuestions] = useState<{ [qIndex: number]: boolean }>({});
-  const [timeRemainingSeconds, setTimeRemainingSeconds] = useState<number>(1800); // 30 mins
+  const [timeRemainingSeconds, setTimeRemainingSeconds] = useState<number>(1800); // Updated strictly from serverDeadlineAt when backend CBT active
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [violationCount, setViolationCount] = useState<number>(0);
   const [showViolationAlert, setShowViolationAlert] = useState<boolean>(false);
@@ -67,47 +86,75 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
   const [showConfirmSubmit, setShowConfirmSubmit] = useState<boolean>(false);
   const [fontSizeClass, setFontSizeClass] = useState<'text-xs' | 'text-sm' | 'text-base'>('text-sm');
 
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    schoolAssessmentApiClient
+      .listCbtExams()
+      .then(list => {
+        if (!active) return;
+        setServerCbtExams(list);
+        if (list[0]?.id) setSelectedExamId(list[0].id);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   // Simple On-Screen Calculator State
   const [calcDisplay, setCalcDisplay] = useState<string>('0');
   const [calcMemory, setCalcMemory] = useState<number | null>(null);
   const [calcOp, setCalcOp] = useState<string | null>(null);
   const [calcClearNext, setCalcClearNext] = useState<boolean>(false);
 
-  // Build unified questions list from activeExam
-  const rawQuestions = activeExam?.sectionA?.questions || activeExam?.sections?.[0]?.questions || [];
+  // Build unified questions list: strictly from server CBT session (snapshot-bound, zero answer keys) when authenticated
+  const rawQuestions = cbtSession?.questions
+    ? cbtSession.questions
+    : activeExam?.sectionA?.questions || activeExam?.sections?.[0]?.questions || [];
   const testQuestions = rawQuestions.map((q: any, i: number) => {
     let options = q.options || [];
     if (options.length > 0 && typeof options[0] === 'string') {
       options = options.map((optStr: string, optIdx: number) => {
         const letters = ['A', 'B', 'C', 'D', 'E'];
-        return { key: letters[optIdx], text: optStr.replace(/^\[[A-E]\]\s*/, '') };
+        return { key: letters[optIdx], text: optStr.replace(/^(?:\[[A-E]\]|[A-E][.)])\s*/, '') };
       });
     }
     return {
+      id: q.id || `q-${i + 1}`,
       index: i,
-      number: i + 1,
+      number: q.questionNumber || i + 1,
       prompt: q.prompt || q.questionText || `Question ${i + 1}`,
       options: options.length > 0 ? options : [
-        { key: 'A', text: 'Option A statement' },
-        { key: 'B', text: 'Option B statement' },
-        { key: 'C', text: 'Option C statement' },
-        { key: 'D', text: 'Option D statement' }
+        { key: 'A', text: 'Option A' },
+        { key: 'B', text: 'Option B' },
+        { key: 'C', text: 'Option C' },
+        { key: 'D', text: 'Option D' }
       ],
       marks: q.marks || 1,
-      topic: q.topic || 'Curriculum Theme',
-      cognitiveLevel: q.cognitiveLevel || 'Applying'
+      topic: q.topic || q.section || 'Published Snapshot',
+      cognitiveLevel: q.cognitiveLevel || 'Verified'
     };
   });
 
-  // Countdown timer
+  // Countdown timer synced to serverDeadlineAt when running a live backend CBT session
   useEffect(() => {
     if (!isTestActive || isSubmitted) return;
 
     const timer = setInterval(() => {
+      if (cbtSession?.serverDeadlineAt) {
+        const remaining = Math.max(0, Math.floor((Date.parse(cbtSession.serverDeadlineAt) - Date.now()) / 1000));
+        setTimeRemainingSeconds(remaining);
+        if (remaining <= 0) {
+          clearInterval(timer);
+          void handleSubmitTest('timer_expired');
+        }
+        return;
+      }
       setTimeRemainingSeconds(prev => {
         if (prev <= 1) {
           clearInterval(timer);
-          handleSubmitTest();
+          void handleSubmitTest('timer_expired');
           return 0;
         }
         return prev - 1;
@@ -115,9 +162,9 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isTestActive, isSubmitted]);
+  }, [isTestActive, isSubmitted, cbtSession]);
 
-  // Anti-cheat: Listen for window blur / tab switches
+  // Anti-cheat: Listen for window blur / tab switches and report to server lockdown incident ledger
   useEffect(() => {
     if (!isTestActive || isSubmitted) return;
 
@@ -128,13 +175,65 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
         setTimeout(() => setShowViolationAlert(false), 5000);
         return next;
       });
+      if (cbtSession) {
+        schoolAssessmentApiClient
+          .recordCbtIncident(cbtSession.sessionId, {
+            sessionToken: cbtSession.sessionToken,
+            eventType: 'window_blur',
+            details: { source: 'cbt_kiosk_ui' }
+          })
+          .then(res => {
+            setViolationCount(res.violationCount);
+            if (res.status === 'terminated') {
+              setIsTestActive(false);
+              setCbtError('Session terminated by server lockdown policy after exceeding focus violation threshold.');
+            }
+          })
+          .catch(() => {});
+      }
     };
 
     window.addEventListener('blur', handleBlur);
     return () => window.removeEventListener('blur', handleBlur);
-  }, [isTestActive, isSubmitted]);
+  }, [isTestActive, isSubmitted, cbtSession]);
 
-  const handleStartTest = () => {
+  const handleStartTest = async () => {
+    setCbtError(null);
+    setServerSubmission(null);
+    if (isAuthenticated && selectedExamId) {
+      try {
+        const fingerprint = `${navigator.userAgent || 'browser'}:${studentRegNo}`;
+        const session = await schoolAssessmentApiClient.startOrResumeCbtSession({
+          examId: selectedExamId,
+          studentId: studentRegNo,
+          deviceFingerprint: fingerprint,
+          kioskModeAttested: 'standard_browser'
+        });
+        setCbtSession(session);
+        const restoredAnswers: { [idx: number]: string } = {};
+        const restoredFlags: { [idx: number]: boolean } = {};
+        if (Array.isArray(session.savedAnswers)) {
+          session.questions.forEach((q, idx) => {
+            const match = session.savedAnswers?.find(a => a.questionId === q.id);
+            if (match?.selectedOption) restoredAnswers[idx] = match.selectedOption;
+            if (match?.flaggedByStudent) restoredFlags[idx] = true;
+          });
+        }
+        setUserAnswers(restoredAnswers);
+        setFlaggedQuestions(restoredFlags);
+        setCurrentQIndex(0);
+        const remaining = Math.max(0, Math.floor((Date.parse(session.serverDeadlineAt) - Date.now()) / 1000));
+        setTimeRemainingSeconds(remaining);
+        setViolationCount(0);
+        setIsSubmitted(false);
+        setIsTestActive(true);
+        return;
+      } catch (err: any) {
+        setCbtError(err?.error || err?.message || 'Unable to launch backend CBT session.');
+        return;
+      }
+    }
+
     setUserAnswers({});
     setFlaggedQuestions({});
     setCurrentQIndex(0);
@@ -149,6 +248,22 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
       ...prev,
       [currentQIndex]: key
     }));
+    const currentQ = testQuestions[currentQIndex];
+    if (cbtSession && currentQ?.id) {
+      const seq = clientSequence;
+      setClientSequence(seq + 1);
+      schoolAssessmentApiClient
+        .autosaveCbtAnswer(cbtSession.sessionId, {
+          sessionToken: cbtSession.sessionToken,
+          questionId: currentQ.id,
+          selectedOption: key,
+          flaggedByStudent: Boolean(flaggedQuestions[currentQIndex]),
+          clientSequence: seq
+        })
+        .catch((err: any) => {
+          setCbtError(err?.error || err?.message || 'Answer autosave failed.');
+        });
+    }
   };
 
   const handleClearAnswer = () => {
@@ -160,14 +275,42 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
   };
 
   const handleToggleFlag = () => {
+    const nextFlag = !flaggedQuestions[currentQIndex];
     setFlaggedQuestions(prev => ({
       ...prev,
-      [currentQIndex]: !prev[currentQIndex]
+      [currentQIndex]: nextFlag
     }));
+    const currentQ = testQuestions[currentQIndex];
+    if (cbtSession && currentQ?.id) {
+      const seq = clientSequence;
+      setClientSequence(seq + 1);
+      schoolAssessmentApiClient
+        .autosaveCbtAnswer(cbtSession.sessionId, {
+          sessionToken: cbtSession.sessionToken,
+          questionId: currentQ.id,
+          selectedOption: userAnswers[currentQIndex],
+          flaggedByStudent: nextFlag,
+          clientSequence: seq
+        })
+        .catch(() => {});
+    }
   };
 
-  const handleSubmitTest = () => {
+  const handleSubmitTest = async (mode: 'candidate_submit' | 'timer_expired' = 'candidate_submit') => {
     setShowConfirmSubmit(false);
+    if (cbtSession) {
+      try {
+        const res = await schoolAssessmentApiClient.submitCbtSession(cbtSession.sessionId, {
+          sessionToken: cbtSession.sessionToken,
+          idempotencyKey: `cbt-submit-${cbtSession.sessionId}`,
+          submissionMode: mode
+        });
+        setServerSubmission(res);
+      } catch (err: any) {
+        setCbtError(err?.error || err?.message || 'Server CBT submission failed.');
+        return;
+      }
+    }
     setIsSubmitted(true);
     setIsTestActive(false);
   };
@@ -220,22 +363,24 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Results calculation
+  // Results calculation: strictly use server-computed objectiveScore when backend CBT session submitted (NEVER expose answer keys client-side)
   const totalQuestionsCount = testQuestions.length || 1;
+  const totalMarksPossible = testQuestions.reduce((sum, q) => sum + Number(q.marks || 1), 0) || 1;
   const answeredCount = Object.keys(userAnswers).length;
   const flaggedCount = Object.values(flaggedQuestions).filter(Boolean).length;
-  
-  // Calculate score using activeScheme rubric
-  let rawScore = 0;
-  testQuestions.forEach((q, idx) => {
-    const userAns = userAnswers[idx];
-    const rubricAns = activeScheme?.sectionARubric?.find(r => r.questionNumber === q.number)?.correctOption || 'A';
-    if (userAns && userAns === rubricAns) {
-      rawScore += q.marks;
-    }
-  });
 
-  const percentageScore = Math.round((rawScore / totalQuestionsCount) * 100);
+  let rawScore = serverSubmission ? serverSubmission.objectiveScore : 0;
+  if (!serverSubmission && !isAuthenticated && activeScheme?.sectionARubric) {
+    testQuestions.forEach((q, idx) => {
+      const userAns = userAnswers[idx];
+      const rubricAns = activeScheme.sectionARubric?.find(r => r.questionNumber === q.number)?.correctOption;
+      if (userAns && rubricAns && userAns === rubricAns) {
+        rawScore += q.marks;
+      }
+    });
+  }
+
+  const percentageScore = Math.round((rawScore / totalMarksPossible) * 100);
   
   const getGrade = (pct: number) => {
     if (pct >= 75) return { grade: 'A1', desc: 'Distinction / Excellent', color: 'text-emerald-400 bg-emerald-950 border-emerald-800' };
@@ -253,6 +398,18 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
 
   return (
     <div className="space-y-8 animate-fadeIn">
+      {cbtError && (
+        <div className="px-4 py-3 rounded-2xl bg-rose-950/60 border border-rose-700/80 text-rose-200 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+          <span>{cbtError}</span>
+        </div>
+      )}
+      {serverSubmission && (
+        <div className="px-4 py-3 rounded-2xl bg-emerald-950/60 border border-emerald-700/80 text-emerald-200 text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+          <span>Server-Verified Submission ID: {serverSubmission.submissionId}</span>
+          <span>Receipt SHA-256: {serverSubmission.receiptHash.slice(0, 16)}...</span>
+        </div>
+      )}
       {/* Header Banner */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -301,11 +458,18 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
                   onChange={(e) => setSelectedExamId(e.target.value)}
                   className="w-full py-2.5 px-3.5 rounded-xl bg-slate-850 border border-slate-700 text-white outline-none focus:border-amber-500 text-xs font-semibold"
                 >
-                  {exams.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.subjectName} ({ex.classGrade}) — {ex.title}
-                    </option>
-                  ))}
+                  {isAuthenticated && serverCbtExams.length > 0
+                    ? serverCbtExams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.subject_name} — {ex.title} [{ex.status}
+                          {ex.snapshot_sha256 ? ` • SNAP:${ex.snapshot_sha256.slice(0, 8)}` : ''}]
+                        </option>
+                      ))
+                    : exams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.subjectName} ({ex.classGrade}) — {ex.title}
+                        </option>
+                      ))}
                 </select>
               </div>
 

@@ -8,9 +8,9 @@
 ## 2. Existing Authoritative Engines Consolidated (Not Duplicated)
 | Engine / Module | Path | Role Consolidated by CFIPRE |
 |---|---|---|
-| Canonical School Feature Catalog | `src/data/canonicalSchoolFeatureCatalog.ts` | F0 + F1–F17 baseline definitions, 5 suites, 10 shared services, retired consolidation map, evidence evaluator |
-| Provisioning Composition Engine | `src/data/provisioningCompositionEngine.ts` | 4-model composition (A/B/C/D) & legacy capability projection |
-| Provisioning Readiness Engine | `server/features/provisioningReadinessEngine.ts` | Dependency graph & readiness evaluation |
+| Canonical School Feature Catalog | `src/data/canonicalSchoolFeatureCatalog.ts` | Authoritative F0 + F1–F15 definitions (16 active canonical identities), 4 independent F15 child capabilities, 5 suites, 10 shared services, retired legacy consolidation map, entitlement & evidence evaluators |
+| Provisioning Composition Engine | `src/data/provisioningCompositionEngine.ts` | 4-model composition (A/B/C/D), independent F15 child capability selection/readiness, legacy alias compatibility & entitlement enforcement |
+| Provisioning Readiness Engine | `server/features/provisioningReadinessEngine.ts` | Dependency graph, on-disk verification & independent F15 child capability readiness evaluation |
 | Provisioning Orchestrator | `server/features/provisioningOrchestrator.ts` | Durable feature provisioning run lifecycle |
 | IIAPE Architecture Engine | `src/services/iiapEngineService.ts` | Workload-to-deployment-target recommendation & project creation validation |
 | PIAM Verification Adapter | `server/piamVerificationAdapter.ts` | Independent human approval verification bound to contract hash |
@@ -22,7 +22,7 @@
 ## 3. Identified Gaps & Remediations Implemented
 1. **Migration Env-Var Mismatch**: `server/db/migrate.ts` preferred `MIGRATION_DATABASE_URL`, whereas `scripts/run-migrations.sh` required `DATABASE_URL`. Remediated via unified `resolveMigrationDatabaseTarget` (`MIGRATION_DATABASE_URL` > `DATABASE_URL`) and updated `scripts/run-migrations.sh` with `--dry-run`.
 2. **Tenant DB Script Semantics**: `scripts/provision-tenant-db.sh` previously appeared to provision a tenant DB while actually executing global migrations + Forced-RLS verification. Clarified explicitly as Shared-Database Schema Readiness & Forced-RLS Verification with `--dry-run` and `MIGRATION_DATABASE_URL` precedence.
-3. **15-Feature Business Consolidation**: Bridged existing F1–F17 canonical catalog to the F0 + 15-feature business inventory (`F15 = campus_logistics` with independently configurable `digital_library`, `boarding_hostel`, `school_transport`, `central_vehicle_tracking_integration`) without breaking any of the 409 baseline tests.
+3. **Single Authoritative F0–F15 Canonical Architecture**: Fully reconciled `packages/shared-types/src/canonicalSchoolFeatureArchitecture.ts`, `packages/shared-types/src/cfipre.ts`, `src/data/canonicalSchoolFeatureCatalog.ts`, `src/data/bundleArchitectureData.ts`, `src/data/provisioningCompositionEngine.ts`, and CFIPRE onto one F0–F15 inventory (`F15 = campus_logistics` with 4 independently selectable, configurable, entitled, and readiness-evaluable child capabilities all disabled by default; historical F15/F16/F17 identifiers retired to compatibility aliases only).
 4. **Controlled Shell Script Execution**: Added explicit allowlist registry, live SHA-256 verification, typed argument validation, shell-injection/path-traversal prevention, secret redaction, timeout, reconciliation, and independent post-execution resource verification.
 
 ## 4. External Blockers & Honest Production Readiness Disclosure

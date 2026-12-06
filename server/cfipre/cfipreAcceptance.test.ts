@@ -1240,3 +1240,173 @@ test('CFIPRE API RBAC: Ordinary school users are blocked (403) from script and m
     server.close();
   }
 });
+
+// ============================================================================
+// F0–F15 CANONICAL RECONCILIATION REGRESSION TESTS (CFIPRE)
+// ============================================================================
+
+test('CFIPRE F15 Reconciliation: Selecting campus_logistics or logistics_support alone NEVER auto-enables any child capability', async () => {
+  const f15Alone = resolveCfipreComposition({
+    applicationId: 'app_curriculum_flow',
+    features: ['campus_logistics']
+  });
+  assert.equal(f15Alone.valid, true, f15Alone.errors.join('; '));
+  assert.ok(f15Alone.resolvedFeatures.includes('campus_logistics'));
+  assert.deepEqual(f15Alone.resolvedCampusLogisticsCapabilities, []);
+  assert.equal(f15Alone.requiredSharedServices.includes('central_storage'), false);
+
+  const suiteAlone = resolveCfipreComposition({
+    applicationId: 'app_curriculum_flow',
+    featureSuites: ['logistics_support']
+  });
+  assert.equal(suiteAlone.valid, true, suiteAlone.errors.join('; '));
+  assert.ok(suiteAlone.resolvedFeatures.includes('gate_security_pickup'));
+  assert.ok(suiteAlone.resolvedFeatures.includes('campus_logistics'));
+  assert.deepEqual(suiteAlone.resolvedCampusLogisticsCapabilities, []);
+});
+
+test('CFIPRE F15 Reconciliation: All 7 child capability combinations resolve cleanly and isolate central_storage & vehicle tracking', async () => {
+  const combos: readonly (readonly ('digital_library' | 'boarding_hostel' | 'school_transport')[])[] = [
+    ['digital_library'],
+    ['boarding_hostel'],
+    ['school_transport'],
+    ['digital_library', 'boarding_hostel'],
+    ['digital_library', 'school_transport'],
+    ['boarding_hostel', 'school_transport'],
+    ['digital_library', 'boarding_hostel', 'school_transport']
+  ];
+
+  for (const combo of combos) {
+    const comp = resolveCfipreComposition({
+      applicationId: 'app_curriculum_flow',
+      features: ['campus_logistics'],
+      campusLogisticsCapabilities: combo
+    });
+    assert.equal(comp.valid, true, `Combo [${combo.join(', ')}] failed: ${comp.errors.join('; ')}`);
+    assert.deepEqual(comp.resolvedCampusLogisticsCapabilities, [...combo]);
+    assert.equal(comp.requiredSharedServices.includes('central_storage'), combo.includes('digital_library'));
+    assert.equal(comp.requiredScripts.includes('provision_central_storage'), combo.includes('digital_library'));
+
+    const readiness = await evaluateCfipreReadiness({
+      applicationId: 'app_curriculum_flow',
+      features: ['campus_logistics'],
+      campusLogisticsCapabilities: combo
+    });
+    assert.equal(readiness.provisionable, true, `Readiness failed for [${combo.join(', ')}]`);
+    assert.deepEqual(readiness.eligibleCampusLogisticsCapabilities, [...combo]);
+    assert.deepEqual(readiness.blockedCampusLogisticsCapabilities, []);
+  }
+
+  // Boarding-only remains ready even if central_storage is unavailable; digital_library blocks independently
+  const boardingNoStorage = await evaluateCfipreReadiness(
+    {
+      applicationId: 'app_curriculum_flow',
+      features: ['campus_logistics'],
+      campusLogisticsCapabilities: ['boarding_hostel']
+    },
+    { unavailableSharedServices: ['central_storage'] }
+  );
+  assert.equal(boardingNoStorage.provisionable, true);
+  assert.deepEqual(boardingNoStorage.eligibleCampusLogisticsCapabilities, ['boarding_hostel']);
+
+  const libAndBoardNoStorage = await evaluateCfipreReadiness(
+    {
+      applicationId: 'app_curriculum_flow',
+      features: ['campus_logistics'],
+      campusLogisticsCapabilities: ['digital_library', 'boarding_hostel'],
+      allowPartialReadySubset: true
+    },
+    { unavailableSharedServices: ['central_storage'] }
+  );
+  assert.equal(libAndBoardNoStorage.provisionable, true);
+  assert.equal(libAndBoardNoStorage.status, 'partial_subset_ready');
+  assert.deepEqual(libAndBoardNoStorage.eligibleCampusLogisticsCapabilities, ['boarding_hostel']);
+  assert.deepEqual(libAndBoardNoStorage.blockedCampusLogisticsCapabilities, ['digital_library']);
+});
+
+test('CFIPRE F15 Reconciliation: Vehicle tracking blocks when deferred without blocking sibling logistics capabilities, and partial-ready contracts exclude blocked children', async () => {
+  const strictEval = await evaluateCfipreReadiness({
+    applicationId: 'app_curriculum_flow',
+    features: ['campus_logistics'],
+    campusLogisticsCapabilities: ['boarding_hostel', 'school_transport', 'central_vehicle_tracking_integration']
+  });
+  assert.equal(strictEval.provisionable, false);
+  assert.equal(strictEval.status, 'blocked');
+  assert.deepEqual(strictEval.eligibleCampusLogisticsCapabilities, ['boarding_hostel', 'school_transport']);
+  assert.deepEqual(strictEval.blockedCampusLogisticsCapabilities, ['central_vehicle_tracking_integration']);
+
+  const partialEval = await evaluateCfipreReadiness({
+    applicationId: 'app_curriculum_flow',
+    features: ['campus_logistics'],
+    campusLogisticsCapabilities: ['boarding_hostel', 'school_transport', 'central_vehicle_tracking_integration'],
+    allowPartialReadySubset: true
+  });
+  assert.equal(partialEval.provisionable, true);
+  assert.equal(partialEval.status, 'partial_subset_ready');
+  assert.deepEqual(partialEval.eligibleCampusLogisticsCapabilities, ['boarding_hostel', 'school_transport']);
+  assert.deepEqual(partialEval.blockedCampusLogisticsCapabilities, ['central_vehicle_tracking_integration']);
+
+  // Contract generated under partial-ready mode MUST ONLY include eligible child capabilities (never blocked telemetry)
+  const engine = new CfipreProvisioningEngine();
+  const req = await engine.createProvisioningRequest({
+    customerId: 'cust_f15_partial',
+    organizationId: 'F15 Logistics Academy',
+    schoolId: randomUUID(),
+    tenantId: randomUUID(),
+    applicationInstanceId: randomUUID(),
+    composition: {
+      applicationId: 'app_curriculum_flow',
+      features: ['campus_logistics'],
+      campusLogisticsCapabilities: ['boarding_hostel', 'school_transport', 'central_vehicle_tracking_integration'],
+      allowPartialReadySubset: true
+    },
+    idempotencyKey: `f15_partial_${randomUUID()}`,
+    requestedBy: 'ops@curriculumserver.local'
+  });
+  const contract = await engine.generateProvisioningContract(req.requestId);
+  const f15Entry = contract.selectedFeatures.find(f => f.featureId === 'campus_logistics');
+  assert.ok(f15Entry);
+  assert.deepEqual(f15Entry.subCapabilities, ['boarding_hostel', 'school_transport']);
+});
+
+test('CFIPRE F15 Reconciliation: Legacy alias resolution, allowLegacyAliases=false rejection, and entitlement enforcement', async () => {
+  const all7LegacyLogistics = [
+    ['digital_library', 'digital_library'],
+    ['boarding_hostel', 'boarding_hostel'],
+    ['school_transport', 'school_transport'],
+    ['feat_logistics_elibrary', 'digital_library'],
+    ['feat_logistics_boarding_house', 'boarding_hostel'],
+    ['feat_logistics_transportation', 'school_transport'],
+    ['feat_gps_telemetry', 'central_vehicle_tracking_integration']
+  ] as const;
+
+  for (const [legacyId, expectedChild] of all7LegacyLogistics) {
+    const res = resolveCfipreFeatureIdentifier(legacyId);
+    assert.equal(res.recognized, true);
+    assert.equal(res.canonicalFeatureId, 'campus_logistics');
+    assert.equal(res.childCapabilityId, expectedChild);
+    assert.equal(res.wasLegacyAlias, true);
+    assert.equal(res.independentProvisioningProhibited, true);
+    assert.ok(res.compatibilityWarning);
+
+    // Explicitly disallowing legacy aliases blocks independent provisioning
+    const strictBlocked = resolveCfipreComposition({
+      applicationId: 'app_curriculum_flow',
+      features: [legacyId],
+      allowLegacyAliases: false
+    });
+    assert.equal(strictBlocked.valid, false);
+  }
+
+  // Entitlement enforcement in CFIPRE: parent entitlement does NOT grant unentitled child
+  const deniedEntitlement = await evaluateCfipreReadiness({
+    applicationId: 'app_curriculum_flow',
+    features: ['campus_logistics'],
+    campusLogisticsCapabilities: ['school_transport'],
+    entitledFeatures: ['school_instance_iam', 'school_administration', 'student_guardian_management', 'campus_logistics'],
+    entitledCampusLogisticsCapabilities: ['digital_library']
+  });
+  assert.equal(deniedEntitlement.provisionable, false);
+  assert.ok(deniedEntitlement.blockers.some(b => b.code === 'ENTITLEMENT_DENIED'));
+});
+

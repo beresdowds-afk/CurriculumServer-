@@ -103,7 +103,7 @@ export interface GeneratedAssessmentQuestionDto {
   geminiModel: string | null;
   generationJobId: string | null;
   version: number;
-  reviewStatus: 'draft' | 'pending_review' | 'approved' | 'rejected';
+  reviewStatus: 'draft' | 'pending_review' | 'approved' | 'rejected' | 'withdrawn';
   reviewerId: string | null;
   approvalTimestamp: string | null;
   exposureCount: number;
@@ -218,6 +218,59 @@ export interface PublishedExamSnapshotDto {
   // Present ONLY on staff-authorized marking-scheme endpoint; ALWAYS omitted on student-view endpoint.
   answerKeys?: ConfidentialAnswerKeyDto[];
   markingSchemes?: ConfidentialMarkingSchemeEntryDto[];
+}
+
+export interface PrintableExamSectionDto {
+  sectionCode: string;
+  sectionTitle: string;
+  questionCount: number;
+  sectionMarks: number;
+  questions: StudentSafeSnapshotQuestionDto[];
+}
+
+export interface PrintableExamDocumentDto {
+  documentKind: 'official_student_examination_paper';
+  printAuditId: string | null;
+  generatedAt: string;
+  printedBy: string;
+  printedByRole: string;
+  schoolIdentity: {
+    tenantId: string;
+    schoolId: string;
+    applicationInstanceId: string;
+    schoolName: string;
+    schoolAddress?: string;
+    schoolMotto?: string;
+    centerCode?: string;
+    principalName?: string;
+    subjectTeacherName?: string;
+  };
+  examinationIdentity: {
+    examConfigurationId: string;
+    snapshotId: string;
+    snapshotVersion: number;
+    snapshotSha256: string;
+    verificationReference: string;
+    examCode: string;
+    title: string;
+    subjectReferenceId: string;
+    classGradeName: string;
+    assessmentCategory: SchoolAssessmentCategory;
+    examBodyStandard: AssessmentExamBodyStandard | null;
+    academicSession: string;
+    term: string;
+    curriculumVersionId: string;
+    durationMinutes: number;
+    totalMarks: number;
+    paperVariant: 'A' | 'B' | 'C' | 'D';
+    includeOmrSheet: boolean;
+    publishedAt: string;
+    publishedBy: string;
+  };
+  instructions: string[];
+  sections: PrintableExamSectionDto[];
+  totalQuestions: number;
+  containsConfidentialAnswerKeys: false;
 }
 
 export interface AssessmentGenerationJobDto {

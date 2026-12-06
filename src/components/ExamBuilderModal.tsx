@@ -53,11 +53,14 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [questions, setQuestions] = useState<ExamQuestion[] | null>(null);
   const [generationMeta, setGenerationMeta] = useState<{
+    examId: string;
     examCode: string;
     textbookTitle: string;
     duplicateRejections: number;
     publicationStatus: string;
+    snapshotSha256?: string;
   } | null>(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState<boolean>(false);
   const [selectedAnswers, setSelectedAnswers] = useState<{ [qNum: number]: string }>({});
   const [showAnswers, setShowAnswers] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -99,6 +102,15 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
           ? 0
           : Math.max(1, questionCount - objectiveCount);
 
+      const matchingTopic = activeSubject.themes
+        .flatMap(theme => theme.topics)
+        .find(
+          t =>
+            t.id === initialTopic?.id ||
+            t.title.trim().toLowerCase() === topicTitle.trim().toLowerCase()
+        );
+      const resolvedTopicRefId = matchingTopic?.id || topicTitle.trim();
+
       const res = await schoolAssessmentApiClient.generateAssessmentPaper({
         title: `${classGrade} ${activeSubject.name} ${targetExam}-Standard Assessment (${topicTitle})`,
         assessmentCategory: 'mock_exam',
@@ -106,7 +118,7 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
         subjectReferenceId: activeSubject.name,
         classGradeName: classGrade,
         term: 'First Term',
-        topicReferenceIds: [topicTitle.trim()],
+        topicReferenceIds: [resolvedTopicRefId],
         objectiveCount,
         theoryCount,
         durationMinutes: questionCount * 8
@@ -127,6 +139,7 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
 
       setQuestions(mapped);
       setGenerationMeta({
+        examId: res.exam.id,
         examCode: res.exam.examCode,
         textbookTitle: res.textbookGrounding.textbookTitle,
         duplicateRejections: res.uniquenessReport.duplicateRejections,
@@ -136,6 +149,43 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
       setError(err?.error || err?.message || 'An error occurred while generating textbook-grounded questions.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleApproveExamPaper = async () => {
+    if (!generationMeta?.examId) return;
+    setLifecycleBusy(true);
+    setError(null);
+    try {
+      const updated = await schoolAssessmentApiClient.reviewAssessmentPaper(
+        generationMeta.examId,
+        'approved',
+        'Approved after verifying all constituent question bank items.'
+      );
+      setGenerationMeta(prev => (prev ? { ...prev, publicationStatus: updated.publicationStatus } : prev));
+    } catch (err: any) {
+      setError(err?.error || err?.message || 'Exam approval blocked: ensure all constituent questions are approved in the Question Bank first.');
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handlePublishExamPaper = async () => {
+    if (!generationMeta?.examId) return;
+    setLifecycleBusy(true);
+    setError(null);
+    try {
+      const snap = await schoolAssessmentApiClient.publishAssessmentSnapshot(
+        generationMeta.examId,
+        'Published immutable examination snapshot for printing & CBT.'
+      );
+      setGenerationMeta(prev =>
+        prev ? { ...prev, publicationStatus: 'published', snapshotSha256: snap.snapshotSha256 } : prev
+      );
+    } catch (err: any) {
+      setError(err?.error || err?.message || 'Immutable snapshot publication failed.');
+    } finally {
+      setLifecycleBusy(false);
     }
   };
 
@@ -340,10 +390,33 @@ Explanation / Scheme: ${q.markingScheme || q.explanation}
                   Grounded in approved textbook: <strong>{generationMeta.textbookTitle}</strong>
                 </span>
               </div>
-              <div className="flex items-center gap-3 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                 <span>Code: {generationMeta.examCode}</span>
                 <span>Duplicates Filtered: {generationMeta.duplicateRejections}</span>
                 <span className="uppercase text-amber-300">{generationMeta.publicationStatus}</span>
+                {generationMeta.snapshotSha256 && (
+                  <span className="text-emerald-300">SHA: {generationMeta.snapshotSha256.slice(0, 12)}</span>
+                )}
+                {generationMeta.publicationStatus !== 'approved' && generationMeta.publicationStatus !== 'published' && (
+                  <button
+                    type="button"
+                    disabled={lifecycleBusy}
+                    onClick={handleApproveExamPaper}
+                    className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-sans font-semibold"
+                  >
+                    Approve Exam
+                  </button>
+                )}
+                {generationMeta.publicationStatus === 'approved' && (
+                  <button
+                    type="button"
+                    disabled={lifecycleBusy}
+                    onClick={handlePublishExamPaper}
+                    className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-sans font-semibold"
+                  >
+                    Publish Snapshot
+                  </button>
+                )}
               </div>
             </div>
           )}

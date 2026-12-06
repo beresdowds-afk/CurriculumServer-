@@ -13,20 +13,20 @@ import path from 'node:path';
 import type {
   CampusLogisticsCapabilityId,
   CfipreCanonicalId,
+  CfipreChildCapabilityReadiness,
   CfipreCompositionRequest,
   CfipreEvidenceCheck,
   CfipreReadinessAssessment,
   CfipreReadinessBlocker,
   CfipreReadinessStatus
 } from '../../packages/shared-types/src/cfipre';
-import type {
-  CanonicalCentralServiceId,
-  CanonicalFeatureOrFoundationId
-} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import type { CanonicalCentralServiceId } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import type { IIAPEAssessmentRequest, InstanceArchitectureProfile } from '../../src/types/iiapEngine';
 import {
   CANONICAL_CENTRAL_SERVICES,
   evaluateCanonicalFeatureEvidenceReadiness,
+  evaluateChildCapabilityEvidenceReadiness,
+  getCampusLogisticsChildCapability,
   getCanonicalFeatureDefinition
 } from '../../src/data/canonicalSchoolFeatureCatalog';
 import { IIAPEngineService } from '../../src/services/iiapEngineService';
@@ -114,15 +114,21 @@ export async function evaluateCfipreReadiness(
     } else if (/not provisionable/i.test(err)) {
       code = 'UNPROVISIONABLE_APPLICATION';
       featureId = err.match(/'([^']+)'/)?.[1] ?? 'application';
+    } else if (/Unknown Campus Logistics sub-capability '([^']+)'/i.test(err)) {
+      code = 'CHILD_CAPABILITY_UNSUPPORTED';
+      featureId = 'campus_logistics';
+    } else if (/Entitlement denied/i.test(err)) {
+      code = 'ENTITLEMENT_DENIED';
+      featureId = err.match(/'([^']+)'/)?.[1] ?? 'entitlement';
     }
     blockers.push({
       blockerId: `blk_${randomUUID().slice(0, 8)}`,
       code,
       severity: 'blocking',
       featureId,
-      dimension: 'composition',
+      dimension: code === 'ENTITLEMENT_DENIED' ? 'entitlement' : 'composition',
       message: err,
-      remediation: 'Resolve application/feature selection, aliases, dependencies, and compatibility rules.'
+      remediation: 'Resolve application/feature selection, aliases, entitlements, dependencies, and compatibility rules.'
     });
   }
 
@@ -135,11 +141,15 @@ export async function evaluateCfipreReadiness(
       if (!sharedServiceRequiredBy.has(svc)) sharedServiceRequiredBy.set(svc, new Set());
       sharedServiceRequiredBy.get(svc)!.add(fid);
     }
-    if (fid === 'campus_logistics' && composition.resolvedCampusLogisticsCapabilities.includes('central_vehicle_tracking_integration')) {
-      if (!sharedServiceRequiredBy.has('central_vehicle_tracking')) {
-        sharedServiceRequiredBy.set('central_vehicle_tracking', new Set());
+    if (fid === 'campus_logistics') {
+      for (const sc of composition.resolvedCampusLogisticsCapabilities) {
+        const sub = getCampusLogisticsSubCapability(sc);
+        if (!sub) continue;
+        for (const svc of sub.requiredSharedServices) {
+          if (!sharedServiceRequiredBy.has(svc)) sharedServiceRequiredBy.set(svc, new Set());
+          sharedServiceRequiredBy.get(svc)!.add(`campus_logistics:${sc}`);
+        }
       }
-      sharedServiceRequiredBy.get('central_vehicle_tracking')!.add('campus_logistics:central_vehicle_tracking_integration');
     }
   }
 
@@ -160,22 +170,30 @@ export async function evaluateCfipreReadiness(
 
   const blockedFeatureSet = new Set<string>();
   const optionalBlockedSet = new Set<string>();
+  const childCapabilityReadiness: CfipreChildCapabilityReadiness[] = [];
+  const eligibleCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
+  const blockedCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
 
   const recordBlocker = (
     blocker: Omit<CfipreReadinessBlocker, 'blockerId' | 'severity'>,
-    isOptionalFeature: boolean
-  ) => {
+    isOptionalFeature: boolean,
+    markParentFeature = true
+  ): CfipreReadinessBlocker => {
     const severity: CfipreReadinessBlocker['severity'] = isOptionalFeature ? 'optional_degraded' : 'blocking';
-    blockers.push({
+    const created: CfipreReadinessBlocker = {
       blockerId: `blk_${randomUUID().slice(0, 8)}`,
       severity,
       ...blocker
-    });
-    if (isOptionalFeature) {
-      optionalBlockedSet.add(blocker.featureId);
-    } else {
-      blockedFeatureSet.add(blocker.featureId);
+    };
+    blockers.push(created);
+    if (markParentFeature) {
+      if (isOptionalFeature) {
+        optionalBlockedSet.add(blocker.featureId);
+      } else {
+        blockedFeatureSet.add(blocker.featureId);
+      }
     }
+    return created;
   };
 
   // Evaluate each resolved feature across all evidence dimensions
@@ -218,13 +236,8 @@ export async function evaluateCfipreReadiness(
       );
     }
 
-    // 2. Migration existence & checksum verification
+    // 2. Migration existence & checksum verification (parent-scoped; F15 child capabilities are verified independently below)
     const requiredVersions = new Set<number>(def.migrationVersions);
-    if (fid === 'campus_logistics') {
-      for (const sc of composition.resolvedCampusLogisticsCapabilities) {
-        getCampusLogisticsSubCapability(sc)?.migrationVersions.forEach(v => requiredVersions.add(v));
-      }
-    }
     const missingVersions: number[] = [];
     const mismatchVersions: number[] = [];
     for (const v of requiredVersions) {
@@ -327,31 +340,21 @@ export async function evaluateCfipreReadiness(
       );
     }
 
-    // 4. Delegate to existing canonical catalog evidence evaluator (security, storage, tests)
-    const underlyingIds: readonly CanonicalFeatureOrFoundationId[] =
-      fid === 'campus_logistics'
-        ? (composition.resolvedCampusLogisticsCapabilities.filter(
-            c => c !== 'central_vehicle_tracking_integration'
-          ) as CanonicalFeatureOrFoundationId[])
-        : def.underlyingCanonical17Ids;
-
+    // 4. Delegate to authoritative canonical F0–F15 catalog evidence evaluator (security, storage, tests)
+    const canonicalDef = getCanonicalFeatureDefinition(fid);
     let canonicalSecurityOk = true;
     let canonicalStorageOk = true;
-    for (const uId of underlyingIds) {
-      const canonicalDef = getCanonicalFeatureDefinition(uId);
-      if (!canonicalDef) continue;
+    if (canonicalDef) {
       const derived = evaluateCanonicalFeatureEvidenceReadiness(canonicalDef);
-      if (derived) {
-        if (
-          derived.missingEvidenceKeys.includes('securityTests') ||
-          derived.missingEvidenceKeys.includes('tenantIsolationTests') ||
-          derived.missingEvidenceKeys.includes('iamIntegration')
-        ) {
-          canonicalSecurityOk = false;
-        }
-        if (derived.missingEvidenceKeys.includes('operationalReadiness')) {
-          canonicalStorageOk = false;
-        }
+      if (
+        derived.missingEvidenceKeys.includes('securityTests') ||
+        derived.missingEvidenceKeys.includes('tenantIsolationTests') ||
+        derived.missingEvidenceKeys.includes('iamIntegration')
+      ) {
+        canonicalSecurityOk = false;
+      }
+      if (derived.missingEvidenceKeys.includes('operationalReadiness')) {
+        canonicalStorageOk = false;
       }
     }
 
@@ -457,25 +460,210 @@ export async function evaluateCfipreReadiness(
       }
     }
 
-    // 7. F15 Campus Logistics independent child-capability readiness gate
+    // 7. F15 Campus Logistics independent child-capability readiness evaluation
     if (fid === 'campus_logistics') {
       for (const sc of composition.resolvedCampusLogisticsCapabilities) {
-        if (sc === 'central_vehicle_tracking_integration') {
-          const trackingStatus = classifySharedServiceStatus('central_vehicle_tracking', options.unavailableSharedServices);
-          if (trackingStatus !== 'available') {
+        const sub = getCampusLogisticsSubCapability(sc);
+        const catalogChild = getCampusLogisticsChildCapability(sc);
+        if (!sub || !catalogChild) {
+          const blk = recordBlocker(
+            {
+              code: 'CHILD_CAPABILITY_UNSUPPORTED',
+              featureId: 'campus_logistics',
+              subCapabilityId: sc,
+              dimension: 'composition',
+              message: `Campus Logistics child capability '${sc}' is not registered in the canonical F15 catalog.`,
+              remediation: 'Select only registered F15 child capabilities.'
+            },
+            isOptional,
+            !request.allowPartialReadySubset
+          );
+          blockedCampusLogisticsCapabilities.push(sc);
+          childCapabilityReadiness.push({
+            parentFeatureId: 'campus_logistics',
+            capabilityId: sc,
+            templateId: 'unknown',
+            templateVersion: '0.0.0',
+            operationalStatus: 'readiness_gated_deferred',
+            status: 'blocked',
+            provisionable: false,
+            blockers: [blk],
+            requiredSharedServices: [],
+            optionalSharedServices: [],
+            requiredMigrations: []
+          });
+          continue;
+        }
+
+        const childBlockers: CfipreReadinessBlocker[] = [];
+        const treatChildBlockerAsDegraded =
+          isOptional || optionalSet.has(sc) || Boolean(request.allowPartialReadySubset);
+        const markParentOnChildFailure = !request.allowPartialReadySubset;
+
+        // 7a. Child template verification
+        const childTplCheck = validateCfipreTemplateBinding(sub.templateId, workspaceRoot);
+        const childTplMissing = Boolean(
+          options.missingTemplates?.includes(sub.templateId) || options.missingTemplates?.includes(sc)
+        );
+        if (!childTplCheck.valid || childTplMissing) {
+          childBlockers.push(
             recordBlocker(
               {
-                code: 'UNAVAILABLE_SHARED_SERVICE',
+                code: 'MISSING_TEMPLATE',
                 featureId: 'campus_logistics',
                 subCapabilityId: sc,
-                dimension: 'shared_service',
-                message: `Campus Logistics sub-capability '${sc}' is readiness-gated because 'central_vehicle_tracking' is '${trackingStatus}'.`,
-                remediation: 'Disable central_vehicle_tracking_integration or provision the central_vehicle_tracking shared service.'
+                dimension: 'template',
+                message: `Template '${sub.templateId}' for Campus Logistics child capability '${sc}' is missing.`,
+                remediation: `Restore or register verified template '${sub.templateId}'.`
               },
-              isOptional || Boolean(request.allowPartialReadySubset)
+              treatChildBlockerAsDegraded,
+              markParentOnChildFailure
+            )
+          );
+        }
+
+        // 7b. Child migrations & checksums
+        const childMissingMig = sub.migrationVersions.filter(
+          v => options.missingMigrationVersions?.includes(v) || !migrationByVersion.has(v)
+        );
+        if (childMissingMig.length > 0) {
+          childBlockers.push(
+            recordBlocker(
+              {
+                code: 'MISSING_MIGRATION',
+                featureId: 'campus_logistics',
+                subCapabilityId: sc,
+                dimension: 'migration',
+                message: `Campus Logistics child capability '${sc}' is missing migration(s): [${childMissingMig.join(', ')}].`,
+                remediation: 'Ensure all versioned SQL migrations for this child capability exist on disk.'
+              },
+              treatChildBlockerAsDegraded,
+              markParentOnChildFailure
+            )
+          );
+        }
+        const childChecksumMismatch = sub.migrationVersions.filter(v =>
+          options.migrationChecksumMismatches?.includes(v)
+        );
+        if (childChecksumMismatch.length > 0) {
+          childBlockers.push(
+            recordBlocker(
+              {
+                code: 'MIGRATION_CHECKSUM_MISMATCH',
+                featureId: 'campus_logistics',
+                subCapabilityId: sc,
+                dimension: 'migration_checksum',
+                message: `Migration checksum mismatch for child capability '${sc}' on version(s): [${childChecksumMismatch.join(', ')}].`,
+                remediation: 'Restore original SQL migration files and add an additive forward migration.'
+              },
+              treatChildBlockerAsDegraded,
+              markParentOnChildFailure
+            )
+          );
+        }
+
+        // 7c. Child API capability check
+        const childApiMissing = Boolean(
+          options.missingApiCapabilities?.includes(sc) ||
+          sub.apiPrefixes.some(p => options.missingApiCapabilities?.includes(p))
+        );
+        if (sub.apiPrefixes.length === 0 || childApiMissing) {
+          childBlockers.push(
+            recordBlocker(
+              {
+                code: 'MISSING_API_CAPABILITY',
+                featureId: 'campus_logistics',
+                subCapabilityId: sc,
+                dimension: 'api_capability',
+                message: `Campus Logistics child capability '${sc}' is missing verified API capability.`,
+                remediation: `Mount and verify API routes (${sub.apiPrefixes.join(', ')}).`
+              },
+              treatChildBlockerAsDegraded,
+              markParentOnChildFailure
+            )
+          );
+        }
+
+        // 7d. Child canonical evidence readiness (security, storage, operational readiness)
+        const childEvidence = evaluateChildCapabilityEvidenceReadiness(catalogChild);
+        if (!childEvidence.productionProvisioningAllowed && sub.operationalStatus !== 'readiness_gated_deferred') {
+          childBlockers.push(
+            recordBlocker(
+              {
+                code: 'SECURITY_EVIDENCE_MISSING',
+                featureId: 'campus_logistics',
+                subCapabilityId: sc,
+                dimension: 'security',
+                message: `Child capability '${sc}' is missing canonical readiness evidence: [${childEvidence.missingEvidenceKeys.join(', ')}].`,
+                remediation: 'Complete required verification evidence for this child capability.'
+              },
+              treatChildBlockerAsDegraded,
+              markParentOnChildFailure
+            )
+          );
+        }
+
+        // 7e. Child required shared services (e.g., central_storage ONLY for digital_library;
+        //     central_vehicle_tracking ONLY for central_vehicle_tracking_integration)
+        for (const reqSvc of sub.requiredSharedServices) {
+          const svcStatus = classifySharedServiceStatus(reqSvc, options.unavailableSharedServices);
+          const svcOk = svcStatus === 'available';
+          const childSvcHash = sha256Hex(`campus_logistics:${sc}:shared_service:${reqSvc}:${svcStatus}`);
+          evidence.push({
+            evidenceId: `campus_logistics:${sc}:shared_service:${reqSvc}`,
+            featureId: 'campus_logistics',
+            subCapabilityId: sc,
+            dimension: 'shared_service',
+            passed: svcOk,
+            verifiedAt: evaluatedAt,
+            expiresAt: tplExpiresAt,
+            fresh: true,
+            sha256: childSvcHash,
+            summary: svcOk
+              ? `Child capability '${sc}' required shared service '${reqSvc}' is available.`
+              : `Child capability '${sc}' required shared service '${reqSvc}' is '${svcStatus}'.`
+          });
+          evidenceHashes[`campus_logistics:${sc}:shared_service:${reqSvc}`] = childSvcHash;
+          if (!svcOk) {
+            childBlockers.push(
+              recordBlocker(
+                {
+                  code: 'UNAVAILABLE_SHARED_SERVICE',
+                  featureId: 'campus_logistics',
+                  subCapabilityId: sc,
+                  dimension: 'shared_service',
+                  message: `Campus Logistics sub-capability '${sc}' is readiness-gated because required shared service '${reqSvc}' is '${svcStatus}'.`,
+                  remediation:
+                    reqSvc === 'central_vehicle_tracking'
+                      ? 'Disable central_vehicle_tracking_integration or provision the central_vehicle_tracking shared service (unrelated logistics capabilities remain independently provisionable).'
+                      : `Restore or provision shared service '${reqSvc}' before enabling '${sc}'.`
+                },
+                treatChildBlockerAsDegraded,
+                markParentOnChildFailure
+              )
             );
           }
         }
+
+        const childReady = childBlockers.length === 0;
+        if (childReady) {
+          eligibleCampusLogisticsCapabilities.push(sc);
+        } else {
+          blockedCampusLogisticsCapabilities.push(sc);
+        }
+        childCapabilityReadiness.push({
+          parentFeatureId: 'campus_logistics',
+          capabilityId: sc,
+          templateId: sub.templateId,
+          templateVersion: sub.templateVersion,
+          operationalStatus: sub.operationalStatus,
+          status: childReady ? 'ready' : 'blocked',
+          provisionable: childReady,
+          blockers: childBlockers,
+          requiredSharedServices: sub.requiredSharedServices,
+          optionalSharedServices: sub.optionalSharedServices,
+          requiredMigrations: sub.migrationVersions
+        });
       }
     }
   }
@@ -538,6 +726,9 @@ export async function evaluateCfipreReadiness(
     blockedFeatures: [...blockedFeatureSet],
     optionalBlockedFeatures: [...optionalBlockedSet],
     eligibleSubsetFeatures,
+    childCapabilityReadiness,
+    eligibleCampusLogisticsCapabilities,
+    blockedCampusLogisticsCapabilities,
     evidence,
     evidenceHashes,
     blockers,

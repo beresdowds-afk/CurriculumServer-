@@ -45,11 +45,14 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
       err.code === 'NOT_FOUND' ? 404 :
       err.code === 'FORBIDDEN' ? 403 :
       err.code === 'CONFLICT' ? 409 :
+      err.code === 'UNAPPROVED_QUESTIONS_BLOCKED' || err.code === 'INELIGIBLE_QUESTIONS_BLOCKED' ? 422 :
+      typeof err.details?.statusCode === 'number' ? err.details.statusCode :
       400;
     res.status(status).json({
       success: false,
       error: err.message,
       code: err.code,
+      ...(err.details ? { details: err.details } : {}),
       correlationId: (req as any).correlationId,
       timestamp: new Date().toISOString()
     });
@@ -239,7 +242,13 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
-        const { reviewStatus, reason } = req.body ?? {};
+        const body = req.body ?? {};
+        const reviewStatus = body.reviewStatus ?? body.decision;
+        const reason = typeof body.reason === 'string'
+          ? body.reason
+          : typeof body.notes === 'string'
+          ? body.notes
+          : undefined;
         const tenant = tenantFromReq(req);
         const updated = await deps.getService().reviewQuestion(
           tenant,
@@ -247,13 +256,20 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
           id,
           reviewStatus,
           actorFromReq(req),
-          typeof reason === 'string' ? reason : undefined
+          reason
         );
         TamperEvidentAuditService.logPlatformAction({
           actor: tenant.email || tenant.userId || 'school_curator',
           actorRole: tenant.role,
           tenantId: tenant.tenantId,
-          action: reviewStatus === 'approved' ? 'question_item_approved' : reviewStatus === 'rejected' ? 'question_item_rejected' : 'question_item_reviewed',
+          action:
+            reviewStatus === 'approved'
+              ? 'question_item_approved'
+              : reviewStatus === 'rejected'
+              ? 'question_item_rejected'
+              : reviewStatus === 'withdrawn'
+              ? 'question_item_withdrawn'
+              : 'question_item_reviewed',
           target: `question:${id}`,
           result: 'SUCCESS',
           outcome: 'SUCCESS',
@@ -262,7 +278,7 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
           details: `School Question ${id} updated to status '${reviewStatus}'`,
           ipAddress: req.ip || '127.0.0.1'
         });
-        res.json({ success: true, question: updated });
+        res.json({ success: true, question: updated, item: updated });
       } catch (err) {
         handleInstanceQuestionBankError(req, res, err, 'Failed to review question item');
       }
@@ -543,70 +559,174 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
     }
   };
 
+  // --- Curated Versioned Sample Examination Paper Seed Datasets (Explicit Opt-In) ---
+  router.get(
+    '/question-bank/seed-datasets',
+    requireInstancePermission(PERMISSIONS.questionBankRead),
+    async (_req: Request, res: Response) => {
+      try {
+        const datasets = deps.getService().listSeedDatasets();
+        res.json({ success: true, total: datasets.length, datasets });
+      } catch (err) {
+        handleInstanceQuestionBankError(_req, res, err, 'Failed to load curated sample datasets');
+      }
+    }
+  );
+
+  router.get(
+    '/question-bank/seed-datasets/installations',
+    requireInstancePermission(PERMISSIONS.questionBankRead),
+    async (req: Request, res: Response) => {
+      try {
+        const installations = await deps.getService().listSeedDatasetInstallations(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          req.query.limit ? Number(req.query.limit) : undefined
+        );
+        res.json({ success: true, total: installations.length, installations });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to load seed dataset installation history');
+      }
+    }
+  );
+
+  router.post(
+    '/question-bank/seed-datasets/:datasetId/install',
+    requireInstancePermission(PERMISSIONS.questionBankManage),
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body ?? {};
+        const result = await deps.getService().installSeedDataset(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          {
+            datasetId: req.params.datasetId,
+            dryRun: Boolean(body.dryRun),
+            subjects: Array.isArray(body.subjects) ? body.subjects : undefined,
+            classGrades: Array.isArray(body.classGrades) ? body.classGrades : undefined,
+            questionTypes: Array.isArray(body.questionTypes) ? body.questionTypes : undefined,
+            itemKeys: Array.isArray(body.itemKeys) ? body.itemKeys : undefined,
+            idempotencyKey:
+              typeof body.idempotencyKey === 'string'
+                ? body.idempotencyKey
+                : typeof req.headers['idempotency-key'] === 'string'
+                ? req.headers['idempotency-key']
+                : undefined,
+            allowUpgradeUnmodified: Boolean(body.allowUpgradeUnmodified)
+          },
+          actorFromReq(req)
+        );
+        res.status(result.dryRun || result.idempotentReplay ? 200 : 201).json({
+          success: true,
+          installation: result
+        });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to install curated sample dataset');
+      }
+    }
+  );
+
+  // --- Production-Grade Bulk Sample-Paper Import (CSV, XLSX, JSON) ---
+  router.post(
+    '/question-bank/bulk-import/preview',
+    requireInstancePermission(PERMISSIONS.questionBankManage),
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body ?? {};
+        const format = typeof body.format === 'string'
+          ? body.format
+          : Array.isArray(body.items)
+          ? 'json'
+          : '';
+        const preview = await deps.getService().previewBulkImport(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          {
+            format,
+            fileName: typeof body.fileName === 'string' ? body.fileName : undefined,
+            content: typeof body.content === 'string' ? body.content : undefined,
+            contentBase64: typeof body.contentBase64 === 'string' ? body.contentBase64 : undefined,
+            items: Array.isArray(body.items) ? body.items : undefined,
+            fieldMapping: body.fieldMapping && typeof body.fieldMapping === 'object' ? body.fieldMapping : undefined,
+            defaultSubjectReferenceId:
+              typeof body.defaultSubjectReferenceId === 'string' ? body.defaultSubjectReferenceId : undefined,
+            defaultClassGradeName:
+              typeof body.defaultClassGradeName === 'string' ? body.defaultClassGradeName : undefined,
+            defaultCurriculumVersionId:
+              typeof body.defaultCurriculumVersionId === 'string' ? body.defaultCurriculumVersionId : undefined
+          },
+          actorFromReq(req)
+        );
+        res.json({ success: true, preview });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to preview bulk question import');
+      }
+    }
+  );
+
+  router.get(
+    '/question-bank/bulk-import/batches',
+    requireInstancePermission(PERMISSIONS.questionBankRead),
+    async (req: Request, res: Response) => {
+      try {
+        const batches = await deps.getService().listBulkImportBatches(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          req.query.limit ? Number(req.query.limit) : undefined
+        );
+        res.json({ success: true, total: batches.length, batches });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to load bulk import batch history');
+      }
+    }
+  );
+
   router.post(
     '/question-bank/bulk-import',
     requireInstancePermission(PERMISSIONS.questionBankManage),
     async (req: Request, res: Response) => {
       try {
-        const items = Array.isArray(req.body?.items) ? req.body.items : null;
-        if (!items || items.length === 0 || items.length > 200) {
-          res.status(400).json({
-            success: false,
-            error: 'Bulk import requires an items array containing between 1 and 200 questions.',
-            code: 'VALIDATION_ERROR'
-          });
-          return;
-        }
-        const qbService = deps.getService();
-        const tenant = tenantFromReq(req);
-        const instanceId = instanceIdFromReq(req);
-        const actor = actorFromReq(req);
-        const imported = [];
-        const errors: Array<{ index: number; error: string }> = [];
-
-        for (let i = 0; i < items.length; i += 1) {
-          const item = items[i];
-          const subjectReferenceId = item?.subjectReferenceId || item?.subjectId;
-          if (!item || typeof item.stem !== 'string' || !item.stem.trim() || !subjectReferenceId || typeof item.correctAnswer !== 'string' || !item.correctAnswer.trim()) {
-            errors.push({ index: i, error: 'Missing required fields: stem, subjectReferenceId, correctAnswer.' });
-            continue;
-          }
-          try {
-            const saved = await qbService.createQuestion(tenant, instanceId, {
-              categoryId: item.categoryId,
-              subjectReferenceId,
-              classGradeName: item.classGrade || item.classGradeName || 'JSS 1',
-              curriculumVersionId: item.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
-              topicReferenceId: item.topicId || item.topicReferenceId || 'general',
-              learningObjectiveIds: Array.isArray(item.learningObjectiveIds) ? item.learningObjectiveIds : [],
-              questionType: item.questionType || 'objective',
-              stem: item.stem.trim(),
-              options: item.options,
-              correctAnswer: item.correctAnswer.trim(),
-              explanation: item.explanation || '',
-              markingRubric: item.markingRubric,
-              marks: item.marks ?? 2,
-              difficulty: item.difficulty || 'Medium',
-              cognitiveDemand: item.cognitiveDemand || 'Application',
-              sourceType: item.sourceType || 'teacher_authored',
-              sourceReference: item.sourceReference || 'bulk_import',
-              creationMethod: 'imported',
-              reviewStatus: 'pending_review',
-              metadata: item.metadata
-            }, actor);
-            imported.push(saved);
-          } catch (itemErr) {
-            errors.push({ index: i, error: itemErr instanceof Error ? itemErr.message : 'Invalid question item.' });
-          }
-        }
-
-        res.status(imported.length > 0 ? 201 : 400).json({
-          success: imported.length > 0,
-          total: items.length,
-          accepted: imported.length,
-          rejected: errors.length,
-          questions: imported,
-          errors
+        const body = req.body ?? {};
+        const format = typeof body.format === 'string'
+          ? body.format
+          : Array.isArray(body.items)
+          ? 'json'
+          : '';
+        const result = await deps.getService().commitBulkImport(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          {
+            format,
+            fileName: typeof body.fileName === 'string' ? body.fileName : undefined,
+            content: typeof body.content === 'string' ? body.content : undefined,
+            contentBase64: typeof body.contentBase64 === 'string' ? body.contentBase64 : undefined,
+            items: Array.isArray(body.items) ? body.items : undefined,
+            fieldMapping: body.fieldMapping && typeof body.fieldMapping === 'object' ? body.fieldMapping : undefined,
+            defaultSubjectReferenceId:
+              typeof body.defaultSubjectReferenceId === 'string' ? body.defaultSubjectReferenceId : undefined,
+            defaultClassGradeName:
+              typeof body.defaultClassGradeName === 'string' ? body.defaultClassGradeName : undefined,
+            defaultCurriculumVersionId:
+              typeof body.defaultCurriculumVersionId === 'string' ? body.defaultCurriculumVersionId : undefined,
+            mode: body.mode === 'partial_verified' ? 'partial_verified' : 'atomic',
+            idempotencyKey:
+              typeof body.idempotencyKey === 'string'
+                ? body.idempotencyKey
+                : typeof req.headers['idempotency-key'] === 'string'
+                ? req.headers['idempotency-key']
+                : undefined
+          },
+          actorFromReq(req)
+        );
+        res.status(result.idempotentReplay ? 200 : 201).json({
+          success: true,
+          batch: result,
+          total: result.totalRows,
+          accepted: result.insertedRows,
+          duplicatesSkipped: result.skippedDuplicateRows,
+          rejected: result.rejectedRows,
+          questions: result.insertedQuestions,
+          errors: result.rowReport.filter(r => r.status === 'rejected')
         });
       } catch (err) {
         handleInstanceQuestionBankError(req, res, err, 'Failed to bulk import questions');
@@ -667,6 +787,38 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
         res.status(201).json({ success: true, blueprint });
       } catch (err) {
         handleInstanceQuestionBankError(req, res, err, 'Failed to create assessment blueprint');
+      }
+    }
+  );
+
+  router.post(
+    '/assessment-blueprints/:blueprintId/construct-exam',
+    requireInstancePermission(PERMISSIONS.assessmentsManage),
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body ?? {};
+        const result = await deps.getService().constructExamFromBlueprint(
+          tenantFromReq(req),
+          instanceIdFromReq(req),
+          req.params.blueprintId,
+          {
+            examCode: typeof body.examCode === 'string' ? body.examCode : undefined,
+            title: typeof body.title === 'string' ? body.title : undefined,
+            academicSession: typeof body.academicSession === 'string' ? body.academicSession : undefined,
+            durationMinutes: typeof body.durationMinutes === 'number' ? body.durationMinutes : undefined,
+            instructions: Array.isArray(body.instructions) ? body.instructions : undefined
+          },
+          actorFromReq(req)
+        );
+        res.status(201).json({
+          success: true,
+          exam: result.exam,
+          blueprint: result.blueprint,
+          selectedQuestions: result.selectedQuestions,
+          shortfallWarnings: result.shortfallWarnings
+        });
+      } catch (err) {
+        handleInstanceQuestionBankError(req, res, err, 'Failed to construct examination from blueprint');
       }
     }
   );

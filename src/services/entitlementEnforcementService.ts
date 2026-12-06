@@ -6,6 +6,11 @@ import {
   CurriculumFlowBundleKey 
 } from '../types';
 import { TenantSecurityContextManager } from './tenantSecurityContext';
+import { evaluateCanonicalFeatureEntitlements } from '../data/canonicalSchoolFeatureCatalog';
+import type {
+  FeatureEntitlementEvaluationRequest,
+  FeatureEntitlementEvaluationResult
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 export interface EntitlementCheckResult {
   allowed: boolean;
@@ -284,5 +289,16 @@ export class EntitlementEnforcementService {
     }
 
     return { allowed: true, remaining, resetInSeconds };
+  }
+
+  /**
+   * Authoritative F0–F15 canonical feature and independent F15 Campus Logistics
+   * child-capability entitlement evaluation. Parent F15 entitlement never auto-enables
+   * unselected child capabilities, and legacy entitlements resolve to parent + exact child.
+   */
+  static evaluateCanonicalEntitlements(
+    request: FeatureEntitlementEvaluationRequest
+  ): FeatureEntitlementEvaluationResult {
+    return evaluateCanonicalFeatureEntitlements(request);
   }
 }

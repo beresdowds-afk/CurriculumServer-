@@ -18,6 +18,7 @@ import {
   CAMPUS_LOGISTICS_CAPABILITY_IDS,
   CFIPRE_15_CANONICAL_FEATURE_IDS,
   CFIPRE_FOUNDATION_ID,
+  isCampusLogisticsCapabilityId,
   type CampusLogisticsCapabilityId,
   type CanonicalRefactoringManifestEntry,
   type Cfipre15FeatureDefinition,
@@ -42,6 +43,7 @@ import type {
 import {
   CANONICAL_APPLICATION_OWNERSHIP_MAP,
   CANONICAL_FEATURE_SUITES,
+  evaluateCanonicalFeatureEntitlements,
   getCanonicalFeatureDefinition,
   resolveToCanonicalIdentity
 } from '../../src/data/canonicalSchoolFeatureCatalog';
@@ -183,8 +185,10 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     templateVersion: '1.0.0',
     independentlyConfigurable: true,
     independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
-    optionalSharedServices: ['central_storage', 'central_textbooks'],
+    requiredSharedServices: ['central_storage'],
+    optionalSharedServices: ['central_textbooks'],
     migrationVersions: [11, 12, 13, 38],
     apiPrefixes: ['/api/v1/logistics/library', '/api/v1/independent-logistics/library'],
     permissions: [
@@ -193,8 +197,8 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
       PERMISSIONS.logisticsLibraryStorageManage
     ],
     scriptIds: ['run_migrations', 'provision_central_storage'],
-    defaultEnabled: true,
-    notes: 'School-owned digital library catalog, lending, and storage quotas.'
+    defaultEnabled: false,
+    notes: 'School-owned digital library catalog, lending, and storage quotas. Disabled by default until explicitly selected.'
   },
   {
     capabilityId: 'boarding_hostel',
@@ -205,7 +209,9 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     templateVersion: '1.0.0',
     independentlyConfigurable: true,
     independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+    requiredSharedServices: [],
     optionalSharedServices: ['central_messaging'],
     migrationVersions: [11, 12, 13, 26, 38],
     apiPrefixes: ['/api/v1/logistics/hostel', '/api/v1/logistics/exeat', '/api/v1/logistics/dining'],
@@ -217,7 +223,7 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     ],
     scriptIds: ['run_migrations'],
     defaultEnabled: false,
-    notes: 'Hostel rooms, beds, exeats, boarding roll calls, and dining/dietary records.'
+    notes: 'Hostel rooms, beds, exeats, boarding roll calls, and dining/dietary records. Disabled by default until explicitly selected.'
   },
   {
     capabilityId: 'school_transport',
@@ -228,7 +234,9 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     templateVersion: '1.0.0',
     independentlyConfigurable: true,
     independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+    requiredSharedServices: [],
     optionalSharedServices: ['central_messaging', 'central_vehicle_tracking'],
     migrationVersions: [11, 12, 13, 26, 38],
     apiPrefixes: ['/api/v1/logistics/transport', '/api/v1/independent-logistics/transport'],
@@ -239,7 +247,7 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     ],
     scriptIds: ['run_migrations'],
     defaultEnabled: false,
-    notes: 'School-owned transport routes, vehicles, stops, and student passenger manifests.'
+    notes: 'School-owned transport routes, vehicles, stops, and student passenger manifests. Disabled by default until explicitly selected.'
   },
   {
     capabilityId: 'central_vehicle_tracking_integration',
@@ -250,14 +258,16 @@ export const CAMPUS_LOGISTICS_SUB_CAPABILITIES: readonly CfipreSubCapabilityDefi
     templateVersion: '0.1.0',
     independentlyConfigurable: true,
     independentlyReadinessEvaluable: true,
+    operationalStatus: 'readiness_gated_deferred',
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
-    optionalSharedServices: ['central_vehicle_tracking'],
+    requiredSharedServices: ['central_vehicle_tracking'],
+    optionalSharedServices: [],
     migrationVersions: [11, 26],
     apiPrefixes: ['/api/v1/logistics/gps'],
     permissions: [PERMISSIONS.logisticsGpsRead, PERMISSIONS.logisticsGpsManage],
     scriptIds: [],
     defaultEnabled: false,
-    notes: 'Explicitly readiness-gated until central_vehicle_tracking shared service exits planned_deferred.'
+    notes: 'Disabled by default; explicitly readiness-gated until central_vehicle_tracking shared service exits planned_deferred.'
   }
 ];
 
@@ -272,7 +282,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'siratAuthService + centralOwnershipAssertionService',
     templateId: 'sirat-school-auth',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['school_instance_iam'],
+    canonicalFeatureId: 'school_instance_iam',
+    historicalCanonical17Ids: ['school_instance_iam'],
     legacyAliases: ['feat_sirat_auth', 'feat_school_instance_iam', 'sirat', 'f0'],
     mandatoryDependencies: [],
     optionalDependencies: [],
@@ -307,7 +318,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'schoolAdminTemplateService',
     templateId: 'tpl_school_administration',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['school_administration'],
+    canonicalFeatureId: 'school_administration',
+    historicalCanonical17Ids: ['school_administration'],
     legacyAliases: ['feat_school_administration', 'feat_school_profile', 'feat_academic_sessions'],
     mandatoryDependencies: ['school_instance_iam'],
     optionalDependencies: [],
@@ -333,7 +345,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'studentLifecycleService',
     templateId: 'tpl_student_guardian_management',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['student_guardian_management'],
+    canonicalFeatureId: 'student_guardian_management',
+    historicalCanonical17Ids: ['student_guardian_management'],
     legacyAliases: ['feat_student_registration', 'feat_student_records', 'feat_admissions'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration'],
     optionalDependencies: [],
@@ -359,7 +372,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'hrManagementService',
     templateId: 'curriculum-flow-hr-management',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['cf_hr'],
+    canonicalFeatureId: 'cf_hr',
+    historicalCanonical17Ids: ['cf_hr'],
     legacyAliases: ['feat_hr_management', 'feat_staff_management', 'cf-hr'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration'],
     optionalDependencies: [],
@@ -394,7 +408,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'attendanceService',
     templateId: 'tpl_attendance_punctuality',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['attendance_punctuality'],
+    canonicalFeatureId: 'attendance_punctuality',
+    historicalCanonical17Ids: ['attendance_punctuality'],
     legacyAliases: ['feat_attendance', 'feat_biometric_attendance', 'feat_attendance_tracking'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['cf_hr'],
@@ -420,7 +435,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'curriculumConsumptionService + centralAiGatewayService',
     templateId: 'tpl_curriculum_intelligence',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['curriculum_intelligence'],
+    canonicalFeatureId: 'curriculum_intelligence',
+    historicalCanonical17Ids: ['curriculum_intelligence'],
     legacyAliases: ['feat_ai_curriculum_advisor', 'feat_curriculum_management', 'feat_nerdc_curriculum'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration'],
     optionalDependencies: [],
@@ -446,7 +462,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'lessonPlanningService',
     templateId: 'tpl_lesson_planning_delivery',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['lesson_planning_delivery'],
+    canonicalFeatureId: 'lesson_planning_delivery',
+    historicalCanonical17Ids: ['lesson_planning_delivery'],
     legacyAliases: ['feat_lesson_notes', 'feat_lesson_planning', 'feat_teaching_delivery'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'curriculum_intelligence'],
     optionalDependencies: [],
@@ -472,7 +489,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'schoolGeminiAssessmentService + serverAcademicPersistence',
     templateId: 'tpl_question_bank_assessment',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['question_bank_assessment'],
+    canonicalFeatureId: 'question_bank_assessment',
+    historicalCanonical17Ids: ['question_bank_assessment'],
     legacyAliases: ['feat_exam_management', 'feat_question_bank', 'feat_ai_assessment'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'curriculum_intelligence'],
     optionalDependencies: ['lesson_planning_delivery'],
@@ -502,7 +520,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'cbtLockdownService',
     templateId: 'tpl_secure_cbt',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['secure_cbt'],
+    canonicalFeatureId: 'secure_cbt',
+    historicalCanonical17Ids: ['secure_cbt'],
     legacyAliases: ['feat_secure_cbt_lockdown', 'feat_cbt', 'feat_online_exams'],
     mandatoryDependencies: [
       'school_instance_iam',
@@ -533,7 +552,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'adaptiveRemedialService',
     templateId: 'tpl_adaptive_learning_remedial',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['adaptive_learning_remedial'],
+    canonicalFeatureId: 'adaptive_learning_remedial',
+    historicalCanonical17Ids: ['adaptive_learning_remedial'],
     legacyAliases: ['feat_adaptive_remedial', 'feat_remedial_engine', 'feat_ai_tutor'],
     mandatoryDependencies: [
       'school_instance_iam',
@@ -565,7 +585,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'academicRecordsService + academicAnalyticsService',
     templateId: 'tpl_academic_records_reporting',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['academic_records_reporting'],
+    canonicalFeatureId: 'academic_records_reporting',
+    historicalCanonical17Ids: ['academic_records_reporting'],
     legacyAliases: ['feat_results_processing', 'feat_academic_analytics', 'feat_report_cards'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['question_bank_assessment', 'attendance_punctuality'],
@@ -591,7 +612,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'bursaryService + schoolFinanceAccountingService',
     templateId: 'tpl_school_finance',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['school_finance'],
+    canonicalFeatureId: 'school_finance',
+    historicalCanonical17Ids: ['school_finance'],
     legacyAliases: ['feat_bursary_billing', 'feat_school_finance_accounting', 'feat_fee_collection'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['cf_hr'],
@@ -617,7 +639,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'parentWardSecurityHubService',
     templateId: 'tpl_parent_guardian_engagement',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['parent_guardian_engagement'],
+    canonicalFeatureId: 'parent_guardian_engagement',
+    historicalCanonical17Ids: ['parent_guardian_engagement'],
     legacyAliases: ['feat_parent_ward_security_hub', 'feat_parent_portal'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['academic_records_reporting', 'attendance_punctuality', 'school_finance'],
@@ -643,7 +666,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'schoolMessagingService',
     templateId: 'tpl_school_communications',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['school_communications'],
+    canonicalFeatureId: 'school_communications',
+    historicalCanonical17Ids: ['school_communications'],
     legacyAliases: ['feat_school_messaging', 'feat_notifications', 'feat_communications'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration'],
     optionalDependencies: ['student_guardian_management', 'parent_guardian_engagement'],
@@ -669,7 +693,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'campusLogisticsService + parentWardSecurityHubService',
     templateId: 'tpl_gate_security_pickup',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['gate_security_pickup'],
+    canonicalFeatureId: 'gate_security_pickup',
+    historicalCanonical17Ids: ['gate_security_pickup'],
     legacyAliases: ['feat_logistics_gate_security', 'feat_gate_security', 'feat_student_pickup'],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['parent_guardian_engagement', 'school_communications'],
@@ -695,7 +720,8 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     owningEngine: 'independentLogisticsService + campusLogisticsService',
     templateId: 'tpl_campus_logistics',
     templateVersion: '1.0.0',
-    underlyingCanonical17Ids: ['digital_library', 'boarding_hostel', 'school_transport'],
+    canonicalFeatureId: 'campus_logistics',
+    historicalCanonical17Ids: ['digital_library', 'boarding_hostel', 'school_transport'],
     legacyAliases: [
       'feat_campus_logistics',
       'digital_library',
@@ -704,14 +730,15 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
       'feat_logistics_elibrary',
       'feat_logistics_boarding_house',
       'feat_logistics_transportation',
+      'feat_gps_telemetry',
       'central_vehicle_tracking_integration'
     ],
     mandatoryDependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     optionalDependencies: ['gate_security_pickup', 'school_communications'],
     incompatibleWith: [],
     requiredSharedServices: [],
-    optionalSharedServices: ['central_storage', 'central_messaging', 'central_vehicle_tracking'],
-    migrationVersions: [11, 12, 13, 26, 38],
+    optionalSharedServices: [],
+    migrationVersions: [11, 38],
     apiPrefixes: ['/api/v1/logistics', '/api/v1/independent-logistics'],
     databaseTables: [
       'production.logistics_configurations',
@@ -719,7 +746,7 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
       'production.logistics_transport_routes',
       'production.logistics_library_items'
     ],
-    scriptIds: ['run_migrations', 'provision_central_storage'],
+    scriptIds: ['run_migrations'],
     permissions: [
       PERMISSIONS.logisticsConfigurationManage,
       PERMISSIONS.logisticsLibraryManage,
@@ -730,7 +757,7 @@ export const CFIPRE_15_FEATURE_INVENTORY: readonly Cfipre15FeatureDefinition[] =
     subCapabilities: CAMPUS_LOGISTICS_SUB_CAPABILITIES,
     independentSchoolOwnedData: true,
     description:
-      'Unified F15 Campus Logistics domain containing independently configurable and independently readiness-evaluable capabilities: digital_library, boarding_hostel, school_transport, and readiness-gated central_vehicle_tracking_integration.'
+      'Unified F15 Campus Logistics domain containing four independently selectable, independently configurable, independently entitled, and independently readiness-evaluable capabilities: digital_library, boarding_hostel, school_transport, and readiness-gated central_vehicle_tracking_integration.'
   }
 ];
 
@@ -806,6 +833,23 @@ export const CANONICAL_REFACTORING_MANIFEST: readonly CanonicalRefactoringManife
     backwardCompatibilityPolicy: 'parent_feature_with_independent_child_capability',
     deprecationVersion: 'v2.0.0',
     existingInstanceMigrationPolicy: 'Existing school_transport entitlements automatically enable campus_logistics with child capability school_transport only.'
+  },
+  {
+    oldFeatureId: 'feat_gps_telemetry',
+    oldCode: 'LEGACY_GPS',
+    newCanonicalFeatureId: 'campus_logistics',
+    newCode: 'F15',
+    childCapabilityId: 'central_vehicle_tracking_integration',
+    oldTemplateId: 'tpl_gps_telemetry',
+    newTemplateId: 'tpl_campus_logistics_vehicle_tracking',
+    affectedMigrations: [11, 26],
+    affectedApis: ['/api/v1/logistics/gps'],
+    affectedEngines: ['campusLogisticsService', 'centralVehicleTrackingService'],
+    affectedPermissions: [PERMISSIONS.logisticsGpsRead, PERMISSIONS.logisticsGpsManage],
+    dataOwnershipImpact: 'Readiness-gated until central_vehicle_tracking shared service exits planned_deferred; never blocks sibling logistics capabilities.',
+    backwardCompatibilityPolicy: 'parent_feature_with_independent_child_capability',
+    deprecationVersion: 'v2.0.0',
+    existingInstanceMigrationPolicy: 'Maps to campus_logistics with child capability central_vehicle_tracking_integration (remains disabled/readiness-gated until central_vehicle_tracking is operational).'
   }
 ];
 
@@ -849,27 +893,39 @@ export interface ResolvedCfipreIdentity {
   readonly canonicalFeatureId: CfipreCanonicalId | null;
   readonly childCapabilityId: CampusLogisticsCapabilityId | null;
   readonly wasLegacyAlias: boolean;
+  /** True when the supplied identifier is retired/legacy and prohibited from independent canonical provisioning. */
+  readonly independentProvisioningProhibited: boolean;
+  readonly compatibilityWarning?: string;
   readonly reason?: string;
 }
 
 export function resolveCfipreFeatureIdentifier(rawId: string): ResolvedCfipreIdentity {
   const normalized = rawId.trim().toLowerCase();
   if (!normalized) {
-    return { recognized: false, inputId: rawId, canonicalFeatureId: null, childCapabilityId: null, wasLegacyAlias: false, reason: 'Empty feature identifier.' };
+    return {
+      recognized: false,
+      inputId: rawId,
+      canonicalFeatureId: null,
+      childCapabilityId: null,
+      wasLegacyAlias: false,
+      independentProvisioningProhibited: false,
+      reason: 'Empty feature identifier.'
+    };
   }
 
-  // Direct match on F0 + F1–F15
+  // Direct match on canonical F0 + F1–F15
   if (FEATURE_BY_ID.has(normalized as CfipreCanonicalId)) {
     return {
       recognized: true,
       inputId: rawId,
       canonicalFeatureId: normalized as CfipreCanonicalId,
       childCapabilityId: null,
-      wasLegacyAlias: false
+      wasLegacyAlias: false,
+      independentProvisioningProhibited: false
     };
   }
 
-  // Direct match or legacy alias on Campus Logistics child capability
+  // Direct match or legacy alias on Campus Logistics child capability (never independently provisionable as a top-level feature)
   for (const sub of CAMPUS_LOGISTICS_SUB_CAPABILITIES) {
     if (sub.capabilityId === normalized || sub.legacyFeatureIds.includes(normalized)) {
       return {
@@ -877,7 +933,10 @@ export function resolveCfipreFeatureIdentifier(rawId: string): ResolvedCfipreIde
         inputId: rawId,
         canonicalFeatureId: 'campus_logistics',
         childCapabilityId: sub.capabilityId,
-        wasLegacyAlias: true
+        wasLegacyAlias: true,
+        independentProvisioningProhibited: true,
+        compatibilityWarning:
+          `Legacy identifier '${rawId}' is retired from independent provisioning and maps to canonical F15 'campus_logistics' child capability '${sub.capabilityId}'.`
       };
     }
   }
@@ -890,33 +949,27 @@ export function resolveCfipreFeatureIdentifier(rawId: string): ResolvedCfipreIde
         inputId: rawId,
         canonicalFeatureId: feat.featureId,
         childCapabilityId: null,
-        wasLegacyAlias: true
+        wasLegacyAlias: true,
+        independentProvisioningProhibited: true,
+        compatibilityWarning:
+          `Legacy alias '${rawId}' is retired from independent provisioning and maps to canonical feature '${feat.featureId}' (${feat.code}).`
       };
     }
   }
 
-  // Delegate to existing canonicalSchoolFeatureCatalog resolver so zero legacy aliases are ever dropped
+  // Delegate to authoritative canonicalSchoolFeatureCatalog resolver so zero legacy aliases are ever dropped
   const legacyRes = resolveToCanonicalIdentity(normalized);
-  if (legacyRes.found && legacyRes.canonicalId) {
-    const mapped17 = legacyRes.canonicalId;
-    if (mapped17 === 'digital_library' || mapped17 === 'boarding_hostel' || mapped17 === 'school_transport') {
-      return {
-        recognized: true,
-        inputId: rawId,
-        canonicalFeatureId: 'campus_logistics',
-        childCapabilityId: mapped17,
-        wasLegacyAlias: true
-      };
-    }
-    if (mapped17 && FEATURE_BY_ID.has(mapped17 as CfipreCanonicalId)) {
-      return {
-        recognized: true,
-        inputId: rawId,
-        canonicalFeatureId: mapped17 as CfipreCanonicalId,
-        childCapabilityId: null,
-        wasLegacyAlias: true
-      };
-    }
+  if (legacyRes.found && legacyRes.canonicalId && FEATURE_BY_ID.has(legacyRes.canonicalId as CfipreCanonicalId)) {
+    const childCap = legacyRes.childCapabilityId ?? null;
+    return {
+      recognized: true,
+      inputId: rawId,
+      canonicalFeatureId: legacyRes.canonicalId as CfipreCanonicalId,
+      childCapabilityId: childCap,
+      wasLegacyAlias: legacyRes.wasRetiredAlias || Boolean(childCap),
+      independentProvisioningProhibited: legacyRes.independentProvisioningProhibited,
+      ...(legacyRes.compatibilityWarning ? { compatibilityWarning: legacyRes.compatibilityWarning } : {})
+    };
   }
 
   return {
@@ -925,6 +978,7 @@ export function resolveCfipreFeatureIdentifier(rawId: string): ResolvedCfipreIde
     canonicalFeatureId: null,
     childCapabilityId: null,
     wasLegacyAlias: false,
+    independentProvisioningProhibited: false,
     reason: `Unregistered feature identifier '${rawId}'.`
   };
 }
@@ -1054,13 +1108,49 @@ export function resolveCfipreComposition(
     inputId: string;
     canonicalFeatureId: CfipreCanonicalId;
     childCapabilityId: CampusLogisticsCapabilityId | null;
+    independentProvisioningProhibited: boolean;
+    warning: string;
   }> = [];
 
   // 1. Resolve applications (single app, multi-app, and application suites)
   const appSet = new Set<CanonicalApplicationId>();
   const featureSuiteSet = new Set<CanonicalFeatureSuiteId>(request.featureSuites ?? []);
   const rawFeatureInputs: string[] = [...(request.features ?? [])];
-  const explicitSubCaps = new Set<CampusLogisticsCapabilityId>(request.campusLogisticsCapabilities ?? []);
+  const explicitSubCaps = new Set<CampusLogisticsCapabilityId>();
+  const allowLegacyAliases = request.allowLegacyAliases !== false;
+
+  // Validate explicitly supplied F15 child capabilities up-front
+  for (const rawCap of request.campusLogisticsCapabilities ?? []) {
+    const normalizedCap = String(rawCap).trim().toLowerCase();
+    if (isCampusLogisticsCapabilityId(normalizedCap)) {
+      explicitSubCaps.add(normalizedCap);
+      continue;
+    }
+    // Check if a legacy logistics alias was passed inside campusLogisticsCapabilities
+    const capRes = resolveCfipreFeatureIdentifier(rawCap);
+    if (capRes.recognized && capRes.canonicalFeatureId === 'campus_logistics' && capRes.childCapabilityId) {
+      if (!allowLegacyAliases) {
+        errors.push(
+          `Legacy capability alias '${rawCap}' cannot be independently provisioned; supply canonical child capability '${capRes.childCapabilityId}' under 'campus_logistics'.`
+        );
+      } else {
+        explicitSubCaps.add(capRes.childCapabilityId);
+        const warning =
+          capRes.compatibilityWarning ??
+          `Legacy capability alias '${rawCap}' mapped to F15 child capability '${capRes.childCapabilityId}'.`;
+        legacyAliasResolutions.push({
+          inputId: rawCap,
+          canonicalFeatureId: 'campus_logistics',
+          childCapabilityId: capRes.childCapabilityId,
+          independentProvisioningProhibited: true,
+          warning
+        });
+        warnings.push(warning);
+      }
+    } else {
+      errors.push(`Unknown Campus Logistics sub-capability '${rawCap}'.`);
+    }
+  }
 
   if (request.applicationId) appSet.add(request.applicationId);
   for (const appId of request.applicationIds ?? []) appSet.add(appId);
@@ -1120,9 +1210,13 @@ export function resolveCfipreComposition(
     }
   }
 
-  // 2. Expand feature suites (deduplicating overlaps cleanly)
+  // 2. Expand feature suites (deduplicating overlaps cleanly; never auto-enabling F15 child capabilities)
   const seenInputs = new Map<string, number>();
   const deduplicatedInputs: string[] = [];
+  const requestedOptionalSuiteFeatures = new Set<string>([
+    ...(request.includeOptionalSuiteFeatures ?? []),
+    ...(request.optionalSuiteFeatures ?? [])
+  ]);
 
   for (const suiteId of featureSuiteSet) {
     const suite = CANONICAL_FEATURE_SUITES.find(s => s.suiteId === suiteId);
@@ -1134,7 +1228,7 @@ export function resolveCfipreComposition(
       rawFeatureInputs.push(fid);
     }
     for (const optId of suite.optionalFeatureIds) {
-      if ((request.includeOptionalSuiteFeatures ?? []).includes(optId)) {
+      if (requestedOptionalSuiteFeatures.has(optId)) {
         rawFeatureInputs.push(optId);
       }
     }
@@ -1148,7 +1242,7 @@ export function resolveCfipreComposition(
   }
   for (const appId of resolvedApplications) {
     const def = APPLICATION_BY_ID.get(appId);
-    if (def && rawFeatureInputs.length === 0 && featureSuiteSet.size === 0) {
+    if (def && rawFeatureInputs.length === 0 && featureSuiteSet.size === 0 && explicitSubCaps.size === 0) {
       def.defaultFeatureIds.forEach(fid => directCanonicalSet.add(fid));
     }
   }
@@ -1161,6 +1255,15 @@ export function resolveCfipreComposition(
       continue;
     }
 
+    if (res.wasLegacyAlias && !allowLegacyAliases) {
+      errors.push(
+        res.childCapabilityId
+          ? `Legacy identifier '${raw}' cannot be provisioned independently; select canonical feature '${res.canonicalFeatureId}' with child capability '${res.childCapabilityId}'.`
+          : `Legacy alias '${raw}' cannot be provisioned independently; select canonical feature '${res.canonicalFeatureId}'.`
+      );
+      continue;
+    }
+
     const dedupeKey = res.childCapabilityId ? `${res.canonicalFeatureId}:${res.childCapabilityId}` : res.canonicalFeatureId;
     const prevCount = seenInputs.get(dedupeKey) ?? 0;
     seenInputs.set(dedupeKey, prevCount + 1);
@@ -1169,11 +1272,19 @@ export function resolveCfipreComposition(
     }
 
     if (res.wasLegacyAlias) {
+      const warning =
+        res.compatibilityWarning ??
+        (res.childCapabilityId
+          ? `Legacy identifier '${raw}' mapped to '${res.canonicalFeatureId}' child capability '${res.childCapabilityId}'.`
+          : `Legacy alias '${raw}' mapped to canonical feature '${res.canonicalFeatureId}'.`);
       legacyAliasResolutions.push({
         inputId: raw,
         canonicalFeatureId: res.canonicalFeatureId,
-        childCapabilityId: res.childCapabilityId
+        childCapabilityId: res.childCapabilityId,
+        independentProvisioningProhibited: res.independentProvisioningProhibited,
+        warning
       });
+      warnings.push(warning);
     }
 
     directCanonicalSet.add(res.canonicalFeatureId);
@@ -1182,20 +1293,35 @@ export function resolveCfipreComposition(
     }
   }
 
-  // If Campus Logistics sub-capabilities were selected explicitly, ensure parent F15 is present
+  // If Campus Logistics sub-capabilities were selected explicitly, ensure parent F15 is present.
+  // CRITICAL CANONICAL RULE: Selecting campus_logistics (or logistics_support suite) without explicit
+  // child capabilities MUST NOT automatically activate digital_library, boarding_hostel,
+  // school_transport, or central_vehicle_tracking_integration.
   if (explicitSubCaps.size > 0) {
     directCanonicalSet.add('campus_logistics');
-  }
-  // If campus_logistics was selected with zero explicit sub-capabilities, default to digital_library only (never silently turn on boarding/transport/tracking)
-  if (directCanonicalSet.has('campus_logistics') && explicitSubCaps.size === 0) {
-    explicitSubCaps.add('digital_library');
-    warnings.push('campus_logistics selected without explicit sub-capabilities; defaulting to digital_library only.');
+  } else if (directCanonicalSet.has('campus_logistics')) {
+    warnings.push(
+      'campus_logistics (F15) selected with zero explicit child capabilities; no child capabilities (digital_library, boarding_hostel, school_transport, central_vehicle_tracking_integration) were automatically activated.'
+    );
   }
 
-  // Validate sub-capability IDs
-  for (const subId of explicitSubCaps) {
-    if (!CAMPUS_LOGISTICS_CAPABILITY_IDS.includes(subId)) {
-      errors.push(`Unknown Campus Logistics sub-capability '${subId}'.`);
+  // 4b. Optional entitlement enforcement (parent entitlement never auto-activates child capabilities)
+  if (request.entitledFeatures !== undefined || request.entitledCampusLogisticsCapabilities !== undefined) {
+    const entitlementEval = evaluateCanonicalFeatureEntitlements({
+      entitledFeatures: request.entitledFeatures ?? [],
+      entitledChildCapabilities: request.entitledCampusLogisticsCapabilities
+        ? { campus_logistics: request.entitledCampusLogisticsCapabilities }
+        : undefined,
+      requestedFeatures: [...directCanonicalSet],
+      requestedCampusLogisticsCapabilities: explicitSubCaps.size > 0 ? [...explicitSubCaps] : undefined
+    });
+    for (const blockedFeature of entitlementEval.deniedFeatures) {
+      errors.push(`Entitlement denied for feature '${blockedFeature.canonicalId ?? blockedFeature.inputId}': ${blockedFeature.reason}`);
+    }
+    for (const blockedChild of entitlementEval.deniedChildCapabilities) {
+      errors.push(
+        `Entitlement denied for Campus Logistics child capability '${blockedChild.capabilityId}': ${blockedChild.reason}`
+      );
     }
   }
 
@@ -1334,6 +1460,7 @@ export function resolveCfipreComposition(
           applicationId: appForFeature,
           verifiedOnDisk: Boolean(subArtifact && existsSync(path.join(workspaceRoot, subArtifact)))
         });
+        sub.requiredSharedServices.forEach(s => requiredSharedServices.add(s));
         sub.optionalSharedServices.forEach(s => optionalSharedServices.add(s));
         sub.migrationVersions.forEach(v => migrationSet.add(v));
         sub.scriptIds.forEach(sc => scriptSet.add(sc));
@@ -1388,17 +1515,18 @@ export function getFeatureCompatibilitySummary(featureId: string) {
   if (!res.recognized || !res.canonicalFeatureId) return null;
   const def = FEATURE_BY_ID.get(res.canonicalFeatureId);
   if (!def) return null;
-  const canonical17Links = def.underlyingCanonical17Ids
-    .map(id => getCanonicalFeatureDefinition(id))
-    .filter(Boolean)
-    .map(d => ({ canonical17Id: d!.canonicalId, code: d!.code, name: d!.name }));
+  const canonicalDef = getCanonicalFeatureDefinition(def.canonicalFeatureId);
 
   return {
     featureId: def.featureId,
     code: def.code,
     supportedApplications: def.supportedApplications,
     incompatibleWith: def.incompatibleWith,
-    canonical17Links,
+    canonicalCatalogLink: canonicalDef
+      ? { canonicalId: canonicalDef.canonicalId, code: canonicalDef.code, name: canonicalDef.name }
+      : null,
+    historicalCanonical17Ids: def.historicalCanonical17Ids,
+    childCapabilityId: res.childCapabilityId,
     registeredCatalogApplications: CFIPRE_APPLICATIONS.map(a => a.applicationId),
     catalogOwnershipEntries: CANONICAL_APPLICATION_OWNERSHIP_MAP.length
   };

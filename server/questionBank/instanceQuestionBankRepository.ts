@@ -1,8 +1,17 @@
+import crypto from 'node:crypto';
 import type { AuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
+import {
+  BulkImportParseError,
+  parseAndValidateBulkImport,
+  type BulkImportParseRequest,
+  type BulkImportPreviewResult
+} from './bulkImportParser';
 import type {
+  BulkImportCommitOptions,
+  BulkImportCommitResult,
   InstanceAssessmentBlueprint,
   InstanceAssessmentRecord,
   InstanceExamConfiguration,
@@ -12,13 +21,31 @@ import type {
   QuestionDifficulty,
   QuestionReviewStatus,
   QuestionSourceType,
-  QuestionType
+  QuestionType,
+  SeedDatasetInstallOptions,
+  SeedDatasetInstallResult,
+  SeedDatasetItemOutcome
 } from './instanceQuestionBankTypes';
+import { evaluateQuestionsEligibilityForExam } from './questionEligibility';
+import {
+  computeCanonicalStemSha256,
+  getCuratedSampleDatasetById,
+  mapProvenanceCategoryToSourceType,
+  validateSampleDatasetPackage,
+  type SampleExamDatasetPackage
+} from './sampleExamDataset';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const VALID_QUESTION_TYPES: readonly QuestionType[] = ['objective', 'theory', 'practical', 'calculation'];
 const VALID_DIFFICULTIES: readonly QuestionDifficulty[] = ['Easy', 'Medium', 'Hard'];
-const VALID_REVIEW_STATUSES: readonly QuestionReviewStatus[] = ['draft', 'pending_review', 'approved', 'rejected'];
+const VALID_REVIEW_STATUSES: readonly QuestionReviewStatus[] = [
+  'draft',
+  'pending_review',
+  'changes_requested',
+  'approved',
+  'rejected',
+  'withdrawn'
+];
 const VALID_SOURCE_TYPES: readonly QuestionSourceType[] = [
   'verified_past_question',
   'official_sample',
@@ -31,6 +58,9 @@ const VALID_ASSESSMENT_TYPES = ['quiz', 'test', 'exam', 'continuous_assessment']
 const VALID_RECORD_STATUSES = ['in_progress', 'submitted', 'graded', 'verified'] as const;
 const OVERSIGHT_ROLES = new Set([
   'tenant_admin',
+  'school_admin',
+  'school_owner',
+  'proprietor',
   'principal',
   'principal_administrator',
   'vice_principal_academic',
@@ -38,16 +68,25 @@ const OVERSIGHT_ROLES = new Set([
   'department_head'
 ]);
 const ALLOWED_REVIEW_TRANSITIONS: Record<QuestionReviewStatus, readonly QuestionReviewStatus[]> = {
-  draft: ['pending_review', 'approved', 'rejected'],
-  pending_review: ['approved', 'rejected', 'draft'],
-  rejected: ['pending_review', 'draft'],
-  approved: ['rejected']
+  draft: ['pending_review', 'rejected', 'withdrawn'],
+  pending_review: ['approved', 'changes_requested', 'rejected', 'draft', 'withdrawn'],
+  changes_requested: ['pending_review', 'draft', 'approved', 'rejected', 'withdrawn'],
+  rejected: ['pending_review', 'changes_requested', 'draft', 'withdrawn'],
+  approved: ['withdrawn', 'rejected', 'changes_requested'],
+  withdrawn: ['pending_review', 'draft']
 };
 
 export class InstanceQuestionBankError extends Error {
   constructor(
-    public readonly code: 'NOT_FOUND' | 'VALIDATION_ERROR' | 'FORBIDDEN' | 'CONFLICT',
-    message: string
+    public readonly code:
+      | 'NOT_FOUND'
+      | 'VALIDATION_ERROR'
+      | 'FORBIDDEN'
+      | 'CONFLICT'
+      | 'UNAPPROVED_QUESTIONS_BLOCKED'
+      | 'INELIGIBLE_QUESTIONS_BLOCKED',
+    message: string,
+    public readonly details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'InstanceQuestionBankError';
@@ -74,6 +113,7 @@ function mapCategory(row: any): InstanceQuestionCategory {
 }
 
 function mapQuestion(row: any): InstanceQuestionItem {
+  const metadata = row.metadata || {};
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -99,12 +139,24 @@ function mapQuestion(row: any): InstanceQuestionItem {
     creationMethod: row.creation_method,
     reviewStatus: row.review_status,
     reviewerId: row.reviewer_id || null,
+    reviewerRole: row.reviewer_role || (typeof metadata.reviewerRole === 'string' ? metadata.reviewerRole : null),
+    reviewNotes: row.review_notes || (typeof metadata.reviewNotes === 'string' ? metadata.reviewNotes : null),
     approvalTimestamp: row.approval_timestamp ? toIso(row.approval_timestamp) : null,
     exposureCount: Number(row.exposure_count ?? 0),
     archivedAt: row.archived_at ? toIso(row.archived_at) : null,
     archivedBy: row.archived_by || null,
     archiveReason: row.archive_reason || null,
-    metadata: row.metadata || {},
+    seedDatasetId: row.seed_dataset_id || (typeof metadata.seedDatasetId === 'string' ? metadata.seedDatasetId : null),
+    seedDatasetVersion: row.seed_dataset_version || (typeof metadata.seedDatasetVersion === 'string' ? metadata.seedDatasetVersion : null),
+    seedItemKey: row.seed_item_key || (typeof metadata.seedItemKey === 'string' ? metadata.seedItemKey : null),
+    importBatchId: row.import_batch_id || (typeof metadata.importBatchId === 'string' ? metadata.importBatchId : null),
+    provenanceCategory: row.provenance_category || (typeof metadata.provenanceCategory === 'string' ? metadata.provenanceCategory : null),
+    copyrightStatus: row.copyright_status || (typeof metadata.copyrightStatus === 'string' ? metadata.copyrightStatus : 'school_owned'),
+    verificationMetadata: row.verification_metadata || (metadata.verificationRecord && typeof metadata.verificationRecord === 'object' ? metadata.verificationRecord : {}),
+    schoolEditedAt: row.school_edited_at ? toIso(row.school_edited_at) : (typeof metadata.schoolEditedAt === 'string' ? metadata.schoolEditedAt : null),
+    schoolTextbookId: row.school_textbook_id || (typeof metadata.schoolTextbookId === 'string' ? metadata.schoolTextbookId : null),
+    contentSourceMode: row.content_source_mode || (typeof metadata.contentSourceMode === 'string' ? metadata.contentSourceMode : null),
+    metadata,
     createdBy: row.created_by,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
@@ -834,23 +886,35 @@ export class InstanceQuestionBankRepository {
           );
         }
       }
+      const reviewerRole = actorPrincipal?.roles?.[0] || tenant.role || 'school_reviewer';
+      const sanitizedNotes = reason ? reason.trim().slice(0, 1000) : null;
       const res = await client.query(
         `UPDATE production.instance_question_bank_items
          SET review_status = $4,
              reviewer_id = $5,
+             reviewer_role = $6,
+             review_notes = $7,
              approval_timestamp = CASE WHEN $4 = 'approved' THEN now() ELSE NULL END,
              updated_at = now()
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
          RETURNING *`,
-        [tenant.tenantId, applicationInstanceId, questionId, reviewStatus, reviewerId]
+        [tenant.tenantId, applicationInstanceId, questionId, reviewStatus, reviewerId, reviewerRole, sanitizedNotes]
       );
       const updated = mapQuestion(res.rows[0]);
       await this.writeAuditEvent(client, tenant, actorPrincipal, `question_bank_item_${reviewStatus}`, {
         applicationInstanceId,
         questionId,
+        questionVersion: updated.version,
         previousStatus: currentStatus,
         reviewStatus,
-        ...(reason ? { reason: reason.slice(0, 300) } : {})
+        reviewerId,
+        reviewerRole,
+        decision: reviewStatus,
+        approvalTimestamp: updated.approvalTimestamp,
+        sourceType: updated.sourceType,
+        provenanceCategory: updated.provenanceCategory || null,
+        copyrightStatus: updated.copyrightStatus || 'school_owned',
+        ...(sanitizedNotes ? { reason: sanitizedNotes.slice(0, 300) } : {})
       });
       return updated;
     });
@@ -1276,9 +1340,16 @@ export class InstanceQuestionBankRepository {
     const actor = actorPrincipal?.userId || tenant.email || tenant.userId || 'school_examiner';
     return withTenantTransaction(this.pool, tenant, async client => {
       await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+      let allowAiPracticeQuestions: boolean | undefined;
+      let allowVerifiedPastQuestions: boolean | undefined;
       if (input.blueprintId) {
-        const bp = await client.query(
-          `SELECT id FROM production.instance_assessment_blueprints
+        const bp = await client.query<{
+          id: string;
+          allow_ai_practice_questions?: boolean;
+          allow_verified_past_questions?: boolean;
+        }>(
+          `SELECT id, allow_ai_practice_questions, allow_verified_past_questions
+           FROM production.instance_assessment_blueprints
            WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
           [tenant.tenantId, applicationInstanceId, input.blueprintId]
         );
@@ -1288,24 +1359,57 @@ export class InstanceQuestionBankRepository {
             `Assessment blueprint ${input.blueprintId} does not belong to this school instance.`
           );
         }
+        if (typeof bp.rows[0]?.allow_ai_practice_questions === 'boolean') {
+          allowAiPracticeQuestions = bp.rows[0].allow_ai_practice_questions;
+        }
+        if (typeof bp.rows[0]?.allow_verified_past_questions === 'boolean') {
+          allowVerifiedPastQuestions = bp.rows[0].allow_verified_past_questions;
+        }
       }
       if (uniqueQuestionIds.length > 0) {
-        const questions = await client.query<{ id: string; review_status: string; archived_at: unknown }>(
-          `SELECT id, review_status, archived_at
+        const questions = await client.query(
+          `SELECT *
            FROM production.instance_question_bank_items
            WHERE tenant_id = $1 AND application_instance_id = $2 AND id = ANY($3::uuid[])`,
           [tenant.tenantId, applicationInstanceId, uniqueQuestionIds]
         );
-        if (questions.rows.length !== uniqueQuestionIds.length) {
+        const mappedCandidates = questions.rows.map(r => {
+          const item = mapQuestion(r);
+          return {
+            id: item.id,
+            tenantId: item.tenantId,
+            applicationInstanceId: item.applicationInstanceId,
+            subjectReferenceId: item.subjectReferenceId,
+            classGradeName: item.classGradeName,
+            curriculumVersionId: item.curriculumVersionId,
+            topicReferenceId: item.topicReferenceId,
+            questionType: item.questionType,
+            stem: item.stem,
+            options: item.options,
+            correctAnswer: item.correctAnswer,
+            marks: item.marks,
+            sourceType: item.sourceType,
+            reviewStatus: item.reviewStatus,
+            archivedAt: item.archivedAt,
+            copyrightStatus: item.copyrightStatus,
+            metadata: item.metadata
+          };
+        });
+        const eligibility = evaluateQuestionsEligibilityForExam(uniqueQuestionIds, mappedCandidates, {
+          tenantId: tenant.tenantId,
+          applicationInstanceId,
+          subjectReferenceId,
+          classGradeName,
+          allowAiPracticeQuestions,
+          allowVerifiedPastQuestions
+        });
+        if (!eligibility.eligible) {
           throw new InstanceQuestionBankError(
-            'VALIDATION_ERROR',
-            'One or more selectedQuestionIds do not belong to this school instance.'
-          );
-        }
-        if (questions.rows.some(q => q.archived_at || q.review_status === 'rejected')) {
-          throw new InstanceQuestionBankError(
-            'VALIDATION_ERROR',
-            'Archived or rejected questions cannot be included in an exam configuration.'
+            eligibility.errorCode || 'UNAPPROVED_QUESTIONS_BLOCKED',
+            eligibility.message || 'One or more selected questions are not eligible for examination inclusion.',
+            {
+              ineligibleQuestions: eligibility.ineligibleQuestions
+            }
           );
         }
       }
@@ -1344,6 +1448,251 @@ export class InstanceQuestionBankRepository {
         selectedQuestionCount: exam.selectedQuestionIds.length
       });
       return exam;
+    });
+  }
+
+  /**
+   * Construct a school-owned examination paper directly from a saved Assessment Blueprint,
+   * selecting strictly approved, non-archived items from the school's own PostgreSQL question bank.
+   */
+  async constructExamFromBlueprint(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    blueprintId: string,
+    options: {
+      examCode?: string;
+      title?: string;
+      academicSession?: string;
+      durationMinutes?: number;
+      instructions?: string[];
+    } = {},
+    actorPrincipal?: AuthorizedPrincipal
+  ): Promise<{
+    exam: InstanceExamConfiguration;
+    blueprint: InstanceAssessmentBlueprint;
+    selectedQuestions: InstanceQuestionItem[];
+    shortfallWarnings: string[];
+  }> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    if (!UUID.test(blueprintId)) {
+      throw new InstanceQuestionBankError('VALIDATION_ERROR', 'Invalid blueprintId UUID.');
+    }
+    if (actorPrincipal && !actorPrincipal.hasPermissionFor(PERMISSIONS.assessmentsManage, 'application_instance', applicationInstanceId)) {
+      throw new InstanceQuestionBankError('FORBIDDEN', 'Missing assessments.manage permission for this application instance.');
+    }
+    const actor = actorPrincipal?.userId || tenant.email || tenant.userId || 'school_examiner';
+    return withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+      const bpRes = await client.query(
+        `SELECT * FROM production.instance_assessment_blueprints
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
+        [tenant.tenantId, applicationInstanceId, blueprintId]
+      );
+      if ((bpRes.rowCount ?? 0) === 0) {
+        throw new InstanceQuestionBankError('NOT_FOUND', `Assessment blueprint ${blueprintId} not found in this school instance.`);
+      }
+      const blueprint = mapBlueprint(bpRes.rows[0]);
+
+      const bankRes = await client.query(
+        `SELECT * FROM production.instance_question_bank_items
+         WHERE tenant_id = $1
+           AND application_instance_id = $2
+           AND review_status = 'approved'
+           AND archived_at IS NULL
+         ORDER BY exposure_count ASC, created_at DESC`,
+        [tenant.tenantId, applicationInstanceId]
+      );
+      const allApproved = bankRes.rows.map(mapQuestion);
+
+      const normalize = (v: string | null | undefined) =>
+        String(v || '')
+          .trim()
+          .toLowerCase()
+          .replace(/^nerdc[-_\s]+/, '')
+          .replace(/^sub[-_\s]+/, '')
+          .replace(/^general\s+/, '')
+          .replace(/\bmath\b/, 'mathematics')
+          .replace(/\s+/g, ' ');
+
+      const topicFilter = new Set((blueprint.selectedTopicIds || []).map(t => normalize(t)).filter(Boolean));
+      const matchingPool = allApproved.filter(item => {
+        if (normalize(item.subjectReferenceId) !== normalize(blueprint.subjectReferenceId)) return false;
+        if (normalize(item.classGradeName) !== normalize(blueprint.classGradeName)) return false;
+        if (blueprint.allowAiPracticeQuestions === false && item.sourceType === 'ai_practice') return false;
+        if (blueprint.allowVerifiedPastQuestions === false && item.sourceType === 'verified_past_question') return false;
+        if (topicFilter.size > 0 && !topicFilter.has(normalize(item.topicReferenceId))) return false;
+        return true;
+      });
+
+      const formatSpec = blueprint.questionFormatsCount || {};
+      const requestedFormats = Object.entries(formatSpec)
+        .map(([format, count]) => ({ format: format.trim().toLowerCase(), count: Number(count || 0) }))
+        .filter(entry => entry.count > 0);
+
+      const selected: InstanceQuestionItem[] = [];
+      const selectedIds = new Set<string>();
+      const shortfallWarnings: string[] = [];
+
+      const difficultyWeights = blueprint.difficultyMix || {};
+      const rankDifficulty = (d: QuestionDifficulty) => {
+        const key = d.toLowerCase();
+        const explicit = Number((difficultyWeights as Record<string, unknown>)[d] ?? (difficultyWeights as Record<string, unknown>)[key] ?? 0);
+        return Number.isFinite(explicit) ? explicit : 0;
+      };
+
+      const pickFromCandidates = (candidates: InstanceQuestionItem[], needed: number) => {
+        const sorted = [...candidates].sort((a, b) => {
+          const diffDelta = rankDifficulty(b.difficulty) - rankDifficulty(a.difficulty);
+          if (diffDelta !== 0) return diffDelta;
+          return a.exposureCount - b.exposureCount;
+        });
+        let picked = 0;
+        for (const item of sorted) {
+          if (picked >= needed) break;
+          if (selectedIds.has(item.id)) continue;
+          selectedIds.add(item.id);
+          selected.push(item);
+          picked += 1;
+        }
+        return picked;
+      };
+
+      if (requestedFormats.length > 0) {
+        for (const { format, count } of requestedFormats) {
+          const matchingFormat = matchingPool.filter(q => q.questionType.toLowerCase() === format);
+          const picked = pickFromCandidates(matchingFormat, count);
+          if (picked < count) {
+            shortfallWarnings.push(
+              `Requested ${count} approved '${format}' question(s), but only ${picked} eligible item(s) matched blueprint criteria.`
+            );
+          }
+        }
+      } else {
+        pickFromCandidates(matchingPool, Math.min(matchingPool.length, 20));
+      }
+
+      if (selected.length === 0) {
+        throw new InstanceQuestionBankError(
+          'UNAPPROVED_QUESTIONS_BLOCKED',
+          `No approved, eligible questions in the school question bank match blueprint "${blueprint.title}" (${blueprint.subjectReferenceId} / ${blueprint.classGradeName}). Approve questions before constructing an examination paper.`
+        );
+      }
+
+      const eligibility = evaluateQuestionsEligibilityForExam(
+        selected.map(q => q.id),
+        selected.map(item => ({
+          id: item.id,
+          tenantId: item.tenantId,
+          applicationInstanceId: item.applicationInstanceId,
+          subjectReferenceId: item.subjectReferenceId,
+          classGradeName: item.classGradeName,
+          curriculumVersionId: item.curriculumVersionId,
+          topicReferenceId: item.topicReferenceId,
+          questionType: item.questionType,
+          stem: item.stem,
+          options: item.options,
+          correctAnswer: item.correctAnswer,
+          marks: item.marks,
+          sourceType: item.sourceType,
+          reviewStatus: item.reviewStatus,
+          archivedAt: item.archivedAt,
+          copyrightStatus: item.copyrightStatus,
+          metadata: item.metadata
+        })),
+        {
+          tenantId: tenant.tenantId,
+          applicationInstanceId,
+          subjectReferenceId: blueprint.subjectReferenceId,
+          classGradeName: blueprint.classGradeName,
+          allowAiPracticeQuestions: blueprint.allowAiPracticeQuestions,
+          allowVerifiedPastQuestions: blueprint.allowVerifiedPastQuestions
+        }
+      );
+      if (!eligibility.eligible) {
+        throw new InstanceQuestionBankError(
+          eligibility.errorCode || 'INELIGIBLE_QUESTIONS_BLOCKED',
+          eligibility.message || 'Blueprint exam construction blocked due to ineligible questions.',
+          { ineligibleQuestions: eligibility.ineligibleQuestions }
+        );
+      }
+
+      const computedMarks = selected.reduce((sum, q) => sum + Number(q.marks || 0), 0);
+      const totalMarks = computedMarks > 0 ? computedMarks : blueprint.totalMarks || 100;
+      const durationMinutes = options.durationMinutes || blueprint.timeAllowanceMinutes || 60;
+      const title = (options.title || `${blueprint.title} (${blueprint.term})`).trim().slice(0, 240);
+      const examCode = (
+        options.examCode ||
+        `BP-${blueprint.subjectReferenceId.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`
+      ).slice(0, 64);
+      const instructions =
+        Array.isArray(options.instructions) && options.instructions.length > 0
+          ? options.instructions
+          : [
+              'Answer all questions clearly within the allotted time.',
+              `Total marks available: ${totalMarks}. Duration: ${durationMinutes} minutes.`
+            ];
+      const generationHash = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            tenantId: tenant.tenantId,
+            applicationInstanceId,
+            blueprintId: blueprint.id,
+            examCode,
+            questionIds: selected.map(q => q.id)
+          })
+        )
+        .digest('hex');
+
+      const res = await client.query(
+        `INSERT INTO production.instance_exam_configurations (
+           tenant_id, application_instance_id, blueprint_id, exam_code, title,
+           subject_reference_id, class_grade_name, term, academic_session,
+           duration_minutes, total_marks, instructions, selected_question_ids,
+           generation_hash, metadata, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15::jsonb,$16)
+         RETURNING *`,
+        [
+          tenant.tenantId,
+          applicationInstanceId,
+          blueprint.id,
+          examCode,
+          title,
+          blueprint.subjectReferenceId,
+          blueprint.classGradeName,
+          blueprint.term,
+          options.academicSession || blueprint.academicSession || '2026/2027',
+          durationMinutes,
+          totalMarks,
+          JSON.stringify(instructions),
+          JSON.stringify(selected.map(q => q.id)),
+          generationHash,
+          JSON.stringify({
+            constructedFromBlueprint: true,
+            blueprintId: blueprint.id,
+            blueprintTitle: blueprint.title,
+            curriculumVersionId: blueprint.curriculumVersionId,
+            shortfallWarnings
+          }),
+          actor
+        ]
+      );
+      const exam = mapExamConfig(res.rows[0]);
+      await this.writeAuditEvent(client, tenant, actorPrincipal, 'exam_constructed_from_blueprint', {
+        applicationInstanceId,
+        blueprintId: blueprint.id,
+        examConfigurationId: exam.id,
+        examCode: exam.examCode,
+        selectedQuestionCount: selected.length,
+        totalMarks,
+        shortfallWarningsCount: shortfallWarnings.length
+      });
+      return {
+        exam,
+        blueprint,
+        selectedQuestions: selected,
+        shortfallWarnings
+      };
     });
   }
 
@@ -1456,6 +1805,794 @@ export class InstanceQuestionBankRepository {
         values
       );
       return res.rows.map(mapAssessmentRecord);
+    });
+  }
+
+  // --- Curated Versioned Sample Examination Seed Dataset Installation ---
+  async installCuratedSeedDataset(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    options: SeedDatasetInstallOptions,
+    actorPrincipal?: AuthorizedPrincipal,
+    customDatasetOverride?: SampleExamDatasetPackage
+  ): Promise<SeedDatasetInstallResult> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    if (actorPrincipal && !actorPrincipal.hasPermissionFor(PERMISSIONS.questionBankManage, 'application_instance', applicationInstanceId)) {
+      throw new InstanceQuestionBankError('FORBIDDEN', 'Missing question_bank.manage permission for this application instance.');
+    }
+
+    const pkg = customDatasetOverride || getCuratedSampleDatasetById(options.datasetId);
+    if (!pkg) {
+      throw new InstanceQuestionBankError('NOT_FOUND', `Curated sample examination dataset "${options.datasetId}" was not found.`);
+    }
+    const validation = validateSampleDatasetPackage(pkg);
+    if (!validation.valid) {
+      throw new InstanceQuestionBankError(
+        'VALIDATION_ERROR',
+        `Dataset "${pkg.datasetId}" failed schema validation.`,
+        { validationErrors: validation.errors }
+      );
+    }
+
+    const dryRun = Boolean(options.dryRun);
+    const idempotencyKey = options.idempotencyKey?.trim() || null;
+    const subjectFilter = Array.isArray(options.subjects) && options.subjects.length > 0
+      ? new Set(options.subjects.map(s => s.trim().toLowerCase()))
+      : null;
+    const classFilter = Array.isArray(options.classGrades) && options.classGrades.length > 0
+      ? new Set(options.classGrades.map(c => c.trim().toLowerCase()))
+      : null;
+    const typeFilter = Array.isArray(options.questionTypes) && options.questionTypes.length > 0
+      ? new Set(options.questionTypes.map(t => t.trim().toLowerCase()))
+      : null;
+    const itemKeyFilter = Array.isArray(options.itemKeys) && options.itemKeys.length > 0
+      ? new Set(options.itemKeys.map(k => k.trim()))
+      : null;
+
+    const selectedItems = pkg.items.filter(item => {
+      if (subjectFilter && !subjectFilter.has(item.subjectReferenceId.trim().toLowerCase())) return false;
+      if (classFilter && !classFilter.has(item.classGradeName.trim().toLowerCase())) return false;
+      if (typeFilter && !typeFilter.has(item.questionType.trim().toLowerCase())) return false;
+      if (itemKeyFilter && !itemKeyFilter.has(item.itemKey)) return false;
+      return true;
+    });
+
+    const actor = actorPrincipal?.userId || tenant.email || tenant.userId || 'school_admin';
+
+    return withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+
+      // Idempotency replay check for non-dry-run installs
+      if (!dryRun && idempotencyKey) {
+        const prior = await client.query<{
+          id: string;
+          dataset_version: string;
+          inserted_count: number;
+          skipped_count: number;
+          updated_count: number;
+          rejected_count: number;
+          report_json: Record<string, unknown>;
+          installed_by: string;
+          installed_at: unknown;
+        }>(
+          `SELECT id, dataset_version, inserted_count, skipped_count, updated_count, rejected_count, report_json, installed_by, installed_at
+           FROM production.instance_seed_dataset_installations
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND idempotency_key = $3 AND dry_run = false
+           LIMIT 1`,
+          [tenant.tenantId, applicationInstanceId, idempotencyKey]
+        );
+        if ((prior.rowCount ?? 0) > 0) {
+          const row = prior.rows[0];
+          const rpt = (row.report_json || {}) as Record<string, unknown>;
+          return {
+            installationId: row.id,
+            datasetId: pkg.datasetId,
+            datasetVersion: row.dataset_version,
+            datasetSha256: String(rpt.datasetSha256 || validation.datasetSha256),
+            dryRun: false,
+            idempotentReplay: true,
+            insertedCount: Number(row.inserted_count ?? 0),
+            skippedCount: Number(row.skipped_count ?? 0),
+            updatedCount: Number(row.updated_count ?? 0),
+            rejectedCount: Number(row.rejected_count ?? 0),
+            items: Array.isArray(rpt.items) ? (rpt.items as SeedDatasetItemOutcome[]) : [],
+            installedQuestions: [],
+            installedBy: row.installed_by,
+            installedAt: toIso(row.installed_at)
+          };
+        }
+      }
+
+      // Load existing active school questions for idempotency & school-edit protection
+      const existingRes = await client.query(
+        `SELECT * FROM production.instance_question_bank_items
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND archived_at IS NULL`,
+        [tenant.tenantId, applicationInstanceId]
+      );
+      const existingItems = existingRes.rows.map(mapQuestion);
+      const bySeedKey = new Map<string, InstanceQuestionItem>();
+      const byStemSha = new Map<string, InstanceQuestionItem>();
+      for (const existing of existingItems) {
+        const sKey = existing.seedItemKey || (typeof existing.metadata?.seedItemKey === 'string' ? existing.metadata.seedItemKey : null);
+        const sDataset = existing.seedDatasetId || (typeof existing.metadata?.seedDatasetId === 'string' ? existing.metadata.seedDatasetId : null);
+        if (sKey && sDataset === pkg.datasetId) {
+          bySeedKey.set(sKey, existing);
+        }
+        byStemSha.set(computeCanonicalStemSha256(existing.stem), existing);
+      }
+
+      const outcomes: SeedDatasetItemOutcome[] = [];
+      const installedQuestions: InstanceQuestionItem[] = [];
+      let insertedCount = 0;
+      let skippedCount = 0;
+      let updatedCount = 0;
+      let rejectedCount = 0;
+
+      for (const item of selectedItems) {
+        const stemSha = computeCanonicalStemSha256(item.stem);
+        const matchedByKey = bySeedKey.get(item.itemKey);
+        const matchedByStem = byStemSha.get(stemSha);
+
+        if (matchedByKey) {
+          // NEVER overwrite approved or school-edited items
+          const isSchoolProtected =
+            matchedByKey.reviewStatus === 'approved' ||
+            Boolean(matchedByKey.schoolEditedAt) ||
+            Number(matchedByKey.version || 1) > 1;
+          if (isSchoolProtected) {
+            skippedCount += 1;
+            outcomes.push({
+              itemKey: item.itemKey,
+              subjectReferenceId: item.subjectReferenceId,
+              classGradeName: item.classGradeName,
+              questionType: item.questionType,
+              action: 'skipped_protected_school_edit',
+              questionId: matchedByKey.id,
+              reason: 'Existing item was approved or edited by the school and is protected from seed overwrite.'
+            });
+            continue;
+          }
+
+          if (options.allowUpgradeUnmodified && matchedByKey.seedDatasetVersion !== pkg.datasetVersion) {
+            if (!dryRun) {
+              const updRes = await client.query(
+                `UPDATE production.instance_question_bank_items
+                 SET stem = $4,
+                     options = $5::jsonb,
+                     correct_answer = $6,
+                     explanation = $7,
+                     marking_rubric = $8::jsonb,
+                     marks = $9,
+                     metadata = $10::jsonb,
+                     updated_at = now()
+                 WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
+                 RETURNING *`,
+                [
+                  tenant.tenantId,
+                  applicationInstanceId,
+                  matchedByKey.id,
+                  item.stem,
+                  item.options ? JSON.stringify(item.options) : null,
+                  item.correctAnswer,
+                  item.explanation,
+                  item.markingRubric ? JSON.stringify(item.markingRubric) : null,
+                  item.marks,
+                  JSON.stringify({
+                    ...matchedByKey.metadata,
+                    seedDatasetId: pkg.datasetId,
+                    seedDatasetVersion: pkg.datasetVersion,
+                    seedItemKey: item.itemKey,
+                    provenanceCategory: item.sourceCategory,
+                    copyrightStatus: item.copyrightStatus,
+                    verificationRecord: item.verificationRecord,
+                    canonicalStemSha256: stemSha
+                  })
+                ]
+              );
+              if (updRes.rows[0]) {
+                installedQuestions.push(mapQuestion(updRes.rows[0]));
+              }
+            }
+            updatedCount += 1;
+            outcomes.push({
+              itemKey: item.itemKey,
+              subjectReferenceId: item.subjectReferenceId,
+              classGradeName: item.classGradeName,
+              questionType: item.questionType,
+              action: 'updated',
+              questionId: matchedByKey.id,
+              reason: `Upgraded unmodified pending item to dataset version ${pkg.datasetVersion}.`
+            });
+            continue;
+          }
+
+          skippedCount += 1;
+          outcomes.push({
+            itemKey: item.itemKey,
+            subjectReferenceId: item.subjectReferenceId,
+            classGradeName: item.classGradeName,
+            questionType: item.questionType,
+            action: 'skipped_duplicate',
+            questionId: matchedByKey.id,
+            reason: 'Item key is already installed in this school question bank.'
+          });
+          continue;
+        }
+
+        if (matchedByStem) {
+          skippedCount += 1;
+          outcomes.push({
+            itemKey: item.itemKey,
+            subjectReferenceId: item.subjectReferenceId,
+            classGradeName: item.classGradeName,
+            questionType: item.questionType,
+            action: 'skipped_duplicate',
+            questionId: matchedByStem.id,
+            reason: 'Identical question stem already exists in this school question bank.'
+          });
+          continue;
+        }
+
+        if (item.copyrightStatus === 'restricted') {
+          rejectedCount += 1;
+          outcomes.push({
+            itemKey: item.itemKey,
+            subjectReferenceId: item.subjectReferenceId,
+            classGradeName: item.classGradeName,
+            questionType: item.questionType,
+            action: 'rejected',
+            reason: 'Item has restricted copyright status.'
+          });
+          continue;
+        }
+
+        const mappedSourceType = mapProvenanceCategoryToSourceType(
+          item.sourceCategory,
+          Boolean(item.verificationRecord?.verified),
+          item.copyrightStatus
+        );
+
+        let insertedId: string | undefined;
+        if (!dryRun) {
+          const ins = await client.query(
+            `INSERT INTO production.instance_question_bank_items
+               (tenant_id, application_instance_id, category_id, subject_reference_id, class_grade_name,
+                curriculum_version_id, topic_reference_id, learning_objective_ids, question_type, stem,
+                options, correct_answer, explanation, marking_rubric, marks, difficulty, cognitive_demand,
+                source_type, source_reference, creation_method, review_status, metadata, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11::jsonb, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23)
+             RETURNING *`,
+            [
+              tenant.tenantId,
+              applicationInstanceId,
+              null,
+              item.subjectReferenceId,
+              item.classGradeName,
+              item.curriculumVersionId,
+              item.topicReferenceId,
+              JSON.stringify(item.learningObjectives || []),
+              item.questionType,
+              item.stem,
+              item.options ? JSON.stringify(item.options) : null,
+              item.correctAnswer,
+              item.explanation,
+              item.markingRubric ? JSON.stringify(item.markingRubric) : null,
+              item.marks,
+              item.difficulty,
+              item.cognitiveDemand,
+              mappedSourceType,
+              item.sourceReference,
+              'imported',
+              'pending_review',
+              JSON.stringify({
+                seedDatasetId: pkg.datasetId,
+                seedDatasetVersion: pkg.datasetVersion,
+                seedItemKey: item.itemKey,
+                examType: item.examType,
+                academicSession: item.academicSession,
+                topicTitle: item.topicTitle,
+                subtopic: item.subtopic || null,
+                recommendedDurationMinutes: item.recommendedDurationMinutes,
+                provenanceCategory: item.sourceCategory,
+                copyrightStatus: item.copyrightStatus,
+                verificationRecord: item.verificationRecord,
+                canonicalStemSha256: stemSha
+              }),
+              actor
+            ]
+          );
+          const created = mapQuestion(ins.rows[0]);
+          insertedId = created.id;
+          installedQuestions.push(created);
+          bySeedKey.set(item.itemKey, created);
+          byStemSha.set(stemSha, created);
+        }
+
+        insertedCount += 1;
+        outcomes.push({
+          itemKey: item.itemKey,
+          subjectReferenceId: item.subjectReferenceId,
+          classGradeName: item.classGradeName,
+          questionType: item.questionType,
+          action: 'inserted',
+          questionId: insertedId
+        });
+      }
+
+      const installationId = crypto.randomUUID();
+      const installedAt = new Date().toISOString();
+      const reportPayload = {
+        datasetId: pkg.datasetId,
+        datasetVersion: pkg.datasetVersion,
+        datasetSha256: validation.datasetSha256,
+        items: outcomes
+      };
+
+      await client.query(
+        `INSERT INTO production.instance_seed_dataset_installations
+           (id, tenant_id, application_instance_id, dataset_id, dataset_version, idempotency_key,
+            dry_run, selected_subjects, selected_classes, inserted_count, skipped_count,
+            updated_count, rejected_count, report_json, installed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15)`,
+        [
+          installationId,
+          tenant.tenantId,
+          applicationInstanceId,
+          pkg.datasetId,
+          pkg.datasetVersion,
+          idempotencyKey,
+          dryRun,
+          JSON.stringify(options.subjects || []),
+          JSON.stringify(options.classGrades || []),
+          insertedCount,
+          skippedCount,
+          updatedCount,
+          rejectedCount,
+          JSON.stringify(reportPayload),
+          actor
+        ]
+      );
+
+      await this.writeAuditEvent(
+        client,
+        tenant,
+        actorPrincipal,
+        dryRun ? 'question_bank_seed_dataset_dry_run' : 'question_bank_seed_dataset_installed',
+        {
+          applicationInstanceId,
+          installationId,
+          datasetId: pkg.datasetId,
+          datasetVersion: pkg.datasetVersion,
+          datasetSha256: validation.datasetSha256,
+          dryRun,
+          insertedCount,
+          skippedCount,
+          updatedCount,
+          rejectedCount
+        }
+      );
+
+      return {
+        installationId,
+        datasetId: pkg.datasetId,
+        datasetVersion: pkg.datasetVersion,
+        datasetSha256: validation.datasetSha256,
+        dryRun,
+        idempotentReplay: false,
+        insertedCount,
+        skippedCount,
+        updatedCount,
+        rejectedCount,
+        items: outcomes,
+        installedQuestions,
+        installedBy: actor,
+        installedAt
+      };
+    });
+  }
+
+  // --- Production-Grade Bulk Sample-Paper Import (Preview + Transactional Commit) ---
+  async previewBulkQuestionImport(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    request: BulkImportParseRequest,
+    actorPrincipal?: AuthorizedPrincipal
+  ): Promise<BulkImportPreviewResult> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    if (actorPrincipal && !actorPrincipal.hasPermissionFor(PERMISSIONS.questionBankManage, 'application_instance', applicationInstanceId)) {
+      throw new InstanceQuestionBankError('FORBIDDEN', 'Missing question_bank.manage permission for this application instance.');
+    }
+
+    const existingQuestions = await withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+      const res = await client.query<{
+        id: string;
+        stem: string;
+        subject_reference_id: string;
+        class_grade_name: string;
+      }>(
+        `SELECT id, stem, subject_reference_id, class_grade_name
+         FROM production.instance_question_bank_items
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND archived_at IS NULL`,
+        [tenant.tenantId, applicationInstanceId]
+      );
+      return res.rows.map(r => ({
+        id: r.id,
+        stem: r.stem,
+        subjectReferenceId: r.subject_reference_id,
+        classGradeName: r.class_grade_name
+      }));
+    });
+
+    try {
+      return parseAndValidateBulkImport(request, existingQuestions);
+    } catch (err) {
+      if (err instanceof BulkImportParseError) {
+        throw new InstanceQuestionBankError('VALIDATION_ERROR', err.message, {
+          parseErrorCode: err.code,
+          statusCode: err.statusCode
+        });
+      }
+      throw err;
+    }
+  }
+
+  async commitBulkQuestionImport(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    options: BulkImportCommitOptions,
+    actorPrincipal?: AuthorizedPrincipal
+  ): Promise<BulkImportCommitResult> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    if (actorPrincipal && !actorPrincipal.hasPermissionFor(PERMISSIONS.questionBankManage, 'application_instance', applicationInstanceId)) {
+      throw new InstanceQuestionBankError('FORBIDDEN', 'Missing question_bank.manage permission for this application instance.');
+    }
+
+    const mode = options.mode === 'partial_verified' ? 'partial_verified' : 'atomic';
+    const idempotencyKey = options.idempotencyKey?.trim() || null;
+    const actor = actorPrincipal?.userId || tenant.email || tenant.userId || 'school_importer';
+
+    return withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+
+      // Idempotent retry check
+      if (idempotencyKey) {
+        const prior = await client.query<{
+          id: string;
+          source_format: 'csv' | 'xlsx' | 'json';
+          file_name: string;
+          file_sha256: string;
+          file_size_bytes: number;
+          import_mode: 'atomic' | 'partial_verified';
+          total_rows: number;
+          valid_rows: number;
+          inserted_rows: number;
+          skipped_duplicate_rows: number;
+          rejected_rows: number;
+          report_json: Record<string, unknown>;
+          committed_by: string | null;
+          committed_at: unknown;
+        }>(
+          `SELECT id, source_format, file_name, file_sha256, file_size_bytes, import_mode,
+                  total_rows, valid_rows, inserted_rows, skipped_duplicate_rows, rejected_rows,
+                  report_json, committed_by, committed_at
+           FROM production.instance_question_import_batches
+           WHERE tenant_id = $1 AND application_instance_id = $2 AND idempotency_key = $3 AND status = 'committed'
+           LIMIT 1`,
+          [tenant.tenantId, applicationInstanceId, idempotencyKey]
+        );
+        if ((prior.rowCount ?? 0) > 0) {
+          const row = prior.rows[0];
+          const rpt = (row.report_json || {}) as Record<string, unknown>;
+          return {
+            batchId: row.id,
+            idempotencyKey,
+            idempotentReplay: true,
+            format: row.source_format,
+            fileName: row.file_name,
+            fileSha256: row.file_sha256,
+            fileSizeBytes: Number(row.file_size_bytes ?? 0),
+            mode: row.import_mode,
+            status: 'committed',
+            totalRows: Number(row.total_rows ?? 0),
+            validRows: Number(row.valid_rows ?? 0),
+            insertedRows: Number(row.inserted_rows ?? 0),
+            skippedDuplicateRows: Number(row.skipped_duplicate_rows ?? 0),
+            rejectedRows: Number(row.rejected_rows ?? 0),
+            formulaSanitizationsCount: Number(rpt.formulaSanitizationsCount ?? 0),
+            insertedQuestions: [],
+            rowReport: Array.isArray(rpt.rowReport)
+              ? (rpt.rowReport as BulkImportCommitResult['rowReport'])
+              : [],
+            committedBy: row.committed_by || actor,
+            committedAt: toIso(row.committed_at)
+          };
+        }
+      }
+
+      const existingRes = await client.query<{
+        id: string;
+        stem: string;
+        subject_reference_id: string;
+        class_grade_name: string;
+      }>(
+        `SELECT id, stem, subject_reference_id, class_grade_name
+         FROM production.instance_question_bank_items
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND archived_at IS NULL`,
+        [tenant.tenantId, applicationInstanceId]
+      );
+
+      let preview: BulkImportPreviewResult;
+      try {
+        preview = parseAndValidateBulkImport(
+          {
+            format: options.format,
+            fileName: options.fileName,
+            content: options.content,
+            contentBase64: options.contentBase64,
+            items: options.items,
+            fieldMapping: options.fieldMapping,
+            defaultSubjectReferenceId: options.defaultSubjectReferenceId,
+            defaultClassGradeName: options.defaultClassGradeName,
+            defaultCurriculumVersionId: options.defaultCurriculumVersionId
+          },
+          existingRes.rows.map(r => ({
+            id: r.id,
+            stem: r.stem,
+            subjectReferenceId: r.subject_reference_id,
+            classGradeName: r.class_grade_name
+          }))
+        );
+      } catch (err) {
+        if (err instanceof BulkImportParseError) {
+          throw new InstanceQuestionBankError('VALIDATION_ERROR', err.message, {
+            parseErrorCode: err.code,
+            statusCode: err.statusCode
+          });
+        }
+        throw err;
+      }
+
+      // Enforce teacher subject assignment scope on every valid row before persisting anything
+      for (const row of preview.rows) {
+        if (row.status === 'valid' && row.normalizedItem) {
+          await this.assertTeacherAssignmentScope(
+            client,
+            tenant,
+            applicationInstanceId,
+            actorPrincipal,
+            PERMISSIONS.questionBankManage,
+            row.normalizedItem.subjectReferenceId,
+            row.normalizedItem.classGradeName
+          );
+        }
+      }
+
+      // In atomic mode, reject entire batch (rollback transaction — zero rows persisted) if ANY row failed validation
+      if (mode === 'atomic' && preview.rejectedRows > 0) {
+        throw new InstanceQuestionBankError(
+          'VALIDATION_ERROR',
+          `Bulk import aborted atomically: ${preview.rejectedRows} row(s) failed validation. Zero questions were persisted.`,
+          {
+            atomicRollback: true,
+            totalRows: preview.totalRows,
+            validRows: preview.validRows,
+            duplicateRows: preview.duplicateRows,
+            rejectedRows: preview.rejectedRows,
+            rowErrors: preview.rows
+              .filter(r => r.status === 'rejected')
+              .map(r => ({ rowNumber: r.rowNumber, errors: r.errors }))
+          }
+        );
+      }
+
+      const batchId = crypto.randomUUID();
+      const insertedQuestions: InstanceQuestionItem[] = [];
+      const rowReport: BulkImportCommitResult['rowReport'] = [];
+
+      for (const row of preview.rows) {
+        if (row.status === 'valid' && row.normalizedItem) {
+          const item = row.normalizedItem;
+          const ins = await client.query(
+            `INSERT INTO production.instance_question_bank_items
+               (tenant_id, application_instance_id, category_id, subject_reference_id, class_grade_name,
+                curriculum_version_id, topic_reference_id, learning_objective_ids, question_type, stem,
+                options, correct_answer, explanation, marking_rubric, marks, difficulty, cognitive_demand,
+                source_type, source_reference, creation_method, review_status, metadata, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11::jsonb, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23)
+             RETURNING *`,
+            [
+              tenant.tenantId,
+              applicationInstanceId,
+              null,
+              item.subjectReferenceId,
+              item.classGradeName,
+              item.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
+              item.topicReferenceId || 'general',
+              JSON.stringify(item.learningObjectiveIds || []),
+              item.questionType,
+              item.stem,
+              item.options ? JSON.stringify(item.options) : null,
+              item.correctAnswer,
+              item.explanation || '',
+              item.markingRubric ? JSON.stringify(item.markingRubric) : null,
+              item.marks ?? 2,
+              item.difficulty || 'Medium',
+              item.cognitiveDemand || 'Applying',
+              item.sourceType || 'imported_unverified',
+              item.sourceReference || null,
+              'imported',
+              'pending_review', // NON-BYPASSABLE: imported items ALWAYS enter pending_review
+              JSON.stringify({
+                ...(item.metadata || {}),
+                importBatchId: batchId,
+                provenanceCategory: item.provenanceCategory,
+                copyrightStatus: item.copyrightStatus,
+                canonicalStemSha256: item.canonicalStemSha256
+              }),
+              actor
+            ]
+          );
+          const created = mapQuestion(ins.rows[0]);
+          insertedQuestions.push(created);
+          rowReport.push({
+            rowNumber: row.rowNumber,
+            status: 'inserted',
+            questionId: created.id,
+            errors: [],
+            warnings: row.warnings
+          });
+        } else {
+          rowReport.push({
+            rowNumber: row.rowNumber,
+            status: row.status === 'duplicate' ? 'duplicate' : 'rejected',
+            errors: row.errors,
+            warnings: row.warnings
+          });
+        }
+      }
+
+      const committedAt = new Date().toISOString();
+      await client.query(
+        `INSERT INTO production.instance_question_import_batches
+           (id, tenant_id, application_instance_id, idempotency_key, source_format, file_name,
+            file_sha256, file_size_bytes, import_mode, status, total_rows, valid_rows,
+            inserted_rows, skipped_duplicate_rows, rejected_rows, report_json, uploaded_by, committed_by, committed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'committed', $10, $11, $12, $13, $14, $15::jsonb, $16, $16, now())`,
+        [
+          batchId,
+          tenant.tenantId,
+          applicationInstanceId,
+          idempotencyKey,
+          preview.format,
+          preview.fileName,
+          preview.fileSha256,
+          preview.fileSizeBytes,
+          mode,
+          preview.totalRows,
+          preview.validRows,
+          insertedQuestions.length,
+          preview.duplicateRows,
+          preview.rejectedRows,
+          JSON.stringify({
+            formulaSanitizationsCount: preview.formulaSanitizationsCount,
+            rowReport
+          }),
+          actor
+        ]
+      );
+
+      await this.writeAuditEvent(client, tenant, actorPrincipal, 'question_bank_bulk_import_committed', {
+        applicationInstanceId,
+        batchId,
+        format: preview.format,
+        fileName: preview.fileName,
+        fileSha256: preview.fileSha256,
+        mode,
+        totalRows: preview.totalRows,
+        insertedRows: insertedQuestions.length,
+        skippedDuplicateRows: preview.duplicateRows,
+        rejectedRows: preview.rejectedRows,
+        formulaSanitizationsCount: preview.formulaSanitizationsCount
+      });
+
+      return {
+        batchId,
+        idempotencyKey,
+        idempotentReplay: false,
+        format: preview.format,
+        fileName: preview.fileName,
+        fileSha256: preview.fileSha256,
+        fileSizeBytes: preview.fileSizeBytes,
+        mode,
+        status: 'committed',
+        totalRows: preview.totalRows,
+        validRows: preview.validRows,
+        insertedRows: insertedQuestions.length,
+        skippedDuplicateRows: preview.duplicateRows,
+        rejectedRows: preview.rejectedRows,
+        formulaSanitizationsCount: preview.formulaSanitizationsCount,
+        insertedQuestions,
+        rowReport,
+        committedBy: actor,
+        committedAt
+      };
+    });
+  }
+
+  async listBulkImportBatches(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    limit = 30
+  ): Promise<Array<Record<string, unknown>>> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    return withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+      const res = await client.query(
+        `SELECT id, idempotency_key, source_format, file_name, file_sha256, file_size_bytes,
+                import_mode, status, total_rows, valid_rows, inserted_rows, skipped_duplicate_rows,
+                rejected_rows, uploaded_by, committed_by, created_at, committed_at
+         FROM production.instance_question_import_batches
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         ORDER BY created_at DESC
+         LIMIT $3`,
+        [tenant.tenantId, applicationInstanceId, Math.max(1, Math.min(100, limit))]
+      );
+      return res.rows.map(r => ({
+        batchId: r.id,
+        idempotencyKey: r.idempotency_key,
+        format: r.source_format,
+        fileName: r.file_name,
+        fileSha256: r.file_sha256,
+        fileSizeBytes: Number(r.file_size_bytes ?? 0),
+        mode: r.import_mode,
+        status: r.status,
+        totalRows: Number(r.total_rows ?? 0),
+        validRows: Number(r.valid_rows ?? 0),
+        insertedRows: Number(r.inserted_rows ?? 0),
+        skippedDuplicateRows: Number(r.skipped_duplicate_rows ?? 0),
+        rejectedRows: Number(r.rejected_rows ?? 0),
+        uploadedBy: r.uploaded_by,
+        committedBy: r.committed_by,
+        createdAt: toIso(r.created_at),
+        committedAt: r.committed_at ? toIso(r.committed_at) : null
+      }));
+    });
+  }
+
+  async listSeedDatasetInstallations(
+    tenant: VerifiedTenantPrincipal,
+    applicationInstanceId: string,
+    limit = 30
+  ): Promise<Array<Record<string, unknown>>> {
+    this.assertValidScope(tenant, applicationInstanceId);
+    return withTenantTransaction(this.pool, tenant, async client => {
+      await this.assertInstanceOwnership(client, tenant, applicationInstanceId);
+      const res = await client.query(
+        `SELECT id, dataset_id, dataset_version, idempotency_key, dry_run,
+                selected_subjects, selected_classes, inserted_count, skipped_count,
+                updated_count, rejected_count, installed_by, installed_at
+         FROM production.instance_seed_dataset_installations
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         ORDER BY installed_at DESC
+         LIMIT $3`,
+        [tenant.tenantId, applicationInstanceId, Math.max(1, Math.min(100, limit))]
+      );
+      return res.rows.map(r => ({
+        installationId: r.id,
+        datasetId: r.dataset_id,
+        datasetVersion: r.dataset_version,
+        idempotencyKey: r.idempotency_key,
+        dryRun: Boolean(r.dry_run),
+        selectedSubjects: r.selected_subjects || [],
+        selectedClasses: r.selected_classes || [],
+        insertedCount: Number(r.inserted_count ?? 0),
+        skippedCount: Number(r.skipped_count ?? 0),
+        updatedCount: Number(r.updated_count ?? 0),
+        rejectedCount: Number(r.rejected_count ?? 0),
+        installedBy: r.installed_by,
+        installedAt: toIso(r.installed_at)
+      }));
     });
   }
 }

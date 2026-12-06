@@ -22,7 +22,9 @@ export type SchoolAssessmentErrorCode =
   | 'IMMUTABLE_SNAPSHOT_VIOLATION'
   | 'CONFLICT'
   | 'JOB_CANCELLED'
-  | 'SCOPE_AUTHORIZATION_REQUIRED';
+  | 'SCOPE_AUTHORIZATION_REQUIRED'
+  | 'UNAPPROVED_QUESTIONS_BLOCKED'
+  | 'INELIGIBLE_QUESTIONS_BLOCKED';
 
 export class SchoolAssessmentError extends Error {
   constructor(

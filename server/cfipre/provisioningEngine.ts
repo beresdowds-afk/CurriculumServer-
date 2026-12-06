@@ -451,7 +451,7 @@ export class CfipreProvisioningEngine {
       effectiveInput.projectId ??
       (options?.env?.GCP_PROJECT_ID || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4');
     const eligibleFeatures = readiness.eligibleSubsetFeatures;
-    const subCaps = readiness.composition.resolvedCampusLogisticsCapabilities;
+    const subCaps = readiness.eligibleCampusLogisticsCapabilities;
 
     const generatedConfig = generateSecretFreeConfiguration({
       tenantId: effectiveInput.tenantId,

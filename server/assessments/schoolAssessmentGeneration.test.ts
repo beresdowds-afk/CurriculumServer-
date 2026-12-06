@@ -665,6 +665,15 @@ class TenantIsolatedAssessmentRepository implements SchoolAssessmentRepositoryCo
     );
   }
 
+  approveQuestion(questionId: string, reviewerId = 'hod-reviewer'): void {
+    const q = this.state.questions.get(questionId);
+    if (q) {
+      q.reviewStatus = 'approved';
+      q.reviewerId = reviewerId;
+      q.approvalTimestamp = new Date().toISOString();
+    }
+  }
+
   async reviewSchoolExam(
     principal: TenantPrincipal,
     input: Parameters<SchoolAssessmentRepositoryContract['reviewSchoolExam']>[1]
@@ -675,6 +684,18 @@ class TenantIsolatedAssessmentRepository implements SchoolAssessmentRepositoryCo
     }
     if (e.publicationStatus === 'published') {
       throw new SchoolAssessmentError('IMMUTABLE_SNAPSHOT_VIOLATION', 'Published exam is immutable.', 409);
+    }
+    if (input.decision === 'approved') {
+      const qs = await this.getQuestionsByIds(principal, input.applicationInstanceId, e.selectedQuestionIds);
+      const unapproved = qs.filter(q => q.reviewStatus !== 'approved');
+      if (qs.length !== e.selectedQuestionIds.length || unapproved.length > 0) {
+        throw new SchoolAssessmentError(
+          'UNAPPROVED_QUESTIONS_BLOCKED',
+          'Cannot approve examination because one or more questions are not approved.',
+          422,
+          { unapprovedQuestionIds: unapproved.map(q => q.id) }
+        );
+      }
     }
     e.publicationStatus = input.decision === 'approved' ? 'approved' : 'draft';
     if (input.decision === 'approved') {
@@ -701,6 +722,15 @@ class TenantIsolatedAssessmentRepository implements SchoolAssessmentRepositoryCo
     }
 
     const qs = await this.getQuestionsByIds(principal, input.applicationInstanceId, e.selectedQuestionIds);
+    const unapproved = qs.filter(q => q.reviewStatus !== 'approved');
+    if (qs.length !== e.selectedQuestionIds.length || unapproved.length > 0) {
+      throw new SchoolAssessmentError(
+        'UNAPPROVED_QUESTIONS_BLOCKED',
+        'Cannot publish examination snapshot because one or more questions are not approved.',
+        422,
+        { unapprovedQuestionIds: unapproved.map(q => q.id) }
+      );
+    }
     const studentQuestions: StudentSafeSnapshotQuestionDto[] = qs.map((q, idx) => ({
       questionNumber: idx + 1,
       section: q.questionType === 'objective' ? 'Section A (Objective)' : 'Section B (Theory)',
@@ -1210,7 +1240,24 @@ test('Test 3: Within-school tests avoid duplicate questions unless explicitly au
   assert.equal(test2.uniquenessReport.duplicateRejections, 1);
   assert.notEqual(test1.questions[0].canonicalStemHash, test2.questions[0].canonicalStemHash);
 
-  // Now explicitly authorize reuse of Test 1's question in a revision test
+  // Reusing an unapproved question MUST be blocked until reviewed and approved
+  await assert.rejects(
+    () =>
+      service.generateSchoolAssessment(actorA, {
+        assessmentCategory: 'continuous_assessment',
+        subjectReferenceId: 'General Mathematics',
+        classGradeName: 'JSS 2',
+        term: 'First Term',
+        objectiveCount: 1,
+        authorizedReuseQuestionIds: [test1.questions[0].id],
+        authorizedReuseReason: 'Remedial mastery check approved by HOD'
+      }),
+    (err: unknown) => err instanceof SchoolAssessmentError && err.code === 'UNAPPROVED_QUESTIONS_BLOCKED'
+  );
+
+  repo.approveQuestion(test1.questions[0].id, 'hod-a');
+
+  // Now explicitly authorize reuse of Test 1's approved question in a revision test
   const test3 = await service.generateSchoolAssessment(actorA, {
     assessmentCategory: 'continuous_assessment',
     subjectReferenceId: 'General Mathematics',
@@ -1398,6 +1445,16 @@ test('Test 7: Published examination snapshot remains immutable after question-ba
 
   // Cannot publish before approval
   await assert.rejects(() => service.publishExamSnapshot(principalA, created.exam.id), { code: 'CONFLICT' });
+
+  // Cannot approve exam while underlying questions remain pending_review
+  await assert.rejects(
+    () => service.reviewExam(principalA, created.exam.id, 'approved', 'Reviewed by Principal'),
+    { code: 'UNAPPROVED_QUESTIONS_BLOCKED' }
+  );
+
+  for (const q of created.questions) {
+    repo.approveQuestion(q.id, principalA.userId);
+  }
 
   await service.reviewExam(principalA, created.exam.id, 'approved', 'Reviewed by Principal');
   const published = await service.publishExamSnapshot(principalA, created.exam.id, 'Final Term Exam Lock');

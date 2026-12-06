@@ -1,34 +1,44 @@
 /**
- * Authoritative Canonical School Feature Architecture Registry
+ * Authoritative Canonical School Feature Architecture Registry (F0–F15)
  *
  * Single source of truth for:
  *  - Mandatory Foundation F0: school_instance_iam
- *  - 17 Canonical Reusable School Features: F1 - F17
+ *  - 15 Canonical Reusable School Features: F1 – F15 (F15 = campus_logistics with 4 independent child capabilities)
  *  - 5 Standardised Feature Suites expanding strictly to canonical IDs
  *  - 10 Platform-Owned Central Shared Services
  *  - 4 Registered Applications & Ownership Contracts
  *  - Complete Auditable Retired/Legacy Feature Consolidation Map
  *  - Evidence-Based Lifecycle & Readiness Evaluator (flags cannot bypass evidence)
+ *  - Parent + Child Feature Entitlement Evaluator
  */
 
 import {
+  CAMPUS_LOGISTICS_CAPABILITY_IDS,
   CANONICAL_APPLICATION_IDS,
   CANONICAL_CENTRAL_SERVICE_IDS,
   CANONICAL_FEATURE_SUITE_IDS,
   CANONICAL_FOUNDATION_ID,
   CANONICAL_SCHOOL_FEATURE_IDS,
+  isCampusLogisticsCapabilityId,
+  type CampusLogisticsCapabilityId,
   type CanonicalApplicationId,
   type CanonicalApplicationOwnershipDefinition,
   type CanonicalCentralServiceDefinition,
   type CanonicalCentralServiceId,
+  type CanonicalChildCapabilityDefinition,
   type CanonicalFeatureConfigValidationResult,
   type CanonicalFeatureDefinition,
   type CanonicalFeatureLifecycleStage,
   type CanonicalFeatureOrFoundationId,
   type CanonicalFeatureSuiteDefinition,
   type CanonicalFeatureSuiteId,
+  type CanonicalIdResolution,
+  type ChildCapabilityEntitlementStatus,
   type DerivedCanonicalReadiness,
+  type DerivedChildCapabilityReadiness,
   type EvidenceCheckItem,
+  type FeatureEntitlementEvaluationRequest,
+  type FeatureEntitlementEvaluationResult,
   type FeatureReadinessEvidence,
   type RetiredFeatureConsolidationEntry
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
@@ -298,7 +308,326 @@ export const CANONICAL_FOUNDATION_DEFINITION: CanonicalFeatureDefinition = {
 };
 
 // ============================================================================
-// F1 - F17: CANONICAL REUSABLE SCHOOL FEATURES
+// F15 CAMPUS LOGISTICS — 4 INDEPENDENT CHILD CAPABILITIES
+// ============================================================================
+
+export const CAMPUS_LOGISTICS_CHILD_CAPABILITIES: readonly CanonicalChildCapabilityDefinition[] = [
+  {
+    capabilityId: 'digital_library',
+    parentFeatureId: 'campus_logistics',
+    name: 'Digital Library & Learning Resources',
+    description:
+      'School-owned digital library, resource catalogue, digital books, content organization, access management, and borrowing workflows. Consumes school-isolated Central Storage and optional Central Textbook Repository.',
+    defaultEnabled: false,
+    independentlySelectable: true,
+    independentlyConfigurable: true,
+    independentlyEntitleable: true,
+    independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
+    templateId: 'tpl_campus_logistics_digital_library',
+    templateVersion: '2.0.0',
+    legacyTemplateId: 'logistics-elibrary',
+    legacyCompatibilityIds: ['digital_library', 'feat_logistics_elibrary', 'feat_library_management'],
+    dependencies: ['school_instance_iam', 'school_administration'],
+    optionalDependencies: ['student_guardian_management'],
+    centralServiceDependencies: [
+      {
+        serviceId: 'central_storage',
+        mode: 'mandatory',
+        degradedBehaviorWhenUnavailable: 'Binary resource uploads/downloads fail closed while catalogue metadata remains readable.'
+      },
+      {
+        serviceId: 'central_textbooks',
+        mode: 'optional',
+        condition: 'Exposing approved national textbooks inside the school library catalogue.',
+        degradedBehaviorWhenUnavailable: 'School-owned digital books and resource repository remain fully operational.'
+      }
+    ],
+    databaseTables: [
+      'production.library_resources',
+      'production.library_categories',
+      'production.library_borrowing_records',
+      'production.library_access_logs'
+    ],
+    requiredMigrations: [11, 13, 28, 38, 47],
+    storageInfrastructure: 'central_storage_school_isolated',
+    storageNamespacePattern: 'tenants/{tenantId}/digital-library/*',
+    storageQuotaEnforced: true,
+    requiredRoles: ['librarian', 'teacher', 'student', 'school_administrator'],
+    requiredPermissions: [
+      'library.catalogue.read',
+      'library.resources.manage',
+      'library.borrowing.manage',
+      'library.access.download'
+    ],
+    apiEndpoints: [
+      '/api/v1/logistics/library/resources',
+      '/api/v1/logistics/library/borrowings',
+      '/api/v1/logistics/library/download'
+    ],
+    acceptanceTests: [
+      'server/logistics/logisticsLibraryStorageService.test.ts',
+      'server/logistics/googleLogisticsStorageAdapters.test.ts',
+      'server/logistics/independentLogistics.test.ts',
+      'server/features/provisioningReadiness.test.ts'
+    ],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts', 'server/logistics/independentLogistics.test.ts'], 'Digital library catalogue, storage adapter, and borrowing implemented.'),
+      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Library configuration template validated.'),
+      databaseMigration: evidence(true, ['src/db/migrations/028_logistics_verified_providers.sql', 'src/db/migrations/038_logistics_complete_workflows.sql'], 'Migrations verified.'),
+      tenantIsolationTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Per-school storage namespace isolation verified.'),
+      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'School Instance IAM permissions enforced.'),
+      centralServiceIntegration: evidence(true, ['server/storage/centralStorage.test.ts', 'server/textbooks/centralTextbook.test.ts'], 'Consumes Central Storage & optional Central Textbooks.'),
+      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Independently provisionable child capability verified.'),
+      failureHandlingTests: evidence(true, ['server/logistics/googleLogisticsStorageAdapters.test.ts'], 'Storage provider errors fail closed.'),
+      securityTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Checksum and path traversal protection verified.'),
+      acceptanceTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Acceptance suite passing.'),
+      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Production ready.')
+    },
+    defaultConfiguration: {
+      maxBorrowingDays: 14,
+      maxActiveLoansPerStudent: 5,
+      includeCentralApprovedTextbooks: true
+    },
+    validateConfiguration: makeStandardValidator('Campus Logistics — Digital Library', (obj, errors) => {
+      const days = Number(obj.maxBorrowingDays);
+      if (!Number.isInteger(days) || days < 1 || days > 180) {
+        errors.push('maxBorrowingDays must be an integer between 1 and 180.');
+      }
+    }),
+    honestLimitations: [
+      'Live cloud object uploads require configured Central Storage (GCS/Firebase Storage) credentials.'
+    ]
+  },
+  {
+    capabilityId: 'boarding_hostel',
+    parentFeatureId: 'campus_logistics',
+    name: 'Boarding & Hostel Management',
+    description:
+      'School-local boarding-house management, hostel records, room & bed allocation with strict capacity guards, boarding student assignments, hostel roll-call attendance, and exeat authorizations.',
+    defaultEnabled: false,
+    independentlySelectable: true,
+    independentlyConfigurable: true,
+    independentlyEntitleable: true,
+    independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
+    templateId: 'tpl_campus_logistics_boarding_hostel',
+    templateVersion: '2.0.0',
+    legacyTemplateId: 'logistics-boarding-house',
+    legacyCompatibilityIds: ['boarding_hostel', 'feat_logistics_boarding_house', 'feat_hostel_boarding'],
+    dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+    optionalDependencies: ['school_communications'],
+    centralServiceDependencies: [],
+    databaseTables: [
+      'production.hostels',
+      'production.hostel_rooms',
+      'production.hostel_beds',
+      'production.hostel_allocations',
+      'production.hostel_roll_calls'
+    ],
+    requiredMigrations: [11, 12, 26, 38],
+    storageInfrastructure: 'none',
+    storageQuotaEnforced: false,
+    requiredRoles: ['housemaster', 'matron', 'principal', 'school_administrator'],
+    requiredPermissions: [
+      'boarding.hostels.read',
+      'boarding.hostels.manage',
+      'boarding.allocations.manage',
+      'boarding.rollcall.record'
+    ],
+    apiEndpoints: [
+      '/api/v1/logistics/boarding/hostels',
+      '/api/v1/logistics/boarding/allocations',
+      '/api/v1/logistics/boarding/roll-calls'
+    ],
+    acceptanceTests: [
+      'server/logistics/independentLogistics.test.ts',
+      'server/logistics/logisticsRepository.test.ts',
+      'server/features/provisioningReadiness.test.ts'
+    ],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/logisticsRepository.test.ts'], 'Hostel, room, bed capacity, and roll-call workflows implemented.'),
+      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Boarding template validated.'),
+      databaseMigration: evidence(true, ['src/db/migrations/012_logistics_capacity_and_gate_idempotency.sql', 'src/db/migrations/026_boarding_transport_workflows.sql', 'src/db/migrations/038_logistics_complete_workflows.sql'], 'Migrations verified.'),
+      tenantIsolationTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Tenant isolation verified.'),
+      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes School Instance IAM.'),
+      centralServiceIntegration: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'No mandatory central service dependency.'),
+      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Independently provisionable child capability verified.'),
+      failureHandlingTests: evidence(true, ['server/logistics/logisticsRepository.test.ts'], 'Over-capacity allocation rejected cleanly.'),
+      securityTests: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Role guards enforced.'),
+      acceptanceTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Acceptance suite passing.'),
+      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Production ready.')
+    },
+    defaultConfiguration: {
+      enforceStrictBedCapacity: true,
+      requireGuardianApprovalForExeat: true
+    },
+    validateConfiguration: makeStandardValidator('Campus Logistics — Boarding & Hostel', (obj, errors) => {
+      if (obj.enforceStrictBedCapacity === false) {
+        errors.push('enforceStrictBedCapacity must remain true.');
+      }
+    }),
+    honestLimitations: [
+      'Optional exeat notifications consume F13 (school_communications) when configured.'
+    ]
+  },
+  {
+    capabilityId: 'school_transport',
+    parentFeatureId: 'campus_logistics',
+    name: 'School Transport & Fleet Management',
+    description:
+      'School bus fleet management, vehicle assignments, routes, bus stops, student transport rosters, and transport incident records. Operates independently of deferred live GPS telemetry.',
+    defaultEnabled: false,
+    independentlySelectable: true,
+    independentlyConfigurable: true,
+    independentlyEntitleable: true,
+    independentlyReadinessEvaluable: true,
+    operationalStatus: 'provisionable',
+    templateId: 'tpl_campus_logistics_school_transport',
+    templateVersion: '2.0.0',
+    legacyTemplateId: 'logistics-transportation',
+    legacyCompatibilityIds: ['school_transport', 'feat_logistics_transportation', 'feat_school_transport'],
+    dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+    optionalDependencies: ['school_communications'],
+    centralServiceDependencies: [],
+    databaseTables: [
+      'production.transport_vehicles',
+      'production.transport_routes',
+      'production.transport_stops',
+      'production.student_transport_assignments',
+      'production.transport_trips',
+      'production.transport_incidents'
+    ],
+    requiredMigrations: [11, 13, 26, 38, 50],
+    storageInfrastructure: 'none',
+    storageQuotaEnforced: false,
+    requiredRoles: ['transport_manager', 'driver_attendant', 'principal', 'school_administrator'],
+    requiredPermissions: [
+      'transport.fleet.read',
+      'transport.fleet.manage',
+      'transport.routes.manage',
+      'transport.assignments.manage',
+      'transport.incidents.manage'
+    ],
+    apiEndpoints: [
+      '/api/v1/logistics/transport/vehicles',
+      '/api/v1/logistics/transport/routes',
+      '/api/v1/logistics/transport/assignments',
+      '/api/v1/logistics/transport/incidents'
+    ],
+    acceptanceTests: [
+      'server/logistics/independentLogistics.test.ts',
+      'server/logistics/traccarGpsAdapter.test.ts',
+      'server/logistics/logisticsRepository.test.ts',
+      'server/features/provisioningReadiness.test.ts'
+    ],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/traccarGpsAdapter.test.ts'], 'Route, vehicle, stop, and assignment operations implemented.'),
+      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Transport template validator enforcing honest telemetry mode.'),
+      databaseMigration: evidence(true, ['src/db/migrations/026_boarding_transport_workflows.sql', 'src/db/migrations/038_logistics_complete_workflows.sql', 'src/db/migrations/050_logistics_geofencing_and_qa_execution_engine.sql'], 'Migrations verified.'),
+      tenantIsolationTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Tenant isolation verified.'),
+      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes School Instance IAM.'),
+      centralServiceIntegration: evidence(true, ['server/sharedServices/registry.test.ts'], 'Operates cleanly without deferred live GPS telemetry.'),
+      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Provisioning without live GPS verified.'),
+      failureHandlingTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Unavailable GPS telemetry fails closed.'),
+      securityTests: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Tenant scoping verified.'),
+      acceptanceTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Core route & fleet tests passing.'),
+      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Route/fleet operations production-ready; live GPS telemetry is isolated under central_vehicle_tracking_integration.')
+    },
+    defaultConfiguration: {
+      telemetryMode: 'degraded_route_management_only',
+      enableLiveGpsTelemetry: false,
+      enforceVehicleSeatCapacity: true
+    },
+    validateConfiguration: makeStandardValidator('Campus Logistics — School Transport', (obj, errors) => {
+      if (obj.telemetryMode && !['degraded_route_management_only', 'central_vehicle_tracking'].includes(String(obj.telemetryMode))) {
+        errors.push('telemetryMode must be degraded_route_management_only or central_vehicle_tracking.');
+      }
+      if (obj.enforceVehicleSeatCapacity === false) {
+        errors.push('enforceVehicleSeatCapacity must remain true.');
+      }
+    }),
+    honestLimitations: [
+      'Live GPS telemetry is isolated in child capability central_vehicle_tracking_integration and remains readiness-gated while central_vehicle_tracking is planned/deferred.'
+    ]
+  },
+  {
+    capabilityId: 'central_vehicle_tracking_integration',
+    parentFeatureId: 'campus_logistics',
+    name: 'Central Vehicle Tracking & Live GPS Telemetry Integration',
+    description:
+      'Optional live GPS ingestion and real-time fleet telemetry integration consuming platform-owned central_vehicle_tracking. Disabled by default and strictly readiness-gated while central_vehicle_tracking is planned_deferred.',
+    defaultEnabled: false,
+    independentlySelectable: true,
+    independentlyConfigurable: true,
+    independentlyEntitleable: true,
+    independentlyReadinessEvaluable: true,
+    operationalStatus: 'readiness_gated_deferred',
+    templateId: 'tpl_campus_logistics_vehicle_tracking',
+    templateVersion: '1.0.0',
+    legacyCompatibilityIds: ['feat_gps_telemetry', 'central_gps_telemetry_tracking'],
+    dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
+    optionalDependencies: ['school_communications'],
+    centralServiceDependencies: [
+      {
+        serviceId: 'central_vehicle_tracking',
+        mode: 'mandatory',
+        condition: 'Explicitly required whenever central_vehicle_tracking_integration is selected.',
+        degradedBehaviorWhenUnavailable:
+          'BLOCKED/DEFERRED: fails closed until central_vehicle_tracking transitions out of planned_deferred. Does not block digital_library, boarding_hostel, or school_transport route management.'
+      }
+    ],
+    databaseTables: [
+      'production.transport_vehicles',
+      'production.transport_trips'
+    ],
+    requiredMigrations: [11, 13, 26, 38, 50],
+    storageInfrastructure: 'none',
+    storageQuotaEnforced: false,
+    requiredRoles: ['transport_manager', 'principal', 'school_administrator'],
+    requiredPermissions: [
+      'transport.fleet.read',
+      'transport.telemetry.read'
+    ],
+    apiEndpoints: [
+      '/api/v1/logistics/transport/telemetry'
+    ],
+    acceptanceTests: [
+      'server/logistics/traccarGpsAdapter.test.ts',
+      'server/sharedServices/registry.test.ts'
+    ],
+    readinessEvidence: {
+      functionalImplementation: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Vehicle tracking adapter contract implemented; awaiting central_vehicle_tracking backend service.'),
+      configurationSchema: evidence(true, ['src/data/canonicalSchoolFeatureCatalog.ts'], 'Strict validator enforcing explicit opt-in and secret-free telemetry configuration.'),
+      databaseMigration: evidence(true, ['src/db/migrations/050_logistics_geofencing_and_qa_execution_engine.sql'], 'School-local transport geofencing tables present.'),
+      tenantIsolationTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Tenant scoping verified on adapter contract.'),
+      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes School Instance IAM.'),
+      centralServiceIntegration: evidence(false, [], 'BLOCKED: central_vehicle_tracking is currently planned_deferred and not operational.'),
+      provisioningTests: evidence(true, ['server/features/canonicalFeatureArchitecture.test.ts'], 'Readiness gate rejection verified when central_vehicle_tracking is planned_deferred.'),
+      failureHandlingTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Fails closed cleanly when central telemetry service is unavailable.'),
+      securityTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Telemetry signature validation tested.'),
+      acceptanceTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Adapter tests pass; live central telemetry deferred.'),
+      operationalReadiness: evidence(false, [], 'BLOCKED: central_vehicle_tracking is planned_deferred.')
+    },
+    defaultConfiguration: {
+      enabled: false,
+      telemetryProvider: 'central_vehicle_tracking',
+      pollIntervalSeconds: 30
+    },
+    validateConfiguration: makeStandardValidator('Campus Logistics — Central Vehicle Tracking Integration', (obj, errors) => {
+      const poll = Number(obj.pollIntervalSeconds ?? 30);
+      if (!Number.isInteger(poll) || poll < 5 || poll > 3600) {
+        errors.push('pollIntervalSeconds must be an integer between 5 and 3600.');
+      }
+    }),
+    honestLimitations: [
+      'DISABLED BY DEFAULT & READINESS-GATED: Requires central_vehicle_tracking, which is currently planned_deferred. Selecting this capability blocks live activation of telemetry without blocking digital_library, boarding_hostel, or school_transport.'
+    ]
+  }
+];
+
+// ============================================================================
+// F1 - F15: AUTHORITATIVE CANONICAL REUSABLE SCHOOL FEATURES
 // ============================================================================
 
 export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = [
@@ -1198,6 +1527,17 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     ],
     optionalCapabilities: [
       {
+        capabilityId: 'school_question_bank_content_provisioning',
+        name: 'Question Bank & Content Provisioning',
+        description:
+          'Optional, proprietor-selectable school question-bank content provisioning supporting mutually exclusive Mode A (school-owned textbooks & materials with starter questions, bulk imports, blueprints, and review) or Mode B (approved central AI textbook bank via Gemini).',
+        defaultEnabled: false,
+        requiresExternalCredentials: false,
+        requiredCentralServices: [],
+        honestReadinessNote:
+          'Disabled by default. Mode A operates without Gemini AI or central textbooks and requires Central Storage only if additional managed storage is explicitly approved. Mode B requires Central AI Gateway, Central Textbooks, and AI entitlement limits.'
+      },
+      {
         capabilityId: 'ai_grounded_assessment_generation',
         name: 'School-Specific Gemini AI Question & Exam Generation',
         description: 'Generates school-unique questions and exams grounded in authoritative central textbooks via Central AI Gateway.',
@@ -1207,7 +1547,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         honestReadinessNote: 'Live generation requires Central AI Gateway credentials; manual authoring and school question bank remain operational offline.'
       }
     ],
-    version: '2.0.0',
+    version: '2.1.0',
     declaredLifecycleStage: 'provisionable',
     publishedFlag: true,
     provisionableFlag: true,
@@ -1222,15 +1562,21 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       },
       {
         serviceId: 'central_textbooks',
-        mode: 'optional',
-        condition: 'Textbook-grounded AI question and examination paper generation.',
-        degradedBehaviorWhenUnavailable: 'Manual school question authoring continues normally.'
+        mode: 'conditional',
+        condition: 'When Mode B (central_ai_textbook_bank) or textbook-grounded AI question generation is enabled.',
+        degradedBehaviorWhenUnavailable: 'Mode A (school-owned textbooks), starter questions, bulk imports, blueprints, and manual authoring continue normally.'
       },
       {
         serviceId: 'central_ai_gateway',
         mode: 'conditional',
-        condition: 'When AI-assisted question/exam generation is triggered.',
-        degradedBehaviorWhenUnavailable: 'AI generation endpoints fail closed cleanly without impacting manual question bank operations.'
+        condition: 'When Mode B (central_ai_textbook_bank) or AI-assisted question/exam generation is triggered.',
+        degradedBehaviorWhenUnavailable: 'AI generation endpoints fail closed cleanly without impacting Mode A or manual question bank operations.'
+      },
+      {
+        serviceId: 'central_storage',
+        mode: 'conditional',
+        condition: 'When Mode A (school_owned_textbooks) explicitly enables additional_managed_storage with proprietor cost approval.',
+        degradedBehaviorWhenUnavailable: 'Mode A textbook metadata, starter questions, bulk imports, blueprints, and review workflows continue using PostgreSQL.'
       }
     ],
     dataBoundary: {
@@ -1239,20 +1585,24 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       sharedCrossSchoolPoolProhibited: true,
       databaseTables: [
         'production.instance_question_categories',
-        'production.instance_question_items',
+        'production.instance_question_bank_items',
         'production.instance_assessment_blueprints',
         'production.instance_exam_configurations',
-        'production.question_bank_generation_runs',
-        'production.question_bank_import_batches',
-        'production.school_generated_assessments',
-        'production.school_marking_schemes'
+        'production.instance_question_import_batches',
+        'production.instance_seed_dataset_installations',
+        'production.instance_qb_provisioning_configs',
+        'production.instance_school_textbooks',
+        'production.instance_school_textbook_versions',
+        'production.instance_qb_initialization_jobs',
+        'production.instance_assessment_generation_jobs',
+        'production.school_ai_usage_ledger'
       ],
-      requiredMigrations: [35, 51, 54],
+      requiredMigrations: [35, 51, 54, 67, 68],
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/question-bank/*',
       storageQuotaEnforced: true,
       documentIsolationRules: [
-        'Generated questions, examination papers, and marking schemes are strictly school-owned and tenant-isolated.',
+        'Generated questions, school-owned textbooks, examination papers, and marking schemes are strictly school-owned and tenant-isolated.',
         'Two schools studying the same topic receive distinct school-seeded question sets with provenance metadata.'
       ]
     },
@@ -1325,15 +1675,28 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     defaultConfiguration: {
       enforceSchoolUniqueQuestionSeeding: true,
       requireEditorialReviewBeforeExamPublish: true,
-      enableAiGroundedGeneration: true
+      enableAiGroundedGeneration: true,
+      questionBankContentProvisioning: {
+        enabled: false,
+        sourceMode: 'school_owned_textbooks',
+        storageArrangement: 'none'
+      }
     },
     validateConfiguration: makeStandardValidator('Question Bank & Assessment', (obj, errors) => {
       if (obj.enforceSchoolUniqueQuestionSeeding === false) {
         errors.push('enforceSchoolUniqueQuestionSeeding must remain enabled so schools never receive identical exams.');
       }
+      if (obj.questionBankContentProvisioning !== undefined) {
+        const qbRes = validateQuestionBankContentProvisioningConfig(obj.questionBankContentProvisioning);
+        if (!qbRes.valid) {
+          errors.push(...qbRes.errors);
+        }
+      }
     }),
     honestLimitations: [
-      'AI question generation requires Central AI Gateway credentials; manual authoring and exam assembly work independently.'
+      'Question Bank & Content Provisioning is optional and disabled by default until explicitly enabled by the school proprietor or authorised administrator.',
+      'Mode A (school-owned textbooks) operates without central AI or central textbooks; managed textbook storage requires explicit proprietor cost/entitlement approval.',
+      'Mode B (central AI textbook bank) requires Central AI Gateway credentials, approved published central textbooks, and explicit AI usage limits.'
     ]
   },
 
@@ -2239,155 +2602,65 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     ]
   },
 
-  // F15 — Digital Library & Learning Resources
+  // F15 — Campus Logistics (Unified Canonical Parent Feature with 4 Independent Child Capabilities)
   {
     code: 'F15',
-    canonicalId: 'digital_library',
+    canonicalId: 'campus_logistics',
     kind: 'school_feature',
-    name: 'Digital Library & Learning Resources',
-    owner: 'Library & Learning Resources Domain',
+    name: 'Campus Logistics',
+    owner: 'Campus Logistics & Residential Operations Domain',
     owningApplicationId: 'app_curriculum_flow',
     supportedApplications: ['app_curriculum_flow'],
     responsibility:
-      'Consolidates digital library, school resource repository, resource catalogue, digital books, content organization, access management, and borrowing/resource-use workflows. Consumes Central Storage Services (school-isolated) and optional Central Textbook Repository while preserving school-specific library ownership and permissions.',
+      'Single canonical F15 parent feature governing independently selectable, independently configurable, independently entitled, and independently readiness-evaluable campus logistics child capabilities: Digital Library (digital_library), Boarding & Hostel (boarding_hostel), School Transport (school_transport), and readiness-gated Central Vehicle Tracking Integration (central_vehicle_tracking_integration). Selecting F15 alone NEVER auto-activates unselected child capabilities.',
     capabilities: [
-      'digital_library',
-      'school_resource_repository',
-      'resource_catalogue',
-      'digital_books_management',
-      'content_organization',
-      'library_access_management',
-      'borrowing_and_usage_workflows'
+      'campus_logistics_capability_orchestration',
+      'digital_library_capability_host',
+      'boarding_hostel_capability_host',
+      'school_transport_capability_host',
+      'central_vehicle_tracking_readiness_gate'
     ],
-    optionalCapabilities: [],
-    version: '1.0.0',
-    declaredLifecycleStage: 'provisionable',
-    publishedFlag: true,
-    provisionableFlag: true,
-    dependencies: ['school_instance_iam', 'school_administration'],
-    optionalDependencies: ['student_guardian_management'],
-    incompatibleWith: [],
-    centralServiceDependencies: [
+    optionalCapabilities: [
       {
-        serviceId: 'central_storage',
-        mode: 'mandatory',
-        degradedBehaviorWhenUnavailable: 'Binary resource uploads/downloads fail closed while catalogue metadata remains readable.'
+        capabilityId: 'digital_library',
+        name: 'Digital Library & Learning Resources',
+        description: 'School resource catalogue, digital books, borrowing workflows, and tenant-isolated storage.',
+        defaultEnabled: false,
+        requiresExternalCredentials: false,
+        requiredCentralServices: ['central_storage'],
+        honestReadinessNote: 'Provisionable independently; requires central_storage entitlement when selected.'
       },
       {
-        serviceId: 'central_textbooks',
-        mode: 'optional',
-        condition: 'Exposing approved national textbooks inside the school library catalogue.',
-        degradedBehaviorWhenUnavailable: 'School-owned digital books and resource repository remain fully operational.'
-      }
-    ],
-    dataBoundary: {
-      dataOwnership: 'school_local',
-      crossTenantIsolation: 'forced_rls_tenant_scoped',
-      sharedCrossSchoolPoolProhibited: true,
-      databaseTables: [
-        'production.library_resources',
-        'production.library_categories',
-        'production.library_borrowing_records',
-        'production.library_access_logs'
-      ],
-      requiredMigrations: [11, 13, 28, 38, 47],
-      storageInfrastructure: 'central_storage_school_isolated',
-      storageNamespacePattern: 'tenants/{tenantId}/digital-library/*',
-      storageQuotaEnforced: true,
-      documentIsolationRules: [
-        'School-uploaded digital books and teaching resources are isolated per tenantId in Central Storage with signed URL access.'
-      ]
-    },
-    iamRequirements: {
-      consumesSchoolInstanceIam: true,
-      independentAuthProhibited: true,
-      jobTitlesNeverGrantPermissions: true,
-      requiredRoles: ['librarian', 'teacher', 'student', 'school_administrator'],
-      requiredPermissions: [
-        'library.catalogue.read',
-        'library.resources.manage',
-        'library.borrowing.manage',
-        'library.access.download'
-      ],
-      accessControlBoundaries: [
-        'Signed download URLs are minted only after F0 permission and tenant ownership verification.'
-      ],
-      administrativeOperations: ['publish_library_resource', 'manage_borrowing_limits', 'revoke_resource_access'],
-      readWritePermissions: {
-        read: ['library.catalogue.read', 'library.access.download'],
-        write: ['library.resources.manage', 'library.borrowing.manage']
+        capabilityId: 'boarding_hostel',
+        name: 'Boarding & Hostel Management',
+        description: 'Hostel buildings, rooms, bed capacity guards, roll calls, and exeat authorizations.',
+        defaultEnabled: false,
+        requiresExternalCredentials: false,
+        requiredCentralServices: [],
+        honestReadinessNote: 'Provisionable independently with zero mandatory central storage or vehicle tracking dependencies.'
       },
-      sensitiveDataAccess: ['licensed_school_ebooks'],
-      auditRequirements: ['Audit resource uploads, signed downloads, and borrowing/return transitions.']
-    },
-    provisioningRequirements: {
-      templateId: 'logistics-elibrary',
-      templateVersion: '1.0.0',
-      legacyCompatibilityIds: ['feat_logistics_elibrary'],
-      requiresHumanApproval: false,
-      apiEndpoints: [
-        '/api/v1/logistics/library/resources',
-        '/api/v1/logistics/library/borrowings',
-        '/api/v1/logistics/library/download'
-      ]
-    },
-    acceptanceTests: [
-      'server/logistics/logisticsLibraryStorageService.test.ts',
-      'server/logistics/googleLogisticsStorageAdapters.test.ts',
-      'server/logistics/independentLogistics.test.ts',
-      'server/features/provisioningReadiness.test.ts'
-    ],
-    readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts', 'server/logistics/independentLogistics.test.ts'], 'Digital library catalogue, storage adapter, and borrowing implemented.'),
-      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Library configuration template validated.'),
-      databaseMigration: evidence(true, ['src/db/migrations/028_logistics_verified_providers.sql', 'src/db/migrations/038_logistics_complete_workflows.sql'], 'Migrations verified.'),
-      tenantIsolationTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Per-school storage namespace isolation verified.'),
-      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'School Instance IAM permissions enforced.'),
-      centralServiceIntegration: evidence(true, ['server/storage/centralStorage.test.ts', 'server/textbooks/centralTextbook.test.ts'], 'Consumes Central Storage & optional Central Textbooks.'),
-      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Independently provisionable verified.'),
-      failureHandlingTests: evidence(true, ['server/logistics/googleLogisticsStorageAdapters.test.ts'], 'Storage provider errors fail closed.'),
-      securityTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Checksum and path traversal protection verified.'),
-      acceptanceTests: evidence(true, ['server/logistics/logisticsLibraryStorageService.test.ts'], 'Acceptance suite passing.'),
-      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Production ready.')
-    },
-    defaultConfiguration: {
-      maxBorrowingDays: 14,
-      maxActiveLoansPerStudent: 5,
-      includeCentralApprovedTextbooks: true
-    },
-    validateConfiguration: makeStandardValidator('Digital Library', (obj, errors) => {
-      const days = Number(obj.maxBorrowingDays);
-      if (!Number.isInteger(days) || days < 1 || days > 180) {
-        errors.push('maxBorrowingDays must be an integer between 1 and 180.');
+      {
+        capabilityId: 'school_transport',
+        name: 'School Transport & Fleet Management',
+        description: 'School buses, routes, stops, student transport rosters, and transport incident records.',
+        defaultEnabled: false,
+        requiresExternalCredentials: false,
+        requiredCentralServices: [],
+        honestReadinessNote: 'Route/fleet operations are provisionable independently in degraded_route_management_only mode while live GPS remains deferred.'
+      },
+      {
+        capabilityId: 'central_vehicle_tracking_integration',
+        name: 'Central Vehicle Tracking & Live GPS Telemetry Integration',
+        description: 'Live GPS ingestion and real-time fleet tracking via central_vehicle_tracking.',
+        defaultEnabled: false,
+        requiresExternalCredentials: true,
+        requiredCentralServices: ['central_vehicle_tracking'],
+        honestReadinessNote:
+          'BLOCKED/DEFERRED: central_vehicle_tracking is planned_deferred. Disabled by default and fails closed if selected until central telemetry reaches operational readiness.'
       }
-    }),
-    honestLimitations: [
-      'Live cloud object uploads require configured Central Storage (GCS/Google Drive) credentials.'
-    ]
-  },
-
-  // F16 — Boarding & Hostel Management
-  {
-    code: 'F16',
-    canonicalId: 'boarding_hostel',
-    kind: 'school_feature',
-    name: 'Boarding & Hostel Management',
-    owner: 'Residential Campus Operations Domain',
-    owningApplicationId: 'app_curriculum_flow',
-    supportedApplications: ['app_curriculum_flow'],
-    responsibility:
-      'Consolidates boarding-house management, hostel records, room allocation, bed allocation with capacity enforcement, boarding student assignments, hostel roll-call attendance, and boarding operational records.',
-    capabilities: [
-      'boarding_house_management',
-      'hostel_records',
-      'room_allocation',
-      'bed_allocation_with_capacity_guards',
-      'boarding_student_assignments',
-      'hostel_attendance',
-      'boarding_operational_records'
     ],
-    optionalCapabilities: [],
-    version: '1.0.0',
+    childCapabilities: CAMPUS_LOGISTICS_CHILD_CAPABILITIES,
+    version: '2.0.0',
     declaredLifecycleStage: 'provisionable',
     publishedFlag: true,
     provisionableFlag: true,
@@ -2400,135 +2673,15 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
       crossTenantIsolation: 'forced_rls_tenant_scoped',
       sharedCrossSchoolPoolProhibited: true,
       databaseTables: [
+        'production.library_resources',
+        'production.library_categories',
+        'production.library_borrowing_records',
+        'production.library_access_logs',
         'production.hostels',
         'production.hostel_rooms',
         'production.hostel_beds',
         'production.hostel_allocations',
-        'production.hostel_roll_calls'
-      ],
-      requiredMigrations: [11, 12, 26, 38],
-      storageInfrastructure: 'none',
-      storageQuotaEnforced: false,
-      documentIsolationRules: ['Boarding assignments, exeats, and hostel roll calls are strictly school-local.']
-    },
-    iamRequirements: {
-      consumesSchoolInstanceIam: true,
-      independentAuthProhibited: true,
-      jobTitlesNeverGrantPermissions: true,
-      requiredRoles: ['housemaster', 'matron', 'principal', 'school_administrator'],
-      requiredPermissions: [
-        'boarding.hostels.read',
-        'boarding.hostels.manage',
-        'boarding.allocations.manage',
-        'boarding.rollcall.record'
-      ],
-      accessControlBoundaries: [
-        'Atomic bed capacity constraints prevent double-booking; all mutations scoped to tenant_id.'
-      ],
-      administrativeOperations: ['create_hostel_rooms', 'allocate_or_transfer_bed', 'approve_exeat_pass'],
-      readWritePermissions: {
-        read: ['boarding.hostels.read'],
-        write: ['boarding.hostels.manage', 'boarding.allocations.manage', 'boarding.rollcall.record']
-      },
-      sensitiveDataAccess: ['student_boarding_welfare_notes', 'exeat_authorizations'],
-      auditRequirements: ['Log bed allocations, transfers, hostel roll calls, and exeat approvals.']
-    },
-    provisioningRequirements: {
-      templateId: 'logistics-boarding-house',
-      templateVersion: '1.0.0',
-      legacyCompatibilityIds: ['feat_logistics_boarding_house'],
-      requiresHumanApproval: false,
-      apiEndpoints: [
-        '/api/v1/logistics/boarding/hostels',
-        '/api/v1/logistics/boarding/allocations',
-        '/api/v1/logistics/boarding/roll-calls'
-      ]
-    },
-    acceptanceTests: [
-      'server/logistics/independentLogistics.test.ts',
-      'server/logistics/logisticsRepository.test.ts',
-      'server/features/provisioningReadiness.test.ts'
-    ],
-    readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/logisticsRepository.test.ts'], 'Hostel, room, bed capacity, and roll-call workflows implemented.'),
-      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Boarding template validated.'),
-      databaseMigration: evidence(true, ['src/db/migrations/012_logistics_capacity_and_gate_idempotency.sql', 'src/db/migrations/026_boarding_transport_workflows.sql', 'src/db/migrations/038_logistics_complete_workflows.sql'], 'Migrations verified.'),
-      tenantIsolationTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Tenant isolation verified.'),
-      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes School Instance IAM.'),
-      centralServiceIntegration: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'No mandatory central service dependency.'),
-      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Independently provisionable verified.'),
-      failureHandlingTests: evidence(true, ['server/logistics/logisticsRepository.test.ts'], 'Over-capacity allocation rejected cleanly.'),
-      securityTests: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Role guards enforced.'),
-      acceptanceTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Acceptance suite passing.'),
-      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Production ready.')
-    },
-    defaultConfiguration: {
-      enforceStrictBedCapacity: true,
-      requireGuardianApprovalForExeat: true
-    },
-    validateConfiguration: makeStandardValidator('Boarding & Hostel Management', (obj, errors) => {
-      if (obj.enforceStrictBedCapacity === false) {
-        errors.push('enforceStrictBedCapacity must remain true.');
-      }
-    }),
-    honestLimitations: [
-      'Optional exeat notifications consume F13 (school_communications) when configured.'
-    ]
-  },
-
-  // F17 — School Transport & Fleet Management (Honest Readiness Gate on Central Vehicle Tracking)
-  {
-    code: 'F17',
-    canonicalId: 'school_transport',
-    kind: 'school_feature',
-    name: 'School Transport & Fleet Management',
-    owner: 'School Transport & Fleet Operations Domain',
-    owningApplicationId: 'app_curriculum_flow',
-    supportedApplications: ['app_curriculum_flow'],
-    responsibility:
-      'Consolidates school bus management, vehicle assignments, route management, bus stops, student transport assignments, transport operations, and transport incident records. Strictly separates school-owned transport configuration from Central Vehicle Tracking & Telemetry (which remains planned/deferred and readiness-gated).',
-    capabilities: [
-      'school_bus_management',
-      'vehicle_assignments',
-      'route_management',
-      'bus_stops_management',
-      'student_transport_assignments',
-      'transport_operations',
-      'transport_incident_records'
-    ],
-    optionalCapabilities: [
-      {
-        capabilityId: 'central_gps_telemetry_tracking',
-        name: 'Central GPS & Vehicle Telemetry Integration',
-        description: 'Live GPS ingestion and real-time vehicle tracking via central_vehicle_tracking.',
-        defaultEnabled: false,
-        requiresExternalCredentials: true,
-        requiredCentralServices: ['central_vehicle_tracking'],
-        honestReadinessNote:
-          'BLOCKED/DEFERRED: central_vehicle_tracking is planned/deferred. Live GPS telemetry cannot be marked operational or provisioned until the central telemetry service reaches operational readiness.'
-      }
-    ],
-    version: '1.0.0',
-    declaredLifecycleStage: 'provisionable',
-    publishedFlag: true,
-    provisionableFlag: true,
-    dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
-    optionalDependencies: ['school_communications'],
-    incompatibleWith: [],
-    centralServiceDependencies: [
-      {
-        serviceId: 'central_vehicle_tracking',
-        mode: 'conditional',
-        condition: 'Only when optional capability central_gps_telemetry_tracking (enableLiveGpsTelemetry: true) is requested.',
-        degradedBehaviorWhenUnavailable:
-          'School bus fleet, route definitions, stops, student assignments, and incident logging operate in explicit degraded_route_management_only mode while live GPS telemetry fails closed and is disclosed as deferred.'
-      }
-    ],
-    dataBoundary: {
-      dataOwnership: 'school_local',
-      crossTenantIsolation: 'forced_rls_tenant_scoped',
-      sharedCrossSchoolPoolProhibited: true,
-      databaseTables: [
+        'production.hostel_roll_calls',
         'production.transport_vehicles',
         'production.transport_routes',
         'production.transport_stops',
@@ -2536,20 +2689,31 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.transport_trips',
         'production.transport_incidents'
       ],
-      requiredMigrations: [11, 13, 26, 38, 50],
+      requiredMigrations: [11, 38],
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
-        'School vehicle registries, routes, stops, and student transport rosters remain strictly school-local.',
-        'Central GPS/telemetry infrastructure remains platform-owned under central_vehicle_tracking.'
+        'Every Campus Logistics child capability keeps school operational records strictly tenant-isolated under Forced RLS.',
+        'Central Storage (tenants/{tenantId}/digital-library/*) is required ONLY when the digital_library child capability is explicitly enabled.',
+        'Central Vehicle Tracking telemetry remains platform-owned and readiness-gated under central_vehicle_tracking_integration.'
       ]
     },
     iamRequirements: {
       consumesSchoolInstanceIam: true,
       independentAuthProhibited: true,
       jobTitlesNeverGrantPermissions: true,
-      requiredRoles: ['transport_manager', 'driver_attendant', 'principal', 'school_administrator'],
+      requiredRoles: ['librarian', 'housemaster', 'matron', 'transport_manager', 'driver_attendant', 'principal', 'school_administrator'],
       requiredPermissions: [
+        'logistics.config.read',
+        'logistics.config.manage',
+        'library.catalogue.read',
+        'library.resources.manage',
+        'library.borrowing.manage',
+        'library.access.download',
+        'boarding.hostels.read',
+        'boarding.hostels.manage',
+        'boarding.allocations.manage',
+        'boarding.rollcall.record',
         'transport.fleet.read',
         'transport.fleet.manage',
         'transport.routes.manage',
@@ -2557,22 +2721,53 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'transport.incidents.manage'
       ],
       accessControlBoundaries: [
-        'School fleet data isolated per tenantId; central telemetry consumption requires explicit central_vehicle_tracking entitlement & operational readiness.'
+        'All F15 child capabilities delegate authentication and RBAC strictly to F0 (school_instance_iam).',
+        'Parent entitlement for campus_logistics does NOT automatically activate any child capability; each child capability is authorized independently.'
       ],
-      administrativeOperations: ['manage_vehicles_and_routes', 'assign_students_to_routes', 'record_transport_incident'],
+      administrativeOperations: [
+        'configure_campus_logistics_capabilities',
+        'publish_library_resource',
+        'allocate_or_transfer_bed',
+        'manage_vehicles_and_routes'
+      ],
       readWritePermissions: {
-        read: ['transport.fleet.read'],
-        write: ['transport.fleet.manage', 'transport.routes.manage', 'transport.assignments.manage', 'transport.incidents.manage']
+        read: ['logistics.config.read', 'library.catalogue.read', 'boarding.hostels.read', 'transport.fleet.read'],
+        write: [
+          'logistics.config.manage',
+          'library.resources.manage',
+          'library.borrowing.manage',
+          'boarding.hostels.manage',
+          'boarding.allocations.manage',
+          'transport.fleet.manage',
+          'transport.routes.manage',
+          'transport.assignments.manage'
+        ]
       },
-      sensitiveDataAccess: ['student_pickup_stop_addresses', 'transport_incident_reports'],
-      auditRequirements: ['Log route changes, student transport reassignments, and transport incident reports.']
+      sensitiveDataAccess: ['licensed_school_ebooks', 'student_boarding_welfare_notes', 'student_pickup_stop_addresses'],
+      auditRequirements: ['Audit child capability enablement, library loans, bed allocations, exeat approvals, and transport incidents per tenant.']
     },
     provisioningRequirements: {
-      templateId: 'logistics-transportation',
-      templateVersion: '1.0.0',
-      legacyCompatibilityIds: ['feat_logistics_transportation'],
+      templateId: 'tpl_campus_logistics',
+      templateVersion: '2.0.0',
+      legacyCompatibilityIds: [
+        'feat_campus_logistics',
+        'digital_library',
+        'boarding_hostel',
+        'school_transport',
+        'feat_logistics_elibrary',
+        'feat_logistics_boarding_house',
+        'feat_logistics_transportation',
+        'feat_gps_telemetry'
+      ],
       requiresHumanApproval: false,
       apiEndpoints: [
+        '/api/v1/logistics/config',
+        '/api/v1/logistics/library/resources',
+        '/api/v1/logistics/library/borrowings',
+        '/api/v1/logistics/library/download',
+        '/api/v1/logistics/boarding/hostels',
+        '/api/v1/logistics/boarding/allocations',
+        '/api/v1/logistics/boarding/roll-calls',
         '/api/v1/logistics/transport/vehicles',
         '/api/v1/logistics/transport/routes',
         '/api/v1/logistics/transport/assignments',
@@ -2581,38 +2776,44 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
     },
     acceptanceTests: [
       'server/logistics/independentLogistics.test.ts',
-      'server/logistics/traccarGpsAdapter.test.ts',
+      'server/logistics/logisticsLibraryStorageService.test.ts',
       'server/logistics/logisticsRepository.test.ts',
+      'server/logistics/traccarGpsAdapter.test.ts',
       'server/features/provisioningReadiness.test.ts'
     ],
     readinessEvidence: {
-      functionalImplementation: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/traccarGpsAdapter.test.ts'], 'Route, vehicle, stop, and assignment operations implemented; GPS adapter tested but central service remains deferred.'),
-      configurationSchema: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Transport template validator enforcing honest telemetry mode.'),
-      databaseMigration: evidence(true, ['src/db/migrations/026_boarding_transport_workflows.sql', 'src/db/migrations/038_logistics_complete_workflows.sql', 'src/db/migrations/050_logistics_geofencing_and_qa_execution_engine.sql'], 'Migrations verified.'),
-      tenantIsolationTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Tenant isolation verified.'),
-      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes School Instance IAM.'),
-      centralServiceIntegration: evidence(true, ['server/sharedServices/registry.test.ts'], 'Explicitly gates central_vehicle_tracking as deferred rather than falsely claiming live GPS.'),
-      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts'], 'Provisioning without live GPS verified.'),
-      failureHandlingTests: evidence(true, ['server/logistics/traccarGpsAdapter.test.ts'], 'Unavailable GPS telemetry fails closed.'),
-      securityTests: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Tenant scoping verified.'),
-      acceptanceTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Core route & fleet tests passing.'),
-      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Route/fleet operations production-ready; live GPS telemetry explicitly gated/deferred.')
+      functionalImplementation: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/logisticsLibraryStorageService.test.ts', 'server/logistics/traccarGpsAdapter.test.ts'], 'Unified F15 Campus Logistics parent and independently configurable child capabilities implemented.'),
+      configurationSchema: evidence(true, ['src/data/canonicalSchoolFeatureCatalog.ts', 'src/data/remediatedFeatureTemplates.ts'], 'Parent and per-child validators enforce secret-free, independent configuration.'),
+      databaseMigration: evidence(true, ['src/db/migrations/011_campus_logistics_foundation.sql', 'src/db/migrations/038_logistics_complete_workflows.sql'], 'Base logistics migrations verified on disk; child migrations applied per selected capability.'),
+      tenantIsolationTests: evidence(true, ['server/logistics/independentLogistics.test.ts', 'server/logistics/logisticsLibraryStorageService.test.ts'], 'Tenant isolation verified across all logistics child domains.'),
+      iamIntegration: evidence(true, ['server/logistics/logisticsRoutes.test.ts'], 'Consumes F0 School Instance IAM.'),
+      centralServiceIntegration: evidence(true, ['server/storage/centralStorage.test.ts', 'server/sharedServices/registry.test.ts'], 'Child capabilities consume central_storage (digital_library) and gate deferred central_vehicle_tracking cleanly.'),
+      provisioningTests: evidence(true, ['server/features/provisioningReadiness.test.ts', 'server/cfipre/cfipreAcceptance.test.ts'], 'Independent child capability provisioning verified.'),
+      failureHandlingTests: evidence(true, ['server/logistics/logisticsRepository.test.ts', 'server/logistics/traccarGpsAdapter.test.ts'], 'Capacity, storage, and deferred telemetry fail-closed paths tested.'),
+      securityTests: evidence(true, ['server/logistics/logisticsRoutes.test.ts', 'server/logistics/logisticsLibraryStorageService.test.ts'], 'Role guards, checksum, and tenant scoping verified.'),
+      acceptanceTests: evidence(true, ['server/logistics/independentLogistics.test.ts'], 'Campus Logistics acceptance tests passing.'),
+      operationalReadiness: evidence(true, ['src/data/remediatedFeatureTemplates.ts'], 'Parent F15 and digital_library, boarding_hostel, school_transport child capabilities production-ready; central_vehicle_tracking_integration honestly readiness-gated.')
     },
     defaultConfiguration: {
-      telemetryMode: 'degraded_route_management_only',
-      enableLiveGpsTelemetry: false,
-      enforceVehicleSeatCapacity: true
+      enabledChildCapabilities: [],
+      requireExplicitChildActivation: true
     },
-    validateConfiguration: makeStandardValidator('School Transport & Fleet Management', (obj, errors) => {
-      if (obj.telemetryMode && !['degraded_route_management_only', 'central_vehicle_tracking'].includes(String(obj.telemetryMode))) {
-        errors.push('telemetryMode must be degraded_route_management_only or central_vehicle_tracking.');
-      }
-      if (obj.enforceVehicleSeatCapacity === false) {
-        errors.push('enforceVehicleSeatCapacity must remain true.');
+    validateConfiguration: makeStandardValidator('Campus Logistics (F15)', (obj, errors) => {
+      if (obj.enabledChildCapabilities !== undefined) {
+        if (!Array.isArray(obj.enabledChildCapabilities)) {
+          errors.push('enabledChildCapabilities must be an array of Campus Logistics child capability IDs.');
+        } else {
+          for (const cap of obj.enabledChildCapabilities) {
+            if (!isCampusLogisticsCapabilityId(String(cap))) {
+              errors.push(`Unsupported Campus Logistics child capability '${String(cap)}'.`);
+            }
+          }
+        }
       }
     }),
     honestLimitations: [
-      'Central Vehicle Tracking & Telemetry (central_vehicle_tracking) is planned/deferred; requesting enableLiveGpsTelemetry=true is rejected by the readiness gate until central telemetry is operational.'
+      'Selecting F15 (campus_logistics) alone does NOT automatically enable digital_library, boarding_hostel, school_transport, or central_vehicle_tracking_integration.',
+      'central_vehicle_tracking_integration is disabled by default and blocks until central_vehicle_tracking exits planned_deferred.'
     ]
   }
 ];
@@ -2730,25 +2931,37 @@ export const CANONICAL_FEATURE_SUITES: readonly CanonicalFeatureSuiteDefinition[
     name: 'Logistics Support Suite',
     version: '2.0.0',
     description:
-      'Campus logistics suite expanding cleanly into independent features: Gate Security & Guardian Pickup (F14), Digital Library (F15), Boarding & Hostel (F16), and School Transport (F17).',
+      'Campus logistics suite expanding strictly to canonical features Gate Security & Guardian Pickup (F14) and Campus Logistics (F15). F15 child capabilities (digital_library, boarding_hostel, school_transport, central_vehicle_tracking_integration) remain independently selectable and are never auto-activated without explicit selection.',
     owningApplicationId: 'app_curriculum_flow',
-    requiredFeatureIds: ['gate_security_pickup', 'digital_library', 'boarding_hostel', 'school_transport'],
+    requiredFeatureIds: ['gate_security_pickup', 'campus_logistics'],
     optionalFeatureIds: [],
     mandatoryFoundationId: CANONICAL_FOUNDATION_ID,
     dependencies: ['school_instance_iam', 'school_administration', 'student_guardian_management'],
     compatibilityRules: [
-      'Each logistics feature remains independently selectable outside the suite.',
-      'School Transport (F17) provisions in degraded_route_management_only mode while central_vehicle_tracking remains deferred.'
+      'Expands strictly to canonical feature IDs: gate_security_pickup (F14) and campus_logistics (F15).',
+      'F15 child capabilities (digital_library, boarding_hostel, school_transport, central_vehicle_tracking_integration) are independently selectable, independently entitled, and independently readiness-evaluable.',
+      'central_vehicle_tracking_integration is disabled by default and readiness-gated while central_vehicle_tracking remains planned_deferred.'
     ],
-    centralServiceRequirements: ['central_storage'],
+    centralServiceRequirements: [],
     provisioningConfiguration: {
       expandsToCanonicalFeaturesOnly: true,
       neverCreatesDuplicateImplementations: true,
-      defaultOptionalFeaturesEnabled: []
+      defaultOptionalFeaturesEnabled: [],
+      selectableChildCapabilities: {
+        campus_logistics: [
+          'digital_library',
+          'boarding_hostel',
+          'school_transport',
+          'central_vehicle_tracking_integration'
+        ]
+      },
+      defaultChildCapabilities: {
+        campus_logistics: []
+      }
     },
     readinessRequirements: [
-      'Requires central_storage entitlement for Digital Library (F15).',
-      'Live GPS telemetry remains explicitly readiness-gated because central_vehicle_tracking is planned/deferred.'
+      'central_storage entitlement is required only when digital_library child capability is selected.',
+      'Live GPS telemetry remains explicitly readiness-gated under central_vehicle_tracking_integration because central_vehicle_tracking is planned_deferred.'
     ]
   }
 ];
@@ -2813,7 +3026,7 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     version: '2.0.0',
     platformOwner: 'Curriculum Server Editorial & Content Governance Team',
     boundary: 'central_shared_service',
-    supportedConsumers: ['app_curriculum_flow', 'app_cbt_sovereign', 'curriculum_intelligence', 'question_bank_assessment', 'digital_library'],
+    supportedConsumers: ['app_curriculum_flow', 'app_cbt_sovereign', 'curriculum_intelligence', 'question_bank_assessment', 'campus_logistics'],
     authenticationMethod: 'Verified Tenant JWT / Signed Internal Service Token',
     tenantIdentificationAndAuthorization: 'Schools receive read-only access strictly to published/approved textbook versions verified by entitlement; editorial generation/publishing restricted to Central Platform Admin.',
     entitlementRequired: true,
@@ -2862,7 +3075,7 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     version: '1.0.0',
     platformOwner: 'Curriculum Server Cloud Infrastructure Team',
     boundary: 'central_shared_service',
-    supportedConsumers: ['app_curriculum_flow', 'app_cbt_sovereign', 'school_administration', 'student_guardian_management', 'cf_hr', 'lesson_planning_delivery', 'question_bank_assessment', 'academic_records_reporting', 'school_finance', 'gate_security_pickup', 'digital_library'],
+    supportedConsumers: ['app_curriculum_flow', 'app_cbt_sovereign', 'school_administration', 'student_guardian_management', 'cf_hr', 'lesson_planning_delivery', 'question_bank_assessment', 'academic_records_reporting', 'school_finance', 'gate_security_pickup', 'campus_logistics'],
     authenticationMethod: 'Verified Tenant JWT + Scoped Signed Object URLs',
     tenantIdentificationAndAuthorization: 'Enforces strict tenant prefix namespaces (tenants/{tenantId}/*), per-school quotas, checksums, malware scan hooks, and zero cross-school object visibility.',
     entitlementRequired: true,
@@ -2961,7 +3174,7 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     version: '1.0.0',
     platformOwner: 'Curriculum Server Platform Telemetry Team',
     boundary: 'central_shared_service',
-    supportedConsumers: ['app_curriculum_flow', 'school_transport'],
+    supportedConsumers: ['app_curriculum_flow', 'campus_logistics'],
     authenticationMethod: 'Verified Tenant JWT + Device Telemetry Ingestion Signature (Planned)',
     tenantIdentificationAndAuthorization: 'Planned tenant-isolated vehicle telemetry stream keyed by verified (tenant_id, application_instance_id, vehicle_id).',
     entitlementRequired: true,
@@ -2975,7 +3188,7 @@ export const CANONICAL_CENTRAL_SERVICES: readonly CanonicalCentralServiceDefinit
     healthStatus: 'not_ready',
     operationalStatus: 'planned_deferred',
     actuallyOperational: false,
-    failureBehavior: 'Fails closed with SERVICE_NOT_READY on consume/authorize; transport feature (F17) must remain in degraded_route_management_only mode.',
+    failureBehavior: 'Fails closed with SERVICE_NOT_READY on consume/authorize; F15 campus_logistics:school_transport operates in degraded_route_management_only mode while central_vehicle_tracking_integration remains blocked.',
     auditRequirements: ['Audit all telemetry authorization evaluations and future GPS ingestion streams.'],
     legacyFeatureIdsRetired: [],
     honestLimitationNote: 'PLANNED / DEFERRED: GPS ingestion, live telemetry storage, and fleet tracking are NOT yet operational.'
@@ -3049,7 +3262,7 @@ export const CANONICAL_APPLICATION_OWNERSHIP_MAP: readonly CanonicalApplicationO
       'central_hybrid_edge_sync',
       'central_vehicle_tracking'
     ],
-    notes: 'Primary multi-tenant school application owning F0 and F1-F17 with production-ready school-standard provisioning template.'
+    notes: 'Primary multi-tenant school application owning F0 and F1–F15 (16 canonical identities) with production-ready school-standard provisioning template.'
   },
   {
     appId: 'app_cbt_sovereign',
@@ -3594,15 +3807,25 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     migrationTreatment: 'Standardised as F13 (school_communications) consuming CMAG (central_messaging).',
     allowDirectIndependentProvisioning: false
   },
-  // F14–F17 — Campus Logistics
+  // F14–F15 — Gate Security & Campus Logistics (including retired F15–F17 legacy logistics IDs)
   {
     previousFeatureId: 'feat_logistics_support',
     previousSource: 'src/data/applicationRegistryData.ts',
     previousResponsibility: 'Monolithic umbrella Logistics Support (draft stub)',
-    canonicalDestinationId: 'gate_security_pickup',
+    canonicalDestinationId: 'campus_logistics',
     destinationKind: 'canonical_feature',
     action: 'deprecated_umbrella',
-    migrationTreatment: 'Deprecated monolithic umbrella; replaced by Logistics Support Suite expanding independently to F14, F15, F16, F17. Blocked from independent provisioning.',
+    migrationTreatment: 'Deprecated monolithic umbrella; replaced by Logistics Support Suite expanding strictly to F14 (gate_security_pickup) and F15 (campus_logistics) with independently selectable child capabilities. Blocked from independent provisioning.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_campus_logistics',
+    previousSource: 'server/cfipre/canonical15FeatureManifest.ts',
+    previousResponsibility: 'Legacy Campus Logistics alias',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'canonical_feature',
+    action: 'renamed',
+    migrationTreatment: 'Standardised as F15 (campus_logistics); child capabilities must be explicitly selected.',
     allowDirectIndependentProvisioning: false
   },
   {
@@ -3616,33 +3839,123 @@ export const RETIRED_FEATURE_CONSOLIDATION_MAP: readonly RetiredFeatureConsolida
     allowDirectIndependentProvisioning: false
   },
   {
+    previousFeatureId: 'digital_library',
+    previousSource: 'Legacy F1–F17 Canonical Feature Architecture (old F15)',
+    previousResponsibility: 'Digital Library & Learning Resources (retired top-level feature ID)',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'digital_library',
+    optionalCapabilityId: 'digital_library',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability digital_library. Existing installations migrate strictly to campus_logistics + [digital_library] without enabling other logistics capabilities.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'boarding_hostel',
+    previousSource: 'Legacy F1–F17 Canonical Feature Architecture (old F16)',
+    previousResponsibility: 'Boarding & Hostel Management (retired top-level feature ID)',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'boarding_hostel',
+    optionalCapabilityId: 'boarding_hostel',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability boarding_hostel. Existing installations migrate strictly to campus_logistics + [boarding_hostel] without enabling other logistics capabilities.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'school_transport',
+    previousSource: 'Legacy F1–F17 Canonical Feature Architecture (old F17)',
+    previousResponsibility: 'School Transport & Fleet Management (retired top-level feature ID)',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'school_transport',
+    optionalCapabilityId: 'school_transport',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability school_transport. Existing installations migrate strictly to campus_logistics + [school_transport] without enabling other logistics capabilities or live GPS telemetry.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
     previousFeatureId: 'feat_logistics_elibrary',
     previousSource: 'src/data/applicationRegistryData.ts & bundleArchitectureData.ts & remediatedFeatureTemplates.ts',
     previousResponsibility: 'Digital Library & Resource Repository',
-    canonicalDestinationId: 'digital_library',
-    destinationKind: 'canonical_feature',
-    action: 'renamed',
-    migrationTreatment: 'Standardised as F15 (digital_library).',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'digital_library',
+    optionalCapabilityId: 'digital_library',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability digital_library.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_library_management',
+    previousSource: 'server/cfipre/canonical15FeatureManifest.ts',
+    previousResponsibility: 'Legacy Library Management alias',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'digital_library',
+    optionalCapabilityId: 'digital_library',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability digital_library.',
     allowDirectIndependentProvisioning: false
   },
   {
     previousFeatureId: 'feat_logistics_boarding_house',
     previousSource: 'src/data/applicationRegistryData.ts & bundleArchitectureData.ts & remediatedFeatureTemplates.ts',
     previousResponsibility: 'Boarding House & Hostel Management',
-    canonicalDestinationId: 'boarding_hostel',
-    destinationKind: 'canonical_feature',
-    action: 'renamed',
-    migrationTreatment: 'Standardised as F16 (boarding_hostel).',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'boarding_hostel',
+    optionalCapabilityId: 'boarding_hostel',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability boarding_hostel.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_hostel_boarding',
+    previousSource: 'server/cfipre/canonical15FeatureManifest.ts',
+    previousResponsibility: 'Legacy Hostel & Boarding alias',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'boarding_hostel',
+    optionalCapabilityId: 'boarding_hostel',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability boarding_hostel.',
     allowDirectIndependentProvisioning: false
   },
   {
     previousFeatureId: 'feat_logistics_transportation',
     previousSource: 'src/data/applicationRegistryData.ts & bundleArchitectureData.ts & remediatedFeatureTemplates.ts',
     previousResponsibility: 'Transportation & Route Management',
-    canonicalDestinationId: 'school_transport',
-    destinationKind: 'canonical_feature',
-    action: 'renamed',
-    migrationTreatment: 'Standardised as F17 (school_transport) with readiness-gated Central Vehicle Tracking contract.',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'school_transport',
+    optionalCapabilityId: 'school_transport',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability school_transport.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_school_transport',
+    previousSource: 'server/cfipre/canonical15FeatureManifest.ts',
+    previousResponsibility: 'Legacy School Transport alias',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'school_transport',
+    optionalCapabilityId: 'school_transport',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability school_transport.',
+    allowDirectIndependentProvisioning: false
+  },
+  {
+    previousFeatureId: 'feat_gps_telemetry',
+    previousSource: 'server/cfipre/canonical15FeatureManifest.ts',
+    previousResponsibility: 'Legacy GPS & Vehicle Telemetry alias',
+    canonicalDestinationId: 'campus_logistics',
+    destinationKind: 'child_capability',
+    childCapabilityId: 'central_vehicle_tracking_integration',
+    optionalCapabilityId: 'central_vehicle_tracking_integration',
+    action: 'consolidated_child_capability',
+    migrationTreatment: 'Consolidated into F15 (campus_logistics) child capability central_vehicle_tracking_integration (disabled by default; readiness-gated on central_vehicle_tracking).',
     allowDirectIndependentProvisioning: false
   },
   // 4 Platform Services Migrated Out of School Feature Registry to Central Shared Services
@@ -3712,8 +4025,18 @@ const RETIRED_FEATURE_MAP = new Map<string, RetiredFeatureConsolidationEntry>(
   RETIRED_FEATURE_CONSOLIDATION_MAP.map(e => [e.previousFeatureId, e])
 );
 
+const CAMPUS_LOGISTICS_CHILD_MAP = new Map<CampusLogisticsCapabilityId, CanonicalChildCapabilityDefinition>(
+  CAMPUS_LOGISTICS_CHILD_CAPABILITIES.map(c => [c.capabilityId, c])
+);
+
 export function getCanonicalFeatureDefinition(id: string): CanonicalFeatureDefinition | undefined {
   return CANONICAL_FEATURE_MAP.get(id as CanonicalFeatureOrFoundationId);
+}
+
+export function getCampusLogisticsChildCapability(
+  id: string
+): CanonicalChildCapabilityDefinition | undefined {
+  return CAMPUS_LOGISTICS_CHILD_MAP.get(id as CampusLogisticsCapabilityId);
 }
 
 export function getCanonicalFeatureSuite(id: string): CanonicalFeatureSuiteDefinition | undefined {
@@ -3732,15 +4055,7 @@ export function getRetiredFeatureConsolidation(id: string): RetiredFeatureConsol
   return RETIRED_FEATURE_MAP.get(id);
 }
 
-export interface CanonicalIdResolution {
-  inputId: string;
-  found: boolean;
-  canonicalId: CanonicalFeatureOrFoundationId | CanonicalCentralServiceId | null;
-  destinationKind: 'foundation' | 'canonical_feature' | 'optional_capability' | 'central_service' | 'unknown';
-  optionalCapabilityId?: string;
-  wasRetiredAlias: boolean;
-  consolidationEntry?: RetiredFeatureConsolidationEntry;
-}
+export type { CanonicalIdResolution };
 
 export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResolution {
   const trimmed = inputId.trim();
@@ -3750,7 +4065,8 @@ export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResoluti
       found: true,
       canonicalId: CANONICAL_FOUNDATION_ID,
       destinationKind: 'foundation',
-      wasRetiredAlias: false
+      wasRetiredAlias: false,
+      independentProvisioningProhibited: false
     };
   }
   if (CANONICAL_FEATURE_MAP.has(trimmed as CanonicalFeatureOrFoundationId)) {
@@ -3759,7 +4075,8 @@ export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResoluti
       found: true,
       canonicalId: trimmed as CanonicalFeatureOrFoundationId,
       destinationKind: 'canonical_feature',
-      wasRetiredAlias: false
+      wasRetiredAlias: false,
+      independentProvisioningProhibited: false
     };
   }
   if (CANONICAL_CENTRAL_SERVICE_MAP.has(trimmed as CanonicalCentralServiceId)) {
@@ -3768,18 +4085,28 @@ export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResoluti
       found: true,
       canonicalId: trimmed as CanonicalCentralServiceId,
       destinationKind: 'central_service',
-      wasRetiredAlias: false
+      wasRetiredAlias: false,
+      independentProvisioningProhibited: true,
+      compatibilityWarning: `'${trimmed}' is a platform-owned Central Shared Service and cannot be independently provisioned as a school feature.`
     };
   }
   const retired = RETIRED_FEATURE_MAP.get(trimmed);
   if (retired) {
+    const childSuffix = retired.childCapabilityId
+      ? ` (child capability '${retired.childCapabilityId}')`
+      : retired.optionalCapabilityId
+        ? ` (optional capability '${retired.optionalCapabilityId}')`
+        : '';
     return {
       inputId: trimmed,
       found: true,
       canonicalId: retired.canonicalDestinationId,
       destinationKind: retired.destinationKind,
-      optionalCapabilityId: retired.optionalCapabilityId,
+      ...(retired.childCapabilityId ? { childCapabilityId: retired.childCapabilityId } : {}),
+      ...(retired.optionalCapabilityId ? { optionalCapabilityId: retired.optionalCapabilityId } : {}),
       wasRetiredAlias: true,
+      independentProvisioningProhibited: true,
+      compatibilityWarning: `Legacy identifier '${trimmed}' is retired and prohibited from independent provisioning; resolves to canonical destination '${retired.canonicalDestinationId}'${childSuffix}.`,
       consolidationEntry: retired
     };
   }
@@ -3788,7 +4115,8 @@ export function resolveToCanonicalIdentity(inputId: string): CanonicalIdResoluti
     found: false,
     canonicalId: null,
     destinationKind: 'unknown',
-    wasRetiredAlias: false
+    wasRetiredAlias: false,
+    independentProvisioningProhibited: true
   };
 }
 
@@ -3885,6 +4213,65 @@ export function evaluateCanonicalFeatureEvidenceReadiness(
   };
 }
 
+/**
+ * Independent evidence-based readiness evaluation for an F15 Campus Logistics child capability.
+ * Never inherits readiness automatically from parent campus_logistics or sibling capabilities.
+ */
+export function evaluateChildCapabilityEvidenceReadiness(
+  capability: CanonicalChildCapabilityDefinition
+): DerivedChildCapabilityReadiness {
+  const ev = capability.readinessEvidence;
+  const missingEvidenceKeys: string[] = [];
+  const blockingReasons: string[] = [];
+
+  for (const key of EVIDENCE_KEYS) {
+    const item = ev[key];
+    if (!item || !item.verified || item.artifacts.length === 0) {
+      missingEvidenceKeys.push(key);
+      blockingReasons.push(
+        `Child capability '${capability.capabilityId}' missing verified readiness evidence for '${key}'${item?.notes ? ` (${item.notes})` : ''}.`
+      );
+    }
+  }
+
+  for (const cdep of capability.centralServiceDependencies) {
+    if (cdep.mode === 'mandatory') {
+      const svc = getCanonicalCentralServiceDefinition(cdep.serviceId);
+      if (!svc || !svc.actuallyOperational || svc.operationalStatus === 'planned_deferred') {
+        blockingReasons.push(
+          `Child capability '${capability.capabilityId}' requires central service '${cdep.serviceId}', which is '${svc?.operationalStatus ?? 'unknown'}' and not operational.`
+        );
+      }
+    }
+  }
+
+  let derivedLifecycleStage: CanonicalFeatureLifecycleStage = 'registered';
+  if (capability.operationalStatus === 'readiness_gated_deferred') {
+    derivedLifecycleStage = 'implemented';
+  } else if (missingEvidenceKeys.length === 0 && blockingReasons.length === 0) {
+    derivedLifecycleStage = 'provisionable';
+  } else if (ev.functionalImplementation.verified) {
+    derivedLifecycleStage = 'implemented';
+  }
+
+  const productionReady = missingEvidenceKeys.length === 0 && blockingReasons.length === 0 && capability.operationalStatus === 'provisionable';
+
+  return {
+    parentFeatureId: capability.parentFeatureId,
+    capabilityId: capability.capabilityId,
+    operationalStatus: capability.operationalStatus,
+    derivedLifecycleStage,
+    productionReady,
+    productionProvisioningAllowed: productionReady,
+    evidenceScore: {
+      verified: EVIDENCE_KEYS.length - missingEvidenceKeys.length,
+      total: EVIDENCE_KEYS.length
+    },
+    missingEvidenceKeys,
+    blockingReasons: [...new Set(blockingReasons)]
+  };
+}
+
 export function validateCanonicalFeatureConfiguration(
   featureId: string,
   settings: unknown
@@ -3896,9 +4283,244 @@ export function validateCanonicalFeatureConfiguration(
   return def.validateConfiguration(settings);
 }
 
+export function validateCampusLogisticsChildConfiguration(
+  capabilityId: string,
+  settings: unknown
+): CanonicalFeatureConfigValidationResult {
+  const cap = getCampusLogisticsChildCapability(capabilityId);
+  if (!cap) {
+    return { valid: false, errors: [`Unsupported Campus Logistics child capability '${capabilityId}'.`] };
+  }
+  return cap.validateConfiguration(settings);
+}
+
+/**
+ * Authoritative Parent + Child Feature Entitlement Evaluator.
+ *
+ * Enforces:
+ *  1. Legacy entitlements (e.g. digital_library, boarding_hostel, school_transport, feat_logistics_*)
+ *     resolve strictly to parent 'campus_logistics' + ONLY the matching child capability.
+ *  2. Entitlement to parent 'campus_logistics' alone does NOT auto-activate any child capability.
+ *  3. Each child capability is checked independently; unentitled child capabilities cannot activate.
+ *  4. Unentitled requested parent features are denied cleanly.
+ */
+export function evaluateCanonicalFeatureEntitlements(
+  request: FeatureEntitlementEvaluationRequest
+): FeatureEntitlementEvaluationResult {
+  const entitledFeaturesSet = new Set<CanonicalFeatureOrFoundationId>();
+  const entitledChildCapsSet = new Set<CampusLogisticsCapabilityId>();
+  const legacyChildSources = new Map<CampusLogisticsCapabilityId, string[]>();
+  const legacyEntitlementMigrations: FeatureEntitlementEvaluationResult['legacyEntitlementMigrations'] = [];
+  const errors: string[] = [];
+
+  for (const rawGrant of request.entitledFeatures) {
+    const res = resolveToCanonicalIdentity(rawGrant);
+    if (!res.found || !res.canonicalId || res.destinationKind === 'central_service') {
+      continue;
+    }
+    const fid = res.canonicalId as CanonicalFeatureOrFoundationId;
+    entitledFeaturesSet.add(fid);
+    if (res.wasRetiredAlias) {
+      legacyEntitlementMigrations.push({
+        legacyFeatureId: res.inputId,
+        canonicalFeatureId: fid,
+        ...(res.childCapabilityId ? { childCapabilityId: res.childCapabilityId } : {}),
+        warning: res.compatibilityWarning || `Legacy entitlement '${res.inputId}' migrated to '${fid}'.`
+      });
+    }
+    if (res.childCapabilityId) {
+      entitledChildCapsSet.add(res.childCapabilityId);
+      const list = legacyChildSources.get(res.childCapabilityId) ?? [];
+      if (!list.includes(res.inputId)) list.push(res.inputId);
+      legacyChildSources.set(res.childCapabilityId, list);
+    }
+  }
+
+  for (const rawChild of request.entitledChildCapabilities?.campus_logistics ?? []) {
+    const trimmed = rawChild.trim();
+    if (isCampusLogisticsCapabilityId(trimmed)) {
+      entitledChildCapsSet.add(trimmed);
+      entitledFeaturesSet.add('campus_logistics');
+    }
+  }
+
+  const requestedCanonicalFeatures = new Set<CanonicalFeatureOrFoundationId>();
+  const requestedChildCaps = new Set<CampusLogisticsCapabilityId>();
+  const deniedFeatures: FeatureEntitlementEvaluationResult['deniedFeatures'] = [];
+  const deniedChildCapabilities: FeatureEntitlementEvaluationResult['deniedChildCapabilities'] = [];
+
+  for (const rawReq of request.requestedFeatures) {
+    const res = resolveToCanonicalIdentity(rawReq);
+    if (!res.found || !res.canonicalId || res.destinationKind === 'central_service') {
+      const reason = `Requested feature '${rawReq}' is not a valid canonical school feature.`;
+      deniedFeatures.push({ inputId: rawReq, canonicalId: res.canonicalId, reason });
+      errors.push(reason);
+      continue;
+    }
+    const fid = res.canonicalId as CanonicalFeatureOrFoundationId;
+    requestedCanonicalFeatures.add(fid);
+    if (res.childCapabilityId) {
+      requestedChildCaps.add(res.childCapabilityId);
+    }
+  }
+
+  for (const rawChildReq of request.requestedCampusLogisticsCapabilities ?? []) {
+    const trimmed = rawChildReq.trim();
+    if (!isCampusLogisticsCapabilityId(trimmed)) {
+      const reason = `Unsupported Campus Logistics child capability '${trimmed}'.`;
+      deniedChildCapabilities.push({ parentFeatureId: 'campus_logistics', capabilityId: trimmed, reason });
+      errors.push(reason);
+      continue;
+    }
+    requestedCanonicalFeatures.add('campus_logistics');
+    requestedChildCaps.add(trimmed);
+  }
+
+  const activatedFeatures: CanonicalFeatureOrFoundationId[] = [];
+  for (const fid of requestedCanonicalFeatures) {
+    if (fid === CANONICAL_FOUNDATION_ID || entitledFeaturesSet.has(fid)) {
+      activatedFeatures.push(fid);
+    } else {
+      const reason = `School is not entitled to feature '${fid}'.`;
+      deniedFeatures.push({ inputId: fid, canonicalId: fid, reason });
+      errors.push(reason);
+    }
+  }
+
+  const activatedCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
+  const childCapabilityStatuses: ChildCapabilityEntitlementStatus[] = [];
+
+  for (const capId of CAMPUS_LOGISTICS_CAPABILITY_IDS) {
+    const requested = requestedChildCaps.has(capId);
+    const entitled = entitledFeaturesSet.has('campus_logistics') && entitledChildCapsSet.has(capId);
+    let activated = false;
+    let blockingReason: string | undefined;
+
+    if (requested) {
+      if (!entitledFeaturesSet.has('campus_logistics')) {
+        blockingReason = `School lacks parent entitlement for 'campus_logistics' required by child capability '${capId}'.`;
+        deniedChildCapabilities.push({ parentFeatureId: 'campus_logistics', capabilityId: capId, reason: blockingReason });
+        errors.push(blockingReason);
+      } else if (!entitledChildCapsSet.has(capId)) {
+        blockingReason = `School is not entitled to Campus Logistics child capability '${capId}' (parent 'campus_logistics' entitlement alone never auto-activates child capabilities).`;
+        deniedChildCapabilities.push({ parentFeatureId: 'campus_logistics', capabilityId: capId, reason: blockingReason });
+        errors.push(blockingReason);
+      } else {
+        activated = true;
+        activatedCampusLogisticsCapabilities.push(capId);
+      }
+    }
+
+    childCapabilityStatuses.push({
+      parentFeatureId: 'campus_logistics',
+      capabilityId: capId,
+      requested,
+      entitled,
+      activated,
+      resolvedFromLegacyIds: legacyChildSources.get(capId) ?? [],
+      ...(blockingReason ? { blockingReason } : {})
+    });
+  }
+
+  return {
+    allowed: errors.length === 0 && deniedFeatures.length === 0 && deniedChildCapabilities.length === 0,
+    normalizedEntitledFeatures: [...entitledFeaturesSet],
+    normalizedEntitledCampusLogisticsCapabilities: [...entitledChildCapsSet],
+    activatedFeatures,
+    activatedCampusLogisticsCapabilities,
+    deniedFeatures,
+    deniedChildCapabilities,
+    childCapabilityStatuses,
+    legacyEntitlementMigrations,
+    errors: [...new Set(errors)]
+  };
+}
+
+export interface QuestionBankContentProvisioningFeatureSpec {
+  readonly featureId: 'school_question_bank_content_provisioning';
+  readonly displayName: 'Question Bank & Content Provisioning';
+  readonly parentCanonicalFeatureId: 'question_bank_assessment';
+  readonly defaultEnabled: false;
+  readonly optional: true;
+  readonly supportedModes: readonly ['school_owned_textbooks', 'central_ai_textbook_bank'];
+  readonly mutuallyExclusiveModes: true;
+  readonly supportedStorageArrangements: readonly ['none', 'additional_managed_storage', 'school_owned_external_backup'];
+  readonly requiredMigrations: readonly number[];
+  readonly apiPrefix: '/api/v1/question-bank/provisioning';
+}
+
+export const QUESTION_BANK_CONTENT_PROVISIONING_FEATURE_SPEC: QuestionBankContentProvisioningFeatureSpec = {
+  featureId: 'school_question_bank_content_provisioning',
+  displayName: 'Question Bank & Content Provisioning',
+  parentCanonicalFeatureId: 'question_bank_assessment',
+  defaultEnabled: false,
+  optional: true,
+  supportedModes: ['school_owned_textbooks', 'central_ai_textbook_bank'],
+  mutuallyExclusiveModes: true,
+  supportedStorageArrangements: ['none', 'additional_managed_storage', 'school_owned_external_backup'],
+  requiredMigrations: [35, 51, 54, 67, 68],
+  apiPrefix: '/api/v1/question-bank/provisioning'
+} as const;
+
+export function validateQuestionBankContentProvisioningConfig(
+  config: unknown
+): CanonicalFeatureConfigValidationResult {
+  const errors: string[] = [];
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    return { valid: false, errors: ['Question Bank & Content Provisioning configuration must be an object.'] };
+  }
+  const obj = config as Record<string, unknown>;
+  const secretKeyPattern = /(password|secret|apikey|api_key|privatekey|private_key|access_token|refresh_token|bearer)/i;
+  for (const key of Object.keys(obj)) {
+    if (secretKeyPattern.test(key)) {
+      errors.push(`Question Bank & Content Provisioning configuration must not embed secret key '${key}'.`);
+    }
+  }
+  const enabled = obj.enabled === true;
+  if (obj.sourceMode !== undefined) {
+    if (obj.sourceMode !== 'school_owned_textbooks' && obj.sourceMode !== 'central_ai_textbook_bank') {
+      errors.push(
+        `Invalid sourceMode '${String(obj.sourceMode)}'. Must be mutually exclusive 'school_owned_textbooks' or 'central_ai_textbook_bank'.`
+      );
+    }
+  } else if (enabled) {
+    errors.push('Enabled Question Bank & Content Provisioning requires an explicit sourceMode.');
+  }
+  if (Array.isArray(obj.sourceModes) && obj.sourceModes.length > 1) {
+    errors.push('Primary content-source modes are mutually exclusive; a school cannot select both Mode A and Mode B simultaneously.');
+  }
+  if (obj.storageArrangement !== undefined) {
+    if (
+      obj.storageArrangement !== 'none' &&
+      obj.storageArrangement !== 'additional_managed_storage' &&
+      obj.storageArrangement !== 'school_owned_external_backup'
+    ) {
+      errors.push(`Invalid storageArrangement '${String(obj.storageArrangement)}'.`);
+    }
+  }
+  if (enabled && obj.sourceMode === 'school_owned_textbooks' && obj.storageArrangement === 'additional_managed_storage') {
+    const storageEntitlement = obj.managedStorageEntitlement as Record<string, unknown> | undefined;
+    if (!storageEntitlement || storageEntitlement.costAcknowledged !== true) {
+      errors.push('Additional managed textbook storage requires explicit proprietor cost and entitlement acknowledgement.');
+    }
+  }
+  if (enabled && obj.sourceMode === 'central_ai_textbook_bank') {
+    const aiEntitlement = obj.aiEntitlement as Record<string, unknown> | undefined;
+    if (aiEntitlement && aiEntitlement.maxTotalInitialQuestions !== undefined) {
+      const cap = Number(aiEntitlement.maxTotalInitialQuestions);
+      if (!Number.isInteger(cap) || cap < 1 || cap > 2000) {
+        errors.push('aiEntitlement.maxTotalInitialQuestions must be an integer between 1 and 2000.');
+      }
+    }
+  }
+  return { valid: errors.length === 0, errors };
+}
+
 export const CANONICAL_ARCHITECTURE_SUMMARY = {
   mandatoryFoundationCount: 1,
   canonicalSchoolFeatureCount: CANONICAL_SCHOOL_FEATURE_IDS.length,
+  totalActiveCanonicalCount: 1 + CANONICAL_SCHOOL_FEATURE_IDS.length,
+  campusLogisticsChildCapabilityCount: CAMPUS_LOGISTICS_CAPABILITY_IDS.length,
   canonicalSuiteCount: CANONICAL_FEATURE_SUITE_IDS.length,
   canonicalCentralServiceCount: CANONICAL_CENTRAL_SERVICE_IDS.length,
   canonicalApplicationCount: CANONICAL_APPLICATION_IDS.length,

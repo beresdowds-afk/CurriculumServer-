@@ -9,6 +9,7 @@ import { CurriculumExplorerTab } from '../../../src/components/CurriculumExplore
 import { LessonApprovalChainTab } from '../../../src/components/LessonApprovalChainTab';
 import { TeacherDeliveryTrackerTab } from '../../../src/components/TeacherDeliveryTrackerTab';
 import { AssessmentSuiteUnavailable } from '../../../src/components/AssessmentSuiteUnavailable';
+import { QuestionBankProvisioningWorkspace } from '../../../src/components/QuestionBankProvisioningWorkspace';
 import { RemedialEvidenceWorkspace } from '../../../src/components/RemedialEvidenceWorkspace';
 import { TaughtAssessmentTab } from '../../../src/components/TaughtAssessmentTab';
 import { AcademicRecordsWorkspace } from '../../../src/components/AcademicRecordsWorkspace';
@@ -557,8 +558,17 @@ const handleHash = () => {
               />
             )}
 
-            {(activeTab === 'question_bank' || activeTab === 'secure_examination') && (
-              activeTab === 'secure_examination' && isReusableFeatureActive('secure_cbt_lockdown') && instanceId ? (
+            {activeTab === 'question_bank' && (
+              <QuestionBankProvisioningWorkspace
+                instanceId={instanceId}
+                schoolId={schoolId}
+                schoolName={schoolBrand.schoolName}
+                userRole={currentUser.role}
+              />
+            )}
+
+            {activeTab === 'secure_examination' && (
+              isReusableFeatureActive('secure_cbt_lockdown') && instanceId ? (
                 <SecureCbtLockdownWorkspace
                   instanceId={instanceId}
                   schoolId={schoolId}

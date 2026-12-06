@@ -24,9 +24,9 @@ Customer Request
 ## 2. Module Ownership & File Architecture
 | Module | Responsibility | Implementation |
 |---|---|---|
-| Shared Contracts | Canonical types for F0 + F1–F15, contracts, scripts, migrations, gates | `packages/shared-types/src/cfipre.ts` |
-| Modules 1–6 | Applications, 15-Feature Map, F1–F17 Refactoring Manifest, NL Discovery, Dependencies, Conflicts, Templates | `server/cfipre/canonical15FeatureManifest.ts` |
-| Modules 7–10 | Shared Services, Evidence Freshness Readiness, IIAPE Delegation, Secret-Manager-Only Config | `server/cfipre/readinessAndConfigService.ts` |
+| Shared Contracts | Single authoritative F0–F15 contracts, F15 child capabilities, contracts, scripts, migrations, gates | `packages/shared-types/src/canonicalSchoolFeatureArchitecture.ts`, `packages/shared-types/src/cfipre.ts` |
+| Modules 1–6 | Applications, F0–F15 Inventory, Historical F1–F17 Compatibility Manifest, NL Discovery, Dependencies, Conflicts, Templates | `server/cfipre/canonical15FeatureManifest.ts` |
+| Modules 7–10 | Shared Services, Independent Feature & F15 Child Readiness, Evidence Freshness, IIAPE Delegation, Secret-Manager-Only Config | `server/cfipre/readinessAndConfigService.ts` |
 | Part 6 | Allowlisted Shell Script Execution Registry & Orchestrator | `server/cfipre/scriptExecutionRegistry.ts` |
 | Part 7 | Single-Engine PostgreSQL Migration Planner, Target Precedence & Forced-RLS Verification | `server/cfipre/migrationOrchestrationService.ts` |
 | Modules 11–15 | Immutable Contracts, PIAM Binding, Activation Gates, CF-HR Audit, Reconciliation | `server/cfipre/provisioningEngine.ts` |

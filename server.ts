@@ -21,6 +21,9 @@ import { createTextbookGovernanceRouter } from './server/textbooks/textbookGover
 import { InstanceQuestionBankService } from './server/questionBank/instanceQuestionBankService';
 import { InstanceQuestionBankError } from './server/questionBank/instanceQuestionBankRepository';
 import { createQuestionBankRouter } from './server/questionBank/routes';
+import { QuestionBankProvisioningService } from './server/questionBank/questionBankProvisioningService';
+import { createQuestionBankProvisioningRouter } from './server/questionBank/questionBankProvisioningRoutes';
+import { CentralStorageService } from './server/storage/centralStorageService';
 import { createSchoolAssessmentRouter } from './server/assessments/routes';
 import { PostgresSchoolAssessmentRepository } from './server/assessments/assessmentRepository';
 import { CentralTextbookRetrievalAdapter } from './server/assessments/centralTextbookRetrievalAdapter';
@@ -3361,6 +3364,29 @@ app.use(
   '/api/v1',
   createSchoolAssessmentRouter({
     getPool: () => postgresRuntime.getPool(),
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+let questionBankProvisioningServiceSingleton: QuestionBankProvisioningService | null = null;
+const getQuestionBankProvisioningService = () => {
+  if (!questionBankProvisioningServiceSingleton) {
+    const pool = postgresRuntime.getPool();
+    questionBankProvisioningServiceSingleton = new QuestionBankProvisioningService({
+      pool,
+      questionBankService: getInstanceQuestionBankService(),
+      centralStorageService: new CentralStorageService(pool),
+      getSchoolAssessmentRuntime
+    });
+  }
+  return questionBankProvisioningServiceSingleton;
+};
+
+app.use(
+  '/api/v1',
+  createQuestionBankProvisioningRouter({
+    getService: getQuestionBankProvisioningService,
     auth: authorizationMiddleware,
     rateLimiter: questionBankRateLimiter
   })
