@@ -7,6 +7,7 @@ import {
 } from '../db/tenantContext';
 import { ServerSecretVault } from '../storageAndDatabaseManager';
 import { MessagingProviderRegistry, currentDeploymentEnvironment } from './providers';
+import { recordIdempotentCmagUsage } from './cmagCommercialUsageBridge';
 import type {
   CmagMessageEnvelope,
   DeploymentEnvironment,
@@ -1395,27 +1396,22 @@ export class CmagDeliveryEngine {
         ]
       );
 
-      await client.query(
-        `INSERT INTO production.cmag_usage_records (
-           tenant_id, application_id, usage_date, channel, classification,
-           sent_count, failed_count, cost_minor, currency
-         ) VALUES ($1, $2, CURRENT_DATE, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (tenant_id, application_id, usage_date, channel, classification) DO UPDATE SET
-           sent_count = production.cmag_usage_records.sent_count + EXCLUDED.sent_count,
-           failed_count = production.cmag_usage_records.failed_count + EXCLUDED.failed_count,
-           cost_minor = production.cmag_usage_records.cost_minor + EXCLUDED.cost_minor,
-           updated_at = now()`,
-        [
-          tenantId,
-          claimed.row.application_id || 'app_curriculum_flow',
-          claimed.row.channel,
-          claimed.row.classification || 'transactional',
-          outcome.accepted ? 1 : 0,
-          nextStatus === 'failed' ? 1 : 0,
-          outcome.estimatedCostMinor ?? 0,
-          outcome.currency || 'NGN'
-        ]
-      );
+      await recordIdempotentCmagUsage(client, {
+        tenantId,
+        applicationId: claimed.row.application_id || 'app_curriculum_flow',
+        outboxId: claimed.row.id,
+        providerId: usedProviderId,
+        providerMessageId: outcome.providerMessageId ?? null,
+        channel: claimed.row.channel,
+        classification: claimed.row.classification || 'transactional',
+        phase: nextStatus === 'failed' ? 'failed' : 'dispatched',
+        sentDelta: outcome.accepted ? 1 : 0,
+        deliveredDelta: 0,
+        failedDelta: nextStatus === 'failed' ? 1 : 0,
+        providerCostMinor: outcome.estimatedCostMinor ?? 0,
+        currency: outcome.currency || 'NGN',
+        idempotencyKey: `cmag:${tenantId}:${claimed.row.id}:${nextStatus === 'failed' ? 'failed' : 'dispatched'}:${claimed.attempt}`
+      });
 
       await this.updateCircuitHealth(client, usedProviderId, claimed.row.channel, outcome);
 
@@ -1652,15 +1648,22 @@ export class CmagDeliveryEngine {
           );
         }
         if (event.lifecycleState === 'delivered') {
-          await client.query(
-            `INSERT INTO production.cmag_usage_records (
-               tenant_id, application_id, usage_date, channel, classification, delivered_count
-             ) VALUES ($1, $2, CURRENT_DATE, $3, $4, 1)
-             ON CONFLICT (tenant_id, application_id, usage_date, channel, classification) DO UPDATE SET
-               delivered_count = production.cmag_usage_records.delivered_count + 1,
-               updated_at = now()`,
-            [row.tenant_id, row.application_id || 'app_curriculum_flow', row.channel, row.classification || 'transactional']
-          );
+          await recordIdempotentCmagUsage(client, {
+            tenantId: row.tenant_id,
+            applicationId: row.application_id || 'app_curriculum_flow',
+            outboxId: row.id,
+            providerId: providerId,
+            providerMessageId: event.providerMessageId ?? null,
+            channel: row.channel,
+            classification: row.classification || 'transactional',
+            phase: 'delivered',
+            sentDelta: 0,
+            deliveredDelta: 1,
+            failedDelta: 0,
+            providerCostMinor: 0,
+            currency: 'NGN',
+            idempotencyKey: `cmag:${row.tenant_id}:${row.id}:delivered:${event.providerMessageId || event.providerEventId || 'webhook'}`
+          });
         }
       }
 

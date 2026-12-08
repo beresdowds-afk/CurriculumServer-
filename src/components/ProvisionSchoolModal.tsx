@@ -799,17 +799,17 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: 4-Bundle Licensing Model */}
+          {/* STEP 3: 5-Suite Commercial Licensing Model */}
           {currentStep === 3 && (
             <div className="space-y-4 animate-fadeIn">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                     <Layers className="w-4 h-4 text-emerald-400" />
-                    Select Architectural Bundles for Provisioning
+                    Select Application Suites (1–5) for Provisioning
                   </h4>
                   <p className="text-[11px] text-slate-400">
-                    Schools can select any combination of the modular suites. Multi-bundle discount applied automatically.
+                    Select any combination of the 5 canonical suites across One-Time Purchase, Lease-to-Own, or Subscription (Annual -10%, 3 Terms, or 4 Monthly Instalments/Term +5%). Continuous services are billed separately.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -817,10 +817,10 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     onClick={selectAllBundles}
                     className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
                   >
-                    Select All (Max Savings)
+                    Select All 5 Suites (Max Discount)
                   </button>
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    {bundlePricingCalculation.selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Bundles
+                    {bundlePricingCalculation.selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Suites
                   </span>
                 </div>
               </div>

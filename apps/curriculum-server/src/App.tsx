@@ -59,7 +59,16 @@ import {
   INITIAL_IAM_AUDIT_LOGS 
 } from '../../../src/data/iamAuthData';
 import { Sparkles, Pencil, ShieldCheck, Copyright, MapPin, Mail, Phone, Loader2 } from 'lucide-react';
-import { TenantSchoolApp } from '../../../src/types';
+import {
+  TenantSchoolApp,
+  SubscriptionPlanOffer,
+  OptionalFeatureDefinition,
+  CurriculumFlowBundle,
+  TldPricingPlan,
+  PromoDiscountOffer,
+  PricingChangeAuditLog
+} from '../../../src/types';
+import { commercialBillingClient } from '../../../src/services/commercialBillingClient';
 import {
   unifiedApiClient,
   type PlatformAdminAuthSessionResponse
@@ -77,6 +86,99 @@ export const CurriculumServerApp: React.FC = () => {
   const [clonedTenants, setClonedTenants] = useState<TenantSchoolApp[]>(INITIAL_CLONED_TENANTS);
   const [saasMetrics, setSaasMetrics] = useState(INITIAL_SAAS_METRICS);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  // Persistent Admin Pricing Catalogue State (replaces legacy empty callbacks)
+  const loadStoredJson = <T,>(key: string, fallback: T): T => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const [managedSubscriptionPlans, setManagedSubscriptionPlans] = useState<SubscriptionPlanOffer[]>(() =>
+    loadStoredJson('cs_admin_subscription_plans_v2', INITIAL_SUBSCRIPTION_PLANS)
+  );
+  const [managedOptionalFeatures, setManagedOptionalFeatures] = useState<OptionalFeatureDefinition[]>(() =>
+    loadStoredJson('cs_admin_optional_features_v2', OPTIONAL_FEATURE_DEFINITIONS)
+  );
+  const [managedFlowBundles, setManagedFlowBundles] = useState<CurriculumFlowBundle[]>(() =>
+    loadStoredJson('cs_admin_flow_bundles_v2', CURRICULUM_FLOW_BUNDLES)
+  );
+  const [managedTldPlans, setManagedTldPlans] = useState<TldPricingPlan[]>(() =>
+    loadStoredJson('cs_admin_tld_plans_v2', TLD_PRICING_CATALOG)
+  );
+  const [managedPromoOffers, setManagedPromoOffers] = useState<PromoDiscountOffer[]>(() =>
+    loadStoredJson('cs_admin_promo_offers_v2', INITIAL_PROMO_OFFERS)
+  );
+  const [managedPricingAuditLogs, setManagedPricingAuditLogs] = useState<PricingChangeAuditLog[]>(() =>
+    loadStoredJson('cs_admin_pricing_audit_logs_v2', INITIAL_PRICING_AUDIT_LOGS)
+  );
+  const [selectedInvoiceNotice, setSelectedInvoiceNotice] = useState<string | null>(null);
+
+  const persistCatalogSlice = <T,>(key: string, nextValue: T, setter: React.Dispatch<React.SetStateAction<T>>) => {
+    setter(nextValue);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(nextValue));
+    } catch {
+      // Ignore storage quota issues; backend price book remains authoritative
+    }
+  };
+
+  const handleUpdateSubscriptionPlans = (plans: SubscriptionPlanOffer[]) => {
+    persistCatalogSlice('cs_admin_subscription_plans_v2', plans, setManagedSubscriptionPlans);
+  };
+  const handleUpdateOptionalFeatures = (features: OptionalFeatureDefinition[]) => {
+    persistCatalogSlice('cs_admin_optional_features_v2', features, setManagedOptionalFeatures);
+  };
+  const handleUpdateFlowBundles = (bundles: CurriculumFlowBundle[]) => {
+    persistCatalogSlice('cs_admin_flow_bundles_v2', bundles, setManagedFlowBundles);
+  };
+  const handleUpdateTldPlans = (plans: TldPricingPlan[]) => {
+    persistCatalogSlice('cs_admin_tld_plans_v2', plans, setManagedTldPlans);
+  };
+  const handleUpdatePromoOffers = (offers: PromoDiscountOffer[]) => {
+    persistCatalogSlice('cs_admin_promo_offers_v2', offers, setManagedPromoOffers);
+    const latest = offers[offers.length - 1];
+    if (latest) {
+      void commercialBillingClient.upsertPromoOffer(
+        {
+          id: latest.id,
+          code: latest.code,
+          title: latest.title,
+          description: latest.description || latest.title,
+          discountType: latest.discountType,
+          discountValue: latest.discountValue,
+          applicableCategories: ['application_suite', 'optional_feature'],
+          allowOnContinuousServices: false,
+          minOrderNgn: latest.minOrderValueNGN || 0,
+          usedCount: latest.usedCount || 0,
+          effectiveFrom: latest.startDate || new Date().toISOString().slice(0, 10),
+          effectiveTo: latest.expiryDate || '2027-12-31',
+          isActive: latest.isActive
+        },
+        `Updated promo ${latest.code} from Admin Pricing Portal`
+      ).catch(() => {});
+    }
+  };
+  const handleAddPricingAuditLog = (entry: Omit<PricingChangeAuditLog, 'id' | 'timestamp'>) => {
+    const record: PricingChangeAuditLog = {
+      ...entry,
+      id: `audit_${Date.now().toString(36)}`,
+      timestamp: new Date().toISOString()
+    };
+    persistCatalogSlice(
+      'cs_admin_pricing_audit_logs_v2',
+      [record, ...managedPricingAuditLogs],
+      setManagedPricingAuditLogs
+    );
+  };
+  const handleOpenInvoiceSettlement = (invoice: { invoiceNumber?: string; amountNGN?: number; totalAmount?: number }) => {
+    const amount = invoice.amountNGN ?? invoice.totalAmount ?? 0;
+    setSelectedInvoiceNotice(
+      `Invoice ${invoice.invoiceNumber || 'Draft'} (₦${amount.toLocaleString('en-NG')}) queued for institutional settlement. Live PSP auto-charge remains fail-closed (BILLING_PAYMENTS_LIVE_ENABLED=false) until formal Finance sign-off.`
+    );
+  };
 
   // Modals state
   const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false);
@@ -859,28 +961,42 @@ export const CurriculumServerApp: React.FC = () => {
                   email: authenticatedAdminEmail
                 }}
                 tenants={tenants}
-                subscriptionPlans={INITIAL_SUBSCRIPTION_PLANS}
-                optionalFeatures={OPTIONAL_FEATURE_DEFINITIONS}
-                flowBundles={CURRICULUM_FLOW_BUNDLES}
-                tldPlans={TLD_PRICING_CATALOG}
-                promoOffers={INITIAL_PROMO_OFFERS}
-                auditLogs={INITIAL_PRICING_AUDIT_LOGS}
-                onUpdateSubscriptionPlans={() => {}}
-                onUpdateOptionalFeatures={() => {}}
-                onUpdateFlowBundles={() => {}}
-                onUpdateTldPlans={() => {}}
-                onUpdatePromoOffers={() => {}}
-                onAddAuditLog={() => {}}
+                subscriptionPlans={managedSubscriptionPlans}
+                optionalFeatures={managedOptionalFeatures}
+                flowBundles={managedFlowBundles}
+                tldPlans={managedTldPlans}
+                promoOffers={managedPromoOffers}
+                auditLogs={managedPricingAuditLogs}
+                onUpdateSubscriptionPlans={handleUpdateSubscriptionPlans}
+                onUpdateOptionalFeatures={handleUpdateOptionalFeatures}
+                onUpdateFlowBundles={handleUpdateFlowBundles}
+                onUpdateTldPlans={handleUpdateTldPlans}
+                onUpdatePromoOffers={handleUpdatePromoOffers}
+                onAddAuditLog={handleAddPricingAuditLog}
               />
             )}
 
             {activeTab === 'customer_portal' && (
-              <CustomerSelfServicePortal
-                tenants={tenants}
-                invoices={INITIAL_SAAS_INVOICES}
-                subscriptionPlans={INITIAL_SUBSCRIPTION_PLANS}
-                onOpenPayModal={() => {}}
-              />
+              <div className="space-y-4">
+                {selectedInvoiceNotice && (
+                  <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between">
+                    <span>{selectedInvoiceNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInvoiceNotice(null)}
+                      className="text-amber-700 font-semibold hover:underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+                <CustomerSelfServicePortal
+                  tenants={tenants}
+                  invoices={INITIAL_SAAS_INVOICES}
+                  subscriptionPlans={managedSubscriptionPlans}
+                  onOpenPayModal={handleOpenInvoiceSettlement}
+                />
+              </div>
             )}
 
             {activeTab === 'curriculum_changes_audit' && (

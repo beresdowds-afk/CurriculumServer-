@@ -33,6 +33,8 @@ export interface MockCmagState {
   tenantAttempts: Array<Record<string, any>>;
   deliveryReceipts: Array<Record<string, any>>;
   usageRecords: Array<Record<string, any>>;
+  usageEvents: Array<Record<string, any>>;
+  usageDaily: Array<Record<string, any>>;
   campaigns: Array<Record<string, any>>;
   tenantAuditEvents: Array<Record<string, any>>;
   tenantOtpChallenges: Array<Record<string, any>>;
@@ -190,6 +192,8 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     tenantAttempts: [],
     deliveryReceipts: [],
     usageRecords: [],
+    usageEvents: [],
+    usageDaily: [],
     campaigns: [],
     tenantAuditEvents: [],
     tenantOtpChallenges: [],
@@ -1050,6 +1054,59 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     }
     if (sql.includes('FROM production.cmag_usage_records WHERE tenant_id = $1')) {
       return qr<R>(state.usageRecords.filter(u => u.tenant_id === values[0]) as unknown as R[]);
+    }
+    if (sql.startsWith('INSERT INTO production.cmag_usage_events')) {
+      const tenantId = values[0];
+      const idempotencyKey = values[3];
+      const existing = state.usageEvents.find(
+        e => e.tenant_id === tenantId && e.idempotency_key === idempotencyKey
+      );
+      if (existing) {
+        return qr<R>([], 'INSERT', 0);
+      }
+      const id = randomUUID();
+      state.usageEvents.push({
+        id,
+        tenant_id: tenantId,
+        application_id: values[1],
+        outbox_id: values[2],
+        idempotency_key: idempotencyKey,
+        channel: values[4],
+        classification: values[5],
+        provider_id: values[6],
+        provider_message_id: values[7],
+        event_type: values[8],
+        provider_cost_minor: values[9],
+        currency: values[10],
+        billable: values[11],
+        billing_status: values[12]
+      });
+      return qr<R>([{ id } as unknown as R], 'INSERT', 1);
+    }
+    if (sql.startsWith('INSERT INTO production.cmag_usage_daily')) {
+      const existing = state.usageDaily.find(
+        u => u.tenant_id === values[0] && u.application_id === values[1] && u.channel === values[2] && u.classification === values[3]
+      );
+      if (!existing) {
+        state.usageDaily.push({
+          tenant_id: values[0],
+          application_id: values[1],
+          usage_date: new Date().toISOString().slice(0, 10),
+          channel: values[2],
+          classification: values[3],
+          sent_count: Number(values[4] || 0),
+          delivered_count: Number(values[5] || 0),
+          failed_count: Number(values[6] || 0),
+          cost_minor: Number(values[7] || 0),
+          currency: values[8] || 'NGN'
+        });
+      } else {
+        existing.sent_count += Number(values[4] || 0);
+        existing.delivered_count += Number(values[5] || 0);
+        existing.failed_count += Number(values[6] || 0);
+        existing.cost_minor += Number(values[7] || 0);
+      }
+      return qr<R>([], 'INSERT', 1);
     }
     if (sql.startsWith('INSERT INTO production.cmag_usage_records')) {
       const isDelivered = sql.includes('delivered_count) VALUES');

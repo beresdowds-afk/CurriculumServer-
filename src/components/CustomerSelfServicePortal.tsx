@@ -63,7 +63,9 @@ const FALLBACK_DEFAULT_TENANT: TenantSchoolApp = INITIAL_PROVISIONED_TENANTS[0];
 
 interface CustomerSelfServicePortalProps {
   tenants?: TenantSchoolApp[];
-  invoices?: TenantBillingInvoice[];
+  invoices?: TenantBillingInvoice[] | any[];
+  subscriptionPlans?: any[];
+  onOpenPayModal?: (invoice: any) => void;
   onLaunchTenant?: (tenant: TenantSchoolApp) => void;
   onUpdateTenant?: (updated: TenantSchoolApp) => void;
   onBackToAdmin?: () => void;
@@ -458,7 +460,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
       <div className="flex items-center gap-2 border-b border-slate-800 pb-2 overflow-x-auto">
         {[
           { id: 'overview', label: 'Executive Overview', icon: BarChart3 },
-          { id: 'bundles', label: '4-Bundle Architecture', icon: Layers, badge: `${licensedBundlesCount}/4 Active` },
+          { id: 'bundles', label: '5-Suite Architecture', icon: Layers, badge: `${licensedBundlesCount}/${CURRICULUM_FLOW_BUNDLES.length} Active` },
           { id: 'plan', label: 'Subscription & Tier', icon: CreditCard },
           { id: 'architecture_requests', label: 'Architecture & Self-Service', icon: Server, badge: 'Phase 9' },
           { id: 'lease_to_own', label: 'Lease-to-Own Equity', icon: Award, highlight: true },
@@ -559,10 +561,10 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                 <div>
                   <h3 className="text-lg font-black text-white flex items-center gap-2">
                     <Layers className="w-5 h-5 text-emerald-400" />
-                    <span>4-Bundle Modular Architecture Status</span>
+                    <span>5-Suite Modular Architecture Status</span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Your institution is currently licensed for {licensedBundlesCount} out of 4 core suites.
+                    Your institution is currently licensed for {licensedBundlesCount} out of {CURRICULUM_FLOW_BUNDLES.length} application suites. Continuous services (SMS/WhatsApp, domain renewals, vehicle tracking, dedicated cloud &amp; AI usage) are billed separately.
                   </p>
                 </div>
                 <button
@@ -676,7 +678,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
               <div>
                 <span className="text-xs text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
                   <Layers className="w-4 h-4" />
-                  Institutional 4-Bundle Licensing Matrix
+                  Institutional 5-Suite Licensing Matrix
                 </span>
                 <h3 className="text-2xl font-black text-white mt-1">
                   Active Educational & Business Suites

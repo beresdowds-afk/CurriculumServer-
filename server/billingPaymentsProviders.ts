@@ -71,11 +71,81 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-export function requirePaymentsEnabled(): void {
-  throw new ProviderIntegrationError(
-    'Payment initialization and refunds are disabled until provider and financial acceptance tests pass.',
-    'PROVIDER_NOT_CONFIGURED'
-  );
+export function isLivePaymentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BILLING_PAYMENTS_LIVE_ENABLED === 'true';
+}
+
+export function isSandboxPaymentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BILLING_PAYMENTS_SANDBOX_ENABLED === 'true';
+}
+
+export function requirePaymentsEnabled(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isLivePaymentsEnabled(env)) {
+    throw new ProviderIntegrationError(
+      'Live payment execution is disabled. Set BILLING_PAYMENTS_LIVE_ENABLED=true explicitly after formal acceptance sign-off.',
+      'PROVIDER_NOT_CONFIGURED'
+    );
+  }
+}
+
+export function assertLiveKeyNotUsedInSandbox(secretKey: string): void {
+  if (/^(sk_live_|FLWSECK-(?!TEST))/i.test(secretKey.trim())) {
+    throw new ProviderIntegrationError(
+      'Sandbox payment verification rejected a live provider secret key.',
+      'PROVIDER_REJECTED'
+    );
+  }
+}
+
+export function assertTestKeyNotUsedInLive(secretKey: string): void {
+  if (/^(sk_test_|FLWSECK_TEST)/i.test(secretKey.trim())) {
+    throw new ProviderIntegrationError(
+      'Live payment execution rejected a sandbox/test provider secret key.',
+      'PROVIDER_REJECTED'
+    );
+  }
+}
+
+export async function verifySandboxProviderPayment(
+  provider: BillingPaymentProvider,
+  reference: string,
+  amountExpectedMinor: number,
+  providerTransactionId?: string
+): Promise<VerifiedProviderPayment & { executionMode: 'sandbox' }> {
+  if (!isSandboxPaymentsEnabled()) {
+    throw new ProviderIntegrationError(
+      'Sandbox payment verification is disabled. Set BILLING_PAYMENTS_SANDBOX_ENABLED=true in staging/test environments.',
+      'PROVIDER_NOT_CONFIGURED'
+    );
+  }
+  if (provider === 'paystack') {
+    const sandboxSecret = process.env.PAYSTACK_SANDBOX_SECRET_KEY?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim();
+    if (!sandboxSecret) {
+      throw new ProviderIntegrationError('PAYSTACK_SANDBOX_SECRET_KEY is not configured.', 'PROVIDER_NOT_CONFIGURED');
+    }
+    assertLiveKeyNotUsedInSandbox(sandboxSecret);
+    const body = await requestJson(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+      { headers: { Authorization: `Bearer ${sandboxSecret}` } },
+      provider
+    );
+    const data = isRecord(body.data) ? body.data : {};
+    if (body.status !== true) {
+      throw new ProviderIntegrationError('Paystack sandbox could not verify the transaction.', 'PROVIDER_REJECTED');
+    }
+    return {
+      executionMode: 'sandbox',
+      reference: String(data.reference || reference),
+      providerTransactionId: String(data.id || providerTransactionId || ''),
+      amountMinor: amountMinor(data.amount, provider),
+      currency: String(data.currency || '').toUpperCase(),
+      status: eventStatus(data.status),
+      providerStatus: String(data.status || 'unknown'),
+      settlementId: String(data.id || ''),
+    };
+  }
+  const verified = await verifyProviderPayment(provider, reference, amountExpectedMinor, providerTransactionId);
+  return { ...verified, executionMode: 'sandbox' };
 }
 
 function webhookUrl(provider: BillingPaymentProvider): string {
@@ -237,10 +307,12 @@ export async function initializeProviderPayment(
   requirePaymentsEnabled();
   const callback = webhookUrl(provider);
   if (provider === 'paystack') {
+    const paystackSecret = requiredEnv('PAYSTACK_SECRET_KEY');
+    assertTestKeyNotUsedInLive(paystackSecret);
     const body = await requestJson('https://api.paystack.co/transaction/initialize', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${requiredEnv('PAYSTACK_SECRET_KEY')}`,
+        Authorization: `Bearer ${paystackSecret}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
@@ -263,10 +335,12 @@ export async function initializeProviderPayment(
     };
   }
   if (provider === 'flutterwave') {
+    const flwSecret = requiredEnv('FLUTTERWAVE_SECRET_KEY');
+    assertTestKeyNotUsedInLive(flwSecret);
     const body = await requestJson('https://api.flutterwave.com/v3/payments', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${requiredEnv('FLUTTERWAVE_SECRET_KEY')}`,
+        Authorization: `Bearer ${flwSecret}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
@@ -387,9 +461,11 @@ export async function verifyProviderPayment(
     if (!providerTransactionId || !/^\d+$/.test(providerTransactionId)) {
       throw new ProviderIntegrationError('A Flutterwave transaction ID is required for verification.', 'PROVIDER_REJECTED');
     }
+    const flwSecret = requiredEnv('FLUTTERWAVE_SECRET_KEY');
+    assertTestKeyNotUsedInLive(flwSecret);
     const body = await requestJson(
       `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(providerTransactionId)}/verify`,
-      { headers: { Authorization: `Bearer ${requiredEnv('FLUTTERWAVE_SECRET_KEY')}` } },
+      { headers: { Authorization: `Bearer ${flwSecret}` } },
       provider
     );
     const data = isRecord(body.data) ? body.data : {};

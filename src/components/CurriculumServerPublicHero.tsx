@@ -243,28 +243,36 @@ export const CurriculumServerPublicHero: React.FC<CurriculumServerPublicHeroProp
             <p className="text-xs text-slate-400 mt-1">Select plan tier, modular features, domain name, and school contact profile.</p>
           </div>
 
-          {/* Billing Cycle Toggle */}
-          <div className="flex items-center bg-slate-950 p-1.5 rounded-xl border border-slate-800 text-xs font-semibold">
+          {/* Acquisition & Subscription Schedule Toggle */}
+          <div className="flex flex-wrap items-center bg-slate-950 p-1.5 rounded-xl border border-slate-800 text-xs font-semibold gap-1">
             <button
               onClick={() => setBillingCycle('monthly')}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${billingCycle === 'monthly' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}`}
             >
-              Monthly Billing
+              4 Monthly Instalments / Term (+5%)
             </button>
             <button
               onClick={() => setBillingCycle('yearly')}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${billingCycle === 'yearly' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}`}
             >
-              <span>Annual Prepaid</span>
-              <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-400 text-slate-950 font-bold">SAVE 25%</span>
+              <span>Annual Upfront</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-400 text-slate-950 font-bold">SAVE 10%</span>
             </button>
             <button
               onClick={() => setBillingCycle('lease_to_own')}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${billingCycle === 'lease_to_own' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'}`}
             >
-              Lease-to-Own (24 mo)
+              Lease-to-Own / Outright
             </button>
           </div>
+        </div>
+        <div className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong className="text-amber-300">DRAFT — PENDING FINANCE SIGN-OFF:</strong> All NGN prices are tax-exclusive (Nigerian VAT shown separately). Select 1–5 canonical application suites across One-Time Purchase, Lease-to-Own, or Annual / 3-Term / 12-Instalment Subscriptions.
+          </span>
+          <span className="text-slate-400">
+            Continuous services (SMS/WhatsApp, domains, vehicle tracking, dedicated cloud &amp; AI usage) are billed separately.
+          </span>
         </div>
 
         {/* STEP 1: SELECT PLAN TIER */}
@@ -278,32 +286,32 @@ export const CurriculumServerPublicHero: React.FC<CurriculumServerPublicHeroProp
             {[
               {
                 tier: 'Starter Academy',
-                desc: 'For growing primary & junior secondary schools.',
-                capacity: '500 Students',
-                monthly: '₦180,000 / mo',
-                yearly: '₦1,800,000 / yr'
+                desc: 'Up to 200–500 students · Select 1–5 canonical suites.',
+                capacity: '200 / 500 Students',
+                monthly: '₦60,000 / term (base)',
+                yearly: '₦162,000 / yr (-10%)'
               },
               {
                 tier: 'Pro College',
-                desc: 'Full K-12 secondary schools with CBT & lesson notes.',
-                capacity: '1,500 Students',
-                monthly: '₦320,000 / mo',
-                yearly: '₦3,200,000 / yr',
+                desc: 'Up to 1,200 students · Multi-suite discounts (2–5 suites).',
+                capacity: 'Up to 1,200 Students',
+                monthly: '₦120,000 / term (base)',
+                yearly: '₦324,000 / yr (-10%)',
                 popular: true
               },
               {
                 tier: 'Apex Enterprise',
-                desc: 'Multi-campus institutions with dedicated Redis & SLA.',
-                capacity: '3,000+ Students',
-                monthly: '₦550,000 / mo',
-                yearly: '₦5,500,000 / yr'
+                desc: 'Up to 5,000 students or custom Enterprise contract.',
+                capacity: '5,000 / Custom Contract',
+                monthly: '₦240,000 / term (base)',
+                yearly: '₦648,000 / yr (-10%)'
               },
               {
                 tier: 'Bespoke Lease-to-Own',
-                desc: 'Build equity each month towards perpetual ownership.',
-                capacity: '2,000 Students',
-                monthly: '₦350,000 / mo',
-                yearly: '₦4,200,000 / yr'
+                desc: 'One-Time Outright Purchase or Lease-to-Own equity buyout.',
+                capacity: 'Configurable Band',
+                monthly: '₦275,000 / instalment',
+                yearly: '₦2,600,000–₦3,300,000'
               }
             ].map(plan => {
               const isSelected = selectedTier === plan.tier;

@@ -2,16 +2,24 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mock, test } from 'node:test';
 import {
+  assertLiveKeyNotUsedInSandbox,
+  assertTestKeyNotUsedInLive,
   initializeProviderPayment,
+  isLivePaymentsEnabled,
   normalizeProviderWebhook,
   ProviderIntegrationError,
   refundProviderPayment,
+  requirePaymentsEnabled,
   verifyProviderPayment,
-  verifyProviderWebhookSignature
+  verifyProviderWebhookSignature,
+  verifySandboxProviderPayment
 } from './billingPaymentsProviders';
 
 const SECRET_NAMES = [
   'BILLING_PAYMENTS_ENABLED',
+  'BILLING_PAYMENTS_LIVE_ENABLED',
+  'BILLING_PAYMENTS_SANDBOX_ENABLED',
+  'PAYSTACK_SANDBOX_SECRET_KEY',
   'BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL',
   'PAYSTACK_SECRET_KEY',
   'FLUTTERWAVE_WEBHOOK_SECRET_HASH',
@@ -166,3 +174,104 @@ test('Paystack verification rejects provider-declared failure and classifies out
     fetchMock.mock.restore();
   }
 });
+
+test('Part K kill-switch: live payments fail closed when BILLING_PAYMENTS_LIVE_ENABLED is missing, false, empty, or invalid', () => {
+  assert.equal(isLivePaymentsEnabled({}), false);
+  assert.equal(isLivePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: 'false' }), false);
+  assert.equal(isLivePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: '' }), false);
+  assert.equal(isLivePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: 'TRUE' }), false);
+  assert.equal(isLivePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: '1' }), false);
+  assert.equal(isLivePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: 'yes' }), false);
+
+  for (const val of [undefined, 'false', '', 'TRUE', '1', 'yes']) {
+    assert.throws(
+      () => requirePaymentsEnabled(val === undefined ? {} : { BILLING_PAYMENTS_LIVE_ENABLED: val }),
+      error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_NOT_CONFIGURED'
+    );
+  }
+});
+
+test('Part K kill-switch: explicit BILLING_PAYMENTS_LIVE_ENABLED=true enables live initialization with live keys and rejects test keys', async () => {
+  const fetchMock = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    status: true,
+    data: { authorization_url: 'https://checkout.paystack.com/live-session', reference: 'cs_live_1' }
+  }), { status: 200 }));
+  try {
+    await withEnv({
+      BILLING_PAYMENTS_LIVE_ENABLED: 'true',
+      BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL: 'https://api.example.test',
+      PAYSTACK_SECRET_KEY: 'sk_live_mock_only_never_real'
+    }, async () => {
+      assert.equal(isLivePaymentsEnabled(), true);
+      const result = await initializeProviderPayment('paystack', {
+        reference: 'cs_live_1',
+        amountMinor: 500000,
+        currency: 'NGN',
+        email: 'bursar@school.edu.ng',
+        description: 'Academic Term Subscription',
+        tenantId: 'tenant-1',
+        invoiceNumber: 'INV-LIVE-1',
+        callbackUrl: 'https://app.example.test/return'
+      });
+      assert.equal(result.authorizationUrl, 'https://checkout.paystack.com/live-session');
+    });
+
+    await withEnv({
+      BILLING_PAYMENTS_LIVE_ENABLED: 'true',
+      BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL: 'https://api.example.test',
+      PAYSTACK_SECRET_KEY: 'sk_test_should_be_rejected_in_live'
+    }, async () => {
+      await assert.rejects(
+        initializeProviderPayment('paystack', {
+          reference: 'cs_live_2',
+          amountMinor: 500000,
+          currency: 'NGN',
+          email: 'bursar@school.edu.ng',
+          description: 'Academic Term Subscription',
+          tenantId: 'tenant-1',
+          invoiceNumber: 'INV-LIVE-2',
+          callbackUrl: 'https://app.example.test/return'
+        }),
+        error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_REJECTED'
+      );
+    });
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test('Part K kill-switch: sandbox verification works while live execution stays disabled, and rejects live keys in sandbox', async () => {
+  assert.throws(() => assertLiveKeyNotUsedInSandbox('sk_live_abc'), ProviderIntegrationError);
+  assert.throws(() => assertTestKeyNotUsedInLive('sk_test_abc'), ProviderIntegrationError);
+
+  const fetchMock = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    status: true,
+    data: { id: 99, reference: 'sbx_ref_1', amount: 1500000, currency: 'NGN', status: 'success' }
+  }), { status: 200 }));
+  try {
+    await withEnv({
+      BILLING_PAYMENTS_LIVE_ENABLED: 'false',
+      BILLING_PAYMENTS_SANDBOX_ENABLED: 'true',
+      PAYSTACK_SANDBOX_SECRET_KEY: 'sk_test_sandbox_verification_key'
+    }, async () => {
+      const verified = await verifySandboxProviderPayment('paystack', 'sbx_ref_1', 1500000);
+      assert.equal(verified.executionMode, 'sandbox');
+      assert.equal(verified.status, 'settled');
+      assert.equal(verified.amountMinor, 1500000);
+    });
+
+    await withEnv({
+      BILLING_PAYMENTS_LIVE_ENABLED: 'false',
+      BILLING_PAYMENTS_SANDBOX_ENABLED: 'true',
+      PAYSTACK_SANDBOX_SECRET_KEY: 'sk_live_must_never_run_in_sandbox'
+    }, async () => {
+      await assert.rejects(
+        verifySandboxProviderPayment('paystack', 'sbx_ref_2', 1500000),
+        error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_REJECTED'
+      );
+    });
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+

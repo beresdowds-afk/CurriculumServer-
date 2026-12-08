@@ -239,7 +239,7 @@ export class CostGovernanceManager {
     const securityNGN = Math.round(totalActualNGN * 0.01);
 
     return {
-      billingPeriod: '2026-03',
+      billingPeriod: new Date().toISOString().slice(0, 7),
       exchangeRateUsdToNgn: USD_TO_NGN_RATE,
       totalActualProviderCostNGN: totalActualNGN,
       totalEstimatedArchitectureCostNGN: totalEstNGN,
@@ -256,7 +256,8 @@ export class CostGovernanceManager {
         networkingEgressNGN: egressNGN,
         iamAndSecurityNGN: securityNGN
       },
-      reconciliationNotes: 'Provider actual billing reconciled from Google Cloud Billing API with zero hardcoded estimates. All costs attributed to isolated tenant IDs.'
+      costBasis: 'rate_card_estimate',
+      reconciliationNotes: 'Costs shown are calculated from telemetry and the published GCP Tier 1 rate card (costBasis: rate_card_estimate). Actual Google Cloud Billing BigQuery export reconciliation is separated from estimates and requires live GCP Billing export ingestion.'
     };
   }
 

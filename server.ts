@@ -69,6 +69,7 @@ import { costGovernanceManager } from './server/costGovernanceManager';
 import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
 import { createHomepageRouter } from './server/homepageRoutes';
+import { createCommercialRouter } from './server/commercial/commercialRoutes';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import type { SchoolProvisioningConfirmation, SchoolProvisioningRequest } from './packages/shared-types/src/apiContracts';
 import { postgresRuntime, DatabaseFailure } from './server/db/postgres';
@@ -8193,6 +8194,9 @@ app.post('/api/v1/server/cost-governance/instances/:id/quota', requireSuperAdmin
     res.status(400).json({ success: false, error: err.message });
   }
 });
+
+// Commercial Model, Software Acquisitions, Hybrid Billing & Administrable Price Book APIs
+app.use('/api/v1', createCommercialRouter({ requireSuperAdmin, requireSchoolAuth }));
 
 // Final Production Readiness Report (Evaluating all 15 Acceptance Criteria)
 app.get('/api/v1/server/production-readiness', (_req: Request, res: Response) => {
