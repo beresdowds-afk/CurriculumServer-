@@ -29,7 +29,7 @@ Every workload in Curriculum Server is explicitly budgeted and mapped to its pre
 
 | Workload (`serviceId`) | Role | Direct DB Access? | Max Instances | `PG_POOL_MAX` / Instance | Max Concurrent Reqs / Instance | Hard Ceiling | Priority Weight | Runtime Identity |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| `curriculum-server` | `frontend_ssr_proxy` | **No** | `10` | `0` | `80` | `0` | `1` | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` |
+| `curriculum-server` | `frontend_ssr_proxy` | **No** | `10` | `0` | `80` | `0` | `1` | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | `curriculum-flow` | `frontend_ssr_proxy` | **No** | `15` | `0` | `80` | `0` | `1` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | `unified-backend` | `core_api` | **Yes** | `10` | `10` | `40` | `100` | `10` | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | `curriculum-provisioning-agent` | `provisioning_control_plane` | **Yes** | `2` | `5` | `10` | `10` | `6` | `provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |

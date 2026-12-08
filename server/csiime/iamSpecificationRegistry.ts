@@ -5,12 +5,14 @@
  * `curious-subject-477114-e4` (project number `797788066041`, region `europe-west1`).
  *
  * Strictly software-only preparation — performs ZERO live IAM mutations.
- * Preserves established runtime identities:
- *  - `vertex-express` (Curriculum Server frontend runtime — preserved pending live verification)
- *  - `cf-frontend-runtime` (Curriculum Flow frontend runtime)
+ * Canonical runtime and deployment identities:
+ *  - `cs-frontend-runtime` (Curriculum Server frontend runtime — logging & monitoring only)
+ *  - `cf-frontend-runtime` (Curriculum Flow frontend runtime — logging & monitoring only)
  *  - `backend-runtime` (Unified Backend & Central AI Gateway runtime)
  *  - `provisioning-agent-runtime` (Provisioning Agent runtime)
  *  - `curriculum-ci-deployer` (GitHub Actions WIF deployment identity — NO user refresh tokens)
+ *  - `ais-gemini-key-896645ef4fc7445@797788066041` (dedicated Gemini/Vertex AI identity — isolated from frontends)
+ *  - Legacy `vertex-express` is no longer an active frontend target; pending production detachment & approved retirement.
  */
 
 export interface IamGrantSpecification {
@@ -40,30 +42,58 @@ const PROJECT_NUM = '797788066041';
 const REGION = 'europe-west1';
 
 export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
-  // 1. Preserved Curriculum Server frontend runtime
+  // 1a. Canonical Curriculum Server frontend runtime — Cloud Logging
   {
     grantId: 'iam-cs-frontend-logs',
-    principal: `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Emit structured Cloud Run request/runtime logs for Curriculum Server frontend while preserving legacy attachment',
+    principal: `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Emit structured Cloud Run request/runtime logs for Curriculum Server frontend (zero AI, Cloud SQL, Secret Manager, or infrastructure permissions)',
     exactPermissionsOrRole: 'roles/logging.logWriter',
     resourceScope: `projects/${PROJECT_ID}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud run services describe curriculum-server --region=${REGION} --format="value(spec.template.spec.serviceAccountName)" && gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:vertex-express@"`,
-    removalProcedure: 'N/A (permanent runtime telemetry; detach only if service migrates to dedicated frontend SA after live dependency audit)',
+    verificationProcedure: `gcloud run services describe curriculum-server --region=${REGION} --format="value(spec.template.spec.serviceAccountName)" && gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:cs-frontend-runtime@ AND bindings.role:roles/logging.logWriter"`,
+    removalProcedure: 'N/A (permanent least-privilege frontend telemetry identity)',
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
   },
-  // 2. Preserved Curriculum Flow frontend runtime
+  // 1b. Canonical Curriculum Server frontend runtime — Cloud Monitoring
+  {
+    grantId: 'iam-cs-frontend-metrics',
+    principal: `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Emit Cloud Run runtime metrics for Curriculum Server frontend (verified least-privilege frontend boundary)',
+    exactPermissionsOrRole: 'roles/monitoring.metricWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:cs-frontend-runtime@ AND bindings.role:roles/monitoring.metricWriter"`,
+    removalProcedure: 'N/A (permanent least-privilege frontend telemetry identity)',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 2a. Canonical Curriculum Flow frontend runtime — Cloud Logging
   {
     grantId: 'iam-cf-frontend-logs',
     principal: `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Emit structured Cloud Run runtime logs for Curriculum Flow frontend (zero direct Cloud SQL or Secret Manager access)',
+    purpose: 'Emit structured Cloud Run runtime logs for Curriculum Flow frontend (zero direct Cloud SQL, AI, or Secret Manager access)',
     exactPermissionsOrRole: 'roles/logging.logWriter',
     resourceScope: `projects/${PROJECT_ID}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud run services describe curriculum-flow --region=${REGION} --format="value(spec.template.spec.serviceAccountName)"`,
+    verificationProcedure: `gcloud run services describe curriculum-flow --region=${REGION} --format="value(spec.template.spec.serviceAccountName)" && gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:cf-frontend-runtime@ AND bindings.role:roles/logging.logWriter"`,
+    removalProcedure: 'N/A (permanent least-privilege frontend identity)',
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 2b. Canonical Curriculum Flow frontend runtime — Cloud Monitoring
+  {
+    grantId: 'iam-cf-frontend-metrics',
+    principal: `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Emit Cloud Run runtime metrics for Curriculum Flow frontend (retains existing verified frontend telemetry boundary)',
+    exactPermissionsOrRole: 'roles/monitoring.metricWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:cf-frontend-runtime@ AND bindings.role:roles/monitoring.metricWriter"`,
     removalProcedure: 'N/A (permanent least-privilege frontend identity)',
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
@@ -165,16 +195,16 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     identityStatus: 'WIF_FEDERATED_CI',
     liveBindingVerified: false
   },
-  // 9. CI Deployer — Narrow actAs ONLY on the 3 target runtime service accounts
+  // 9. CI Deployer — Narrow actAs ONLY on the 3 canonical runtime service accounts
   {
     grantId: 'iam-ci-actas-runtime-sas',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Attach runtime service accounts during Cloud Run deployment (scoped strictly to individual target SAs, NEVER project-wide)',
+    purpose: 'Attach canonical runtime service accounts during Cloud Run deployment (scoped strictly to individual target runtime SAs, NEVER project-wide)',
     exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
-    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{vertex-express,cf-frontend-runtime,backend-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{cs-frontend-runtime,cf-frontend-runtime,backend-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud iam service-accounts get-iam-policy backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    verificationProcedure: `for sa in cs-frontend-runtime cf-frontend-runtime backend-runtime; do gcloud iam service-accounts get-iam-policy "\${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project=${PROJECT_ID}; done`,
     removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding <RUNTIME_SA> --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
     identityStatus: 'WIF_FEDERATED_CI',
     liveBindingVerified: false
@@ -196,6 +226,15 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
 ];
 
 const FORBIDDEN_BROAD_ROLES = ['roles/owner', 'roles/editor', 'roles/iam.securityAdmin'];
+const FRONTEND_PRINCIPALS = new Set([
+  `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+  `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`
+]);
+const ALLOWED_FRONTEND_ROLES = new Set([
+  'roles/logging.logWriter',
+  'roles/monitoring.metricWriter'
+]);
+const LEGACY_VERTEX_EXPRESS_PRINCIPAL = `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`;
 
 export interface IamSpecificationAuditResult {
   readonly valid: boolean;
@@ -217,6 +256,16 @@ export function validateIamSpecificationRegistry(
       if (g.exactPermissionsOrRole.includes(forbidden)) {
         violations.push(`[${g.grantId}] Uses forbidden broad role '${forbidden}'.`);
       }
+    }
+    if (g.principal === LEGACY_VERTEX_EXPRESS_PRINCIPAL) {
+      violations.push(
+        `[${g.grantId}] Legacy vertex-express must not hold active runtime grant specifications (migrated to cs-frontend-runtime).`
+      );
+    }
+    if (FRONTEND_PRINCIPALS.has(g.principal) && !ALLOWED_FRONTEND_ROLES.has(g.exactPermissionsOrRole)) {
+      violations.push(
+        `[${g.grantId}] Frontend principal '${g.principal}' is restricted to logging.logWriter and monitoring.metricWriter (found '${g.exactPermissionsOrRole}').`
+      );
     }
     if (/refresh_token|client_secret|static_json_key/i.test(g.purpose + g.verificationProcedure)) {
       violations.push(`[${g.grantId}] References forbidden static key or user refresh token.`);
@@ -240,14 +289,14 @@ export function validateIamSpecificationRegistry(
   }
 
   const requiredEstablished = [
-    `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
     `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
     `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
     `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
   ];
   const establishedIdentitiesPreserved = requiredEstablished.every(p => principals.has(p));
   if (!establishedIdentitiesPreserved) {
-    violations.push('One or more established runtime/CI service-account identities are missing.');
+    violations.push('One or more canonical runtime/CI service-account identities are missing.');
   }
 
   return {

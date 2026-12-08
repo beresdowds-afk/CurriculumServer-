@@ -90,8 +90,8 @@ Legacy `GCP_BILLING_BQ_PROJECT_ID`, `GCP_BILLING_BQ_DATASET`, and `GCP_BILLING_B
 | Service / Role | Service Account | Required GCP IAM Roles | Prohibited Permissions |
 |---|---|---|---|
 | `unified-backend` | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor` (scoped secrets), `roles/bigquery.jobUser` (export project), `roles/bigquery.dataViewer` (billing export dataset ONLY), `roles/monitoring.viewer` (optional Cloud SQL metric probe), `roles/aiplatform.user` | No `roles/owner`, no `roles/editor`, no `roles/bigquery.admin`, no `roles/cloudsql.admin`, no Billing Account write roles |
-| `curriculum-server` | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend runtime only (no direct Cloud SQL or BigQuery billing access) | No DB/Billing/IAM admin roles |
-| `curriculum-flow` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend runtime only (no direct Cloud SQL or BigQuery billing access) | No DB/Billing/IAM admin roles |
+| `curriculum-server` | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend runtime only (`roles/logging.logWriter`, `roles/monitoring.metricWriter`; zero direct Cloud SQL, AI, secret, or BigQuery billing access) | No DB/AI/Secret/Billing/IAM admin roles |
+| `curriculum-flow` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend runtime only (`roles/logging.logWriter`, `roles/monitoring.metricWriter`; zero direct Cloud SQL, AI, secret, or BigQuery billing access) | No DB/AI/Secret/Billing/IAM admin roles |
 | PostgreSQL Runtime Role | `curriculum_runtime` (`NOSUPERUSER`, `NOBYPASSRLS`) | DML on `control_plane.cs_tame_*` tables governed by `ENABLE + FORCE ROW LEVEL SECURITY` | Cannot bypass RLS, cannot alter schema, cannot read `control_plane.authorization_context_keys` |
 
 ---

@@ -14,7 +14,7 @@
 | **Backend Cloud Run Service (owns `/api/v1/platform/auth/*` & OAuth secrets)** | `unified-backend` (`https://unified-backend-797788066041.europe-west1.run.app`) |
 | **Backend Runtime Service Account** | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | **Curriculum Server Frontend Service (Admin Plane UI + `/api/*` proxy)** | `curriculum-server` (canonical domain: `https://curriculumserver.com.ng`) |
-| **Curriculum Server Runtime Service Account** | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` |
+| **Curriculum Server Runtime Service Account** | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | **Curriculum Flow Frontend Service (Flow UI + `/api/*` proxy)** | `curriculum-flow` (canonical domain: `https://curriculumflow.com.ng`) |
 | **Curriculum Flow Runtime Service Account** | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | **Cloud SQL Instance** | `curriculum-postgres-prod` |

@@ -152,7 +152,7 @@ test('Blocker 3 & 5: Cross-workflow consistency across Curriculum Server, Curric
     {
       file: '.github/workflows/deploy-curriculum-server.yml',
       service: 'curriculum-server',
-      runtimeSa: `vertex-express@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`,
+      runtimeSa: `cs-frontend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`,
       dockerfile: 'apps/curriculum-server/Dockerfile',
       imageUri: `${EXPECTED_AR_PREFIX}curriculum-server`,
       concurrencyGroup: 'deploy-curriculum-server-${{ github.ref }}'
@@ -202,6 +202,11 @@ test('Blocker 3 & 5: Cross-workflow consistency across Curriculum Server, Curric
   }
 
   assert.equal(seenRuntimeSas.size, 3, 'All three services must maintain distinct runtime service accounts');
+
+  // Verify curriculum-server workflow explicitly prevents deploying with legacy vertex-express
+  const csWf = readRepoFile('.github/workflows/deploy-curriculum-server.yml');
+  assert.match(csWf, /DEPLOYED_SA" == "\$LEGACY_RUNTIME_SERVICE_ACCOUNT"/);
+  assert.doesNotMatch(csWf, /^\s*RUNTIME_SERVICE_ACCOUNT:\s*vertex-express@/m);
 
   // Verify unified-backend workflow does NOT trigger on frontend-only app paths
   const backendWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');

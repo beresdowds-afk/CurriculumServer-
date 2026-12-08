@@ -23,14 +23,29 @@ import {
   evaluateCorsOrigin
 } from './security/corsPolicy';
 import {
+  APPROVED_FRONTEND_IAM_ROLES,
   auditRepositoryIdentityAndWorkflowCompliance,
+  CANONICAL_BACKEND_SA,
+  CANONICAL_CF_FRONTEND_SA,
+  CANONICAL_CS_FRONTEND_SA,
   CANONICAL_DEPLOYER_SA,
   CANONICAL_GCP_PROJECT_ID,
+  CANONICAL_GEMINI_AI_SA,
   CANONICAL_WIF_PRINCIPAL_SET,
+  FORBIDDEN_FRONTEND_ROLES,
+  LEGACY_VERTEX_EXPRESS_OVERPRIVILEGED_ROLES,
+  LEGACY_VERTEX_EXPRESS_SA,
+  PRODUCTION_IDENTITY_OWNERSHIP_MATRIX,
   REQUIRED_DEPLOYER_LEAST_PRIVILEGE_ROLES,
   validateDeployerIamPolicy,
+  validateFrontendIamPolicy,
   validateWifProviderPolicy
 } from './security/identityAndWifGovernance';
+import {
+  IAM_GRANT_SPECIFICATIONS,
+  validateIamSpecificationRegistry
+} from './csiime/iamSpecificationRegistry';
+import { DEFAULT_GLOBAL_CLOUD_SQL_BUDGET_CONFIG } from './cstame/globalCloudSqlConnectionGovernance';
 import { validateUnifiedBackendUrl } from './security/frontendBackendProxy';
 import { evaluateP3ProductionReadiness } from './security/p3ProductionReadiness';
 import {
@@ -404,8 +419,153 @@ test('P3.2 & P3.3 Security: WIF trust-chain validation, Deployer IAM least-privi
   );
   assert.equal(repoAudit.checkedManifests.length, 4);
   const csManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'curriculum-server');
-  assert.equal(csManifest?.manifestServiceAccount, `vertex-express@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`);
+  assert.equal(csManifest?.manifestServiceAccount, CANONICAL_CS_FRONTEND_SA);
   assert.equal(csManifest?.immutableImageDigest, true);
+
+  const cfManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'curriculum-flow');
+  assert.equal(cfManifest?.manifestServiceAccount, CANONICAL_CF_FRONTEND_SA);
+
+  const backendManifest = repoAudit.checkedManifests.find(m => m.serviceName === 'unified-backend');
+  assert.equal(backendManifest?.manifestServiceAccount, CANONICAL_BACKEND_SA);
+});
+
+test('Controlled Frontend SA Migration: cs-frontend-runtime least-privilege, workload isolation, IAM registry, and legacy vertex-express guardrails', () => {
+  // 1. Canonical frontend least-privilege policy passes for cs-frontend-runtime & cf-frontend-runtime ONLY with telemetry roles
+  const frontendTargets: Array<{ targetService: 'curriculum-server' | 'curriculum-flow'; sa: string }> = [
+    { targetService: 'curriculum-server', sa: CANONICAL_CS_FRONTEND_SA },
+    { targetService: 'curriculum-flow', sa: CANONICAL_CF_FRONTEND_SA }
+  ];
+
+  for (const { targetService, sa: frontendSa } of frontendTargets) {
+    const validPolicy = validateFrontendIamPolicy({
+      serviceAccountEmail: frontendSa,
+      targetService,
+      userManagedKeyCount: 0,
+      grantedProjectRoles: [...APPROVED_FRONTEND_IAM_ROLES]
+    });
+    assert.equal(
+      validPolicy.valid,
+      true,
+      `Expected ${frontendSa} with telemetry-only roles to pass, got: ${validPolicy.violations.join('; ')}`
+    );
+
+    // Every single legacy Vertex Express over-privileged role MUST be rejected on both frontends
+    for (const forbiddenRole of [
+      ...LEGACY_VERTEX_EXPRESS_OVERPRIVILEGED_ROLES,
+      ...FORBIDDEN_FRONTEND_ROLES
+    ]) {
+      const rejected = validateFrontendIamPolicy({
+        serviceAccountEmail: frontendSa,
+        targetService,
+        userManagedKeyCount: 0,
+        grantedProjectRoles: [...APPROVED_FRONTEND_IAM_ROLES, forbiddenRole]
+      });
+      assert.equal(
+        rejected.valid,
+        false,
+        `Frontend ${frontendSa} MUST reject role ${forbiddenRole}`
+      );
+    }
+
+    // User-managed static keys MUST be rejected on frontends
+    const keyed = validateFrontendIamPolicy({
+      serviceAccountEmail: frontendSa,
+      targetService,
+      userManagedKeyCount: 1,
+      grantedProjectRoles: [...APPROVED_FRONTEND_IAM_ROLES]
+    });
+    assert.equal(keyed.valid, false);
+  }
+
+  // Legacy vertex-express, CI deployer, and dedicated Gemini AI SA MUST be rejected as frontend runtimes
+  for (const disallowedSa of [LEGACY_VERTEX_EXPRESS_SA, CANONICAL_DEPLOYER_SA, CANONICAL_GEMINI_AI_SA]) {
+    const res = validateFrontendIamPolicy({
+      serviceAccountEmail: disallowedSa,
+      targetService: 'curriculum-server',
+      userManagedKeyCount: 0,
+      grantedProjectRoles: [...APPROVED_FRONTEND_IAM_ROLES]
+    });
+    assert.equal(res.valid, false, `${disallowedSa} must not be accepted as a canonical frontend runtime`);
+  }
+
+  // 2. Ownership matrix accurately distinguishes active canonical, dedicated AI, and legacy identities
+  const csRow = PRODUCTION_IDENTITY_OWNERSHIP_MATRIX.find(r => r.serviceAccountEmail === CANONICAL_CS_FRONTEND_SA);
+  assert.equal(csRow?.lifecycleStatus, 'established_production_runtime');
+  assert.ok(csRow?.ownedWorkload.includes('curriculum-server'));
+  assert.equal(csRow?.canonicalManifestPath, 'deploy/cloud-run/curriculum-server-service.yaml');
+  assert.equal(csRow?.canonicalWorkflowPath, '.github/workflows/deploy-curriculum-server.yml');
+
+  const legacyRow = PRODUCTION_IDENTITY_OWNERSHIP_MATRIX.find(r => r.serviceAccountEmail === LEGACY_VERTEX_EXPRESS_SA);
+  assert.equal(legacyRow?.lifecycleStatus, 'legacy_pending_production_detachment_and_decommissioning');
+  assert.equal(legacyRow?.canonicalManifestPath, null);
+  assert.equal(legacyRow?.canonicalWorkflowPath, null);
+
+  const geminiRow = PRODUCTION_IDENTITY_OWNERSHIP_MATRIX.find(r => r.serviceAccountEmail === CANONICAL_GEMINI_AI_SA);
+  assert.equal(geminiRow?.lifecycleStatus, 'dedicated_ai_execution_identity');
+  assert.equal(geminiRow?.canonicalManifestPath, null);
+
+  // 3. IAM specification registry encodes canonical cs-frontend-runtime + cf-frontend-runtime grants & scoped CI actAs
+  const iamAudit = validateIamSpecificationRegistry(IAM_GRANT_SPECIFICATIONS);
+  assert.equal(iamAudit.valid, true, `IAM spec registry failed: ${iamAudit.violations.join('; ')}`);
+  assert.ok(
+    IAM_GRANT_SPECIFICATIONS.some(
+      g => g.principal === `serviceAccount:${CANONICAL_CS_FRONTEND_SA}` && g.exactPermissionsOrRole === 'roles/logging.logWriter'
+    )
+  );
+  assert.ok(
+    IAM_GRANT_SPECIFICATIONS.some(
+      g => g.principal === `serviceAccount:${CANONICAL_CS_FRONTEND_SA}` && g.exactPermissionsOrRole === 'roles/monitoring.metricWriter'
+    )
+  );
+  assert.ok(
+    IAM_GRANT_SPECIFICATIONS.some(
+      g => g.principal === `serviceAccount:${CANONICAL_CF_FRONTEND_SA}` && g.exactPermissionsOrRole === 'roles/monitoring.metricWriter'
+    )
+  );
+  const actAsGrant = IAM_GRANT_SPECIFICATIONS.find(g => g.grantId === 'iam-ci-actas-runtime-sas');
+  assert.ok(actAsGrant?.resourceScope.includes('cs-frontend-runtime'));
+  assert.ok(actAsGrant?.resourceScope.includes('cf-frontend-runtime'));
+  assert.ok(actAsGrant?.resourceScope.includes('backend-runtime'));
+  assert.equal(actAsGrant?.resourceScope.includes('vertex-express'), false);
+
+  // 4. Cloud SQL governance & PostgreSQL provisioning enforce zero direct DB access for frontends and legacy vertex-express
+  const csSql = DEFAULT_GLOBAL_CLOUD_SQL_BUDGET_CONFIG.allocations['curriculum-server'];
+  const cfSql = DEFAULT_GLOBAL_CLOUD_SQL_BUDGET_CONFIG.allocations['curriculum-flow'];
+  assert.equal(csSql.runtimeIdentity, CANONICAL_CS_FRONTEND_SA);
+  assert.equal(csSql.directPostgresAccess, false);
+  assert.equal(csSql.hardCeilingConnections, 0);
+  assert.equal(cfSql.runtimeIdentity, CANONICAL_CF_FRONTEND_SA);
+  assert.equal(cfSql.directPostgresAccess, false);
+  assert.equal(cfSql.hardCeilingConnections, 0);
+
+  const pgProvisionScript = fs.readFileSync(
+    path.join(process.cwd(), 'deploy', 'provision-postgresql-databases.sh'),
+    'utf8'
+  );
+  const runtimeSasBlockMatch = pgProvisionScript.match(/RUNTIME_SERVICE_ACCOUNTS=\(([\s\S]*?)\)/);
+  assert.ok(runtimeSasBlockMatch, 'RUNTIME_SERVICE_ACCOUNTS array must exist in provision-postgresql-databases.sh');
+  const runtimeSasBlock = runtimeSasBlockMatch[1];
+  assert.ok(runtimeSasBlock.includes('backend-runtime@'));
+  assert.equal(runtimeSasBlock.includes('cs-frontend-runtime@'), false);
+  assert.equal(runtimeSasBlock.includes('cf-frontend-runtime@'), false);
+  assert.equal(runtimeSasBlock.includes('vertex-express@'), false);
+
+  // 5. No active Cloud Run manifest uses legacy vertex-express or CI deployer
+  for (const manifestName of [
+    'curriculum-server-service.yaml',
+    'curriculum-flow-service.yaml',
+    'unified-backend-service.yaml',
+    'curriculum-payment-provider-provisioner-job.yaml'
+  ]) {
+    const manifestText = fs.readFileSync(
+      path.join(process.cwd(), 'deploy', 'cloud-run', manifestName),
+      'utf8'
+    );
+    const saMatch = manifestText.match(/^\s*(?:serviceAccountName|serviceAccount):\s*(\S+)/m);
+    assert.ok(saMatch, `${manifestName} must specify serviceAccountName or serviceAccount`);
+    assert.notEqual(saMatch[1], LEGACY_VERTEX_EXPRESS_SA, `${manifestName} must not use legacy vertex-express`);
+    assert.notEqual(saMatch[1], CANONICAL_DEPLOYER_SA, `${manifestName} must not use CI deployer`);
+  }
 });
 
 // =============================================================================

@@ -15,7 +15,7 @@
 | Core Project | `curious-subject-477114-e4` | Cloud Resource Manager Project | Global | CS-IIME (PIAM mandatory for new projects) | N/A | `LIVE GCP VERIFICATION REQUIRED` |
 | Billing Link | Primary Billing Account | Cloud Billing Association | Global | CS-IIME (PIAM mandatory) | N/A | `BLOCKED BY BILLING` |
 | Primary Database | `curriculum-postgres-primary` | Cloud SQL PostgreSQL 16 | `europe-west1` | CS-IIME (`cloud_sql_provisioning`) | `backend-runtime` (client) | `LIVE GCP VERIFICATION REQUIRED` |
-| Frontend Service | `curriculum-server` | Cloud Run v2 Service | `europe-west1` | CS-IIME / GitHub WIF CI | `vertex-express` *(preserved pending live review)* | `LIVE GCP VERIFICATION REQUIRED` |
+| Frontend Service | `curriculum-server` | Cloud Run v2 Service | `europe-west1` | CS-IIME / GitHub WIF CI | `cs-frontend-runtime` *(migrated in repo from legacy `vertex-express`; live cutover pending)* | `LIVE GCP VERIFICATION REQUIRED` |
 | Frontend Service | `curriculum-flow` | Cloud Run v2 Service | `europe-west1` | CS-IIME / GitHub WIF CI | `cf-frontend-runtime` | `LIVE GCP VERIFICATION REQUIRED` |
 | Core API Service | `unified-backend` | Cloud Run v2 Service | `europe-west1` | CS-IIME / GitHub WIF CI | `backend-runtime` | `LIVE GCP VERIFICATION REQUIRED` |
 | Provisioning Control Plane | `curriculum-provisioning-agent` | Cloud Run v2 Service | `europe-west1` | CS-IIME | `provisioning-agent-runtime` | `LIVE GCP VERIFICATION REQUIRED` |

@@ -21,7 +21,7 @@ Curriculum Server and Curriculum Flow run on distinct production domains:
 | Surface | Canonical Production Origin | Cloud Run Service | Runtime Service Account | Google OAuth Secrets? |
 |---|---|---|---|---|
 | **Central Auth & API Backend** | `https://unified-backend-797788066041.europe-west1.run.app` | `unified-backend` | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **YES (ONLY service)** |
-| **Curriculum Server Admin Plane** | `https://curriculumserver.com.ng` | `curriculum-server` | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO** |
+| **Curriculum Server Admin Plane** | `https://curriculumserver.com.ng` | `curriculum-server` | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO** |
 | **Curriculum Flow Surface** | `https://curriculumflow.com.ng` | `curriculum-flow` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO** |
 
 Because `curriculumserver.com.ng` and `curriculumflow.com.ng` are different eTLD+1 origins, browser cookies cannot be shared across domains without degrading cookie scope or `SameSite` protections. Instead:

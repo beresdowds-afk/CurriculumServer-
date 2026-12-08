@@ -63,10 +63,11 @@ SECRET_MIGRATION_URL="${SECRET_MIGRATION_URL:-curriculum-postgres-migration-url}
 SECRET_RUNTIME_URL="${SECRET_RUNTIME_URL:-curriculum-postgres-runtime-url}"
 SECRET_CONTROL_PLANE="${SECRET_CONTROL_PLANE:-curriculum-control-plane-secret}"
 
-# Cloud Run runtime service accounts (preserved from foundation architecture)
+# Cloud SQL & DB-secret service accounts (strict workload separation: ONLY backend-runtime
+# and curriculum-ci-deployer are permitted Cloud SQL / DB secret access; neither frontend
+# runtime cs-frontend-runtime / cf-frontend-runtime nor legacy vertex-express may access DBs)
 RUNTIME_SERVICE_ACCOUNTS=(
   "backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
-  "vertex-express@${PROJECT_ID}.iam.gserviceaccount.com"
   "curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
 )
 

@@ -8,10 +8,11 @@
  *  - Exact repository attributeCondition (rejects empty, wildcard, prefix, or OR conditions).
  *  - Zero static service-account JSON keys; keyless OIDC WIF only.
  *  - Strict separation between CI deployer SA (`curriculum-ci-deployer`) and all
- *    Cloud Run runtime identities (`vertex-express`, `cf-frontend-runtime`,
+ *    Cloud Run runtime identities (`cs-frontend-runtime`, `cf-frontend-runtime`,
  *    `backend-runtime`, `provisioning-agent-runtime`, `billing-payments-runtime`).
- *  - Preservation of established live runtime identities (never silently deletes or
- *    renames `vertex-express` or swaps established Cloud Run SAs).
+ *  - Controlled migration of `curriculum-server` from legacy `vertex-express` to
+ *    canonical `cs-frontend-runtime`, preserving historical `vertex-express` lifecycle
+ *    tracking without unilateral deletion or role mutation.
  */
 
 import fs from 'node:fs';
@@ -29,6 +30,49 @@ export const CANONICAL_WIF_PRINCIPAL_SET =
   `principalSet://iam.googleapis.com/projects/${CANONICAL_GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/${CANONICAL_WIF_POOL_ID}/attribute.repository/${CANONICAL_GITHUB_REPOSITORY}`;
 export const CANONICAL_DEPLOYER_SA =
   `curriculum-ci-deployer@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_CS_FRONTEND_SA =
+  `cs-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_CF_FRONTEND_SA =
+  `cf-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_BACKEND_SA =
+  `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_GEMINI_AI_SA =
+  `ais-gemini-key-896645ef4fc7445@${CANONICAL_GCP_PROJECT_NUMBER}.iam.gserviceaccount.com`;
+export const LEGACY_VERTEX_EXPRESS_SA =
+  `vertex-express@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+
+export const APPROVED_FRONTEND_IAM_ROLES: readonly string[] = [
+  'roles/logging.logWriter',
+  'roles/monitoring.metricWriter'
+];
+
+export const LEGACY_VERTEX_EXPRESS_OVERPRIVILEGED_ROLES: readonly string[] = [
+  'roles/aiplatform.admin',
+  'roles/aiplatform.expressUser',
+  'roles/aiplatform.user',
+  'roles/artifactregistry.admin',
+  'roles/chat.admin',
+  'roles/cloudsql.admin',
+  'roles/compute.instanceGroupManagerServiceAgent',
+  'roles/developerconnect.readTokenAccessor'
+];
+
+export const FORBIDDEN_FRONTEND_ROLES: readonly string[] = [
+  ...LEGACY_VERTEX_EXPRESS_OVERPRIVILEGED_ROLES,
+  'roles/cloudsql.client',
+  'roles/cloudsql.editor',
+  'roles/secretmanager.secretAccessor',
+  'roles/secretmanager.admin',
+  'roles/artifactregistry.writer',
+  'roles/run.admin',
+  'roles/run.developer',
+  'roles/iam.serviceAccountUser',
+  'roles/iam.securityAdmin',
+  'roles/owner',
+  'roles/editor',
+  'roles/resourcemanager.projectIamAdmin',
+  'roles/billing.admin'
+];
 
 export const FORBIDDEN_DEPLOYER_BROAD_ROLES: readonly string[] = [
   'roles/owner',
@@ -49,11 +93,12 @@ export type IdentityLifecycleStatus =
   | 'established_production_runtime'
   | 'established_ci_deployer'
   | 'established_job_runtime'
-  | 'reserved_migration_candidate_not_active';
+  | 'dedicated_ai_execution_identity'
+  | 'legacy_pending_production_detachment_and_decommissioning';
 
 export interface ServiceIdentityOwnershipRecord {
   readonly serviceAccountEmail: string;
-  readonly category: 'runtime' | 'deployer' | 'job' | 'operator';
+  readonly category: 'runtime' | 'deployer' | 'job' | 'operator' | 'ai_execution';
   readonly lifecycleStatus: IdentityLifecycleStatus;
   readonly ownedWorkload: string;
   readonly canonicalManifestPath: string | null;
@@ -63,9 +108,10 @@ export interface ServiceIdentityOwnershipRecord {
 }
 
 /**
- * Authoritative Identity Ownership Matrix (P3.3).
- * Preserves every established live Cloud Run runtime identity and documents
- * `vertex-express` vs `cs-frontend-runtime` explicitly without destructive deletion.
+ * Authoritative Identity Ownership Matrix (P3.3 + Controlled CS Frontend Migration).
+ * Recognises `cs-frontend-runtime` as the canonical Curriculum Server frontend runtime
+ * and records `vertex-express` strictly as a legacy identity pending controlled
+ * production detachment, dependency verification, and approved decommissioning.
  */
 export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwnershipRecord[] = [
   {
@@ -75,48 +121,58 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     ownedWorkload: 'GitHub Actions keyless WIF deployment & CS-IIME governed Path B worker',
     canonicalManifestPath: null,
     canonicalWorkflowPath: '.github/workflows/deploy-*.yml & .github/workflows/csiime-governed-execution.yml',
-    leastPrivilegeBoundary: 'Artifact Registry writer, Cloud Run deploy admin, scoped actAs on established runtime SAs; zero user keys; never attached as a Cloud Run runtime identity.',
+    leastPrivilegeBoundary: 'Artifact Registry writer, Cloud Run deploy admin/developer, scoped actAs on canonical runtime SAs (cs-frontend-runtime, cf-frontend-runtime, backend-runtime); zero user keys; never attached as a Cloud Run runtime identity.',
     deletionPolicy: 'PROTECTED — required for keyless WIF deployments.'
   },
   {
-    serviceAccountEmail: `vertex-express@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    serviceAccountEmail: CANONICAL_CS_FRONTEND_SA,
     category: 'runtime',
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: curriculum-server (https://curriculumserver.com.ng)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-server-service.yaml',
     canonicalWorkflowPath: '.github/workflows/deploy-curriculum-server.yml',
-    leastPrivilegeBoundary: 'Frontend HTTP serving & reverse proxy to unified-backend; no direct Cloud SQL admin or IAM mutation permissions.',
-    deletionPolicy: 'DO NOT DELETE — active live runtime SA for curriculum-server. Any future transition to cs-frontend-runtime requires an independently verified dependency audit and staged migration plan.'
+    leastPrivilegeBoundary: 'Approved frontend roles only (roles/logging.logWriter, roles/monitoring.metricWriter); HTTP serving & reverse proxy to unified-backend; zero AI Platform, Cloud SQL, Secret Manager, Artifact Registry, Chat, Compute, or Developer Connect permissions.',
+    deletionPolicy: 'PROTECTED — canonical Curriculum Server frontend runtime identity.'
   },
   {
-    serviceAccountEmail: `cs-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
-    category: 'runtime',
-    lifecycleStatus: 'reserved_migration_candidate_not_active',
-    ownedWorkload: 'Reserved target runtime identity for future governed curriculum-server migration (not currently attached in deploy-curriculum-server.yml)',
-    canonicalManifestPath: null,
-    canonicalWorkflowPath: null,
-    leastPrivilegeBoundary: 'Minimal frontend runtime role only; must NOT be swapped onto curriculum-server silently without live dependency verification of vertex-express.',
-    deletionPolicy: 'Preserve as reserved candidate until live vertex-express dependency audit completes.'
-  },
-  {
-    serviceAccountEmail: `cf-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    serviceAccountEmail: CANONICAL_CF_FRONTEND_SA,
     category: 'runtime',
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: curriculum-flow (https://curriculumflow.com.ng & *.curriculumflow.com.ng)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-flow-service.yaml',
     canonicalWorkflowPath: '.github/workflows/deploy-curriculum-flow.yml',
-    leastPrivilegeBoundary: 'School-facing frontend HTTP serving & reverse proxy to unified-backend; isolated from curriculum-server and DB admin roles.',
-    deletionPolicy: 'PROTECTED — established live runtime identity.'
+    leastPrivilegeBoundary: 'Approved frontend roles only (roles/logging.logWriter, roles/monitoring.metricWriter); school-facing frontend HTTP serving & reverse proxy to unified-backend; zero AI Platform, Cloud SQL, Secret Manager, or IAM admin roles.',
+    deletionPolicy: 'PROTECTED — canonical Curriculum Flow frontend runtime identity.'
   },
   {
-    serviceAccountEmail: `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+    serviceAccountEmail: CANONICAL_BACKEND_SA,
     category: 'runtime',
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: unified-backend (API, PostgreSQL RLS runtime, Vertex AI Gateway)',
     canonicalManifestPath: 'deploy/cloud-run/unified-backend-service.yaml',
     canonicalWorkflowPath: '.github/workflows/deploy-unified-backend.yml',
-    leastPrivilegeBoundary: 'Cloud SQL client, Secret Manager runtime secret accessor, Vertex AI user; zero IAM admin or project creation roles.',
-    deletionPolicy: 'PROTECTED — established live runtime identity.'
+    leastPrivilegeBoundary: 'Cloud SQL client, resource-scoped Secret Manager runtime secret accessor, Vertex AI user, bucket-scoped object user; zero IAM admin or project creation roles.',
+    deletionPolicy: 'PROTECTED — canonical Unified Backend runtime identity.'
+  },
+  {
+    serviceAccountEmail: CANONICAL_GEMINI_AI_SA,
+    category: 'ai_execution',
+    lifecycleStatus: 'dedicated_ai_execution_identity',
+    ownedWorkload: 'Dedicated Gemini / Vertex AI execution identity (never attached to either frontend)',
+    canonicalManifestPath: null,
+    canonicalWorkflowPath: null,
+    leastPrivilegeBoundary: 'Dedicated AI execution path only; must NOT be renamed, repurposed, or attached to curriculum-server or curriculum-flow.',
+    deletionPolicy: 'PROTECTED — dedicated AI identity; do not rename, repurpose, or attach to frontends.'
+  },
+  {
+    serviceAccountEmail: LEGACY_VERTEX_EXPRESS_SA,
+    category: 'runtime',
+    lifecycleStatus: 'legacy_pending_production_detachment_and_decommissioning',
+    ownedWorkload: 'Historical legacy runtime identity previously attached to curriculum-server (superseded by cs-frontend-runtime in repository; pending controlled production rollout, dependency inventory, and approved retirement)',
+    canonicalManifestPath: null,
+    canonicalWorkflowPath: null,
+    leastPrivilegeBoundary: 'Legacy over-privileged account (8 historical roles: aiplatform.admin/expressUser/user, artifactregistry.admin, chat.admin, cloudsql.admin, compute.instanceGroupManagerServiceAgent, developerconnect.readTokenAccessor). Must NOT be targeted as an active frontend runtime.',
+    deletionPolicy: 'DO NOT DELETE OR DISABLE UNILATERALLY — retain untouched during controlled production migration and rollback soak; remove roles or decommission only after live GCP dependency inventory and explicit platform-owner approval.'
   },
   {
     serviceAccountEmail: `provisioning-agent-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
@@ -297,6 +353,84 @@ export function validateDeployerIamPolicy(input: DeployerIamPolicyInput): Policy
   return { valid: violations.length === 0, violations, verifiedControls };
 }
 
+export interface FrontendIamPolicyInput {
+  serviceAccountEmail: string;
+  targetService: 'curriculum-server' | 'curriculum-flow';
+  disabled?: boolean;
+  userManagedKeyCount: number;
+  grantedProjectRoles: readonly string[];
+}
+
+export function validateFrontendIamPolicy(input: FrontendIamPolicyInput): PolicyValidationResult {
+  const violations: string[] = [];
+  const verifiedControls: string[] = [];
+  const expectedSa =
+    input.targetService === 'curriculum-server' ? CANONICAL_CS_FRONTEND_SA : CANONICAL_CF_FRONTEND_SA;
+
+  if (input.serviceAccountEmail === LEGACY_VERTEX_EXPRESS_SA) {
+    violations.push(
+      `Legacy identity '${LEGACY_VERTEX_EXPRESS_SA}' must not be used as the active runtime SA for '${input.targetService}'.`
+    );
+  }
+  if (input.serviceAccountEmail === CANONICAL_DEPLOYER_SA) {
+    violations.push(
+      `CI deployer SA '${CANONICAL_DEPLOYER_SA}' must never be attached as a Cloud Run frontend runtime identity.`
+    );
+  }
+  if (input.serviceAccountEmail === CANONICAL_GEMINI_AI_SA) {
+    violations.push(
+      `Dedicated AI identity '${CANONICAL_GEMINI_AI_SA}' must never be attached to frontend '${input.targetService}'.`
+    );
+  }
+  if (input.serviceAccountEmail !== expectedSa) {
+    violations.push(
+      `Frontend '${input.targetService}' runtime SA '${input.serviceAccountEmail}' does not match canonical '${expectedSa}'.`
+    );
+  } else {
+    verifiedControls.push(`canonical_frontend_sa=${expectedSa}`);
+  }
+
+  if (input.disabled === true) {
+    violations.push(`Frontend service account '${input.serviceAccountEmail}' is disabled.`);
+  }
+  if (input.userManagedKeyCount > 0) {
+    violations.push(`Frontend SA '${input.serviceAccountEmail}' has ${input.userManagedKeyCount} user-managed key(s); expected 0.`);
+  } else {
+    verifiedControls.push('user_managed_keys=0');
+  }
+
+  const missingApproved = APPROVED_FRONTEND_IAM_ROLES.filter(r => !input.grantedProjectRoles.includes(r));
+  if (missingApproved.length > 0) {
+    violations.push(
+      `Frontend SA '${input.serviceAccountEmail}' missing approved telemetry role(s): ${missingApproved.join(', ')}.`
+    );
+  } else {
+    verifiedControls.push(`approved_frontend_roles=${APPROVED_FRONTEND_IAM_ROLES.join(',')}`);
+  }
+
+  const forbidden = input.grantedProjectRoles.filter(r =>
+    FORBIDDEN_FRONTEND_ROLES.some(f => f.toLowerCase() === r.toLowerCase())
+  );
+  if (forbidden.length > 0) {
+    violations.push(
+      `Frontend SA '${input.serviceAccountEmail}' holds forbidden privileged role(s): ${forbidden.join(', ')}.`
+    );
+  }
+
+  const unapprovedExtra = input.grantedProjectRoles.filter(
+    r => !APPROVED_FRONTEND_IAM_ROLES.includes(r) && !forbidden.includes(r)
+  );
+  if (unapprovedExtra.length > 0) {
+    violations.push(
+      `Frontend SA '${input.serviceAccountEmail}' holds unapproved extra role(s) beyond frontend least-privilege boundary: ${unapprovedExtra.join(', ')}.`
+    );
+  } else if (forbidden.length === 0) {
+    verifiedControls.push('frontend_least_privilege=strict');
+  }
+
+  return { valid: violations.length === 0, violations, verifiedControls };
+}
+
 export interface RepositoryIdentityAuditReport {
   compliant: boolean;
   checkedManifests: Array<{
@@ -328,17 +462,17 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     {
       file: 'deploy/cloud-run/curriculum-server-service.yaml',
       serviceName: 'curriculum-server',
-      expectedSa: `vertex-express@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
+      expectedSa: CANONICAL_CS_FRONTEND_SA
     },
     {
       file: 'deploy/cloud-run/curriculum-flow-service.yaml',
       serviceName: 'curriculum-flow',
-      expectedSa: `cf-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
+      expectedSa: CANONICAL_CF_FRONTEND_SA
     },
     {
       file: 'deploy/cloud-run/unified-backend-service.yaml',
       serviceName: 'unified-backend',
-      expectedSa: `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`
+      expectedSa: CANONICAL_BACKEND_SA
     },
     {
       file: 'deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml',
@@ -364,15 +498,21 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     const saMatch = content.match(/^\s*serviceAccount(?:Name)?:\s*([^\s#]+)/m);
     const manifestSa = saMatch ? saMatch[1].trim() : null;
     const immutableImageDigest = /@sha256:/.test(content) && !/:IMAGE_TAG\b|:latest\b/.test(content);
-    const aligned = manifestSa === target.expectedSa && manifestSa !== CANONICAL_DEPLOYER_SA;
+    const aligned =
+      manifestSa === target.expectedSa &&
+      manifestSa !== CANONICAL_DEPLOYER_SA &&
+      manifestSa !== LEGACY_VERTEX_EXPRESS_SA;
 
     if (manifestSa !== target.expectedSa) {
       violations.push(
-        `${target.file}: serviceAccount '${manifestSa || '<missing>'}' does not match established '${target.expectedSa}'.`
+        `${target.file}: serviceAccount '${manifestSa || '<missing>'}' does not match canonical '${target.expectedSa}'.`
       );
     }
     if (manifestSa === CANONICAL_DEPLOYER_SA) {
       violations.push(`${target.file}: CI deployer SA must never be used as a Cloud Run runtime identity.`);
+    }
+    if (manifestSa === LEGACY_VERTEX_EXPRESS_SA) {
+      violations.push(`${target.file}: legacy vertex-express SA must not be configured as an active Cloud Run runtime identity.`);
     }
     if (!immutableImageDigest) {
       violations.push(`${target.file}: container image must reference an immutable @sha256: digest (no :IMAGE_TAG or :latest).`);
@@ -391,17 +531,17 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
   const workflowTargets = [
     {
       file: '.github/workflows/deploy-curriculum-server.yml',
-      expectedRuntimeSa: `vertex-express@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+      expectedRuntimeSa: CANONICAL_CS_FRONTEND_SA,
       expectedEnvPattern: /environment:\s*production/
     },
     {
       file: '.github/workflows/deploy-curriculum-flow.yml',
-      expectedRuntimeSa: `cf-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+      expectedRuntimeSa: CANONICAL_CF_FRONTEND_SA,
       expectedEnvPattern: /environment:\s*production/
     },
     {
       file: '.github/workflows/deploy-unified-backend.yml',
-      expectedRuntimeSa: `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`,
+      expectedRuntimeSa: CANONICAL_BACKEND_SA,
       expectedEnvPattern: /environment:\s*production/
     },
     {
@@ -428,7 +568,13 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     const content = fs.readFileSync(absPath, 'utf8');
     const wifProviderAligned = content.includes(CANONICAL_WIF_PROVIDER_RESOURCE);
     const deployerSaAligned = content.includes(CANONICAL_DEPLOYER_SA);
-    const runtimeSaAligned = target.expectedRuntimeSa ? content.includes(target.expectedRuntimeSa) : true;
+    const runtimeSaMatch = content.match(/^\s*RUNTIME_SERVICE_ACCOUNT:\s*([^\s#]+)/m);
+    const declaredRuntimeSa = runtimeSaMatch ? runtimeSaMatch[1].trim() : null;
+    const runtimeSaAligned = target.expectedRuntimeSa
+      ? declaredRuntimeSa === target.expectedRuntimeSa &&
+        declaredRuntimeSa !== LEGACY_VERTEX_EXPRESS_SA &&
+        declaredRuntimeSa !== CANONICAL_DEPLOYER_SA
+      : true;
     const usesProtectedEnvironment = target.expectedEnvPattern.test(content);
     const zeroStaticKeys = !/credentials_json|GCP_SA_KEY|GOOGLE_APPLICATION_CREDENTIALS_JSON/i.test(content);
 
@@ -438,7 +584,11 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
 
     if (!wifProviderAligned) violations.push(`${target.file}: missing canonical WIF provider '${CANONICAL_WIF_PROVIDER_RESOURCE}'.`);
     if (!deployerSaAligned) violations.push(`${target.file}: missing canonical deployer SA '${CANONICAL_DEPLOYER_SA}'.`);
-    if (!runtimeSaAligned) violations.push(`${target.file}: missing expected runtime SA '${target.expectedRuntimeSa}'.`);
+    if (!runtimeSaAligned) {
+      violations.push(
+        `${target.file}: RUNTIME_SERVICE_ACCOUNT '${declaredRuntimeSa || '<missing>'}' does not match canonical '${target.expectedRuntimeSa}'.`
+      );
+    }
     if (!usesProtectedEnvironment) violations.push(`${target.file}: missing protected GitHub environment gate.`);
     if (!zeroStaticKeys) violations.push(`${target.file}: references forbidden static service-account JSON key.`);
     if (!allActionsShaPinned) violations.push(`${target.file}: contains unpinned GitHub Action(s).`);

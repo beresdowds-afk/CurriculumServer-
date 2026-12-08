@@ -383,7 +383,7 @@ export async function evaluateP3ProductionReadiness(
           'P3-06',
           'Service account identity reconciliation',
           'PASS',
-          `All ${repoIdentityAudit.checkedManifests.length} Cloud Run manifests and ${repoIdentityAudit.checkedWorkflows.length} deploy workflows are reconciled to established runtime identities (vertex-express, cf-frontend-runtime, backend-runtime, payment-provider-provisioner-runtime) with immutable @sha256 digests and strict deployer separation.`,
+          `All ${repoIdentityAudit.checkedManifests.length} Cloud Run manifests and ${repoIdentityAudit.checkedWorkflows.length} deploy workflows are reconciled to canonical runtime identities (cs-frontend-runtime, cf-frontend-runtime, backend-runtime, payment-provider-provisioner-runtime) with immutable @sha256 digests and strict deployer separation.`,
           null,
           'cloud-run / all-services',
           'Verify live Cloud Run serviceAccountName values via gcloud run services describe in europe-west1.'

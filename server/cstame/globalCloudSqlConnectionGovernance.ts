@@ -112,7 +112,7 @@ export const DEFAULT_GLOBAL_CLOUD_SQL_BUDGET_CONFIG: GlobalCloudSqlBudgetConfig 
       maxConcurrentRequestsPerInstance: 80,
       hardCeilingConnections: 0,
       priorityWeight: 1,
-      runtimeIdentity: 'vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com',
+      runtimeIdentity: 'cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
       requiresLiveConfirmation: true,
       notes: 'Static/SPA proxy frontend; zero direct PostgreSQL connections permitted (routes API calls to unified-backend).'
     },

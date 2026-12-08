@@ -9,11 +9,11 @@
 | Component | Cloud Run Service | Canonical URL | Runtime Service Account | Access to Google OAuth Secrets |
 |---|---|---|---|---|
 | **Central Auth & API Backend** | `unified-backend` | `https://unified-backend-797788066041.europe-west1.run.app` | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **YES — exclusive Secret Manager accessor** |
-| **Curriculum Server Admin Plane** | `curriculum-server` | `https://curriculumserver.com.ng` | `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO — zero OAuth secrets** |
+| **Curriculum Server Admin Plane** | `curriculum-server` | `https://curriculumserver.com.ng` | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO — zero OAuth secrets** |
 | **Curriculum Flow Surface** | `curriculum-flow` | `https://curriculumflow.com.ng` | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | **NO — zero OAuth secrets** |
 
 **Security Boundary Invariant:**
-Neither `curriculum-server` (`vertex-express@...`) nor `curriculum-flow` (`cf-frontend-runtime@...`) may ever be granted access to `curriculum-google-oidc-client-secret`. Both frontend services serve static SPAs and proxy `/api/*` requests (including `Set-Cookie`, `Origin`, and `302 Location` headers) to `unified-backend`.
+Neither `curriculum-server` (`cs-frontend-runtime@...`) nor `curriculum-flow` (`cf-frontend-runtime@...`) may ever be granted access to `curriculum-google-oidc-client-secret`. Both frontend services serve static SPAs and proxy `/api/*` requests (including `Set-Cookie`, `Origin`, and `302 Location` headers) to `unified-backend`.
 
 ---
 

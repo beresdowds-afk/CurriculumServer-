@@ -1,5 +1,65 @@
 [
   {
+    "migrationId": "mig_inst_greenwood_002_1796720472675",
+    "instanceId": "inst_greenwood_002",
+    "tenantId": "cust_greenwood_abuja",
+    "customerName": "Greenwood High School, Abuja",
+    "sourceTier": "dedicated_cloud_run_service",
+    "targetTier": "dedicated_gcp_project",
+    "status": "preflight_passed",
+    "preflightChecks": {
+      "instanceIdentityPreserved": true,
+      "customerIdentityPreserved": true,
+      "userAccountsValidated": true,
+      "operationalDataChecksumVerified": true,
+      "domainSslTransferred": true,
+      "storageReferencesIntact": true,
+      "auditHistoryContinuous": true,
+      "subscriptionHistoryPreserved": true
+    },
+    "backupSnapshotId": "snap_pre_migration_inst_greenwood_002_1796720472675",
+    "backupChecksumSha256": "9578e193b4bb57f1406361a174a5a4bfbef7ba4934456e7a6c7cdd87370455e5",
+    "targetCloudRunUrl": "https://greenwood-proj-qgnm52ow7ssvvowbf2375u.a.run.app",
+    "targetDatabaseShardId": "cloudsql_cust_greenwood_abuja",
+    "targetStorageBucket": "gs://cust_greenwood_abuja-dedicated-vault",
+    "scheduledCutoverTime": "2026-12-08T09:16:12.675Z",
+    "logs": [
+      "[2026-12-08T09:01:12.675Z] Migration plan generated: dedicated_cloud_run_service -> dedicated_gcp_project",
+      "[2026-12-08T09:01:12.675Z] Pre-flight audit: All 8 entity preservation guarantees verified.",
+      "[2026-12-08T09:01:12.675Z] Pre-migration backup snapshot prepared: snap_pre_migration_inst_greenwood_002_1796720472675 (SHA256: 9578e193b4bb57f1...)"
+    ]
+  },
+  {
+    "migrationId": "mig_inst_greenwood_002_1796720369092",
+    "instanceId": "inst_greenwood_002",
+    "tenantId": "cust_greenwood_abuja",
+    "customerName": "Greenwood High School, Abuja",
+    "sourceTier": "dedicated_cloud_run_service",
+    "targetTier": "dedicated_gcp_project",
+    "status": "preflight_passed",
+    "preflightChecks": {
+      "instanceIdentityPreserved": true,
+      "customerIdentityPreserved": true,
+      "userAccountsValidated": true,
+      "operationalDataChecksumVerified": true,
+      "domainSslTransferred": true,
+      "storageReferencesIntact": true,
+      "auditHistoryContinuous": true,
+      "subscriptionHistoryPreserved": true
+    },
+    "backupSnapshotId": "snap_pre_migration_inst_greenwood_002_1796720369092",
+    "backupChecksumSha256": "660ce412d589200706c216a681f44fb580a01cdd95335305c0290c95aecf2b7d",
+    "targetCloudRunUrl": "https://greenwood-proj-qgnm52ow7ssvvowbf2375u.a.run.app",
+    "targetDatabaseShardId": "cloudsql_cust_greenwood_abuja",
+    "targetStorageBucket": "gs://cust_greenwood_abuja-dedicated-vault",
+    "scheduledCutoverTime": "2026-12-08T09:14:29.092Z",
+    "logs": [
+      "[2026-12-08T08:59:29.092Z] Migration plan generated: dedicated_cloud_run_service -> dedicated_gcp_project",
+      "[2026-12-08T08:59:29.093Z] Pre-flight audit: All 8 entity preservation guarantees verified.",
+      "[2026-12-08T08:59:29.093Z] Pre-migration backup snapshot prepared: snap_pre_migration_inst_greenwood_002_1796720369092 (SHA256: 660ce412d5892007...)"
+    ]
+  },
+  {
     "migrationId": "mig_inst_greenwood_002_1796561142815",
     "instanceId": "inst_greenwood_002",
     "tenantId": "cust_greenwood_abuja",

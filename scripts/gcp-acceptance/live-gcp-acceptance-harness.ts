@@ -137,7 +137,7 @@ export const LEVEL3_LIVE_GCP_ACCEPTANCE_GATES: readonly LiveGcpAcceptanceGate[] 
       'Verify GET /api/v1/agent/ready reports mfaVerifier=oidc_jwt_configured and piam=http_configured'
     ],
     independentVerificationCriteria: [
-      'Preserved runtime identities (vertex-express, cf-frontend-runtime, backend-runtime, curriculum-ci-deployer) match IAM_PERMISSION_MATRIX.md',
+      'Canonical runtime identities (cs-frontend-runtime, cf-frontend-runtime, backend-runtime, curriculum-ci-deployer) match IAM_PERMISSION_MATRIX.md; legacy vertex-express is detached from curriculum-server',
       'Zero project-wide roles/owner or roles/editor grants on runtime or CI service accounts',
       'Zero static JSON service-account keys or user refresh tokens in GitHub Secrets'
     ]

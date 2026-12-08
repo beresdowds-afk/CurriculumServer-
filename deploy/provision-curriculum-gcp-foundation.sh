@@ -10,8 +10,8 @@
 # SAFE DEFAULT: read-only dry-run.
 # Mutations require --apply and exact confirmation.
 #
-# Preserved live Cloud Run identity mappings:
-# curriculum-server             -> vertex-express
+# Canonical Cloud Run identity mappings:
+# curriculum-server             -> cs-frontend-runtime
 # curriculum-flow               -> cf-frontend-runtime
 # unified-backend               -> backend-runtime
 # curriculum-provisioning-agent -> provisioning-agent-runtime
@@ -174,7 +174,7 @@ for api in "${REQUIRED_APIS[@]}"; do
 done
 
 SERVICE_ACCOUNTS=(
-  "vertex-express:Curriculum Server frontend runtime"
+  "cs-frontend-runtime:Curriculum Server frontend runtime"
   "cf-frontend-runtime:Curriculum Flow frontend runtime"
   "backend-runtime:Unified backend runtime"
   "billing-payments-runtime:Curriculum Server billing and payments runtime"
@@ -418,7 +418,7 @@ for service in curriculum-server curriculum-flow; do
 done
 
 RUNTIME_SAS=(
-  "vertex-express@${PROJECT_ID}.iam.gserviceaccount.com"
+  "cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
   "cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 )
 
@@ -912,9 +912,9 @@ DEFERRED APPLICATION INTEGRATIONS
 - Persist canonical operational records in the existing PostgreSQL database.
 - Define and verify dead-letter publishing and subscription consumer behavior.
 
-PRESERVED CLOUD RUN IDENTITY MAPPINGS
+CANONICAL CLOUD RUN IDENTITY MAPPINGS
 -------------------------------------
-curriculum-server             -> vertex-express
+curriculum-server             -> cs-frontend-runtime
 curriculum-flow               -> cf-frontend-runtime
 unified-backend               -> backend-runtime
 curriculum-provisioning-agent -> provisioning-agent-runtime

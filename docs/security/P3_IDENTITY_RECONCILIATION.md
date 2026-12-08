@@ -9,35 +9,48 @@
 
 ## 1. Authoritative Production Identity Ownership Matrix
 
-Every active production workload in `curious-subject-477114-e4` has a strictly scoped service account. No CI deployer identity is ever attached as a Cloud Run runtime identity.
+Every active production workload in `curious-subject-477114-e4` has a strictly scoped service account. No CI deployer identity is ever attached as a Cloud Run runtime identity, and neither frontend runtime is permitted AI, database, secret, deployment, or infrastructure permissions.
 
-| Service Account | Category | Status | Owned Workload | Canonical Manifest | Canonical Workflow | Deletion / Migration Policy |
+| Service Account | Category | Status | Owned Workload | Canonical Manifest | Canonical Workflow | Policy & Boundary |
 |---|---|---|---|---|---|---|
-| `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | CI Deployer | Active | GitHub Actions keyless WIF deploy & CS-IIME governed Path B worker | N/A | `.github/workflows/deploy-*.yml`, `.github/workflows/csiime-governed-execution.yml` | **PROTECTED** — required for keyless WIF deployments; zero static user keys |
-| `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Active | Cloud Run service `curriculum-server` (`https://curriculumserver.com.ng`) | `deploy/cloud-run/curriculum-server-service.yaml` | `.github/workflows/deploy-curriculum-server.yml` | **DO NOT DELETE** — established live runtime SA (see Section 2) |
-| `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Reserved Candidate (Inactive) | Future governed target identity for `curriculum-server` | None (not active) | None (not active) | Preserve as reserved candidate until live `vertex-express` dependency audit completes |
-| `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Active | Cloud Run service `curriculum-flow` (`https://curriculumflow.com.ng` & `*.curriculumflow.com.ng`) | `deploy/cloud-run/curriculum-flow-service.yaml` | `.github/workflows/deploy-curriculum-flow.yml` | **PROTECTED** — established live runtime identity |
-| `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Active | Cloud Run service `unified-backend` (API, PostgreSQL RLS runtime, Vertex AI Gateway) | `deploy/cloud-run/unified-backend-service.yaml` | `.github/workflows/deploy-unified-backend.yml` | **PROTECTED** — established live runtime identity |
+| `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend Runtime | **Active Canonical (Repo Migrated; Live Cutover Pending)** | Cloud Run service `curriculum-server` (`https://curriculumserver.com.ng`) | `deploy/cloud-run/curriculum-server-service.yaml` | `.github/workflows/deploy-curriculum-server.yml` | **PROTECTED** — strictly `roles/logging.logWriter` and `roles/monitoring.metricWriter` only; zero DB/AI/secret/deploy roles |
+| `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Frontend Runtime | Active | Cloud Run service `curriculum-flow` (`https://curriculumflow.com.ng` & `*.curriculumflow.com.ng`) | `deploy/cloud-run/curriculum-flow-service.yaml` | `.github/workflows/deploy-curriculum-flow.yml` | **PROTECTED** — strictly `roles/logging.logWriter` and `roles/monitoring.metricWriter` only; zero DB/AI/secret/deploy roles |
+| `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Backend Runtime | Active | Cloud Run service `unified-backend` (API, PostgreSQL RLS runtime, Secret Manager, Vertex AI Gateway) | `deploy/cloud-run/unified-backend-service.yaml` | `.github/workflows/deploy-unified-backend.yml` | **PROTECTED** — sole application runtime with Cloud SQL, Secret Manager, and AI Gateway access |
+| `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | CI Deployer | Active | GitHub Actions keyless WIF deploy & CS-IIME governed Path B worker | N/A (never a runtime SA) | `.github/workflows/deploy-*.yml`, `.github/workflows/csiime-governed-execution.yml` | **PROTECTED** — keyless WIF only; `roles/iam.serviceAccountUser` scoped to `{cs-frontend-runtime, cf-frontend-runtime, backend-runtime}`; zero static keys |
+| `ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com` | Dedicated AI Identity | Active (Dedicated AI) | Dedicated Gemini / Vertex AI execution identity | N/A (never a frontend runtime SA) | Managed externally | **DO NOT RENAME OR ATTACH TO FRONTENDS** — isolated AI execution identity |
 | `provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Active | Cloud Run service `curriculum-provisioning-agent` | Managed in GCP | Governed | **PROTECTED** — cannot self-approve Path B project creation |
 | `billing-payments-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Runtime | Active | Cloud Run service `curriculum-billing-payments` | Managed in GCP | Governed | **PROTECTED** — isolated billing/webhook runtime |
 | `payment-provider-provisioner-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Job Runtime | Active | Cloud Run Job `curriculum-payment-provider-provisioner` | `deploy/cloud-run/curriculum-payment-provider-provisioner-job.yaml` | Governed | **PROTECTED** — established job runtime identity |
+| `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | Legacy (Over-Privileged) | **Legacy — Pending Production Detachment & Decommissioning** | Previously attached to `curriculum-server` prior to controlled cutover | None (detached in repo) | None (explicitly rejected as deploy target) | **DO NOT DELETE OR DISABLE YET** — retain until live cutover, rollback soak, and full non-frontend dependency audit complete |
 
 ---
 
-## 2. Reconciliation of `vertex-express` vs `cs-frontend-runtime`
+## 2. Controlled Migration from `vertex-express` to `cs-frontend-runtime`
 
-### Historical Drift Resolved in P3.3
-- Before P3.3, `deploy/cloud-run/curriculum-server-service.yaml` referenced a non-canonical placeholder (`curriculum-server-runtime`) and `deploy/cloud-run/curriculum-flow-service.yaml` referenced (`curriculum-flow-runtime`), conflicting with the live Cloud Run workflows (`.github/workflows/deploy-curriculum-server.yml` -> `vertex-express`, `.github/workflows/deploy-curriculum-flow.yml` -> `cf-frontend-runtime`).
-- Both manifests are now reconciled to the established live identities and verified automatically by `auditRepositoryIdentityAndWorkflowCompliance()` in CI and `server/p3SecurityIntegrity.test.ts`.
+### Why `vertex-express` Is Retired from `curriculum-server`
+The legacy `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` identity carries eight over-privileged roles that violate frontend workload isolation. **None** of these roles are transferred to `cs-frontend-runtime` or `cf-frontend-runtime`:
 
-### Why `vertex-express` Is Preserved (Non-Destructive Policy)
-- `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` is the active live runtime identity attached to `curriculum-server`.
-- Silently swapping `curriculum-server` to `cs-frontend-runtime` or deleting `vertex-express` without a live IAM/Secret Manager/Cloud Run dependency audit could break production traffic or legacy Vertex/Secret bindings.
-- **Controlled Future Migration Protocol** (only after live audit passes):
-  1. Run a read-only dependency inventory of every IAM binding, Secret Manager accessor binding, Cloud Run revision, and scheduler/trigger referencing `vertex-express`.
-  2. Grant only the verified minimal runtime permissions to `cs-frontend-runtime` and grant `curriculum-ci-deployer` scoped `roles/iam.serviceAccountUser` on `cs-frontend-runtime`.
-  3. Deploy a canary revision of `curriculum-server` with `--no-traffic` using `cs-frontend-runtime` and verify `/healthz`, `/readyz`, `/api/v1/identity`, and proxied `/api/v1/sync/*`.
-  4. Shift traffic gradually; retain `vertex-express` disabled/unattached during rollback soak before any decommissioning decision.
+| Legacy `vertex-express` Role | Permitted on Frontends? | Correct Governance Owner / Disposition |
+|---|---|---|
+| `roles/aiplatform.admin` | **NO** | Never required by frontends; audit non-frontend usage before revocation |
+| `roles/aiplatform.expressUser` | **NO** | Never required by frontends; AI execution belongs to `backend-runtime` / dedicated Gemini identity |
+| `roles/aiplatform.user` | **NO** | Backend AI Gateway (`backend-runtime`) or dedicated AI identity (`ais-gemini-key-...`) only |
+| `roles/artifactregistry.admin` | **NO** | CI/CD image publishing uses least-privilege `roles/artifactregistry.writer` on `curriculum-ci-deployer` |
+| `roles/chat.admin` | **NO** | Audit external Workspace/Chat dependency separately before decommissioning |
+| `roles/cloudsql.admin` | **NO** | Frontends have zero direct DB access; `backend-runtime` uses `roles/cloudsql.client` only |
+| `roles/compute.instanceGroupManagerServiceAgent` | **NO** | Audit legacy Compute Engine / MIG dependency separately before decommissioning |
+| `roles/developerconnect.readTokenAccessor` | **NO** | Audit legacy Developer Connect / repo connector bindings before decommissioning |
+
+### Explicit Migration Stage Status (No Conflation of Repo vs Live State)
+
+| Stage | Description | Current Status |
+|---|---|---|
+| **Stage 1** | Repository configuration updated (manifest, workflow, governance registry, Cloud SQL isolation, tests, docs) | **COMPLETE** (in workspace changes pending PR merge) |
+| **Stage 2** | CI validation passed (`deploy-curriculum-server.yml` validate job + repository test suite) | **LOCAL TESTS PASSED; GITHUB ACTIONS CI PENDING PR** |
+| **Stage 3** | Production deployment completed (controlled rollout via `.github/workflows/deploy-curriculum-server.yml` on `main`) | **PENDING** (awaiting PR approval, merge, and operator deployment) |
+| **Stage 4** | Live Cloud Run identity verified (`gcloud run services describe curriculum-server` confirms `cs-frontend-runtime` + `/healthz`/`/readyz`/proxy smoke tests pass) | **PENDING** |
+| **Stage 5** | Legacy identity detached (zero live Cloud Run revisions receiving traffic with `vertex-express` + soak period completed) | **PENDING** |
+| **Stage 6** | Legacy identity decommissioned (separate GCP audit of all non-frontend bindings, Cloud Audit Logs, Secret Manager, triggers, and approved retirement) | **PENDING (SEPARATE APPROVED CHANGE)** |
 
 ---
 
@@ -51,7 +64,7 @@ Every active production workload in `curious-subject-477114-e4` has a strictly s
 - **Required `roles/iam.workloadIdentityUser` PrincipalSet**:
   `principalSet://iam.googleapis.com/projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-`
 - **Deployer Least-Privilege Boundaries (`curriculum-ci-deployer`)**:
-  - **Required**: `roles/run.admin`, `roles/iam.serviceAccountUser` (scoped to runtime SAs), `roles/artifactregistry.writer`.
+  - **Required**: `roles/run.admin` / service-scoped `roles/run.developer`, `roles/iam.serviceAccountUser` (scoped strictly to `{cs-frontend-runtime, cf-frontend-runtime, backend-runtime}`), `roles/artifactregistry.writer`.
   - **Permanently Forbidden**: `roles/owner`, `roles/editor`, `roles/iam.securityAdmin`, `roles/resourcemanager.organizationAdmin`, `roles/resourcemanager.projectIamAdmin`, `roles/billing.admin`, and any user-managed static JSON service account keys (`userManagedKeyCount` must equal `0`).
 - **Protected GitHub Environments**:
   - `production` (required reviewers, prevent self-review, protected `main` branch) for `deploy-curriculum-server.yml`, `deploy-curriculum-flow.yml`, and `deploy-unified-backend.yml`.

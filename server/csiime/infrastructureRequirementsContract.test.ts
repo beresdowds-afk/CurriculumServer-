@@ -191,4 +191,30 @@ test('WP-F Level 1: IAM specification registry enforces least privilege, preserv
   ]);
   assert.equal(badTemp.valid, false);
   assert.ok(badTemp.violations.some(v => /removalProcedure/i.test(v)));
+
+  // Reject any active grant targeting legacy vertex-express
+  const legacyGrant = validateIamSpecificationRegistry([
+    ...IAM_GRANT_SPECIFICATIONS,
+    {
+      ...IAM_GRANT_SPECIFICATIONS[0],
+      grantId: 'bad-legacy-vertex',
+      principal: 'serviceAccount:vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com',
+      exactPermissionsOrRole: 'roles/logging.logWriter'
+    }
+  ]);
+  assert.equal(legacyGrant.valid, false);
+  assert.ok(legacyGrant.violations.some(v => /vertex-express/i.test(v)));
+
+  // Reject non-telemetry role granted to cs-frontend-runtime or cf-frontend-runtime
+  const overPrivilegedFrontend = validateIamSpecificationRegistry([
+    ...IAM_GRANT_SPECIFICATIONS,
+    {
+      ...IAM_GRANT_SPECIFICATIONS[0],
+      grantId: 'bad-frontend-ai',
+      principal: 'serviceAccount:cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+      exactPermissionsOrRole: 'roles/aiplatform.user'
+    }
+  ]);
+  assert.equal(overPrivilegedFrontend.valid, false);
+  assert.ok(overPrivilegedFrontend.violations.some(v => /Frontend principal/i.test(v)));
 });
