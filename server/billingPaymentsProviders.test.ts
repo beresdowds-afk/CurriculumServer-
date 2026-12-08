@@ -4,29 +4,57 @@ import { mock, test } from 'node:test';
 import {
   assertLiveKeyNotUsedInSandbox,
   assertTestKeyNotUsedInLive,
+  evaluateLivePaymentReadiness,
+  getPaymentEnvironmentMode,
   initializeProviderPayment,
   isLivePaymentsEnabled,
   normalizeProviderWebhook,
   ProviderIntegrationError,
   refundProviderPayment,
   requirePaymentsEnabled,
+  testProviderConnectivity,
   verifyProviderPayment,
+  verifyProviderRefundStatus,
   verifyProviderWebhookSignature,
   verifySandboxProviderPayment
 } from './billingPaymentsProviders';
 
 const SECRET_NAMES = [
   'BILLING_PAYMENTS_ENABLED',
+  'BILLING_PAYMENTS_ENV',
   'BILLING_PAYMENTS_LIVE_ENABLED',
+  'BILLING_PAYMENTS_PRODUCTION_ACTIVATED',
+  'BILLING_PAYMENTS_CREDENTIALS_VERIFIED',
+  'BILLING_PAYMENTS_CONNECTIVITY_VERIFIED',
+  'BILLING_PAYMENTS_WEBHOOK_VERIFIED',
+  'BILLING_PAYMENTS_CALLBACK_AND_REFUND_VERIFIED',
+  'BILLING_PAYMENTS_RECONCILIATION_VERIFIED',
   'BILLING_PAYMENTS_SANDBOX_ENABLED',
   'PAYSTACK_SANDBOX_SECRET_KEY',
+  'FLUTTERWAVE_SANDBOX_SECRET_KEY',
   'BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL',
   'PAYSTACK_SECRET_KEY',
+  'FLUTTERWAVE_SECRET_KEY',
   'FLUTTERWAVE_WEBHOOK_SECRET_HASH',
   'OPAY_SECRET_KEY',
   'INTERSWITCH_WEBHOOK_SECRET',
   'BANK_TRANSFER_WEBHOOK_SECRET'
 ] as const;
+
+const FULL_PRODUCTION_LIVE_ENV = {
+  BILLING_PAYMENTS_ENV: 'production',
+  BILLING_PAYMENTS_LIVE_ENABLED: 'true',
+  BILLING_PAYMENTS_PRODUCTION_ACTIVATED: 'true',
+  BILLING_PAYMENTS_CREDENTIALS_VERIFIED: 'true',
+  BILLING_PAYMENTS_CONNECTIVITY_VERIFIED: 'true',
+  BILLING_PAYMENTS_WEBHOOK_VERIFIED: 'true',
+  BILLING_PAYMENTS_CALLBACK_AND_REFUND_VERIFIED: 'true',
+  BILLING_PAYMENTS_RECONCILIATION_VERIFIED: 'true',
+  BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL: 'https://api.example.test',
+  PAYSTACK_SECRET_KEY: 'sk_live_mock_only_never_real',
+  FLUTTERWAVE_SECRET_KEY: 'FLWSECK-mock_live_key_only',
+  FLUTTERWAVE_WEBHOOK_SECRET_HASH: 'flw-webhook-hash-mock'
+} as const;
 
 function withEnv(values: Partial<Record<typeof SECRET_NAMES[number], string>>, operation: () => void | Promise<void>) {
   const previous = Object.fromEntries(SECRET_NAMES.map(name => [name, process.env[name]]));
@@ -191,17 +219,52 @@ test('Part K kill-switch: live payments fail closed when BILLING_PAYMENTS_LIVE_E
   }
 });
 
-test('Part K kill-switch: explicit BILLING_PAYMENTS_LIVE_ENABLED=true enables live initialization with live keys and rejects test keys', async () => {
-  const fetchMock = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
-    status: true,
-    data: { authorization_url: 'https://checkout.paystack.com/live-session', reference: 'cs_live_1' }
-  }), { status: 200 }));
+test('Phase 5 readiness gate: BILLING_PAYMENTS_LIVE_ENABLED=true alone fails closed without all production prerequisites', () => {
+  const report = evaluateLivePaymentReadiness({
+    BILLING_PAYMENTS_LIVE_ENABLED: 'true',
+    PAYSTACK_SECRET_KEY: 'sk_live_mock_only_never_real'
+  });
+  assert.equal(report.ready, false);
+  assert.equal(report.environmentMode, 'development');
+  assert.ok(report.missingPrerequisites.includes('BILLING_PAYMENTS_ENV=production'));
+  assert.ok(report.missingPrerequisites.includes('BILLING_PAYMENTS_PRODUCTION_ACTIVATED=true'));
+  assert.ok(report.missingPrerequisites.includes('BILLING_PAYMENTS_WEBHOOK_VERIFIED=true'));
+  assert.throws(
+    () => requirePaymentsEnabled({ BILLING_PAYMENTS_LIVE_ENABLED: 'true' }),
+    error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_NOT_CONFIGURED'
+  );
+});
+
+test('Phase 5 readiness gate: full production prerequisites enable live initialization and refunds for Paystack & Flutterwave, while rejecting test keys', async () => {
+  let lastUrl = '';
+  const fetchMock = mock.method(globalThis, 'fetch', async (input: any) => {
+    lastUrl = String(input);
+    if (lastUrl.includes('/transaction/initialize')) {
+      return new Response(JSON.stringify({
+        status: true,
+        data: { authorization_url: 'https://checkout.paystack.com/live-session', reference: 'cs_live_1' }
+      }), { status: 200 });
+    }
+    if (lastUrl.includes('flutterwave.com/v3/transactions/') && lastUrl.endsWith('/refund')) {
+      return new Response(JSON.stringify({
+        status: 'success',
+        data: { id: 778899, status: 'completed' }
+      }), { status: 200 });
+    }
+    if (lastUrl.includes('flutterwave.com/v3/refunds/')) {
+      return new Response(JSON.stringify({
+        status: 'success',
+        data: { id: 778899, status: 'completed' }
+      }), { status: 200 });
+    }
+    if (lastUrl.includes('paystack.co/integration/payment_session_timeout')) {
+      return new Response(JSON.stringify({ status: true, data: { payment_session_timeout: 300 } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ status: true, data: { id: 'rf_1', status: 'processed' } }), { status: 200 });
+  });
   try {
-    await withEnv({
-      BILLING_PAYMENTS_LIVE_ENABLED: 'true',
-      BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL: 'https://api.example.test',
-      PAYSTACK_SECRET_KEY: 'sk_live_mock_only_never_real'
-    }, async () => {
+    await withEnv(FULL_PRODUCTION_LIVE_ENV, async () => {
+      assert.equal(getPaymentEnvironmentMode(), 'production');
       assert.equal(isLivePaymentsEnabled(), true);
       const result = await initializeProviderPayment('paystack', {
         reference: 'cs_live_1',
@@ -214,13 +277,21 @@ test('Part K kill-switch: explicit BILLING_PAYMENTS_LIVE_ENABLED=true enables li
         callbackUrl: 'https://app.example.test/return'
       });
       assert.equal(result.authorizationUrl, 'https://checkout.paystack.com/live-session');
+
+      const flwRefund = await refundProviderPayment('flutterwave', 'flw_tx_991', 250000, 'NGN', 'Approved partial refund');
+      assert.equal(flwRefund.providerRefundId, '778899');
+      assert.equal(flwRefund.providerRefundStatus, 'processed');
+
+      const verifiedRefund = await verifyProviderRefundStatus('flutterwave', '778899', 'live');
+      assert.equal(verifiedRefund.providerRefundStatus, 'processed');
     });
 
     await withEnv({
-      BILLING_PAYMENTS_LIVE_ENABLED: 'true',
-      BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL: 'https://api.example.test',
-      PAYSTACK_SECRET_KEY: 'sk_test_should_be_rejected_in_live'
+      ...FULL_PRODUCTION_LIVE_ENV,
+      PAYSTACK_SECRET_KEY: 'sk_test_should_be_rejected_in_live',
+      FLUTTERWAVE_SECRET_KEY: ''
     }, async () => {
+      assert.equal(isLivePaymentsEnabled(), false);
       await assert.rejects(
         initializeProviderPayment('paystack', {
           reference: 'cs_live_2',
@@ -232,8 +303,19 @@ test('Part K kill-switch: explicit BILLING_PAYMENTS_LIVE_ENABLED=true enables li
           invoiceNumber: 'INV-LIVE-2',
           callbackUrl: 'https://app.example.test/return'
         }),
-        error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_REJECTED'
+        error => error instanceof ProviderIntegrationError && error.code === 'PROVIDER_NOT_CONFIGURED'
       );
+    });
+
+    await withEnv({
+      BILLING_PAYMENTS_ENV: 'sandbox',
+      BILLING_PAYMENTS_SANDBOX_ENABLED: 'true',
+      PAYSTACK_SANDBOX_SECRET_KEY: 'sk_test_connectivity_mock'
+    }, async () => {
+      assert.equal(getPaymentEnvironmentMode(), 'sandbox');
+      const conn = await testProviderConnectivity('paystack', 'sandbox');
+      assert.equal(conn.connected, true);
+      assert.equal(conn.mode, 'sandbox');
     });
   } finally {
     fetchMock.mock.restore();

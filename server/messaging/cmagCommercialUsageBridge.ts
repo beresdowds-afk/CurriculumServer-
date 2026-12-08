@@ -1,6 +1,12 @@
 import type { DatabaseClient } from '../db/postgres';
 import type { GatewayChannel } from './types';
 import { getCommercialPlatformEngine, type CommercialPlatformEngine } from '../commercial/commercialPlatformEngine';
+import {
+  getPaygServiceBillingEngine,
+  type PaygServiceBillingEngine,
+  type SmsDestinationCategory,
+  type WhatsAppBillingCategory
+} from '../billing/paygServiceBillingEngine';
 
 export interface CmagUsageRecordParams {
   tenantId: string;
@@ -61,7 +67,8 @@ function mapChannelToCommercialService(
 export async function recordIdempotentCmagUsage(
   client: DatabaseClient,
   params: CmagUsageRecordParams,
-  commercialEngine?: CommercialPlatformEngine
+  commercialEngine?: CommercialPlatformEngine,
+  paygEngine?: PaygServiceBillingEngine
 ): Promise<CmagUsageRecordResult> {
   const eventType =
     params.phase === 'delivered'
@@ -217,6 +224,53 @@ export async function recordIdempotentCmagUsage(
       });
       commercialEventId = record.id;
       commercialDuplicate = false;
+
+      // Also feed authoritative central PAYG consumption ledger for SMS & WhatsApp
+      const normalizedChannel = String(params.channel || '').toLowerCase();
+      const payg = paygEngine ?? getPaygServiceBillingEngine();
+      const usageTs = new Date().toISOString();
+      const providerRef = params.providerMessageId || params.idempotencyKey;
+      const sourceRef = params.outboxId || params.idempotencyKey;
+      if (normalizedChannel === 'sms') {
+        const destCat: SmsDestinationCategory = String(params.classification || '').toLowerCase().includes('dnd')
+          ? 'dnd_route'
+          : 'local_ng';
+        payg.ingestSmsUsageEvent({
+          tenantId: params.tenantId,
+          schoolId: params.applicationId || params.tenantId,
+          provider: params.providerId || 'termii',
+          providerMessageRef: providerRef,
+          sourceRecordRef: sourceRef,
+          destinationCategory: destCat,
+          messageUnits: 1,
+          deliveryStatus: params.phase === 'failed' ? 'failed' : 'accepted',
+          providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
+          currency: params.currency || 'NGN',
+          usageTimestamp: usageTs
+        });
+      } else if (normalizedChannel === 'whatsapp') {
+        const cls = String(params.classification || '').toLowerCase();
+        const waCat: WhatsAppBillingCategory = cls.includes('auth') || cls.includes('otp')
+          ? 'authentication'
+          : cls.includes('market')
+            ? 'marketing'
+            : cls.includes('service')
+              ? 'service'
+              : 'utility';
+        payg.ingestWhatsAppUsageEvent({
+          tenantId: params.tenantId,
+          schoolId: params.applicationId || params.tenantId,
+          provider: params.providerId || 'meta_whatsapp',
+          providerMessageRef: providerRef,
+          sourceRecordRef: sourceRef,
+          billingCategory: waCat,
+          providerBillingClassification: params.classification || 'utility',
+          deliveryStatus: params.phase === 'failed' ? 'failed' : 'sent',
+          providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
+          currency: params.currency || 'NGN',
+          usageTimestamp: usageTs
+        });
+      }
     } catch {
       // Never block message delivery if commercial billing persistence is unavailable
     }

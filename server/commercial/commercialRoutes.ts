@@ -4,9 +4,20 @@ import {
   type CommercialPlatformEngine
 } from './commercialPlatformEngine';
 import {
+  evaluateLivePaymentReadiness,
   isLivePaymentsEnabled,
-  isSandboxPaymentsEnabled
+  isSandboxPaymentsEnabled,
+  ProviderIntegrationError
 } from '../billingPaymentsProviders';
+import {
+  BillingRemediationError,
+  getBillingRemediationEngine,
+  type BillingRemediationEngine
+} from '../billing/billingRemediationEngine';
+import {
+  getPaygServiceBillingEngine,
+  type PaygServiceBillingEngine
+} from '../billing/paygServiceBillingEngine';
 
 export interface CommercialRouteAuthGuards {
   requireSuperAdmin: RequestHandler;
@@ -30,6 +41,15 @@ function resolveActor(req: Request): {
 }
 
 function handleCommercialError(res: Response, err: unknown): void {
+  if (err instanceof BillingRemediationError) {
+    res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+    return;
+  }
+  if (err instanceof ProviderIntegrationError) {
+    const status = err.code === 'PROVIDER_NOT_CONFIGURED' ? 503 : err.code === 'PROVIDER_UNAVAILABLE' ? 502 : 422;
+    res.status(status).json({ success: false, code: err.code, error: err.message });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Commercial billing operation failed.';
   if (message.startsWith('CROSS_TENANT_ACCESS_DENIED') || message.startsWith('FORBIDDEN_CROSS_TENANT')) {
     res.status(403).json({ success: false, code: 'CROSS_TENANT_ACCESS_DENIED', error: message });
@@ -48,10 +68,14 @@ function handleCommercialError(res: Response, err: unknown): void {
 
 export function createCommercialRouter(
   guards: CommercialRouteAuthGuards,
-  engineOverride?: CommercialPlatformEngine
+  engineOverride?: CommercialPlatformEngine,
+  billingOverride?: BillingRemediationEngine,
+  paygOverride?: PaygServiceBillingEngine
 ): Router {
   const router = Router();
   const getEngine = () => engineOverride ?? getCommercialPlatformEngine();
+  const getBilling = () => billingOverride ?? getBillingRemediationEngine();
+  const getPayg = () => paygOverride ?? getPaygServiceBillingEngine();
 
   // ---------------------------------------------------------------------------
   // 1. PUBLIC COMMERCIAL CATALOGUE & DETERMINISTIC QUOTE ENGINE
@@ -449,6 +473,651 @@ export function createCommercialRouter(
   router.get('/admin/commercial/price-book/review-report', guards.requireSuperAdmin, (_req: Request, res: Response) => {
     try {
       res.json({ success: true, data: getEngine().generatePriceBookReviewReport() });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4. AUTHORITATIVE BILLING ENGINE ROUTES (ONE-TIME ACQUISITION, LEASE-TO-OWN,
+  //    RECURRING SUBSCRIPTIONS, PAYMENT VERIFICATION, REFUNDS & READINESS GATE)
+  // ---------------------------------------------------------------------------
+  router.get('/commercial/billing/tenants/:tenantId/summary', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const summary = getBilling().getTenantBillingSummary(
+        req.params.tenantId,
+        actor.tenantId || req.params.tenantId,
+        actor.isPlatformAdmin
+      );
+      res.json({ success: true, data: summary });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/acquisitions/one-time', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
+      const created = getBilling().createOneTimeSoftwareAcquisition({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        schoolName: String(req.body?.schoolName || tenantId),
+        packageName: String(req.body?.packageName || 'Full Platform Outright Licence'),
+        suitesPurchased: Array.isArray(req.body?.suitesPurchased) ? req.body.suitesPurchased.map(String) : ['administration'],
+        basePriceMinor: Number(req.body?.basePriceMinor),
+        discountMinor: req.body?.discountMinor !== undefined ? Number(req.body.discountMinor) : 0,
+        vatRateBps: req.body?.vatRateBps !== undefined ? Number(req.body.vatRateBps) : 750,
+        currency: req.body?.currency,
+        dueDate: req.body?.dueDate,
+        createdBy: actor.actorEmail
+      });
+      res.status(201).json({ success: true, data: created });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/acquisitions/lease-to-own', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
+      const created = getBilling().createLeaseToOwnContract({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        schoolName: String(req.body?.schoolName || tenantId),
+        packageName: String(req.body?.packageName || 'Lease-to-Own Capital Acquisition'),
+        suitesPurchased: Array.isArray(req.body?.suitesPurchased) ? req.body.suitesPurchased.map(String) : ['administration'],
+        totalBuyoutPriceMinor: Number(req.body?.totalBuyoutPriceMinor),
+        initialDepositMinor: req.body?.initialDepositMinor !== undefined ? Number(req.body.initialDepositMinor) : 0,
+        amortizationPeriodMonths: Number(req.body?.amortizationPeriodMonths || 24),
+        commencementDate: req.body?.commencementDate,
+        earlyBuyoutDiscountBps: req.body?.earlyBuyoutDiscountBps !== undefined ? Number(req.body.earlyBuyoutDiscountBps) : 1000,
+        gracePeriodDays: req.body?.gracePeriodDays !== undefined ? Number(req.body.gracePeriodDays) : 14,
+        currency: req.body?.currency,
+        createdBy: actor.actorEmail
+      });
+      res.status(201).json({ success: true, data: created });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/acquisitions/:contractId/schedule', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const schedule = getBilling().generateLeaseToOwnSchedule(tenantId, req.params.contractId, actor.isPlatformAdmin);
+      res.json({ success: true, data: schedule });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post(
+    '/commercial/billing/acquisitions/:contractId/installments/:installmentNumber/obligation',
+    guards.requireSchoolAuth,
+    (req: Request, res: Response) => {
+      try {
+        const actor = resolveActor(req);
+        const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+        const issued = getBilling().issueLeaseInstallmentObligation({
+          tenantId,
+          contractId: req.params.contractId,
+          installmentNumber: Number(req.params.installmentNumber),
+          requestedAmountMinor:
+            req.body?.requestedAmountMinor !== undefined ? Number(req.body.requestedAmountMinor) : undefined,
+          actorId: actor.actorId,
+          isPlatformAdmin: actor.isPlatformAdmin
+        });
+        res.status(201).json({ success: true, data: issued });
+      } catch (err) {
+        handleCommercialError(res, err);
+      }
+    }
+  );
+
+  router.post('/commercial/billing/acquisitions/:contractId/early-settlement', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const issued = getBilling().createEarlySettlementObligation({
+        tenantId,
+        contractId: req.params.contractId,
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.status(201).json({ success: true, data: issued });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/subscriptions', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
+      const created = getBilling().createSubscription({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        schoolName: String(req.body?.schoolName || tenantId),
+        planName: String(req.body?.planName || 'Institutional Subscription'),
+        suites: Array.isArray(req.body?.suites) ? req.body.suites.map(String) : ['administration'],
+        interval: req.body?.interval || 'three_academic_terms',
+        customIntervalDays: req.body?.customIntervalDays !== undefined ? Number(req.body.customIntervalDays) : undefined,
+        recurringAmountMinor: Number(req.body?.recurringAmountMinor),
+        vatRateBps: req.body?.vatRateBps !== undefined ? Number(req.body.vatRateBps) : 750,
+        gracePeriodDays: req.body?.gracePeriodDays !== undefined ? Number(req.body.gracePeriodDays) : 14,
+        autoRenew: req.body?.autoRenew !== undefined ? Boolean(req.body.autoRenew) : true,
+        commencementDate: req.body?.commencementDate,
+        currency: req.body?.currency,
+        createdBy: actor.actorEmail
+      });
+      res.status(201).json({ success: true, data: created });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/subscriptions/:subscriptionId/plan-change', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const updated = getBilling().changeSubscriptionPlanWithProration({
+        tenantId,
+        subscriptionId: req.params.subscriptionId,
+        newPlanName: String(req.body?.newPlanName || ''),
+        newSuites: Array.isArray(req.body?.newSuites) ? req.body.newSuites.map(String) : ['administration'],
+        newRecurringAmountMinor: Number(req.body?.newRecurringAmountMinor),
+        effectiveDate: String(req.body?.effectiveDate || new Date().toISOString().slice(0, 10)),
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/subscriptions/:subscriptionId/cancel', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const cancelled = getBilling().cancelSubscription({
+        tenantId,
+        subscriptionId: req.params.subscriptionId,
+        reason: String(req.body?.reason || 'Requested by authorized school administrator'),
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: cancelled });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/continuous-services', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
+      const created = getBilling().registerContinuousService({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        serviceKind: req.body?.serviceKind,
+        description: String(req.body?.description || ''),
+        unitRateMinor: Number(req.body?.unitRateMinor),
+        quantity: Number(req.body?.quantity || 1),
+        currency: req.body?.currency,
+        renewalDate: req.body?.renewalDate,
+        actorId: actor.actorId
+      });
+      res.status(201).json({ success: true, data: created });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/payments/initialize', guards.requireSchoolAuth, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
+      const callbackUrl =
+        String(req.body?.callbackUrl || process.env.BILLING_PAYMENTS_RETURN_URL || 'https://app.curriculumflow.com/billing/return');
+      const initialized = await getBilling().initializePayment({
+        tenantId,
+        obligationId: String(req.body?.obligationId || ''),
+        provider: req.body?.provider || 'paystack',
+        customerEmail: String(req.body?.customerEmail || actor.actorEmail),
+        idempotencyKey,
+        callbackUrl,
+        clientSuppliedAmountMinor:
+          req.body?.amountMinor !== undefined ? Number(req.body.amountMinor) : undefined,
+        clientSuppliedCurrency: req.body?.currency,
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.status(initialized.reusedIdempotent ? 200 : 201).json({ success: true, data: initialized });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/payments/checkout-return', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const result = getBilling().handleClientCheckoutReturn({
+        tenantId,
+        reference: String(req.body?.reference || ''),
+        claimedStatus: typeof req.body?.claimedStatus === 'string' ? req.body.claimedStatus : undefined,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/billing/payments/verify', guards.requireSchoolAuth, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      const result = await getBilling().verifyAndSettlePayment({
+        tenantId,
+        reference: String(req.body?.reference || ''),
+        correlationId: String(req.headers['x-correlation-id'] || ''),
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.get('/commercial/billing/receipts/:receiptNumber', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const receipt = getBilling().getReceipt(
+        actor.tenantId || String(req.query.tenantId || ''),
+        req.params.receiptNumber,
+        actor.isPlatformAdmin
+      );
+      if (!receipt) {
+        res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Verified receipt not found.' });
+        return;
+      }
+      res.json({ success: true, data: receipt });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  // Privileged Platform Administration Billing Operations (Super Admin Only)
+  router.get('/admin/commercial/billing/overview', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, data: getBilling().getPlatformAdminOverview() });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.get('/admin/commercial/billing/readiness', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, data: evaluateLivePaymentReadiness() });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/billing/recurring-cycle/run', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const asOfDate = String(req.body?.asOfDate || new Date().toISOString().slice(0, 10));
+      const summary = getBilling().runRecurringBillingCycle(asOfDate);
+      res.json({ success: true, data: summary });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/billing/lease-delinquencies/evaluate', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const asOfDate = String(req.body?.asOfDate || new Date().toISOString().slice(0, 10));
+      const result = getBilling().evaluateLeaseDelinquencies(asOfDate);
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/billing/subscriptions/:subscriptionId/payment-failure', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const result = getBilling().recordSubscriptionPaymentFailure({
+        tenantId: String(req.body?.tenantId || ''),
+        subscriptionId: req.params.subscriptionId,
+        obligationId: String(req.body?.obligationId || ''),
+        failureCategory: req.body?.failureCategory || 'transient_provider_error',
+        providerErrorCode: req.body?.providerErrorCode,
+        occurredAt: req.body?.occurredAt,
+        isPlatformAdmin: true
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/billing/refunds', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
+      const result = await getBilling().processRefund({
+        tenantId: String(req.body?.tenantId || ''),
+        reference: String(req.body?.reference || ''),
+        amountMinor: Number(req.body?.amountMinor),
+        reason: String(req.body?.reason || ''),
+        idempotencyKey,
+        authorizedBy: actor.actorEmail,
+        isPlatformAdmin: true
+      });
+      res.status(result.reusedIdempotent ? 200 : 201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. PAY-AS-YOU-GO SERVICE BILLING (COMMUNICATION, DOMAINS, TRACKING, CONSOLIDATED)
+  // ---------------------------------------------------------------------------
+
+  // Customer-facing PAYG dashboard (strictly redacts internal wholesale provider costs)
+  router.get('/commercial/payg/tenants/:tenantId/dashboard', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const requestedTenantId = req.params.tenantId;
+      const requestingTenantId = actor.isPlatformAdmin ? requestedTenantId : (actor.tenantId || '');
+      const dashboard = getPayg().getCustomerPaygDashboard(requestedTenantId, requestingTenantId, actor.isPlatformAdmin);
+      res.json({ success: true, data: dashboard });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/domains/register', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const result = getPayg().requestDomainRegistration({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        domainName: String(req.body?.domainName || ''),
+        registrar: String(req.body?.registrar || 'cloudflare'),
+        periodMonths: req.body?.periodMonths ? Number(req.body.periodMonths) : 12,
+        currency: req.body?.currency,
+        autoRenew: Boolean(req.body?.autoRenew),
+        customerAutoChargeAuthorized: Boolean(req.body?.customerAutoChargeAuthorized),
+        promotionalOrIncluded: actor.isPlatformAdmin ? Boolean(req.body?.promotionalOrIncluded) : false,
+        promotionalContractRef: actor.isPlatformAdmin ? req.body?.promotionalContractRef : undefined,
+        actorId: actor.actorId
+      });
+      res.status(201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/domains/:domainId/auto-charge', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const updated = getPayg().authorizeDomainAutoCharge({
+        tenantId,
+        domainId: req.params.domainId,
+        autoRenew: Boolean(req.body?.autoRenew),
+        customerAutoChargeAuthorized: Boolean(req.body?.customerAutoChargeAuthorized),
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      const { providerRenewalCostMinor: _redacted, ...customerSafe } = updated;
+      res.json({ success: true, data: actor.isPlatformAdmin ? updated : customerSafe });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/domains/:domainId/execute-registration', guards.requireSchoolAuth, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const result = await getPayg().executeDomainRegistration({
+        tenantId,
+        domainId: req.params.domainId,
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/domains/:domainId/execute-renewal', guards.requireSchoolAuth, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const result = await getPayg().executeDomainRenewalAfterSettlement({
+        tenantId,
+        domainId: req.params.domainId,
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/tracking/subscriptions', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const sub = getPayg().createVehicleTrackingSubscription({
+        tenantId,
+        schoolId: String(req.body?.schoolId || tenantId),
+        vehicleId: String(req.body?.vehicleId || ''),
+        trackingDeviceId: String(req.body?.trackingDeviceId || ''),
+        serviceModel: req.body?.serviceModel || 'per_vehicle_monthly',
+        provider: req.body?.provider || 'traccar',
+        providerAccountRef: req.body?.providerAccountRef,
+        serviceStartDate: String(req.body?.serviceStartDate || new Date().toISOString().slice(0, 10)),
+        billingFrequency: req.body?.billingFrequency || 'monthly',
+        currency: req.body?.currency || 'NGN',
+        actorId: actor.actorId
+      });
+      const { providerCostMinor: _redacted, ...customerSafe } = sub;
+      res.status(201).json({ success: true, data: actor.isPlatformAdmin ? sub : customerSafe });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/payg/tracking/subscriptions/:subscriptionId/cancel', guards.requireSchoolAuth, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tenantId = actor.isPlatformAdmin ? String(req.body?.tenantId || '') : (actor.tenantId || '');
+      const cancelled = getPayg().cancelVehicleTrackingSubscription({
+        tenantId,
+        trackingSubscriptionId: req.params.subscriptionId,
+        reason: String(req.body?.reason || 'Cancelled by authorized school administrator'),
+        actorId: actor.actorId,
+        isPlatformAdmin: actor.isPlatformAdmin
+      });
+      const { providerCostMinor: _redacted, ...customerSafe } = cancelled;
+      res.json({ success: true, data: actor.isPlatformAdmin ? cancelled : customerSafe });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  // Platform Admin PAYG Governance, Wholesale Cost Reconciliation, Tariffs & Jobs
+  router.get('/admin/commercial/payg/overview', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, data: getPayg().getPlatformAdminPaygOverview() });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.put('/admin/commercial/payg/tariffs', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const tariff = getPayg().upsertServiceTariff({
+        tariffCode: String(req.body?.tariffCode || ''),
+        serviceCategory: req.body?.serviceCategory,
+        subCategory: req.body?.subCategory,
+        provider: String(req.body?.provider || ''),
+        unit: String(req.body?.unit || ''),
+        customerSellingPriceMinor: Number(req.body?.customerSellingPriceMinor),
+        providerCostMinor: Number(req.body?.providerCostMinor),
+        currency: String(req.body?.currency || 'NGN'),
+        taxTreatment: req.body?.taxTreatment,
+        vatRateBps: req.body?.vatRateBps !== undefined ? Number(req.body.vatRateBps) : undefined,
+        includedAllowance: req.body?.includedAllowance !== undefined ? Number(req.body.includedAllowance) : undefined,
+        overageRateMinor: req.body?.overageRateMinor !== undefined ? Number(req.body.overageRateMinor) : undefined,
+        minimumChargeMinor: req.body?.minimumChargeMinor !== undefined ? Number(req.body.minimumChargeMinor) : undefined,
+        tenantId: req.body?.tenantId,
+        contractId: req.body?.contractId,
+        effectiveStartDate: String(req.body?.effectiveStartDate || new Date().toISOString().slice(0, 10)),
+        effectiveEndDate: req.body?.effectiveEndDate,
+        createdBy: actor.actorEmail
+      });
+      res.status(201).json({ success: true, data: tariff });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/consumption/sms', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const result = getPayg().ingestSmsUsageEvent({
+        tenantId: String(req.body?.tenantId || ''),
+        schoolId: String(req.body?.schoolId || req.body?.tenantId || ''),
+        schoolInstanceId: req.body?.schoolInstanceId,
+        provider: String(req.body?.provider || 'termii'),
+        providerMessageRef: String(req.body?.providerMessageRef || ''),
+        sourceRecordRef: String(req.body?.sourceRecordRef || ''),
+        destinationCategory: req.body?.destinationCategory || 'local_ng',
+        messageUnits: Number(req.body?.messageUnits || 1),
+        deliveryStatus: req.body?.deliveryStatus || 'delivered',
+        chargeOnFailedContracted: Boolean(req.body?.chargeOnFailedContracted),
+        providerActualCostMinor: req.body?.providerActualCostMinor !== undefined ? Number(req.body.providerActualCostMinor) : undefined,
+        currency: req.body?.currency,
+        usageTimestamp: String(req.body?.usageTimestamp || new Date().toISOString()),
+        providerStatementRef: req.body?.providerStatementRef,
+        contractId: req.body?.contractId,
+        actorId: actor.actorId
+      });
+      res.status(result.deduplicated ? 200 : 201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/consumption/whatsapp', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const result = getPayg().ingestWhatsAppUsageEvent({
+        tenantId: String(req.body?.tenantId || ''),
+        schoolId: String(req.body?.schoolId || req.body?.tenantId || ''),
+        schoolInstanceId: req.body?.schoolInstanceId,
+        provider: String(req.body?.provider || 'meta_whatsapp'),
+        providerMessageRef: String(req.body?.providerMessageRef || ''),
+        sourceRecordRef: String(req.body?.sourceRecordRef || ''),
+        billingCategory: req.body?.billingCategory || 'utility',
+        providerBillingClassification: String(req.body?.providerBillingClassification || 'utility'),
+        conversationsCount: req.body?.conversationsCount !== undefined ? Number(req.body.conversationsCount) : 1,
+        deliveryStatus: req.body?.deliveryStatus || 'delivered',
+        providerActualCostMinor: req.body?.providerActualCostMinor !== undefined ? Number(req.body.providerActualCostMinor) : undefined,
+        currency: req.body?.currency,
+        usageTimestamp: String(req.body?.usageTimestamp || new Date().toISOString()),
+        providerStatementRef: req.body?.providerStatementRef,
+        contractId: req.body?.contractId,
+        actorId: actor.actorId
+      });
+      res.status(result.deduplicated ? 200 : 201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/consumption/:eventId/reverse', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const result = getPayg().reverseConsumptionEvent({
+        tenantId: String(req.body?.tenantId || ''),
+        originalEventId: req.params.eventId,
+        reason: String(req.body?.reason || ''),
+        actorId: actor.actorEmail,
+        isPlatformAdmin: true
+      });
+      res.status(201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/invoices/consolidate', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const result = getPayg().generateConsolidatedPaygInvoice({
+        tenantId: String(req.body?.tenantId || ''),
+        schoolId: String(req.body?.schoolId || req.body?.tenantId || ''),
+        billingPeriod: String(req.body?.billingPeriod || new Date().toISOString().slice(0, 7)),
+        currency: String(req.body?.currency || 'NGN'),
+        dueDate: req.body?.dueDate,
+        creditAdjustmentMinor: req.body?.creditAdjustmentMinor !== undefined ? Number(req.body.creditAdjustmentMinor) : undefined,
+        creditAdjustmentReason: req.body?.creditAdjustmentReason,
+        exchangeRateSource: req.body?.exchangeRateSource,
+        actorId: actor.actorEmail
+      });
+      res.status(result.reusedExisting ? 200 : 201).json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/jobs/run', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const result = await getPayg().runScheduledJob({
+        jobType: req.body?.jobType,
+        asOfDate: String(req.body?.asOfDate || new Date().toISOString().slice(0, 10)),
+        tenantId: req.body?.tenantId,
+        billingPeriod: req.body?.billingPeriod
+      });
+      res.json({ success: true, data: result });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/payg/jobs/:jobId/recover', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const result = await getPayg().recoverFailedJob(req.params.jobId);
+      res.json({ success: true, data: result });
     } catch (err) {
       handleCommercialError(res, err);
     }

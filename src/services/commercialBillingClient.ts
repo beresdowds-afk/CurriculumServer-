@@ -176,5 +176,204 @@ export const commercialBillingClient = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+  },
+
+  // Authoritative Billing Engine Remediation APIs
+  async getTenantBillingSummary(tenantId: string): Promise<any> {
+    return apiRequest<any>(
+      `/api/v1/commercial/billing/tenants/${encodeURIComponent(tenantId)}/summary`
+    );
+  },
+
+  async createOneTimeAcquisition(payload: Record<string, unknown>): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/billing/acquisitions/one-time', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async createLeaseToOwnContract(payload: Record<string, unknown>): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/billing/acquisitions/lease-to-own', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async issueLeaseInstallmentObligation(
+    contractId: string,
+    installmentNumber: number,
+    payload: { tenantId: string; requestedAmountMinor?: number }
+  ): Promise<any> {
+    return apiRequest<any>(
+      `/api/v1/commercial/billing/acquisitions/${encodeURIComponent(contractId)}/installments/${installmentNumber}/obligation`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    );
+  },
+
+  async createEarlySettlementObligation(contractId: string, tenantId: string): Promise<any> {
+    return apiRequest<any>(
+      `/api/v1/commercial/billing/acquisitions/${encodeURIComponent(contractId)}/early-settlement`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ tenantId })
+      }
+    );
+  },
+
+  async initializeObligationPayment(payload: {
+    tenantId: string;
+    obligationId: string;
+    provider: 'paystack' | 'flutterwave';
+    customerEmail: string;
+    idempotencyKey: string;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/billing/payments/initialize', {
+      method: 'POST',
+      headers: {
+        'Idempotency-Key': payload.idempotencyKey
+      },
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async verifyPaymentReference(tenantId: string, reference: string): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/billing/payments/verify', {
+      method: 'POST',
+      body: JSON.stringify({ tenantId, reference })
+    });
+  },
+
+  async getAdminBillingOverview(): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/billing/overview');
+  },
+
+  async getAdminPaymentReadiness(): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/billing/readiness');
+  },
+
+  async runAdminRecurringBillingCycle(asOfDate?: string): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/billing/recurring-cycle/run', {
+      method: 'POST',
+      body: JSON.stringify({ asOfDate })
+    });
+  },
+
+  async evaluateAdminLeaseDelinquencies(asOfDate?: string): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/billing/lease-delinquencies/evaluate', {
+      method: 'POST',
+      body: JSON.stringify({ asOfDate })
+    });
+  },
+
+  async submitAdminRefund(payload: {
+    tenantId: string;
+    reference: string;
+    amountMinor: number;
+    reason: string;
+    idempotencyKey: string;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/billing/refunds', {
+      method: 'POST',
+      headers: {
+        'Idempotency-Key': payload.idempotencyKey
+      },
+      body: JSON.stringify(payload)
+    });
+  },
+
+  // Authoritative Pay-As-You-Go Service Billing APIs (Communication, Domains, Vehicle Tracking, Consolidated Invoices)
+  async getCustomerPaygDashboard(tenantId: string): Promise<any> {
+    return apiRequest<any>(
+      `/api/v1/commercial/payg/tenants/${encodeURIComponent(tenantId)}/dashboard`
+    );
+  },
+
+  async requestPaygDomainRegistration(payload: {
+    tenantId: string;
+    schoolId: string;
+    domainName: string;
+    registrar: string;
+    periodMonths?: number;
+    currency?: string;
+    autoRenew?: boolean;
+    customerAutoChargeAuthorized?: boolean;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/payg/domains/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async updatePaygDomainAutoCharge(
+    domainId: string,
+    payload: { tenantId: string; autoRenew: boolean; customerAutoChargeAuthorized: boolean }
+  ): Promise<any> {
+    return apiRequest<any>(`/api/v1/commercial/payg/domains/${encodeURIComponent(domainId)}/auto-charge`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async createVehicleTrackingSubscription(payload: {
+    tenantId: string;
+    schoolId: string;
+    vehicleId: string;
+    trackingDeviceId: string;
+    serviceModel: string;
+    provider?: string;
+    serviceStartDate: string;
+    billingFrequency?: string;
+    currency?: string;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/commercial/payg/tracking/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async cancelVehicleTrackingSubscription(
+    subscriptionId: string,
+    payload: { tenantId: string; reason: string }
+  ): Promise<any> {
+    return apiRequest<any>(
+      `/api/v1/commercial/payg/tracking/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    );
+  },
+
+  async getAdminPaygOverview(): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/payg/overview');
+  },
+
+  async generateAdminConsolidatedPaygInvoice(payload: {
+    tenantId: string;
+    schoolId: string;
+    billingPeriod: string;
+    currency: string;
+    creditAdjustmentMinor?: number;
+    creditAdjustmentReason?: string;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/payg/invoices/consolidate', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async runAdminPaygScheduledJob(payload: {
+    jobType: string;
+    asOfDate?: string;
+    tenantId?: string;
+    billingPeriod?: string;
+  }): Promise<any> {
+    return apiRequest<any>('/api/v1/admin/commercial/payg/jobs/run', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
   }
 };

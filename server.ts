@@ -7820,6 +7820,11 @@ app.post(
   (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/refunds')
 );
 app.get(
+  '/api/v1/server/payments/readiness',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/readiness')
+);
+app.get(
   '/api/v1/server/payments/transactions',
   authorizationMiddleware.requirePermission('billing.payments.read'),
   (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/transactions')

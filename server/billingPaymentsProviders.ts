@@ -71,18 +71,124 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-export function isLivePaymentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.BILLING_PAYMENTS_LIVE_ENABLED === 'true';
+export type PaymentEnvironmentMode = 'development' | 'sandbox' | 'production';
+
+export interface LivePaymentReadinessReport {
+  ready: boolean;
+  environmentMode: PaymentEnvironmentMode;
+  liveFlagEnabled: boolean;
+  sandboxEnabled: boolean;
+  checks: {
+    liveFlagEnabled: boolean;
+    productionEnvironment: boolean;
+    productionActivationConfirmed: boolean;
+    providerCredentialsVerified: boolean;
+    providerConnectivityVerified: boolean;
+    webhookConfigured: boolean;
+    callbackAndRefundVerified: boolean;
+    reconciliationVerified: boolean;
+  };
+  configuredLiveProviders: BillingPaymentProvider[];
+  missingPrerequisites: string[];
+  summary: string;
+}
+
+function isLiveSecretKey(secretKey: string | undefined): boolean {
+  const trimmed = secretKey?.trim() || '';
+  if (!trimmed) return false;
+  if (/^(sk_test_|pk_test_|FLWSECK_TEST|FLWPUBK_TEST)/i.test(trimmed)) return false;
+  return /^(sk_live_|FLWSECK-(?!TEST))/i.test(trimmed);
+}
+
+export function getPaymentEnvironmentMode(env: NodeJS.ProcessEnv = process.env): PaymentEnvironmentMode {
+  const explicit = env.BILLING_PAYMENTS_ENV?.trim().toLowerCase();
+  if (explicit === 'production') return 'production';
+  if (explicit === 'sandbox' || env.BILLING_PAYMENTS_SANDBOX_ENABLED === 'true') return 'sandbox';
+  return 'development';
 }
 
 export function isSandboxPaymentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.BILLING_PAYMENTS_SANDBOX_ENABLED === 'true';
 }
 
+export function evaluateLivePaymentReadiness(env: NodeJS.ProcessEnv = process.env): LivePaymentReadinessReport {
+  const environmentMode = getPaymentEnvironmentMode(env);
+  const liveFlagEnabled = env.BILLING_PAYMENTS_LIVE_ENABLED === 'true';
+  const productionEnvironment = env.BILLING_PAYMENTS_ENV?.trim().toLowerCase() === 'production';
+  const productionActivationConfirmed = env.BILLING_PAYMENTS_PRODUCTION_ACTIVATED === 'true';
+
+  const configuredLiveProviders: BillingPaymentProvider[] = [];
+  if (isLiveSecretKey(env.PAYSTACK_SECRET_KEY)) configuredLiveProviders.push('paystack');
+  if (isLiveSecretKey(env.FLUTTERWAVE_SECRET_KEY)) configuredLiveProviders.push('flutterwave');
+
+  const hasValidLiveCredentials =
+    configuredLiveProviders.length > 0 &&
+    env.BILLING_PAYMENTS_CREDENTIALS_VERIFIED === 'true';
+  const providerConnectivityVerified = env.BILLING_PAYMENTS_CONNECTIVITY_VERIFIED === 'true';
+
+  const webhookBaseUrl = env.BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL?.trim() || '';
+  const hasHttpsWebhookUrl = /^https:\/\/[^/\s]+/i.test(webhookBaseUrl);
+  const hasWebhookSecret = Boolean(
+    env.PAYSTACK_SECRET_KEY?.trim() || env.FLUTTERWAVE_WEBHOOK_SECRET_HASH?.trim()
+  );
+  const webhookConfigured =
+    hasHttpsWebhookUrl &&
+    hasWebhookSecret &&
+    env.BILLING_PAYMENTS_WEBHOOK_VERIFIED === 'true';
+
+  const callbackAndRefundVerified = env.BILLING_PAYMENTS_CALLBACK_AND_REFUND_VERIFIED === 'true';
+  const reconciliationVerified = env.BILLING_PAYMENTS_RECONCILIATION_VERIFIED === 'true';
+
+  const checks = {
+    liveFlagEnabled,
+    productionEnvironment,
+    productionActivationConfirmed,
+    providerCredentialsVerified: hasValidLiveCredentials,
+    providerConnectivityVerified,
+    webhookConfigured,
+    callbackAndRefundVerified,
+    reconciliationVerified
+  };
+
+  const missingPrerequisites: string[] = [];
+  if (!checks.liveFlagEnabled) missingPrerequisites.push('BILLING_PAYMENTS_LIVE_ENABLED=true');
+  if (!checks.productionEnvironment) missingPrerequisites.push('BILLING_PAYMENTS_ENV=production');
+  if (!checks.productionActivationConfirmed) missingPrerequisites.push('BILLING_PAYMENTS_PRODUCTION_ACTIVATED=true');
+  if (configuredLiveProviders.length === 0) missingPrerequisites.push('Verified live Paystack or Flutterwave secret key');
+  if (env.BILLING_PAYMENTS_CREDENTIALS_VERIFIED !== 'true') missingPrerequisites.push('BILLING_PAYMENTS_CREDENTIALS_VERIFIED=true');
+  if (!checks.providerConnectivityVerified) missingPrerequisites.push('BILLING_PAYMENTS_CONNECTIVITY_VERIFIED=true');
+  if (!hasHttpsWebhookUrl) missingPrerequisites.push('HTTPS BILLING_PAYMENTS_PUBLIC_WEBHOOK_BASE_URL');
+  if (!hasWebhookSecret) missingPrerequisites.push('Webhook signing secret (PAYSTACK_SECRET_KEY or FLUTTERWAVE_WEBHOOK_SECRET_HASH)');
+  if (env.BILLING_PAYMENTS_WEBHOOK_VERIFIED !== 'true') missingPrerequisites.push('BILLING_PAYMENTS_WEBHOOK_VERIFIED=true');
+  if (!checks.callbackAndRefundVerified) missingPrerequisites.push('BILLING_PAYMENTS_CALLBACK_AND_REFUND_VERIFIED=true');
+  if (!checks.reconciliationVerified) missingPrerequisites.push('BILLING_PAYMENTS_RECONCILIATION_VERIFIED=true');
+
+  const ready = Object.values(checks).every(Boolean);
+  const summary = ready
+    ? `Live payment execution is ready in production (${configuredLiveProviders.join(', ')}).`
+    : `Live payment execution is fail-closed (${environmentMode} mode). Missing prerequisites: ${missingPrerequisites.join('; ')}.`;
+
+  return {
+    ready,
+    environmentMode,
+    liveFlagEnabled,
+    sandboxEnabled: isSandboxPaymentsEnabled(env),
+    checks,
+    configuredLiveProviders,
+    missingPrerequisites,
+    summary
+  };
+}
+
+export function isLivePaymentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return evaluateLivePaymentReadiness(env).ready;
+}
+
 export function requirePaymentsEnabled(env: NodeJS.ProcessEnv = process.env): void {
-  if (!isLivePaymentsEnabled(env)) {
+  const readiness = evaluateLivePaymentReadiness(env);
+  if (!readiness.ready) {
     throw new ProviderIntegrationError(
-      'Live payment execution is disabled. Set BILLING_PAYMENTS_LIVE_ENABLED=true explicitly after formal acceptance sign-off.',
+      readiness.summary,
       'PROVIDER_NOT_CONFIGURED'
     );
   }
@@ -98,7 +204,7 @@ export function assertLiveKeyNotUsedInSandbox(secretKey: string): void {
 }
 
 export function assertTestKeyNotUsedInLive(secretKey: string): void {
-  if (/^(sk_test_|FLWSECK_TEST)/i.test(secretKey.trim())) {
+  if (/^(sk_test_|pk_test_|FLWSECK_TEST|FLWPUBK_TEST)/i.test(secretKey.trim())) {
     throw new ProviderIntegrationError(
       'Live payment execution rejected a sandbox/test provider secret key.',
       'PROVIDER_REJECTED'
@@ -543,19 +649,33 @@ export async function verifyProviderPayment(
   );
 }
 
+export interface ProviderRefundResult {
+  providerRefundId: string;
+  providerRefundStatus: 'pending' | 'processing' | 'processed' | 'failed';
+}
+
 export async function refundProviderPayment(
   provider: BillingPaymentProvider,
   providerTransactionId: string,
   amountMinor: number,
   currency: string,
   reason: string
-): Promise<{ providerRefundId: string }> {
+): Promise<ProviderRefundResult> {
   requirePaymentsEnabled();
+  if (!providerTransactionId.trim()) {
+    throw new ProviderIntegrationError('Provider transaction identifier is required for refund.', 'PROVIDER_REJECTED');
+  }
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+    throw new ProviderIntegrationError('Refund amount must be a positive minor integer.', 'PROVIDER_REJECTED');
+  }
+
   if (provider === 'paystack') {
+    const secretKey = requiredEnv('PAYSTACK_SECRET_KEY');
+    assertTestKeyNotUsedInLive(secretKey);
     const body = await requestJson('https://api.paystack.co/refund', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${requiredEnv('PAYSTACK_SECRET_KEY')}`,
+        Authorization: `Bearer ${secretKey}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({ transaction: providerTransactionId, amount: amountMinor, currency, customer_note: reason })
@@ -564,12 +684,157 @@ export async function refundProviderPayment(
     if (body.status !== true || data.id === undefined) {
       throw new ProviderIntegrationError('Paystack did not accept the refund.', 'PROVIDER_REJECTED');
     }
-    return { providerRefundId: String(data.id) };
+    const rawStatus = String(data.status || 'processed').toLowerCase();
+    const normalizedStatus: ProviderRefundResult['providerRefundStatus'] =
+      rawStatus === 'failed' ? 'failed' : rawStatus === 'pending' ? 'pending' : rawStatus === 'processing' ? 'processing' : 'processed';
+    return { providerRefundId: String(data.id), providerRefundStatus: normalizedStatus };
   }
+
+  if (provider === 'flutterwave') {
+    const secretKey = requiredEnv('FLUTTERWAVE_SECRET_KEY');
+    assertTestKeyNotUsedInLive(secretKey);
+    const body = await requestJson(
+      `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(providerTransactionId)}/refund`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          amount: Number((amountMinor / 100).toFixed(2)),
+          comments: reason
+        })
+      },
+      provider
+    );
+    const data = isRecord(body.data) ? body.data : {};
+    if (body.status !== 'success' || data.id === undefined) {
+      throw new ProviderIntegrationError('Flutterwave did not accept the refund.', 'PROVIDER_REJECTED');
+    }
+    const rawStatus = String(data.status || 'completed').toLowerCase();
+    const normalizedStatus: ProviderRefundResult['providerRefundStatus'] =
+      rawStatus.includes('fail') ? 'failed' : rawStatus.includes('pend') ? 'pending' : 'processed';
+    return { providerRefundId: String(data.id), providerRefundStatus: normalizedStatus };
+  }
+
   throw new ProviderIntegrationError(
     `Refund processing is not configured for ${provider}.`,
     'PROVIDER_NOT_CONFIGURED'
   );
+}
+
+export async function verifyProviderRefundStatus(
+  provider: 'paystack' | 'flutterwave',
+  providerRefundId: string,
+  mode: 'sandbox' | 'live' = 'live'
+): Promise<ProviderRefundResult> {
+  if (!providerRefundId.trim()) {
+    throw new ProviderIntegrationError('Provider refund identifier is required.', 'PROVIDER_REJECTED');
+  }
+  if (mode === 'sandbox') {
+    if (!isSandboxPaymentsEnabled()) {
+      throw new ProviderIntegrationError('Sandbox payment verification is disabled.', 'PROVIDER_NOT_CONFIGURED');
+    }
+  } else {
+    requirePaymentsEnabled();
+  }
+
+  if (provider === 'paystack') {
+    const secretKey = requiredEnv(mode === 'sandbox' ? 'PAYSTACK_SANDBOX_SECRET_KEY' : 'PAYSTACK_SECRET_KEY');
+    if (mode === 'sandbox') assertLiveKeyNotUsedInSandbox(secretKey);
+    else assertTestKeyNotUsedInLive(secretKey);
+    const body = await requestJson(
+      `https://api.paystack.co/refund/${encodeURIComponent(providerRefundId)}`,
+      { headers: { Authorization: `Bearer ${secretKey}` } },
+      provider
+    );
+    const data = isRecord(body.data) ? body.data : {};
+    if (body.status !== true || data.id === undefined) {
+      throw new ProviderIntegrationError('Paystack could not verify the refund status.', 'PROVIDER_REJECTED');
+    }
+    const rawStatus = String(data.status || 'pending').toLowerCase();
+    return {
+      providerRefundId: String(data.id),
+      providerRefundStatus:
+        rawStatus === 'processed' || rawStatus === 'completed' || rawStatus === 'success'
+          ? 'processed'
+          : rawStatus === 'failed'
+            ? 'failed'
+            : rawStatus === 'processing'
+              ? 'processing'
+              : 'pending'
+    };
+  }
+
+  const secretKey = requiredEnv(mode === 'sandbox' ? 'FLUTTERWAVE_SANDBOX_SECRET_KEY' : 'FLUTTERWAVE_SECRET_KEY');
+  if (mode === 'sandbox') assertLiveKeyNotUsedInSandbox(secretKey);
+  else assertTestKeyNotUsedInLive(secretKey);
+  const body = await requestJson(
+    `https://api.flutterwave.com/v3/refunds/${encodeURIComponent(providerRefundId)}`,
+    { headers: { Authorization: `Bearer ${secretKey}` } },
+    provider
+  );
+  const data = isRecord(body.data) ? body.data : {};
+  if (body.status !== 'success' || data.id === undefined) {
+    throw new ProviderIntegrationError('Flutterwave could not verify the refund status.', 'PROVIDER_REJECTED');
+  }
+  const rawStatus = String(data.status || 'pending').toLowerCase();
+  return {
+    providerRefundId: String(data.id),
+    providerRefundStatus:
+      rawStatus.includes('complete') || rawStatus.includes('success')
+        ? 'processed'
+        : rawStatus.includes('fail')
+          ? 'failed'
+          : 'pending'
+  };
+}
+
+export async function testProviderConnectivity(
+  provider: 'paystack' | 'flutterwave',
+  mode: 'sandbox' | 'live' = 'sandbox'
+): Promise<{
+  provider: 'paystack' | 'flutterwave';
+  mode: 'sandbox' | 'live';
+  connected: boolean;
+  checkedAt: string;
+}> {
+  if (mode === 'sandbox') {
+    if (!isSandboxPaymentsEnabled()) {
+      throw new ProviderIntegrationError('Sandbox payment verification is disabled.', 'PROVIDER_NOT_CONFIGURED');
+    }
+  } else {
+    requirePaymentsEnabled();
+  }
+
+  if (provider === 'paystack') {
+    const secretKey = requiredEnv(mode === 'sandbox' ? 'PAYSTACK_SANDBOX_SECRET_KEY' : 'PAYSTACK_SECRET_KEY');
+    if (mode === 'sandbox') assertLiveKeyNotUsedInSandbox(secretKey);
+    else assertTestKeyNotUsedInLive(secretKey);
+    const body = await requestJson(
+      'https://api.paystack.co/integration/payment_session_timeout',
+      { headers: { Authorization: `Bearer ${secretKey}` } },
+      provider
+    );
+    if (body.status !== true) {
+      throw new ProviderIntegrationError('Paystack connectivity check failed.', 'PROVIDER_REJECTED');
+    }
+    return { provider, mode, connected: true, checkedAt: new Date().toISOString() };
+  }
+
+  const secretKey = requiredEnv(mode === 'sandbox' ? 'FLUTTERWAVE_SANDBOX_SECRET_KEY' : 'FLUTTERWAVE_SECRET_KEY');
+  if (mode === 'sandbox') assertLiveKeyNotUsedInSandbox(secretKey);
+  else assertTestKeyNotUsedInLive(secretKey);
+  const body = await requestJson(
+    'https://api.flutterwave.com/v3/balances',
+    { headers: { Authorization: `Bearer ${secretKey}` } },
+    provider
+  );
+  if (body.status !== 'success') {
+    throw new ProviderIntegrationError('Flutterwave connectivity check failed.', 'PROVIDER_REJECTED');
+  }
+  return { provider, mode, connected: true, checkedAt: new Date().toISOString() };
 }
 
 export function createPaymentReference(): string {

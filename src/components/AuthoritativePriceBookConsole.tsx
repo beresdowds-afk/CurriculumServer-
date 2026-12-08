@@ -38,7 +38,8 @@ type PriceBookSectionId =
   | 'student_capacity'
   | 'discounts_promos'
   | 'audit_history'
-  | 'financial_reporting';
+  | 'financial_reporting'
+  | 'billing_operations';
 
 const SECTIONS: Array<{ id: PriceBookSectionId; label: string }> = [
   { id: 'software_acquisition', label: '1. Software Acquisition' },
@@ -56,7 +57,8 @@ const SECTIONS: Array<{ id: PriceBookSectionId; label: string }> = [
   { id: 'student_capacity', label: '14b. Student Capacity' },
   { id: 'discounts_promos', label: '15. Discounts & Promos' },
   { id: 'audit_history', label: '16. Approval & Audit' },
-  { id: 'financial_reporting', label: '19-Line Financial Report' }
+  { id: 'financial_reporting', label: '19-Line Financial Report' },
+  { id: 'billing_operations', label: 'Billing Ops & Readiness' }
 ];
 
 const formatNgn = (amount?: number | null) =>
@@ -82,17 +84,21 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
   const [monthlySurcharge, setMonthlySurcharge] = useState<number>(5);
   const [gracePercent, setGracePercent] = useState<number>(5);
   const [noticeDays, setNoticeDays] = useState<number>(14);
+  const [billingOverview, setBillingOverview] = useState<any | null>(null);
+  const [runningBillingAction, setRunningBillingAction] = useState<boolean>(false);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [pbData, reportData] = await Promise.all([
+      const [pbData, reportData, overviewData] = await Promise.all([
         commercialBillingClient.getAdminPriceBook(),
-        commercialBillingClient.getFinancialReporting()
+        commercialBillingClient.getFinancialReporting(),
+        commercialBillingClient.getAdminBillingOverview().catch(() => null)
       ]);
       setBundle(pbData);
       setFinancialReport(reportData);
+      setBillingOverview(overviewData);
       setAnnualDiscount(pbData.activePriceBook.annualDiscountPercent);
       setMonthlySurcharge(pbData.activePriceBook.monthlyInstalmentSurchargePercent);
       setGracePercent(pbData.activePriceBook.studentOveragePolicy.softGraceBufferPercent);
@@ -776,6 +782,148 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
               ) : (
                 <p className="text-xs text-slate-500">
                   Sign in as a Platform Administrator to inspect live 19-line financial aggregates.
+                </p>
+              )}
+            </div>
+          )}
+
+          {section === 'billing_operations' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Billing Engine Operations, Reconciliation &amp; Payment Readiness Gate
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Server-authoritative software acquisitions, lease-to-own schedules, recurring subscriptions, verified settlements, and fail-closed live payment readiness checks.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={runningBillingAction}
+                    onClick={async () => {
+                      setRunningBillingAction(true);
+                      setNotice(null);
+                      try {
+                        const run = await commercialBillingClient.runAdminRecurringBillingCycle();
+                        setNotice(
+                          `Recurring billing run completed: ${run.subscriptionsEvaluated} evaluated, ${run.invoicesGenerated} new invoices generated, ${run.suspensionsApplied} grace expirations processed.`
+                        );
+                        await loadData();
+                      } catch (err: any) {
+                        setError(err?.message || 'Recurring billing run requires Platform Administrator authorization.');
+                      } finally {
+                        setRunningBillingAction(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Run Recurring Billing Cycle
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningBillingAction}
+                    onClick={async () => {
+                      setRunningBillingAction(true);
+                      setNotice(null);
+                      try {
+                        const res = await commercialBillingClient.evaluateAdminLeaseDelinquencies();
+                        setNotice(
+                          `Lease-to-own delinquency check completed: ${res.overdueInstallments?.length || 0} overdue instalments, ${res.contractsInGrace?.length || 0} in grace, ${res.contractsDefaulted?.length || 0} defaulted.`
+                        );
+                        await loadData();
+                      } catch (err: any) {
+                        setError(err?.message || 'Lease delinquency evaluation requires Platform Administrator authorization.');
+                      } finally {
+                        setRunningBillingAction(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Evaluate LTO Delinquencies
+                  </button>
+                </div>
+              </div>
+
+              {billingOverview ? (
+                <>
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        Live Payment Activation Gate ({billingOverview.readiness?.environmentMode || 'development'})
+                      </span>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded ${
+                          billingOverview.readiness?.ready
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {billingOverview.readiness?.ready ? 'PRODUCTION READY' : 'FAIL-CLOSED (LIVE DISABLED)'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">{billingOverview.readiness?.summary}</p>
+                    {billingOverview.readiness?.checks && (
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                        {Object.entries(billingOverview.readiness.checks).map(([key, passed]) => (
+                          <div
+                            key={key}
+                            className={`px-2.5 py-1.5 rounded border ${
+                              passed
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <span className="font-mono text-[11px]">{passed ? 'PASS' : 'PENDING'}</span> · {key}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
+                      <span className="text-slate-500 block">Software Acquisitions</span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums">
+                        {billingOverview.totals?.acquisitionsCount ?? 0}
+                      </span>
+                      <span className="block text-[11px] text-emerald-700">
+                        {billingOverview.totals?.ownershipTransferredCount ?? 0} ownership transferred
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
+                      <span className="text-slate-500 block">Recurring Subscriptions</span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums">
+                        {billingOverview.totals?.subscriptionsCount ?? 0}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {billingOverview.totals?.openObligationsCount ?? 0} open obligations
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
+                      <span className="text-slate-500 block">Verified Settlements</span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums">
+                        {formatNgn((billingOverview.totals?.totalSettledMinor ?? 0) / 100)}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {billingOverview.totals?.settledTransactionsCount ?? 0} transactions
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-lg border border-slate-200 bg-white">
+                      <span className="text-slate-500 block">Net Financial Ledger</span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums">
+                        {formatNgn((billingOverview.totals?.netLedgerMinor ?? 0) / 100)}
+                      </span>
+                      <span className="block text-[11px] text-amber-700">
+                        Refunds: {formatNgn((billingOverview.totals?.totalRefundedMinor ?? 0) / 100)}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Sign in as a Platform Administrator to inspect live billing engine operations, readiness gates, and reconciliation records.
                 </p>
               )}
             </div>

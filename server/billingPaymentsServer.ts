@@ -11,6 +11,7 @@ import {
 import { isPlatformAdminEmail, hasSecureControlPlaneSecret } from './schoolProvisioning';
 import { ServerTenantTokenService, isPlatformAdminTokenContext } from './tenantTokenService';
 import {
+  evaluateLivePaymentReadiness,
   initializeProviderPayment,
   normalizeProviderWebhook,
   ProviderIntegrationError,
@@ -345,12 +346,15 @@ export function createBillingPaymentsApp() {
         dependenciesReady = false;
       }
     }
+    const liveReadiness = evaluateLivePaymentReadiness();
     res.status(dependenciesReady ? 200 : 503).json({
       success: dependenciesReady,
       service: 'curriculum-billing-payments',
       database: health.connectionVerified ? 'connected' : 'unavailable',
       dependencyChecks: dependenciesReady ? 'passed' : 'unavailable',
-      financialReadiness: 'unverified'
+      financialReadiness: liveReadiness.ready ? 'production_ready' : 'fail_closed_unverified',
+      paymentEnvironment: liveReadiness.environmentMode,
+      missingLivePrerequisites: liveReadiness.missingPrerequisites
     });
   });
   if (!postgresRuntime.configured) {
@@ -422,11 +426,25 @@ export function createBillingPaymentsApp() {
           }>(
             `SELECT id, amount_minor, currency, purpose
              FROM billing.payment_obligations
-             WHERE tenant_id = $1 AND id = $2 AND status = 'open'
+             WHERE tenant_id = $1 AND id = $2 AND status IN ('open', 'partially_paid', 'overdue')
              FOR UPDATE`,
             [principal.tenantId, obligationId]
           );
           if (!obligation.rows[0]) throw new Error('Open payment obligation not found.');
+          const authoritativeAmountMinor = Number(obligation.rows[0].amount_minor);
+          const authoritativeCurrency = String(obligation.rows[0].currency).trim().toUpperCase();
+          if (req.body?.amountMinor !== undefined && Number(req.body.amountMinor) !== authoritativeAmountMinor) {
+            throw new ProviderIntegrationError(
+              'Client-supplied amount does not match the authoritative server payment obligation.',
+              'PROVIDER_REJECTED'
+            );
+          }
+          if (req.body?.currency !== undefined && String(req.body.currency).trim().toUpperCase() !== authoritativeCurrency) {
+            throw new ProviderIntegrationError(
+              'Client-supplied currency does not match the authoritative server payment obligation.',
+              'PROVIDER_REJECTED'
+            );
+          }
           const reference = `cs_${randomUUID().replace(/-/g, '')}`;
           const invoiceNumber = `INV-${randomUUID().replace(/-/g, '').toUpperCase()}`;
           const invoice = await client.query<{ id: string }>(
@@ -730,7 +748,9 @@ export function createBillingPaymentsApp() {
             [principal.tenantId, reference]
           );
           const row = payment.rows[0];
-          if (!row || row.status !== 'settled') throw new Error('Only settled payments can be refunded.');
+          if (!row || (row.status !== 'settled' && row.status !== 'partially_refunded')) {
+            throw new Error('Only settled or partially refunded payments can be refunded.');
+          }
           const prior = await client.query<{ amount_minor: string }>(
             `SELECT coalesce(sum(amount_minor), 0)::text AS amount_minor
              FROM billing.refund_records
@@ -832,6 +852,14 @@ export function createBillingPaymentsApp() {
       } catch (error) {
         respondError(res, error);
       }
+    }
+  );
+
+  app.get(
+    '/api/v1/server/payments/readiness',
+    authorization.requirePermission('billing.payments.read'),
+    (_req: TenantRequest, res: Response) => {
+      res.json({ success: true, data: evaluateLivePaymentReadiness() });
     }
   );
 

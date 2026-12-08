@@ -58,6 +58,7 @@ import {
 } from 'lucide-react';
 import { instanceLifecycleClient } from '../services/instanceLifecycleClient';
 import { CustomerSelfServiceRequest } from '../types/instanceLifecycle';
+import { commercialBillingClient } from '../services/commercialBillingClient';
 
 const FALLBACK_DEFAULT_TENANT: TenantSchoolApp = INITIAL_PROVISIONED_TENANTS[0];
 
@@ -113,6 +114,8 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
 
   // Phase 9 Self-service requests state
   const [customerRequests, setCustomerRequests] = useState<CustomerSelfServiceRequest[]>([]);
+  const [authoritativeBillingSummary, setAuthoritativeBillingSummary] = useState<any | null>(null);
+  const [authoritativePaygDashboard, setAuthoritativePaygDashboard] = useState<any | null>(null);
   const [reqType, setReqType] = useState<CustomerSelfServiceRequest['requestType']>('architecture_migration');
   const [reqTitle, setReqTitle] = useState('');
   const [reqDesc, setReqDesc] = useState('');
@@ -124,6 +127,12 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
     instanceLifecycleClient.getCustomerRequests(currentTenant.id)
       .then(reqs => setCustomerRequests(reqs))
       .catch(() => {});
+    commercialBillingClient.getTenantBillingSummary(currentTenant.id)
+      .then(summary => setAuthoritativeBillingSummary(summary))
+      .catch(() => setAuthoritativeBillingSummary(null));
+    commercialBillingClient.getCustomerPaygDashboard(currentTenant.id)
+      .then(payg => setAuthoritativePaygDashboard(payg))
+      .catch(() => setAuthoritativePaygDashboard(null));
   }, [currentTenant.id]);
 
   const handleSubmitSelfServiceRequest = async (e: React.FormEvent) => {
@@ -175,9 +184,26 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
     }
   }, [currentTenant.id]);
 
-  const tenantInvoices = (invoices || []).filter(
+  const serverMappedInvoices: TenantBillingInvoice[] = (authoritativeBillingSummary?.invoices || []).map((inv: any) => ({
+    id: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    tenantAppId: currentTenant.id,
+    tenantSchoolName: currentTenant.schoolName,
+    businessModel: inv.obligationCategory === 'lease_to_own' ? 'lease_to_own' : 'yearly',
+    billingPeriod: inv.billingPeriodKey || inv.description,
+    amount: Math.round((inv.calculationSnapshot?.subtotalMinor ?? inv.amountMinor) / 100),
+    taxVat: Math.round((inv.calculationSnapshot?.vatMinor ?? 0) / 100),
+    totalAmount: Math.round(inv.amountMinor / 100),
+    status: inv.status === 'paid' ? 'paid' : inv.status === 'overdue' ? 'overdue' : 'pending',
+    dueDate: String(inv.dueAt || '').slice(0, 10),
+    paidDate: inv.reconciledAt ? String(inv.reconciledAt).slice(0, 10) : undefined,
+    notes: `${inv.obligationCategory} (authoritative server invoice)`
+  }));
+
+  const fallbackInvoices = (invoices || []).filter(
     i => i.tenantAppId === currentTenant.id || i.tenantSchoolName === currentTenant.schoolName
   );
+  const tenantInvoices = serverMappedInvoices.length > 0 ? serverMappedInvoices : fallbackInvoices;
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1540,6 +1566,131 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Authoritative Pay-As-You-Go Service Consumption, Domains & Vehicle Tracking */}
+          <div className="pt-6 border-t border-slate-800 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-lg font-black text-white flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-emerald-400" />
+                  <span>Pay-As-You-Go Services, Domains & Vehicle Tracking</span>
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Separated from software acquisitions, lease-to-own instalments, and recurring suite subscriptions. Currencies are reconciled independently.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(authoritativePaygDashboard?.outstandingByCurrency || {}).length > 0 ? (
+                  Object.entries(authoritativePaygDashboard.outstandingByCurrency).map(([curr, amt]) => (
+                    <span
+                      key={curr}
+                      className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold"
+                    >
+                      PAYG Due ({curr}): {(Number(amt) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
+                  ))
+                ) : (
+                  <span className="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-bold">
+                    PAYG Balance: Settled
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Obligation Separation Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-500">Software Acquisitions & LTO</span>
+                <p className="text-lg font-black text-white mt-1">
+                  {authoritativePaygDashboard?.separatedObligations?.softwareAcquisitionsAndLtoCount ?? 0} Invoices
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-500">Platform Subscriptions</span>
+                <p className="text-lg font-black text-white mt-1">
+                  {authoritativePaygDashboard?.separatedObligations?.subscriptionsCount ?? 0} Invoices
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-500">Consolidated PAYG Services</span>
+                <p className="text-lg font-black text-emerald-400 mt-1">
+                  {authoritativePaygDashboard?.separatedObligations?.paygServicesCount ?? 0} Invoices
+                </p>
+              </div>
+            </div>
+
+            {/* Monthly Service-by-Service Consumption Summary */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-slate-300">Monthly Service Consumption</h5>
+                {(authoritativePaygDashboard?.monthlySummaries || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">No verified SMS, WhatsApp, AI, or storage consumption recorded for this period yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {authoritativePaygDashboard.monthlySummaries.map((row: any, idx: number) => (
+                      <div key={`${row.billingPeriod}-${row.serviceCategory}-${idx}`} className="flex items-center justify-between text-xs border-b border-slate-800/70 pb-2">
+                        <div>
+                          <p className="font-bold text-white uppercase">{String(row.serviceCategory).replace(/_/g, ' ')}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {row.billingPeriod} · {row.totalQuantity} used{row.includedAllowanceApplied > 0 ? ` (${row.includedAllowanceApplied} included)` : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold text-emerald-400">
+                          {row.currency} {(Number(row.totalMinor) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-slate-300">Domain Renewals & Status</h5>
+                {(authoritativePaygDashboard?.domains || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">No billable custom domains registered under this tenant yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {authoritativePaygDashboard.domains.map((dom: any) => (
+                      <div key={dom.id} className="text-xs border-b border-slate-800/70 pb-2 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-bold text-white">{dom.domainName}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] uppercase text-emerald-300 font-bold">
+                            {String(dom.renewalStatus).replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          Expiry: {dom.expiryDate || 'Pending registrar confirmation'} · Auto-charge: {dom.customerAutoChargeAuthorized ? 'Authorized' : 'Manual'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-slate-300">Vehicle & School Bus Tracking</h5>
+                {(authoritativePaygDashboard?.vehicleTrackingSubscriptions || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">No active vehicle or school bus tracking subscriptions.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {authoritativePaygDashboard.vehicleTrackingSubscriptions.map((sub: any) => (
+                      <div key={sub.id} className="text-xs border-b border-slate-800/70 pb-2 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">{sub.vehicleId}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] uppercase text-indigo-300 font-bold">
+                            {String(sub.subscriptionStatus).replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          {String(sub.serviceModel).replace(/_/g, ' ')} · {sub.currency} {(Number(sub.unitTariffMinor) / 100).toLocaleString()} / {sub.billingFrequency}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
