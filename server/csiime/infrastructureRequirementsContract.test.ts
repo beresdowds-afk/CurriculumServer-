@@ -217,4 +217,30 @@ test('WP-F Level 1: IAM specification registry enforces least privilege, preserv
   ]);
   assert.equal(overPrivilegedFrontend.valid, false);
   assert.ok(overPrivilegedFrontend.violations.some(v => /Frontend principal/i.test(v)));
+
+  // Reject direct roles/aiplatform.user granted to backend-runtime (must impersonate dedicated Gemini SA)
+  const directBackendAi = validateIamSpecificationRegistry([
+    ...IAM_GRANT_SPECIFICATIONS,
+    {
+      ...IAM_GRANT_SPECIFICATIONS[0],
+      grantId: 'bad-backend-direct-ai',
+      principal: 'serviceAccount:backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+      exactPermissionsOrRole: 'roles/aiplatform.user'
+    }
+  ]);
+  assert.equal(directBackendAi.valid, false);
+  assert.ok(directBackendAi.violations.some(v => /service-account impersonation/i.test(v)));
+
+  // Reject roles/aiplatform.admin anywhere in the registry
+  const adminAiGrant = validateIamSpecificationRegistry([
+    ...IAM_GRANT_SPECIFICATIONS,
+    {
+      ...IAM_GRANT_SPECIFICATIONS[0],
+      grantId: 'bad-aiplatform-admin',
+      principal: 'serviceAccount:ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com',
+      exactPermissionsOrRole: 'roles/aiplatform.admin'
+    }
+  ]);
+  assert.equal(adminAiGrant.valid, false);
+  assert.ok(adminAiGrant.violations.some(v => /roles\/aiplatform\.admin/i.test(v)));
 });

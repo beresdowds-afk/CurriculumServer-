@@ -116,9 +116,9 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
   {
     grantId: 'iam-backend-secret-accessor',
     principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Read specific runtime secrets (DATABASE_URL, CONTROL_PLANE_SECRET, PSP_WEBHOOK_SECRETS, GEMINI_API_KEY) at resource scope only',
+    purpose: 'Read specific runtime secrets (DATABASE_URL, CONTROL_PLANE_SECRET, PSP_WEBHOOK_SECRETS) at resource scope only (Vertex AI uses keyless SA impersonation, not GEMINI_API_KEY)',
     exactPermissionsOrRole: 'roles/secretmanager.secretAccessor',
-    resourceScope: `projects/${PROJECT_ID}/secrets/{DATABASE_URL,CONTROL_PLANE_SECRET,GEMINI_API_KEY,PSP_WEBHOOK_SECRETS}`,
+    resourceScope: `projects/${PROJECT_ID}/secrets/{DATABASE_URL,CONTROL_PLANE_SECRET,PSP_WEBHOOK_SECRETS}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
     verificationProcedure: `gcloud secrets get-iam-policy DATABASE_URL --project=${PROJECT_ID}`,
@@ -126,17 +126,31 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
   },
-  // 5. Unified Backend runtime — Vertex AI User & Tenant Object Storage (bucket-scoped)
+  // 5a. Unified Backend runtime — Service-Account Impersonation onto Dedicated Gemini SA (existing permission)
   {
-    grantId: 'iam-backend-vertex-ai-user',
+    grantId: 'iam-backend-impersonate-gemini-sa',
     principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Invoke Vertex AI / Gemini models through Central AI Gateway',
+    purpose: 'Mint short-lived OAuth access tokens by impersonating the dedicated Gemini service account via IAM Credentials API (existing authorization boundary; backend-runtime holds NO direct Vertex AI role)',
+    exactPermissionsOrRole: 'roles/iam.serviceAccountTokenCreator',
+    resourceScope: `projects/${PROJECT_NUM}/serviceAccounts/ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com --member=serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountTokenCreator`,
+    identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
+    liveBindingVerified: false
+  },
+  // 5b. Dedicated Gemini Service Account — Vertex AI User (existing impersonated target permission)
+  {
+    grantId: 'iam-gemini-sa-vertex-ai-user',
+    principal: `serviceAccount:ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com`,
+    purpose: 'Invoke Vertex AI / Gemini models exclusively as the impersonated target identity for unified-backend (never attached as a Cloud Run runtime SA or used by frontends)',
     exactPermissionsOrRole: 'roles/aiplatform.user',
     resourceScope: `projects/${PROJECT_ID}/locations/${REGION}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:backend-runtime@ AND bindings.role:roles/aiplatform.user"`,
-    removalProcedure: 'Revoke role if Central AI Gateway migrates to a dedicated AI service account',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:ais-gemini-key-896645ef4fc7445@ AND bindings.role:roles/aiplatform.user"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=serviceAccount:ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com --role=roles/aiplatform.user`,
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
   },
@@ -225,7 +239,7 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
   }
 ];
 
-const FORBIDDEN_BROAD_ROLES = ['roles/owner', 'roles/editor', 'roles/iam.securityAdmin'];
+const FORBIDDEN_BROAD_ROLES = ['roles/owner', 'roles/editor', 'roles/iam.securityAdmin', 'roles/aiplatform.admin'];
 const FRONTEND_PRINCIPALS = new Set([
   `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
   `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`
@@ -233,6 +247,13 @@ const FRONTEND_PRINCIPALS = new Set([
 const ALLOWED_FRONTEND_ROLES = new Set([
   'roles/logging.logWriter',
   'roles/monitoring.metricWriter'
+]);
+const BACKEND_RUNTIME_PRINCIPAL = `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`;
+const DEDICATED_GEMINI_AI_PRINCIPAL = `serviceAccount:ais-gemini-key-896645ef4fc7445@${PROJECT_NUM}.iam.gserviceaccount.com`;
+const FORBIDDEN_DIRECT_BACKEND_AI_ROLES = new Set([
+  'roles/aiplatform.user',
+  'roles/aiplatform.admin',
+  'roles/aiplatform.expressUser'
 ]);
 const LEGACY_VERTEX_EXPRESS_PRINCIPAL = `serviceAccount:vertex-express@${PROJECT_ID}.iam.gserviceaccount.com`;
 
@@ -267,6 +288,11 @@ export function validateIamSpecificationRegistry(
         `[${g.grantId}] Frontend principal '${g.principal}' is restricted to logging.logWriter and monitoring.metricWriter (found '${g.exactPermissionsOrRole}').`
       );
     }
+    if (g.principal === BACKEND_RUNTIME_PRINCIPAL && FORBIDDEN_DIRECT_BACKEND_AI_ROLES.has(g.exactPermissionsOrRole)) {
+      violations.push(
+        `[${g.grantId}] backend-runtime must use service-account impersonation via roles/iam.serviceAccountTokenCreator onto '${DEDICATED_GEMINI_AI_PRINCIPAL}', not direct '${g.exactPermissionsOrRole}'.`
+      );
+    }
     if (/refresh_token|client_secret|static_json_key/i.test(g.purpose + g.verificationProcedure)) {
       violations.push(`[${g.grantId}] References forbidden static key or user refresh token.`);
     }
@@ -291,12 +317,25 @@ export function validateIamSpecificationRegistry(
   const requiredEstablished = [
     `serviceAccount:cs-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
     `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
-    `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    BACKEND_RUNTIME_PRINCIPAL,
+    DEDICATED_GEMINI_AI_PRINCIPAL,
     `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
   ];
   const establishedIdentitiesPreserved = requiredEstablished.every(p => principals.has(p));
   if (!establishedIdentitiesPreserved) {
-    violations.push('One or more canonical runtime/CI service-account identities are missing.');
+    violations.push('One or more canonical runtime/CI/AI service-account identities are missing.');
+  }
+
+  const hasTokenCreatorBinding = grants.some(
+    g =>
+      g.principal === BACKEND_RUNTIME_PRINCIPAL &&
+      g.exactPermissionsOrRole === 'roles/iam.serviceAccountTokenCreator' &&
+      g.resourceScope.includes('ais-gemini-key-896645ef4fc7445@')
+  );
+  if (!hasTokenCreatorBinding) {
+    violations.push(
+      'Missing backend-runtime -> roles/iam.serviceAccountTokenCreator impersonation boundary on dedicated Gemini SA.'
+    );
   }
 
   return {

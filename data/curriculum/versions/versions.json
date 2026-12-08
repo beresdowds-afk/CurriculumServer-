@@ -24,18 +24,18 @@
     "versionId": "NERDC-CURR-2026.1-SSS-RELEASE",
     "versionTag": "NERDC-2026-V1.0",
     "title": "NERDC 2026 Secondary Curriculum Update (Senior Secondary Mathematics)",
-    "sourceDocumentId": "doc_evid_1796720438313_h6kjx",
+    "sourceDocumentId": "doc_evid_1796723634122_2jb4j",
     "sourceDocumentChecksum": "f8410b0acdee2c40cf473af26930b8d5e073abec359ff6acc4aec5db6bca6707",
     "effectiveAcademicYear": "2026/2027",
-    "effectiveDate": "2026-12-08T09:00:38.379Z",
-    "publishedAt": "2026-12-08T09:00:38.379Z",
+    "effectiveDate": "2026-12-08T09:53:54.205Z",
+    "publishedAt": "2026-12-08T09:53:54.205Z",
     "previousVersionId": "NERDC-CURR-2026.1-SSS-RELEASE",
-    "integrityChecksum": "8054be84aa7c852c73c352a5fa859f3b035e81b8095d3731a29aad8fc8cdceb9",
+    "integrityChecksum": "3dac57936b87c392a0c50d5d790fc56d8eba2bcadd6510357bc206df23470d62",
     "approvedBy": {
       "userId": "usr-director-01",
       "name": "Prof. Ismail Junaidu",
       "role": "editorial_director",
-      "timestamp": "2026-12-08T09:00:38.379Z"
+      "timestamp": "2026-12-08T09:53:54.205Z"
     },
     "totalSubjects": 41,
     "totalTopics": 55,

@@ -1,10 +1,17 @@
 import type { AiAuthMode, AiModelTier } from '../../packages/shared-types/src/aiGatewayContracts';
 
+export const CANONICAL_BACKEND_RUNTIME_SA =
+  'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com';
+
+export const CANONICAL_IMPERSONATED_GEMINI_SA =
+  'ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com';
+
 export const PLATFORM_GCP_ENVIRONMENT = {
   projectId: 'curious-subject-477114-e4',
   projectNumber: '797788066041',
   region: 'europe-west1',
-  runtimeServiceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com',
+  runtimeServiceAccount: CANONICAL_BACKEND_RUNTIME_SA,
+  impersonatedServiceAccount: CANONICAL_IMPERSONATED_GEMINI_SA,
   cloudRunServices: [
     'curriculum-server',
     'curriculum-flow',
@@ -27,12 +34,16 @@ const LEGACY_MODEL_UPGRADE_MAP: Record<string, string> = {
   'gemini-1.5-flash': 'gemini-3.1-flash-lite'
 };
 
+const GCP_SERVICE_ACCOUNT_EMAIL_REGEX = /^[a-z0-9][a-z0-9._-]{4,100}@[a-z0-9][a-z0-9-]{2,62}\.iam\.gserviceaccount\.com$/i;
+
 export interface GeminiRuntimeConfig {
   authMode: AiAuthMode;
+  isProduction: boolean;
   apiKey?: string;
   gcpProjectId: string;
   gcpLocation: string;
   runtimeServiceAccount: string;
+  impersonatedServiceAccount?: string;
   defaultModels: {
     fast: string;
     standard: string;
@@ -44,6 +55,17 @@ export interface GeminiRuntimeConfig {
   maxResponseChars: number;
 }
 
+export function isProductionRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+  const nodeEnv = (env.NODE_ENV || '').trim().toLowerCase();
+  const cloudRunService = (env.K_SERVICE || '').trim();
+  return nodeEnv === 'production' || Boolean(cloudRunService);
+}
+
+export function isValidGcpServiceAccountEmail(email: string | undefined): boolean {
+  if (!email) return false;
+  return GCP_SERVICE_ACCOUNT_EMAIL_REGEX.test(email.trim());
+}
+
 export function normalizeGeminiModelId(candidate: string | undefined, fallback = 'gemini-4-hydrogen'): string {
   const trimmed = (candidate || '').trim();
   if (!trimmed) return fallback;
@@ -53,18 +75,38 @@ export function normalizeGeminiModelId(candidate: string | undefined, fallback =
 }
 
 export function resolveGeminiAuthMode(env: NodeJS.ProcessEnv = process.env): AiAuthMode {
+  const production = isProductionRuntime(env);
+  const targetSa = (env.AI_IMPERSONATED_SERVICE_ACCOUNT || '').trim();
+  const vertexDisabled = (env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase() === 'false';
+
+  // Production invariant: ONLY service-account impersonation via Vertex AI is permitted.
+  // Never silently fall back to direct runtime ADC or Gemini API-key authentication in production.
+  if (production) {
+    if (!vertexDisabled && isValidGcpServiceAccountEmail(targetSa)) {
+      return 'vertex_ai_impersonated';
+    }
+    return 'unconfigured';
+  }
+
+  // Non-production (local development / CI / preview):
+  const explicitVertex = (env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase() === 'true';
+  if (isValidGcpServiceAccountEmail(targetSa) && (explicitVertex || !env.GEMINI_API_KEY?.trim())) {
+    return 'vertex_ai_impersonated';
+  }
+
   const apiKey = (env.GEMINI_API_KEY || '').trim();
   if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
     return 'api_key';
   }
 
-  const explicitVertex = (env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase() === 'true';
+  if (isValidGcpServiceAccountEmail(targetSa)) {
+    return 'vertex_ai_impersonated';
+  }
+
   const hasGcpProjectEnv = Boolean(
     (env.GOOGLE_CLOUD_PROJECT || env.GCP_PROJECT || env.PROJECT_ID || '').trim()
   );
-  const runningOnCloudRun = Boolean((env.K_SERVICE || '').trim());
-
-  if (explicitVertex || hasGcpProjectEnv || runningOnCloudRun) {
+  if (explicitVertex || hasGcpProjectEnv) {
     return 'vertex_ai_adc';
   }
 
@@ -72,8 +114,13 @@ export function resolveGeminiAuthMode(env: NodeJS.ProcessEnv = process.env): AiA
 }
 
 export function resolveGeminiRuntimeConfig(env: NodeJS.ProcessEnv = process.env): GeminiRuntimeConfig {
+  const production = isProductionRuntime(env);
   const authMode = resolveGeminiAuthMode(env);
-  const apiKey = authMode === 'api_key' ? (env.GEMINI_API_KEY || '').trim() : undefined;
+  // Never propagate an API key when running in production or non-api_key mode.
+  const apiKey = !production && authMode === 'api_key' ? (env.GEMINI_API_KEY || '').trim() : undefined;
+  const targetSa = (env.AI_IMPERSONATED_SERVICE_ACCOUNT || '').trim();
+  const impersonatedServiceAccount = isValidGcpServiceAccountEmail(targetSa) ? targetSa : undefined;
+
   const gcpProjectId = (
     env.GOOGLE_CLOUD_PROJECT ||
     env.GCP_PROJECT ||
@@ -115,10 +162,12 @@ export function resolveGeminiRuntimeConfig(env: NodeJS.ProcessEnv = process.env)
 
   return {
     authMode,
+    isProduction: production,
     ...(apiKey ? { apiKey } : {}),
     gcpProjectId,
     gcpLocation,
     runtimeServiceAccount: (env.AI_RUNTIME_SERVICE_ACCOUNT || PLATFORM_GCP_ENVIRONMENT.runtimeServiceAccount).trim(),
+    ...(impersonatedServiceAccount ? { impersonatedServiceAccount } : {}),
     defaultModels: {
       fast: fastModel,
       standard: standardModel,

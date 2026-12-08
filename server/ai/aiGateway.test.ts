@@ -1242,21 +1242,49 @@ test('17. Frontend AiGatewayClient enforces authentication and routes through /a
   assert.match(resp.data.answer, /Indices/);
 });
 
-test('18. Backend auth mode switching: Vertex AI ADC vs API Key vs unconfigured fail-closed', async () => {
-  assert.equal(resolveGeminiAuthMode({ GEMINI_API_KEY: 'real-api-key-value' }), 'api_key');
-  assert.equal(resolveGeminiAuthMode({ GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), 'unconfigured');
-  assert.equal(resolveGeminiAuthMode({ GOOGLE_CLOUD_PROJECT: 'curious-subject-477114-e4' }), 'vertex_ai_adc');
-  assert.equal(resolveGeminiAuthMode({ K_SERVICE: 'unified-backend' }), 'vertex_ai_adc');
-  assert.equal(resolveGeminiAuthMode({ GOOGLE_GENAI_USE_VERTEXAI: 'true' }), 'vertex_ai_adc');
+test('18. Backend auth mode switching: production Vertex AI impersonation fail-closed vs non-production local modes', async () => {
+  // Non-production local development modes
+  assert.equal(resolveGeminiAuthMode({ NODE_ENV: 'development', GEMINI_API_KEY: 'real-api-key-value' }), 'api_key');
+  assert.equal(resolveGeminiAuthMode({ NODE_ENV: 'development', GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), 'unconfigured');
+  assert.equal(
+    resolveGeminiAuthMode({ NODE_ENV: 'development', GOOGLE_CLOUD_PROJECT: 'curious-subject-477114-e4' }),
+    'vertex_ai_adc'
+  );
+  assert.equal(
+    resolveGeminiAuthMode({ NODE_ENV: 'development', GOOGLE_GENAI_USE_VERTEXAI: 'true' }),
+    'vertex_ai_adc'
+  );
   assert.equal(resolveGeminiAuthMode({}), 'unconfigured');
 
-  const cfg = resolveGeminiRuntimeConfig({ K_SERVICE: 'unified-backend' });
-  assert.equal(cfg.authMode, 'vertex_ai_adc');
+  // Production / Cloud Run (K_SERVICE or NODE_ENV=production): strictly requires AI_IMPERSONATED_SERVICE_ACCOUNT
+  assert.equal(resolveGeminiAuthMode({ K_SERVICE: 'unified-backend' }), 'unconfigured');
+  assert.equal(
+    resolveGeminiAuthMode({ NODE_ENV: 'production', GEMINI_API_KEY: 'real-api-key-value' }),
+    'unconfigured'
+  );
+  assert.equal(
+    resolveGeminiAuthMode({
+      K_SERVICE: 'unified-backend',
+      AI_IMPERSONATED_SERVICE_ACCOUNT: 'ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com'
+    }),
+    'vertex_ai_impersonated'
+  );
+
+  const cfg = resolveGeminiRuntimeConfig({
+    K_SERVICE: 'unified-backend',
+    AI_IMPERSONATED_SERVICE_ACCOUNT: 'ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com'
+  });
+  assert.equal(cfg.authMode, 'vertex_ai_impersonated');
+  assert.equal(cfg.isProduction, true);
   assert.equal(cfg.gcpProjectId, 'curious-subject-477114-e4');
   assert.equal(cfg.gcpLocation, 'europe-west1');
   assert.equal(cfg.runtimeServiceAccount, 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com');
+  assert.equal(
+    cfg.impersonatedServiceAccount,
+    'ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com'
+  );
 
-  // HTTP /api/ai/v1/health reports 503 degraded when unconfigured, 200 healthy when ADC configured
+  // HTTP /api/ai/v1/health reports 503 degraded when unconfigured
   const unconfHarness = buildTestHarness({
     env: { NODE_ENV: 'test' },
     transport: { async generateContent() { return { text: '{}' }; } }

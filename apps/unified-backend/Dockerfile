@@ -38,6 +38,7 @@ ENV BUILD_COMMIT_SHA=${BUILD_COMMIT_SHA}
 ENV GOOGLE_CLOUD_PROJECT=curious-subject-477114-e4
 ENV GOOGLE_CLOUD_LOCATION=europe-west1
 ENV GOOGLE_GENAI_USE_VERTEXAI=true
+ENV AI_IMPERSONATED_SERVICE_ACCOUNT=ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com
 
 # Install only production dependencies (no tsx, typescript, or esbuild at runtime)
 COPY package.json package-lock.json ./

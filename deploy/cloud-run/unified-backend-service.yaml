@@ -54,6 +54,8 @@ spec:
               value: "europe-west1"
             - name: GOOGLE_GENAI_USE_VERTEXAI
               value: "true"
+            - name: AI_IMPERSONATED_SERVICE_ACCOUNT
+              value: "ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com"
             - name: GCP_PROJECT_ID
               value: "curious-subject-477114-e4"
             - name: GCP_REGION

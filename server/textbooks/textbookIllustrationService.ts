@@ -1,8 +1,13 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   GovernedIllustrationMetadata,
   TextbookIllustrationValidationStatus
 } from '../../packages/shared-types/src/textbookGovernance';
+import {
+  defaultGeminiCredentialProvider,
+  GeminiImpersonationError,
+  type ImpersonatedGeminiCredentialProvider
+} from '../ai/impersonatedGeminiCredentials';
 import { CentralTextbookError } from './centralTextbookRepository';
 
 export interface DeterministicIllustrationCheckResult {
@@ -62,118 +67,130 @@ function resolveVisionModel(env: NodeJS.ProcessEnv = process.env): string {
   return (env.GEMINI_TEXTBOOK_VISION_MODEL || 'gemini-4-hydrogen').trim();
 }
 
-function createServerGeminiClient(env: NodeJS.ProcessEnv = process.env): GoogleGenAI {
-  const apiKey = (env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new CentralTextbookError(
-      'VALIDATION_ERROR',
-      'GEMINI_API_KEY is not configured; cannot render or visually inspect textbook illustrations.'
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build'
+export function createDefaultVisualTransport(
+  credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider,
+  getEnv: () => NodeJS.ProcessEnv = () => process.env
+): TextbookVisualTransport {
+  return {
+    async renderIllustrationImage(input) {
+      const env = getEnv();
+      const imageLocationOverride = (env.GEMINI_TEXTBOOK_IMAGE_LOCATION || '').trim() || undefined;
+      let ai;
+      try {
+        const resolved = await credentialProvider.getGenAiClient(env, {
+          locationOverride: imageLocationOverride
+        });
+        ai = resolved.client;
+      } catch (err) {
+        if (err instanceof GeminiImpersonationError) {
+          throw new CentralTextbookError('VALIDATION_ERROR', err.message);
+        }
+        throw err;
       }
-    }
-  });
-}
 
-const defaultVisualTransport: TextbookVisualTransport = {
-  async renderIllustrationImage(input) {
-    const ai = createServerGeminiClient();
-    const response = await ai.models.generateContent({
-      model: input.model,
-      contents: {
-        parts: [{ text: input.prompt }]
-      },
-      config: {
-        imageConfig: {
-          aspectRatio: input.aspectRatio || '4:3'
+      const response = await ai.models.generateContent({
+        model: input.model,
+        contents: {
+          parts: [{ text: input.prompt }]
+        },
+        config: {
+          imageConfig: {
+            aspectRatio: input.aspectRatio || '4:3'
+          }
+        }
+      });
+
+      const parts = response.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        if (part.inlineData?.data) {
+          return {
+            mimeType: part.inlineData.mimeType || 'image/png',
+            base64Data: part.inlineData.data,
+            imageModel: input.model
+          };
         }
       }
-    });
+      throw new CentralTextbookError(
+        'VALIDATION_ERROR',
+        `Image generation model "${input.model}" did not return an inline image payload.`
+      );
+    },
 
-    const parts = response.candidates?.[0]?.content?.parts ?? [];
-    for (const part of parts) {
-      if (part.inlineData?.data) {
-        return {
-          mimeType: part.inlineData.mimeType || 'image/png',
-          base64Data: part.inlineData.data,
-          imageModel: input.model
-        };
+    async inspectRenderedIllustration(input) {
+      const env = getEnv();
+      let ai;
+      try {
+        const resolved = await credentialProvider.getGenAiClient(env);
+        ai = resolved.client;
+      } catch (err) {
+        if (err instanceof GeminiImpersonationError) {
+          throw new CentralTextbookError('VALIDATION_ERROR', err.message);
+        }
+        throw err;
       }
-    }
-    throw new CentralTextbookError(
-      'VALIDATION_ERROR',
-      `Image generation model "${input.model}" did not return an inline image payload.`
-    );
-  },
 
-  async inspectRenderedIllustration(input) {
-    const ai = createServerGeminiClient();
-    const prompt = [
-      'Inspect this rendered educational textbook illustration against its specification and lesson explanation.',
-      'Check strictly for:',
-      '1. Educational concept accuracy.',
-      '2. Every required label present and agreeing with the written verbal explanation.',
-      '3. Caption accurately describing the rendered image.',
-      '4. Axes, numbers, units, and mathematical/scientific symbols matching the accompanying discussion.',
-      '5. Any visual-verbal contradictions or missing labelled components.',
-      '',
-      '<SPECIFICATION_AND_LESSON_DATA>',
-      JSON.stringify(input.specification),
-      '</SPECIFICATION_AND_LESSON_DATA>',
-      'Return strictly valid JSON matching the schema.'
-    ].join('\n');
+      const prompt = [
+        'Inspect this rendered educational textbook illustration against its specification and lesson explanation.',
+        'Check strictly for:',
+        '1. Educational concept accuracy.',
+        '2. Every required label present and agreeing with the written verbal explanation.',
+        '3. Caption accurately describing the rendered image.',
+        '4. Axes, numbers, units, and mathematical/scientific symbols matching the accompanying discussion.',
+        '5. Any visual-verbal contradictions or missing labelled components.',
+        '',
+        '<SPECIFICATION_AND_LESSON_DATA>',
+        JSON.stringify(input.specification),
+        '</SPECIFICATION_AND_LESSON_DATA>',
+        'Return strictly valid JSON matching the schema.'
+      ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: input.model,
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: input.mimeType,
-              data: input.base64Data
-            }
-          },
-          { text: prompt }
-        ]
-      },
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            conceptAccurate: { type: Type.BOOLEAN },
-            labelsMatchExplanation: { type: Type.BOOLEAN },
-            captionMatchesImage: { type: Type.BOOLEAN },
-            unitsAndValuesConsistent: { type: Type.BOOLEAN },
-            contradictions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            missingLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
-            summary: { type: Type.STRING }
-          },
-          required: [
-            'conceptAccurate',
-            'labelsMatchExplanation',
-            'captionMatchesImage',
-            'unitsAndValuesConsistent',
-            'contradictions',
-            'missingLabels',
-            'summary'
+      const response = await ai.models.generateContent({
+        model: input.model,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: input.mimeType,
+                data: input.base64Data
+              }
+            },
+            { text: prompt }
           ]
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              conceptAccurate: { type: Type.BOOLEAN },
+              labelsMatchExplanation: { type: Type.BOOLEAN },
+              captionMatchesImage: { type: Type.BOOLEAN },
+              unitsAndValuesConsistent: { type: Type.BOOLEAN },
+              contradictions: { type: Type.ARRAY, items: { type: Type.STRING } },
+              missingLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
+              summary: { type: Type.STRING }
+            },
+            required: [
+              'conceptAccurate',
+              'labelsMatchExplanation',
+              'captionMatchesImage',
+              'unitsAndValuesConsistent',
+              'contradictions',
+              'missingLabels',
+              'summary'
+            ]
+          }
         }
-      }
-    });
+      });
 
-    const raw = (response.text || '').trim();
-    if (!raw) {
-      throw new CentralTextbookError('VALIDATION_ERROR', 'Multimodal visual verification returned an empty response.');
+      const raw = (response.text || '').trim();
+      if (!raw) {
+        throw new CentralTextbookError('VALIDATION_ERROR', 'Multimodal visual verification returned an empty response.');
+      }
+      return JSON.parse(raw) as MultimodalImageInspectionResult;
     }
-    return JSON.parse(raw) as MultimodalImageInspectionResult;
-  }
-};
+  };
+}
 
 function normalizeToken(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9%°/]+/g, ' ').trim();
@@ -332,10 +349,16 @@ export function evaluateDeterministicVisualVerbalConsistency(
 }
 
 export class TextbookIllustrationService {
+  private readonly transport: TextbookVisualTransport;
+
   constructor(
-    private readonly transport: TextbookVisualTransport = defaultVisualTransport,
-    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env
-  ) {}
+    transport?: TextbookVisualTransport,
+    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env,
+    credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider
+  ) {
+    this.transport =
+      transport ?? createDefaultVisualTransport(credentialProvider, this.getEnv);
+  }
 
   buildImageGenerationPrompt(illustration: {
     illustrationTitle: string;

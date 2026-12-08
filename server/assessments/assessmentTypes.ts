@@ -194,7 +194,7 @@ export interface ValidatedQuestionCandidate extends CandidateGeneratedQuestion {
 
 export interface GeminiGenerationCallMetadata {
   modelId: string;
-  authMode: 'api_key' | 'vertex_ai_adc' | 'unconfigured';
+  authMode: 'vertex_ai_impersonated' | 'vertex_ai_adc' | 'api_key' | 'unconfigured';
   promptTokens: number;
   candidatesTokens: number;
   totalTokens: number;

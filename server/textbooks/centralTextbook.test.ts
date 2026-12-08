@@ -563,9 +563,11 @@ test('CentralTextbookService has zero Question Bank queries in coverage computat
   assert.equal(evaluateProductionCapabilityGate('POST', '/shared/textbooks/tb-1/publish').capabilityId, 'central_shared_content_write_protection');
 });
 
-test('GeminiTextbookOperationalAdapter fails explicitly when GEMINI_API_KEY is absent (zero mock textbook output)', async () => {
+test('GeminiTextbookOperationalAdapter fails explicitly when Gemini credentials are absent (zero mock textbook output)', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
+  const prevImpersonated = process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   try {
     const adapter = new GeminiTextbookOperationalAdapter();
     await assert.rejects(
@@ -580,10 +582,14 @@ test('GeminiTextbookOperationalAdapter fails explicitly when GEMINI_API_KEY is a
         classGrade: 'JSS 1',
         topics: []
       }),
-      (err: unknown) => err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' && /GEMINI_API_KEY/.test(err.message)
+      (err: unknown) =>
+        err instanceof CentralTextbookError &&
+        err.code === 'VALIDATION_ERROR' &&
+        /AI_IMPERSONATED_SERVICE_ACCOUNT|GEMINI_API_KEY/.test(err.message)
     );
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevImpersonated !== undefined) process.env.AI_IMPERSONATED_SERVICE_ACCOUNT = prevImpersonated;
   }
 });
 

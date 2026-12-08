@@ -151,6 +151,7 @@ export class CentralAiGatewayService {
       gcpProjectId: cfg.gcpProjectId,
       gcpRegion: cfg.gcpLocation || PLATFORM_GCP_ENVIRONMENT.region,
       runtimeServiceAccount: cfg.runtimeServiceAccount,
+      impersonatedServiceAccount: cfg.impersonatedServiceAccount ?? null,
       defaultModels: { ...cfg.defaultModels },
       registeredApplications: [...REGISTERED_AI_APPLICATIONS],
       registeredCapabilitiesCount: listCapabilitiesForApplication().length,
@@ -675,7 +676,9 @@ export class CentralAiGatewayService {
       if (routing.authMode === 'unconfigured') {
         throw new AiGatewayError(
           'PROVIDER_UNAVAILABLE',
-          'Gemini AI credentials are not configured on Unified Backend (set GEMINI_API_KEY or Vertex AI ADC environment).',
+          cfg.isProduction
+            ? 'Production Gemini AI credentials require AI_IMPERSONATED_SERVICE_ACCOUNT (Vertex AI service-account impersonation). Direct runtime ADC and API-key fallbacks are disabled.'
+            : 'Gemini AI credentials are not configured on Unified Backend (set AI_IMPERSONATED_SERVICE_ACCOUNT or GEMINI_API_KEY in non-production).',
           503,
           { authMode: routing.authMode }
         );

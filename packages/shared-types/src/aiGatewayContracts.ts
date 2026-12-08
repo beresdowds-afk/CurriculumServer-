@@ -46,7 +46,7 @@ export type AiProviderId = 'GOOGLE_GEMINI';
 
 export type AiModelTier = 'fast' | 'standard' | 'reasoning';
 
-export type AiAuthMode = 'vertex_ai_adc' | 'api_key' | 'unconfigured';
+export type AiAuthMode = 'vertex_ai_impersonated' | 'vertex_ai_adc' | 'api_key' | 'unconfigured';
 
 export interface AiGatewayRequestEnvelope<TPayload extends Record<string, unknown> = Record<string, unknown>> {
   applicationId: AiApplicationId;
@@ -118,6 +118,7 @@ export interface AiGatewayHealthStatus {
   gcpProjectId: string;
   gcpRegion: string;
   runtimeServiceAccount: string;
+  impersonatedServiceAccount?: string | null;
   defaultModels: {
     fast: string;
     standard: string;

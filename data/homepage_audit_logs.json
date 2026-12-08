@@ -1,5 +1,155 @@
 [
   {
+    "id": "aud_1796723672944_1hks",
+    "instanceId": "tenant-apex-01",
+    "action": "rolled_back",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:54:32.945Z",
+    "versionNumber": 41,
+    "notes": "Restored state of version v1"
+  },
+  {
+    "id": "aud_1796723672939_12wx",
+    "instanceId": "tenant-apex-01",
+    "action": "published",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:54:32.933Z",
+    "versionNumber": 40,
+    "notes": "Verified automated publication test"
+  },
+  {
+    "id": "aud_1796723672933_zrvg",
+    "instanceId": "tenant-apex-01",
+    "action": "draft_updated",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:54:32.933Z",
+    "versionNumber": 39,
+    "notes": "Draft updated in visual editor"
+  },
+  {
+    "id": "aud_1796723385020_uz58",
+    "instanceId": "tenant-apex-01",
+    "action": "rolled_back",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:49:45.020Z",
+    "versionNumber": 39,
+    "notes": "Restored state of version v1"
+  },
+  {
+    "id": "aud_1796723385014_4n61",
+    "instanceId": "tenant-apex-01",
+    "action": "published",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:49:45.008Z",
+    "versionNumber": 38,
+    "notes": "Verified automated publication test"
+  },
+  {
+    "id": "aud_1796723385007_wcm6",
+    "instanceId": "tenant-apex-01",
+    "action": "draft_updated",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:49:45.007Z",
+    "versionNumber": 37,
+    "notes": "Draft updated in visual editor"
+  },
+  {
+    "id": "aud_1796723243503_65a5",
+    "instanceId": "tenant-apex-01",
+    "action": "rolled_back",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:47:23.503Z",
+    "versionNumber": 37,
+    "notes": "Restored state of version v1"
+  },
+  {
+    "id": "aud_1796723243498_sptu",
+    "instanceId": "tenant-apex-01",
+    "action": "published",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:47:23.492Z",
+    "versionNumber": 36,
+    "notes": "Verified automated publication test"
+  },
+  {
+    "id": "aud_1796723243490_76vw",
+    "instanceId": "tenant-apex-01",
+    "action": "draft_updated",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:47:23.490Z",
+    "versionNumber": 35,
+    "notes": "Draft updated in visual editor"
+  },
+  {
+    "id": "aud_1796723067403_7dj3",
+    "instanceId": "tenant-apex-01",
+    "action": "rolled_back",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:44:27.403Z",
+    "versionNumber": 35,
+    "notes": "Restored state of version v1"
+  },
+  {
+    "id": "aud_1796723067398_kl1g",
+    "instanceId": "tenant-apex-01",
+    "action": "published",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:44:27.393Z",
+    "versionNumber": 34,
+    "notes": "Verified automated publication test"
+  },
+  {
+    "id": "aud_1796723067392_7bqq",
+    "instanceId": "tenant-apex-01",
+    "action": "draft_updated",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:44:27.392Z",
+    "versionNumber": 33,
+    "notes": "Draft updated in visual editor"
+  },
+  {
+    "id": "aud_1796722949020_dxqz",
+    "instanceId": "tenant-apex-01",
+    "action": "rolled_back",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:42:29.020Z",
+    "versionNumber": 33,
+    "notes": "Restored state of version v1"
+  },
+  {
+    "id": "aud_1796722949015_x68k",
+    "instanceId": "tenant-apex-01",
+    "action": "published",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:42:29.010Z",
+    "versionNumber": 32,
+    "notes": "Verified automated publication test"
+  },
+  {
+    "id": "aud_1796722949009_xhm8",
+    "instanceId": "tenant-apex-01",
+    "action": "draft_updated",
+    "actorEmail": "proprietor@apexcollege.sch.ng",
+    "actorRole": "proprietor",
+    "timestamp": "2026-12-08T09:42:29.009Z",
+    "versionNumber": 31,
+    "notes": "Draft updated in visual editor"
+  },
+  {
     "id": "aud_1796720472715_bcwk",
     "instanceId": "tenant-apex-01",
     "action": "rolled_back",

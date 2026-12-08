@@ -148,21 +148,21 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     serviceAccountEmail: CANONICAL_BACKEND_SA,
     category: 'runtime',
     lifecycleStatus: 'established_production_runtime',
-    ownedWorkload: 'Cloud Run service: unified-backend (API, PostgreSQL RLS runtime, Vertex AI Gateway)',
+    ownedWorkload: 'Cloud Run service: unified-backend (API, PostgreSQL RLS runtime, ADC source identity for Vertex AI impersonation)',
     canonicalManifestPath: 'deploy/cloud-run/unified-backend-service.yaml',
     canonicalWorkflowPath: '.github/workflows/deploy-unified-backend.yml',
-    leastPrivilegeBoundary: 'Cloud SQL client, resource-scoped Secret Manager runtime secret accessor, Vertex AI user, bucket-scoped object user; zero IAM admin or project creation roles.',
+    leastPrivilegeBoundary: 'Cloud SQL client, resource-scoped Secret Manager runtime secret accessor, bucket-scoped object user, and roles/iam.serviceAccountTokenCreator on dedicated Gemini SA (ais-gemini-key-896645ef4fc7445@...); no direct Vertex AI execution role, zero IAM admin or project creation roles.',
     deletionPolicy: 'PROTECTED — canonical Unified Backend runtime identity.'
   },
   {
     serviceAccountEmail: CANONICAL_GEMINI_AI_SA,
     category: 'ai_execution',
     lifecycleStatus: 'dedicated_ai_execution_identity',
-    ownedWorkload: 'Dedicated Gemini / Vertex AI execution identity (never attached to either frontend)',
+    ownedWorkload: 'Dedicated Gemini / Vertex AI impersonation target identity for unified-backend (never attached to Cloud Run or frontends)',
     canonicalManifestPath: null,
     canonicalWorkflowPath: null,
-    leastPrivilegeBoundary: 'Dedicated AI execution path only; must NOT be renamed, repurposed, or attached to curriculum-server or curriculum-flow.',
-    deletionPolicy: 'PROTECTED — dedicated AI identity; do not rename, repurpose, or attach to frontends.'
+    leastPrivilegeBoundary: 'Target impersonated Vertex AI identity holding existing roles/aiplatform.user; impersonated exclusively by backend-runtime via existing roles/iam.serviceAccountTokenCreator; zero static keys; must NOT be renamed, repurposed, or attached to curriculum-server or curriculum-flow.',
+    deletionPolicy: 'PROTECTED — dedicated AI impersonation target identity; do not rename, repurpose, or attach to frontends.'
   },
   {
     serviceAccountEmail: LEGACY_VERTEX_EXPRESS_SA,

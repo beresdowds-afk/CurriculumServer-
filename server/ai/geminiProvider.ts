@@ -1,5 +1,9 @@
-import { GoogleGenAI } from '@google/genai';
 import type { AiAuthMode, AiProviderId, AiTokenUsageSummary } from '../../packages/shared-types/src/aiGatewayContracts';
+import {
+  defaultGeminiCredentialProvider,
+  GeminiImpersonationError,
+  type ImpersonatedGeminiCredentialProvider
+} from './impersonatedGeminiCredentials';
 import { resolveGeminiRuntimeConfig, type GeminiRuntimeConfig } from './modelConfig';
 import { AiGatewayError, type AiProviderAdapter, type AiProviderGenerateInput, type AiProviderGenerateResult } from './types';
 
@@ -29,58 +33,71 @@ export interface GeminiTransport {
   ): Promise<GeminiRawResponse>;
 }
 
-const defaultGeminiTransport: GeminiTransport = {
-  async generateContent(runtimeCfg, params) {
-    if (runtimeCfg.authMode === 'unconfigured') {
-      throw new AiGatewayError(
-        'PROVIDER_UNAVAILABLE',
-        'GEMINI_API_KEY is not configured and Google Cloud Vertex AI ADC environment is not configured.',
-        503,
-        { authMode: runtimeCfg.authMode }
-      );
-    }
-
-    const client = runtimeCfg.authMode === 'api_key'
-      ? new GoogleGenAI({
-          apiKey: runtimeCfg.apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-        })
-      : new GoogleGenAI({
-          vertexai: true,
-          project: runtimeCfg.gcpProjectId,
-          location: runtimeCfg.gcpLocation,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-        });
-
-    const isGemini4 = /^gemini-4/i.test(params.model.trim());
-    const response = await client.models.generateContent({
-      model: params.model,
-      contents: params.contents,
-      config: {
-        systemInstruction: params.config.systemInstruction,
-        ...(isGemini4 ? {} : { temperature: params.config.temperature }),
-        ...(params.config.responseMimeType ? { responseMimeType: params.config.responseMimeType } : {}),
-        ...(params.config.responseSchema ? { responseSchema: params.config.responseSchema } : {}),
-        ...(params.signal ? { abortSignal: params.signal } : {})
+export function createDefaultGeminiTransport(
+  credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider,
+  getEnv: () => NodeJS.ProcessEnv = () => process.env
+): GeminiTransport {
+  return {
+    async generateContent(runtimeCfg, params) {
+      if (runtimeCfg.authMode === 'unconfigured') {
+        throw new AiGatewayError(
+          'PROVIDER_UNAVAILABLE',
+          runtimeCfg.isProduction
+            ? 'Production Gemini authentication requires AI_IMPERSONATED_SERVICE_ACCOUNT (Vertex AI service-account impersonation). Direct runtime ADC and API-key fallbacks are disabled in production.'
+            : 'GEMINI_API_KEY is not configured and Google Cloud Vertex AI credentials are not configured.',
+          503,
+          { authMode: runtimeCfg.authMode }
+        );
       }
-    });
 
-    return {
-      text: response.text,
-      usageMetadata: response.usageMetadata as GeminiRawResponse['usageMetadata']
-    };
-  }
-};
+      let client;
+      try {
+        const resolved = await credentialProvider.getGenAiClient(getEnv());
+        client = resolved.client;
+      } catch (err) {
+        if (err instanceof GeminiImpersonationError) {
+          throw new AiGatewayError('PROVIDER_UNAVAILABLE', err.message, err.httpStatus, {
+            authMode: runtimeCfg.authMode,
+            impersonationErrorCode: err.code
+          });
+        }
+        throw err;
+      }
+
+      const isGemini4 = /^gemini-4/i.test(params.model.trim());
+      const response = await client.models.generateContent({
+        model: params.model,
+        contents: params.contents,
+        config: {
+          systemInstruction: params.config.systemInstruction,
+          ...(isGemini4 ? {} : { temperature: params.config.temperature }),
+          ...(params.config.responseMimeType ? { responseMimeType: params.config.responseMimeType } : {}),
+          ...(params.config.responseSchema ? { responseSchema: params.config.responseSchema } : {}),
+          ...(params.signal ? { abortSignal: params.signal } : {})
+        }
+      });
+
+      return {
+        text: response.text,
+        usageMetadata: response.usageMetadata as GeminiRawResponse['usageMetadata']
+      };
+    }
+  };
+}
 
 function isNonRetryableProviderError(err: unknown): boolean {
+  if (err instanceof GeminiImpersonationError) {
+    return true;
+  }
   if (err instanceof AiGatewayError) {
     return err.code === 'VALIDATION_ERROR' ||
       err.code === 'INVALID_AI_RESPONSE' ||
       err.code === 'PROVIDER_TIMEOUT' ||
-      err.code === 'PROVIDER_UNAVAILABLE' && err.details?.authMode === 'unconfigured';
+      (err.code === 'PROVIDER_UNAVAILABLE' &&
+        (err.details?.authMode === 'unconfigured' || Boolean(err.details?.impersonationErrorCode)));
   }
   const message = err instanceof Error ? err.message : String(err);
-  return /API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED|400 Bad Request|401 Unauthorized|403 Forbidden|GEMINI_API_KEY is not configured/i.test(message);
+  return /API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED|400 Bad Request|401 Unauthorized|403 Forbidden|GEMINI_API_KEY is not configured|serviceAccountTokenCreator/i.test(message);
 }
 
 async function withTimeout<T>(
@@ -153,11 +170,23 @@ export class GoogleGeminiProviderAdapter implements AiProviderAdapter {
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
 
+  private readonly transport: GeminiTransport;
+
   constructor(
-    private readonly transport: GeminiTransport = defaultGeminiTransport,
+    transport?: GeminiTransport,
     private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env,
-    circuitOptions?: { failureThreshold?: number; cooldownMs?: number }
+    circuitOptions?: {
+      failureThreshold?: number;
+      cooldownMs?: number;
+      credentialProvider?: ImpersonatedGeminiCredentialProvider;
+    }
   ) {
+    this.transport =
+      transport ??
+      createDefaultGeminiTransport(
+        circuitOptions?.credentialProvider ?? defaultGeminiCredentialProvider,
+        this.getEnv
+      );
     this.failureThreshold = Math.max(1, circuitOptions?.failureThreshold ?? 5);
     this.cooldownMs = Math.max(1000, circuitOptions?.cooldownMs ?? 30_000);
   }

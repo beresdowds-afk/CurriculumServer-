@@ -249,9 +249,11 @@ test('Stage 5 Section 4: Pagination clamping prevents unbounded curriculum reads
   assert.equal(report.provenanceOrigin, 'nerdc_typescript_baseline_migration');
 });
 
-test('Stage 5 Section 5: Gemini textbook adapter fails closed without GEMINI_API_KEY and media storage rejects path traversal', async () => {
+test('Stage 5 Section 5: Gemini textbook adapter fails closed without Gemini credentials and media storage rejects path traversal', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
+  const prevImpersonated = process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   try {
     const adapter = new GeminiTextbookOperationalAdapter();
     await assert.rejects(
@@ -312,10 +314,11 @@ test('Stage 5 Section 5: Gemini textbook adapter fails closed without GEMINI_API
         classGrade: 'SS 1',
         topics: []
       }),
-      /GEMINI_API_KEY is not configured/
+      /AI_IMPERSONATED_SERVICE_ACCOUNT|GEMINI_API_KEY/
     );
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevImpersonated !== undefined) process.env.AI_IMPERSONATED_SERVICE_ACCOUNT = prevImpersonated;
   }
 
   const storage = new CentralTextbookStorageProvider();

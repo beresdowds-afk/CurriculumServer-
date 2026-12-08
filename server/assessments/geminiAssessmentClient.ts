@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   AssessmentExamBodyStandard,
   SchoolAssessmentCategory,
   SchoolAssessmentQuestionType
 } from '../../packages/shared-types/src/assessmentGeneration';
+import {
+  defaultGeminiCredentialProvider,
+  GeminiImpersonationError,
+  type ImpersonatedGeminiCredentialProvider
+} from '../ai/impersonatedGeminiCredentials';
 import {
   normalizeGeminiModelId,
   resolveGeminiRuntimeConfig,
@@ -141,130 +146,135 @@ function isGemini4Model(modelId: string): boolean {
   return /^gemini-4/i.test(modelId.trim());
 }
 
-function createGoogleGenAiClient(runtimeConfig: GeminiRuntimeConfig): GoogleGenAI {
-  if (runtimeConfig.authMode === 'api_key') {
-    return new GoogleGenAI({
-      apiKey: runtimeConfig.apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-    });
-  }
-  return new GoogleGenAI({
-    vertexai: true,
-    project: runtimeConfig.gcpProjectId,
-    location: runtimeConfig.gcpLocation,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-  });
-}
+export function createDefaultGeminiAssessmentTransport(
+  credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider,
+  getEnv: () => NodeJS.ProcessEnv = () => process.env
+): GeminiAssessmentTransport {
+  return {
+    async generateQuestionsJson({ runtimeConfig, modelId, systemInstruction, userPrompt, responseSchema, timeoutMs }) {
+      if (runtimeConfig.authMode === 'unconfigured') {
+        throw new SchoolAssessmentError(
+          'GEMINI_UNAVAILABLE',
+          runtimeConfig.isProduction
+            ? 'Production Gemini credentials require AI_IMPERSONATED_SERVICE_ACCOUNT (Vertex AI service-account impersonation). Mock generation and fallback auth are disabled.'
+            : 'Server-side Gemini API credentials are not configured (set AI_IMPERSONATED_SERVICE_ACCOUNT or GEMINI_API_KEY in non-production). Mock generation is disabled.',
+          503,
+          { authMode: 'unconfigured' }
+        );
+      }
 
-const defaultGeminiAssessmentTransport: GeminiAssessmentTransport = {
-  async generateQuestionsJson({ runtimeConfig, modelId, systemInstruction, userPrompt, responseSchema, timeoutMs }) {
-    if (runtimeConfig.authMode === 'unconfigured') {
-      throw new SchoolAssessmentError(
-        'GEMINI_UNAVAILABLE',
-        'Server-side Gemini API credentials are not configured (set GEMINI_API_KEY or Google Cloud Vertex AI ADC). Mock generation is disabled.',
-        503,
-        { authMode: 'unconfigured' }
-      );
-    }
+      let client;
+      try {
+        const resolved = await credentialProvider.getGenAiClient(getEnv());
+        client = resolved.client;
+      } catch (err) {
+        if (err instanceof GeminiImpersonationError) {
+          throw new SchoolAssessmentError('GEMINI_UNAVAILABLE', err.message, err.httpStatus, {
+            modelId,
+            impersonationErrorCode: err.code
+          });
+        }
+        throw err;
+      }
 
-    const client = createGoogleGenAiClient(runtimeConfig);
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
 
-    try {
-      const response = await Promise.race([
-        client.models.generateContent({
-          model: modelId,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            // Per Gemini 4 SDK contract: omit temperature/topP/topK on gemini-4-* models
-            ...(isGemini4Model(modelId) ? {} : { temperature: 0.7 }),
-            responseMimeType: 'application/json',
-            responseSchema,
-            abortSignal: controller.signal
-          }
-        }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(
-              new SchoolAssessmentError(
-                'GEMINI_GENERATION_FAILED',
-                `Gemini assessment generation timed out after ${timeoutMs}ms.`,
-                504,
-                { timeoutMs, modelId }
-              )
-            );
-          }, timeoutMs);
-        })
-      ]);
+      try {
+        const response = await Promise.race([
+          client.models.generateContent({
+            model: modelId,
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              // Per Gemini 4 SDK contract: omit temperature/topP/topK on gemini-4-* models
+              ...(isGemini4Model(modelId) ? {} : { temperature: 0.7 }),
+              responseMimeType: 'application/json',
+              responseSchema,
+              abortSignal: controller.signal
+            }
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              reject(
+                new SchoolAssessmentError(
+                  'GEMINI_GENERATION_FAILED',
+                  `Gemini assessment generation timed out after ${timeoutMs}ms.`,
+                  504,
+                  { timeoutMs, modelId }
+                )
+              );
+            }, timeoutMs);
+          })
+        ]);
 
-      const rawText = (response.text || '').trim();
-      if (!rawText) {
+        const rawText = (response.text || '').trim();
+        if (!rawText) {
+          throw new SchoolAssessmentError(
+            'GEMINI_GENERATION_FAILED',
+            'Gemini returned an empty response body for assessment generation.',
+            502,
+            { modelId }
+          );
+        }
+
+        const meta = response.usageMetadata;
+        const promptTokens = typeof meta?.promptTokenCount === 'number' ? meta.promptTokenCount : 0;
+        const candidatesTokens = typeof meta?.candidatesTokenCount === 'number' ? meta.candidatesTokenCount : 0;
+        const totalTokens =
+          typeof meta?.totalTokenCount === 'number'
+            ? meta.totalTokenCount
+            : promptTokens + candidatesTokens;
+
+        return {
+          rawText,
+          promptTokens,
+          candidatesTokens,
+          totalTokens
+        };
+      } catch (err) {
+        if (err instanceof SchoolAssessmentError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/API_KEY_INVALID|UNAUTHENTICATED|PERMISSION_DENIED|serviceAccountTokenCreator|401|403/i.test(msg)) {
+          throw new SchoolAssessmentError(
+            'GEMINI_UNAVAILABLE',
+            'Gemini authentication or permission error. Verify server-side Vertex AI impersonation credentials.',
+            503,
+            { modelId }
+          );
+        }
         throw new SchoolAssessmentError(
           'GEMINI_GENERATION_FAILED',
-          'Gemini returned an empty response body for assessment generation.',
+          `Gemini assessment generation failed: ${msg.slice(0, 260)}`,
           502,
           { modelId }
         );
+      } finally {
+        if (timer) clearTimeout(timer);
       }
+    },
 
-      const meta = response.usageMetadata;
-      const promptTokens = typeof meta?.promptTokenCount === 'number' ? meta.promptTokenCount : 0;
-      const candidatesTokens = typeof meta?.candidatesTokenCount === 'number' ? meta.candidatesTokenCount : 0;
-      const totalTokens =
-        typeof meta?.totalTokenCount === 'number'
-          ? meta.totalTokenCount
-          : promptTokens + candidatesTokens;
-
-      return {
-        rawText,
-        promptTokens,
-        candidatesTokens,
-        totalTokens
-      };
-    } catch (err) {
-      if (err instanceof SchoolAssessmentError) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/API_KEY_INVALID|UNAUTHENTICATED|PERMISSION_DENIED|401|403/i.test(msg)) {
-        throw new SchoolAssessmentError(
-          'GEMINI_UNAVAILABLE',
-          'Gemini authentication or permission error. Verify server-side Gemini credentials.',
-          503,
-          { modelId }
-        );
+    async embedText({ runtimeConfig, modelId, text }) {
+      if (runtimeConfig.authMode === 'unconfigured') return null;
+      try {
+        const { client } = await credentialProvider.getGenAiClient(getEnv());
+        const result = await client.models.embedContent({
+          model: modelId,
+          contents: text
+        });
+        const values = result.embeddings?.[0]?.values;
+        if (Array.isArray(values) && values.length > 0) {
+          return values.map(v => Number(v));
+        }
+        return null;
+      } catch {
+        // Safe fallback to deterministic lexical-semantic vector (never fabricates questions)
+        return null;
       }
-      throw new SchoolAssessmentError(
-        'GEMINI_GENERATION_FAILED',
-        `Gemini assessment generation failed: ${msg.slice(0, 260)}`,
-        502,
-        { modelId }
-      );
-    } finally {
-      if (timer) clearTimeout(timer);
     }
-  },
-
-  async embedText({ runtimeConfig, modelId, text }) {
-    if (runtimeConfig.authMode === 'unconfigured') return null;
-    try {
-      const client = createGoogleGenAiClient(runtimeConfig);
-      const result = await client.models.embedContent({
-        model: modelId,
-        contents: text
-      });
-      const values = result.embeddings?.[0]?.values;
-      if (Array.isArray(values) && values.length > 0) {
-        return values.map(v => Number(v));
-      }
-      return null;
-    } catch {
-      // Safe fallback to deterministic lexical-semantic vector (never fabricates questions)
-      return null;
-    }
-  }
-};
+  };
+}
 
 function formatTextbookGroundingContext(grounding: TextbookGroundingPackage): string {
   const lines: string[] = [
@@ -323,10 +333,16 @@ function formatTextbookGroundingContext(grounding: TextbookGroundingPackage): st
 }
 
 export class GeminiAssessmentClient {
+  private readonly transport: GeminiAssessmentTransport;
+
   constructor(
-    private readonly transport: GeminiAssessmentTransport = defaultGeminiAssessmentTransport,
-    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env
-  ) {}
+    transport?: GeminiAssessmentTransport,
+    private readonly getEnv: () => NodeJS.ProcessEnv = () => process.env,
+    credentialProvider: ImpersonatedGeminiCredentialProvider = defaultGeminiCredentialProvider
+  ) {
+    this.transport =
+      transport ?? createDefaultGeminiAssessmentTransport(credentialProvider, this.getEnv);
+  }
 
   getAuthStatus(): { configured: boolean; authMode: string; defaultModel: string } {
     const cfg = resolveGeminiRuntimeConfig(this.getEnv());

@@ -1283,7 +1283,13 @@ test('14.6.2 CentralAiGatewayService wired with CS-TAME enforces tenant AI quota
     provider: stubProvider,
     csTameManager: manager,
     getStore: () => ({ store, databaseConfigured: false }),
-    getEntitlementMode: () => 'decoupled'
+    getEntitlementMode: () => 'decoupled',
+    getEnv: () => ({
+      NODE_ENV: 'test',
+      GOOGLE_CLOUD_PROJECT: 'curious-subject-477114-e4',
+      GOOGLE_CLOUD_LOCATION: 'europe-west1',
+      AI_IMPERSONATED_SERVICE_ACCOUNT: 'ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com'
+    })
   });
 
   const principalA = makePrincipal({ tenantId: TENANT_A, role: 'teacher', applicationInstanceId: INSTANCE_A });
