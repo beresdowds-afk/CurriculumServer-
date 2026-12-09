@@ -267,7 +267,8 @@ export const PERMISSIONS = {
   trafficSummaryRead: 'traffic.summary.read',
   trafficPoliciesRead: 'traffic.policies.read',
 
-  // CS-SCME — Central Secrets & Credentials Management Engine
+  // CS-SCME — Central Secrets & Credentials Management Engine (platform-only; never tenant-assignable)
+  scmeDashboardRead: 'scme.dashboard.read',
   scmeCredentialsRead: 'scme.credentials.read',
   scmeCredentialsRegister: 'scme.credentials.register',
   scmeCredentialsManage: 'scme.credentials.manage',
@@ -275,12 +276,78 @@ export const PERMISSIONS = {
   scmeCredentialsRotate: 'scme.credentials.rotate',
   scmeCredentialsRevoke: 'scme.credentials.revoke',
   scmeCredentialsApprove: 'scme.credentials.approve',
+  scmeApprovalsManage: 'scme.approvals.manage',
   scmePoliciesManage: 'scme.policies.manage',
   scmeAuditRead: 'scme.audit.read',
   scmeIntegrationsManage: 'scme.integrations.manage'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];
+
+/**
+ * Granular platform-level permissions for CS-SCME operations.
+ * Strictly separated from tenant RBAC (`requirePermission`) and enforced exclusively
+ * through platform-level administrator authentication (`requirePlatformPermission`).
+ */
+export const SCME_PLATFORM_PERMISSIONS = Object.freeze({
+  dashboardRead: 'scme.dashboard.read',
+  credentialsRegister: 'scme.credentials.register',
+  credentialsRead: 'scme.credentials.read',
+  credentialsManage: 'scme.credentials.manage',
+  credentialsAccess: 'scme.credentials.access',
+  credentialsRotate: 'scme.credentials.rotate',
+  credentialsRevoke: 'scme.credentials.revoke',
+  policiesManage: 'scme.policies.manage',
+  approvalsManage: 'scme.approvals.manage',
+  credentialsApprove: 'scme.credentials.approve',
+  integrationsManage: 'scme.integrations.manage',
+  auditRead: 'scme.audit.read'
+} as const);
+
+export type ScmePlatformPermissionCode =
+  typeof SCME_PLATFORM_PERMISSIONS[keyof typeof SCME_PLATFORM_PERMISSIONS];
+
+export const PLATFORM_PERMISSIONS = Object.freeze({
+  adminAccess: 'platform.admin.access',
+  iamRead: 'platform.iam.read',
+  iamManage: 'platform.iam.manage',
+  auditRead: 'platform.audit.read',
+  tenantsRead: 'platform.tenants.read',
+  tenantsProvision: 'platform.tenants.provision',
+  controlPlaneAll: 'platform.control_plane.all',
+  flowAdminAccess: 'flow.admin.access',
+  flowProvisioningManage: 'flow.provisioning.manage',
+  flowTenantsConfigure: 'flow.tenants.configure',
+  flowFeaturesManage: 'flow.features.manage',
+  flowMonitoringRead: 'flow.monitoring.read',
+  scmeDashboardRead: SCME_PLATFORM_PERMISSIONS.dashboardRead,
+  scmeCredentialsRegister: SCME_PLATFORM_PERMISSIONS.credentialsRegister,
+  scmeCredentialsRead: SCME_PLATFORM_PERMISSIONS.credentialsRead,
+  scmeCredentialsManage: SCME_PLATFORM_PERMISSIONS.credentialsManage,
+  scmeCredentialsAccess: SCME_PLATFORM_PERMISSIONS.credentialsAccess,
+  scmeCredentialsRotate: SCME_PLATFORM_PERMISSIONS.credentialsRotate,
+  scmeCredentialsRevoke: SCME_PLATFORM_PERMISSIONS.credentialsRevoke,
+  scmePoliciesManage: SCME_PLATFORM_PERMISSIONS.policiesManage,
+  scmeApprovalsManage: SCME_PLATFORM_PERMISSIONS.approvalsManage,
+  scmeCredentialsApprove: SCME_PLATFORM_PERMISSIONS.credentialsApprove,
+  scmeIntegrationsManage: SCME_PLATFORM_PERMISSIONS.integrationsManage,
+  scmeAuditRead: SCME_PLATFORM_PERMISSIONS.auditRead
+} as const);
+
+export type PlatformPermissionCode =
+  typeof PLATFORM_PERMISSIONS[keyof typeof PLATFORM_PERMISSIONS];
+
+const PLATFORM_ONLY_PERMISSION_PREFIXES = ['platform.', 'flow.', 'scme.'] as const;
+
+/**
+ * Returns true if the permission code belongs strictly to the platform administration
+ * plane and must never be granted to or evaluated for tenant school users.
+ */
+export function isPlatformOnlyPermission(permission: string): boolean {
+  if (typeof permission !== 'string') return false;
+  const normalized = permission.trim().toLowerCase();
+  return PLATFORM_ONLY_PERMISSION_PREFIXES.some(prefix => normalized.startsWith(prefix));
+}
 
 export const TENANT_ROLES = {
   tenantAdmin: 'tenant_admin',

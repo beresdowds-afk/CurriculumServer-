@@ -56,7 +56,7 @@ export function assertBursaryTenantIdentityIntegrity(
         actorRole: principal.role,
         tenantId: principal.tenantId,
         action: 'bursary.tenant_spoofing_blocked' as any,
-        target: req.originalUrl || req.path,
+        target: req.path,
         result: 'BLOCKED',
         outcome: 'BLOCKED',
         details: JSON.stringify({ claimedTenantId: claimed }),

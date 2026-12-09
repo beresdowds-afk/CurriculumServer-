@@ -5,6 +5,8 @@ export interface EnterpriseAuditEvent extends PlatformAuditRecord {
   previousEntryHash: string;
   entryHash: string;
   signature: string;
+  signingKeyVersion?: string;
+  signingAlgorithm?: 'CLOUD_KMS_ECDSA_P256_SHA256' | 'LOCAL_DEV_ECDSA_P256_SHA256' | 'LEGACY_HMAC_SHA256';
   actorId?: string;
   resourceType?: string;
   resourceId?: string;
@@ -16,13 +18,50 @@ export interface EnterpriseAuditEvent extends PlatformAuditRecord {
 
 export type TamperEvidentAuditEntry = EnterpriseAuditEvent;
 
+export type AuditIntegrityFailureCode =
+  | 'EVENT_PARSE_ERROR'
+  | 'EVENT_SEQUENCE_BROKEN'
+  | 'EVENT_HASH_POINTER_MISMATCH'
+  | 'EVENT_PAYLOAD_TAMPERED'
+  | 'EVENT_SIGNATURE_INVALID'
+  | 'LEDGER_TRUNCATED'
+  | 'CHAIN_HEAD_MISMATCH'
+  | 'CHECKPOINT_CORRUPTED_OR_INCOMPLETE'
+  | 'CHECKPOINT_INVALID_RANGE'
+  | 'CHECKPOINT_EVENT_COUNT_MISMATCH'
+  | 'CHECKPOINT_DUPLICATE'
+  | 'CHECKPOINT_REORDERED'
+  | 'CHECKPOINT_SIGNATURE_INVALID'
+  | 'CHECKPOINT_ROOT_HASH_MISMATCH'
+  | 'CHECKPOINT_MISSING'
+  | 'CHECKPOINT_ROLLBACK_DETECTED'
+  | 'CHECKPOINT_HEAD_INCONSISTENCY'
+  | 'CHECKPOINT_ARCHIVE_MISMATCH';
+
+export interface AuditCheckpointVerificationSummary {
+  isValid: boolean;
+  totalCheckpoints: number;
+  expectedCheckpointCount: number;
+  verifiedCheckpointCount: number;
+  expectedCheckpointSequences: number[];
+  missingCheckpointSequences: number[];
+  highestVerifiedCheckpointSequence: number;
+  corruptedCheckpointId?: string;
+  corruptedAtSequence?: number;
+  failureCode?: AuditIntegrityFailureCode;
+  reason?: string;
+}
+
 export interface AuditLedgerIntegrityResult {
   isValid: boolean;
   totalRecords: number;
   corruptedAtSequence?: number;
+  corruptedCheckpointId?: string;
+  failureCode?: AuditIntegrityFailureCode;
   reason?: string;
   lastVerifiedHash?: string;
   lastCheckpointSequence?: number;
+  checkpointVerification?: AuditCheckpointVerificationSummary;
 }
 
 export interface AuditLogOptions {
@@ -58,6 +97,20 @@ export interface IServerAuditBackend {
     limit?: number;
   }): EnterpriseAuditEvent[];
   exportAuditReport(tenantId?: string, format?: 'json' | 'csv'): string;
+  logPlatformActionAsync?(record: AuditLogOptions): Promise<EnterpriseAuditEvent>;
+  getAuditRecordsAsync?(tenantId?: string): Promise<EnterpriseAuditEvent[]>;
+  verifyLedgerIntegrityAsync?(): Promise<AuditLedgerIntegrityResult>;
+  queryAuditEventsAsync?(filters: {
+    tenantId?: string;
+    actor?: string;
+    action?: string;
+    startDate?: string;
+    endDate?: string;
+    limit?: number;
+  }): Promise<EnterpriseAuditEvent[]>;
+  exportAuditReportAsync?(tenantId?: string, format?: 'json' | 'csv'): Promise<string>;
+  flushPendingDurableWrites?(): Promise<void>;
+  getStorageMode?(): 'postgresql' | 'file_local_dev';
 }
 
 // Global server backend delegate (set by server.ts on Node startup)
@@ -196,34 +249,424 @@ export function canonicalDeterministicStringify(obj: any): string {
   return '{' + keys.map(key => JSON.stringify(key) + ':' + canonicalDeterministicStringify(obj[key])).join(',') + '}';
 }
 
-/**
- * Redacts sensitive credentials (passwords, tokens, secret keys)
- */
-export function redactSensitiveMetadata(metadata?: Record<string, any>): Record<string, any> {
-  if (!metadata) return {};
-  const sensitivePatterns = /password|secret|token|key|credential|authorization|bearer/i;
-  const cleaned: Record<string, any> = {};
+const SENSITIVE_KEY_PATTERN =
+  /password|passwd|pwd|passphrase|secret|token|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|signing[-_]?key|encryption[-_]?key|master[-_]?key|vault[-_]?key|key[-_]?material|credential|authorization|bearer|cookie|set[-_]?cookie|x[-_]?api[-_]?key|x[-_]?auth[-_]?token|x[-_]?serverless[-_]?authorization|jwt|otp|pin|cvv|pepper|salt|dsn|database[-_]?url|connection[-_]?string|pgpassword|request[-_]?body|raw[-_]?body|req[-_]?body|^body$|^headers$|^rawheaders$|^env$|^processenv$|^environmentvariables$|^key$|^keys$|key$/i;
 
-  for (const [k, v] of Object.entries(metadata)) {
-    if (sensitivePatterns.test(k)) {
-      cleaned[k] = '[REDACTED_SENSITIVE_FIELD]';
-    } else if (typeof v === 'string' && (v.length > 32 && /[a-f0-9]{32,}/i.test(v))) {
-      cleaned[k] = '[REDACTED_CRYPTO_TOKEN]';
-    } else if (typeof v === 'object' && v !== null) {
-      cleaned[k] = redactSensitiveMetadata(v);
-    } else {
-      cleaned[k] = v;
-    }
+/**
+ * Benign structural identifier keys whose names happen to include 'key', 'token', or 'credential'
+ * (e.g. 'credentialName', 'keyId', 'tokenCount'). Their string values are STILL passed through
+ * sanitizeAuditText() so any embedded secret value is redacted.
+ */
+const SAFE_STRUCTURAL_IDENTIFIER_KEYS = new Set([
+  'credentialid',
+  'credentialname',
+  'credentialtype',
+  'credentialstatus',
+  'keyid',
+  'activekeyid',
+  'previouskeyid',
+  'keyversion',
+  'keyversionorkmsref',
+  'vaultkeyid',
+  'idempotencykey',
+  'providerkey',
+  'cmagproviderkey',
+  'tokencount',
+  'tokenusage',
+  'tokensused'
+]);
+
+const MAX_SANITIZE_DEPTH = 8;
+const MAX_COLLECTION_ITEMS = 100;
+const MAX_TEXT_LENGTH = 4096;
+
+/**
+ * Scrubs secrets, credentials, JWTs, auth headers, PEM blocks, database connection
+ * passwords, query-string credentials, and encrypted envelopes from free-text fields.
+ */
+export function sanitizeAuditText(value: unknown, maxLength = MAX_TEXT_LENGTH): string {
+  if (value === null || value === undefined) return '';
+  let text = typeof value === 'string' ? value : String(value);
+  if (!text) return '';
+
+  // 1. PEM private key blocks
+  text = text.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
+    '[REDACTED_PRIVATE_KEY]'
+  );
+
+  // 2. Authorization / API key HTTP headers (e.g. Authorization: Bearer ..., x-api-key: ...)
+  text = text.replace(
+    /\b(authorization|proxy-authorization|x-serverless-authorization|x-api-key|x-auth-token)\s*[:=]\s*(?:bearer\s+|basic\s+)?[^\s,;'"}\]]+/gi,
+    '$1: [REDACTED_AUTH_HEADER]'
+  );
+
+  // 3. Standalone Bearer / Basic credentials
+  text = text.replace(
+    /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    '$1 [REDACTED_AUTH_HEADER]'
+  );
+
+  // 4. JWTs (header.payload.signature)
+  text = text.replace(
+    /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+    '[REDACTED_JWT]'
+  );
+
+  // 5. Connection strings / URLs with embedded user:password@
+  text = text.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)([^:@/\s]*):([^@/\s]+)@/gi,
+    '$1$2:[REDACTED_CONNECTION_CREDENTIAL]@'
+  );
+
+  // 6. Query-string sensitive parameters in URLs
+  text = text.replace(
+    /([?&](?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|password|passwd|pwd|auth|authorization|key|client[-_]?secret|signature|sig|session[-_]?id|code)=)[^&#\s]+/gi,
+    '$1[REDACTED_SECRET]'
+  );
+
+  // 7. Inline key=value or "key":"value" secret assignments in free text
+  text = text.replace(
+    /(\b(?:password|passwd|pwd|passphrase|secret|api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|id[-_]?token|token|client[-_]?secret|private[-_]?key|webhook[-_]?secret|signing[-_]?key|encryption[-_]?key|master[-_]?key|cookie|set-cookie|pgpassword|database_url|control_plane_secret|audit_chain_secret|storage_vault_keys|cmag_master_key|gemini_api_key|paystack_secret_key|flutterwave_secret_key|opay_secret_key)\b["']?\s*[:=]\s*["']?)([^\s,;'"}\]]+)/gi,
+    '$1[REDACTED_SECRET]'
+  );
+
+  // 8. Known provider / platform secret prefixes
+  text = text.replace(
+    /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{6,}|pk_(?:live|test)_[A-Za-z0-9_-]{6,}|FLWSECK(?:_TEST)?-[A-Za-z0-9_-]{6,}|whsec_[A-Za-z0-9_-]{10,}|cs_live_[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|SG\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}|sq0(?:atp|csp)-[A-Za-z0-9_-]{12,})\b/g,
+    '[REDACTED_SECRET]'
+  );
+
+  // 9. ServerSecretVault (v1.<keyId>.<iv>.<tag>.<ct>) & KMS (kms-v1....) envelopes
+  text = text.replace(
+    /\b(?:v1\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]+|kms-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g,
+    '[REDACTED_ENCRYPTED_ENVELOPE]'
+  );
+
+  if (text.length > maxLength) {
+    text = text.slice(0, maxLength) + '...[TRUNCATED]';
   }
-  return cleaned;
+  return text;
 }
 
-export function getAuditSigningKey(): string {
-  const envKey = typeof process !== 'undefined' && process.env ? (process.env.AUDIT_CHAIN_SECRET || process.env.CONTROL_PLANE_SECRET) : undefined;
-  if (!envKey || envKey.trim() === '' || envKey === 'default_insecure_secret') {
-    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'production') {
-      throw new Error('FATAL SECURITY ERROR: AUDIT_CHAIN_SECRET or CONTROL_PLANE_SECRET environment variable is missing in production mode. System failing closed.');
+function isSensitiveKeyName(key: string): boolean {
+  const normalized = key.trim().toLowerCase();
+  if (SAFE_STRUCTURAL_IDENTIFIER_KEYS.has(normalized)) {
+    return false;
+  }
+  return SENSITIVE_KEY_PATTERN.test(key);
+}
+
+/**
+ * Recursively sanitizes arbitrary metadata values (primitives, arrays, nested objects,
+ * Dates, Errors, binary buffers) with circular-reference and depth protection.
+ */
+export function sanitizeMetadataValue(
+  value: unknown,
+  depth = 0,
+  seen: WeakSet<object> = new WeakSet()
+): any {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return Number.isFinite(value as number) || typeof value === 'boolean' ? value : null;
+  }
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+  if (typeof value === 'string') {
+    const scrubbed = sanitizeAuditText(value);
+    if (scrubbed.length > 32 && /\b[a-f0-9]{32,}\b/i.test(scrubbed)) {
+      return '[REDACTED_CRYPTO_TOKEN]';
     }
+    return scrubbed;
+  }
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (value instanceof Error) {
+    return {
+      name: sanitizeAuditText(value.name, 128),
+      message: sanitizeAuditText(value.message, 512)
+    };
+  }
+  if (typeof ArrayBuffer !== 'undefined' && (ArrayBuffer.isView(value) || value instanceof ArrayBuffer)) {
+    return '[REDACTED_BINARY_PAYLOAD]';
+  }
+  if (depth >= MAX_SANITIZE_DEPTH) {
+    return '[REDACTED_MAX_DEPTH]';
+  }
+
+  if (typeof value === 'object') {
+    const obj = value as object;
+    if (seen.has(obj)) {
+      return '[REDACTED_CIRCULAR_REF]';
+    }
+    seen.add(obj);
+
+    if (Array.isArray(value)) {
+      const items = value
+        .slice(0, MAX_COLLECTION_ITEMS)
+        .map(item => sanitizeMetadataValue(item, depth + 1, seen));
+      if (value.length > MAX_COLLECTION_ITEMS) {
+        items.push(`[TRUNCATED_${value.length - MAX_COLLECTION_ITEMS}_ITEMS]`);
+      }
+      return items;
+    }
+
+    const cleaned: Record<string, any> = {};
+    const entries = Object.entries(value as Record<string, unknown>);
+    let count = 0;
+    for (const [k, v] of entries) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (count >= MAX_COLLECTION_ITEMS) {
+        cleaned._truncatedKeys = entries.length - count;
+        break;
+      }
+      count++;
+      if (isSensitiveKeyName(k)) {
+        cleaned[k] = '[REDACTED_SENSITIVE_FIELD]';
+      } else {
+        const sanitizedVal = sanitizeMetadataValue(v, depth + 1, seen);
+        if (sanitizedVal !== undefined) {
+          cleaned[k] = sanitizedVal;
+        }
+      }
+    }
+    return cleaned;
+  }
+
+  return sanitizeAuditText(value);
+}
+
+/**
+ * Redacts sensitive credentials recursively across nested objects and arrays.
+ */
+export function redactSensitiveMetadata(metadata?: Record<string, any>): Record<string, any> {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return {};
+  }
+  const sanitized = sanitizeMetadataValue(metadata, 0, new WeakSet());
+  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
+}
+
+export interface SanitizedAuditInput {
+  actor: string;
+  actorRole: string;
+  action: PlatformAuditRecord['action'];
+  target: string;
+  result: AuditLogOptions['result'];
+  details: string;
+  tenantId?: string;
+  tenantSchoolName?: string;
+  ipAddress?: string;
+  deviceMetadata?: string;
+  actorId: string;
+  resourceType: string;
+  resourceId: string;
+  outcome: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
+  reason: string;
+  correlationId?: string;
+  redactedMetadata: Record<string, any>;
+}
+
+export const UNKNOWN_CLIENT_IP = 'unknown';
+
+/**
+ * Resolves a client IP address for audit provenance without fabricating loopback ("127.0.0.1")
+ * when the real client IP is unavailable or unknown.
+ */
+export function resolveAuditClientIp(rawIp?: string | null): string {
+  if (typeof rawIp !== 'string') return UNKNOWN_CLIENT_IP;
+  const trimmed = rawIp.trim();
+  if (!trimmed) return UNKNOWN_CLIENT_IP;
+  const sanitized = sanitizeAuditText(trimmed, 128).trim();
+  return sanitized || UNKNOWN_CLIENT_IP;
+}
+
+/**
+ * Centralized audit sanitization boundary.
+ * Explicitly allowlists event properties (never spreads caller objects), strips raw `metadata`,
+ * request bodies, authorization headers, and scrubs secrets from all free-text fields BEFORE
+ * canonical hashing, HMAC signing, caching, disk persistence, or export.
+ */
+export function sanitizeAuditInput(
+  record: AuditLogOptions | Omit<PlatformAuditRecord, 'id' | 'timestamp'>,
+  defaultDeviceMetadata = 'Browser Client Environment'
+): SanitizedAuditInput {
+  const raw = record as AuditLogOptions & Record<string, unknown>;
+  const actor = sanitizeAuditText(raw.actor ?? 'unknown', 256) || 'unknown';
+  const actorRole = sanitizeAuditText(raw.actorRole ?? 'unknown', 128) || 'unknown';
+  const action = (sanitizeAuditText(raw.action ?? 'admin_action', 128) || 'admin_action') as PlatformAuditRecord['action'];
+  const target = sanitizeAuditText(raw.target ?? 'unknown', 512) || 'unknown';
+  const result = (sanitizeAuditText(raw.result ?? 'SUCCESS', 64) || 'SUCCESS') as AuditLogOptions['result'];
+  const details = sanitizeAuditText(raw.details ?? '', MAX_TEXT_LENGTH);
+  const tenantId = raw.tenantId !== undefined && raw.tenantId !== null
+    ? sanitizeAuditText(raw.tenantId, 128)
+    : undefined;
+  const tenantSchoolName = raw.tenantSchoolName !== undefined && raw.tenantSchoolName !== null
+    ? sanitizeAuditText(raw.tenantSchoolName, 256)
+    : undefined;
+  const ipAddress = resolveAuditClientIp(typeof raw.ipAddress === 'string' ? raw.ipAddress : undefined);
+  const deviceMetadata = sanitizeAuditText(raw.deviceMetadata || defaultDeviceMetadata, 512) || defaultDeviceMetadata;
+  const actorId = sanitizeAuditText(raw.actorId || actor, 256) || actor;
+  const resourceType = sanitizeAuditText(raw.resourceType || 'general', 128) || 'general';
+  const resourceId = sanitizeAuditText(raw.resourceId || target, 512) || target;
+  const outcome: 'SUCCESS' | 'FAILURE' | 'BLOCKED' =
+    raw.outcome === 'SUCCESS' || raw.outcome === 'FAILURE' || raw.outcome === 'BLOCKED'
+      ? raw.outcome
+      : result === 'SUCCESS'
+        ? 'SUCCESS'
+        : result === 'BLOCKED'
+          ? 'BLOCKED'
+          : 'FAILURE';
+  const reason = sanitizeAuditText(raw.reason !== undefined ? raw.reason : details, MAX_TEXT_LENGTH);
+  const correlationId = raw.correlationId !== undefined && raw.correlationId !== null
+    ? sanitizeAuditText(raw.correlationId, 256)
+    : undefined;
+
+  const rawMetaSource =
+    raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
+      ? raw.metadata
+      : raw.redactedMetadata && typeof raw.redactedMetadata === 'object' && !Array.isArray(raw.redactedMetadata)
+        ? (raw.redactedMetadata as Record<string, any>)
+        : {};
+  const redactedMetadata = redactSensitiveMetadata(rawMetaSource);
+
+  return {
+    actor,
+    actorRole,
+    action,
+    target,
+    result,
+    details,
+    tenantId,
+    tenantSchoolName,
+    ipAddress,
+    deviceMetadata,
+    actorId,
+    resourceType,
+    resourceId,
+    outcome,
+    reason,
+    correlationId,
+    redactedMetadata
+  };
+}
+
+/**
+ * Builds the exact deterministic canonical payload used for SHA-256 hashing and HMAC signing.
+ * Both creation and verification share this structure.
+ */
+export function buildCanonicalAuditPayload(input: {
+  sequenceNumber: number;
+  previousEntryHash: string;
+  timestamp: string;
+  actor: string;
+  actorRole: string;
+  action: PlatformAuditRecord['action'];
+  target: string;
+  result: string;
+  details: string;
+  tenantId?: string;
+  outcome?: string;
+  redactedMetadata?: Record<string, any>;
+}): Record<string, any> {
+  return {
+    sequenceNumber: input.sequenceNumber,
+    previousEntryHash: input.previousEntryHash,
+    timestamp: input.timestamp,
+    actor: input.actor,
+    actorRole: input.actorRole,
+    action: input.action,
+    target: input.target,
+    result: input.result,
+    details: input.details,
+    tenantId: input.tenantId || 'global',
+    outcome: input.outcome || (input.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
+    redactedMetadata: input.redactedMetadata || {}
+  };
+}
+
+/**
+ * Produces a strictly sanitized, allowlisted copy of an audit event for API reads and exports.
+ * Guarantees legacy persisted events cannot leak raw `metadata`, stray caller properties,
+ * or unsanitized text while preserving cryptographic chain hashes and signatures.
+ */
+export function sanitizeAuditEventForExport(event: EnterpriseAuditEvent): EnterpriseAuditEvent {
+  const sanitized: EnterpriseAuditEvent = {
+    id: event.id,
+    timestamp: event.timestamp,
+    sequenceNumber: event.sequenceNumber,
+    previousEntryHash: event.previousEntryHash,
+    entryHash: event.entryHash,
+    signature: event.signature,
+    ...(event.signingKeyVersion !== undefined ? { signingKeyVersion: sanitizeAuditText(event.signingKeyVersion, 256) } : {}),
+    ...(event.signingAlgorithm !== undefined ? { signingAlgorithm: event.signingAlgorithm } : {}),
+    actor: sanitizeAuditText(event.actor, 256),
+    actorRole: sanitizeAuditText(event.actorRole, 128),
+    action: event.action,
+    target: sanitizeAuditText(event.target, 512),
+    result: event.result,
+    details: sanitizeAuditText(event.details, MAX_TEXT_LENGTH),
+    tenantId: event.tenantId !== undefined ? sanitizeAuditText(event.tenantId, 128) : undefined,
+    tenantSchoolName:
+      event.tenantSchoolName !== undefined ? sanitizeAuditText(event.tenantSchoolName, 256) : undefined,
+    ipAddress: event.ipAddress !== undefined ? sanitizeAuditText(event.ipAddress, 128) : undefined,
+    deviceMetadata:
+      event.deviceMetadata !== undefined ? sanitizeAuditText(event.deviceMetadata, 512) : undefined,
+    actorId: event.actorId !== undefined ? sanitizeAuditText(event.actorId, 256) : undefined,
+    resourceType: event.resourceType !== undefined ? sanitizeAuditText(event.resourceType, 128) : undefined,
+    resourceId: event.resourceId !== undefined ? sanitizeAuditText(event.resourceId, 512) : undefined,
+    outcome: event.outcome,
+    reason: event.reason !== undefined ? sanitizeAuditText(event.reason, MAX_TEXT_LENGTH) : undefined,
+    correlationId: event.correlationId !== undefined ? sanitizeAuditText(event.correlationId, 256) : undefined,
+    redactedMetadata: redactSensitiveMetadata(event.redactedMetadata || {})
+  };
+  return sanitized;
+}
+
+/**
+ * Escapes a CSV cell and neutralizes spreadsheet formula injection prefixes on untrusted text.
+ */
+export function escapeCsvAuditCell(value: unknown, neutralizeFormula = true): string {
+  let str = sanitizeAuditText(value ?? '', MAX_TEXT_LENGTH);
+  if (neutralizeFormula && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function generateBrowserSafeEventSuffix(): string {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(36)}${String(IN_MEMORY_LEDGER.length + 1).padStart(4, '0')}`;
+}
+
+/**
+ * Legacy synchronous HMAC key accessor retained strictly for local development,
+ * automated tests, and browser fallback.
+ *
+ * SECURITY:
+ *  - Implicit fallback to CONTROL_PLANE_SECRET has been permanently removed.
+ *  - In production mode, synchronous HMAC signing FAILS CLOSED; production audit
+ *    signing must use the dedicated Cloud KMS asymmetric signing key via
+ *    AuditSigningKeyGovernanceService (AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION).
+ */
+export function getAuditSigningKey(): string {
+  const isProd = typeof process !== 'undefined' && process.env?.NODE_ENV === 'production';
+  if (isProd) {
+    throw new Error(
+      'FATAL SECURITY ERROR: Legacy synchronous HMAC audit signing is disabled in production and implicit CONTROL_PLANE_SECRET fallback has been removed. Configure Cloud KMS asymmetric audit signing (AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION).'
+    );
+  }
+  const envKey = typeof process !== 'undefined' && process.env ? process.env.AUDIT_CHAIN_SECRET : undefined;
+  if (!envKey || envKey.trim() === '' || envKey === 'default_insecure_secret') {
     return 'dev_insecure_audit_chain_fallback_secret_curriculum_server_2026';
   }
   return envKey;
@@ -242,74 +685,116 @@ export class TamperEvidentAuditService {
   }
 
   /**
-   * Appends an enterprise, cryptographically hash-chained audit record
+   * Appends an enterprise, cryptographically hash-chained audit record.
+   * Sanitizes ALL fields through the centralized boundary before hashing, signing, or storage.
    */
   static logPlatformAction(record: AuditLogOptions | Omit<PlatformAuditRecord, 'id' | 'timestamp'>): EnterpriseAuditEvent {
     if (SERVER_BACKEND) {
-      return SERVER_BACKEND.logPlatformAction(record as any);
+      return SERVER_BACKEND.logPlatformAction(record as AuditLogOptions);
     }
 
     // In-memory fallback (client-side or when backend not wired)
     const now = new Date().toISOString();
-    const id = `evt_aud_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const id = `evt_aud_${Date.now()}_${generateBrowserSafeEventSuffix()}`;
     const seq = IN_MEMORY_LEDGER.length + 1;
-    const prevHash = IN_MEMORY_LEDGER.length > 0 
-      ? IN_MEMORY_LEDGER[IN_MEMORY_LEDGER.length - 1].entryHash 
+    const prevHash = IN_MEMORY_LEDGER.length > 0
+      ? IN_MEMORY_LEDGER[IN_MEMORY_LEDGER.length - 1].entryHash
       : '0000000000000000000000000000000000000000000000000000000000000000';
 
-    const safeMeta = redactSensitiveMetadata((record as any).metadata || {});
-    const canonicalPayload = {
+    const sanitized = sanitizeAuditInput(record, 'Browser Client Environment');
+    const canonicalPayload = buildCanonicalAuditPayload({
       sequenceNumber: seq,
       previousEntryHash: prevHash,
       timestamp: now,
-      actor: record.actor,
-      actorRole: record.actorRole,
-      action: record.action,
-      target: record.target,
-      result: record.result,
-      details: record.details,
-      tenantId: record.tenantId || 'global',
-      outcome: (record as any).outcome || (record.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-      redactedMetadata: safeMeta
-    };
+      actor: sanitized.actor,
+      actorRole: sanitized.actorRole,
+      action: sanitized.action,
+      target: sanitized.target,
+      result: sanitized.result,
+      details: sanitized.details,
+      tenantId: sanitized.tenantId,
+      outcome: sanitized.outcome,
+      redactedMetadata: sanitized.redactedMetadata
+    });
 
     const canonicalSerialized = canonicalDeterministicStringify(canonicalPayload);
     const entryHash = computeSha256Hex(canonicalSerialized);
     const secret = getAuditSigningKey();
     const signature = computeHmacSha256Hex(secret, entryHash);
 
+    // Explicit allowlisted construction — NEVER spread raw caller `record`
     const entry: EnterpriseAuditEvent = {
-      ...record,
       id,
       timestamp: now,
       sequenceNumber: seq,
       previousEntryHash: prevHash,
       entryHash,
       signature,
-      ipAddress: record.ipAddress || '127.0.0.1',
-      deviceMetadata: record.deviceMetadata || 'Browser Client Environment',
-      actorId: (record as any).actorId || record.actor,
-      resourceType: (record as any).resourceType || 'general',
-      resourceId: (record as any).resourceId || record.target,
-      outcome: (record as any).outcome || (record.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-      reason: (record as any).reason || record.details,
-      correlationId: (record as any).correlationId || `corr_${id}`,
-      redactedMetadata: safeMeta
+      actor: sanitized.actor,
+      actorRole: sanitized.actorRole,
+      action: sanitized.action,
+      target: sanitized.target,
+      result: sanitized.result,
+      details: sanitized.details,
+      tenantId: sanitized.tenantId,
+      tenantSchoolName: sanitized.tenantSchoolName,
+      ipAddress: sanitized.ipAddress,
+      deviceMetadata: sanitized.deviceMetadata,
+      actorId: sanitized.actorId,
+      resourceType: sanitized.resourceType,
+      resourceId: sanitized.resourceId,
+      outcome: sanitized.outcome,
+      reason: sanitized.reason,
+      correlationId: sanitized.correlationId || `corr_${id}`,
+      redactedMetadata: sanitized.redactedMetadata
     };
 
     IN_MEMORY_LEDGER.push(entry);
-    return entry;
+    return sanitizeAuditEventForExport(entry);
   }
 
   static getAuditRecords(tenantId?: string): EnterpriseAuditEvent[] {
     if (SERVER_BACKEND) {
-      return SERVER_BACKEND.getAuditRecords(tenantId);
+      return SERVER_BACKEND.getAuditRecords(tenantId).map(sanitizeAuditEventForExport);
     }
-    const list = [...IN_MEMORY_LEDGER].reverse();
+    const list = [...IN_MEMORY_LEDGER].reverse().map(sanitizeAuditEventForExport);
     if (tenantId) {
       return list.filter(r => r.tenantId?.toLowerCase() === tenantId.toLowerCase());
     }
     return list;
+  }
+
+  static exportAuditReport(tenantId?: string, format: 'json' | 'csv' = 'json'): string {
+    if (SERVER_BACKEND) {
+      return SERVER_BACKEND.exportAuditReport(tenantId, format);
+    }
+    const events = this.getAuditRecords(tenantId);
+    const integrity = this.verifyLedgerIntegrity();
+    if (format === 'csv') {
+      const headers = ['Sequence', 'ID', 'Timestamp', 'Actor', 'Role', 'Tenant', 'Action', 'Target', 'Result', 'Outcome', 'SHA256_Hash', 'Signature'];
+      const rows = events.map(e => [
+        e.sequenceNumber,
+        escapeCsvAuditCell(e.id, false),
+        escapeCsvAuditCell(e.timestamp, false),
+        escapeCsvAuditCell(e.actor),
+        escapeCsvAuditCell(e.actorRole),
+        escapeCsvAuditCell(e.tenantId || ''),
+        escapeCsvAuditCell(e.action),
+        escapeCsvAuditCell(e.target),
+        escapeCsvAuditCell(e.result),
+        escapeCsvAuditCell(e.outcome || ''),
+        escapeCsvAuditCell(e.entryHash, false),
+        escapeCsvAuditCell(e.signature, false)
+      ]);
+      return [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
+    }
+    return JSON.stringify({
+      exportTimestamp: new Date().toISOString(),
+      tenantScope: tenantId || 'ALL_TENANTS',
+      totalRecords: events.length,
+      cryptographicChainIntegrity: integrity,
+      records: events
+    }, null, 2);
   }
 
   static verifyLedgerIntegrity(): AuditLedgerIntegrityResult {
@@ -345,7 +830,7 @@ export class TamperEvidentAuditService {
         };
       }
 
-      const canonicalPayload = {
+      const canonicalPayload = buildCanonicalAuditPayload({
         sequenceNumber: entry.sequenceNumber,
         previousEntryHash: entry.previousEntryHash,
         timestamp: entry.timestamp,
@@ -355,10 +840,10 @@ export class TamperEvidentAuditService {
         target: entry.target,
         result: entry.result,
         details: entry.details,
-        tenantId: entry.tenantId || 'global',
-        outcome: entry.outcome || (entry.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-        redactedMetadata: entry.redactedMetadata || {}
-      };
+        tenantId: entry.tenantId,
+        outcome: entry.outcome,
+        redactedMetadata: entry.redactedMetadata
+      });
 
       const calculatedHash = computeSha256Hex(canonicalDeterministicStringify(canonicalPayload));
       if (calculatedHash !== entry.entryHash) {
@@ -388,6 +873,66 @@ export class TamperEvidentAuditService {
       totalRecords: IN_MEMORY_LEDGER.length,
       lastVerifiedHash: IN_MEMORY_LEDGER[IN_MEMORY_LEDGER.length - 1].entryHash
     };
+  }
+
+  /**
+   * Authoritative async durable write for multi-instance backends (e.g., PostgreSQL).
+   * Falls back to synchronous logging when no async backend method is attached.
+   */
+  static async logPlatformActionAsync(
+    record: AuditLogOptions | Omit<PlatformAuditRecord, 'id' | 'timestamp'>
+  ): Promise<EnterpriseAuditEvent> {
+    if (SERVER_BACKEND?.logPlatformActionAsync) {
+      return SERVER_BACKEND.logPlatformActionAsync(record as AuditLogOptions);
+    }
+    return this.logPlatformAction(record);
+  }
+
+  static async getAuditRecordsAsync(tenantId?: string): Promise<EnterpriseAuditEvent[]> {
+    if (SERVER_BACKEND?.getAuditRecordsAsync) {
+      return (await SERVER_BACKEND.getAuditRecordsAsync(tenantId)).map(sanitizeAuditEventForExport);
+    }
+    return this.getAuditRecords(tenantId);
+  }
+
+  static async queryAuditEventsAsync(filters: {
+    tenantId?: string;
+    actor?: string;
+    action?: string;
+    startDate?: string;
+    endDate?: string;
+    limit?: number;
+  }): Promise<EnterpriseAuditEvent[]> {
+    if (SERVER_BACKEND?.queryAuditEventsAsync) {
+      return (await SERVER_BACKEND.queryAuditEventsAsync(filters)).map(sanitizeAuditEventForExport);
+    }
+    if (SERVER_BACKEND) {
+      return SERVER_BACKEND.queryAuditEvents(filters).map(sanitizeAuditEventForExport);
+    }
+    return this.getAuditRecords(filters.tenantId);
+  }
+
+  static async verifyLedgerIntegrityAsync(): Promise<AuditLedgerIntegrityResult> {
+    if (SERVER_BACKEND?.verifyLedgerIntegrityAsync) {
+      return SERVER_BACKEND.verifyLedgerIntegrityAsync();
+    }
+    return this.verifyLedgerIntegrity();
+  }
+
+  static async exportAuditReportAsync(
+    tenantId?: string,
+    format: 'json' | 'csv' = 'json'
+  ): Promise<string> {
+    if (SERVER_BACKEND?.exportAuditReportAsync) {
+      return SERVER_BACKEND.exportAuditReportAsync(tenantId, format);
+    }
+    return this.exportAuditReport(tenantId, format);
+  }
+
+  static async flushPendingDurableWrites(): Promise<void> {
+    if (SERVER_BACKEND?.flushPendingDurableWrites) {
+      await SERVER_BACKEND.flushPendingDurableWrites();
+    }
   }
 
   static clearLedger(): void {

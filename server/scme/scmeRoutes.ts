@@ -1,59 +1,112 @@
 /**
  * CS-SCME — Express REST API Router (`/api/v1/scme/*`)
  *
- * Security controls:
- *  - Every administrative endpoint enforces Central IAM (`scme.*` permissions) via
- *    authenticated actor context (`requireSuperAdmin` or `authorizationMiddleware`).
- *  - Workload access endpoint (`/access/authorize`) verifies Google OIDC service-to-service
- *    identity tokens (`verifyGoogleServiceIdentityToken`) or authenticated admin context.
+ * Security & Provenance Controls:
+ *  - Human platform administration endpoints strictly enforce platform-level
+ *    authorization (`authorizationMiddleware.requirePlatformPermission(...)`) using
+ *    the existing platform administrator authentication mechanism (HttpOnly platform
+ *    session cookie or verified Central IAM platform Bearer token).
+ *  - Tenant-only `requirePermission()` is NEVER used for platform SCME routes.
+ *  - Granular SCME permissions are enforced per route (dashboard, register, read,
+ *    manage, rotate, revoke, policies, approvals, integrations, audit).
+ *  - Internal service authentication (`POST /access/authorize`) uses Google OIDC
+ *    service-to-service identity tokens ONLY, rejects client-spoofed workloadIdentity
+ *    mismatches, and can NEVER be confused with human administrator authentication.
+ *  - Client-supplied actor/role/permission headers or body fields are NEVER trusted.
+ *  - Unknown client IP addresses are recorded as `'unknown'`, NEVER `'127.0.0.1'`.
  *  - GET endpoints NEVER return plaintext secret values.
- *  - Privileged mutations (rotate, revoke, policy changes) enforce PIAM approval metadata.
  */
 
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import {
   verifyGoogleServiceIdentityToken,
   type GoogleServiceIdentity
 } from '../authorization/googleServiceIdentity';
-import { PERMISSIONS } from '../authorization/permissions';
+import {
+  detectSpoofedActorHeaders,
+  resolveRequestClientIp,
+  resolveRequestCorrelationId,
+  type AuthorizationMiddleware,
+  type VerifiedPlatformPrincipal
+} from '../authorization/middleware';
+import {
+  PLATFORM_PERMISSIONS,
+  type PlatformPermissionCode
+} from '../authorization/permissions';
+import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import { isScmeError, ScmeError } from './scmeErrors';
 import { ScmeService } from './scmeService';
-import type { ScmeActorContext, ScmeEnvironment, ScmeOwnerClassification, ScmeCredentialStatus } from './scmeTypes';
+import type {
+  ScmeActorContext,
+  ScmeCredentialStatus,
+  ScmeEnvironment,
+  ScmeOwnerClassification
+} from './scmeTypes';
 
 export interface ScmeRouterDependencies {
   scmeService?: ScmeService;
+  authorizationMiddleware?: Pick<AuthorizationMiddleware, 'requirePlatformPermission' | 'platformAdministrator'>;
+  /**
+   * @deprecated Prefer passing `authorizationMiddleware` so granular platform-level
+   * `requirePlatformPermission(...)` guards are enforced on every SCME route.
+   */
   requireSuperAdmin?: (req: Request, res: Response, next: NextFunction) => void;
   verifyServiceToken?: (token: string, expectedAudience: string) => Promise<GoogleServiceIdentity | undefined>;
 }
 
-function extractActorContext(req: Request): ScmeActorContext {
-  const user = (req as any).user || (req as any).authPrincipal || (req as any).adminUser;
-  const correlationId = (req as any).correlationId || (req.headers['x-correlation-id'] as string | undefined);
-  if (user) {
-    const permissions: string[] = Array.isArray(user.permissions)
-      ? user.permissions
-      : user.role === 'SUPER_ADMIN' || user.isSuperAdmin
-        ? ['*']
-        : [];
+/**
+ * Extracts a server-verified human platform administrator context exclusively from
+ * `req.platformPrincipal` (attached by `authorizationMiddleware.requirePlatformPermission`).
+ *
+ * Security invariants:
+ *  - Never trusts client headers (`x-user-role`, `x-actor-id`, `x-permissions`, etc.) or `req.body`.
+ *  - Never defaults an unknown role to `SUPER_ADMIN` or `super_admin`.
+ *  - Explicitly rejects tenant principals (`req.authorizedPrincipal`) and internal service principals
+ *    (`req.internalServiceIdentity`) if somehow invoked without platform auth middleware.
+ */
+function extractVerifiedPlatformActorContext(req: Request): ScmeActorContext {
+  const correlationId = resolveRequestCorrelationId(req);
+  const ipAddress = resolveRequestClientIp(req);
+
+  if ((req as any).internalServiceIdentity) {
+    throw new ScmeError(
+      'SCME_PERMISSION_DENIED',
+      'Internal service credentials cannot execute human platform administrator SCME operations.',
+      403
+    );
+  }
+
+  const platformPrincipal = (req as Request & { platformPrincipal?: VerifiedPlatformPrincipal }).platformPrincipal;
+  if (platformPrincipal && platformPrincipal.principalType === 'platform_admin') {
     return {
-      actorId: String(user.id || user.email || user.actorId || 'admin'),
-      actorRole: String(user.role || 'SUPER_ADMIN'),
-      permissions,
-      workloadIdentity: user.workloadIdentity,
-      ipAddress: req.ip,
-      correlationId
+      actorId: platformPrincipal.actorId,
+      actorRole: platformPrincipal.actorRole,
+      permissions: [...platformPrincipal.permissions],
+      principalType: 'platform_admin',
+      authMethod: platformPrincipal.authMethod,
+      sessionId: platformPrincipal.sessionId,
+      mfaVerified: platformPrincipal.mfaVerified,
+      ipAddress: platformPrincipal.ipAddress || ipAddress,
+      correlationId: platformPrincipal.correlationId || correlationId
     };
   }
-  throw new ScmeError('SCME_PERMISSION_DENIED', 'Authenticated platform principal is required.', 401);
+
+  throw new ScmeError(
+    'SCME_PERMISSION_DENIED',
+    'Verified platform administrator authentication is required for CS-SCME administration operations.',
+    401
+  );
 }
 
-function handleScmeError(res: Response, err: unknown): void {
+function handleScmeError(res: Response, err: unknown, req?: Request): void {
+  const correlationId = req ? resolveRequestCorrelationId(req) : undefined;
   if (isScmeError(err)) {
     res.status(err.statusCode).json({
       success: false,
       errorCode: err.code,
       error: err.message,
-      details: err.details
+      details: err.details,
+      correlationId
     });
     return;
   }
@@ -61,7 +114,8 @@ function handleScmeError(res: Response, err: unknown): void {
   res.status(500).json({
     success: false,
     errorCode: 'SCME_INTERNAL_ERROR',
-    error: message
+    error: message,
+    correlationId
   });
 }
 
@@ -69,15 +123,49 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   const router = Router();
   const service = deps.scmeService ?? new ScmeService();
   const verifyToken = deps.verifyServiceToken ?? verifyGoogleServiceIdentityToken;
-  const adminGuard: (req: Request, res: Response, next: NextFunction) => void =
-    deps.requireSuperAdmin ??
-    ((req: Request, res: Response, next: NextFunction) => {
-      if ((req as any).user || (req as any).authPrincipal || (req as any).adminUser) {
-        next();
-        return;
-      }
-      res.status(401).json({ success: false, errorCode: 'SCME_PERMISSION_DENIED', error: 'Authentication required.' });
-    });
+
+  /**
+   * Builds a platform-level permission guard for every human SCME administration route.
+   * Fails closed if no platform authorization middleware is wired.
+   */
+  const requireScmePermission = (
+    permissions: PlatformPermissionCode | readonly PlatformPermissionCode[],
+    operation: string,
+    resourceType = 'scme_credential'
+  ): RequestHandler => {
+    if (deps.authorizationMiddleware) {
+      return deps.authorizationMiddleware.requirePlatformPermission(permissions, {
+        resourceType,
+        operation,
+        resolveResourceId: req => req.params.id || req.originalUrl || req.path
+      });
+    }
+    if (deps.requireSuperAdmin) {
+      return (req: Request, res: Response, next: NextFunction) => {
+        deps.requireSuperAdmin!(req, res, () => {
+          const principal = (req as Request & { platformPrincipal?: VerifiedPlatformPrincipal }).platformPrincipal;
+          if (!principal || principal.principalType !== 'platform_admin') {
+            res.status(401).json({
+              success: false,
+              errorCode: 'SCME_PERMISSION_DENIED',
+              error: 'Verified platform administrator principal is required.',
+              correlationId: resolveRequestCorrelationId(req)
+            });
+            return;
+          }
+          next();
+        });
+      };
+    }
+    return (req: Request, res: Response) => {
+      res.status(503).json({
+        success: false,
+        errorCode: 'SCME_AUTH_NOT_CONFIGURED',
+        error: 'Platform authorization middleware is not configured for CS-SCME routes.',
+        correlationId: resolveRequestCorrelationId(req)
+      });
+    };
+  };
 
   // 1. Health & Readiness (non-secret operational probes)
   router.get('/health', (_req: Request, res: Response) => {
@@ -100,206 +188,335 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     });
   });
 
-  // 2. Credential Inventory & Registration (metadata only on GET)
-  router.get('/credentials', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const data = service.listCredentials(actor, {
-        environment: req.query.environment as ScmeEnvironment | undefined,
-        ownerClassification: req.query.ownerClassification as ScmeOwnerClassification | undefined,
-        status: req.query.status as ScmeCredentialStatus | undefined,
-        consumingService: req.query.consumingService as string | undefined,
-        tenantId: req.query.tenantId as string | undefined,
-        search: req.query.search as string | undefined
-      });
-      res.json({ success: true, data });
-    } catch (err) {
-      handleScmeError(res, err);
-    }
-  });
-
-  router.post('/credentials', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const result = await service.registerCredential(req.body, actor);
-      // One-time plaintext value is NEVER returned by default on HTTP response unless
-      // explicitly generated internally and requested for immediate one-time handoff.
-      const oneTimeReceipt = result.oneTimeSecretHandle
-        ? {
-            fingerprintPrefix: result.oneTimeSecretHandle.fingerprintPrefix,
-            checksumSha256: result.oneTimeSecretHandle.checksumSha256,
-            oneTimePlaintextValue: req.body?.deliverOneTimeSecret === true
-              ? result.oneTimeSecretHandle.consumeOnce()
-              : undefined
-          }
-        : undefined;
-      if (result.oneTimeSecretHandle && !result.oneTimeSecretHandle.isConsumed()) {
-        result.oneTimeSecretHandle.destroy();
+  // 1b. SCME Dashboard (granular scme.dashboard.read permission)
+  router.get(
+    '/dashboard',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeDashboardRead, 'scme_dashboard_read', 'scme_dashboard'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.getDashboardSummary(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
       }
-      res.status(201).json({
-        success: true,
-        data: {
-          credential: result.credential,
-          version: result.version,
-          operation: result.operation,
-          oneTimeReceipt
-        }
-      });
-    } catch (err) {
-      handleScmeError(res, err);
     }
-  });
+  );
 
-  router.get('/credentials/:id', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const detail = service.getCredentialDetail(req.params.id, actor);
-      res.json({ success: true, data: detail });
-    } catch (err) {
-      handleScmeError(res, err);
+  // 2. Credential Inventory & Registration (metadata only on GET)
+  router.get(
+    '/credentials',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRead, 'scme_credentials_list'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const data = service.listCredentials(actor, {
+          environment: req.query.environment as ScmeEnvironment | undefined,
+          ownerClassification: req.query.ownerClassification as ScmeOwnerClassification | undefined,
+          status: req.query.status as ScmeCredentialStatus | undefined,
+          consumingService: req.query.consumingService as string | undefined,
+          tenantId: req.query.tenantId as string | undefined,
+          search: req.query.search as string | undefined
+        });
+        res.json({ success: true, data });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
+
+  router.post(
+    '/credentials',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRegister, 'scme_credential_register'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.registerCredential(req.body, actor);
+        const oneTimeReceipt = result.oneTimeSecretHandle
+          ? {
+              fingerprintPrefix: result.oneTimeSecretHandle.fingerprintPrefix,
+              checksumSha256: result.oneTimeSecretHandle.checksumSha256,
+              oneTimePlaintextValue: req.body?.deliverOneTimeSecret === true
+                ? result.oneTimeSecretHandle.consumeOnce()
+                : undefined
+            }
+          : undefined;
+        if (result.oneTimeSecretHandle && !result.oneTimeSecretHandle.isConsumed()) {
+          result.oneTimeSecretHandle.destroy();
+        }
+        res.status(201).json({
+          success: true,
+          data: {
+            credential: result.credential,
+            version: result.version,
+            operation: result.operation,
+            oneTimeReceipt
+          }
+        });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/credentials/:id',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRead, 'scme_credential_read'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const detail = service.getCredentialDetail(req.params.id, actor);
+        res.json({ success: true, data: detail });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
 
   // 3. Lifecycle Actions (Validate, Activate, Rotate, Rollback, Suspend, Revoke)
-  router.post('/credentials/:id/validate', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const result = await service.validateCredential(req.params.id, actor);
-      res.json({ success: true, data: result });
-    } catch (err) {
-      handleScmeError(res, err);
-    }
-  });
-
-  router.post('/credentials/:id/activate', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const credential = await service.activateCredential(req.params.id, actor);
-      res.json({ success: true, data: credential });
-    } catch (err) {
-      handleScmeError(res, err);
-    }
-  });
-
-  router.post('/credentials/:id/rotate', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const result = await service.rotateCredential(
-        {
-          credentialId: req.params.id,
-          trigger: req.body.trigger || 'manual',
-          strategy: req.body.strategy,
-          overlapWindowSeconds: req.body.overlapWindowSeconds,
-          replacementSecretValue: req.body.replacementSecretValue,
-          generationPolicy: req.body.generationPolicy,
-          idempotencyKey: req.body.idempotencyKey,
-          piamApproval: req.body.piamApproval,
-          reason: req.body.reason || 'Controlled CS-SCME rotation'
-        },
-        actor
-      );
-      if (result.oneTimeSecretHandle && !result.oneTimeSecretHandle.isConsumed()) {
-        result.oneTimeSecretHandle.destroy();
+  router.post(
+    '/credentials/:id/validate',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsManage, 'scme_credential_validate'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.validateCredential(req.params.id, actor);
+        res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
       }
-      res.json({
-        success: true,
-        data: {
-          credential: result.credential,
-          previousVersion: result.previousVersion,
-          activeVersion: result.activeVersion,
-          operation: result.operation,
-          retiredPreviousVersion: result.retiredPreviousVersion
+    }
+  );
+
+  router.post(
+    '/credentials/:id/activate',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeCredentialsRegister, PLATFORM_PERMISSIONS.scmeCredentialsManage],
+      'scme_credential_activate'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const credential = await service.activateCredential(req.params.id, actor);
+        res.json({ success: true, data: credential });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/credentials/:id/rotate',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRotate, 'scme_credential_rotate'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.rotateCredential(
+          {
+            credentialId: req.params.id,
+            trigger: req.body?.trigger || 'manual',
+            strategy: req.body?.strategy,
+            overlapWindowSeconds: req.body?.overlapWindowSeconds,
+            replacementSecretValue: req.body?.replacementSecretValue,
+            generationPolicy: req.body?.generationPolicy,
+            idempotencyKey: req.body?.idempotencyKey,
+            piamApproval: req.body?.piamApproval,
+            reason: req.body?.reason || 'Controlled CS-SCME rotation'
+          },
+          actor
+        );
+        if (result.oneTimeSecretHandle && !result.oneTimeSecretHandle.isConsumed()) {
+          result.oneTimeSecretHandle.destroy();
         }
-      });
-    } catch (err) {
-      handleScmeError(res, err);
+        res.json({
+          success: true,
+          data: {
+            credential: result.credential,
+            previousVersion: result.previousVersion,
+            activeVersion: result.activeVersion,
+            operation: result.operation,
+            retiredPreviousVersion: result.retiredPreviousVersion
+          }
+        });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/credentials/:id/rollback', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const result = await service.rollbackCredential(
-        req.params.id,
-        req.body.reason || 'Operator initiated rotation rollback',
-        actor,
-        req.body.piamApproval
-      );
-      res.json({ success: true, data: result });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/credentials/:id/rollback',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRotate, 'scme_credential_rollback'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.rollbackCredential(
+          req.params.id,
+          req.body?.reason || 'Operator initiated rotation rollback',
+          actor,
+          req.body?.piamApproval
+        );
+        res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/credentials/:id/suspend', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const credential = await service.suspendCredential(
-        req.params.id,
-        req.body.reason || 'Suspended via CS-SCME administration plane',
-        actor
-      );
-      res.json({ success: true, data: credential });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/credentials/:id/suspend',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRevoke, 'scme_credential_suspend'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const credential = await service.suspendCredential(
+          req.params.id,
+          req.body?.reason || 'Suspended via CS-SCME administration plane',
+          actor,
+          req.body?.piamApproval
+        );
+        res.json({ success: true, data: credential });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/credentials/:id/revoke', adminGuard, async (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const result = await service.revokeCredential(
-        {
-          credentialId: req.params.id,
-          reason: req.body.reason,
-          emergency: Boolean(req.body.emergency),
-          piamApproval: req.body.piamApproval,
-          destroyVersions: Boolean(req.body.destroyVersions)
-        },
-        actor
-      );
-      res.json({ success: true, data: result });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/credentials/:id/revoke',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRevoke, 'scme_credential_revoke'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.revokeCredential(
+          {
+            credentialId: req.params.id,
+            reason: req.body?.reason,
+            emergency: Boolean(req.body?.emergency),
+            piamApproval: req.body?.piamApproval,
+            destroyVersions: Boolean(req.body?.destroyVersions)
+          },
+          actor
+        );
+        res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
   // 4. Service-to-Service Workload Access Authorization Gateway
+  // Strictly isolated to internal service identities (Google OIDC service tokens).
+  // Human platform administrator sessions/cookies cannot be used here, and internal
+  // service tokens cannot be used on human admin routes above.
   router.post('/access/authorize', async (req: Request, res: Response) => {
+    const correlationId = resolveRequestCorrelationId(req);
+    const ipAddress = resolveRequestClientIp(req);
+    const spoofedHeaders = detectSpoofedActorHeaders(req);
+
     try {
-      const rawAuth =
-        (req.headers['x-serverless-authorization'] as string | undefined) ||
-        (req.headers.authorization as string | undefined);
+      // Explicitly reject human session cookie auth attempts on internal workload route
+      const rawServerlessAuth = req.headers['x-serverless-authorization'] as string | undefined;
+      const rawAuth = rawServerlessAuth || (req.headers.authorization as string | undefined);
       const bearerToken = rawAuth?.startsWith('Bearer ') ? rawAuth.slice(7).trim() : null;
 
-      let actor: ScmeActorContext;
-      let workloadIdentity = String(req.body?.workloadIdentity || '').trim();
-
-      if (bearerToken) {
-        const verified = await verifyToken(bearerToken, service.config.serviceAudience);
-        if (!verified) {
-          throw new ScmeError(
-            'SCME_SERVICE_AUTH_FAILED',
-            'Invalid or expired Google OIDC service-to-service identity token.',
-            401
-          );
-        }
-        workloadIdentity = verified.email;
-        actor = {
-          actorId: verified.email,
-          actorRole: 'SERVICE_WORKLOAD',
-          permissions: [PERMISSIONS.scmeCredentialsAccess],
-          workloadIdentity: verified.email,
-          ipAddress: req.ip,
-          correlationId: (req as any).correlationId
-        };
-      } else {
+      if (!bearerToken) {
+        TamperEvidentAuditService.logPlatformAction({
+          actor: 'unauthenticated_workload',
+          actorId: 'unauthenticated_workload',
+          actorRole: 'internal_service',
+          action: 'scme_workload_auth_blocked',
+          target: String(req.body?.credentialId || req.originalUrl || req.path),
+          resourceType: 'scme_credential',
+          resourceId: String(req.body?.credentialId || 'unspecified'),
+          result: 'BLOCKED',
+          outcome: 'BLOCKED',
+          reason: 'Missing Google OIDC service-to-service identity token on /api/v1/scme/access/authorize.',
+          details: 'Missing Google OIDC service-to-service identity token on /api/v1/scme/access/authorize.',
+          ipAddress,
+          correlationId,
+          metadata: {
+            principalType: 'internal_service',
+            ...(spoofedHeaders.length > 0 ? { spoofedActorHeadersIgnored: spoofedHeaders } : {})
+          }
+        });
         throw new ScmeError(
           'SCME_SERVICE_AUTH_FAILED',
           'Missing Bearer Google OIDC identity token on /api/v1/scme/access/authorize.',
           401
         );
       }
+
+      const verified = await verifyToken(bearerToken, service.config.serviceAudience);
+      if (!verified) {
+        TamperEvidentAuditService.logPlatformAction({
+          actor: 'unverified_workload',
+          actorId: 'unverified_workload',
+          actorRole: 'internal_service',
+          action: 'scme_workload_auth_blocked',
+          target: String(req.body?.credentialId || req.originalUrl || req.path),
+          resourceType: 'scme_credential',
+          resourceId: String(req.body?.credentialId || 'unspecified'),
+          result: 'BLOCKED',
+          outcome: 'BLOCKED',
+          reason: 'Invalid or expired Google OIDC service-to-service identity token (human/tenant tokens are not accepted).',
+          details: 'Invalid or expired Google OIDC service-to-service identity token (human/tenant tokens are not accepted).',
+          ipAddress,
+          correlationId,
+          metadata: {
+            principalType: 'internal_service',
+            ...(spoofedHeaders.length > 0 ? { spoofedActorHeadersIgnored: spoofedHeaders } : {})
+          }
+        });
+        throw new ScmeError(
+          'SCME_SERVICE_AUTH_FAILED',
+          'Invalid or expired Google OIDC service-to-service identity token.',
+          401
+        );
+      }
+
+      // Reject client-supplied workloadIdentity spoofing if body disagrees with verified OIDC identity
+      const claimedWorkload = typeof req.body?.workloadIdentity === 'string'
+        ? req.body.workloadIdentity.trim()
+        : '';
+      if (claimedWorkload && claimedWorkload.toLowerCase() !== verified.email.toLowerCase()) {
+        TamperEvidentAuditService.logPlatformAction({
+          actor: verified.email,
+          actorId: verified.email,
+          actorRole: 'internal_service',
+          action: 'scme_workload_identity_spoof_blocked',
+          target: String(req.body?.credentialId || req.originalUrl || req.path),
+          resourceType: 'scme_credential',
+          resourceId: String(req.body?.credentialId || 'unspecified'),
+          result: 'BLOCKED',
+          outcome: 'BLOCKED',
+          reason: 'Client-supplied workloadIdentity does not match cryptographically verified service account identity.',
+          details: 'Client-supplied workloadIdentity does not match cryptographically verified service account identity.',
+          ipAddress,
+          correlationId,
+          metadata: {
+            principalType: 'internal_service',
+            verifiedWorkloadIdentity: verified.email,
+            claimedWorkloadIdentity: claimedWorkload
+          }
+        });
+        throw new ScmeError(
+          'SCME_WORKLOAD_UNAUTHORIZED',
+          'Client-supplied workloadIdentity does not match verified Google OIDC service identity.',
+          403
+        );
+      }
+
+      const workloadIdentity = verified.email;
+      const actor: ScmeActorContext = {
+        actorId: verified.email,
+        actorRole: 'internal_service',
+        permissions: [PLATFORM_PERMISSIONS.scmeCredentialsAccess],
+        principalType: 'internal_service',
+        authMethod: 'google_oidc_identity_token',
+        workloadIdentity: verified.email,
+        ipAddress,
+        correlationId
+      };
 
       const authz = await service.authorizeAccess(
         {
@@ -310,105 +527,212 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
           tenantId: req.body?.tenantId ?? null,
           purpose: String(req.body?.purpose || ''),
           piamApproval: req.body?.piamApproval,
-          correlationId: actor.correlationId
+          correlationId
         },
         actor
       );
 
-      // Returns lease & version reference metadata (never dumps plaintext into JSON unless authorized internal exchange)
+      // Returns lease & version reference metadata (never dumps plaintext into JSON)
       const { resolveSecretValue: _omitResolver, ...metadataLease } = authz;
       res.json({ success: true, data: metadataLease });
     } catch (err) {
-      handleScmeError(res, err);
+      handleScmeError(res, err, req);
     }
   });
 
-  // 5. Integrations, Access Policies, Rotation Policies, Audit & Security Alerts
-  router.get('/integrations', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      res.json({ success: true, data: service.listIntegrations(actor) });
-    } catch (err) {
-      handleScmeError(res, err);
+  // 5. Approvals Management (Separation of Duties & Dual Control)
+  router.get(
+    '/approvals',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeApprovalsManage, PLATFORM_PERMISSIONS.scmeCredentialsApprove],
+      'scme_approvals_list',
+      'scme_approval'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.listApprovals(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/integrations', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const record = service.registerIntegration(req.body, actor);
-      res.status(201).json({ success: true, data: record });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/approvals',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeApprovalsManage, PLATFORM_PERMISSIONS.scmeCredentialsApprove],
+      'scme_approval_issue',
+      'scme_approval'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const approval = service.issueApproval(
+          {
+            requesterId: String(req.body?.requesterId || ''),
+            operationType: String(req.body?.operationType || '') as
+              | 'secret_rotation_privileged'
+              | 'scme_secret_revocation_emergency'
+              | 'scme_policy_mutation',
+            targetCredentialId: req.body?.targetCredentialId ? String(req.body.targetCredentialId) : undefined,
+            justification: String(req.body?.justification || req.body?.reason || ''),
+            ttlSeconds:
+              req.body?.ttlSeconds !== undefined
+                ? Number(req.body.ttlSeconds)
+                : req.body?.ttlMinutes !== undefined
+                  ? Number(req.body.ttlMinutes) * 60
+                  : undefined,
+            mfaVerified: actor.mfaVerified || req.body?.mfaVerified === true,
+            emergencyOverride: Boolean(req.body?.emergencyOverride)
+          },
+          actor
+        );
+        res.status(201).json({ success: true, data: approval });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.get('/access-policies', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      res.json({ success: true, data: service.listAccessPolicies(actor) });
-    } catch (err) {
-      handleScmeError(res, err);
+  // 6. Integrations, Access Policies, Rotation Policies, Audit & Security Alerts
+  router.get(
+    '/integrations',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeIntegrationsManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
+      'scme_integrations_list',
+      'scme_integration'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.listIntegrations(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/access-policies', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const record = service.createAccessPolicy(req.body, actor, req.body?.piamApproval);
-      res.status(201).json({ success: true, data: record });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/integrations',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeIntegrationsManage, 'scme_integration_register', 'scme_integration'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = service.registerIntegration(req.body, actor);
+        res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.get('/rotation-policies', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      res.json({ success: true, data: service.listRotationPolicies(actor) });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.get(
+    '/access-policies',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmePoliciesManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
+      'scme_access_policies_list',
+      'scme_policy'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.listAccessPolicies(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.post('/rotation-policies', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const record = service.createRotationPolicy(req.body, actor);
-      res.status(201).json({ success: true, data: record });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/access-policies',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmePoliciesManage, 'scme_access_policy_create', 'scme_policy'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = service.createAccessPolicy(req.body, actor, req.body?.piamApproval);
+        res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.get('/audit-events', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const limit = Number(req.query.limit || 100);
-      res.json({ success: true, data: service.listAuditEvents(actor, limit) });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.get(
+    '/rotation-policies',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmePoliciesManage, PLATFORM_PERMISSIONS.scmeCredentialsRead],
+      'scme_rotation_policies_list',
+      'scme_policy'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.listRotationPolicies(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.get('/security-alerts', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      res.json({ success: true, data: service.listSecurityAlerts(actor) });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.post(
+    '/rotation-policies',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmePoliciesManage, 'scme_rotation_policy_create', 'scme_policy'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = service.createRotationPolicy(req.body, actor, req.body?.piamApproval);
+        res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
 
-  router.get('/operations', adminGuard, (req: Request, res: Response) => {
-    try {
-      const actor = extractActorContext(req);
-      const limit = Number(req.query.limit || 100);
-      res.json({ success: true, data: service.listOperations(actor, limit) });
-    } catch (err) {
-      handleScmeError(res, err);
+  router.get(
+    '/audit-events',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeAuditRead, 'scme_audit_events_read', 'scme_audit'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const limit = Number(req.query.limit || 100);
+        res.json({ success: true, data: service.listAuditEvents(actor, limit) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
     }
-  });
+  );
+
+  router.get(
+    '/security-alerts',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeAuditRead, 'scme_security_alerts_read', 'scme_audit'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.listSecurityAlerts(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/operations',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeCredentialsRead, PLATFORM_PERMISSIONS.scmeAuditRead],
+      'scme_operations_list',
+      'scme_operation'
+    ),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const limit = Number(req.query.limit || 100);
+        res.json({ success: true, data: service.listOperations(actor, limit) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
 
   return router;
 }

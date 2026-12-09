@@ -88,7 +88,19 @@ export const PLATFORM_ADMIN_PERMISSIONS = Object.freeze({
   flowProvisioningManage: 'flow.provisioning.manage',
   flowTenantsConfigure: 'flow.tenants.configure',
   flowFeaturesManage: 'flow.features.manage',
-  flowMonitoringRead: 'flow.monitoring.read'
+  flowMonitoringRead: 'flow.monitoring.read',
+  scmeDashboardRead: 'scme.dashboard.read',
+  scmeCredentialsRegister: 'scme.credentials.register',
+  scmeCredentialsRead: 'scme.credentials.read',
+  scmeCredentialsManage: 'scme.credentials.manage',
+  scmeCredentialsAccess: 'scme.credentials.access',
+  scmeCredentialsRotate: 'scme.credentials.rotate',
+  scmeCredentialsRevoke: 'scme.credentials.revoke',
+  scmePoliciesManage: 'scme.policies.manage',
+  scmeApprovalsManage: 'scme.approvals.manage',
+  scmeCredentialsApprove: 'scme.credentials.approve',
+  scmeIntegrationsManage: 'scme.integrations.manage',
+  scmeAuditRead: 'scme.audit.read'
 } as const);
 
 export type PlatformAdminStatus = 'active' | 'suspended' | 'revoked';
@@ -719,7 +731,7 @@ export function evaluatePlatformAdminSurfaceAuthorization(
     roles.includes(PLATFORM_ADMIN_ROLES.superAdmin) ||
     perms.includes(PLATFORM_ADMIN_PERMISSIONS.controlPlaneAll);
 
-  const hasPlatformPerm = perms.some(p => p.startsWith('platform.'));
+  const hasPlatformPerm = perms.some(p => p.startsWith('platform.') || p.startsWith('scme.'));
   const explicitFlowPerms = perms.filter(p => p.startsWith('flow.'));
   const allFlowPerms = isSuperAdmin
     ? [
@@ -3429,6 +3441,57 @@ export class PlatformAdminGoogleSsoService {
       throw new PlatformAdminSsoError('PLATFORM_ADMIN_UNAUTHORIZED', 'Platform administrator is no longer active.', 403);
     }
     return { session, administrator: admin };
+  }
+
+  /**
+   * Resolves a platform administrator's authoritative Central IAM roles, permissions,
+   * active status, and Curriculum Server surface authorization from the platform admin store.
+   * When a sessionId is provided, also validates that the session has not expired or been revoked.
+   */
+  async resolveAdministratorProfile(
+    email: string,
+    sessionId?: string
+  ): Promise<{
+    adminId: string;
+    email: string;
+    roles: readonly string[];
+    permissions: readonly string[];
+    status: 'active' | 'suspended' | 'revoked';
+    canAccessCurriculumServer: boolean;
+    mfaVerified: boolean;
+  } | null> {
+    if (sessionId) {
+      try {
+        const { administrator } = await this.assertSessionIdActive(sessionId);
+        const surfaceAuth = evaluatePlatformAdminSurfaceAuthorization(administrator);
+        return {
+          adminId: administrator.id,
+          email: administrator.email,
+          roles: administrator.centralIamRoles,
+          permissions: administrator.centralIamPermissions,
+          status: administrator.status,
+          canAccessCurriculumServer: surfaceAuth.canAccessCurriculumServer,
+          mfaVerified: true
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return null;
+    const administrator = await this.store.findAdminByEmail(normalizedEmail);
+    if (!administrator) return null;
+    const surfaceAuth = evaluatePlatformAdminSurfaceAuthorization(administrator);
+    return {
+      adminId: administrator.id,
+      email: administrator.email,
+      roles: administrator.centralIamRoles,
+      permissions: administrator.centralIamPermissions,
+      status: administrator.status,
+      canAccessCurriculumServer: surfaceAuth.canAccessCurriculumServer,
+      mfaVerified: false
+    };
   }
 
   /**

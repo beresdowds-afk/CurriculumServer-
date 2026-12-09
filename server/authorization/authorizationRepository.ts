@@ -22,7 +22,13 @@ import {
   type AuthorizedPrincipal,
   type RoleGrant
 } from './authorizedPrincipal';
-import { PERMISSIONS, PLATFORM_ADMIN_ROLE, SCHOOL_ROLE_CODES, TENANT_ROLES } from './permissions';
+import {
+  isPlatformOnlyPermission,
+  PERMISSIONS,
+  PLATFORM_ADMIN_ROLE,
+  SCHOOL_ROLE_CODES,
+  TENANT_ROLES
+} from './permissions';
 import {
   createInvitationToken,
   hashPassword,
@@ -349,7 +355,7 @@ export class AuthorizationRepository implements AuthorizationSource {
       }
       const grants: RoleGrant[] = rows.rows.map(row => ({
         roleCode: row.role_code,
-        permissions: row.permissions,
+        permissions: row.permissions.filter(permission => !isPlatformOnlyPermission(permission)),
         scopes: row.scopes
       }));
       return {

@@ -93,7 +93,7 @@ import {
 import { createProductionPrivilegedMfaVerifier } from './server/security/privilegedMfaAssurance';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
-import { createAuthorizationMiddleware } from './server/authorization/middleware';
+import { createAuthorizationMiddleware, resolveRequestClientIp } from './server/authorization/middleware';
 import { PERMISSIONS } from './server/authorization/permissions';
 import {
   SchoolAdministrationError,
@@ -188,9 +188,24 @@ import {
   verifyPassword
 } from './server/schoolProvisioning';
 
+import {
+  AuditSigningGovernanceError,
+  AuditSigningKeyGovernanceService
+} from './server/security/auditSigningKeyGovernance';
+
 dotenv.config();
 
+// Dedicated Cloud KMS Audit Signing Key Governance (decoupled from CONTROL_PLANE_SECRET)
+const auditSigningKeyGovernance = new AuditSigningKeyGovernanceService();
+
 // Connect durable cryptographic server audit ledger backend
+if (postgresRuntime.configured) {
+  const pool = postgresRuntime.getPool();
+  auditSigningKeyGovernance.attachPostgresPool(pool);
+  serverAuditLedger.attachPostgresPool(pool, { keyGovernance: auditSigningKeyGovernance });
+} else {
+  serverAuditLedger.attachKeyGovernance(auditSigningKeyGovernance);
+}
 TamperEvidentAuditService.setServerBackend(serverAuditLedger);
 
 const app = express();
@@ -379,10 +394,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
 
   // Strictly reject client-controlled headers like x-user-role or x-role as proof of authentication
   if (!token) {
+    const clientIp = resolveRequestClientIp(req);
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: 'CONTROL_PLANE_UNAUTHENTICATED',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: clientIp,
       endpoint: req.originalUrl || req.path,
       payloadSummary: 'Privileged control plane access attempted without valid cryptographic bearer token. Client-controlled role headers ignored.',
       severity: 'HIGH',
@@ -394,11 +410,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       actorRole: 'anonymous',
       tenantId: 'platform_control_plane',
       action: 'control_plane_access_blocked',
-      target: req.originalUrl || req.path,
+      target: req.path,
       result: 'BLOCKED',
       outcome: 'BLOCKED',
       reason: 'No bearer token provided. Client-controlled headers ignored.',
-      ipAddress: req.ip || '127.0.0.1',
+      ipAddress: clientIp,
       deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
       details: 'Attempted access to privileged control plane route without cryptographic bearer token.'
     });
@@ -418,10 +434,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
   if (!verification.valid || !verification.context ||
       !isPlatformAdminTokenContext(verification.context) ||
       !isPlatformAdminEmail(verification.context.email || '')) {
+    const clientIp = resolveRequestClientIp(req);
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: verification.context?.tenantId || 'UNKNOWN',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: clientIp,
       endpoint: req.originalUrl || req.path,
       payloadSummary: `Invalid or non-super-admin token presented for privileged route: ${verification.error || 'Insufficient privileges'}`,
       severity: 'CRITICAL',
@@ -433,11 +450,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       actorRole: verification.context?.role || 'unauthorized',
       tenantId: verification.context?.tenantId || 'platform_control_plane',
       action: 'control_plane_access_blocked',
-      target: req.originalUrl || req.path,
+      target: req.path,
       result: 'BLOCKED',
       outcome: 'BLOCKED',
       reason: verification.error || 'Token lacks super_admin role',
-      ipAddress: req.ip || '127.0.0.1',
+      ipAddress: clientIp,
       deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
       details: `Forbidden privileged route access attempt: ${verification.error || 'Insufficient role'}`
     });
@@ -604,6 +621,8 @@ const authorizationMiddleware = createAuthorizationMiddleware({
       canAccessCurriculumFlow: validated.publicView.administrator.canAccessCurriculumFlow
     };
   },
+  resolvePlatformAdminProfile: async (email, sessionId) =>
+    getPlatformAdminGoogleSsoService().resolveAdministratorProfile(email, sessionId),
   assertPlatformSessionActive: async sessionId => {
     try {
       const { administrator } = await getPlatformAdminGoogleSsoService().assertSessionIdActive(sessionId);
@@ -851,7 +870,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: requestedTenantId || 'UNAUTHENTICATED',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: resolveRequestClientIp(req),
       endpoint: req.originalUrl || req.path,
       payloadSummary: 'School application access attempted without Bearer token.',
       severity: 'HIGH',
@@ -884,11 +903,12 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
   if (requestedTenantId && verification.context.role !== 'super_admin') {
     const isCleanMatch = verification.context.tenantId.trim().toLowerCase() === requestedTenantId.trim().toLowerCase();
     if (!isCleanMatch) {
+      const clientIp = resolveRequestClientIp(req);
       TenantSecurityContextManager.recordViolation({
         violationType: 'CROSS_TENANT_ACCESS_ATTEMPT',
         sourceTenantId: verification.context.tenantId,
         targetTenantId: requestedTenantId,
-        actorIp: req.ip || '127.0.0.1',
+        actorIp: clientIp,
         endpoint: req.originalUrl || req.path,
         payloadSummary: `Cross-tenant access attempted by ${verification.context.tenantId} to foreign target ${requestedTenantId}`,
         severity: 'CRITICAL',
@@ -904,7 +924,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
         result: 'BLOCKED',
         outcome: 'BLOCKED',
         reason: 'Attempted to access foreign tenant resources without authorization.',
-        ipAddress: req.ip || '127.0.0.1',
+        ipAddress: clientIp,
         deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
         details: `Token tenantId ${verification.context.tenantId} attempted operation on ${requestedTenantId}`
       });
@@ -1174,7 +1194,7 @@ app.post('/api/nerdc/worker/config', requireSuperAdmin, (req: Request, res: Resp
     resourceType: 'system_service',
     resourceId: 'nerdc_annual_update_worker',
     details: `Updated worker config: revision ${updated.currentRevisionTag}, isEnabled: ${updated.isEnabled}, schedule: ${updated.cronSchedule}`,
-    ipAddress: req.ip || '127.0.0.1'
+    ipAddress: resolveRequestClientIp(req)
   });
 
   res.json({ message: 'NERDC Annual Update Worker configuration updated successfully', config: updated });
@@ -1196,7 +1216,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
       resourceType: 'curriculum',
       resourceId: report.executionId,
       details: `Triggered manual sync. Processed ${report.subjectsProcessed} subjects, ${report.diffs.length} diffs detected.`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
 
     res.json({ message: 'NERDC Curriculum baseline synchronization executed successfully', report });
@@ -1213,7 +1233,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
       resourceType: 'curriculum',
       resourceId: 'manual_sync_failed',
       details: `Sync dispatch failed: ${err.message}`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
     res.status(500).json({ error: err.message || 'Worker sync failed' });
   }
@@ -3016,68 +3036,196 @@ app.post('/api/v1/control-plane/issue-token', (_req: Request, res: Response) => 
   });
 });
 
-// Control Plane Audit Ledger (Tamper-Evident SHA-256 HMAC Chain with persistent storage & filtering)
-app.get('/api/v1/control-plane/audit-ledger', requireSuperAdmin, (req: Request, res: Response) => {
-  const { tenantId, actor, action, startDate, endDate, limit } = req.query;
-  const records = serverAuditLedger.queryAuditEvents({
-    tenantId: tenantId as string,
-    actor: actor as string,
-    action: action as string,
-    startDate: startDate as string,
-    endDate: endDate as string,
-    limit: limit ? parseInt(limit as string, 10) : 100
-  });
-  const integrity = serverAuditLedger.verifyLedgerIntegrity();
-  res.json({
-    totalRecords: records.length,
-    ledgerIntegrity: integrity,
-    records
-  });
+// Control Plane Audit Ledger (Tamper-Evident SHA-256 HMAC Chain with durable PostgreSQL storage & filtering)
+app.get('/api/v1/control-plane/audit-ledger', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { tenantId, actor, action, startDate, endDate, limit } = req.query;
+    const parsedLimit = limit ? parseInt(limit as string, 10) : 100;
+    const [records, integrity] = await Promise.all([
+      serverAuditLedger.queryAuditEventsAsync({
+        tenantId: tenantId as string,
+        actor: actor as string,
+        action: action as string,
+        startDate: startDate as string,
+        endDate: endDate as string,
+        limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100
+      }),
+      serverAuditLedger.verifyLedgerIntegrityAsync()
+    ]);
+    res.json({
+      storageMode: serverAuditLedger.getStorageMode(),
+      totalRecords: records.length,
+      ledgerIntegrity: integrity,
+      records
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit ledger query failed.',
+      storageMode: serverAuditLedger.getStorageMode(),
+      detail: err instanceof Error ? err.message : 'Audit query failed'
+    });
+  }
 });
 
 // Verify cryptographic integrity of entire audit ledger
-app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, (req: Request, res: Response) => {
-  const result = serverAuditLedger.verifyLedgerIntegrity();
-  res.json(result);
+app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const result = await serverAuditLedger.verifyLedgerIntegrityAsync();
+    res.json({
+      ...result,
+      storageMode: serverAuditLedger.getStorageMode()
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      isValid: false,
+      totalRecords: 0,
+      storageMode: serverAuditLedger.getStorageMode(),
+      reason: err instanceof Error ? err.message : 'Audit verification failed'
+    });
+  }
 });
 
 // Export cryptographically verified audit records (JSON / CSV format)
-app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, (req: Request, res: Response) => {
-  const { tenantId, format } = req.query;
-  const exportFormat = (format === 'csv' ? 'csv' : 'json') as 'json' | 'csv';
-  const exported = serverAuditLedger.exportAuditReport(tenantId as string, exportFormat);
+app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { tenantId, format } = req.query;
+    const exportFormat = (format === 'csv' ? 'csv' : 'json') as 'json' | 'csv';
+    const exported = await serverAuditLedger.exportAuditReportAsync(tenantId as string, exportFormat);
 
-  TamperEvidentAuditService.logPlatformAction({
-    actor: (req as any).tenantContext?.email || 'super_admin',
-    actorRole: 'super_admin',
-    action: 'audit_ledger_exported',
-    target: tenantId ? `tenant:${tenantId}` : 'system:all_tenants',
-    result: 'SUCCESS',
-    details: `Exported audit ledger report in ${exportFormat.toUpperCase()} format`,
-    tenantId: (tenantId as string) || 'platform_control_plane',
-    outcome: 'SUCCESS',
-    resourceType: 'audit_ledger',
-    resourceId: (tenantId as string) || 'global'
-  });
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: (req as any).tenantContext?.email || 'super_admin',
+      actorRole: 'super_admin',
+      action: 'audit_ledger_exported',
+      target: tenantId ? `tenant:${tenantId}` : 'system:all_tenants',
+      result: 'SUCCESS',
+      details: `Exported audit ledger report in ${exportFormat.toUpperCase()} format`,
+      tenantId: (tenantId as string) || 'platform_control_plane',
+      outcome: 'SUCCESS',
+      resourceType: 'audit_ledger',
+      resourceId: (tenantId as string) || 'global'
+    });
 
-  if (exportFormat === 'csv') {
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.csv"`);
-    res.send(exported);
-  } else {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.json"`);
-    res.send(exported);
+    if (exportFormat === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.csv"`);
+      res.send(exported);
+    } else {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.json"`);
+      res.send(exported);
+    }
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit ledger export failed.',
+      detail: err instanceof Error ? err.message : 'Audit export failed'
+    });
   }
 });
 
 // List signed periodic audit checkpoints
-app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, (req: Request, res: Response) => {
-  const checkpoints = serverAuditLedger.getCheckpoints();
+app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const checkpoints = await serverAuditLedger.getCheckpointsAsync();
+    res.json({
+      storageMode: serverAuditLedger.getStorageMode(),
+      totalCheckpoints: checkpoints.length,
+      checkpoints
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit checkpoint query failed.',
+      detail: err instanceof Error ? err.message : 'Checkpoint retrieval failed'
+    });
+  }
+});
+
+// Audit Signing Key Governance — public metadata, active/historical versions & migration stage (ZERO private keys)
+app.get('/api/v1/control-plane/audit-ledger/signing-keys', requireSuperAdmin, (_req: Request, res: Response) => {
   res.json({
-    totalCheckpoints: checkpoints.length,
-    checkpoints
+    storageMode: serverAuditLedger.getStorageMode(),
+    governance: auditSigningKeyGovernance.getPublicGovernanceStatus(),
+    lifecycleEvents: auditSigningKeyGovernance.getLifecycleEvents()
   });
+});
+
+// Safe zero-downtime Cloud KMS audit signing key rotation (super_admin only)
+app.post('/api/v1/control-plane/audit-ledger/signing-keys/rotate', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { newKeyVersionResource, reason } = req.body || {};
+    if (typeof newKeyVersionResource !== 'string' || !newKeyVersionResource.trim()) {
+      res.status(400).json({ error: 'newKeyVersionResource is required.' });
+      return;
+    }
+    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const rotated = await auditSigningKeyGovernance.rotateToKmsKeyVersion(
+      newKeyVersionResource.trim(),
+      { actorIdentity, actorRole: 'super_admin' },
+      typeof reason === 'string' && reason.trim() ? reason.trim() : 'Controlled audit signing key rotation'
+    );
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: actorIdentity,
+      actorRole: 'super_admin',
+      action: 'audit_signing_key_rotated',
+      target: rotated.activeKey.keyVersionId,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      tenantId: 'platform_control_plane',
+      details: `Rotated audit signing key from ${rotated.previousKeyVersionId || 'none'} to ${rotated.activeKey.keyVersionId}`,
+      metadata: {
+        previousKeyVersionId: rotated.previousKeyVersionId,
+        activeKeyVersionId: rotated.activeKey.keyVersionId,
+        publicKeySha256: rotated.activeKey.publicKeySha256
+      }
+    });
+    res.json({
+      status: 'ROTATED',
+      previousKeyVersionId: rotated.previousKeyVersionId,
+      activeKey: rotated.activeKey
+    });
+  } catch (err: any) {
+    const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : 'Audit signing key rotation failed.',
+      code: err instanceof AuditSigningGovernanceError ? err.code : 'AUDIT_SIGNING_ROTATION_FAILED'
+    });
+  }
+});
+
+// Safe retirement of a verify_only historical audit signing key version (super_admin only)
+app.post('/api/v1/control-plane/audit-ledger/signing-keys/retire', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { keyVersionId, reason } = req.body || {};
+    if (typeof keyVersionId !== 'string' || !keyVersionId.trim()) {
+      res.status(400).json({ error: 'keyVersionId is required.' });
+      return;
+    }
+    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const retired = await auditSigningKeyGovernance.retireKeyVersion(
+      keyVersionId.trim(),
+      { actorIdentity, actorRole: 'super_admin' },
+      typeof reason === 'string' && reason.trim() ? reason.trim() : 'Retired historical audit signing key version'
+    );
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: actorIdentity,
+      actorRole: 'super_admin',
+      action: 'audit_signing_key_retired',
+      target: retired.keyVersionId,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      tenantId: 'platform_control_plane',
+      details: `Retired historical audit signing key version ${retired.keyVersionId}`
+    });
+    res.json({
+      status: 'RETIRED',
+      key: retired
+    });
+  } catch (err: any) {
+    const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : 'Audit signing key retirement failed.',
+      code: err instanceof AuditSigningGovernanceError ? err.code : 'AUDIT_SIGNING_RETIRE_FAILED'
+    });
+  }
 });
 
 // Automated Enterprise Audit Ledger Verification Test Suite
@@ -3138,7 +3286,7 @@ app.post('/api/v1/tenants/:id/lifecycle-state', requireSuperAdmin, (req: Request
     action: targetState === 'suspended' ? 'tenant_suspended' : targetState === 'active' ? 'tenant_reactivated' : 'tenant_archived',
     target: `tenant:${id}`,
     result: 'SUCCESS',
-    ipAddress: req.ip || '127.0.0.1',
+    ipAddress: resolveRequestClientIp(req),
     deviceMetadata: 'Control Plane API Gateway',
     details: `Transitioned state to ${targetState.toUpperCase()}. Reason: ${reason || 'Administrative action'}`
   });
@@ -3183,7 +3331,7 @@ app.post('/api/v1/tenants/:id/snapshots', async (req: Request, res: Response) =>
       dummyTenant, 
       false, 
       actorName || 'Platform Administrator',
-      req.ip || '127.0.0.1'
+      resolveRequestClientIp(req)
     );
     res.json({ 
       success: true, 
@@ -3212,7 +3360,7 @@ app.post('/api/v1/tenants/:id/restore', async (req: Request, res: Response) => {
       confirmationReason: confirmationReason || 'Operational disaster recovery request',
       confirmedBy: confirmedBy || 'Authorized Administrator',
       actorName: confirmedBy || 'Platform Administrator',
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
 
     res.json(result);
@@ -4430,7 +4578,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
     result: 'SUCCESS',
     outcome: 'SUCCESS',
     details: 'Platform administrator authenticated using the configured email allowlist and security key.',
-    ipAddress: req.ip || '127.0.0.1'
+    ipAddress: resolveRequestClientIp(req)
   });
   res.json({
     success: true,
@@ -4580,13 +4728,24 @@ app.get('/api/v1/server/infrastructure/jobs', requireSuperAdmin, (req: Request, 
   }
 });
 
-app.get('/api/v1/server/audit-logs', requireSuperAdmin, (req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: serverAuditLedger.queryAuditEvents({ limit: 50 }),
-    correlationId: (req as any).correlationId,
-    timestamp: new Date().toISOString()
-  });
+app.get('/api/v1/server/audit-logs', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const data = await serverAuditLedger.queryAuditEventsAsync({ limit: 50 });
+    res.json({
+      success: true,
+      storageMode: serverAuditLedger.getStorageMode(),
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Durable audit log retrieval failed.',
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
@@ -5207,7 +5366,7 @@ const rejectTenantCentralModification = (serviceName: 'curriculum' | 'textbooks'
       outcome: 'BLOCKED',
       resourceType: serviceName === 'curriculum' ? 'central_curriculum' : 'central_textbook',
       details: `Tenant attempted disallowed ${req.method} on central authoritative ${serviceName} API`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
     res.status(403).json({
       success: false,
@@ -8281,7 +8440,7 @@ app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
 const scmeService = new ScmeService({ getPool: getOptionalPool });
-app.use('/api/v1/scme', createScmeRouter({ scmeService, requireSuperAdmin }));
+app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS
@@ -8531,6 +8690,9 @@ app.use('/api', (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 async function startServer() {
+  // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing)
+  await auditSigningKeyGovernance.initializeFromEnvironment();
+
   if (postgresRuntime.configured) {
     textbookGenerationEngine.configurePool(postgresRuntime.getPool());
     if (process.env.CMAG_WORKER_DISABLED !== 'true') {
@@ -8575,9 +8737,16 @@ async function startServer() {
   const shutdown = () => {
     getCmagRouters().getDeliveryEngine().stopWorker();
     server.close(() => {
-      void postgresRuntime.close().catch(() => {
-        console.error('PostgreSQL pool shutdown failed.');
-      });
+      void serverAuditLedger
+        .flushPendingDurableWrites()
+        .catch(() => {
+          console.error('Pending durable audit write flush failed during shutdown.');
+        })
+        .finally(() => {
+          void postgresRuntime.close().catch(() => {
+            console.error('PostgreSQL pool shutdown failed.');
+          });
+        });
     });
   };
   process.once('SIGTERM', shutdown);

@@ -237,6 +237,10 @@ export interface ScmeActorContext {
   actorId: string;
   actorRole: string;
   permissions: readonly string[];
+  principalType?: 'platform_admin' | 'internal_service';
+  authMethod?: string;
+  sessionId?: string;
+  mfaVerified?: boolean;
   workloadIdentity?: string;
   ipAddress?: string;
   correlationId?: string;
@@ -247,11 +251,25 @@ export interface ScmePiamApprovalContext {
   approverId: string;
   approverRole?: string;
   requesterId: string;
+  operationType?: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation';
+  targetCredentialId?: string;
   mfaVerified: boolean;
   approvedAt: string;
   expiresAt: string;
   justification?: string;
   emergencyOverride?: boolean;
+}
+
+export interface ScmeDashboardSummary {
+  totalCredentials: number;
+  byStatus: Record<ScmeCredentialStatus, number>;
+  byEnvironment: Record<ScmeEnvironment, number>;
+  activeIntegrations: number;
+  accessPoliciesCount: number;
+  rotationPoliciesCount: number;
+  openSecurityAlerts: number;
+  overallReadiness: 'ready' | 'degraded' | 'not_ready';
+  evaluatedAt: string;
 }
 
 export interface ScmeAccessAuthorizationRequest {

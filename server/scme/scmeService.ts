@@ -16,7 +16,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabasePool } from '../db/postgres';
 import type { SchoolPaymentProvider } from '../../packages/shared-types/src/apiContracts';
-import { PERMISSIONS, type PermissionCode } from '../authorization/permissions';
+import {
+  PERMISSIONS,
+  PLATFORM_ADMIN_ROLE,
+  PLATFORM_PERMISSIONS,
+  type PermissionCode
+} from '../authorization/permissions';
 import {
   CANONICAL_BACKEND_SA,
   CANONICAL_CF_FRONTEND_SA,
@@ -30,6 +35,7 @@ import {
   type PiamVerificationAdapter
 } from '../piamVerificationAdapter';
 import {
+  resolveAuditClientIp,
   TamperEvidentAuditService,
   type EnterpriseAuditEvent
 } from '../../src/services/tamperEvidentAuditService';
@@ -58,6 +64,7 @@ import type {
   ScmeCredentialStatus,
   ScmeCredentialType,
   ScmeCredentialVersionRecord,
+  ScmeDashboardSummary,
   ScmeEnvironment,
   ScmeExternalCredentialValidator,
   ScmeIntegrationRecord,
@@ -191,6 +198,7 @@ export class ScmeService {
   private readonly securityAlerts: ScmeSecurityAlertRecord[] = [];
   private readonly auditEvents: EnterpriseAuditEvent[] = [];
   private readonly usedApprovalIds = new Set<string>();
+  private readonly issuedApprovals = new Map<string, ScmePiamApprovalContext>();
   private readonly revocationNotifications: Array<{
     credentialId: string;
     credentialName: string;
@@ -511,14 +519,68 @@ export class ScmeService {
   // ---------------------------------------------------------------------------
 
   assertPermission(actor: ScmeActorContext, requiredPermission: PermissionCode): void {
+    const isInternalService =
+      actor.principalType === 'internal_service' ||
+      actor.actorRole === 'internal_service' ||
+      actor.actorRole === 'SERVICE_WORKLOAD';
+
+    // Internal service workloads can NEVER act as human platform administrators and may ONLY
+    // exercise explicit workload credential access (`scme.credentials.access`).
+    if (isInternalService && requiredPermission !== PERMISSIONS.scmeCredentialsAccess) {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: 'internal_service',
+        principalType: 'internal_service',
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        resourceType: 'scme_permission',
+        action: 'SCME_INTERNAL_SERVICE_ADMIN_DENIED',
+        target: requiredPermission,
+        outcome: 'BLOCKED',
+        details: `Internal service workload '${actor.actorId}' attempted human administrative SCME permission '${requiredPermission}'.`,
+        correlationId: actor.correlationId
+      });
+      this.emitSecurityAlert({
+        alertType: 'unauthorized_access_attempt',
+        severity: 'critical',
+        credentialId: null,
+        credentialName: null,
+        tenantId: null,
+        environment: null,
+        actorOrWorkload: actor.actorId,
+        message: `Internal service attempted human SCME administrative operation '${requiredPermission}'.`,
+        correlationId: actor.correlationId || randomUUID()
+      });
+      throw new ScmeError(
+        'SCME_PERMISSION_DENIED',
+        `Internal service identities cannot perform human SCME operation: ${requiredPermission}`,
+        403,
+        { requiredPermission }
+      );
+    }
+
     const isSuperAdmin =
-      actor.actorRole === 'SUPER_ADMIN' ||
-      actor.permissions.includes('*') ||
-      actor.permissions.includes(requiredPermission);
-    if (!isSuperAdmin) {
+      !isInternalService &&
+      (actor.actorRole === 'SUPER_ADMIN' ||
+        actor.actorRole === PLATFORM_ADMIN_ROLE ||
+        actor.permissions.includes('*') ||
+        actor.permissions.includes(PLATFORM_PERMISSIONS.controlPlaneAll));
+
+    const hasExplicitPermission =
+      actor.permissions.includes(requiredPermission) ||
+      (requiredPermission === PERMISSIONS.scmeApprovalsManage &&
+        actor.permissions.includes(PERMISSIONS.scmeCredentialsApprove)) ||
+      (requiredPermission === PERMISSIONS.scmeCredentialsApprove &&
+        actor.permissions.includes(PERMISSIONS.scmeApprovalsManage));
+
+    if (!isSuperAdmin && !hasExplicitPermission) {
       this.recordAuditEvent({
         actor: actor.actorId,
         actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        resourceType: 'scme_permission',
         action: 'SCME_PERMISSION_DENIED',
         target: requiredPermission,
         outcome: 'BLOCKED',
@@ -545,55 +607,205 @@ export class ScmeService {
     }
   }
 
+  /**
+   * Issues a time-bounded, single-use, separation-of-duties approval bound to a specific
+   * requester, privileged SCME operation, and optional target credential.
+   */
+  issueApproval(
+    input: {
+      requesterId: string;
+      operationType: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation';
+      targetCredentialId?: string;
+      justification: string;
+      ttlSeconds?: number;
+      mfaVerified?: boolean;
+      emergencyOverride?: boolean;
+    },
+    actor: ScmeActorContext
+  ): ScmePiamApprovalContext {
+    this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
+
+    const requesterId = String(input.requesterId || '').trim();
+    const justification = String(input.justification || '').trim();
+    if (!requesterId || !justification) {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        'requesterId and justification are required to issue a privileged SCME approval.',
+        400
+      );
+    }
+
+    if (requesterId.toLowerCase() === actor.actorId.trim().toLowerCase()) {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        resourceType: 'scme_approval',
+        action: 'SCME_APPROVAL_REJECTED',
+        target: input.targetCredentialId || input.operationType,
+        outcome: 'BLOCKED',
+        correlationId: actor.correlationId,
+        details: `Separation of duties violation: '${actor.actorId}' attempted to self-approve '${input.operationType}'.`
+      });
+      throw new ScmeError(
+        'SCME_SEPARATION_OF_DUTIES_VIOLATION',
+        'Separation of duties violation: an administrator cannot approve their own privileged operation.',
+        403
+      );
+    }
+
+    const mfaVerified = Boolean(actor.mfaVerified || input.mfaVerified);
+    if (!mfaVerified) {
+      throw new ScmeError(
+        'SCME_PIAM_APPROVAL_INVALID',
+        'Issuing a privileged SCME approval requires MFA verification.',
+        403
+      );
+    }
+
+    const nowMs = Date.now();
+    const ttlSeconds = Math.max(60, Math.min(3600, Math.floor(input.ttlSeconds ?? 900)));
+    const approval: ScmePiamApprovalContext = {
+      approvalId: `scme_appr_${randomUUID()}`,
+      approverId: actor.actorId,
+      approverRole: actor.actorRole,
+      requesterId,
+      operationType: input.operationType,
+      targetCredentialId: input.targetCredentialId?.trim() || undefined,
+      mfaVerified: true,
+      approvedAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + ttlSeconds * 1000).toISOString(),
+      justification,
+      emergencyOverride: Boolean(input.emergencyOverride)
+    };
+
+    this.issuedApprovals.set(approval.approvalId, approval);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_approval',
+      action: 'SCME_APPROVAL_ISSUED',
+      target: approval.approvalId,
+      outcome: 'SUCCESS',
+      correlationId: actor.correlationId,
+      details: `Issued privileged approval '${approval.approvalId}' for requester '${requesterId}' on '${input.operationType}'.`,
+      metadata: {
+        approvalId: approval.approvalId,
+        requesterId,
+        operationType: input.operationType,
+        targetCredentialId: approval.targetCredentialId || null,
+        expiresAt: approval.expiresAt
+      }
+    });
+
+    return { ...approval };
+  }
+
+  listApprovals(actor: ScmeActorContext): ScmePiamApprovalContext[] {
+    this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
+    return Array.from(this.issuedApprovals.values()).map(a => ({ ...a }));
+  }
+
   private assertPiamApproval(
     actor: ScmeActorContext,
     operationType: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation',
-    approval?: ScmePiamApprovalContext
+    approval?: ScmePiamApprovalContext,
+    targetCredentialId?: string
   ): ScmePiamApprovalContext {
+    const rejectApproval = (code: 'SCME_PIAM_APPROVAL_REQUIRED' | 'SCME_PIAM_APPROVAL_INVALID' | 'SCME_SEPARATION_OF_DUTIES_VIOLATION', message: string): never => {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        resourceType: 'scme_approval',
+        action: 'SCME_APPROVAL_REJECTED',
+        target: targetCredentialId || operationType,
+        outcome: 'BLOCKED',
+        correlationId: actor.correlationId,
+        details: message,
+        metadata: {
+          operationType,
+          approvalId: approval?.approvalId || null,
+          rejectionCode: code
+        }
+      });
+      throw new ScmeError(code, message, 403, { operationType });
+    };
+
     if (!approval || !approval.approvalId?.trim() || !approval.approverId?.trim()) {
-      throw new ScmeError(
+      rejectApproval(
         'SCME_PIAM_APPROVAL_REQUIRED',
-        `Privileged CS-SCME operation '${operationType}' requires valid PIAM approval.`,
-        403,
-        { operationType }
+        `Privileged CS-SCME operation '${operationType}' requires valid PIAM approval.`
       );
     }
-    if (this.usedApprovalIds.has(approval.approvalId)) {
-      throw new ScmeError(
+
+    const issuedRecord = this.issuedApprovals.get(approval!.approvalId);
+    const effectiveApproval: ScmePiamApprovalContext = issuedRecord ?? approval!;
+
+    if (this.usedApprovalIds.has(effectiveApproval.approvalId)) {
+      rejectApproval(
         'SCME_PIAM_APPROVAL_INVALID',
-        'PIAM approval token has already been consumed (single-use enforcement).',
-        403
+        'PIAM approval token has already been consumed (single-use enforcement).'
       );
     }
-    if (!approval.mfaVerified) {
-      throw new ScmeError(
+    if (!effectiveApproval.mfaVerified) {
+      rejectApproval(
         'SCME_PIAM_APPROVAL_INVALID',
-        'PIAM approval requires verified MFA for privileged credential operations.',
-        403
+        'PIAM approval requires verified MFA for privileged credential operations.'
       );
     }
     if (
-      approval.approverId.trim().toLowerCase() === actor.actorId.trim().toLowerCase() ||
-      approval.approverId.trim().toLowerCase() === approval.requesterId.trim().toLowerCase()
+      !effectiveApproval.requesterId?.trim() ||
+      effectiveApproval.requesterId.trim().toLowerCase() !== actor.actorId.trim().toLowerCase()
     ) {
-      throw new ScmeError(
+      rejectApproval(
+        'SCME_PIAM_APPROVAL_INVALID',
+        'PIAM approval requester identity does not match the verified executing administrator.'
+      );
+    }
+    if (
+      effectiveApproval.approverId.trim().toLowerCase() === actor.actorId.trim().toLowerCase() ||
+      effectiveApproval.approverId.trim().toLowerCase() === effectiveApproval.requesterId.trim().toLowerCase()
+    ) {
+      rejectApproval(
         'SCME_SEPARATION_OF_DUTIES_VIOLATION',
-        'Separation of duties violation: requester and approver must be distinct identities.',
-        403
+        'Separation of duties violation: requester and approver must be distinct identities.'
+      );
+    }
+    if (effectiveApproval.operationType && effectiveApproval.operationType !== operationType) {
+      rejectApproval(
+        'SCME_PIAM_APPROVAL_INVALID',
+        `PIAM approval is bound to operation '${effectiveApproval.operationType}', not '${operationType}'.`
+      );
+    }
+    if (
+      effectiveApproval.targetCredentialId &&
+      targetCredentialId &&
+      effectiveApproval.targetCredentialId !== targetCredentialId
+    ) {
+      rejectApproval(
+        'SCME_PIAM_APPROVAL_INVALID',
+        `PIAM approval is bound to credential '${effectiveApproval.targetCredentialId}', not '${targetCredentialId}'.`
       );
     }
     const now = Date.now();
-    const approvedAt = Date.parse(approval.approvedAt);
-    const expiresAt = Date.parse(approval.expiresAt);
+    const approvedAt = Date.parse(effectiveApproval.approvedAt);
+    const expiresAt = Date.parse(effectiveApproval.expiresAt);
     if (!Number.isFinite(approvedAt) || !Number.isFinite(expiresAt) || expiresAt <= now || expiresAt <= approvedAt) {
-      throw new ScmeError(
+      rejectApproval(
         'SCME_PIAM_APPROVAL_INVALID',
-        'PIAM approval timestamp is expired or invalid.',
-        403
+        'PIAM approval timestamp is expired or invalid.'
       );
     }
-    this.usedApprovalIds.add(approval.approvalId);
-    return approval;
+    this.usedApprovalIds.add(effectiveApproval.approvalId);
+    return effectiveApproval;
   }
 
   private recordAuditEvent(input: {
@@ -605,10 +817,15 @@ export class ScmeService {
     details: string;
     tenantId?: string | null;
     correlationId?: string;
+    ipAddress?: string;
+    resourceType?: string;
+    principalType?: 'platform_admin' | 'internal_service';
+    authMethod?: string;
     metadata?: Record<string, unknown>;
   }): EnterpriseAuditEvent {
     const event = TamperEvidentAuditService.logPlatformAction({
       actor: input.actor,
+      actorId: input.actor,
       actorRole: input.actorRole,
       action: input.action as any,
       target: input.target,
@@ -616,10 +833,15 @@ export class ScmeService {
       outcome: input.outcome,
       details: input.details,
       tenantId: input.tenantId || undefined,
-      resourceType: 'scme_credential',
+      resourceType: input.resourceType || 'scme_credential',
       resourceId: input.target,
+      ipAddress: resolveAuditClientIp(input.ipAddress),
       correlationId: input.correlationId || `scme_${randomUUID()}`,
-      metadata: input.metadata || {}
+      metadata: {
+        ...(input.principalType ? { principalType: input.principalType } : {}),
+        ...(input.authMethod ? { authMethod: input.authMethod } : {}),
+        ...(input.metadata || {})
+      }
     });
     this.auditEvents.unshift(event);
     if (this.auditEvents.length > 5000) {
@@ -991,6 +1213,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_REGISTERED',
       target: credentialId,
       outcome: 'SUCCESS',
@@ -1080,6 +1305,9 @@ export class ScmeService {
       this.recordAuditEvent({
         actor: actor.actorId,
         actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
         action: 'SCME_CREDENTIAL_VALIDATION_FAILED',
         target: cred.id,
         outcome: 'FAILURE',
@@ -1105,6 +1333,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_VALIDATED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1157,6 +1388,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_ACTIVATED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1225,6 +1459,9 @@ export class ScmeService {
       this.recordAuditEvent({
         actor: request.workloadIdentity,
         actorRole: actor.actorRole,
+        principalType: actor.principalType || 'internal_service',
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
         action: 'SCME_ACCESS_DENIED_UNREGISTERED_WORKLOAD',
         target: request.credentialId,
         outcome: 'BLOCKED',
@@ -1266,6 +1503,9 @@ export class ScmeService {
       this.recordAuditEvent({
         actor: request.workloadIdentity,
         actorRole: actor.actorRole,
+        principalType: actor.principalType || 'internal_service',
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
         action: 'SCME_ACCESS_DENIED_ENVIRONMENT_MISMATCH',
         target: cred.id,
         outcome: 'BLOCKED',
@@ -1297,6 +1537,9 @@ export class ScmeService {
         this.recordAuditEvent({
           actor: request.workloadIdentity,
           actorRole: actor.actorRole,
+          principalType: actor.principalType || 'internal_service',
+          authMethod: actor.authMethod,
+          ipAddress: actor.ipAddress,
           action: 'SCME_ACCESS_DENIED_CROSS_TENANT',
           target: cred.id,
           outcome: 'BLOCKED',
@@ -1404,6 +1647,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: request.workloadIdentity,
       actorRole: actor.actorRole,
+      principalType: actor.principalType || 'internal_service',
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_ACCESS_AUTHORIZED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1486,7 +1732,8 @@ export class ScmeService {
       verifiedApproval = this.assertPiamApproval(
         actor,
         input.trigger === 'emergency' ? 'scme_secret_revocation_emergency' : 'secret_rotation_privileged',
-        input.piamApproval
+        input.piamApproval,
+        cred.id
       );
     }
 
@@ -1706,6 +1953,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_ROTATED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1757,6 +2007,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_PREVIOUS_VERSION_RETIRED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1779,7 +2032,7 @@ export class ScmeService {
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(credentialId);
     if (cred.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'secret_rotation_privileged', piamApproval);
+      this.assertPiamApproval(actor, 'secret_rotation_privileged', piamApproval, cred.id);
     }
     const versions = this.versions.get(credentialId) || [];
     const prev = versions.find(v => v.id === cred.previousVersionId && (v.status === 'previous' || v.status === 'validated'));
@@ -1824,6 +2077,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_ROLLED_BACK',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1846,12 +2102,16 @@ export class ScmeService {
   async suspendCredential(
     credentialId: string,
     reason: string,
-    actor: ScmeActorContext
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
   ): Promise<ScmeCredentialRecord> {
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRevoke);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked') {
       throw new ScmeError('SCME_CREDENTIAL_REVOKED', 'Credential is already permanently revoked.', 409);
+    }
+    if (cred.environment === 'PRODUCTION') {
+      this.assertPiamApproval(actor, 'scme_secret_revocation_emergency', piamApproval, cred.id);
     }
     const now = new Date().toISOString();
     cred.status = 'suspended';
@@ -1862,6 +2122,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: 'SCME_CREDENTIAL_SUSPENDED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -1889,7 +2152,12 @@ export class ScmeService {
 
     let approvalId: string | null = null;
     if (cred.environment === 'PRODUCTION' || input.emergency) {
-      const verified = this.assertPiamApproval(actor, 'scme_secret_revocation_emergency', input.piamApproval);
+      const verified = this.assertPiamApproval(
+        actor,
+        'scme_secret_revocation_emergency',
+        input.piamApproval,
+        cred.id
+      );
       approvalId = verified.approvalId;
     }
 
@@ -1964,6 +2232,9 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
       action: input.emergency ? 'SCME_EMERGENCY_REVOCATION' : 'SCME_CREDENTIAL_REVOKED',
       target: cred.id,
       outcome: 'SUCCESS',
@@ -2009,8 +2280,8 @@ export class ScmeService {
     piamApproval?: ScmePiamApprovalContext
   ): ScmeAccessPolicyRecord {
     this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
-    if (input.environment === 'PRODUCTION' && piamApproval) {
-      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
+    if (input.environment === 'PRODUCTION') {
+      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
     }
     const now = new Date().toISOString();
     const policy: ScmeAccessPolicyRecord = {
@@ -2024,6 +2295,10 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_access_policy',
       action: 'SCME_ACCESS_POLICY_CREATED',
       target: policy.id,
       outcome: 'SUCCESS',
@@ -2036,9 +2311,13 @@ export class ScmeService {
 
   createRotationPolicy(
     input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
-    actor: ScmeActorContext
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
   ): ScmeRotationPolicyRecord {
     this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
+    if (input.environment === 'PRODUCTION') {
+      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
+    }
     const now = new Date().toISOString();
     const policy: ScmeRotationPolicyRecord = {
       ...input,
@@ -2050,6 +2329,10 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_rotation_policy',
       action: 'SCME_ROTATION_POLICY_CREATED',
       target: policy.id,
       outcome: 'SUCCESS',
@@ -2076,6 +2359,10 @@ export class ScmeService {
     this.recordAuditEvent({
       actor: actor.actorId,
       actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_integration',
       action: 'SCME_INTEGRATION_REGISTERED',
       target: record.serviceName,
       outcome: 'SUCCESS',
@@ -2200,8 +2487,56 @@ export class ScmeService {
   }
 
   // ---------------------------------------------------------------------------
-  // 7. READ-ONLY METADATA QUERIES & READINESS (ZERO PLAINTEXT EVER RETURNED)
+  // 7. READ-ONLY METADATA QUERIES, DASHBOARD & READINESS (ZERO PLAINTEXT EVER RETURNED)
   // ---------------------------------------------------------------------------
+
+  getDashboardSummary(actor: ScmeActorContext): ScmeDashboardSummary {
+    this.assertPermission(actor, PERMISSIONS.scmeDashboardRead);
+    const byStatus: Record<ScmeCredentialStatus, number> = {
+      registered: 0,
+      validated: 0,
+      active: 0,
+      rotating: 0,
+      suspended: 0,
+      revoked: 0,
+      retired: 0
+    };
+    const byEnvironment: Record<ScmeEnvironment, number> = {
+      DEVELOPMENT: 0,
+      STAGING: 0,
+      PRODUCTION: 0
+    };
+    for (const cred of this.credentials.values()) {
+      byStatus[cred.status] = (byStatus[cred.status] || 0) + 1;
+      byEnvironment[cred.environment] = (byEnvironment[cred.environment] || 0) + 1;
+    }
+    const readiness = this.evaluateReadiness();
+    const summary: ScmeDashboardSummary = {
+      totalCredentials: this.credentials.size,
+      byStatus,
+      byEnvironment,
+      activeIntegrations: Array.from(this.integrations.values()).filter(i => i.status === 'active').length,
+      accessPoliciesCount: this.accessPolicies.size,
+      rotationPoliciesCount: this.rotationPolicies.size,
+      openSecurityAlerts: this.securityAlerts.filter(a => !a.acknowledged).length,
+      overallReadiness: readiness.overallStatus,
+      evaluatedAt: new Date().toISOString()
+    };
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_dashboard',
+      action: 'SCME_DASHBOARD_VIEWED',
+      target: 'scme:dashboard',
+      outcome: 'SUCCESS',
+      correlationId: actor.correlationId,
+      details: `Viewed CS-SCME governance dashboard (${summary.totalCredentials} credentials).`
+    });
+    return summary;
+  }
 
   listCredentials(
     actor: ScmeActorContext,

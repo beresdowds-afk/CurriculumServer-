@@ -27,7 +27,7 @@ import {
   type KeyObject
 } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
+import { TamperEvidentAuditService, UNKNOWN_CLIENT_IP } from '../../src/services/tamperEvidentAuditService';
 
 export type MfaAssuranceLevel =
   | 'AAL1_ORDINARY'
@@ -391,7 +391,7 @@ export class PrivilegedMfaAssuranceVerifier {
         jti: event.jti,
         keyId: event.keyId
       }),
-      ipAddress: '127.0.0.1'
+      ipAddress: UNKNOWN_CLIENT_IP
     });
     this.onAuditEvent?.(event);
   }

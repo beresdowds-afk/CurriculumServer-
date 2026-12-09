@@ -1,7 +1,7 @@
 import type { Request, RequestHandler } from 'express';
 import type { AuthorizedPrincipal } from './authorizedPrincipal';
 import type { createAuthorizationMiddleware } from './middleware';
-import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
+import { resolveAuditClientIp, TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -91,13 +91,13 @@ export function createApplicationInstancePermissionGuard(
           actorRole: principal?.roles[0] || 'unknown',
           tenantId: principal?.tenantId || 'unknown',
           action: 'application_instance_scope_conflict',
-          target: req.originalUrl || req.path,
+          target: req.path,
           result: 'FAILURE',
           outcome: 'BLOCKED',
           resourceType: 'application_instance',
           resourceId: 'conflict',
           details: scope.message,
-          ipAddress: req.ip || '127.0.0.1'
+          ipAddress: resolveAuditClientIp(req.ip)
         });
         res.status(400).json({
           success: false,
