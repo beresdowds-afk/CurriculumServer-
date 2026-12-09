@@ -1,14 +1,16 @@
 /**
  * CS-SCME — Generalized Google Cloud Secret Manager Adapter
  *
- * Reuses and extends the existing `GoogleSecretManager`, `GoogleRuntimeTokenProvider`,
- * and `paymentProviderSecretName` from `server/paymentProviderProvisioning.ts`.
+ * Composes `GoogleSecretManager` and `GoogleRuntimeTokenProvider` from
+ * `server/paymentProviderProvisioning.ts` using workload identity (ADC / metadata server).
  *
- * Enforces strict naming boundaries:
- *  - Payment secrets MUST preserve tenant-scoped `curriculum-payment-<tenantId>-<provider>-<hash>` naming.
- *  - Platform / application / infrastructure / tenant CS-SCME secrets use validated
- *    `curriculum-scme-` or approved canonical `curriculum-` naming prefixes inside the
- *    authoritative GCP project only (cross-project references fail closed).
+ * Security Invariants:
+ *  - ZERO hardcoded GCP project IDs or secret names; all project scoping is injected from config.
+ *  - Supports create, retrieve, version, disable, enable, and destroy operations.
+ *  - Safe, secret-free error mapping for missing (404), permission-denied (403),
+ *    disabled/destroyed (400/412), and provider-unavailable (5xx / network) conditions.
+ *  - Payment secrets preserve strict tenant-scoped `curriculum-payment-<tenantId>-<provider>-<hash>` naming.
+ *  - Cross-project Secret Manager references fail closed.
  */
 
 import {
@@ -49,6 +51,7 @@ export interface ScmeSecretManagerClient extends SecretManager {
   listSecretVersions(secretName: string): Promise<SecretManagerVersionMetadata[]>;
   getVersionState(versionName: string): Promise<SecretManagerVersionMetadata>;
   disableSecretVersion(versionName: string): Promise<SecretManagerVersionMetadata>;
+  enableSecretVersion(versionName: string): Promise<SecretManagerVersionMetadata>;
   destroySecretVersion(versionName: string): Promise<SecretManagerVersionMetadata>;
   getSecretMetadata(secretName: string): Promise<SecretManagerSecretMetadata>;
   getIamPolicy(secretName: string): Promise<SecretManagerIamBinding[]>;
@@ -59,23 +62,59 @@ export interface ScmeSecretManagerClient extends SecretManager {
 }
 
 const PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
-const SECRET_ID_RE = /^curriculum-(?:scme|payment|postgres|control-plane|ai|cmag|domain|billing)-[a-z0-9][a-z0-9-]{2,120}$/;
+const SECRET_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,254}$/;
 const PAYMENT_SECRET_NAME_RE =
   /^projects\/([a-z][a-z0-9-]{4,28}[a-z0-9])\/secrets\/curriculum-payment-(?:intake-)?[0-9a-f-]{36}-(paystack|flutterwave|opay|interswitch|bank_transfer)(?:-[0-9a-f]{12})?$/;
 
 export function buildCanonicalScmeSecretName(projectId: string, secretId: string): string {
-  if (!PROJECT_ID_RE.test(projectId)) {
-    throw new ScmeError('SCME_CONFIGURATION_INVALID', 'Invalid GCP project ID for Secret Manager.', 400);
+  if (!projectId || !PROJECT_ID_RE.test(projectId)) {
+    throw new ScmeError('SCME_CONFIGURATION_INVALID', 'Invalid or unconfigured GCP project ID for Secret Manager.', 400);
   }
   const normalized = secretId.trim().toLowerCase();
-  if (!SECRET_ID_RE.test(normalized)) {
+  if (!SECRET_ID_RE.test(normalized) || normalized.includes('..') || normalized.includes('/')) {
     throw new ScmeError(
       'SCME_INVALID_INPUT',
-      'Secret ID must follow canonical Curriculum Server naming (curriculum-scme-*, curriculum-payment-*, etc.).',
+      'Secret ID contains invalid characters or length; only alphanumeric, dash, and underscore characters are allowed.',
       400
     );
   }
   return `projects/${projectId}/secrets/${normalized}`;
+}
+
+function mapSecretManagerHttpError(operation: string, status: number): ScmeError {
+  if (status === 404) {
+    return new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      `Secret Manager ${operation} failed: secret or version was not found (404).`,
+      404
+    );
+  }
+  if (status === 403 || status === 401) {
+    return new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      `Secret Manager ${operation} denied by provider IAM or credentials (${status}).`,
+      403
+    );
+  }
+  if (status === 400 || status === 412) {
+    return new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      `Secret Manager ${operation} rejected because target secret version is disabled, destroyed, or invalid (${status}).`,
+      409
+    );
+  }
+  if (status === 429) {
+    return new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      `Secret Manager ${operation} rate-limited by provider (429). Retry with backoff.`,
+      503
+    );
+  }
+  return new ScmeError(
+    'SCME_SECRET_MANAGER_ERROR',
+    `Secret Manager ${operation} failed with provider HTTP status ${status}.`,
+    502
+  );
 }
 
 /**
@@ -108,13 +147,26 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
     }
   }
 
+  private async executeProviderFetch(operation: string, url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchImpl(url, init);
+    } catch {
+      throw new ScmeError(
+        'SCME_SECRET_MANAGER_ERROR',
+        `Secret Manager provider unreachable during ${operation}.`,
+        503
+      );
+    }
+  }
+
   async registerSecret(
     secretId: string,
     labels: Record<string, string> = {}
   ): Promise<SecretManagerSecretMetadata> {
     const fullName = buildCanonicalScmeSecretName(this.projectId, secretId);
     const cleanSecretId = fullName.split('/secrets/')[1];
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'registerSecret',
       `https://secretmanager.googleapis.com/v1/projects/${this.projectId}/secrets?secretId=${encodeURIComponent(cleanSecretId)}`,
       {
         method: 'POST',
@@ -132,7 +184,7 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
       return this.getSecretMetadata(fullName);
     }
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to register secret in Secret Manager (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('registerSecret', response.status);
     }
     const body = await response.json() as { name?: string; labels?: Record<string, string>; createTime?: string };
     return {
@@ -145,7 +197,16 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async readSecretVersion(resourceName: string): Promise<string> {
     this.assertProjectScopedName(resourceName);
-    return this.paymentSecretManager.readSecretVersion(resourceName);
+    try {
+      return await this.paymentSecretManager.readSecretVersion(resourceName);
+    } catch (err) {
+      if (err instanceof ScmeError) throw err;
+      throw new ScmeError(
+        'SCME_SECRET_MANAGER_ERROR',
+        'Secret Manager version could not be retrieved (missing, disabled, destroyed, or inaccessible).',
+        502
+      );
+    }
   }
 
   async addSecretVersion(secretName: string, value: string): Promise<string> {
@@ -168,7 +229,8 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
     const secretId = secretName.split('/secrets/')[1];
     buildCanonicalScmeSecretName(this.projectId, secretId);
 
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'addSecretVersion',
       `https://secretmanager.googleapis.com/v1/${secretName}:addVersion`,
       {
         method: 'POST',
@@ -182,7 +244,7 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
       }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to create secret version (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('addSecretVersion', response.status);
     }
     const result = await response.json() as { name?: string };
     const versionPrefix = `${secretName}/versions/`;
@@ -194,12 +256,13 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async listSecretVersions(secretName: string): Promise<SecretManagerVersionMetadata[]> {
     this.assertProjectScopedName(secretName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'listSecretVersions',
       `https://secretmanager.googleapis.com/v1/${secretName}/versions`,
       { headers: { Authorization: `Bearer ${await this.tokens.getAccessToken()}` } }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to list secret versions (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('listSecretVersions', response.status);
     }
     const body = await response.json() as {
       versions?: Array<{ name: string; state: SecretManagerVersionState; createTime: string; destroyTime?: string }>;
@@ -215,12 +278,13 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async getVersionState(versionName: string): Promise<SecretManagerVersionMetadata> {
     this.assertProjectScopedName(versionName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'getVersionState',
       `https://secretmanager.googleapis.com/v1/${versionName}`,
       { headers: { Authorization: `Bearer ${await this.tokens.getAccessToken()}` } }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to inspect secret version state (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('getVersionState', response.status);
     }
     const body = await response.json() as {
       name: string;
@@ -239,7 +303,8 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async disableSecretVersion(versionName: string): Promise<SecretManagerVersionMetadata> {
     this.assertProjectScopedName(versionName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'disableSecretVersion',
       `https://secretmanager.googleapis.com/v1/${versionName}:disable`,
       {
         method: 'POST',
@@ -247,7 +312,29 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
       }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to disable secret version (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('disableSecretVersion', response.status);
+    }
+    const body = await response.json() as { name: string; state: SecretManagerVersionState; createTime: string };
+    return {
+      name: body.name,
+      versionNumber: Number(body.name.split('/versions/')[1] || 0),
+      state: body.state,
+      createTime: body.createTime
+    };
+  }
+
+  async enableSecretVersion(versionName: string): Promise<SecretManagerVersionMetadata> {
+    this.assertProjectScopedName(versionName);
+    const response = await this.executeProviderFetch(
+      'enableSecretVersion',
+      `https://secretmanager.googleapis.com/v1/${versionName}:enable`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${await this.tokens.getAccessToken()}` }
+      }
+    );
+    if (!response.ok) {
+      throw mapSecretManagerHttpError('enableSecretVersion', response.status);
     }
     const body = await response.json() as { name: string; state: SecretManagerVersionState; createTime: string };
     return {
@@ -260,7 +347,8 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async destroySecretVersion(versionName: string): Promise<SecretManagerVersionMetadata> {
     this.assertProjectScopedName(versionName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'destroySecretVersion',
       `https://secretmanager.googleapis.com/v1/${versionName}:destroy`,
       {
         method: 'POST',
@@ -268,7 +356,7 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
       }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to destroy secret version (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('destroySecretVersion', response.status);
     }
     const body = await response.json() as {
       name: string;
@@ -287,12 +375,13 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async getSecretMetadata(secretName: string): Promise<SecretManagerSecretMetadata> {
     this.assertProjectScopedName(secretName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'getSecretMetadata',
       `https://secretmanager.googleapis.com/v1/${secretName}`,
       { headers: { Authorization: `Bearer ${await this.tokens.getAccessToken()}` } }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to read secret metadata (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('getSecretMetadata', response.status);
     }
     const body = await response.json() as { name: string; labels?: Record<string, string>; createTime: string };
     return {
@@ -305,12 +394,13 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
 
   async getIamPolicy(secretName: string): Promise<SecretManagerIamBinding[]> {
     this.assertProjectScopedName(secretName);
-    const response = await this.fetchImpl(
+    const response = await this.executeProviderFetch(
+      'getIamPolicy',
       `https://secretmanager.googleapis.com/v1/${secretName}:getIamPolicy`,
       { headers: { Authorization: `Bearer ${await this.tokens.getAccessToken()}` } }
     );
     if (!response.ok) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', `Failed to read secret IAM policy (${response.status}).`, 502);
+      throw mapSecretManagerHttpError('getIamPolicy', response.status);
     }
     const body = await response.json() as { bindings?: SecretManagerIamBinding[] };
     return body.bindings || [];
@@ -335,6 +425,61 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
       unexpectedMembers,
       bindings
     };
+  }
+}
+
+/**
+ * Fail-closed adapter used when SCME_GCP_PROJECT_ID / GCP_PROJECT_ID is not configured.
+ * Allows local metadata/vault operation without hardcoding a cloud project ID while
+ * rejecting any live Google Secret Manager call clearly.
+ */
+export class UnconfiguredScmeSecretManagerAdapter implements ScmeSecretManagerClient {
+  public readonly projectId = '';
+
+  private failClosed(operation: string): never {
+    throw new ScmeError(
+      'SCME_CONFIGURATION_INVALID',
+      `Google Secret Manager is not configured (set SCME_GCP_PROJECT_ID and SCME_SECRET_MANAGER_ENABLED=true) for '${operation}'.`,
+      503
+    );
+  }
+
+  async registerSecret(): Promise<SecretManagerSecretMetadata> {
+    return this.failClosed('registerSecret');
+  }
+  async addSecretVersion(): Promise<string> {
+    return this.failClosed('addSecretVersion');
+  }
+  async readSecretVersion(): Promise<string> {
+    return this.failClosed('readSecretVersion');
+  }
+  async listSecretVersions(): Promise<SecretManagerVersionMetadata[]> {
+    return this.failClosed('listSecretVersions');
+  }
+  async getVersionState(): Promise<SecretManagerVersionMetadata> {
+    return this.failClosed('getVersionState');
+  }
+  async disableSecretVersion(): Promise<SecretManagerVersionMetadata> {
+    return this.failClosed('disableSecretVersion');
+  }
+  async enableSecretVersion(): Promise<SecretManagerVersionMetadata> {
+    return this.failClosed('enableSecretVersion');
+  }
+  async destroySecretVersion(): Promise<SecretManagerVersionMetadata> {
+    return this.failClosed('destroySecretVersion');
+  }
+  async getSecretMetadata(): Promise<SecretManagerSecretMetadata> {
+    return this.failClosed('getSecretMetadata');
+  }
+  async getIamPolicy(): Promise<SecretManagerIamBinding[]> {
+    return this.failClosed('getIamPolicy');
+  }
+  async verifyLeastPrivilegeIam(): Promise<{
+    compliant: boolean;
+    unexpectedMembers: string[];
+    bindings: SecretManagerIamBinding[];
+  }> {
+    return this.failClosed('verifyLeastPrivilegeIam');
   }
 }
 
@@ -446,6 +591,19 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
       throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cannot disable a destroyed secret version.', 400);
     }
     found.meta.state = 'DISABLED';
+    return { ...found.meta };
+  }
+
+  async enableSecretVersion(versionName: string): Promise<SecretManagerVersionMetadata> {
+    const [secretName] = versionName.split('/versions/');
+    const found = this.versions.get(secretName)?.find(v => v.meta.name === versionName);
+    if (!found) {
+      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Secret version not found.', 404);
+    }
+    if (found.meta.state === 'DESTROYED') {
+      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cannot enable a destroyed secret version.', 400);
+    }
+    found.meta.state = 'ENABLED';
     return { ...found.meta };
   }
 

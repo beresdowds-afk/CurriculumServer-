@@ -382,6 +382,62 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   );
 
   router.post(
+    '/credentials/:id/resume',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsManage, 'scme_credential_resume'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const credential = await service.resumeCredential(
+          req.params.id,
+          req.body?.reason || 'Resumed via CS-SCME administration plane',
+          actor
+        );
+        res.json({ success: true, data: credential });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/credentials/:id/dependencies',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRead, 'scme_credential_dependencies_read', 'scme_dependency'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const data = service.listDependencies(actor, { credentialId: req.params.id });
+        res.json({ success: true, data });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/credentials/:id/dependencies',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsManage, 'scme_credential_dependency_register', 'scme_dependency'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const record = await service.registerDependency(
+          {
+            credentialId: req.params.id,
+            consumingService: String(req.body?.consumingService || ''),
+            workloadIdentity: req.body?.workloadIdentity ?? null,
+            dependencyType: req.body?.dependencyType,
+            criticality: req.body?.criticality,
+            notes: req.body?.notes ?? null
+          },
+          actor
+        );
+        res.status(201).json({ success: true, data: record });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
     '/credentials/:id/revoke',
     requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRevoke, 'scme_credential_revoke'),
     async (req: Request, res: Response) => {
@@ -443,6 +499,14 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
           'SCME_SERVICE_AUTH_FAILED',
           'Missing Bearer Google OIDC identity token on /api/v1/scme/access/authorize.',
           401
+        );
+      }
+
+      if (!service.config.serviceAudience) {
+        throw new ScmeError(
+          'SCME_CONFIGURATION_INVALID',
+          'SCME_SERVICE_AUDIENCE is not configured for service-to-service OIDC verification.',
+          503
         );
       }
 
@@ -565,7 +629,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
       'scme_approval_issue',
       'scme_approval'
     ),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
         const approval = service.issueApproval(
@@ -588,6 +652,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
           },
           actor
         );
+        await service.flushPersistence();
         res.status(201).json({ success: true, data: approval });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -595,7 +660,20 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     }
   );
 
-  // 6. Integrations, Access Policies, Rotation Policies, Audit & Security Alerts
+  // 6. Integrations, Access Policies, Rotation Policies, Expiry Monitoring, Audit & Access Events
+  router.get(
+    '/expiry-monitoring',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsRead, 'scme_expiry_monitoring_read', 'scme_credential'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({ success: true, data: service.getExpiryMonitoringSummary(actor) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
   router.get(
     '/integrations',
     requireScmePermission(
@@ -616,10 +694,11 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   router.post(
     '/integrations',
     requireScmePermission(PLATFORM_PERMISSIONS.scmeIntegrationsManage, 'scme_integration_register', 'scme_integration'),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
         const record = service.registerIntegration(req.body, actor);
+        await service.flushPersistence();
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -647,10 +726,11 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   router.post(
     '/access-policies',
     requireScmePermission(PLATFORM_PERMISSIONS.scmePoliciesManage, 'scme_access_policy_create', 'scme_policy'),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
         const record = service.createAccessPolicy(req.body, actor, req.body?.piamApproval);
+        await service.flushPersistence();
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -678,10 +758,11 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
   router.post(
     '/rotation-policies',
     requireScmePermission(PLATFORM_PERMISSIONS.scmePoliciesManage, 'scme_rotation_policy_create', 'scme_policy'),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
         const record = service.createRotationPolicy(req.body, actor, req.body?.piamApproval);
+        await service.flushPersistence();
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -697,6 +778,27 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
         const actor = extractVerifiedPlatformActorContext(req);
         const limit = Number(req.query.limit || 100);
         res.json({ success: true, data: service.listAuditEvents(actor, limit) });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/access-events',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeAuditRead, 'scme_access_events_read', 'scme_audit'),
+    (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        res.json({
+          success: true,
+          data: service.listAccessEvents(actor, {
+            credentialId: req.query.credentialId as string | undefined,
+            outcome: req.query.outcome as string | undefined,
+            tenantId: req.query.tenantId as string | undefined,
+            limit: req.query.limit ? Number(req.query.limit) : 100
+          })
+        });
       } catch (err) {
         handleScmeError(res, err, req);
       }

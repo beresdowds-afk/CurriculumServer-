@@ -8440,6 +8440,11 @@ app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
 const scmeService = new ScmeService({ getPool: getOptionalPool });
+if (postgresRuntime.configured) {
+  void scmeService.initializeFromDatabase().catch(err => {
+    console.warn('[CS-SCME] Startup PostgreSQL hydration skipped:', err instanceof Error ? err.message : 'unavailable');
+  });
+}
 app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
 
 // -------------------------------------------------------------

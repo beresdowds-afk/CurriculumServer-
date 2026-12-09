@@ -63,6 +63,7 @@ export type ScmeLifecycleStage =
   | 'ROTATE'
   | 'ROLLBACK'
   | 'SUSPEND'
+  | 'RESUME'
   | 'REVOKE'
   | 'RETIRE';
 
@@ -233,6 +234,71 @@ export interface ScmeSecurityAlertRecord {
   createdAt: string;
 }
 
+export interface ScmeCredentialDependencyRecord {
+  id: string;
+  credentialId: string;
+  consumingService: string;
+  workloadIdentity: string | null;
+  dependencyType: 'runtime_service' | 'scheduled_job' | 'webhook_receiver' | 'integration_adapter' | 'database_connector';
+  criticality: 'low' | 'medium' | 'high' | 'critical';
+  environment: ScmeEnvironment;
+  tenantId: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  notes?: string | null;
+  registeredBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScmeAccessEventRecord {
+  id: string;
+  credentialId: string | null;
+  credentialName: string | null;
+  actorIdentity: string;
+  workloadIdentity: string | null;
+  consumingService: string | null;
+  operation: string;
+  outcome: 'ALLOWED' | 'DENIED' | 'FAILED' | 'ALERT';
+  denialReason: string | null;
+  environment: ScmeEnvironment;
+  tenantId: string | null;
+  correlationId: string;
+  piamApprovalId: string | null;
+  redactedMetadata: Record<string, string | number | boolean | null>;
+  createdAt: string;
+}
+
+export interface ScmeExpiryMonitoringItem {
+  credentialId: string;
+  credentialName: string;
+  displayName: string;
+  environment: ScmeEnvironment;
+  ownerClassification: ScmeOwnerClassification;
+  tenantId: string | null;
+  status: ScmeCredentialStatus;
+  expiresAt: string | null;
+  lastRotatedAt: string | null;
+  rotationIntervalDays: number | null;
+  nextRotationDueAt: string | null;
+  healthState: 'healthy' | 'expiring_soon' | 'expired' | 'rotation_due' | 'suspended' | 'revoked' | 'unvalidated';
+  daysUntilExpiry: number | null;
+  daysUntilRotationDue: number | null;
+  dependencyCount: number;
+}
+
+export interface ScmeExpiryMonitoringSummary {
+  evaluatedAt: string;
+  expiryWarningDays: number;
+  expiredCount: number;
+  expiringSoonCount: number;
+  rotationDueCount: number;
+  healthyCount: number;
+  suspendedCount: number;
+  revokedCount: number;
+  items: ScmeExpiryMonitoringItem[];
+}
+
 export interface ScmeActorContext {
   actorId: string;
   actorRole: string;
@@ -258,6 +324,8 @@ export interface ScmePiamApprovalContext {
   expiresAt: string;
   justification?: string;
   emergencyOverride?: boolean;
+  status?: 'verified' | 'consumed' | 'expired';
+  consumedAt?: string | null;
 }
 
 export interface ScmeDashboardSummary {
@@ -267,6 +335,11 @@ export interface ScmeDashboardSummary {
   activeIntegrations: number;
   accessPoliciesCount: number;
   rotationPoliciesCount: number;
+  pendingApprovalsCount: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  rotationDueCount: number;
+  totalDependenciesCount: number;
   openSecurityAlerts: number;
   overallReadiness: 'ready' | 'degraded' | 'not_ready';
   evaluatedAt: string;
@@ -326,14 +399,15 @@ export interface ScmeReadinessComponent {
 
 export interface ScmeReadinessReport {
   service: 'curriculum-scme';
-  runtimeServiceAccount: string;
-  gcpProjectId: string;
-  gcpRegion: string;
+  runtimeServiceAccount: string | null;
+  gcpProjectId: string | null;
+  gcpRegion: string | null;
   overallStatus: 'ready' | 'degraded' | 'not_ready';
   evaluatedAt: string;
   components: {
     localVault: ScmeReadinessComponent;
     cloudKms: ScmeReadinessComponent;
+    auditSigningKms: ScmeReadinessComponent;
     secretManager: ScmeReadinessComponent;
     piamAdapter: ScmeReadinessComponent;
     auditLedger: ScmeReadinessComponent;

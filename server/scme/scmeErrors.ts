@@ -31,7 +31,8 @@ export type ScmeErrorCode =
   | 'SCME_ROLLBACK_UNAVAILABLE'
   | 'SCME_ONE_TIME_SECRET_ALREADY_CONSUMED'
   | 'SCME_SERVICE_AUTH_FAILED'
-  | 'SCME_WORKLOAD_UNAUTHORIZED';
+  | 'SCME_WORKLOAD_UNAUTHORIZED'
+  | 'SCME_PERSISTENCE_ERROR';
 
 export class ScmeError extends Error {
   public readonly code: ScmeErrorCode;

@@ -8,14 +8,31 @@
 
 export interface ScmeReadinessData {
   service: 'curriculum-scme';
-  runtimeServiceAccount: string;
-  gcpProjectId: string;
-  gcpRegion: string;
+  runtimeServiceAccount: string | null;
+  gcpProjectId: string | null;
+  gcpRegion: string | null;
   overallStatus: 'ready' | 'degraded' | 'not_ready';
   evaluatedAt: string;
   components: Record<string, { status: 'ready' | 'degraded' | 'not_configured'; detail: string }>;
   integrationsRegistered: number;
   activeCredentials: number;
+}
+
+export interface ScmeDashboardSummaryData {
+  totalCredentials: number;
+  byStatus: Record<string, number>;
+  byEnvironment: Record<string, number>;
+  activeIntegrations: number;
+  accessPoliciesCount: number;
+  rotationPoliciesCount: number;
+  pendingApprovalsCount: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  rotationDueCount: number;
+  totalDependenciesCount: number;
+  openSecurityAlerts: number;
+  overallReadiness: 'ready' | 'degraded' | 'not_ready';
+  evaluatedAt: string;
 }
 
 export interface ScmeCredentialItem {
@@ -31,6 +48,7 @@ export interface ScmeCredentialItem {
   environment: 'DEVELOPMENT' | 'STAGING' | 'PRODUCTION';
   storageBackend: string;
   secretResourceRef: string;
+  kmsKeyResource?: string | null;
   activeVersionId: string | null;
   activeVersionNumber: number;
   previousVersionId: string | null;
@@ -64,6 +82,24 @@ export interface ScmeVersionItem {
   activatedAt: string | null;
   retiredAt: string | null;
   overlapExpiresAt: string | null;
+  validationSummary?: string | null;
+}
+
+export interface ScmeDependencyItem {
+  id: string;
+  credentialId: string;
+  consumingService: string;
+  workloadIdentity: string | null;
+  dependencyType: string;
+  criticality: 'low' | 'medium' | 'high' | 'critical';
+  environment: string;
+  tenantId: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  notes?: string | null;
+  registeredBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ScmeOperationItem {
@@ -79,6 +115,22 @@ export interface ScmeOperationItem {
   completedAt: string | null;
   summary: string;
   errorCode: string | null;
+}
+
+export interface ScmeApprovalItem {
+  approvalId: string;
+  approverId: string;
+  approverRole?: string;
+  requesterId: string;
+  operationType?: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation';
+  targetCredentialId?: string;
+  mfaVerified: boolean;
+  approvedAt: string;
+  expiresAt: string;
+  justification?: string;
+  emergencyOverride?: boolean;
+  status?: 'verified' | 'consumed' | 'expired';
+  consumedAt?: string | null;
 }
 
 export interface ScmeAccessPolicyItem {
@@ -152,6 +204,53 @@ export interface ScmeAuditEventItem {
   entryHash?: string;
 }
 
+export interface ScmeAccessEventItem {
+  id: string;
+  credentialId: string | null;
+  credentialName: string | null;
+  actorIdentity: string;
+  workloadIdentity: string | null;
+  consumingService: string | null;
+  operation: string;
+  outcome: 'ALLOWED' | 'DENIED' | 'FAILED' | 'ALERT';
+  denialReason: string | null;
+  environment: string;
+  tenantId: string | null;
+  correlationId: string;
+  piamApprovalId: string | null;
+  createdAt: string;
+}
+
+export interface ScmeExpiryMonitoringItemData {
+  credentialId: string;
+  credentialName: string;
+  displayName: string;
+  environment: string;
+  ownerClassification: string;
+  tenantId: string | null;
+  status: string;
+  expiresAt: string | null;
+  lastRotatedAt: string | null;
+  rotationIntervalDays: number | null;
+  nextRotationDueAt: string | null;
+  healthState: 'healthy' | 'expiring_soon' | 'expired' | 'rotation_due' | 'suspended' | 'revoked' | 'unvalidated';
+  daysUntilExpiry: number | null;
+  daysUntilRotationDue: number | null;
+  dependencyCount: number;
+}
+
+export interface ScmeExpiryMonitoringData {
+  evaluatedAt: string;
+  expiryWarningDays: number;
+  expiredCount: number;
+  expiringSoonCount: number;
+  rotationDueCount: number;
+  healthyCount: number;
+  suspendedCount: number;
+  revokedCount: number;
+  items: ScmeExpiryMonitoringItemData[];
+}
+
 async function scmeFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = typeof window !== 'undefined' ? window.sessionStorage.getItem('curriculum_admin_token') : null;
   const headers: Record<string, string> = {
@@ -175,14 +274,19 @@ async function scmeFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const scmeClient = {
   getReadiness: () => scmeFetch<ScmeReadinessData>('/readiness'),
+  getDashboard: () => scmeFetch<ScmeDashboardSummaryData>('/dashboard'),
+  getExpiryMonitoring: () => scmeFetch<ScmeExpiryMonitoringData>('/expiry-monitoring'),
   listCredentials: (params?: Record<string, string>) => {
     const qs = params ? `?${new URLSearchParams(params).toString()}` : '';
     return scmeFetch<ScmeCredentialItem[]>(`/credentials${qs}`);
   },
   getCredentialDetail: (id: string) =>
-    scmeFetch<{ credential: ScmeCredentialItem; versions: ScmeVersionItem[]; recentOperations: ScmeOperationItem[] }>(
-      `/credentials/${encodeURIComponent(id)}`
-    ),
+    scmeFetch<{
+      credential: ScmeCredentialItem;
+      versions: ScmeVersionItem[];
+      recentOperations: ScmeOperationItem[];
+      dependencies: ScmeDependencyItem[];
+    }>(`/credentials/${encodeURIComponent(id)}`),
   registerCredential: (payload: Record<string, unknown>) =>
     scmeFetch<{ credential: ScmeCredentialItem; version: ScmeVersionItem; operation: ScmeOperationItem }>(
       '/credentials',
@@ -208,8 +312,13 @@ export const scmeClient = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
-  suspendCredential: (id: string, reason: string) =>
+  suspendCredential: (id: string, reason: string, piamApproval?: Record<string, unknown>) =>
     scmeFetch<ScmeCredentialItem>(`/credentials/${encodeURIComponent(id)}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, piamApproval })
+    }),
+  resumeCredential: (id: string, reason: string) =>
+    scmeFetch<ScmeCredentialItem>(`/credentials/${encodeURIComponent(id)}/resume`, {
       method: 'POST',
       body: JSON.stringify({ reason })
     }),
@@ -218,12 +327,27 @@ export const scmeClient = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  listDependencies: (credentialId: string) =>
+    scmeFetch<ScmeDependencyItem[]>(`/credentials/${encodeURIComponent(credentialId)}/dependencies`),
+  registerDependency: (credentialId: string, payload: Record<string, unknown>) =>
+    scmeFetch<ScmeDependencyItem>(`/credentials/${encodeURIComponent(credentialId)}/dependencies`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listApprovals: () => scmeFetch<ScmeApprovalItem[]>('/approvals'),
+  issueApproval: (payload: Record<string, unknown>) =>
+    scmeFetch<ScmeApprovalItem>('/approvals', { method: 'POST', body: JSON.stringify(payload) }),
   listIntegrations: () => scmeFetch<ScmeIntegrationItem[]>('/integrations'),
+  registerIntegration: (payload: Record<string, unknown>) =>
+    scmeFetch<ScmeIntegrationItem>('/integrations', { method: 'POST', body: JSON.stringify(payload) }),
   listAccessPolicies: () => scmeFetch<ScmeAccessPolicyItem[]>('/access-policies'),
   createAccessPolicy: (payload: Record<string, unknown>) =>
     scmeFetch<ScmeAccessPolicyItem>('/access-policies', { method: 'POST', body: JSON.stringify(payload) }),
   listRotationPolicies: () => scmeFetch<ScmeRotationPolicyItem[]>('/rotation-policies'),
+  createRotationPolicy: (payload: Record<string, unknown>) =>
+    scmeFetch<ScmeRotationPolicyItem>('/rotation-policies', { method: 'POST', body: JSON.stringify(payload) }),
   listAuditEvents: (limit = 100) => scmeFetch<ScmeAuditEventItem[]>(`/audit-events?limit=${limit}`),
+  listAccessEvents: (limit = 100) => scmeFetch<ScmeAccessEventItem[]>(`/access-events?limit=${limit}`),
   listSecurityAlerts: () => scmeFetch<ScmeSecurityAlertItem[]>('/security-alerts'),
   listOperations: (limit = 100) => scmeFetch<ScmeOperationItem[]>(`/operations?limit=${limit}`)
 };

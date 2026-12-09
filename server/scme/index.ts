@@ -5,5 +5,6 @@ export * from './kmsKeyManagement';
 export * from './encryptionProvider';
 export * from './secretManagerAdapter';
 export * from './credentialGenerationEngine';
+export * from './postgresScmeRepository';
 export * from './scmeService';
 export * from './scmeRoutes';
