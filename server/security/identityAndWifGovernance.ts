@@ -36,6 +36,8 @@ export const CANONICAL_CF_FRONTEND_SA =
   `cf-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_BACKEND_SA =
   `backend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_SCME_RUNTIME_SA =
+  `scme-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_GEMINI_AI_SA =
   `ais-gemini-key-896645ef4fc7445@${CANONICAL_GCP_PROJECT_NUMBER}.iam.gserviceaccount.com`;
 export const LEGACY_VERTEX_EXPRESS_SA =
@@ -153,6 +155,16 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     canonicalWorkflowPath: '.github/workflows/deploy-unified-backend.yml',
     leastPrivilegeBoundary: 'Cloud SQL client, resource-scoped Secret Manager runtime secret accessor, bucket-scoped object user, and roles/iam.serviceAccountTokenCreator on dedicated Gemini SA (ais-gemini-key-896645ef4fc7445@...); no direct Vertex AI execution role, zero IAM admin or project creation roles.',
     deletionPolicy: 'PROTECTED — canonical Unified Backend runtime identity.'
+  },
+  {
+    serviceAccountEmail: CANONICAL_SCME_RUNTIME_SA,
+    category: 'runtime',
+    lifecycleStatus: 'established_production_runtime',
+    ownedWorkload: 'Cloud Run service: curriculum-scme (Central Secrets and Credentials Management Engine)',
+    canonicalManifestPath: 'deploy/cloud-run/curriculum-scme-service.yaml',
+    canonicalWorkflowPath: null,
+    leastPrivilegeBoundary: 'Scoped Cloud SQL client for control_plane.scme_* registry, scoped Secret Manager lifecycle management for registered platform/tenant secrets, scoped Cloud KMS cryptoKeyEncrypterDecrypter on SCME key ring, logging/monitoring writers; zero IAM admin, zero frontend exposure, zero static keys.',
+    deletionPolicy: 'PROTECTED — canonical CS-SCME runtime identity (provisioned separately via approved GCP governance).'
   },
   {
     serviceAccountEmail: CANONICAL_GEMINI_AI_SA,

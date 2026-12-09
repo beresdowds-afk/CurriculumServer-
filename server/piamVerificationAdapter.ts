@@ -18,7 +18,8 @@ export const PIAM_VERIFICATION_STATUSES: readonly PiamVerificationStatus[] = [
 
 export type PiamVerificationOperation =
   | 'tenant_database_storage_provisioning'
-  | 'csiime_governed_execution';
+  | 'csiime_governed_execution'
+  | 'scme_privileged_operation';
 
 export type PiamOperationRiskClass = 'low' | 'medium' | 'high' | 'critical';
 
@@ -34,6 +35,8 @@ export type PiamGovernanceAction =
   | 'production_deployment_mutation'
   | 'payment_gateway_onboarding'
   | 'secret_rotation_privileged'
+  | 'scme_secret_revocation_emergency'
+  | 'scme_policy_mutation'
   | 'create_gcp_project'
   | 'tenant_dedicated_project_provision'
   | 'destructive_operation'
@@ -160,6 +163,24 @@ export const PIAM_OPERATION_RISK_POLICY: Readonly<Record<PiamGovernanceAction, O
     requiresMfaAssurance: true,
     maxApprovalTtlSeconds: 600,
     reason: 'Privileged platform secret rotation requires independent human PIAM approval.'
+  },
+  scme_secret_revocation_emergency: {
+    riskClass: 'critical',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 300,
+    reason: 'Permanent or emergency secret revocation strictly requires independent human PIAM approval.'
+  },
+  scme_policy_mutation: {
+    riskClass: 'high',
+    requiresHumanPiamApproval: true,
+    requiresSeparationOfDuties: true,
+    requiresSingleUseConsumption: true,
+    requiresMfaAssurance: true,
+    maxApprovalTtlSeconds: 600,
+    reason: 'Modifying CS-SCME workload credential access policies requires independent human PIAM approval.'
   },
   create_gcp_project: {
     riskClass: 'critical',
@@ -352,7 +373,11 @@ export function validatePiamVerificationRequest(request: PiamVerificationRequest
   if (!request.contractHash || !/^[0-9a-f]{64}$/i.test(request.contractHash)) {
     errors.push('PIAM_CONTRACT_HASH_INVALID');
   }
-  if (request.operation !== 'tenant_database_storage_provisioning' && request.operation !== 'csiime_governed_execution') {
+  if (
+    request.operation !== 'tenant_database_storage_provisioning' &&
+    request.operation !== 'csiime_governed_execution' &&
+    request.operation !== 'scme_privileged_operation'
+  ) {
     errors.push('PIAM_OPERATION_INVALID');
   }
   if (!request.contract || typeof request.contract !== 'object') {

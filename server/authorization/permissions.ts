@@ -265,7 +265,19 @@ export const PERMISSIONS = {
 
   // CS-TAME Traffic Visibility (Tenant Read-Only; Platform Admin remains strictly super_admin)
   trafficSummaryRead: 'traffic.summary.read',
-  trafficPoliciesRead: 'traffic.policies.read'
+  trafficPoliciesRead: 'traffic.policies.read',
+
+  // CS-SCME — Central Secrets & Credentials Management Engine
+  scmeCredentialsRead: 'scme.credentials.read',
+  scmeCredentialsRegister: 'scme.credentials.register',
+  scmeCredentialsManage: 'scme.credentials.manage',
+  scmeCredentialsAccess: 'scme.credentials.access',
+  scmeCredentialsRotate: 'scme.credentials.rotate',
+  scmeCredentialsRevoke: 'scme.credentials.revoke',
+  scmeCredentialsApprove: 'scme.credentials.approve',
+  scmePoliciesManage: 'scme.policies.manage',
+  scmeAuditRead: 'scme.audit.read',
+  scmeIntegrationsManage: 'scme.integrations.manage'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];

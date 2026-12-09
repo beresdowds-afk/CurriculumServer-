@@ -1,0 +1,991 @@
+MASTER ENGINEERING PROMPT
+
+BUILD AND INTEGRATE CS-SCME — CENTRAL SECRETS AND CREDENTIALS MANAGEMENT ENGINE
+
+Curriculum Server Platform
+
+Act as the Principal Security Architect, Senior Backend Engineer, Cloud Security Engineer, Database Architect and DevSecOps Engineer responsible for implementing CS-SCME within the existing Curriculum Server platform.
+
+Your assignment is to inspect, engineer, implement, test and integrate:
+
+CS-SCME — Secrets and Credentials Management Engine
+
+CS-SCME will become the central security service responsible for managing the lifecycle, governance, protection, access and rotation of secrets and credentials used throughout the Curriculum Server ecosystem.
+
+This is a production platform implementation, not a prototype.
+
+Do not create a separate demonstration application, mock security service or parallel infrastructure.
+
+Work directly within the existing Curriculum Server repository.
+
+---
+
+1. PRIMARY ENGINEERING OBJECTIVE
+
+Build CS-SCME as a centrally governed, independently deployable platform security service integrated into the existing Curriculum Server Administration Plane and Unified Backend.
+
+CS-SCME must provide a common security interface through which authorised platform applications, backend services, infrastructure services and tenant provisioning workflows can securely manage and access their required credentials.
+
+The implementation must eliminate unnecessary duplication of:
+
+- Secret storage.
+- Credential encryption.
+- Credential generation.
+- Credential registration.
+- Credential ownership management.
+- Secret access authorization.
+- Credential rotation.
+- Credential revocation.
+- Credential audit logging.
+- Credential lifecycle governance.
+
+CS-SCME must reuse existing infrastructure wherever possible.
+
+The architectural principle is:
+
+REUSE EXISTING IMPLEMENTATIONS → EXTEND EXISTING SERVICES → BUILD ONLY GENUINELY MISSING CAPABILITIES.
+
+Do not rewrite functioning components merely to give them new names.
+
+2. MANDATORY REPOSITORY-FIRST INVESTIGATION
+
+Before changing any file, inspect the actual repository and establish the current implementation state.
+
+Investigate at minimum:
+
+A. Existing cryptographic infrastructure:
+
+- server/storageAndDatabaseManager.ts
+- ServerSecretVault
+- STORAGE_VAULT_KEYS
+- STORAGE_VAULT_ACTIVE_KEY_ID
+
+B. Existing messaging credential infrastructure:
+
+- server/messaging/
+- server/messaging/secretVault.ts, if present
+- server/messaging/cmagRoutes.ts, if present
+- server/messaging/providerConfigService.ts, if present
+- CMAG database migration 040
+- control_plane.cmag_provider_configs
+- encrypted_credentials
+- encrypted_webhook_secret
+
+C. Existing cloud secret management:
+
+- server/paymentProviderProvisioning.ts
+- GoogleSecretManager
+- GoogleRuntimeTokenProvider
+- SecretManager interface
+- paymentProviderSecretName()
+
+D. Existing authentication and authorization:
+
+- server/authorization/
+- platformAdminGoogleSsoService.ts
+- Central IAM permission registry
+- PIAM approval workflows
+- service-to-service authentication
+- runtime identity configuration
+
+E. Existing audit infrastructure:
+
+- server/services/
+- src/services/tamperEvidentAuditService.ts, if present
+- control-plane audit tables
+- immutable audit triggers
+
+F. Existing platform services:
+
+- unified-backend
+- curriculum-server
+- curriculum-flow
+- CMAG
+- payment provider provisioning
+- AI Gateway
+- Domain Manager
+- Database provisioning
+- Provisioning Orchestrator
+- CS-IIME
+
+G. Existing administrative interfaces:
+
+- Administration Plane
+- platform security dashboard
+- platform configuration interfaces
+- service registry
+- application registry
+
+H. Existing database architecture:
+
+- control_plane schema
+- production schema
+- database migration numbering and ordering
+- database access policies
+- existing credential metadata structures.
+
+Inspect actual imports, call sites, service registrations, route registrations, database migrations and tests.
+
+Do not assume a file or service exists simply because it appears in an architectural document.
+
+Produce an implementation inventory identifying:
+
+1. Existing and reusable implementations.
+2. Existing implementations requiring extension.
+3. Missing implementations requiring new files.
+4. Existing integrations requiring migration.
+5. Potential conflicts and backward-compatibility risks.
+
+Do not start implementation until this inventory is established.
+
+3. ARCHITECTURAL POSITIONING
+
+CS-SCME must be an independent central platform security service.
+
+Recommended service identity:
+
+curriculum-scme
+
+Recommended source directory:
+
+server/scme/
+
+Recommended internal API prefix:
+
+/api/v1/scme/
+
+Recommended runtime service identity:
+
+scme-runtime
+
+Use the existing project, deployment region, database, IAM and Cloud Run architecture.
+
+Do not invent a new GCP project.
+
+Do not create a new database instance merely for CS-SCME.
+
+Reuse the existing central PostgreSQL control-plane database and Google Cloud Secret Manager.
+
+Use Cloud KMS for managed cryptographic key protection where appropriate.
+
+CS-SCME must not become a general-purpose infrastructure execution service.
+
+Its responsibility is credential security and lifecycle governance.
+
+4. EXISTING IMPLEMENTATIONS THAT MUST BE REUSED
+
+4.1 ServerSecretVault
+
+Reuse the existing ServerSecretVault implementation in:
+
+server/storageAndDatabaseManager.ts
+
+It already provides AES-256-GCM encryption and decryption, random initialization vectors, authentication tags, key identifiers and versioned encryption envelopes.
+
+Do not create another independent AES encryption implementation.
+
+Extract or refactor the existing implementation into an appropriately shared security module while preserving existing imports and compatibility.
+
+Extend it with:
+
+- Managed key lifecycle.
+- Cloud KMS-backed key protection.
+- Key version identification.
+- Controlled key rotation.
+- Re-encryption migration support.
+- Key retirement procedures.
+- Cryptographic configuration validation.
+
+Never place plaintext master encryption keys in source code or GitHub.
+
+Never log encryption keys or decrypted credential material.
+
+4.2 GoogleSecretManager
+
+Reuse the existing GoogleSecretManager and GoogleRuntimeTokenProvider implementations in:
+
+server/paymentProviderProvisioning.ts
+
+Generalise their interfaces so they support platform-wide secret management instead of payment-provider-specific operations only.
+
+Preserve payment provisioning compatibility.
+
+Support:
+
+- Secret registration.
+- Secret retrieval.
+- Secret version creation.
+- Secret version enumeration.
+- Version state verification.
+- Version disablement.
+- Controlled destruction.
+- Secret metadata retrieval.
+- IAM policy verification.
+- Access validation.
+- Secret lifecycle operations.
+
+Do not weaken existing tenant-specific payment secret naming restrictions.
+
+4.3 CMAG
+
+Reuse existing CMAG functionality and its database structures.
+
+Do not duplicate:
+
+control_plane.cmag_provider_configs
+control_plane.cmag_provider_health
+control_plane.cmag_platform_config
+
+Preserve existing encrypted messaging credentials and webhook secrets.
+
+Integrate CMAG with CS-SCME through controlled credential references and authorised access interfaces.
+
+CMAG must continue to own messaging-specific delivery and provider configuration.
+
+CS-SCME must govern credential security.
+
+4.4 Central IAM and PIAM
+
+Reuse existing administrator authentication, Central IAM and PIAM.
+
+Do not create a separate super-admin authentication system.
+
+Do not create an independent administrator database.
+
+Do not bypass existing privileged approval workflows.
+
+4.5 Existing audit infrastructure
+
+Reuse the existing tamper-evident audit service and immutable audit infrastructure.
+
+Extend it for CS-SCME events.
+
+Do not create a competing audit system.
+
+5. NEW MODULES TO IMPLEMENT
+
+Create only modules that are genuinely missing after repository inspection.
+
+Recommended module structure:
+
+server/scme/
+index.ts
+scmeService.ts
+scmeRoutes.ts
+scmeConfig.ts
+
+credentialRegistry.ts
+credentialClassification.ts
+credentialOwnership.ts
+credentialAccessGateway.ts
+credentialAuthorization.ts
+
+credentialLifecycleEngine.ts
+credentialGenerationEngine.ts
+credentialRotationEngine.ts
+credentialRevocationEngine.ts
+
+secretManagerAdapter.ts
+encryptionProvider.ts
+kmsKeyManagement.ts
+
+credentialSecurityMonitor.ts
+credentialAuditService.ts
+credentialReadinessEngine.ts
+
+scmeContracts.ts
+scmeTypes.ts
+scmeErrors.ts
+
+These are proposed names, not permission to create duplicate implementations.
+
+If equivalent modules already exist, extend and reuse them.
+
+6. CENTRAL CREDENTIAL REGISTRY
+
+Implement a central registry that records the metadata and lifecycle of managed credentials.
+
+Every registered credential must have:
+
+- Unique credential ID.
+- Credential name.
+- Credential type.
+- Secret resource reference.
+- Owner classification.
+- Owner identifier.
+- Consuming application or service.
+- Environment.
+- Provider.
+- Creation timestamp.
+- Current version reference.
+- Credential status.
+- Rotation policy.
+- Last verification timestamp.
+- Expiry information where applicable.
+- Creation identity.
+- Last modification identity.
+
+Supported ownership classifications:
+
+1. PLATFORM
+2. APPLICATION
+3. TENANT
+4. INFRASTRUCTURE
+5. INTEGRATION
+
+Supported environments:
+
+- DEVELOPMENT
+- STAGING
+- PRODUCTION
+
+Supported credential types should include:
+
+- API keys.
+- OAuth client secrets.
+- OAuth access and refresh tokens.
+- Database passwords.
+- Service integration credentials.
+- Webhook signing secrets.
+- Internal signing keys.
+- Encryption keys.
+- TLS-related private key references.
+- Provider credentials.
+
+The registry must store metadata and secret references, not plaintext secret values.
+
+Enforce unique ownership and scope constraints.
+
+7. CREDENTIAL GENERATION ENGINE
+
+Implement secure generation for credentials that Curriculum Server is authorised to generate.
+
+Support:
+
+- Cryptographically secure random API secrets.
+- Internal signing secrets.
+- Database passwords.
+- Webhook signing secrets.
+- Other internally generated credentials.
+
+Use Node.js cryptographically secure random functions.
+
+Do not use Math.random().
+
+Provide configurable entropy and secret-length policies.
+
+Generated credentials must be written directly into the approved secret-storage workflow.
+
+Never display a newly generated plaintext secret again after its authorised one-time delivery.
+
+For externally issued credentials, implement secure intake rather than pretending to generate provider credentials.
+
+8. CREDENTIAL ACCESS GATEWAY
+
+Implement a central access gateway.
+
+All credential requests must be authorised against:
+
+- Workload identity.
+- Registered consuming service.
+- Credential ownership.
+- Tenant ID where applicable.
+- Environment.
+- Credential purpose.
+- Credential status.
+- IAM permissions.
+- Applicable PIAM restrictions.
+
+Reject:
+
+- Unregistered services.
+- Unauthorised workloads.
+- Cross-tenant requests.
+- Suspended credentials.
+- Revoked credentials.
+- Incorrect environment access.
+- Requests outside approved purpose.
+
+Do not expose a general endpoint that allows callers to retrieve arbitrary secrets by supplying a Secret Manager resource name.
+
+Use short-lived access credentials and authenticated service-to-service communication.
+
+Where possible, use workload identity and direct managed-secret access instead of returning plaintext secret material through additional services.
+
+Never cache decrypted credentials in shared or persistent application storage.
+
+9. CREDENTIAL LIFECYCLE ENGINE
+
+Implement the following lifecycle:
+
+DISCOVER
+↓
+REGISTER
+↓
+CLASSIFY
+↓
+ASSIGN OWNERSHIP
+↓
+STORE SECURELY
+↓
+VALIDATE
+↓
+ACTIVATE
+↓
+MONITOR
+↓
+ROTATE / SUSPEND / REVOKE
+↓
+RETIRE
+
+Each operation must be recorded and traceable.
+
+Implement idempotency for lifecycle operations.
+
+Provide failure recovery and reconciliation.
+
+Do not automatically delete existing working credentials during a failed migration or rotation.
+
+10. CREDENTIAL ROTATION ENGINE
+
+Implement controlled credential rotation.
+
+Required sequence:
+
+1. Determine current active version.
+2. Generate or securely obtain replacement.
+3. Register replacement version.
+4. Validate replacement against the external provider.
+5. Verify consuming service compatibility.
+6. Activate replacement.
+7. Confirm successful operation.
+8. Retire the old credential after the approved overlap period.
+
+Support:
+
+- Scheduled rotation.
+- Manual rotation.
+- Emergency rotation.
+- Provider-supported overlapping credentials.
+- Rollback.
+- Rotation failure alerts.
+
+Never deactivate a working credential before the replacement has been validated.
+
+Where an external provider does not support overlapping credentials, implement an explicit provider-specific transition strategy.
+
+11. CREDENTIAL REVOCATION AND EMERGENCY RESPONSE
+
+Provide controlled operations for:
+
+- Temporary suspension.
+- Permanent revocation.
+- Emergency credential replacement.
+- Compromised credential handling.
+- Consumer service notification.
+- Audit evidence preservation.
+
+A revoked credential must not become active again through an ordinary application retry.
+
+Emergency revocation should have a clearly defined authorised override policy.
+
+12. DATABASE IMPLEMENTATION
+
+Inspect the complete existing migration sequence before creating a new migration.
+
+Use the next valid migration number.
+
+Proposed tables, subject to deduplication against existing structures:
+
+control_plane.scme_credentials
+control_plane.scme_credential_owners
+control_plane.scme_access_policies
+control_plane.scme_credential_versions
+control_plane.scme_rotation_policies
+control_plane.scme_lifecycle_operations
+control_plane.scme_access_events
+control_plane.scme_approvals
+control_plane.scme_integrations
+
+Requirements:
+
+- No plaintext secrets.
+- Foreign-key integrity where appropriate.
+- Tenant ownership enforcement.
+- Restricted database grants.
+- Immutable audit records.
+- Appropriate indexes.
+- Transactional lifecycle updates.
+- Safe migration and rollback strategy.
+- Consistency with existing control-plane conventions.
+
+Map existing CMAG credentials into the registry without duplicating their secret values.
+
+Preserve existing payment-provider secret references.
+
+Do not perform destructive schema changes.
+
+13. CENTRAL IAM AND PIAM INTEGRATION
+
+Register the following permissions using the existing Central IAM permission architecture:
+
+scme.credentials.read
+scme.credentials.register
+scme.credentials.manage
+scme.credentials.access
+scme.credentials.rotate
+scme.credentials.revoke
+scme.credentials.approve
+scme.policies.manage
+scme.audit.read
+scme.integrations.manage
+
+Enforce least privilege.
+
+Runtime identities must only access credentials required by their workloads.
+
+Separate:
+
+- Credential administration.
+- Credential approval.
+- Credential consumption.
+- Credential auditing.
+
+Sensitive operations must use PIAM approval where required.
+
+The person approving a privileged operation must not automatically be the person executing it.
+
+Do not grant project-wide Secret Manager administrator permissions to ordinary application workloads.
+
+Do not create service-account keys when workload identity is available.
+
+14. PLATFORM SERVICE INTEGRATIONS
+
+Integrate CS-SCME with the following existing services where repository inspection confirms their actual implementation:
+
+A. CMAG
+Central messaging credentials and webhook secrets.
+
+B. Payment Provider Provisioning
+Paystack, Flutterwave, OPay, Interswitch and other supported payment providers.
+
+C. AI Gateway
+Gemini and other registered AI provider credentials.
+
+D. Domain Manager
+Domain registrar and DNS integration credentials.
+
+E. Database Provisioning
+Database passwords and authorised infrastructure credentials.
+
+F. Provisioning Orchestrator
+Credential provisioning and lifecycle coordination.
+
+G. CS-IIME
+Authorised infrastructure execution credentials.
+
+H. Curriculum Flow
+Provisioning-related credentials and authorised service integrations.
+
+I. Unified Backend
+Central administration, routing and authenticated internal service integration.
+
+J. Other registered platform applications
+Use the same registration and authorisation model.
+
+Do not assume every service requires CS-SCME to return plaintext credentials.
+
+Prefer narrowly scoped secret references and workload-level access where appropriate.
+
+Do not migrate all integrations in one destructive operation.
+
+Migrate and verify each integration independently.
+
+15. ADMINISTRATION PLANE INTEGRATION
+
+Add a CS-SCME security management portal to the existing Curriculum Server Administration Plane.
+
+Do not create an unrelated frontend application.
+
+Follow existing design-system components, authentication, navigation, layout and permission conventions.
+
+Create the following sections:
+
+A. SECURITY OVERVIEW
+
+- Total registered credentials.
+- Active credentials.
+- Expired credentials.
+- Credentials approaching expiry.
+- Suspended credentials.
+- Rotation failures.
+- Security alerts.
+- Service integration readiness.
+
+B. CREDENTIAL INVENTORY
+
+- Search.
+- Filter.
+- Credential classification.
+- Owner.
+- Consuming service.
+- Environment.
+- Provider.
+- Status.
+- Version metadata.
+- Last rotation.
+
+Never display plaintext credentials in the inventory.
+
+C. CREDENTIAL REGISTRATION
+
+- Register externally sourced credentials.
+- Generate internal credentials.
+- Assign ownership.
+- Select consuming service.
+- Define environment.
+- Define rotation policy.
+- Validate registration.
+
+D. ROTATION MANAGEMENT
+
+- Scheduled rotations.
+- Manual rotations.
+- Rotation history.
+- Pending approvals.
+- Failed rotations.
+- Rollback evidence.
+
+E. ACCESS POLICY MANAGEMENT
+
+- Registered workloads.
+- Permitted credential scopes.
+- Tenant isolation.
+- Environment restrictions.
+- Access history.
+
+F. SECURITY MONITORING
+
+- Unauthorised access attempts.
+- Suspicious access.
+- Credential compromise alerts.
+- Expiration warnings.
+- Failed validation.
+
+G. AUDIT AND COMPLIANCE
+
+- Credential creation history.
+- Access events.
+- Rotation records.
+- Revocation records.
+- Approval records.
+- Actor identity.
+- Timestamp.
+- Correlation ID.
+
+H. INTEGRATION REGISTRY
+
+- Registered platform applications.
+- Registered services.
+- Credential dependencies.
+- Integration readiness.
+- Last verification.
+
+All administrative controls must be permission-gated.
+
+Use confirmation workflows for sensitive actions.
+
+Do not expose plaintext secrets through frontend API responses, browser logs, telemetry or local storage.
+
+16. API IMPLEMENTATION
+
+Implement authenticated internal API endpoints following existing routing conventions.
+
+Proposed endpoints:
+
+GET    /api/v1/scme/health
+GET    /api/v1/scme/credentials
+POST   /api/v1/scme/credentials
+GET    /api/v1/scme/credentials/:id
+POST   /api/v1/scme/credentials/:id/validate
+POST   /api/v1/scme/credentials/:id/rotate
+POST   /api/v1/scme/credentials/:id/suspend
+POST   /api/v1/scme/credentials/:id/revoke
+
+GET    /api/v1/scme/integrations
+POST   /api/v1/scme/integrations
+GET    /api/v1/scme/access-policies
+POST   /api/v1/scme/access-policies
+
+GET    /api/v1/scme/rotation-policies
+POST   /api/v1/scme/rotation-policies
+
+GET    /api/v1/scme/audit-events
+GET    /api/v1/scme/security-alerts
+GET    /api/v1/scme/readiness
+
+These are proposed contracts.
+
+Adapt names and route structures to the existing API conventions.
+
+Never expose secret values through ordinary GET endpoints.
+
+17. SECURITY MONITORING AND AUDIT
+
+Integrate with the existing tamper-evident audit service.
+
+Record:
+
+- Credential registration.
+- Credential generation.
+- Credential access authorization.
+- Credential access denial.
+- Secret version creation.
+- Rotation.
+- Suspension.
+- Revocation.
+- Approval.
+- Policy modification.
+- Integration registration.
+- Security alerts.
+
+Each event should contain:
+
+- Event ID.
+- Credential ID.
+- Actor identity.
+- Workload identity where applicable.
+- Operation.
+- Outcome.
+- Timestamp.
+- Environment.
+- Tenant scope where applicable.
+- Correlation ID.
+- Approval reference where applicable.
+
+Never record plaintext credentials, access tokens, encryption keys or secret-bearing request bodies.
+
+Implement monitoring for suspicious access patterns and cross-tenant violations.
+
+18. PRODUCTION CONFIGURATION AND INFRASTRUCTURE
+
+Inspect existing infrastructure configuration before making changes.
+
+Determine the exact:
+
+- GCP project.
+- Deployment region.
+- Cloud Run service conventions.
+- Runtime service-account conventions.
+- Secret Manager configuration.
+- Cloud KMS configuration.
+- PostgreSQL connection mechanism.
+- CI/CD deployment workflow.
+
+Do not guess resource names.
+
+Do not create infrastructure resources automatically without explicit approval.
+
+Prepare the necessary deployment configuration and infrastructure instructions.
+
+Use dedicated scme-runtime workload identity.
+
+Grant only required permissions.
+
+Separate:
+
+- Secret Manager secret accessor.
+- Secret Manager version creator.
+- Secret Manager lifecycle administrator.
+- Cloud KMS cryptographic permissions.
+- Database access.
+- Cloud Run invocation permissions.
+
+Where possible, scope grants to individual secret resources and KMS keys rather than the entire project.
+
+19. TESTING REQUIREMENTS
+
+Create unit, integration, security and regression tests.
+
+Mandatory tests:
+
+1. AES-256-GCM encryption/decryption compatibility.
+2. KMS key access and encryption configuration.
+3. Invalid key configuration rejection.
+4. Secret registration.
+5. Duplicate credential rejection.
+6. Credential ownership validation.
+7. Cross-tenant access denial.
+8. Unregistered workload denial.
+9. Wrong-environment access denial.
+10. Suspended credential denial.
+11. Revoked credential denial.
+12. Successful authorised access.
+13. Secret version creation.
+14. Credential rotation.
+15. Rotation rollback.
+16. Emergency revocation.
+17. PIAM approval enforcement.
+18. Central IAM permission enforcement.
+19. Audit immutability.
+20. Plaintext secret leakage prevention.
+21. CMAG integration regression.
+22. Payment provisioning integration regression.
+23. AI Gateway integration regression.
+24. Database provisioning regression.
+25. Service-to-service authentication.
+
+Do not mark a test as passed unless it has actually executed successfully.
+
+Do not replace real tests with mocked success responses.
+
+20. BACKWARD COMPATIBILITY
+
+Existing applications must continue working during the CS-SCME integration.
+
+Preserve:
+
+- Existing CMAG messaging operations.
+- Existing payment-provider provisioning contracts.
+- Existing encrypted credential envelopes.
+- Existing secret resource references.
+- Existing Central IAM identity contracts.
+- Existing service APIs.
+- Existing database migration history.
+
+Use adapters and compatibility layers where necessary.
+
+Do not delete existing credential-management implementations until their replacement integrations have passed verification.
+
+21. IMPLEMENTATION CONTROL AND CHANGE MANAGEMENT
+
+Work in small, logically grouped implementation batches.
+
+Before editing:
+
+1. Inspect repository status.
+2. Identify current branch.
+3. Identify uncommitted changes.
+4. Identify existing tests.
+5. Establish the actual repository entry points.
+
+Never overwrite unrelated user changes.
+
+Do not commit directly to main.
+
+Create a dedicated feature branch:
+
+feature/cs-scme-central-secrets-management
+
+Use the existing branch and pull-request conventions.
+
+After each implementation batch:
+
+- Report files created.
+- Report files modified.
+- Explain why each change was necessary.
+- Run relevant tests.
+- Report actual results.
+- Identify remaining gaps.
+
+Do not silently skip failed tests.
+
+Do not invent successful deployments.
+
+Do not expose secrets in diagnostic output.
+
+22. DEFINITION OF DONE
+
+CS-SCME is complete only when:
+
+1. The central service exists and is registered.
+2. Existing cryptographic infrastructure is reused.
+3. Google Secret Manager integration is generalised.
+4. KMS-backed key protection is implemented and verified.
+5. Central credential registry is operational.
+6. Credential ownership and classification are enforced.
+7. Credential access gateway is operational.
+8. Credential lifecycle management is operational.
+9. Credential rotation and revocation are operational.
+10. Central IAM integration is verified.
+11. PIAM integration is verified.
+12. Existing audit infrastructure records SCME events.
+13. CMAG is integrated.
+14. Payment provisioning is integrated.
+15. Other eligible platform services are integrated.
+16. Administration Plane contains the SCME management portal.
+17. Database migrations pass.
+18. Security tests pass.
+19. Regression tests pass.
+20. Deployment configuration is prepared.
+21. Production IAM requirements are documented.
+22. No plaintext secrets are exposed through logs or APIs.
+
+Distinguish clearly between:
+
+- Implemented in source.
+- Tested locally.
+- Integrated successfully.
+- Configured in GCP.
+- Deployed.
+- Verified in production.
+
+These are separate completion states.
+
+23. REQUIRED FINAL ENGINEERING REPORT
+
+At completion, produce:
+
+A. Repository implementation summary.
+
+B. Reused existing files and services.
+
+C. Extended existing files and services.
+
+D. Newly created modules.
+
+E. Database migration summary.
+
+F. Central IAM and PIAM changes.
+
+G. Cloud Secret Manager and KMS integration.
+
+H. Administration Plane integration.
+
+I. Platform service integration status.
+
+J. Test execution results.
+
+K. Security findings and outstanding risks.
+
+L. GCP infrastructure requirements.
+
+M. Deployment instructions.
+
+N. Remaining implementation gaps.
+
+O. Pull request and branch details.
+
+For every outstanding item, identify its exact file, service, permission or infrastructure dependency.
+
+Do not declare production readiness while critical security requirements remain unverified.
+
+---
+
+FINAL ENGINEERING DIRECTIVE
+
+Build CS-SCME as a permanent, central and independently deployable security capability of Curriculum Server.
+
+It must become the authoritative platform service for credential registration, governance, access authorization, lifecycle management, rotation, revocation and security auditing.
+
+Do not rebuild what already works.
+
+Do not create competing vaults.
+
+Do not duplicate Central IAM, PIAM, CMAG or Google Secret Manager.
+
+Preserve the existing architecture and extend it intelligently.
+
+Begin with repository inspection, produce the implementation-gap inventory, and then proceed with implementation in controlled batches.
+
+The objective is a functioning, integrated, production-grade CS-SCME — not merely a collection of new source files.

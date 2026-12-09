@@ -70,6 +70,7 @@ import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
 import { createHomepageRouter } from './server/homepageRoutes';
 import { createCommercialRouter } from './server/commercial/commercialRoutes';
+import { createScmeRouter, ScmeService } from './server/scme';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import type { SchoolProvisioningConfirmation, SchoolProvisioningRequest } from './packages/shared-types/src/apiContracts';
 import { postgresRuntime, DatabaseFailure } from './server/db/postgres';
@@ -8278,6 +8279,9 @@ const csTameRouters = createCsTameRouters({
 });
 app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
+
+const scmeService = new ScmeService({ getPool: getOptionalPool });
+app.use('/api/v1/scme', createScmeRouter({ scmeService, requireSuperAdmin }));
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS

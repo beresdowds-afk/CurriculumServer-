@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { customerOnboardingClient } from '../services/customerOnboardingClient';
 import { UniversalInstanceRecord, UniversalInstanceType } from '../types/customerOnboarding';
+import { ScmeSecurityPortal } from './ScmeSecurityPortal';
 import { 
   Server, 
   Building2, 
@@ -1708,9 +1709,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
         </div>
       )}
 
-      {/* TAB 6: SECURITY VAULT & WEBHOOK TESTER */}
+      {/* TAB 6: CS-SCME SECURITY VAULT & WEBHOOK TESTER */}
       {activeTab === 'security_vault' && (
         <div className="space-y-6 animate-fadeIn">
+          <ScmeSecurityPortal />
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Live Webhook Tester */}
             <div className="lg:col-span-7 p-6 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-5">
@@ -1782,28 +1785,28 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               )}
             </div>
 
-            {/* Cryptographic Secrets & IAM Root */}
+            {/* Cryptographic Isolation & Compliance Summary */}
             <div className="lg:col-span-5 p-6 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-5">
               <div>
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
                   <Lock className="w-4 h-4 text-purple-400" />
-                  <span>SaaS Master Key & Root Governance</span>
+                  <span>Multi-Tenant Cryptographic Governance</span>
                 </h3>
-                <p className="text-xs text-slate-400">Platform-level cryptographic tokens & cross-tenant security</p>
+                <p className="text-xs text-slate-400">Zero static root keys in browser UI; governed exclusively via CS-SCME</p>
               </div>
 
               <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3 font-mono text-xs">
                 <div>
-                  <span className="text-slate-500 text-[10px] block uppercase">Platform Root Secret</span>
+                  <span className="text-slate-500 text-[10px] block uppercase">Control Plane Vault</span>
                   <div className="flex items-center justify-between text-slate-200 mt-1">
-                    <span>cf_root_sec_live_9981a7...</span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-[10px]">Active</span>
+                    <span>ServerSecretVault (AES-256-GCM) + Cloud KMS</span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-[10px]">Governed</span>
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-800">
                   <span className="text-slate-500 text-[10px] block uppercase">Multi-Tenant Isolation Protocol</span>
-                  <span className="text-slate-300 block mt-1">PostgreSQL Isolated Sharding + HMAC-SHA256 Signatures</span>
+                  <span className="text-slate-300 block mt-1">PostgreSQL RLS + HMAC-SHA256 + Tenant-Scoped Secret Manager</span>
                 </div>
               </div>
 
@@ -1813,7 +1816,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                   <span>TRCN & NDPR Data Compliance</span>
                 </div>
                 <p className="leading-relaxed text-[11px]">
-                  All biometric facial markers, CBT questions, and student grade ledgers are encrypted at rest with AES-256 and localized within Nigerian sovereign data partitions.
+                  All biometric facial markers, CBT questions, and student grade ledgers are encrypted at rest with AES-256 and localized within sovereign tenant partitions.
                 </p>
               </div>
             </div>
