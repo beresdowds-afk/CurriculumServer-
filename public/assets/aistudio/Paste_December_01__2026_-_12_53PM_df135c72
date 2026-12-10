@@ -1,0 +1,1528 @@
+CURRICULUM SERVER — INFRASTRUCTURE EXECUTION, SCRIPT INTELLIGENCE AND MIGRATION COORDINATION ENGINE (CS-IIME)
+
+MASTER REPOSITORY INVESTIGATION AND IMPLEMENTATION SPECIFICATION
+
+Repository: "beresdowds-afk/CurriculumServer-"
+GCP Project: "curious-subject-477114-e4"
+GCP Project Number: "797788066041"
+Primary Region: "europe-west1"
+Implementation Branch: "feature/cs-iime-infrastructure-execution"
+Implementation Model: Integrate and extend existing architecture. Do not create duplicate engines.
+
+---
+
+1. MISSION
+
+Investigate, design, implement, integrate, test and document the production-grade:
+
+Curriculum Server Infrastructure Execution, Script Intelligence and Migration Coordination Engine (CS-IIME).
+
+CS-IIME must close the gap between an approved provisioning plan and the actual creation, configuration, migration, deployment, verification and lifecycle management of the infrastructure required by Curriculum Server and its provisioned school instances.
+
+The existing architecture already contains:
+
+- Curriculum Feature Intelligence and Provisioning Readiness functionality (CFIPRE).
+- Feature provisioning templates and dependency resolution.
+- An existing durable feature provisioning orchestrator.
+- A database migration discovery and execution implementation.
+- Existing GCP foundation provisioning scripts.
+- Existing PostgreSQL provisioning scripts.
+- Tenant storage provisioning scripts.
+- GitHub Actions workflows and Workload Identity Federation configuration.
+- Project approval and PIAM foundations.
+- Infrastructure and production-readiness documentation.
+
+Do not rebuild these systems.
+
+Instead, make CS-IIME the authoritative infrastructure execution and verification subsystem that integrates with them.
+
+The objective is to ensure that when an existing provisioning orchestrator requests an infrastructure operation, the operation is actually executed through an authorized provider, its outcome is independently verified, and durable evidence is returned to the orchestrator.
+
+A provisioning operation must never be reported as successful merely because a database record or workflow state was updated.
+
+---
+
+2. NON-NEGOTIABLE ARCHITECTURAL RULES
+
+2.1 Preserve existing engines
+
+Before implementing anything, locate and inspect the current implementation of:
+
+- "server/features/provisioningReadinessEngine.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "server/gcpProvisioningEngine.ts"
+- The existing migration engine, including "server/db/migrations.ts" or its current authoritative equivalent.
+- Existing provisioning routes and controllers.
+- Existing infrastructure adapters.
+- Existing script inventories.
+- Existing execution and audit tables.
+- Existing PIAM and Central IAM integrations.
+- Existing GitHub Actions and WIF workflows.
+
+The actual repository may have changed since earlier inspections. Verify current paths, implementations, branches and commit history.
+
+Do not assume the paths listed here are still authoritative.
+
+The following ownership boundaries are mandatory:
+
+Existing engine/system| Authority
+CFIPRE| Feature discovery, compatibility, dependencies and feature provisioning readiness
+Feature Provisioning Orchestrator| Provisioning plans, feature lifecycle, execution coordination and provisioning-run state
+CS-IIME| Actual infrastructure execution, script intelligence, migration coordination, resource verification and execution evidence
+Existing migration engine| Migration discovery, checksums, ordering, locking and database migration execution
+Central IAM| Platform identity verification and authorization
+PIAM| Human approval and independent authorization of privileged infrastructure operations
+GitHub Actions| CI/CD execution through approved identities and WIF
+GCP and other infrastructure providers| Actual infrastructure resources and provider-level state
+
+CS-IIME must not take over CFIPRE's feature-readiness decisions.
+
+CS-IIME must not create a competing feature provisioning lifecycle.
+
+CS-IIME must not create a second migration history or migration executor.
+
+2.2 No false provisioning success
+
+The existing provisioning orchestrator must not report a resource operation as completed until CS-IIME returns independently verified evidence.
+
+The following must be distinguished:
+
+- Plan created.
+- Execution authorized.
+- Execution started.
+- Provider operation accepted.
+- Resource created.
+- Resource configuration applied.
+- Resource independently verified.
+- Operation completed.
+
+Provider acceptance is not equivalent to successful resource creation.
+
+A successful database transaction is not proof that an external GCP resource exists.
+
+A completed GitHub Actions job is not automatically proof that the target infrastructure is correct.
+
+A provisioning run may enter its final activation state only after every mandatory infrastructure operation and acceptance check has passed.
+
+2.3 No duplicate engines
+
+Do not create:
+
+- Another feature provisioning orchestrator.
+- Another CFIPRE implementation.
+- Another migration engine.
+- Another GCP project provisioning authority.
+- Another IAM authority.
+- Another PIAM approval system.
+- Another general-purpose tenant provisioning lifecycle.
+
+Extend the existing components through clearly defined contracts.
+
+If a required capability already exists, reuse it and add missing functionality only.
+
+2.4 School-instance isolation
+
+Every provisioned school instance must preserve its own operational boundaries.
+
+Where the approved architecture requires dedicated school-instance resources:
+
+- Its database must be isolated.
+- Its document and object storage must be isolated.
+- Its staff and teacher records must remain within that school instance.
+- Its student, guardian, academic, attendance and financial records must remain isolated.
+- Its provisioning configuration must not accidentally connect it to another school's operational data.
+
+Do not introduce a shared central pool of school staff, teachers, students, guardians or school financial records.
+
+Shared platform services may provide infrastructure capabilities, but must not compromise school-instance data ownership and isolation.
+
+---
+
+3. PHASE ZERO — MANDATORY READ-ONLY REPOSITORY AND INFRASTRUCTURE AUDIT
+
+This phase must be completed before any implementation.
+
+Do not modify files, create migrations, change IAM, provision resources, execute production migrations, deploy services or alter GitHub configuration during Phase Zero.
+
+3.1 Establish repository identity
+
+Record:
+
+1. Repository name and remote URL.
+2. Current branch.
+3. Current HEAD commit SHA.
+4. Working-tree status.
+5. Latest commits affecting infrastructure, provisioning, migrations and deployment.
+6. Existing feature branches relevant to infrastructure implementation.
+7. Existing pull requests relevant to this work.
+8. Whether the proposed implementation branch already exists.
+
+Do not overwrite or reuse an existing branch without examining its contents.
+
+3.2 Inventory all infrastructure implementation files
+
+Search the entire repository for:
+
+- ".sh" scripts.
+- TypeScript and JavaScript provisioning services.
+- Infrastructure adapters.
+- Terraform, Pulumi or other infrastructure-as-code files, if present.
+- Dockerfiles and container build definitions.
+- Cloud Run Jobs and service definitions.
+- Cloud Build configuration.
+- GitHub Actions workflows.
+- SQL provisioning scripts.
+- Database migration scripts.
+- DNS, domain and TLS provisioning implementations.
+- Storage provisioning implementations.
+- Service-account and IAM automation.
+- Secret Manager configuration.
+- Pub/Sub and event infrastructure.
+- Verification and health-check scripts.
+- Decommissioning and cleanup scripts.
+
+Create a complete inventory.
+
+For each shell script, record:
+
+Field| Required information
+Script ID| Stable identifier
+File path| Exact repository path
+Purpose| What the script actually implements
+Inputs| Arguments and environment variables
+Outputs| Resources or state produced
+Dependencies| Commands, APIs and other scripts
+Permissions| Exact IAM or operating-system permissions needed
+Side effects| Every external or database mutation
+Idempotency| Whether safe to rerun
+Dry-run support| Whether implemented and verified
+Confirmation| Whether destructive operations require approval
+Verification| How success is independently established
+Status| Verified, partial, unverified, obsolete or conflicting
+
+Do not assume a script is functional because its name or comments claim that it is.
+
+Inspect its actual implementation.
+
+3.3 Audit the existing GCP provisioning engine
+
+Inspect the complete current implementation of "server/gcpProvisioningEngine.ts" and all its dependencies.
+
+Determine:
+
+- Whether it can discover existing resources.
+- Whether it maintains a durable resource inventory.
+- Whether it has actual authenticated provider adapters.
+- Whether it can create GCP resources.
+- Whether it can update existing resources.
+- Whether it can verify resource configuration.
+- Whether it can retry failed operations.
+- Whether it can reconcile ambiguous provider outcomes.
+- Whether it can safely decommission resources.
+- Whether it has working Cloud Run Job or Workflows integration.
+- Whether it is connected to PIAM authorization.
+- Whether it is connected to the existing feature provisioning orchestrator.
+
+Document every implemented, incomplete, simulated, disabled or missing capability.
+
+Do not mistake a user interface, placeholder, mock, simulated result or state transition for a functional provider integration.
+
+3.4 Audit the existing provisioning orchestrator
+
+Inspect "server/features/provisioningOrchestrator.ts" and all relevant execution services.
+
+Determine whether:
+
+1. Provisioning plans are persisted durably.
+2. Idempotency keys are enforced.
+3. Dependencies are resolved correctly.
+4. Human approvals are enforced.
+5. Infrastructure operations are actually invoked.
+6. Migrations are actually executed.
+7. Configuration is actually applied.
+8. Health checks are actually executed.
+9. Resource creation is independently verified.
+10. Rollback performs actual external operations.
+11. Retry logic is safe.
+12. Activation is conditional on verified completion.
+
+Pay particular attention to any implementation that marks steps completed without calling an external execution provider.
+
+Replace simulation-only execution paths in production, while preserving simulation facilities for isolated automated tests.
+
+3.5 Audit the existing migration engine
+
+Inspect the complete authoritative migration implementation.
+
+Determine:
+
+- Migration discovery and ordering.
+- Migration naming and version rules.
+- Checksum generation and validation.
+- Migration history storage.
+- Transaction behaviour.
+- PostgreSQL advisory locking.
+- Failure recovery.
+- Duplicate migration detection.
+- Migration status reporting.
+- Tenant isolation.
+- RLS policies.
+- Migration-owner privileges.
+- Application-runtime database privileges.
+- Existing migration acceptance tests.
+
+Inspect all scripts and workflows that execute migrations.
+
+Identify competing execution paths and ensure they ultimately delegate to the authoritative migration engine.
+
+Do not implement another migration engine.
+
+3.6 Audit GitHub Actions and WIF
+
+Inspect:
+
+- Every relevant workflow.
+- Deployment service accounts.
+- WIF pool and provider configuration.
+- Attribute mappings and conditions.
+- Repository restrictions.
+- Branch and ref restrictions.
+- GitHub Environment protections.
+- Required reviewers.
+- Secret references, without displaying secret values.
+- Workflow permissions.
+- Artifact Registry permissions.
+- Cloud Run deployment permissions.
+- Migration execution permissions.
+
+GitHub Actions must authenticate to GCP using WIF.
+
+Do not introduce user refresh tokens or service-account private keys in GitHub Secrets.
+
+Do not broaden existing IAM roles merely to make a workflow pass.
+
+3.7 Live GCP inspection
+
+If authorized read-only access is available, inspect the actual target project.
+
+Verify:
+
+- Project ID and project number.
+- Enabled APIs.
+- Existing service accounts.
+- IAM bindings.
+- WIF pools and providers.
+- Cloud Run services.
+- Cloud Run Jobs.
+- Cloud SQL instances and databases.
+- Artifact Registry repositories.
+- Secret Manager secret metadata.
+- Cloud Build triggers.
+- Pub/Sub resources.
+- Storage buckets.
+- Existing infrastructure resource labels and ownership.
+
+Do not expose secret values.
+
+Do not assume that a service account or resource described in repository documentation exists in GCP.
+
+If access is unavailable, mark the result "UNVERIFIED". Do not invent live-state conclusions.
+
+3.8 Phase Zero deliverables
+
+Produce:
+
+A. Infrastructure Implementation Inventory
+
+B. Shell Script Intelligence Register
+
+C. Migration Execution and Governance Report
+
+D. GCP Provisioning Engine Gap Analysis
+
+E. Feature Provisioning Orchestrator Integration Report
+
+F. GitHub Actions and WIF Security Report
+
+G. Existing Infrastructure Resource Inventory
+
+H. Duplicate Functionality and Consolidation Report
+
+I. CS-IIME Implementation Specification
+
+Every finding must be classified:
+
+- VERIFIED
+- PARTIALLY VERIFIED
+- UNVERIFIED
+- CONFLICTING
+- MISSING
+- OBSOLETE
+- REQUIRES AUTHORIZATION
+
+Include exact file paths, relevant functions, evidence, tests and commit references.
+
+At the end of Phase Zero, STOP.
+
+Present the findings and proposed implementation plan for review. Do not proceed to implementation until the Phase Zero report has been reviewed and implementation authorized.
+
+---
+
+4. CS-IIME TARGET ARCHITECTURE
+
+After Phase Zero approval, implement CS-IIME as an infrastructure execution subsystem integrated with the existing provisioning orchestrator.
+
+Its major modules are:
+
+1. Infrastructure Discovery Module.
+2. Shell Script Intelligence Module.
+3. Infrastructure Execution Planner.
+4. Provider Adapter Registry.
+5. GCP Infrastructure Execution Adapter.
+6. Database Provisioning and Migration Coordination Adapter.
+7. Storage Execution Adapter.
+8. Deployment Execution Adapter.
+9. Execution Ledger and Resource Inventory.
+10. Verification and Evidence Engine.
+11. Retry, Recovery and Rollback Manager.
+12. IAM and Authorization Governance Adapter.
+13. Provisioning Orchestrator Integration Adapter.
+14. Execution Monitoring and Audit Interface.
+
+These may be implemented as modules within existing services where appropriate. Do not create unnecessary microservices.
+
+---
+
+5. INFRASTRUCTURE DISCOVERY MODULE
+
+Implement an authoritative discovery capability that can inspect the actual state of infrastructure before planning an operation.
+
+It must support:
+
+- GCP project discovery.
+- Service-account discovery.
+- IAM binding discovery.
+- Cloud Run service and Job discovery.
+- Cloud SQL discovery.
+- PostgreSQL database discovery.
+- Storage bucket discovery.
+- Artifact Registry discovery.
+- DNS and domain resource discovery.
+- Pub/Sub resource discovery.
+- Secret Manager metadata discovery.
+- Existing infrastructure configuration discovery.
+
+Each discovered resource must have:
+
+- Provider.
+- Resource type.
+- Resource identifier.
+- Project or tenant ownership.
+- Region or location.
+- Current configuration.
+- Desired configuration, where known.
+- Discovery timestamp.
+- Last verification timestamp.
+- Source of evidence.
+- Resource lifecycle status.
+
+Use provider APIs or authenticated provider commands.
+
+Do not infer actual resource existence from database records alone.
+
+Distinguish:
+
+- Desired state.
+- Recorded state.
+- Provider-observed state.
+- Independently verified state.
+
+Provide a reconciliation operation that identifies:
+
+- Missing resources.
+- Existing compliant resources.
+- Existing non-compliant resources.
+- Conflicting resources.
+- Orphaned resources.
+- Resources whose ownership cannot be established.
+
+Discovery must be read-only.
+
+---
+
+6. SHELL SCRIPT INTELLIGENCE MODULE
+
+This module must make existing shell scripts discoverable, reusable, governable and executable through controlled interfaces.
+
+6.1 Script registry
+
+Create or extend a durable script registry.
+
+Each script record must include:
+
+- Script ID.
+- Name.
+- Repository path.
+- Version or commit reference.
+- Purpose.
+- Supported resource types.
+- Supported operations.
+- Required inputs.
+- Optional inputs.
+- Required environment variables.
+- Dependencies.
+- Required IAM permissions.
+- Destructive-operation classification.
+- Idempotency classification.
+- Dry-run capability.
+- Verification procedure.
+- Rollback procedure, if supported.
+- Execution environment.
+- Owner.
+- Status.
+- Last verification result.
+
+6.2 Script analysis
+
+Inspect the actual source code and identify:
+
+- GCP commands.
+- PostgreSQL commands.
+- Docker commands.
+- Package-manager operations.
+- File-system mutations.
+- Environment-variable dependencies.
+- Secret access.
+- IAM changes.
+- Resource creation.
+- Resource modification.
+- Resource deletion.
+- Network access.
+- External dependencies.
+
+Do not execute a script simply because it has been registered.
+
+The script registry is not an authorization system.
+
+6.3 Script execution contract
+
+Create a controlled script execution interface.
+
+The interface must:
+
+1. Accept a registered script ID.
+2. Resolve the approved script version.
+3. Validate all required inputs.
+4. Validate target project, tenant and resource ownership.
+5. Validate execution authorization.
+6. Validate required approvals.
+7. Confirm the execution environment.
+8. Capture the exact script version and checksum.
+9. Execute with a restricted identity.
+10. Capture structured output and exit status.
+11. Verify the actual resulting resources.
+12. Record evidence in the execution ledger.
+
+Never construct shell commands from untrusted user input.
+
+Use argument arrays or safe process execution interfaces. Validate all identifiers and paths.
+
+Do not use unrestricted "eval", arbitrary shell interpolation or caller-supplied executable paths.
+
+6.4 Dry-run and destructive operations
+
+Where possible, all infrastructure scripts must support dry-run mode.
+
+Dry-run must describe intended changes without performing them.
+
+For destructive operations:
+
+- Require explicit authorization.
+- Require PIAM or the appropriate privileged approval when applicable.
+- Validate resource ownership.
+- Check dependent resources.
+- Record a recovery plan.
+- Require a separate confirmation before execution.
+- Verify the outcome.
+
+A dry-run result must never be recorded as a successful production execution.
+
+---
+
+7. INFRASTRUCTURE EXECUTION PLANNER
+
+The planner must transform an approved provisioning request into an ordered infrastructure execution plan.
+
+It must integrate with the existing Feature Provisioning Orchestrator.
+
+It must not replace that orchestrator.
+
+For each requested operation, determine:
+
+- Resource type.
+- Target provider.
+- Target project.
+- Tenant or school-instance ownership.
+- Required dependencies.
+- Required scripts or provider adapter.
+- Required permissions.
+- Required approvals.
+- Expected configuration.
+- Verification procedure.
+- Recovery strategy.
+
+Build a dependency graph and execute operations in topological order.
+
+Prevent:
+
+- Circular dependencies.
+- Duplicate resource creation.
+- Conflicting configuration.
+- Unauthorized cross-tenant resource access.
+- Execution against an unverified project.
+- Execution against resources with uncertain ownership.
+
+Support:
+
+- Plan creation.
+- Plan validation.
+- Plan preview.
+- Plan approval.
+- Plan execution.
+- Plan verification.
+- Plan cancellation.
+
+Plans must be immutable after authorization. A changed plan must receive a new version and be re-authorized where necessary.
+
+---
+
+8. PROVIDER ADAPTER REGISTRY
+
+Create a provider adapter contract that allows supported infrastructure providers to be integrated consistently.
+
+Every adapter must expose the equivalent of:
+
+- "discover"
+- "validate"
+- "plan"
+- "execute"
+- "verify"
+- "reconcile"
+- "rollback", where supported
+- "getOperationStatus"
+
+Use the repository's established naming and coding conventions if equivalent interfaces already exist.
+
+Each adapter must:
+
+- Authenticate using an approved identity.
+- Enforce provider-specific authorization.
+- Validate resource ownership.
+- Support idempotency.
+- Return structured results.
+- Record provider operation IDs.
+- Handle timeouts.
+- Reconcile ambiguous outcomes.
+- Expose independent verification evidence.
+
+Initial provider scope:
+
+1. Google Cloud Platform.
+2. PostgreSQL and Cloud SQL.
+3. Google Cloud Storage.
+4. Cloud Run services and Jobs.
+5. Artifact Registry.
+6. DNS and domain providers where existing adapters support them.
+7. Pub/Sub where required by approved workflows.
+
+Do not implement a fake adapter or mark an adapter production-ready when it is only an interface or mock.
+
+An unavailable provider must fail closed with an explicit unsupported or unavailable status.
+
+---
+
+9. GCP INFRASTRUCTURE EXECUTION ADAPTER
+
+This is one of the highest-priority implementation areas.
+
+Extend the existing "server/gcpProvisioningEngine.ts" rather than creating a competing GCP provisioning engine.
+
+Implement real, authenticated provider operations for the infrastructure resources established by the approved architecture.
+
+9.1 Supported operations
+
+Where required and authorized:
+
+- Discover existing GCP resources.
+- Create and configure approved service accounts.
+- Apply narrowly scoped IAM bindings.
+- Provision Cloud SQL resources.
+- Create databases and database users.
+- Provision tenant-isolated storage buckets.
+- Create and configure Cloud Run Jobs.
+- Deploy or update Cloud Run services.
+- Configure Artifact Registry resources.
+- Configure approved Pub/Sub resources.
+- Configure approved DNS and domain resources.
+- Verify all resource configurations.
+
+9.2 Project authorization
+
+A project must be authorized before CS-IIME can operate against it.
+
+Project existence does not establish authorization.
+
+The project authorization record must bind:
+
+- Project ID.
+- Project number.
+- Organization or folder, where applicable.
+- Tenant or platform ownership.
+- Approved operations.
+- Resource scope.
+- Billing constraints.
+- Approval evidence.
+- Expiry or revocation information.
+
+Do not accept a caller-supplied project ID as sufficient authorization.
+
+9.3 New GCP project creation
+
+Creating a new GCP project is a privileged operation.
+
+It must require:
+
+1. A registered project-creation request.
+2. Independent PIAM authorization.
+3. Human approval under the approved governance policy.
+4. Verified organization and folder placement.
+5. Approved billing association.
+6. An explicit bootstrap resource scope.
+7. A restricted execution identity.
+8. An immutable execution record.
+9. Post-creation verification.
+
+Do not treat a GitHub Environment approval as a substitute for PIAM authorization.
+
+Do not allow an ordinary feature provisioning request to create a new GCP project without the required approval.
+
+9.4 IAM least privilege
+
+Every IAM grant must have an auditable record containing:
+
+- Principal.
+- Purpose.
+- Exact role or permissions.
+- Resource scope.
+- Temporary or permanent status.
+- Start time.
+- Expiry or review date.
+- Approver.
+- Execution reference.
+- Verification evidence.
+- Removal procedure.
+
+Do not grant broad project-level roles to solve individual resource-access problems.
+
+Do not change established runtime identities without demonstrating the technical need and documenting the migration.
+
+Do not create service-account keys for GitHub Actions.
+
+---
+
+10. DATABASE PROVISIONING AND MIGRATION COORDINATION
+
+Preserve the existing authoritative migration engine.
+
+CS-IIME must coordinate its use rather than duplicate its implementation.
+
+10.1 Existing migration engine integration
+
+Inspect and reuse the authoritative migration implementation, including its:
+
+- Migration discovery.
+- Ordering.
+- Checksums.
+- Advisory locks.
+- Migration history.
+- Transaction behaviour.
+- Failure handling.
+- Status reporting.
+
+The CS-IIME database adapter must invoke the existing runner through a controlled interface.
+
+Where possible, use a programmatic service interface instead of duplicating CLI logic.
+
+The existing "scripts/run-migrations.sh" may remain as an operational wrapper, but it must delegate to the same authoritative migration engine.
+
+10.2 Migration coordination workflow
+
+The required workflow is:
+
+1. Discover the target database.
+2. Verify database identity and ownership.
+3. Verify tenant isolation.
+4. Verify migration-owner authorization.
+5. Inspect current migration history.
+6. Discover pending migrations.
+7. Validate checksums and ordering.
+8. Generate a migration execution plan.
+9. Obtain required approval.
+10. Execute through the authoritative migration engine.
+11. Capture execution output.
+12. Verify the resulting schema.
+13. Verify migration history.
+14. Run required database acceptance tests.
+15. Record final evidence.
+
+10.3 Database security
+
+Preserve:
+
+- Separate migration-owner and application-runtime roles.
+- RLS enforcement.
+- Tenant isolation.
+- Restricted schema privileges.
+- Control-plane boundaries.
+- Verified tenant context.
+- Existing security acceptance tests.
+
+Do not permit application runtime identities to perform unrestricted production schema changes.
+
+Do not run production migrations automatically during normal Cloud Run application startup.
+
+10.4 Migration failure and recovery
+
+A failed migration must not be marked successful.
+
+The system must record:
+
+- Migration version.
+- Checksum.
+- Target database.
+- Execution identity.
+- Start and completion times.
+- Error details.
+- Transaction outcome.
+- Recovery instructions.
+- Verification result.
+
+Do not automatically delete or rewrite migration history.
+
+Do not modify an already-applied migration to conceal a failure.
+
+Use forward corrective migrations where required.
+
+---
+
+11. EXECUTION LEDGER AND RESOURCE INVENTORY
+
+Implement or extend durable persistence for infrastructure execution.
+
+First inspect existing tables and migrations. Reuse existing suitable structures.
+
+Do not create duplicate tables for information already represented authoritatively.
+
+If new structures are necessary, introduce versioned migrations following repository conventions.
+
+The data model must support:
+
+11.1 Infrastructure execution runs
+
+Fields should include:
+
+- Execution ID.
+- Parent provisioning run ID.
+- Plan ID and version.
+- Tenant ID.
+- Application instance ID.
+- School ID, where applicable.
+- Target project ID.
+- Provider.
+- Operation type.
+- Lifecycle status.
+- Idempotency key.
+- Authorization reference.
+- Approval reference.
+- Execution identity.
+- Start time.
+- Completion time.
+- Failure details.
+- Retry count.
+- Created and updated timestamps.
+
+11.2 Execution steps
+
+Each execution step should record:
+
+- Step ID.
+- Execution ID.
+- Sequence.
+- Resource identifier.
+- Operation.
+- Script or adapter reference.
+- Input hash.
+- Output reference.
+- Provider operation ID.
+- Status.
+- Attempt number.
+- Start and completion times.
+- Verification result.
+- Error information.
+
+Avoid storing credentials or sensitive payloads in execution logs.
+
+11.3 Infrastructure resource inventory
+
+Each resource should record:
+
+- Provider.
+- Resource type.
+- Provider resource ID.
+- Project and region.
+- Tenant ownership.
+- School-instance ownership.
+- Parent resource.
+- Desired configuration hash.
+- Observed configuration hash.
+- Lifecycle state.
+- Creation execution ID.
+- Last verification time.
+- Evidence reference.
+
+11.4 Audit and evidence
+
+Record:
+
+- Who requested the operation.
+- Who authorized it.
+- Which identity executed it.
+- Which plan was executed.
+- Which script or adapter version was used.
+- What resource was changed.
+- What verification occurred.
+- Whether the operation succeeded or failed.
+
+Use immutable or tamper-evident audit mechanisms consistent with the existing security architecture.
+
+---
+
+12. EXECUTION STATE MACHINE
+
+Implement a durable infrastructure execution lifecycle.
+
+Suggested states:
+
+- DISCOVERED
+- PLANNED
+- VALIDATED
+- AUTHORIZATION_PENDING
+- APPROVED
+- EXECUTION_PENDING
+- EXECUTING
+- PROVIDER_ACCEPTED
+- VERIFYING
+- COMPLETED
+- BLOCKED
+- FAILED
+- RETRY_PENDING
+- RECONCILIATION_REQUIRED
+- ROLLBACK_PENDING
+- ROLLED_BACK
+- CANCELLED
+
+The exact state names should be reconciled with existing shared types and conventions.
+
+Do not create conflicting lifecycle definitions.
+
+12.1 State transition rules
+
+- No execution without a validated plan.
+- No privileged execution without required authorization.
+- No resource operation without ownership validation.
+- No completion without independent verification.
+- No automatic retry of an operation with an unknown external outcome until reconciliation is performed.
+- No rollback claim without actual rollback verification.
+- No activation of the parent provisioning run while mandatory infrastructure steps remain incomplete.
+
+Use database transactions and concurrency controls where appropriate.
+
+Execution workers must use durable leases or equivalent coordination to prevent simultaneous execution of the same operation.
+
+---
+
+13. RETRY, RECONCILIATION AND ROLLBACK
+
+Implement reliable failure handling.
+
+13.1 Retry
+
+Support:
+
+- Retryable and non-retryable error classification.
+- Exponential backoff.
+- Maximum retry policies.
+- Provider rate-limit handling.
+- Execution leases.
+- Idempotency enforcement.
+- Dead-letter or manual-recovery states where necessary.
+
+Do not retry a resource-creation request blindly when the provider may have completed the original request.
+
+13.2 Reconciliation
+
+When a provider operation times out or returns an ambiguous result:
+
+1. Query the provider for the target resource.
+2. Compare the actual state with the desired state.
+3. Identify whether the operation succeeded, failed or partially succeeded.
+4. Persist the observed result.
+5. Resume safely or require manual intervention.
+
+13.3 Rollback
+
+Implement real provider-specific rollback only where it is safe and supported.
+
+For irreversible operations:
+
+- Mark rollback unsupported.
+- Provide a documented forward-recovery procedure.
+- Do not pretend that changing the database lifecycle state reverses external infrastructure.
+
+Protect customer data and school-instance databases from accidental deletion.
+
+Require explicit authorization for destructive decommissioning.
+
+---
+
+14. INTEGRATION WITH CFIPRE AND THE EXISTING PROVISIONING ORCHESTRATOR
+
+This integration is mandatory.
+
+14.1 CFIPRE relationship
+
+CFIPRE remains the authority for:
+
+- Feature discovery.
+- Feature compatibility.
+- Dependency resolution.
+- Feature readiness.
+- Provisionability decisions.
+- Feature-template intelligence.
+
+CS-IIME supplies infrastructure implementation evidence to CFIPRE.
+
+It must not independently declare a feature provisionable when CFIPRE's readiness conditions are not met.
+
+14.2 Provisioning orchestrator relationship
+
+Extend the existing "FeatureProvisioningOrchestrator".
+
+When the orchestrator reaches the infrastructure execution stage, it must submit a validated operation to CS-IIME.
+
+CS-IIME returns:
+
+- Execution ID.
+- Execution status.
+- Provider operation IDs.
+- Resource inventory references.
+- Verification evidence.
+- Failure details.
+- Recovery status.
+
+The orchestrator must use those results to determine whether it can proceed to the next stage.
+
+Do not mark a provisioning step completed simply because the execution request was accepted.
+
+14.3 Mandatory activation gate
+
+A feature or school instance must not become active until:
+
+- All mandatory resources exist.
+- All mandatory configurations are applied.
+- All required migrations have succeeded.
+- Database isolation has been verified.
+- Storage isolation has been verified.
+- Required service identities and permissions have been verified.
+- Required health checks have passed.
+- Required evidence has been persisted.
+
+A feature with no external infrastructure dependencies must not be forced to provision unnecessary resources.
+
+---
+
+15. API CONTRACTS
+
+Inspect existing routes before introducing new endpoints.
+
+Extend existing route conventions wherever possible.
+
+The following are logical API capabilities, not instructions to create duplicate routes if equivalents already exist.
+
+Infrastructure discovery
+
+- Discover resources.
+- Retrieve resource details.
+- Reconcile actual and desired state.
+
+Script intelligence
+
+- List registered scripts.
+- Retrieve script metadata.
+- Validate script inputs.
+- Inspect script execution requirements.
+
+Execution planning
+
+- Create infrastructure execution plan.
+- Retrieve execution plan.
+- Validate plan.
+- Preview planned changes.
+
+Execution
+
+- Submit authorized execution.
+- Retrieve execution status.
+- Retrieve execution steps.
+- Cancel eligible execution.
+- Retry eligible execution.
+- Reconcile ambiguous execution.
+
+Verification
+
+- Verify resource.
+- Verify execution.
+- Retrieve evidence.
+- Retrieve resource inventory.
+
+Migration coordination
+
+- Inspect migration status.
+- Generate migration plan.
+- Execute approved migrations.
+- Retrieve migration results.
+- Verify migration acceptance.
+
+All APIs must enforce authentication, authorization, tenant isolation and input validation.
+
+Privileged platform operations must require the appropriate Central IAM and PIAM checks.
+
+Never trust tenant IDs, project IDs, approval states or execution identities supplied by an unverified caller.
+
+Document:
+
+- Request schemas.
+- Response schemas.
+- Error codes.
+- Authorization requirements.
+- Idempotency requirements.
+- Audit events.
+- Retry semantics.
+
+---
+
+16. GITHUB ACTIONS AND CLOUD EXECUTION
+
+Integrate with existing GitHub Actions and WIF configuration.
+
+Do not introduce another deployment identity unnecessarily.
+
+The execution model must distinguish:
+
+1. Repository CI validation.
+2. Non-production infrastructure execution.
+3. Controlled production infrastructure execution.
+4. Production database migrations.
+5. Privileged project creation.
+6. Destructive infrastructure operations.
+
+Use WIF for GitHub-to-GCP authentication.
+
+Use protected branches and environments where appropriate.
+
+For production operations:
+
+- Verify the approved source revision.
+- Verify the target project.
+- Verify the execution identity.
+- Verify the authorization reference.
+- Verify the permitted operation.
+- Record the workflow run ID.
+- Capture execution evidence.
+- Perform post-operation verification.
+
+GitHub Actions must not bypass CS-IIME authorization or directly execute unrestricted production scripts.
+
+Do not store user refresh tokens or service-account private keys in GitHub Secrets.
+
+---
+
+17. TESTING AND ACCEPTANCE REQUIREMENTS
+
+All implementation must be supported by automated tests.
+
+17.1 Script intelligence tests
+
+Verify:
+
+- Script discovery.
+- Script registration.
+- Input validation.
+- Dependency validation.
+- Script checksum validation.
+- Unsafe command rejection.
+- Dry-run behaviour.
+- Authorization enforcement.
+- Execution output capture.
+- Verification behaviour.
+
+17.2 Infrastructure adapter tests
+
+Verify:
+
+- Provider authentication.
+- Resource discovery.
+- Plan generation.
+- Idempotent creation.
+- Configuration updates.
+- Provider errors.
+- Timeouts.
+- Ambiguous outcomes.
+- Reconciliation.
+- Resource verification.
+- Rollback where supported.
+
+Mocks may be used for isolated unit tests, but production readiness requires integration tests against real staging infrastructure.
+
+17.3 Migration tests
+
+Verify:
+
+- Existing migration discovery.
+- Checksum validation.
+- Ordering.
+- Advisory locking.
+- Duplicate execution prevention.
+- Failure handling.
+- Migration history.
+- RLS and tenant isolation.
+- Migration-owner privileges.
+- Runtime-role restrictions.
+
+Use the existing authoritative migration engine.
+
+17.4 Orchestrator integration tests
+
+Demonstrate that:
+
+1. A valid provisioning plan reaches CS-IIME.
+2. CS-IIME validates the requested infrastructure operation.
+3. Authorization is enforced.
+4. The provider operation actually executes.
+5. The resource is independently verified.
+6. Execution evidence is returned.
+7. The existing orchestrator records the verified result.
+8. Activation is blocked when verification fails.
+9. Retries do not create duplicate resources.
+10. A failed or ambiguous operation cannot be falsely marked successful.
+
+17.5 Security tests
+
+Test:
+
+- Cross-tenant resource access.
+- Unauthorized project access.
+- Unauthorized IAM changes.
+- Unverified PIAM claims.
+- Forged approval references.
+- Unauthorized script execution.
+- Privilege escalation.
+- Secret leakage.
+- Destructive operation without approval.
+- Replay attacks.
+- Duplicate execution.
+- Concurrent execution.
+- Stale authorization.
+- Revoked authorization.
+
+17.6 Production acceptance
+
+Production readiness must require:
+
+- All mandatory automated tests passing.
+- Real staging-provider integration tests passing.
+- Database security tests passing.
+- IAM least-privilege review completed.
+- WIF authentication verified.
+- Actual resource verification demonstrated.
+- Failure recovery demonstrated.
+- Audit evidence demonstrated.
+- Documentation updated.
+- Explicit production rollout authorization.
+
+Do not mark a component production-ready solely because TypeScript compiles or a unit test passes.
+
+---
+
+18. IMPLEMENTATION PHASES
+
+After Phase Zero has been reviewed and authorized, execute the implementation in these phases.
+
+Phase 1 — Architecture reconciliation
+
+- Finalize existing engine boundaries.
+- Identify reusable infrastructure adapters.
+- Resolve duplicate interfaces.
+- Define CS-IIME contracts.
+- Confirm execution and resource inventory requirements.
+
+Acceptance: approved architecture and integration specification.
+
+Phase 2 — Script intelligence
+
+- Implement script inventory.
+- Implement script metadata and classification.
+- Implement validation and safe execution interfaces.
+- Register existing scripts.
+- Implement dry-run and verification metadata.
+
+Acceptance: all existing relevant scripts catalogued, classified and tested.
+
+Phase 3 — Execution ledger and infrastructure discovery
+
+- Extend existing persistence.
+- Implement resource inventory.
+- Implement execution records.
+- Implement discovery and reconciliation.
+- Implement idempotency and execution leases.
+
+Acceptance: durable, testable infrastructure state and execution records.
+
+Phase 4 — Provider execution adapters
+
+- Extend the existing GCP provisioning engine.
+- Implement authenticated GCP execution.
+- Integrate Cloud SQL and PostgreSQL.
+- Integrate tenant storage.
+- Integrate Cloud Run Jobs and services.
+- Integrate existing DNS and domain adapters where applicable.
+
+Acceptance: real staging infrastructure operations succeed and are independently verified.
+
+Phase 5 — Migration coordination
+
+- Integrate the existing authoritative migration engine.
+- Consolidate migration execution paths.
+- Enforce migration ownership.
+- Add migration execution evidence.
+- Add failure and recovery tests.
+
+Acceptance: controlled migrations succeed without a duplicate migration engine.
+
+Phase 6 — Provisioning orchestrator integration
+
+- Connect existing provisioning execution steps to CS-IIME.
+- Replace production simulation-only execution.
+- Enforce verified completion.
+- Implement failure propagation.
+- Implement safe retries and recovery.
+
+Acceptance: a provisioning run cannot activate without verified mandatory infrastructure operations.
+
+Phase 7 — IAM, PIAM and GitHub integration
+
+- Verify WIF.
+- Enforce narrowly scoped execution identities.
+- Integrate independent PIAM verification.
+- Enforce project creation approvals.
+- Enforce destructive-operation authorization.
+- Add execution audit evidence.
+
+Acceptance: all privileged operations are demonstrably authorized.
+
+Phase 8 — End-to-end testing
+
+- Run complete feature provisioning workflows.
+- Run database provisioning workflows.
+- Run storage provisioning workflows.
+- Run Cloud Run deployment workflows.
+- Test failure and recovery.
+- Test tenant isolation.
+- Test project approval boundaries.
+
+Acceptance: end-to-end staging execution and independent verification.
+
+Phase 9 — Production readiness and controlled rollout
+
+- Complete security review.
+- Complete operational documentation.
+- Complete monitoring and alerting.
+- Verify recovery procedures.
+- Verify least-privilege IAM.
+- Produce production readiness report.
+- Request explicit production rollout authorization.
+
+Acceptance: documented, verified production readiness.
+
+---
+
+19. BRANCH AND CHANGE MANAGEMENT
+
+Use:
+
+"feature/cs-iime-infrastructure-execution"
+
+Before creating it:
+
+- Check whether it already exists.
+- Inspect its commits and working-tree state.
+- Do not overwrite existing work.
+- Branch from the appropriate reviewed base.
+
+Do not commit directly to "main".
+
+Implement in coherent, reviewable commits.
+
+Do not mix unrelated feature refactoring into this implementation.
+
+Do not modify unrelated application functionality.
+
+Do not introduce broad database or IAM changes merely to simplify implementation.
+
+All migrations must be versioned and reviewed.
+
+All infrastructure changes must be independently authorized.
+
+Open a pull request with:
+
+- Summary.
+- Architecture changes.
+- Files changed.
+- Migration details.
+- IAM changes.
+- Provider operations implemented.
+- Tests executed.
+- Test results.
+- Known limitations.
+- Rollback and recovery procedures.
+- Production rollout requirements.
+
+---
+
+20. IAM CHANGE REGISTER
+
+For every proposed or executed IAM change, provide a register containing:
+
+Field| Required
+Principal| Exact service account or identity
+Purpose| Specific operation requiring access
+Permission| Exact role or permission
+Scope| Exact project, resource or service
+Duration| Temporary or permanent
+Expiry/review| Date or review requirement
+Approver| Authorized approving identity
+Execution reference| CS-IIME operation ID
+Verification| Evidence that the grant works
+Removal| Revocation procedure
+
+Avoid broad project-wide grants.
+
+Do not modify existing runtime service accounts without an evidence-based justification.
+
+Prefer dedicated, narrowly scoped execution identities when required.
+
+Keep deployment, migration, provisioning and application-runtime permissions separate.
+
+---
+
+21. REQUIRED FINAL DELIVERABLES
+
+The implementation is not complete until the following deliverables exist.
+
+1. CS-IIME architecture document.
+2. Existing infrastructure implementation inventory.
+3. Shell Script Intelligence Registry.
+4. Provider Adapter Registry.
+5. Infrastructure Execution API specification.
+6. Infrastructure Execution and Resource Inventory schema.
+7. Migration Coordination specification.
+8. GCP infrastructure execution implementation.
+9. Provisioning Orchestrator integration.
+10. PIAM and Central IAM integration evidence.
+11. GitHub Actions and WIF integration evidence.
+12. IAM Change Register.
+13. Automated test report.
+14. Real staging infrastructure execution report.
+15. Failure recovery and reconciliation report.
+16. Tenant isolation acceptance report.
+17. Production readiness assessment.
+18. Pull request and commit references.
+
+For each component, state:
+
+- Implemented.
+- Partially implemented.
+- Blocked.
+- Not implemented.
+- Verified in tests.
+- Verified against real staging infrastructure.
+- Production approved.
+
+Never use the term "fully implemented" when an essential provider integration is only mocked or simulated.
+
+---
+
+22. FINAL ACCEPTANCE GATES
+
+CS-IIME may be declared production-ready only when all the following are demonstrated:
+
+1. Existing infrastructure scripts are discovered and governed.
+2. Existing provisioning plans can invoke actual infrastructure operations.
+3. The GCP adapter performs real authorized operations.
+4. The existing migration engine is reused successfully.
+5. Actual resource state is independently verified.
+6. Durable execution and resource inventories are maintained.
+7. Idempotency prevents duplicate infrastructure creation.
+8. Ambiguous provider outcomes are reconciled before retry.
+9. Failed operations cannot be reported as successful.
+10. Rollback claims correspond to real provider operations.
+11. School-instance database and storage isolation are verified.
+12. Central IAM and PIAM authorization boundaries are enforced.
+13. New GCP project creation remains subject to required human approval.
+14. GitHub Actions uses WIF.
+15. IAM grants are documented and least-privilege.
+16. The existing provisioning orchestrator activates only after verified completion.
+17. End-to-end staging tests pass.
+18. Production rollout has received explicit authorization.
+
+---
+
+23. EXECUTION INSTRUCTION
+
+Begin with Phase Zero only.
+
+Investigate the actual current repository state, not assumptions from older reports.
+
+Inspect all relevant source code, scripts, migrations, workflows, infrastructure definitions and tests.
+
+Where live GCP read-only access is available, inspect the real infrastructure state without modifying it.
+
+Produce the complete Phase Zero deliverables with exact file paths, function names, commit references, test evidence and identified gaps.
+
+Specifically establish which capabilities already exist and which capabilities are genuinely missing.
+
+Do not create a new engine where an existing implementation can be safely extended.
+
+Do not create a second migration engine.
+
+Do not create a second provisioning orchestrator.
+
+Do not execute production infrastructure operations or migrations.
+
+STOP after Phase Zero and present the findings and implementation plan for review and authorization.
+
+Only after explicit authorization should you begin the implementation phases.
+
+The ultimate objective is:
+
+Every approved provisioning plan must result in real infrastructure operations, independently verified resources, correctly executed migrations, durable evidence and an auditable outcome — without duplicating the engines that already exist in Curriculum Server.

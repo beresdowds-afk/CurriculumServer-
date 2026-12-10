@@ -11,6 +11,8 @@ import {
   INITIAL_REGISTERED_FEATURES, 
   validateFeatureDependencies 
 } from '../data/applicationRegistryData';
+import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
+import { REUSABLE_FEATURE_IDS } from '../../packages/shared-types/src/reusableFeatures';
 import { 
   Layers, 
   Cpu, 
@@ -33,7 +35,7 @@ import {
 export const ApplicationRegistryPortal: React.FC = () => {
   const [applications, setApplications] = useState<RegisteredApplication[]>(INITIAL_REGISTERED_APPLICATIONS);
   const [features, setFeatures] = useState<RegisteredFeature[]>(INITIAL_REGISTERED_FEATURES);
-  const [activeTab, setActiveTab] = useState<'applications' | 'features' | 'composition_sandbox'>('applications');
+  const [activeTab, setActiveTab] = useState<'applications' | 'features' | 'reusable_templates' | 'composition_sandbox'>('applications');
   const [searchQuery, setSearchQuery] = useState('');
   
   // Composition Sandbox State
@@ -163,6 +165,18 @@ export const ApplicationRegistryPortal: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('reusable_templates')}
+          className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+            activeTab === 'reusable_templates'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950/50'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>Reusable School Templates ({REUSABLE_FEATURE_IDS.length})</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('composition_sandbox')}
           className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
             activeTab === 'composition_sandbox'
@@ -281,6 +295,36 @@ export const ApplicationRegistryPortal: React.FC = () => {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Tab Content: Reusable Templates */}
+      {activeTab === 'reusable_templates' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {REUSABLE_FEATURE_IDS.map(fid => {
+            const tpl = REUSABLE_FEATURE_CATALOG[fid];
+            return (
+              <div key={fid} className="p-5 rounded-3xl bg-slate-900 border border-emerald-800/50 shadow-xl space-y-3 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-mono text-[10px] font-bold">
+                      {tpl.featureId}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700 font-mono text-[10px] font-bold">
+                      INDEPENDENT
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-bold text-white">{tpl.title}</h4>
+                  <p className="text-xs text-slate-300 leading-relaxed">{tpl.summary}</p>
+                </div>
+                <div className="space-y-2 pt-3 border-t border-slate-800 text-[11px] text-slate-400">
+                  <div>Migrations: <span className="font-mono text-slate-200">{tpl.requiredMigrations.join(', ')}</span></div>
+                  <div>Decoupled from: <span className="font-mono text-slate-200">{tpl.independentFrom.join(', ')}</span></div>
+                  <div className="text-[10px] text-amber-300">{tpl.honestLimitations[0]}</div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

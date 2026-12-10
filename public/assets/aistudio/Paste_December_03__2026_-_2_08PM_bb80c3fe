@@ -1,0 +1,736 @@
+PRIORITY 2 — CS-TAME TENANT-WIDE TRAFFIC GOVERNANCE
+
+Production Remediation, Integration, Distributed Coordination and Multi-Replica Verification
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+GCP Project: "curious-subject-477114-e4"
+
+Project Number: "797788066041"
+
+Region: "europe-west1"
+
+Primary Backend: "unified-backend"
+
+Architecture Component: Curriculum Server Tenant-Aware Traffic Management Engine (CS-TAME)
+
+Branch: Create a dedicated remediation branch from the latest verified "main".
+
+---
+
+1. MISSION
+
+Complete the implementation and production integration of CS-TAME as the authoritative tenant-wide traffic governance and workload management engine for Curriculum Server.
+
+CS-TAME must govern actual application request execution across all school tenants, regardless of:
+
+- Which Cloud Run service receives the request.
+- Which Cloud Run instance or replica processes it.
+- How many replicas are active.
+- Whether requests originate from a school frontend, Curriculum Flow, an API client, an internal service, or an asynchronous worker.
+- Whether multiple tenants compete for shared infrastructure resources.
+
+CS-TAME must provide enforceable tenant isolation, distributed concurrency control, workload fairness, connection awareness, resource protection, and consumption-based governance.
+
+This is not a request to create another standalone traffic-management service or a collection of middleware interfaces.
+
+The objective is to integrate CS-TAME into the real request execution path and establish reliable, shared governance across the entire Curriculum Server infrastructure.
+
+All implementation must use real infrastructure integrations. No mock billing exports, simulated distributed locks, process-local production coordination, placeholder telemetry, or fabricated verification results.
+
+2. NON-NEGOTIABLE ENGINEERING RULES
+
+Before making changes:
+
+1. Inspect the latest "main" branch and establish its exact commit SHA.
+2. Inspect the existing CS-TAME implementation, architecture documents, database migrations, runtime configuration, Cloud Run services, and existing tests.
+3. Identify every actual request entry point and execution path.
+4. Identify existing tenant identification, authentication, authorization, and isolation mechanisms.
+5. Identify existing PostgreSQL-backed infrastructure and distributed coordination capabilities.
+6. Identify the actual Cloud SQL connection configuration and monitoring implementation.
+7. Identify the current BigQuery billing export integration and configuration variables.
+8. Identify all existing Cloud Run deployment and runtime service accounts.
+
+Do not assume previous implementations are complete.
+
+Do not replace established architecture unnecessarily.
+
+Do not create duplicate engines, competing tenant identifiers, parallel traffic-governance implementations, or redundant infrastructure.
+
+Preserve existing security boundaries and tenant-isolation guarantees.
+
+All changes must be implemented on a dedicated branch and submitted through a pull request. Do not push directly to "main".
+
+3. P0 — INTEGRATE CS-TAME INTO THE ACTUAL REQUEST EXECUTION PATH
+
+3.1 Establish authoritative request interception
+
+Trace the complete request lifecycle through:
+
+- External API gateway or ingress.
+- Cloud Run service entry points.
+- Unified backend routing.
+- Authentication and identity resolution.
+- Tenant resolution.
+- Authorization and tenant-context establishment.
+- Business service execution.
+- Database operations.
+- External API calls.
+- Background and asynchronous execution.
+
+Integrate CS-TAME into the real execution path.
+
+Every tenant-scoped request must undergo governance before resource-intensive business execution begins.
+
+Implement the following logical stages:
+
+1. Authenticate the caller.
+2. Resolve the authoritative tenant identity.
+3. Validate the caller's membership and tenant access.
+4. Establish trusted tenant execution context.
+5. Evaluate tenant traffic policies.
+6. Check tenant concurrency and workload limits.
+7. Check global infrastructure protection limits.
+8. Acquire distributed execution capacity.
+9. Execute the request.
+10. Account for resource consumption.
+11. Release execution capacity.
+12. Record governance and execution outcomes.
+
+Ensure that all request paths cannot bypass CS-TAME through alternate controllers, internal service routes, direct API calls, or background workers.
+
+Health checks, public endpoints, administrative operations, and trusted system operations must have explicitly defined governance policies rather than being accidentally blocked or exempted.
+
+3.2 Tenant identity enforcement
+
+Use the authoritative tenant identity established by the existing authentication and authorization architecture.
+
+Never trust a tenant ID supplied directly through:
+
+- HTTP headers.
+- Query parameters.
+- Request bodies.
+- Client-controlled metadata.
+- Unverified JWT claims.
+
+Where a tenant identifier appears in a request, validate it against the authenticated principal's authorized tenant membership.
+
+Ensure that internal service-to-service calls propagate verified tenant execution context securely.
+
+Prevent cross-tenant context contamination, including connection-pool reuse and asynchronous context leakage.
+
+3.3 Governance enforcement
+
+Implement configurable governance policies for:
+
+- Requests per tenant.
+- Concurrent requests per tenant.
+- Request burst capacity.
+- Sustained request rates.
+- Maximum request execution time.
+- Maximum queued workload.
+- Database concurrency.
+- Expensive AI operations.
+- External provider consumption.
+- Background job concurrency.
+- Tenant-specific resource budgets.
+
+Provide separate limits for:
+
+- Individual tenants.
+- Shared platform infrastructure.
+- Specific workload classes.
+- Administrative and privileged operations.
+
+Avoid imposing one universal rate limit on every operation.
+
+A lightweight attendance lookup and a computationally expensive AI curriculum analysis must not necessarily consume equivalent capacity.
+
+Use configurable workload weights and resource-cost estimates.
+
+4. P1 — IMPLEMENT DURABLE DISTRIBUTED COORDINATION
+
+4.1 Eliminate process-local production coordination
+
+Investigate existing coordination mechanisms.
+
+Identify every production-critical state currently held in:
+
+- In-memory counters.
+- Local rate-limit stores.
+- Process-local semaphores.
+- Local queues.
+- Instance-specific locks.
+- Unshared token buckets.
+
+These mechanisms cannot be authoritative when multiple Cloud Run replicas process requests simultaneously.
+
+Implement durable distributed coordination using an appropriate existing shared infrastructure component.
+
+Prefer PostgreSQL-backed coordination where it fits the existing architecture.
+
+Use atomic transactions, conditional updates, row-level locking, advisory locks, or another demonstrably safe coordination mechanism.
+
+Redis or another distributed coordination system may be considered only where justified by actual throughput and consistency requirements.
+
+Do not introduce unnecessary infrastructure.
+
+4.2 Distributed concurrency management
+
+Ensure tenant concurrency limits are enforced globally across all active replicas.
+
+For example:
+
+If a tenant has a maximum of 20 concurrent expensive operations, ten Cloud Run replicas must collectively enforce the same limit of 20.
+
+The system must never independently grant 20 slots to each replica.
+
+Implement:
+
+- Atomic capacity acquisition.
+- Distributed request accounting.
+- Lease expiration.
+- Safe lease renewal.
+- Idempotent lease release.
+- Crash recovery.
+- Stale lease detection.
+- Retry handling.
+- Duplicate execution protection.
+- Coordination timeout handling.
+
+Every acquired execution slot must have a durable record or an equivalent verifiable coordination mechanism.
+
+Requests must not permanently consume capacity when a Cloud Run instance terminates unexpectedly.
+
+4.3 Coordination failure behaviour
+
+Define explicit behaviour when the coordination infrastructure becomes unavailable.
+
+Distinguish between:
+
+- Ordinary read requests.
+- Expensive or resource-intensive operations.
+- Financial operations.
+- Tenant provisioning operations.
+- Security-sensitive administrative operations.
+
+Apply fail-closed behaviour where exceeding limits could compromise tenant isolation, security, or financial integrity.
+
+For less-sensitive workloads, any fail-open behaviour must be explicitly bounded, observable, and documented.
+
+Never silently disable CS-TAME when distributed coordination fails.
+
+5. P2 — CORRECT CLOUD SQL CONNECTION TELEMETRY
+
+Inspect the existing Cloud SQL integration and establish accurate connection telemetry.
+
+The telemetry must reflect actual database connection consumption rather than application-level assumptions.
+
+Implement monitoring for:
+
+1. Configured Cloud SQL connection capacity.
+2. Actual database connections in use.
+3. Active connections.
+4. Idle connections.
+5. Waiting connections.
+6. Connections by application or service identity where supported.
+7. Connection-pool size.
+8. Pool acquisition wait time.
+9. Connection timeout frequency.
+10. Connection failures.
+11. Database saturation.
+12. Connection consumption by workload class.
+13. Tenant-attributed database workload where reliably measurable.
+
+Distinguish between:
+
+- Cloud SQL instance connection capacity.
+- PostgreSQL backend connections.
+- Application connection-pool capacity.
+- Connections opened by individual Cloud Run replicas.
+- Aggregate connections across all replicas.
+
+Do not report the configured maximum pool size as the actual number of database connections.
+
+Do not assume a Cloud Run instance has exclusive database connection capacity.
+
+5.1 Connection governance
+
+Integrate connection telemetry with CS-TAME.
+
+Implement:
+
+- Global connection budgets.
+- Service-specific connection budgets.
+- Tenant workload concurrency controls.
+- Connection-pool exhaustion protection.
+- Admission control before database-intensive operations.
+- Protection against replica scaling causing database connection exhaustion.
+
+Account for Cloud Run maximum instances, per-instance pool sizes, background workers, migration connections, and administrative connections.
+
+Provide a capacity model that demonstrates:
+
+Total potential connections <= Available database connection capacity after reserved operational headroom.
+
+Where tenant attribution cannot be established reliably from database telemetry, distinguish measured values from estimates.
+
+6. P3 — INTEGRATE REAL BIGQUERY BILLING EXPORTS
+
+6.1 Discover and validate the actual billing export
+
+Inspect the existing Google Cloud Billing configuration and BigQuery integration.
+
+Determine:
+
+- Billing account association.
+- Actual billing export dataset.
+- Billing export table names.
+- Dataset project.
+- Dataset location.
+- Export schema.
+- Available cost dimensions.
+- Export update frequency.
+- Required permissions.
+- Whether standard and detailed usage-cost exports are enabled.
+
+Do not invent dataset names or assume that billing exports exist.
+
+Do not treat an empty table as proof that billing export integration is operational.
+
+If billing export is not enabled, report the exact external configuration prerequisite and provide the required setup procedure.
+
+Do not change billing-account associations without explicit authorization.
+
+6.2 Implement actual cost ingestion
+
+Connect CS-TAME's consumption and cost intelligence components to the real BigQuery billing export.
+
+Use the actual schema discovered during implementation.
+
+Support:
+
+- GCP project-level costs.
+- Service-level costs where available.
+- SKU-level costs.
+- Resource-level attribution where available.
+- Usage quantities.
+- Currency.
+- Credits.
+- Discounts.
+- Tax treatment where available.
+- Billing periods.
+- Late-arriving billing records.
+
+Avoid double-counting credits, adjustments, or repeated export records.
+
+Make ingestion idempotent.
+
+Implement incremental processing and safe reprocessing.
+
+Account for the difference between billing usage timestamps and export ingestion timestamps.
+
+6.3 Tenant cost attribution
+
+Do not claim that shared infrastructure costs are directly attributable to individual tenants without an explicit attribution model.
+
+Implement a transparent cost-allocation framework.
+
+Separate:
+
+1. Directly attributable tenant consumption.
+2. Shared infrastructure consumption.
+3. Platform overhead.
+4. Unallocated consumption.
+
+Use measurable application telemetry, workload weights, database consumption, storage usage, AI usage, and other available dimensions.
+
+Maintain the distinction between:
+
+- Actual GCP billed costs.
+- Estimated tenant consumption costs.
+- Allocated shared infrastructure costs.
+
+CS-TAME must never represent estimated tenant charges as actual Google Cloud billing records.
+
+7. P4 — CORRECT CONFIGURATION NAMING AND VALIDATION
+
+Inspect all CS-TAME configuration definitions across:
+
+- Application configuration.
+- Environment variables.
+- Deployment manifests.
+- Cloud Run service configuration.
+- GitHub Actions workflows.
+- Terraform or infrastructure scripts.
+- Database migrations.
+- Documentation.
+- Monitoring and alerting definitions.
+
+Identify inconsistent, duplicated, obsolete, misleading, or incorrectly named configuration variables.
+
+Establish one authoritative naming convention and configuration schema.
+
+In particular, correct BigQuery billing configuration naming.
+
+Use explicit separation between:
+
+- GCP billing project.
+- BigQuery dataset project.
+- BigQuery dataset.
+- Billing export table.
+- Billing export location.
+- Billing account identifier.
+- Billing ingestion schedule.
+- Cost attribution configuration.
+
+Do not conflate a billing account ID with a GCP project ID.
+
+Do not silently rename production variables without a migration strategy.
+
+Where backwards compatibility is necessary:
+
+1. Introduce the canonical variable.
+2. Support the legacy variable temporarily.
+3. Detect conflicting values.
+4. Emit deprecation warnings.
+5. Update all deployment workflows.
+6. Update Cloud Run configurations.
+7. Update tests and documentation.
+8. Remove legacy compatibility only after verified migration.
+
+Validate required configuration at startup.
+
+Missing or invalid mandatory production configuration must produce explicit actionable errors rather than silently activating mock or fallback behaviour.
+
+8. P5 — MULTI-REPLICA TENANT ISOLATION AND WORKLOAD FAIRNESS
+
+Implement an automated integration test environment that exercises CS-TAME across multiple independent application processes or Cloud Run replicas.
+
+Do not rely exclusively on unit tests or tests running within a single Node.js process.
+
+8.1 Multi-tenant isolation
+
+Create at least three independent test tenants:
+
+- Tenant A.
+- Tenant B.
+- Tenant C.
+
+Run concurrent workloads across multiple independent replicas.
+
+Verify:
+
+- Tenant A cannot consume Tenant B's concurrency allocation.
+- Tenant A cannot access Tenant B's traffic records.
+- Tenant A cannot modify Tenant B's governance configuration.
+- Tenant A cannot manipulate Tenant B's counters.
+- Tenant A cannot acquire Tenant B's execution leases.
+- Tenant A cannot exhaust shared coordination capacity without triggering platform-level controls.
+- Tenant context remains isolated across reused application instances.
+- Tenant-specific background jobs preserve tenant identity.
+- Database operations maintain the existing tenant-isolation guarantees.
+
+Test malicious tenant-ID substitution and forged context propagation.
+
+8.2 Workload fairness
+
+Simulate tenants with different workload patterns.
+
+Example:
+
+- Tenant A: sustained high-volume requests.
+- Tenant B: intermittent low-volume requests.
+- Tenant C: expensive AI and database-intensive requests.
+
+Verify that:
+
+- One tenant cannot monopolize shared infrastructure.
+- One tenant cannot exhaust all available database connections.
+- Burst traffic is bounded.
+- Other tenants retain usable capacity.
+- Workload priorities are enforced correctly.
+- Resource-intensive operations consume appropriately weighted capacity.
+- Queued work cannot grow without bounds.
+- Fairness is maintained across replicas.
+
+Implement a documented scheduling and fairness policy.
+
+Where appropriate, use weighted fair queuing, deficit round robin, or another measurable scheduling algorithm.
+
+Avoid claiming fairness merely because rate limits exist.
+
+Measure fairness under contention.
+
+8.3 Replica failure and scaling tests
+
+Test:
+
+1. Two replicas processing the same tenant concurrently.
+2. Five replicas processing multiple tenants.
+3. Replica termination while holding an execution lease.
+4. Replica restart.
+5. Cloud Run scaling up.
+6. Cloud Run scaling down.
+7. Temporary PostgreSQL unavailability.
+8. Coordination transaction conflicts.
+9. Connection-pool exhaustion.
+10. Sudden traffic bursts.
+
+Verify that distributed counters and execution capacity remain correct after each event.
+
+9. OBSERVABILITY AND GOVERNANCE AUDIT TRAIL
+
+Provide structured telemetry for:
+
+- Tenant identifier.
+- Request identifier.
+- Workload class.
+- Cloud Run service.
+- Replica or instance identifier.
+- Governance decision.
+- Admission-control result.
+- Rate-limit result.
+- Concurrency allocation.
+- Execution duration.
+- Database connection consumption.
+- Estimated resource consumption.
+- Queue depth.
+- Coordination latency.
+- Lease acquisition and release.
+- Rejection reason.
+- Billing attribution status.
+
+Do not log authentication secrets, tokens, sensitive student information, or confidential tenant data.
+
+Implement metrics and alerts for:
+
+- Tenant rate-limit violations.
+- Global capacity exhaustion.
+- Distributed coordination failures.
+- Stale leases.
+- Cloud SQL connection saturation.
+- Unfair workload distribution.
+- Queue accumulation.
+- BigQuery ingestion failures.
+- Billing export data freshness.
+- Cost attribution gaps.
+
+Governance decisions and important execution events must be auditable.
+
+10. REQUIRED AUTOMATED TESTS
+
+Implement a dedicated CS-TAME production acceptance suite.
+
+Minimum required test categories:
+
+A. Request-path integration.
+B. Authentication and tenant identity enforcement.
+C. Cross-tenant isolation.
+D. Distributed rate limiting.
+E. Distributed concurrency enforcement.
+F. Durable coordination.
+G. Lease recovery.
+H. Replica termination recovery.
+I. Cloud SQL connection telemetry.
+J. Connection budget enforcement.
+K. BigQuery billing export schema validation.
+L. Real billing data ingestion.
+M. Billing ingestion idempotency.
+N. Tenant cost attribution.
+O. Configuration validation.
+P. Multi-tenant workload fairness.
+Q. Queue protection.
+R. Coordination infrastructure failure.
+S. Cloud Run scale-out and scale-in.
+T. Security regression tests.
+
+The tests must demonstrate actual system behaviour.
+
+Do not mark integration tests as passed when they only use mocked implementations.
+
+Use mocks for isolated unit tests only.
+
+Clearly separate:
+
+- Unit test results.
+- Integration test results.
+- Multi-process distributed tests.
+- Live GCP verification.
+- Production acceptance tests.
+
+11. GCP AND IAM REQUIREMENTS
+
+Inspect the actual runtime identities used by:
+
+- "unified-backend".
+- "curriculum-server".
+- "curriculum-flow".
+- Relevant background workers.
+
+Do not grant broad project-level roles simply to make implementation work.
+
+For each required permission, document:
+
+1. Principal.
+2. Purpose.
+3. Exact permission or role.
+4. Resource scope.
+5. Temporary or permanent status.
+6. Verification procedure.
+
+For BigQuery ingestion, grant only the necessary dataset/table read permissions and job-creation permissions at the appropriate scopes.
+
+For Cloud SQL monitoring, use the narrowest permissions and telemetry interfaces required.
+
+Do not introduce a new runtime service account unless the architecture genuinely requires it.
+
+Do not create user-managed service account keys.
+
+Preserve the existing GitHub Actions Workload Identity Federation architecture.
+
+12. PRODUCTION ACCEPTANCE CRITERIA
+
+CS-TAME cannot be declared production-ready until all the following conditions are demonstrated.
+
+Acceptance area| Required evidence
+Request integration| Actual production request path invokes CS-TAME
+Tenant identity| Authenticated and verified tenant context
+Distributed coordination| Shared durable coordination across replicas
+Concurrency| Global tenant limits enforced across replicas
+Rate limiting| No replica-local bypass
+Lease recovery| Expired and abandoned leases recovered
+Cloud SQL| Accurate aggregate connection telemetry
+Connection governance| Capacity enforced across services and replicas
+BigQuery| Actual billing export schema and data validated
+Cost ingestion| Idempotent real-data ingestion
+Cost attribution| Direct, shared, estimated and unallocated costs separated
+Configuration| Canonical naming and startup validation
+Tenant isolation| Cross-tenant security tests pass
+Workload fairness| Fairness demonstrated under concurrent contention
+Failure handling| Coordination and replica failures handled safely
+Observability| Operational metrics, audit records and alerts
+CI/CD| All relevant CI and deployment gates pass
+
+13. REQUIRED IMPLEMENTATION DELIVERABLES
+
+Submit the following:
+
+1. Completed CS-TAME request-path integration.
+2. Distributed coordination implementation.
+3. Durable execution and lease management.
+4. Corrected Cloud SQL connection telemetry.
+5. Real BigQuery billing export integration.
+6. Corrected canonical configuration schema.
+7. Tenant-wide fairness and isolation enforcement.
+8. Multi-replica integration tests.
+9. Security and failure-recovery tests.
+10. Required database migrations.
+11. Updated infrastructure and deployment configuration.
+12. Operational documentation.
+13. Production readiness report.
+
+14. FINAL VERIFICATION REPORT
+
+Before requesting review, produce a detailed report containing:
+
+A. Initial findings
+
+- Existing CS-TAME components.
+- Missing integrations.
+- Architectural weaknesses.
+- Existing production bypasses.
+- Incorrect telemetry.
+- Billing integration gaps.
+
+B. Implementation evidence
+
+For every completed remediation, provide:
+
+- File path.
+- Relevant implementation.
+- Previous behaviour.
+- Corrected behaviour.
+- Test coverage.
+
+C. Distributed-system evidence
+
+Show:
+
+- Number of independent replicas tested.
+- Number of tenants tested.
+- Aggregate concurrency limits.
+- Observed rate-limit behaviour.
+- Lease recovery results.
+- Cross-replica coordination evidence.
+- Workload fairness measurements.
+
+D. Cloud SQL evidence
+
+Provide actual connection measurements, configured capacity, available headroom, pool utilisation, and saturation-test results.
+
+E. BigQuery evidence
+
+Provide the actual dataset and table configuration, schema validation, ingestion results, data freshness, idempotency evidence, and attribution accuracy.
+
+Redact confidential billing account details where necessary.
+
+F. GCP security evidence
+
+Document all IAM changes, principals, scopes, exact permissions, purposes, and verification results.
+
+G. CI/CD evidence
+
+Provide actual GitHub Actions workflow names, run IDs, job results, and relevant step logs.
+
+Do not report a workflow as successful merely because the code compiles locally.
+
+H. Outstanding blockers
+
+List every unresolved issue, missing external prerequisite, unverified integration, and production risk.
+
+Assign each outstanding item:
+
+- Severity.
+- Technical explanation.
+- Required action.
+- Responsible component.
+- Acceptance test.
+
+15. EXECUTION INSTRUCTIONS
+
+Execute this remediation in controlled stages:
+
+Stage 1: Read-only architecture and repository audit.
+
+Stage 2: Request-path integration and tenant identity enforcement.
+
+Stage 3: Durable distributed coordination.
+
+Stage 4: Cloud SQL connection telemetry and capacity governance.
+
+Stage 5: Real BigQuery billing export integration.
+
+Stage 6: Configuration correction and deployment integration.
+
+Stage 7: Multi-replica isolation and workload fairness testing.
+
+Stage 8: Security, failure-recovery and production acceptance testing.
+
+Stage 9: Documentation, pull request and final evidence report.
+
+Do not skip a stage because a corresponding interface or class already exists.
+
+Inspect actual implementation and execution behaviour.
+
+Do not declare success based on implementation intent.
+
+Do not fabricate test results, GCP resource state, billing data, or deployment evidence.
+
+If a required external GCP configuration cannot be completed using existing authorized permissions, identify the exact prerequisite and provide a narrowly scoped action request.
+
+Do not weaken security, tenant isolation, or existing production safeguards to achieve passing tests.
+
+The final objective is a genuinely operational, horizontally scalable, tenant-aware traffic governance system in which CS-TAME controls the real workload entering and executing across Curriculum Server's shared infrastructure.
+
+Definition of done: CS-TAME must enforce tenant-wide traffic governance consistently across all relevant request paths and Cloud Run replicas, with durable distributed coordination, accurate resource telemetry, real billing integration, demonstrable tenant isolation, and measurable workload fairness.

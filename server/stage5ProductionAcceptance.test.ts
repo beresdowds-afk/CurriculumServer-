@@ -249,17 +249,29 @@ test('Stage 5 Section 4: Pagination clamping prevents unbounded curriculum reads
   assert.equal(report.provenanceOrigin, 'nerdc_typescript_baseline_migration');
 });
 
-test('Stage 5 Section 5: Gemini textbook adapter fails closed without GEMINI_API_KEY and media storage rejects path traversal', async () => {
+test('Stage 5 Section 5: Gemini textbook adapter fails closed without Gemini credentials and media storage rejects path traversal', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
+  const prevImpersonated = process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   try {
     const adapter = new GeminiTextbookOperationalAdapter();
     await assert.rejects(
       () => adapter.generateOutline({
+        actor: {
+          tenantId: 'platform-control-plane',
+          role: 'super_admin',
+          email: 'admin@curriculum.ng',
+          userId: 'platform-editorial-admin'
+        } as any,
         subject: {
           id: 'sub-phy',
           frameworkId: 'fw-nerdc',
           educationLevelId: 'lvl-sss',
+          educationLevelCode: 'sss',
+          classificationId: 'cls-science',
+          classificationCode: 'science',
+          classificationName: 'Science & Mathematics',
           code: 'PHY',
           name: 'Physics',
           description: 'Physics',
@@ -302,10 +314,11 @@ test('Stage 5 Section 5: Gemini textbook adapter fails closed without GEMINI_API
         classGrade: 'SS 1',
         topics: []
       }),
-      /GEMINI_API_KEY is not configured/
+      /AI_IMPERSONATED_SERVICE_ACCOUNT|GEMINI_API_KEY/
     );
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevImpersonated !== undefined) process.env.AI_IMPERSONATED_SERVICE_ACCOUNT = prevImpersonated;
   }
 
   const storage = new CentralTextbookStorageProvider();
@@ -321,14 +334,21 @@ test('Stage 5 Section 5: Gemini textbook adapter fails closed without GEMINI_API
 
 test('Stage 5 Section 6: Instance Question Bank operates locally per tenant+instance with zero cross-domain SQL and persists CBT records', async () => {
   const schoolB = principal(TENANT_B, 'tenant_admin');
+  const EXAM_ID = '99999999-9999-4999-8999-999999999901';
   const { pool, queries } = createRecordedPool(sql => {
+    if (sql.includes('FROM production.application_instances')) {
+      return { rows: [{ id: INSTANCE_B }], rowCount: 1 };
+    }
+    if (sql.includes('FROM production.instance_exam_configurations')) {
+      return { rows: [{ id: EXAM_ID }], rowCount: 1 };
+    }
     if (sql.includes('INSERT INTO production.instance_assessment_records')) {
       return {
         rows: [{
           id: 'rec-1',
           tenant_id: TENANT_B,
           application_instance_id: INSTANCE_B,
-          exam_configuration_id: 'exam-1',
+          exam_configuration_id: EXAM_ID,
           student_identifier: 'STD-2026-001',
           score_obtained: 5,
           max_score: 10,
@@ -345,7 +365,7 @@ test('Stage 5 Section 6: Instance Question Bank operates locally per tenant+inst
 
   const qb = new InstanceQuestionBankService(pool);
   const result = await qb.recordAssessmentSubmission(schoolB, INSTANCE_B, {
-    examConfigurationId: 'exam-1',
+    examConfigurationId: EXAM_ID,
     studentIdentifier: 'STD-2026-001',
     scoreObtained: 5,
     maxScore: 10,
@@ -536,9 +556,10 @@ test('Stage 5 Section 8: Rate limiter enforces HTTP 429 + Retry-After, DB failur
   );
   assert.ok(rollbackSqls.includes('ROLLBACK'));
 
-  // 3. CI workflow grants curriculum_runtime access to central_curriculum and central_textbooks
+  // 3. CI workflow grants curriculum_runtime access to application schemas
   const ciYaml = await readFile(path.join(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ciYaml, /GRANT USAGE ON SCHEMA[^\n]*central_curriculum,\s*central_textbooks TO curriculum_runtime/);
-  assert.match(ciYaml, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA[^\n]*central_curriculum,\s*central_textbooks TO curriculum_runtime/);
+  assert.match(ciYaml, /GRANT USAGE ON SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
+  assert.match(ciYaml, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
+  assert.match(ciYaml, /GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
   assert.match(ciYaml, /REVOKE ALL ON control_plane\.authorization_context_keys FROM curriculum_runtime/);
 });

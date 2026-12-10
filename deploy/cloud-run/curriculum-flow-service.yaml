@@ -1,12 +1,12 @@
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: curriculum-flow-frontend
+  name: curriculum-flow
   labels:
-    cloud.googleapis.com/location: europe-west2
+    cloud.googleapis.com/location: europe-west1
+    managed-by: cs-iime
   annotations:
     run.googleapis.com/ingress: all
-    run.googleapis.com/ingress-status: all
 spec:
   template:
     metadata:
@@ -18,30 +18,36 @@ spec:
     spec:
       containerConcurrency: 100
       timeoutSeconds: 300
-      serviceAccountName: curriculum-flow-runner@curriculum-server-prod.iam.gserviceaccount.com
+      # Preserves the established live runtime identity verified in deploy-curriculum-flow.yml
+      # and deploy/provision-curriculum-gcp-foundation.sh. Never assign curriculum-ci-deployer here.
+      serviceAccountName: cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
       containers:
-      - image: gcr.io/curriculum-server-prod/curriculum-flow-frontend:latest
-        ports:
-        - containerPort: 8080
-          name: http1
-        resources:
-          limits:
-            cpu: "1000m"
-            memory: "1024Mi"
-        startupProbe:
-          httpGet:
-            path: /healthz
-            port: 8080
-          initialDelaySeconds: 3
-          periodSeconds: 5
-          failureThreshold: 3
-        livenessProbe:
-          httpGet:
-            path: /healthz
-            port: 8080
-          periodSeconds: 15
-        env:
-        - name: NODE_ENV
-          value: "production"
-        - name: PORT
-          value: "8080"
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-flow@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          ports:
+            - containerPort: 8080
+              name: http1
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "1024Mi"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 15
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: APP_IDENTITY
+              value: "curriculum_flow"
+            - name: UNIFIED_BACKEND_URL
+              value: "https://unified-backend-797788066041.europe-west1.run.app"

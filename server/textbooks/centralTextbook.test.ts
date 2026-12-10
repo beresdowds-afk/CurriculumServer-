@@ -474,8 +474,8 @@ test('CentralTextbookPublishingService enforces editorial approval before publis
 
 test('CentralTextbookEditorialService blocks empty approvals and requires central editorial admin role', async () => {
   const { pool } = createPool(sql => {
-    if (sql.includes('SELECT publication_status FROM production.central_textbooks')) {
-      return { rows: [{ publication_status: 'in_review' }] };
+    if (sql.includes('SELECT publication_status') && sql.includes('FROM production.central_textbooks')) {
+      return { rows: [{ publication_status: 'in_review', is_test_generation: false, provenance_kind: 'editorial_authored', validation_passed: true, latest_qa_decision: null }] };
     }
     if (sql.includes('FROM production.central_textbook_sections')) {
       return { rows: [{ total: '0', rejected: '0' }] };
@@ -563,21 +563,33 @@ test('CentralTextbookService has zero Question Bank queries in coverage computat
   assert.equal(evaluateProductionCapabilityGate('POST', '/shared/textbooks/tb-1/publish').capabilityId, 'central_shared_content_write_protection');
 });
 
-test('GeminiTextbookOperationalAdapter fails explicitly when GEMINI_API_KEY is absent (zero mock textbook output)', async () => {
+test('GeminiTextbookOperationalAdapter fails explicitly when Gemini credentials are absent (zero mock textbook output)', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
+  const prevImpersonated = process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.AI_IMPERSONATED_SERVICE_ACCOUNT;
   try {
     const adapter = new GeminiTextbookOperationalAdapter();
     await assert.rejects(
       () => adapter.generateOutline({
+        actor: {
+          tenantId: 'platform-control-plane',
+          role: 'super_admin',
+          email: 'admin@curriculum.ng',
+          userId: 'platform-editorial-admin'
+        } as any,
         subject: { id: 'sub-math', name: 'Mathematics', code: 'MTH', educationLevelCode: 'jss', version: { id: 'V1', title: 'V1', versionTag: '1', isOfficialVerified: false } } as any,
         classGrade: 'JSS 1',
         topics: []
       }),
-      (err: unknown) => err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' && /GEMINI_API_KEY/.test(err.message)
+      (err: unknown) =>
+        err instanceof CentralTextbookError &&
+        err.code === 'VALIDATION_ERROR' &&
+        /AI_IMPERSONATED_SERVICE_ACCOUNT|GEMINI_API_KEY/.test(err.message)
     );
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevImpersonated !== undefined) process.env.AI_IMPERSONATED_SERVICE_ACCOUNT = prevImpersonated;
   }
 });
 

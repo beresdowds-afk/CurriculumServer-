@@ -7,6 +7,7 @@ import {
   InstitutionPresetType,
   HomepageSectionType
 } from '../types/homepageEngine';
+import { aiGatewayClient } from '../services/aiGatewayClient';
 import { 
   School, 
   GraduationCap, 
@@ -47,17 +48,25 @@ import {
   Play,
   QrCode,
   Printer,
-  Loader2
+  Loader2,
+  Pencil
 } from 'lucide-react';
 import { unifiedApiClient } from '../services/unifiedApiClient';
+import { homepageClient, formatFooterAddress } from '../services/homepageClient';
+import { EditFooterModal } from './EditFooterModal';
 import { InstallShareModal } from './InstallShareModal';
 import { instancePaymentClient } from '../services/instancePaymentClient';
+import { evaluateSchoolHomepageAccess } from '../utils/homepageAccessPolicy';
 
 interface InstanceBrandedHomepageProps {
   config: HomepageConfiguration;
   onEnterWorkspace: () => void;
   onOpenVisualEditor?: () => void;
   isAdminUser?: boolean;
+  actorRole?: string;
+  actorEmail?: string;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
   onUpdateConfig?: (newConfig: HomepageConfiguration) => void;
 }
 
@@ -66,10 +75,23 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
   onEnterWorkspace,
   onOpenVisualEditor,
   isAdminUser = false,
+  actorRole,
+  actorEmail,
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false,
   onUpdateConfig
 }) => {
   const [mutableConfig, setMutableConfig] = useState<HomepageConfiguration>(config);
+  const [isEditFooterOpen, setIsEditFooterOpen] = useState(false);
+  const [footerApprovalBanner, setFooterApprovalBanner] = useState<string | null>(null);
   const [isSectionManagerOpen, setIsSectionManagerOpen] = useState(false);
+
+  const footerAccess = evaluateSchoolHomepageAccess({
+    role: actorRole,
+    email: actorEmail,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isAdmissionsModalOpen, setIsAdmissionsModalOpen] = useState(false);
   const [isFeesModalOpen, setIsFeesModalOpen] = useState(false);
@@ -107,6 +129,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
   const [activeFeatureTest, setActiveFeatureTest] = useState<'none' | 'exam_gen' | 'lesson_approval' | 'vault_storage' | 'attendance' | 'fees_payment'>('none');
   const [testSubject, setTestSubject] = useState('General Mathematics');
   const [generatedQuestions, setGeneratedQuestions] = useState<any[] | null>(null);
+  const [questionGenError, setQuestionGenError] = useState<string | null>(null);
   const [isTestGenerating, setIsTestGenerating] = useState(false);
   const [lessonNoteStatus, setLessonNoteStatus] = useState<'pending' | 'approved' | 'revision'>('pending');
   const [vaultBackups, setVaultBackups] = useState([
@@ -1382,34 +1405,23 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
               <button
                 onClick={async () => {
                   setIsTestGenerating(true);
+                  setQuestionGenError(null);
+                  setGeneratedQuestions(null);
                   try {
-                    const res = await fetch('/api/v1/question-bank/generate-objective', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ subjectName: testSubject, classGrade: 'SS 2', count: 2 })
-                    });
-                    const data = await res.json();
-                    if (data.success && data.questions) {
-                      setGeneratedQuestions(data.questions);
-                    } else {
-                      setGeneratedQuestions([
-                        {
-                          stem: `Which of the following is the primary NERDC curriculum objective for ${testSubject}?`,
-                          options: { A: 'Mastery of fundamental principles', B: 'Rote memorization only', C: 'Tax evasion procedures', D: 'Manual typewriter operation' },
-                          correctOption: 'A',
-                          pedagogicalExplanation: 'Curriculum objective focuses on conceptual mastery and application.'
-                        }
-                      ]);
-                    }
-                  } catch {
-                    setGeneratedQuestions([
-                      {
-                        stem: `Sample objective question for ${testSubject} under NERDC 2026 standards.`,
-                        options: { A: 'Option Alpha', B: 'Option Beta', C: 'Option Gamma', D: 'Option Delta' },
-                        correctOption: 'A',
-                        pedagogicalExplanation: 'Verified correct option with pedagogical reasoning.'
+                    const result = await aiGatewayClient.generateAssessment<{ questions?: any[] }>({
+                      applicationId: 'SCHOOL_INSTANCE',
+                      capability: 'SCHOOL_QUESTION_BANK_GENERATION',
+                      taskType: 'question_bank_items',
+                      payload: {
+                        subjectName: testSubject,
+                        classGrade: 'SS 2',
+                        count: 2,
+                        questionType: 'objective'
                       }
-                    ]);
+                    });
+                    setGeneratedQuestions(result.data?.questions || []);
+                  } catch (err: any) {
+                    setQuestionGenError(err?.message || 'AI Question Bank generation failed. Please sign in and verify gateway access.');
                   } finally {
                     setIsTestGenerating(false);
                   }
@@ -1420,22 +1432,34 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                 {isTestGenerating ? <span>Generating AI Questions...</span> : <span>Generate AI Question Paper Now</span>}
               </button>
 
+              {questionGenError && (
+                <div className="p-3 bg-red-950/60 border border-red-800 rounded-xl text-red-300 text-xs">
+                  {questionGenError}
+                </div>
+              )}
+
               {generatedQuestions && (
                 <div className="space-y-3 pt-2">
-                  <span className="font-bold text-emerald-400 block">Generated Questions ({generatedQuestions.length}):</span>
-                  {generatedQuestions.map((q, i) => (
-                    <div key={i} className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 space-y-2">
-                      <p className="font-semibold text-white">Q{i+1}: {q.stem}</p>
-                      <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
-                        {Object.entries(q.options || {}).map(([k, v]) => (
-                          <div key={k} className={`p-1.5 rounded-lg border ${k === q.correctOption ? 'bg-emerald-950 border-emerald-600 text-emerald-300 font-bold' : 'bg-slate-900 border-slate-800'}`}>
-                            {k}: {String(v)}
-                          </div>
-                        ))}
+                  <span className="font-bold text-emerald-400 block">Generated Questions ({generatedQuestions.length} · Pending Teacher Review):</span>
+                  {generatedQuestions.map((q, i) => {
+                    const optionEntries = Array.isArray(q.options)
+                      ? q.options.map((o: any) => [o.key, o.text])
+                      : Object.entries(q.options || {});
+                    const correctKey = q.correctAnswer || q.correctOption;
+                    return (
+                      <div key={i} className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 space-y-2">
+                        <p className="font-semibold text-white">Q{i+1}: {q.stem}</p>
+                        <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                          {optionEntries.map(([k, v]: [string, any]) => (
+                            <div key={k} className={`p-1.5 rounded-lg border ${k === correctKey ? 'bg-emerald-950 border-emerald-600 text-emerald-300 font-bold' : 'bg-slate-900 border-slate-800'}`}>
+                              {k}: {String(v)}
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-slate-400 italic">Explanation: {q.explanation || q.pedagogicalExplanation}</p>
                       </div>
-                      <p className="text-[10px] text-slate-400 italic">Explanation: {q.pedagogicalExplanation}</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1648,15 +1672,15 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
             <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Institutional Contact</h4>
             <div className="space-y-2 text-xs">
               <div className="flex items-center gap-2">
-                <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                <span>{contact.addressText}, {contact.city}, {contact.state}</span>
+                <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{formatFooterAddress(contact)}</span>
               </div>
               <div className="flex items-center gap-2">
-                <Mail className="w-3.5 h-3.5 text-slate-500" />
+                <Mail className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span>{contact.primaryEmail}</span>
               </div>
               <div className="flex items-center gap-2">
-                <Phone className="w-3.5 h-3.5 text-slate-500" />
+                <Phone className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span>{contact.primaryPhone}</span>
               </div>
             </div>
@@ -1665,22 +1689,107 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
           <div>
             <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Portal Services</h4>
             <ul className="space-y-2">
-              <li><button onClick={onEnterWorkspace} className="hover:text-white transition-colors">Staff & Teacher Workspace</button></li>
+              <li><button onClick={onEnterWorkspace} className="hover:text-white transition-colors">Staff &amp; Teacher Workspace</button></li>
               <li><button onClick={onEnterWorkspace} className="hover:text-white transition-colors">Student Broadsheet Terminal</button></li>
               <li><button onClick={onEnterWorkspace} className="hover:text-white transition-colors">Parent Fee Settlement</button></li>
             </ul>
           </div>
         </div>
 
+        {footerApprovalBanner && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">
+            <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+                <span>{footerApprovalBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFooterApprovalBanner(null)}
+                className="text-amber-300 hover:text-white font-semibold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>{contact.copyrightText || `© ${new Date().getFullYear()} ${branding.institutionName}. All rights reserved.`}</p>
-          <div className="flex items-center gap-4 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
+            {footerAccess.canEditInstanceFooter && (
+              <button
+                type="button"
+                onClick={() => setIsEditFooterOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Edit Footer</span>
+              </button>
+            )}
             <span>Template: {config.templateId}</span>
             <span aria-hidden="true">·</span>
-            <span>Version v{config.versionNumber}</span>
+            <span>Version v{mutableConfig.versionNumber}</span>
           </div>
         </div>
       </footer>
+
+      {footerAccess.canEditInstanceFooter && (
+        <EditFooterModal
+          isOpen={isEditFooterOpen}
+          title={`Edit Footer — ${branding.institutionName}`}
+          subtitle={
+            footerAccess.requiresProprietorApproval
+              ? 'Propose updates to copyright text, institutional address, email, and phone number. ICT edits require Proprietor approval before becoming public.'
+              : 'Modify copyright text, institutional address, email, and phone number. Changes publish directly for this school instance.'
+          }
+          accentTone="amber"
+          requiresApproval={footerAccess.requiresProprietorApproval}
+          initialValues={{
+            copyrightText: contact.copyrightText || `© ${new Date().getFullYear()} ${branding.institutionName}. All rights reserved.`,
+            institutionalAddress: formatFooterAddress(contact),
+            email: contact.primaryEmail,
+            phoneNumber: contact.primaryPhone
+          }}
+          onLiveChange={
+            footerAccess.requiresProprietorApproval
+              ? undefined
+              : (vals) => {
+                  setMutableConfig(prev => ({
+                    ...prev,
+                    contact: {
+                      ...prev.contact,
+                      addressText: vals.institutionalAddress,
+                      city: '',
+                      state: '',
+                      primaryEmail: vals.email,
+                      primaryPhone: vals.phoneNumber,
+                      copyrightText: vals.copyrightText
+                    }
+                  }));
+                }
+          }
+          onSave={async (vals) => {
+            const res = await homepageClient.updateInstanceFooter(mutableConfig.instanceId, vals, {
+              role: actorRole,
+              email: actorEmail,
+              assignedAdminRoles,
+              isProprietorDoublingAsPrincipal
+            });
+            if (res.pendingApproval) {
+              setFooterApprovalBanner(
+                res.message ||
+                  'Your footer edit has been submitted for School Proprietor approval. The live public footer will update once approved.'
+              );
+            } else {
+              setMutableConfig(res.config);
+              onUpdateConfig?.(res.config);
+            }
+            setIsEditFooterOpen(false);
+          }}
+          onCancel={() => setIsEditFooterOpen(false)}
+        />
+      )}
 
       {/* Admissions Application Modal */}
       {isAdmissionsModalOpen && (

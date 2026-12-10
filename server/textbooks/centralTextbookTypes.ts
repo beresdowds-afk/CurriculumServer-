@@ -117,10 +117,18 @@ export interface InstructionalTableSpec {
 }
 
 export interface SectionIllustrationSpec {
-  conceptDescription: string;
-  caption: string;
-  labels: string[];
+  illustrationTitle?: string;
+  illustrationType?: string;
+  topicId?: string | null;
   learningObjectiveId?: string | null;
+  learningObjectiveIds?: string[];
+  conceptDescription: string;
+  requiredComponents?: string[];
+  caption: string;
+  verbalExplanation?: string;
+  labels: string[];
+  valuesUnitsSymbols?: string[];
+  accessibilityDescription?: string;
   ageAppropriatenessNote?: string;
 }
 
@@ -185,6 +193,12 @@ export interface CentralTextbookValidationReport {
   curriculumVersionId: string;
   overallPassed: boolean;
   readinessScore: number;
+  weightedScore?: number;
+  qaDecision?: 'reject' | 'correction_required' | 'eligible_for_academic_review' | 'eligible_for_review_and_approval';
+  dimensionScores?: unknown[];
+  criticalFailures?: unknown[];
+  curriculumCoverage?: Record<string, unknown>;
+  requiresHumanApproval?: boolean;
   findings: CentralTextbookValidationFinding[];
   summary: Record<string, unknown>;
   validatedBy: string;
@@ -338,6 +352,11 @@ export interface CentralTextbookSummary {
   promptVersion?: string | null;
   generationConfig?: Record<string, unknown>;
   validationPassed?: boolean;
+  isTestGeneration?: boolean;
+  policyVersionIds?: string[];
+  curriculumChangeReviewRequired?: boolean;
+  latestQaDecision?: string | null;
+  latestQaScore?: number | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -376,6 +395,9 @@ export interface CentralTextbookGenerationJob {
   promptVersion?: string | null;
   generationConfig?: Record<string, unknown>;
   validationReportId?: string | null;
+  isTestGeneration?: boolean;
+  resolvedContextId?: string | null;
+  policyVersionIds?: string[];
   payload: Record<string, unknown>;
   checkpointData: Record<string, unknown>;
   initiatedBy: string;

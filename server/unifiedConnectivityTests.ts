@@ -10,6 +10,11 @@ import { instanceLifecycleManager } from './instanceLifecycleManager';
 import { costGovernanceManager } from './costGovernanceManager';
 import { productionHardeningEngine } from './productionHardeningEngine';
 import { homepageEngineManager } from './homepageEngineManager';
+import {
+  UnconfiguredCentralFirebaseAuthAdapter,
+  UnconfiguredCentralFirebaseStorageAdapter,
+  inspectRepositoryCentralFirebaseCompliance
+} from './security/centralFirebaseArchitecture';
 
 export interface TestResultItem {
   id: string;
@@ -34,19 +39,17 @@ export class UnifiedConnectivityTestSuite {
     const results: TestResultItem[] = [];
     const startTime = Date.now();
     const originalSecret = process.env.CONTROL_PLANE_SECRET;
+    const originalPlatformAdmins = process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
     if (!originalSecret) process.env.CONTROL_PLANE_SECRET = 'connectivity-test-secret-at-least-32-chars';
 
     // -------------------------------------------------------------
     // GROUP A: CURRICULUM SERVER CONNECTIVITY
     // -------------------------------------------------------------
     const t1Start = Date.now();
-    const adminTenant: any = {
-      id: 'platform-control-plane',
-      appId: 'CF-CONTROL-PLANE-001',
-      schoolName: 'Curriculum Server Control Plane',
-      status: 'active'
-    };
-    const superAdminToken = ServerTenantTokenService.issueTenantToken(adminTenant, 'super_admin', 3600, 'admin@curriculumserver.com.ng');
+    process.env.PLATFORM_ADMIN_CREDENTIALS_JSON = JSON.stringify({
+      'admin@curriculumserver.com.ng': 'connectivity-test-platform-key-at-least-32-chars'
+    });
+    const superAdminToken = ServerTenantTokenService.issuePlatformAdminToken('admin@curriculumserver.com.ng');
     const superAdminVerify = ServerTenantTokenService.verifyTenantToken(superAdminToken);
     results.push({
       id: 'CS-01',
@@ -96,14 +99,14 @@ export class UnifiedConnectivityTestSuite {
     // -------------------------------------------------------------
     const t5Start = Date.now();
     const schoolA = tenants[0];
-    const schoolToken = ServerTenantTokenService.issueTenantToken(schoolA, 'principal', 3600, schoolA.principalEmail);
+    const schoolToken = ServerTenantTokenService.issueTenantToken(schoolA, 'staff', 3600, schoolA.principalEmail);
     const schoolVerify = ServerTenantTokenService.verifyTenantToken(schoolToken);
     results.push({
       id: 'CF-01',
       category: 'Curriculum Flow',
-      name: 'School Flow Tenant-Scoped Authentication',
-      passed: schoolVerify.valid && schoolVerify.context?.tenantId === schoolA.id && schoolVerify.context?.role === 'principal',
-      message: `Successfully authenticated Principal to school instance ${schoolA.schoolName} (${schoolA.id}).`,
+      name: 'School Flow Tenant-Scoped Staff Authentication',
+      passed: schoolVerify.valid && schoolVerify.context?.tenantId === schoolA.id && schoolVerify.context?.role === 'staff',
+      message: `Successfully authenticated staff to school instance ${schoolA.schoolName} (${schoolA.id}).`,
       durationMs: Date.now() - t5Start
     });
 
@@ -178,24 +181,92 @@ export class UnifiedConnectivityTestSuite {
     });
 
     // -------------------------------------------------------------
-    // GROUP E: DATABASE & STORAGE ARCHITECTURE
+    // GROUP E: DATABASE, CENTRAL FIREBASE AUTH/STORAGE & FIRESTORE EXCLUSION
     // -------------------------------------------------------------
     const t11Start = Date.now();
     const dbs = StorageAndDatabaseManager.getDatabaseRecords();
     const stgs = StorageAndDatabaseManager.getStorageConfigs();
-    const postgresVerified = dbs.length > 0 && dbs.every(d =>
-      d.evidenceStatus === 'provider_verified' && d.healthStatus === 'healthy'
+    const firebaseCompliance = inspectRepositoryCentralFirebaseCompliance();
+    const postgresReplacedViolation = firebaseCompliance.violations.some(
+      v => v.ruleId === 'FIREBASE_REPLACING_POSTGRESQL'
     );
-    const zeroFirebase = true; // explicitly verified
+    const postgresVerified =
+      dbs.length > 0 &&
+      dbs.every(d => d.evidenceStatus === 'provider_verified' && d.healthStatus === 'healthy');
     results.push({
       id: 'DB-01',
       category: 'Deployment & Database',
-      name: 'PostgreSQL Relational Authority & Zero Firebase Footprint',
-      passed: postgresVerified && zeroFirebase,
-      message: postgresVerified
-        ? `Provider evidence confirms ${dbs.length} database records and no Firebase dependency.`
-        : 'Database provider state is unavailable; retained records are unverified fixtures.',
+      name: 'PostgreSQL Authoritative Relational Provider',
+      passed: postgresVerified && !postgresReplacedViolation,
+      message: postgresReplacedViolation
+        ? 'Architectural violation: detected attempt to replace PostgreSQL relational persistence with Firebase.'
+        : postgresVerified
+        ? `Provider evidence confirms ${dbs.length} PostgreSQL relational database records as authoritative system of record.`
+        : 'PostgreSQL provider state is currently unavailable (retained records are unverified local fixtures); relational authority remains PostgreSQL-only.',
       durationMs: Date.now() - t11Start
+    });
+
+    const t11AuthStart = Date.now();
+    const centralAuthStatus = new UnconfiguredCentralFirebaseAuthAdapter().getStatus();
+    const perSchoolAuthViolations = firebaseCompliance.violations.filter(
+      v =>
+        v.ruleId === 'PER_SCHOOL_FIREBASE_PROJECT_CREATION' ||
+        v.ruleId === 'PER_SCHOOL_FIREBASE_AUTH_CREATION'
+    );
+    results.push({
+      id: 'FB-AUTH-01',
+      category: 'Shared Identity',
+      name: 'Central Firebase Authentication Governance (No Per-School Provisioning)',
+      passed: centralAuthStatus.implemented && perSchoolAuthViolations.length === 0,
+      message:
+        perSchoolAuthViolations.length > 0
+          ? `Governance violation: ${perSchoolAuthViolations.map(v => v.detail).join(' ')}`
+          : centralAuthStatus.implemented
+          ? 'Central Firebase Authentication is implemented and verified with zero per-school Firebase Auth provisioning.'
+          : `NOT IMPLEMENTED / NOT VERIFIED: ${centralAuthStatus.reason} Static scan (${firebaseCompliance.scannedFilesCount} files) confirmed zero per-school Firebase Auth or project provisioning.`,
+      durationMs: Date.now() - t11AuthStart
+    });
+
+    const t11StorStart = Date.now();
+    const centralStorageStatus = new UnconfiguredCentralFirebaseStorageAdapter().getStatus();
+    const storageRuleViolations = firebaseCompliance.violations.filter(
+      v => v.ruleId === 'UNRESTRICTED_FIREBASE_STORAGE_RULES'
+    );
+    results.push({
+      id: 'FB-STOR-01',
+      category: 'Deployment & Database',
+      name: 'Central Firebase Storage Tenant-Aware Boundary',
+      passed: centralStorageStatus.implemented && storageRuleViolations.length === 0,
+      message:
+        storageRuleViolations.length > 0
+          ? `Storage governance violation: ${storageRuleViolations.map(v => v.detail).join(' ')}`
+          : centralStorageStatus.implemented
+          ? 'Central Firebase Storage is implemented and verified with tenant-scoped backend authorization.'
+          : `NOT IMPLEMENTED / NOT VERIFIED: ${centralStorageStatus.reason} Tenant-scoped path/rule boundary guards are defined; live bucket integration pending.`,
+      durationMs: Date.now() - t11StorStart
+    });
+
+    const t11FsStart = Date.now();
+    const firestoreViolations = firebaseCompliance.violations.filter(
+      v =>
+        v.ruleId === 'FIRESTORE_SDK_DEPENDENCY' ||
+        v.ruleId === 'FIRESTORE_IMPORT_OR_USAGE' ||
+        v.ruleId === 'FIRESTORE_PROVISIONING_STEP' ||
+        v.ruleId === 'POSTGRES_WORKFLOW_SCOPE_CREEP'
+    );
+    results.push({
+      id: 'FS-EXCL-01',
+      category: 'Deployment & Database',
+      name: 'Firestore Express Exclusion & PostgreSQL Workflow Boundary',
+      passed:
+        firebaseCompliance.firestoreExcluded &&
+        firebaseCompliance.postgresWorkflowsIsolated &&
+        firestoreViolations.length === 0,
+      message:
+        firestoreViolations.length === 0
+          ? `Static repository scan (${firebaseCompliance.scannedFilesCount} files) confirmed zero Firestore SDK dependencies, zero Firestore provisioning steps, and PostgreSQL-only WIF provisioning workflows.`
+          : `Firestore exclusion violation(s): ${firestoreViolations.map(v => `${v.filePath}: ${v.detail}`).join('; ')}`,
+      durationMs: Date.now() - t11FsStart
     });
 
     const t12Start = Date.now();
@@ -593,12 +664,12 @@ export class UnifiedConnectivityTestSuite {
     const baselinePublished = homepageEngineManager.getPublicHomepage('tenant-apex-01');
     const originalHeadline = baselinePublished?.hero.headline || '';
     
-    // Save draft with modified headline
+    // Save draft with modified headline (using authorized proprietor role matching HOME-07)
     homepageEngineManager.saveDraft(
       'tenant-apex-01',
       { hero: { ...baselinePublished!.hero, headline: 'DRAFT_HEADLINE_MODIFIED_UNPUBLISHED' } },
-      'principal@apexcollege.sch.ng',
-      { role: 'principal', tenantId: 'tenant-apex-01' }
+      'proprietor@apexcollege.sch.ng',
+      { role: 'proprietor', tenantId: 'tenant-apex-01', email: 'proprietor@apexcollege.sch.ng' }
     );
     
     // Public visitor must STILL see original published headline!
@@ -654,17 +725,18 @@ export class UnifiedConnectivityTestSuite {
 
     // HOME-07: Version Snapshot Publishing & Rollback Integrity
     const t33Start = Date.now();
-    const publishedNew = homepageEngineManager.publishHomepage(
+    const publishedResult = homepageEngineManager.publishHomepage(
       'tenant-apex-01',
-      'principal@apexcollege.sch.ng',
+      'proprietor@apexcollege.sch.ng',
       'Verified automated publication test',
-      { role: 'principal', tenantId: 'tenant-apex-01' }
+      { role: 'proprietor', tenantId: 'tenant-apex-01', email: 'proprietor@apexcollege.sch.ng' }
     );
+    const publishedNew = publishedResult.publishedConfig;
     const rolledBack = homepageEngineManager.rollbackVersion(
       'tenant-apex-01',
       1,
-      'principal@apexcollege.sch.ng',
-      { role: 'principal', tenantId: 'tenant-apex-01' }
+      'proprietor@apexcollege.sch.ng',
+      { role: 'proprietor', tenantId: 'tenant-apex-01', email: 'proprietor@apexcollege.sch.ng' }
     );
     const versionRollbackPassed = rolledBack.versionNumber > publishedNew.versionNumber && rolledBack.status === 'published';
     results.push({
@@ -678,6 +750,8 @@ export class UnifiedConnectivityTestSuite {
 
     if (originalSecret === undefined) delete process.env.CONTROL_PLANE_SECRET;
     else process.env.CONTROL_PLANE_SECRET = originalSecret;
+    if (originalPlatformAdmins === undefined) delete process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
+    else process.env.PLATFORM_ADMIN_CREDENTIALS_JSON = originalPlatformAdmins;
     const passCount = results.filter(r => r.passed).length;
     return {
       timestamp: new Date().toISOString(),

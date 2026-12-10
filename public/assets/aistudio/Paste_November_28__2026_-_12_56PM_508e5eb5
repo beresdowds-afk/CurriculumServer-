@@ -1,0 +1,1651 @@
+MASTER ENGINEERING DIRECTIVE
+
+COMPLETE DEVELOPMENT, IMPLEMENTATION, REGISTRATION, PRODUCTION READINESS AND PROVISIONING OF FIVE REUSABLE SCHOOL FEATURES
+
+TARGET REPOSITORY
+
+"beresdowds-afk/CurriculumServer-"
+
+TARGET PLATFORM
+
+Curriculum Server – Multi-Architecture SaaS School Application Provisioning Platform.
+
+FEATURES COVERED
+
+1. Adaptive Remedial Engine.
+2. AI Curriculum Advisor.
+3. Secure CBT Lockdown.
+4. Bursary PSP Multi-Split.
+5. Parent-Ward Security Hub.
+
+---
+
+1. MISSION AND EXPECTED OUTCOME
+
+Your assignment is to bring all five features from their current development state to complete, independently configurable, independently provisionable, tenant-isolated, production-ready capabilities within Curriculum Server.
+
+This is not a request to produce documentation, demonstrations, mock interfaces, architectural proposals, or partial implementations.
+
+You must inspect the existing repository, understand its architecture, implement the missing functionality, integrate all components, execute migrations and tests, resolve inconsistencies, and provide verifiable production acceptance evidence.
+
+The final result must satisfy five distinct engineering objectives:
+
+1. COMPLETE FEATURE DEVELOPMENT.
+2. COMPLETE FEATURE IMPLEMENTATION.
+3. COMPLETE FEATURE REGISTRATION.
+4. PRODUCTION READINESS.
+5. ACTUAL AVAILABILITY FOR SCHOOL-INSTANCE PROVISIONING.
+
+A feature is not complete merely because its frontend exists, its backend route responds, its template is registered, or its feature flag is enabled.
+
+All five objectives must be satisfied independently for each feature.
+
+Do not declare any feature production-ready based on simulated functionality.
+
+Do not enable incomplete features in production provisioning.
+
+Do not weaken existing security, authorization, tenant isolation, financial controls, or production capability gates to make acceptance tests pass.
+
+---
+
+2. MANDATORY INITIAL REPOSITORY AUDIT
+
+Before modifying any file:
+
+1. Inspect the actual current repository and active branch.
+2. Identify the current commit and working-tree state.
+3. Inspect the complete application architecture.
+4. Identify existing frontend components, backend services, APIs, database tables, migrations, repositories, registries, entitlement mechanisms, provisioning services, and acceptance tests relevant to these five features.
+5. Identify existing implementations that can be completed rather than unnecessarily replaced.
+6. Identify duplicated, obsolete, simulated, disconnected, or contradictory implementations.
+7. Identify dependencies shared by multiple features.
+8. Identify existing production capability gates and deployment restrictions.
+9. Identify the authoritative tenant identity and authorization mechanisms.
+10. Establish a feature-by-feature implementation and acceptance gap register.
+
+Inspect, at minimum, the following areas where they exist:
+
+- "src/data/applicationRegistryData.ts"
+- "src/data/applicationInstanceConfiguration.ts"
+- "src/data/adaptiveRemedialCbtFeatureTemplate.ts"
+- "src/data/schoolFinanceFeatureTemplate.ts"
+- "src/data/logisticsFeatureTemplate.ts"
+- "src/data/studentParentPortalData.ts"
+- "src/data/parentDatabaseData.ts"
+- "src/components/AdaptiveRemedialTab.tsx"
+- "src/components/CurriculumAdvisorModal.tsx"
+- "server/ai/capabilityRegistry.ts"
+- "server/ai/gatewayService.ts"
+- "server/ai/router.ts"
+- "server/ai/responseValidator.ts"
+- "server/logistics/logisticsRoutes.ts"
+- "server/db/schoolAdministrationRepository.ts"
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "server/serverSchoolManager.ts"
+- "src/services/entitlementEnforcementService.ts"
+- "docs/api-route-authorization-matrix.md"
+- "docs/architecture/identity-and-authorization.md"
+
+Inspect all corresponding database migrations, tests, API routes, frontend services, and provisioning implementations.
+
+The list is not exhaustive. Follow actual imports and dependencies to discover the complete implementation.
+
+IMPORTANT:
+
+The repository may have evolved since the previous inspection.
+
+Do not assume that previously identified line numbers, implementation states, or filenames remain unchanged.
+
+Use the actual current repository as the source of truth.
+
+Produce an initial audit report before implementation, but do not stop after producing the report. Continue with the implementation programme.
+
+---
+
+3. TARGET ARCHITECTURE: INDEPENDENT REUSABLE FEATURES
+
+The five features must become independently registered and independently provisionable capabilities.
+
+Do not combine Adaptive Remedial Engine and Secure CBT into one indivisible feature.
+
+Create or normalize the following canonical feature identities:
+
+Feature| Canonical feature ID
+Adaptive Remedial Engine| "adaptive_remedial_engine"
+AI Curriculum Advisor| "ai_curriculum_advisor"
+Secure CBT Lockdown| "secure_cbt_lockdown"
+Bursary PSP Multi-Split| "bursary_psp_multi_split"
+Parent-Ward Security Hub| "parent_ward_security_hub"
+
+Preserve compatibility with existing identifiers through explicit, versioned aliases and migrations where necessary.
+
+Each feature must have its own:
+
+- Feature identity.
+- Version.
+- Feature template.
+- Configuration schema.
+- Dependencies.
+- Provisioning adapter.
+- Database requirements.
+- API requirements.
+- Permissions.
+- Entitlement definitions.
+- Runtime enforcement.
+- Tenant-isolation controls.
+- Audit requirements.
+- Acceptance tests.
+- Production readiness evidence.
+- Upgrade and deprovisioning procedures.
+
+A school must be able to select any combination of these five features.
+
+For example:
+
+School A:
+
+- AI Curriculum Advisor.
+- Adaptive Remedial Engine.
+- Parent-Ward Security Hub.
+
+School B:
+
+- Secure CBT Lockdown.
+- Bursary PSP Multi-Split.
+- AI Curriculum Advisor.
+
+School C:
+
+- All five features.
+
+No feature should be automatically enabled merely because another feature is selected.
+
+Implement dependency declarations explicitly.
+
+The feature registry must distinguish:
+
+- Available.
+- Installed.
+- Configured.
+- Entitled.
+- Enabled.
+- Operational.
+- Degraded.
+- Suspended.
+- Disabled.
+
+These states must not be interchangeable.
+
+---
+
+4. FEATURE ONE: ADAPTIVE REMEDIAL ENGINE
+
+4.1 Objective
+
+Develop a complete AI-assisted adaptive learning and remediation engine.
+
+The engine must identify individual student learning deficiencies, prescribe targeted interventions, monitor progress, and adjust subsequent learning activities according to demonstrated mastery.
+
+It must not be merely an AI worksheet generator.
+
+4.2 Required functionality
+
+Implement:
+
+A. Learning evidence collection.
+
+- Import assessment results.
+- Capture formative assessment performance.
+- Record question-level performance.
+- Associate questions with subjects, topics, competencies, and curriculum objectives.
+- Track student attempts.
+- Track time spent where meaningful.
+- Record teacher observations.
+- Maintain longitudinal student learning histories.
+
+B. Learning-gap detection.
+
+- Identify weak topics.
+- Identify recurring misconceptions.
+- Detect prerequisite knowledge deficiencies.
+- Distinguish isolated mistakes from persistent learning difficulties.
+- Calculate configurable mastery scores.
+- Identify students requiring intervention.
+- Identify common weaknesses across classes.
+
+C. Adaptive intervention generation.
+
+Use the central AI Gateway.
+
+Generate:
+
+- Individual remedial lesson plans.
+- Alternative explanations.
+- Simplified learning materials.
+- Scaffolded exercises.
+- Practice questions.
+- Guided learning activities.
+- Additional examples.
+- Reassessment questions.
+
+All generated content must be linked to approved curriculum objectives.
+
+D. Teacher supervision.
+
+- Teacher review.
+- Approval or rejection.
+- Editing.
+- Assignment.
+- Intervention scheduling.
+- Progress monitoring.
+- Teacher observations.
+- Intervention closure.
+
+E. Adaptive reassessment.
+
+- Measure improvement.
+- Compare initial and subsequent mastery.
+- Determine whether remediation succeeded.
+- Generate further intervention when necessary.
+- Maintain intervention history.
+
+F. Adaptive progression.
+
+Implement configurable mastery thresholds.
+
+Prevent automatic advancement through designated prerequisite learning objectives where the school has enabled mastery-based progression.
+
+Allow authorized teachers to override progression decisions, with recorded justification and audit history.
+
+G. Reporting.
+
+Provide:
+
+- Student learning-gap reports.
+- Intervention effectiveness.
+- Class-level deficiency analysis.
+- Subject-level performance.
+- Teacher intervention reports.
+- Learning progression dashboards.
+
+4.3 Database and security
+
+Implement tenant-scoped persistent storage for:
+
+- Learning evidence.
+- Assessment observations.
+- Learning gaps.
+- Remedial interventions.
+- Generated learning materials.
+- Teacher approvals.
+- Intervention assignments.
+- Reassessment attempts.
+- Mastery history.
+- Progression decisions.
+
+Every record must carry the correct tenant and school ownership.
+
+Students must only access their own authorized learning information.
+
+Teachers must only access students and classes within their authorized assignments.
+
+Parents may only access permitted information about their verified wards.
+
+4.4 AI integration
+
+Register adaptive remedial as an independent AI task.
+
+Reuse the central AI Gateway.
+
+Require:
+
+- Tenant context.
+- Application identity.
+- Teacher or student permissions appropriate to the operation.
+- Entitlement verification.
+- Usage metering.
+- Audit logging.
+- Structured response validation.
+
+AI-generated interventions must not automatically become authoritative curriculum content.
+
+Teacher approval must be required for interventions designated as instructional assignments.
+
+4.5 Acceptance criteria
+
+Demonstrate a complete workflow:
+
+Assessment → Learning-gap identification → AI intervention generation → Teacher approval → Student assignment → Student completion → Reassessment → Mastery evaluation → Adaptive progression.
+
+Prove that one school's learning records cannot be accessed by another school's users.
+
+---
+
+5. FEATURE TWO: AI CURRICULUM ADVISOR
+
+5.1 Objective
+
+Complete the central AI Curriculum Advisor as a reusable service available to Curriculum Server, Curriculum Flow, and independently provisioned school applications.
+
+The AI service must be centrally governed but tenant-aware.
+
+Do not create separate, duplicated AI gateways for each school.
+
+5.2 Required functionality
+
+Implement and complete:
+
+A. Curriculum advisory.
+
+- Curriculum interpretation.
+- NERDC-aligned curriculum guidance.
+- Subject and topic explanations.
+- Curriculum objective lookup.
+- Curriculum progression guidance.
+- Curriculum coverage analysis.
+- Syllabus interpretation.
+
+B. Teacher assistance.
+
+- Lesson-note generation.
+- Scheme-of-work generation.
+- Lesson planning.
+- Teaching recommendations.
+- Learning activity generation.
+- Assessment suggestions.
+- Differentiated instruction.
+- Classroom support.
+
+C. Student assistance.
+
+- Curriculum-aligned tutoring.
+- Topic explanations.
+- Guided learning.
+- Practice exercises.
+- Learning recommendations.
+
+Student interactions must respect school policies and age-appropriate restrictions.
+
+D. School configuration.
+
+Allow each provisioned school to configure:
+
+- Enabled AI capabilities.
+- Supported subjects.
+- Curriculum framework.
+- Grade levels.
+- AI usage policies.
+- Usage limits.
+- Authorized user categories.
+- Teacher-review requirements.
+- Model tiers where commercially and technically permitted.
+
+E. Central AI administration.
+
+Curriculum Server administrators must be able to manage:
+
+- AI providers.
+- Model availability.
+- Model routing.
+- Provider credentials.
+- Usage quotas.
+- Rate limits.
+- Cost monitoring.
+- AI service health.
+- Failed requests.
+- Audit records.
+- Provider fallback policies.
+
+5.3 Architecture
+
+The central AI Gateway must remain the authoritative execution service.
+
+Every request must identify:
+
+- Application.
+- Tenant.
+- School.
+- Authenticated user.
+- User role.
+- Requested capability.
+- Requested task.
+- Entitlement.
+- Usage allocation.
+
+The gateway must enforce authorization and tenant context independently of frontend claims.
+
+School-specific instructions and curriculum configuration must not leak across tenants.
+
+Implement provider credential management through the existing secure infrastructure.
+
+Never expose provider secrets to browser clients.
+
+Do not silently substitute an unavailable AI provider with an unapproved provider.
+
+5.4 Feature registration
+
+Register the AI Curriculum Advisor as an independently provisionable feature.
+
+Ensure that the existing capability registry and school feature registry agree.
+
+Preserve compatibility with:
+
+- "CURRICULUM_SERVER"
+- "CURRICULUM_FLOW"
+- "SCHOOL_INSTANCE"
+
+Ensure every provisioned instance receives the correct application identity and tenant context.
+
+5.5 Acceptance criteria
+
+Demonstrate:
+
+1. Curriculum Server administrator configures AI providers.
+2. School administrator enables AI Curriculum Advisor.
+3. Teacher requests a lesson note.
+4. AI Gateway validates identity and entitlement.
+5. The selected provider generates the response.
+6. Usage is metered.
+7. The operation is audited.
+8. The school receives its result.
+9. Another school cannot access the request or generated private content.
+
+Also test provider failures, invalid credentials, rate limits, quota exhaustion, and unauthorized requests.
+
+---
+
+6. FEATURE THREE: SECURE CBT LOCKDOWN
+
+6.1 Objective
+
+Develop a genuine secure computerized examination platform.
+
+Question generation and examination-paper assembly alone do not constitute Secure CBT.
+
+The platform must provide secure examination execution, candidate authentication, session integrity, answer persistence, examination monitoring, and reliable submission.
+
+6.2 Examination management
+
+Implement:
+
+- Examination creation.
+- Examination templates.
+- Question-bank management.
+- Question categorization.
+- Curriculum and syllabus mapping.
+- Examination scheduling.
+- Candidate selection.
+- Examination eligibility.
+- Examination instructions.
+- Examination approval.
+- Examination publication.
+- Examination cancellation.
+- Examination audit history.
+
+Support:
+
+- Multiple-choice questions.
+- Multiple-select questions.
+- True/false questions.
+- Short answers.
+- Structured questions.
+- Essay questions.
+- Other supported assessment formats.
+
+Implement configurable question randomization and examination variants.
+
+6.3 Candidate authentication
+
+Integrate with central IAM.
+
+Require:
+
+- Authenticated candidate identity.
+- School membership.
+- Examination eligibility.
+- Valid examination authorization.
+- Valid examination window.
+- Appropriate MFA or additional verification where configured.
+
+Prevent candidates from starting unauthorized examinations.
+
+6.4 Secure examination sessions
+
+Implement:
+
+- Server-authoritative examination timers.
+- Signed examination-session tokens.
+- One authorized active session per configured candidate/examination policy.
+- Session expiry.
+- Session revocation.
+- Device/session binding where supported.
+- Secure answer autosaving.
+- Recovery following permitted network interruptions.
+- Idempotent answer submission.
+- Duplicate submission prevention.
+- Server-side examination closure.
+
+Do not trust client-side timers or browser state as the authority for examination validity.
+
+6.5 Browser lockdown and examination integrity
+
+Implement a dedicated secure examination client.
+
+Where supported, use managed-device or kiosk-mode capabilities.
+
+Browser-based restrictions alone must not be represented as an absolute device lockdown.
+
+Provide:
+
+- Fullscreen enforcement.
+- Visibility-change monitoring.
+- Tab-switch detection.
+- Focus-loss recording.
+- Unauthorized navigation detection.
+- Clipboard and copy/paste restrictions where technically supported.
+- Configurable examination incident policies.
+- Suspicious-session reporting.
+- Invigilator intervention.
+
+Clearly document browser limitations.
+
+Do not claim that ordinary browser JavaScript can prevent operating-system-level activity, external devices, or all forms of cheating.
+
+Provide a secure managed-device deployment path for schools requiring stronger lockdown guarantees.
+
+6.6 Examination monitoring
+
+Implement:
+
+- Candidate session monitoring.
+- Candidate attendance.
+- Session health.
+- Incident recording.
+- Invigilator dashboard.
+- Examination progress.
+- Submission status.
+- Session termination.
+- Incident investigation.
+- Audit history.
+
+6.7 Result management
+
+Implement:
+
+- Automatic marking for supported objective questions.
+- Teacher marking for subjective questions.
+- Result moderation.
+- Result approval.
+- Examination reports.
+- Student result access.
+- Examination analytics.
+- Reassessment support.
+
+6.8 Security requirements
+
+Prevent:
+
+- Unauthorized question-bank access.
+- Examination paper leakage.
+- Cross-school examination access.
+- Candidate impersonation.
+- Duplicate submissions.
+- Unauthorized answer modifications.
+- Examination time manipulation.
+- Session replay.
+- Unauthorized examination reopening.
+
+Store sensitive question-bank material securely.
+
+6.9 Acceptance criteria
+
+Demonstrate the complete examination lifecycle:
+
+Examination creation → Question selection → Approval → Candidate authorization → Secure session initiation → Examination execution → Autosave → Submission → Marking → Moderation → Result publication.
+
+Test interrupted connectivity, session expiry, unauthorized devices, replay attempts, duplicate submissions, and cross-tenant access.
+
+---
+
+7. FEATURE FOUR: BURSARY PSP MULTI-SPLIT
+
+7.1 Objective
+
+Develop a complete production-grade school bursary, payment collection, reconciliation, and multi-beneficiary settlement system.
+
+The system must support independent payment-provider configuration for every school.
+
+7.2 Payment providers
+
+Implement provider adapters for:
+
+- Paystack.
+- OPay.
+- Flutterwave.
+
+Do not assume all providers support identical settlement or split-payment functionality.
+
+Inspect their actual APIs and supported settlement capabilities.
+
+Implement provider-specific functionality and explicitly identify unsupported capabilities.
+
+Do not simulate provider operations in production.
+
+7.3 School financial administration
+
+Implement:
+
+- School fee structures.
+- Fee categories.
+- Academic-session billing.
+- Student invoices.
+- Payment plans.
+- Discounts.
+- Scholarships.
+- Waivers.
+- Penalties.
+- Outstanding balances.
+- Receipts.
+- Refunds.
+- Reversals.
+- Financial statements.
+
+Support configurable fee schedules and school-specific financial policies.
+
+7.4 Multi-beneficiary settlement
+
+Implement a configurable settlement-allocation engine.
+
+Allow authorized school financial administrators to define approved beneficiaries, such as:
+
+- School operating account.
+- Proprietor-approved account.
+- Boarding facilities.
+- Transport department.
+- Examination department.
+- Other authorized institutional beneficiaries.
+
+Each allocation must define:
+
+- Beneficiary identity.
+- Settlement account.
+- Allocation amount or percentage.
+- Applicable fee category.
+- Effective period.
+- Approval status.
+- Provider compatibility.
+- Settlement priority where supported.
+
+Validate that allocation rules are mathematically consistent.
+
+Prevent unauthorized beneficiary substitution.
+
+Where a PSP does not support native multi-split settlement, implement a compliant alternative only when supported by the provider's actual product and applicable financial rules.
+
+Do not falsely report an internal allocation as a completed external settlement.
+
+7.5 Financial governance
+
+Require:
+
+- Principal or proprietor approval of settlement accounts.
+- Maker-checker approval for sensitive changes.
+- Tenant-specific provider credentials.
+- Verified webhook signatures.
+- Idempotency keys.
+- Immutable transaction records.
+- Double-entry or otherwise balanced accounting ledgers.
+- Reconciliation.
+- Refund management.
+- Reversal management.
+- Settlement confirmation.
+- Financial audit trails.
+
+Never rely solely on browser redirects or client-side payment-success messages.
+
+The server must independently verify payment status with the provider or through authenticated webhook events.
+
+7.6 Payment architecture
+
+Implement the following transaction lifecycle:
+
+Parent/Student → School Invoice → Payment Initiation → PSP → Authenticated Webhook → Transaction Verification → Immutable Ledger → Allocation Calculation → Provider Settlement → Reconciliation → Receipt.
+
+Maintain independent transaction states for:
+
+- Initiated.
+- Pending.
+- Successful.
+- Failed.
+- Reversed.
+- Refunded.
+- Partially settled.
+- Settled.
+- Reconciliation required.
+
+Use idempotent processing and durable event handling.
+
+Implement retry policies and a dead-letter mechanism for failed financial events.
+
+Never discard an unresolved payment event.
+
+7.7 Financial isolation
+
+Every school must have independent:
+
+- PSP credentials.
+- Settlement accounts.
+- Beneficiary configurations.
+- Invoice records.
+- Payment records.
+- Ledgers.
+- Reconciliation reports.
+- Financial permissions.
+
+No school may access another school's financial data.
+
+Provider secrets must remain server-side.
+
+7.8 Acceptance criteria
+
+Demonstrate:
+
+1. School enables Bursary PSP.
+2. School configures a supported PSP.
+3. Authorized principal approves settlement details.
+4. School defines beneficiaries.
+5. Parent pays an invoice.
+6. PSP confirms the transaction.
+7. Authenticated webhook is processed.
+8. Ledger is updated exactly once.
+9. Allocation is calculated.
+10. Provider settlement is confirmed.
+11. Reconciliation is completed.
+12. Receipt is generated.
+
+Test duplicate webhooks, invalid signatures, failed payments, refunds, reversals, settlement failures, and cross-tenant financial access.
+
+Use provider sandbox environments for acceptance testing.
+
+---
+
+8. FEATURE FIVE: PARENT-WARD SECURITY HUB
+
+8.1 Objective
+
+Develop a complete secure parent and guardian management platform.
+
+The feature must provide authenticated parent accounts, verified ward relationships, granular permissions, academic and financial access, parent communication, and secure physical student-release authorization.
+
+It must be more than a parent portal displaying student information.
+
+8.2 Parent and guardian identity
+
+Implement:
+
+- Parent registration.
+- Guardian registration.
+- Identity verification.
+- Authenticated account binding.
+- Guardian invitation.
+- Relationship verification.
+- Multiple wards per parent.
+- Multiple guardians per ward.
+- Relationship history.
+- Relationship termination.
+- Account suspension.
+- Access revocation.
+
+Support relationships including:
+
+- Father.
+- Mother.
+- Legal guardian.
+- Sponsor.
+- Emergency contact.
+- Other authorized relationships.
+
+A guardian record must not automatically grant portal access.
+
+Bind guardian records to authenticated identities through a verified authorization workflow.
+
+8.3 Ward authorization
+
+Implement explicit ward-level permissions.
+
+Support separate permissions for:
+
+- Academic records.
+- Attendance.
+- Behavioural records.
+- Medical summaries.
+- Financial records.
+- School communications.
+- Consent approvals.
+- Emergency notifications.
+- Pickup authorization.
+
+Do not assume that all guardians have identical permissions.
+
+Support primary guardians, financial sponsors, emergency contacts, and legally authorized guardians as distinct relationship attributes.
+
+Implement permission changes, expiry, suspension, and revocation.
+
+8.4 Parent portal
+
+Provide:
+
+- Ward selection.
+- Academic dashboards.
+- Attendance history.
+- Examination results.
+- Teacher communications.
+- School announcements.
+- Fee invoices.
+- Payment history.
+- Receipts.
+- Consent forms.
+- School event information.
+- Parent requests.
+- Emergency communications.
+
+Only display records authorized by the guardian's verified relationship and permissions.
+
+8.5 Secure student pickup
+
+Complete the pickup authorization and gate verification system.
+
+Implement:
+
+- Authorized pickup-person registration.
+- Identity verification.
+- Parent approval.
+- Pickup authorization periods.
+- One-time pickup codes.
+- QR-based authorization.
+- Secure PIN fallback.
+- Code expiry.
+- Code revocation.
+- Gate officer verification.
+- Pickup event logging.
+- Emergency override with mandatory justification.
+
+Pickup passes must be generated and validated server-side.
+
+Do not rely on frontend-generated QR codes or predictable PINs as authorization.
+
+Implement cryptographically secure, short-lived authorization tokens.
+
+Prevent replay, duplicate redemption, and unauthorized reuse.
+
+Support a school-defined process for emergency release.
+
+8.6 Parent notifications
+
+Integrate with the central communications architecture.
+
+Support:
+
+- SMS.
+- WhatsApp.
+- Email.
+- In-application notifications.
+
+Use approved tenant-specific communication configuration and consent preferences.
+
+Record notification delivery status where provider callbacks are available.
+
+8.7 Privacy and security
+
+Implement:
+
+- Tenant isolation.
+- Ward-level authorization.
+- Guardian identity binding.
+- Sensitive-field protection.
+- Access auditing.
+- Consent history.
+- Data access revocation.
+- Secure document access.
+- Session protection.
+
+A guardian must never be able to enumerate students or infer the existence of unrelated student records.
+
+Prevent IDOR vulnerabilities and unauthorized direct API access.
+
+8.8 Acceptance criteria
+
+Demonstrate:
+
+Parent registration → Guardian verification → Ward relationship verification → School approval → Authenticated parent access → Authorized academic and financial access → Pickup-person authorization → Secure pickup-code generation → Gate validation → One-time redemption → Audit record.
+
+Test unauthorized guardians, revoked relationships, expired permissions, invalid pickup codes, replay attacks, and cross-school access.
+
+---
+
+9. COMMON FEATURE REGISTRY AND PROVISIONING IMPLEMENTATION
+
+This is a mandatory shared workstream.
+
+The five features must be integrated into one consistent feature lifecycle architecture.
+
+9.1 Independent feature templates
+
+Create five independent versioned feature templates.
+
+Each template must contain:
+
+- "templateId"
+- "templateVersion"
+- "featureId"
+- "applicationId"
+- "implementationStatus"
+- "productionReadiness"
+- "provisionable"
+- "dependencies"
+- "requiredDatabaseCapabilities"
+- "requiredMigrations"
+- "requiredRepositories"
+- "requiredApiCapabilities"
+- "requiredPermissions"
+- "requiredEntitlements"
+- "configurationSchema"
+- "provisioningRequirements"
+- "acceptanceTests"
+- "readinessEvidence"
+- "upgradeStrategy"
+- "deprovisioningStrategy"
+
+Use existing repository conventions where appropriate.
+
+Do not create a competing feature registry if an authoritative one already exists.
+
+9.2 Registry reconciliation
+
+Reconcile:
+
+- Application registry.
+- Feature template registry.
+- Production capability registry.
+- AI capability registry.
+- Subscription entitlement registry.
+- Provisioning registry.
+- Runtime feature enforcement.
+- School manager feature mapping.
+
+There must be one authoritative source for each responsibility.
+
+Eliminate contradictory feature declarations.
+
+9.3 Remove hardcoded entitlement defaults
+
+Specifically inspect and remediate:
+
+"src/components/ProvisionSchoolModal.tsx"
+
+"server/serverSchoolManager.ts"
+
+"src/services/entitlementEnforcementService.ts"
+
+Remove misleading hardcoded feature availability.
+
+In particular:
+
+- Do not initialize incomplete features as enabled.
+- Do not automatically grant features because they appear in a default feature array.
+- Do not treat feature registration as proof of entitlement.
+- Do not treat entitlement as proof of production readiness.
+- Do not treat provisioning as proof of operational health.
+
+The feature selection interface must obtain actual availability from the authoritative provisioning and readiness services.
+
+9.4 Provisioning lifecycle
+
+Implement the complete lifecycle:
+
+1. Feature discovery.
+2. Feature selection.
+3. Dependency validation.
+4. Entitlement validation.
+5. Configuration collection.
+6. Configuration validation.
+7. Database provisioning.
+8. Required migration execution.
+9. Service configuration.
+10. Permission registration.
+11. Runtime integration.
+12. Health verification.
+13. Acceptance verification.
+14. Feature activation.
+
+A failed provisioning operation must not leave a partially activated feature.
+
+Implement rollback or recoverable compensation procedures.
+
+9.5 Application architecture compatibility
+
+The features must support the application's approved deployment architecture.
+
+Currently inspect and preserve the actual supported architecture.
+
+Do not silently enable unsupported deployment architectures.
+
+For each architecture, explicitly identify:
+
+- Database requirements.
+- Storage requirements.
+- Service dependencies.
+- Secret management.
+- Network requirements.
+- Tenant isolation.
+- Upgrade procedures.
+
+Where an architecture is not yet supported, return an explicit provisioning incompatibility.
+
+---
+
+10. CENTRALIZED SECURITY AND IAM
+
+All five features must integrate with Curriculum Server's central IAM.
+
+Implement role- and permission-based access control.
+
+At minimum, account for:
+
+- Platform administrator.
+- School proprietor.
+- School principal.
+- Bursar.
+- Teacher.
+- Examination officer.
+- Invigilator.
+- Parent.
+- Guardian.
+- Student.
+- Other explicitly authorized school personnel.
+
+Do not rely on frontend role checks.
+
+Every sensitive backend operation must enforce authorization.
+
+Use the existing authorization middleware and canonical permission registry.
+
+Implement:
+
+- Tenant-context validation.
+- School ownership validation.
+- Resource-level authorization.
+- Role-based permissions.
+- Ward-level authorization.
+- Financial approval permissions.
+- Examination administration permissions.
+- AI usage permissions.
+- Administrative audit logging.
+
+Do not introduce broad permissions merely to make features functional.
+
+Maintain least privilege.
+
+---
+
+11. DATABASE AND MIGRATION REQUIREMENTS
+
+For each feature:
+
+1. Identify existing tables.
+2. Identify missing tables.
+3. Identify incomplete relationships.
+4. Identify missing constraints.
+5. Identify missing indexes.
+6. Identify missing ownership fields.
+7. Identify missing foreign keys.
+8. Identify missing audit records.
+9. Identify missing row-level security policies.
+10. Identify migration dependencies.
+
+Implement versioned PostgreSQL migrations.
+
+Use the existing database migration framework.
+
+Every school-owned record must have the appropriate tenant and school ownership.
+
+Use transaction-local tenant context where required by the existing architecture.
+
+Never assume that frontend filtering is sufficient for tenant isolation.
+
+Implement database-level controls consistent with the current production architecture.
+
+Migration requirements:
+
+- Safe deployment.
+- Backward compatibility where necessary.
+- Idempotent operational procedures.
+- Rollback or documented forward-recovery strategy.
+- Preservation of existing production records.
+- No destructive migration without an explicit preservation strategy.
+
+Do not introduce duplicate tables when existing authoritative tables can be extended safely.
+
+---
+
+12. FRONTEND COMPLETION
+
+All five features must have functional production interfaces.
+
+Do not leave:
+
+- Mock-only dashboards.
+- Fake payment transactions.
+- Simulated examination sessions.
+- Hardcoded student records.
+- Static guardian relationships.
+- Placeholder intervention workflows.
+- Fake readiness indicators.
+
+Replace mock data dependencies with authorized backend services.
+
+Implement:
+
+- Loading states.
+- Empty states.
+- Validation.
+- Error handling.
+- Permission-denied states.
+- Offline or degraded states where appropriate.
+- Pagination where required.
+- Search and filtering.
+- Audit visibility where authorized.
+- Accessible interfaces.
+- Mobile responsiveness.
+
+Ensure feature visibility follows the actual school configuration and entitlement state.
+
+An unavailable feature must not appear operational merely because its frontend component exists.
+
+---
+
+13. API AND SERVICE IMPLEMENTATION
+
+For each feature, implement or complete:
+
+- Service layer.
+- Repository layer.
+- API routes.
+- Request validation.
+- Response validation.
+- Authorization middleware.
+- Tenant-context enforcement.
+- Error handling.
+- Audit logging.
+- Rate limiting where appropriate.
+- Idempotency where required.
+- Integration tests.
+
+Avoid business logic duplication between frontend, routes, and repositories.
+
+The backend must remain the authority for sensitive operations.
+
+Maintain existing API versioning and route conventions.
+
+Update the API authorization matrix.
+
+---
+
+14. PRODUCTION READINESS GATES
+
+A feature must not become production-provisionable until all required gates pass.
+
+Implement a machine-verifiable readiness assessment for every feature.
+
+Required gates:
+
+A. Functional completeness.
+
+- Required frontend workflows implemented.
+- Required backend workflows implemented.
+- No critical mock-only dependencies.
+- No unresolved critical TODOs.
+
+B. Database readiness.
+
+- Required migrations exist.
+- Migrations execute successfully.
+- Database constraints verified.
+- Tenant isolation verified.
+
+C. Security readiness.
+
+- Authentication verified.
+- Authorization verified.
+- Tenant boundaries verified.
+- Sensitive data access verified.
+- Relevant abuse cases tested.
+
+D. Integration readiness.
+
+- Required external services configured.
+- Credentials available through secure infrastructure.
+- Provider integration verified.
+- Failure handling tested.
+
+E. Operational readiness.
+
+- Health checks.
+- Logging.
+- Monitoring.
+- Retry handling.
+- Recovery procedures.
+- Backup and retention requirements.
+
+F. Acceptance readiness.
+
+- Unit tests.
+- Integration tests.
+- End-to-end tests.
+- Security tests.
+- Regression tests.
+- Provisioning tests.
+
+G. Documentation readiness.
+
+- Feature documentation.
+- Configuration documentation.
+- Administration guide.
+- Operational runbook.
+- Known limitations.
+
+Only when all mandatory gates pass may:
+
+"provisionable = true"
+
+The readiness service must derive this decision from verifiable evidence.
+
+Do not allow developers to bypass the readiness gate by manually changing a template field.
+
+---
+
+15. REQUIRED AUTOMATED ACCEPTANCE TEST SUITES
+
+Create independent acceptance test suites for all five features.
+
+Also create integrated cross-feature tests.
+
+Adaptive Remedial Engine
+
+Test:
+
+- Assessment ingestion.
+- Learning-gap detection.
+- AI intervention generation.
+- Teacher approval.
+- Student assignment.
+- Reassessment.
+- Mastery recalculation.
+- Adaptive progression.
+- Tenant isolation.
+
+AI Curriculum Advisor
+
+Test:
+
+- Central AI Gateway.
+- Provider routing.
+- Tenant identity.
+- Application identity.
+- Permissions.
+- Entitlement enforcement.
+- Usage metering.
+- Audit records.
+- Provider failure.
+- Quota exhaustion.
+
+Secure CBT Lockdown
+
+Test:
+
+- Examination creation.
+- Candidate authorization.
+- Session creation.
+- Session expiry.
+- Timer enforcement.
+- Answer persistence.
+- Duplicate submission.
+- Session recovery.
+- Incident detection.
+- Result publication.
+- Unauthorized access.
+
+Bursary PSP Multi-Split
+
+Test:
+
+- Invoice creation.
+- Payment initiation.
+- Provider callbacks.
+- Webhook signature verification.
+- Idempotency.
+- Ledger balancing.
+- Beneficiary allocation.
+- Settlement reconciliation.
+- Refunds.
+- Reversals.
+- Financial tenant isolation.
+
+Parent-Ward Security Hub
+
+Test:
+
+- Guardian registration.
+- Identity binding.
+- Relationship verification.
+- Ward permissions.
+- Academic access.
+- Financial access.
+- Access revocation.
+- Pickup authorization.
+- Pickup-code expiry.
+- Replay prevention.
+- Gate validation.
+- Tenant isolation.
+
+Integrated provisioning tests
+
+For every feature:
+
+1. Provision it into a new school instance.
+2. Verify database requirements.
+3. Verify permissions.
+4. Verify entitlement registration.
+5. Verify runtime activation.
+6. Verify frontend availability.
+7. Verify health.
+8. Verify school isolation.
+9. Disable it.
+10. Verify that access is revoked.
+11. Re-enable it.
+12. Verify data integrity.
+
+Test combinations of features, not just individual installation.
+
+---
+
+16. SECURITY NEGATIVE TESTING
+
+All five features must pass negative security tests.
+
+Explicitly test:
+
+- Cross-tenant database access.
+- Cross-tenant API access.
+- Unauthorized role access.
+- IDOR vulnerabilities.
+- Privilege escalation.
+- Replayed authentication tokens.
+- Unauthorized feature activation.
+- Unauthorized configuration changes.
+- Unauthorized data export.
+- Sensitive information leakage.
+- Expired sessions.
+- Revoked permissions.
+- Malformed requests.
+- Duplicate financial events.
+- Invalid PSP webhooks.
+- Examination session replay.
+- Unauthorized parent-ward access.
+
+Any critical or high-severity security defect must block production readiness until resolved.
+
+---
+
+17. CI/CD AND REGRESSION REQUIREMENTS
+
+Integrate all five feature test suites into the existing CI/CD workflow.
+
+Maintain the repository's existing build and deployment architecture.
+
+At minimum, verify:
+
+1. Dependency installation.
+2. Lint.
+3. TypeScript type checking.
+4. Unit tests.
+5. Integration tests.
+6. Security tests.
+7. Provisioning tests.
+8. Production build.
+9. Deployment readiness.
+
+Do not disable existing tests to achieve a green build.
+
+Do not introduce permissive TypeScript settings or blanket lint exclusions.
+
+Do not silently skip failing tests.
+
+Any test that cannot execute because an external provider or environment is unavailable must be clearly classified as blocked, not passed.
+
+Do not deploy to production or alter production infrastructure without explicit authorization.
+
+---
+
+18. FEATURE DOCUMENTATION
+
+Update the repository documentation to reflect the actual implemented state.
+
+Create or update documentation covering:
+
+- Feature architecture.
+- Feature dependencies.
+- Database schemas.
+- API endpoints.
+- Permissions.
+- Tenant isolation.
+- School configuration.
+- Provisioning.
+- Entitlements.
+- External provider requirements.
+- Security controls.
+- Operational procedures.
+- Acceptance tests.
+- Known limitations.
+- Upgrade and deprovisioning.
+
+Update the application architecture documentation and API authorization matrix.
+
+Remove obsolete statements that contradict the implemented architecture.
+
+Do not document functionality as complete until it has been implemented and tested.
+
+---
+
+19. IMPLEMENTATION PHASES
+
+Execute this programme in the following phases.
+
+PHASE 0 — Repository audit and implementation plan
+
+- Inspect all relevant code.
+- Produce a gap register.
+- Map dependencies.
+- Identify reusable infrastructure.
+- Identify migration requirements.
+- Identify security risks.
+- Establish baseline test results.
+
+Do not make speculative changes.
+
+PHASE 1 — Shared feature architecture
+
+- Establish canonical feature identities.
+- Separate the five feature templates.
+- Reconcile registries.
+- Normalize feature lifecycle states.
+- Remove contradictory hardcoded entitlements.
+- Implement readiness evaluation.
+- Establish provisioning contracts.
+
+PHASE 2 — Shared identity, authorization and database foundations
+
+- Complete tenant authorization requirements.
+- Implement missing ownership relationships.
+- Establish database constraints.
+- Implement required migrations.
+- Establish audit requirements.
+- Complete feature permission registration.
+
+PHASE 3 — Complete individual feature development
+
+Implement each feature according to Sections 4–8.
+
+Do not combine the five into one large undifferentiated service.
+
+Maintain independent feature boundaries.
+
+PHASE 4 — Provisioning integration
+
+- Register all five templates.
+- Connect configuration schemas.
+- Implement dependency validation.
+- Implement provisioning adapters.
+- Implement installation and activation.
+- Implement deprovisioning.
+- Implement feature upgrade handling.
+- Integrate runtime entitlements.
+
+PHASE 5 — Production hardening
+
+- Security testing.
+- Tenant isolation testing.
+- External integration testing.
+- Error handling.
+- Operational monitoring.
+- Recovery procedures.
+- Performance testing.
+
+PHASE 6 — Acceptance and release qualification
+
+Run all automated acceptance suites.
+
+Resolve defects.
+
+Generate verifiable readiness evidence.
+
+Approve features individually.
+
+Make only fully qualified features available for production provisioning.
+
+---
+
+20. STRICT IMPLEMENTATION RULES
+
+1. Do not stop after repository inspection.
+2. Do not respond with a proposed implementation instead of implementing it.
+3. Do not create placeholder services to satisfy file-existence checks.
+4. Do not replace actual integrations with mock implementations.
+5. Do not introduce duplicate functionality unnecessarily.
+6. Do not weaken IAM or tenant security.
+7. Do not enable incomplete features.
+8. Do not declare untested features production-ready.
+9. Do not fabricate external-provider credentials or successful transactions.
+10. Do not silently change existing database ownership models.
+11. Do not remove existing functionality without a migration and compatibility strategy.
+12. Do not deploy or modify production infrastructure without explicit authorization.
+13. Preserve existing Curriculum Server and Curriculum Flow functionality.
+14. Follow the repository's existing architectural conventions.
+15. Implement in small, verifiable commits or logical change sets.
+16. Run relevant tests after each implementation phase.
+17. Resolve regressions before proceeding.
+18. Maintain backward compatibility where required.
+19. Ensure each feature remains independently configurable and provisionable.
+20. Never mark an acceptance test as passed without actually executing it.
+
+Where external credentials, provider accounts, physical devices, or infrastructure access are unavailable, implement the integration and tests, identify the missing operational dependency, and keep the affected production gate closed.
+
+---
+
+21. FINAL DELIVERABLES
+
+At completion, provide the following.
+
+A. Feature completion report
+
+For each of the five features, report:
+
+- Intended functionality.
+- Implemented functionality.
+- Frontend completion.
+- Backend completion.
+- Database completion.
+- Security completion.
+- API completion.
+- Registry completion.
+- Provisioning completion.
+- Production readiness.
+- Acceptance-test results.
+
+B. Feature readiness matrix
+
+Produce a table:
+
+Feature| Development| Implementation| Registration| Security| Production readiness| Provisionable
+Adaptive Remedial| | | | | | 
+AI Curriculum Advisor| | | | | | 
+Secure CBT| | | | | | 
+Bursary PSP Multi-Split| | | | | | 
+Parent-Ward Security| | | | | | 
+
+Use actual evidence-based statuses.
+
+C. Database report
+
+List:
+
+- New migrations.
+- Modified migrations.
+- New tables.
+- Modified tables.
+- New indexes.
+- Constraints.
+- RLS policies.
+- Ownership relationships.
+
+D. API report
+
+List all new and modified endpoints, their authorization requirements, and their tenant-context requirements.
+
+E. Provisioning report
+
+Demonstrate how each feature can be selected, configured, provisioned, activated, disabled, upgraded, and deprovisioned.
+
+F. Test report
+
+Provide:
+
+- Tests executed.
+- Tests passed.
+- Tests failed.
+- Tests blocked.
+- Security findings.
+- Regression findings.
+- Build results.
+
+G. Outstanding dependencies
+
+Identify every external credential, provider account, infrastructure resource, or operational approval still required.
+
+H. Final acceptance declaration
+
+For each feature, explicitly state one of:
+
+- DEVELOPMENT_COMPLETE.
+- IMPLEMENTATION_COMPLETE.
+- REGISTRATION_COMPLETE.
+- PRODUCTION_READY.
+- PROVISIONING_READY.
+
+A feature must not receive a higher status without satisfying all preceding requirements.
+
+The final objective is:
+
+ALL FIVE FEATURES INDEPENDENTLY DEVELOPED, FULLY IMPLEMENTED, REGISTERED, SECURITY-VALIDATED, PRODUCTION-ACCEPTED AND AVAILABLE FOR CONFIGURABLE PROVISIONING INTO CURRICULUM SERVER SCHOOL INSTANCES.
+
+Begin with Phase 0 and continue through all phases. Do not stop at the planning stage.

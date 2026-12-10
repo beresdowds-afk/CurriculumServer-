@@ -1,0 +1,403 @@
+name: Deploy Unified Backend
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      # Unified Backend source, runtime, and Dockerfile
+      - 'server.ts'
+      - 'server/**'
+      - 'apps/unified-backend/**'
+
+      # Shared backend dependencies and SQL migrations
+      - 'packages/**'
+      - 'src/db/migrations/**'
+      - 'src/data/**'
+      - 'src/services/**'
+      - 'src/types.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.dockerignore'
+
+      # Unified Backend deployment workflow
+      - '.github/workflows/deploy-unified-backend.yml'
+
+  push:
+    branches:
+      - main
+    paths:
+      # Unified Backend source, runtime, and Dockerfile
+      - 'server.ts'
+      - 'server/**'
+      - 'apps/unified-backend/**'
+
+      # Shared backend dependencies and SQL migrations
+      - 'packages/**'
+      - 'src/db/migrations/**'
+      - 'src/data/**'
+      - 'src/services/**'
+      - 'src/types.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.dockerignore'
+
+      # Unified Backend deployment workflow
+      - '.github/workflows/deploy-unified-backend.yml'
+
+  workflow_dispatch:
+    inputs:
+      confirm_gcp_deploy:
+        description: 'Explicitly authorize GCP Artifact Registry push and Cloud Run deployment (false = software validation only)'
+        required: false
+        default: false
+        type: boolean
+      verify_health:
+        description: 'Verify Cloud Run /healthz and /api/health endpoints after deployment'
+        required: false
+        default: true
+        type: boolean
+
+# Serialize deployments to unified-backend so concurrent runs cannot race
+concurrency:
+  group: deploy-unified-backend-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: curious-subject-477114-e4
+  REGION: europe-west1
+  SERVICE_NAME: unified-backend
+  IMAGE_URI: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/unified-backend
+  WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+  CI_SERVICE_ACCOUNT: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  RUNTIME_SERVICE_ACCOUNT: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+
+jobs:
+  validate:
+    name: Validate Unified Backend typecheck, tests, bundle & Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: TypeScript static check
+        run: npm run lint
+
+      - name: Static database migration discovery and checksum validation
+        run: |
+          mkdir -p artifacts/unified-backend
+          npm run test:migrations:static | tee artifacts/unified-backend/static-migrations.json
+
+      - name: Run backend unit, security, and governance tests
+        env:
+          NODE_ENV: test
+          CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+        run: |
+          set -o pipefail
+          npx tsx --test \
+            server/independentDeployment.test.ts \
+            server/releasePipelineGovernance.test.ts \
+            server/p3SecurityIntegrity.test.ts \
+            server/ai/*.test.ts \
+            server/authorization/*.test.ts \
+            server/capabilities/*.test.ts \
+            server/cfipre/*.test.ts \
+            server/csiime/*.test.ts \
+            server/cstame/*.test.ts \
+            server/db/migrations.test.ts \
+            server/db/readiness.test.ts \
+            server/sharedServices/*.test.ts \
+            server/tenantTokenService.test.ts \
+            server/schoolProvisioning.test.ts | tee artifacts/unified-backend/backend-tests.log
+
+      - name: Build only Unified Backend production bundle
+        run: |
+          set -euo pipefail
+          rm -rf dist/server.cjs dist/server.cjs.map dist/server-app dist/flow-app
+          npm run build:backend
+          test -f dist/server.cjs
+          test ! -e dist/server-app
+          test ! -e dist/flow-app
+
+      - name: Smoke-test compiled Unified Backend bundle in API-only production mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=18080 NODE_ENV=production UNIFIED_BACKEND_API_ONLY=true BUILD_COMMIT_SHA="${GITHUB_SHA}" \
+            node dist/server.cjs >/tmp/backend-smoke.log 2>&1 &
+          SERVER_PID="$!"
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 20); do
+            if curl -sf "http://127.0.0.1:18080/healthz" >/tmp/smoke-healthz.json; then
+              break
+            fi
+            sleep 0.5
+          done
+          grep -q '"status":"alive"' /tmp/smoke-healthz.json
+          grep -q '"runtime":"unified-backend"' /tmp/smoke-healthz.json
+          grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/smoke-healthz.json
+          curl -sf "http://127.0.0.1:18080/api/health" >/tmp/smoke-api-health.json
+          grep -q '"status":"alive"' /tmp/smoke-api-health.json
+          curl -sf "http://127.0.0.1:18080/" >/tmp/smoke-root.json
+          grep -q '"runtime":"unified-backend"' /tmp/smoke-root.json
+
+      - name: Verify Unified Backend Dockerfile builds cleanly (dry-run, no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/unified-backend/Dockerfile \
+            -t "unified-backend-validate:${GITHUB_SHA}" \
+            .
+          ls -lh dist/server.cjs > artifacts/unified-backend/build-manifest.txt
+
+      - name: Upload Unified Backend validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unified-backend-validation-${{ github.run_id }}
+          path: artifacts/unified-backend/
+          retention-days: 14
+          if-no-files-found: warn
+
+  deploy:
+    name: Build, publish, deploy and verify Unified Backend (GCP-dependent, explicitly gated)
+    needs: [validate]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (vars.ENABLE_GCP_DEPLOYMENTS == 'true' || (github.event_name == 'workflow_dispatch' && inputs.confirm_gcp_deploy == true))
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      commit_sha: ${{ steps.record.outputs.commit_sha }}
+      image_digest: ${{ steps.build_push.outputs.image_digest }}
+      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.CI_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Verify active keyless GCP WIF identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIVE_ACCOUNT="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+          if [[ "${ACTIVE_ACCOUNT}" != "${CI_SERVICE_ACCOUNT}" ]]; then
+            echo "::error::Unexpected active WIF identity '${ACTIVE_ACCOUNT}' (expected '${CI_SERVICE_ACCOUNT}')."
+            exit 1
+          fi
+          echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
+
+      - name: Configure Docker auth for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Snapshot existing Unified Backend runtime SA and frontend revisions
+        id: snapshot_pre
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CURRENT_RUNTIME_SA="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.serviceAccountName)')"
+          if [[ "$CURRENT_RUNTIME_SA" != "$RUNTIME_SERVICE_ACCOUNT" ]]; then
+            echo "::error::Existing ${SERVICE_NAME} runtime SA '${CURRENT_RUNTIME_SA:-<unset>}' does not match expected '${RUNTIME_SERVICE_ACCOUNT}'. Refusing to deploy."
+            exit 1
+          fi
+
+          CS_REV="$(gcloud run services describe "curriculum-server" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CF_REV="$(gcloud run services describe "curriculum-flow" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          echo "before_runtime_sa=${CURRENT_RUNTIME_SA}" >> "$GITHUB_OUTPUT"
+          echo "before_cs_revision=${CS_REV}" >> "$GITHUB_OUTPUT"
+          echo "before_cf_revision=${CF_REV}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push immutable commit-addressed Unified Backend image
+        id: build_push
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${IMAGE_URI}:${GITHUB_SHA}"
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/unified-backend/Dockerfile \
+            -t "$IMAGE_TAG" \
+            .
+          docker push "$IMAGE_TAG"
+          IMAGE_DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")"
+          if [[ -z "$IMAGE_DIGEST_REF" || "$IMAGE_DIGEST_REF" != *"@sha256:"* ]]; then
+            echo "ERROR: Failed to resolve immutable SHA-256 digest for ${IMAGE_TAG}."
+            exit 1
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${IMAGE_DIGEST_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy only Unified Backend to Cloud Run by immutable digest (preserving runtime SA, env vars, and secrets)
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          # Note: Omitting --set-env-vars and --set-secrets preserves all existing Cloud Run
+          # runtime environment variables and Secret Manager integrations configured on unified-backend.
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --image="$IMAGE_DIGEST" \
+            --service-account="$RUNTIME_SERVICE_ACCOUNT" \
+            --platform=managed \
+            --quiet
+
+      - name: Verify deployed Unified Backend revision, runtime SA, health, and cross-service isolation
+        id: verify_service
+        shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ steps.build_push.outputs.image_digest }}
+          VERIFY_HEALTH: ${{ github.event_name == 'push' || inputs.verify_health != false }}
+        run: |
+          set -euo pipefail
+
+          SERVICE_URL="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.url)')"
+          DEPLOYED_REV="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)')"
+          DEPLOYED_IMG="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)')"
+          DEPLOYED_SA="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.serviceAccountName)')"
+          echo "deployed_revision=${DEPLOYED_REV}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$DEPLOYED_IMG" != "$EXPECTED_DIGEST" ]]; then
+            echo "ERROR: Deployed image '${DEPLOYED_IMG}' does not match pushed digest '${EXPECTED_DIGEST}'."
+            exit 1
+          fi
+          if [[ "$DEPLOYED_SA" != "$RUNTIME_SERVICE_ACCOUNT" || "$DEPLOYED_SA" == "$CI_SERVICE_ACCOUNT" ]]; then
+            echo "ERROR: Runtime SA '${DEPLOYED_SA}' violates expected '${RUNTIME_SERVICE_ACCOUNT}' boundary (must never equal CI deployer SA)."
+            exit 1
+          fi
+
+          if [[ "$VERIFY_HEALTH" == "true" ]]; then
+            AUTH_ARGS=()
+            if ID_TOKEN="$(gcloud auth print-identity-token --audiences="$SERVICE_URL" 2>/dev/null)" && [[ -n "$ID_TOKEN" ]]; then
+              AUTH_ARGS=(-H "Authorization: Bearer ${ID_TOKEN}")
+            fi
+
+            curl --fail --show-error --silent "${AUTH_ARGS[@]}" \
+              --retry 5 --retry-delay 5 \
+              "${SERVICE_URL}/healthz" \
+              -o /tmp/backend-healthz.json
+            grep -q '"status":"alive"' /tmp/backend-healthz.json
+            grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/backend-healthz.json
+
+            curl --fail --show-error --silent "${AUTH_ARGS[@]}" \
+              --retry 5 --retry-delay 5 \
+              "${SERVICE_URL}/api/health" \
+              -o /tmp/backend-api-health.json
+            grep -q '"status":"alive"' /tmp/backend-api-health.json
+            grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/backend-api-health.json
+          fi
+
+          # Verify neither Curriculum Server nor Curriculum Flow changed during unified-backend deploy
+          CS_AFTER="$(gcloud run services describe "curriculum-server" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CF_AFTER="$(gcloud run services describe "curriculum-flow" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+
+          if [[ "$CS_AFTER" != "${{ steps.snapshot_pre.outputs.before_cs_revision }}" || "$CF_AFTER" != "${{ steps.snapshot_pre.outputs.before_cf_revision }}" ]]; then
+            echo "ERROR: Independence violation — frontend Cloud Run service changed during unified-backend deployment."
+            exit 1
+          fi
+
+          echo "PASS: unified-backend verified (revision=${DEPLOYED_REV}, runtime_sa=${DEPLOYED_SA})."
+
+      - name: Record deployment audit metadata
+        id: record
+        shell: bash
+        run: |
+          echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Unified Backend Deployment Summary"
+            echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`)"
+            echo "- **Deployer Identity**: \`${CI_SERVICE_ACCOUNT}\` (WIF)"
+            echo "- **Runtime Identity**: \`${RUNTIME_SERVICE_ACCOUNT}\` (preserved)"
+            echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
+            echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
+            echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
+            echo "- **Cross-Service Isolation**: \`curriculum-server\` (\`${{ steps.snapshot_pre.outputs.before_cs_revision }}\`) and \`curriculum-flow\` (\`${{ steps.snapshot_pre.outputs.before_cf_revision }}\`) unchanged"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deployment-status:
+    name: Publish honest software validation vs GCP deployment status
+    needs: [validate, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and GCP deployment gate status
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+        run: |
+          {
+            echo "### Unified Backend Pipeline Status"
+            echo "- **Software Validation (typecheck, security/unit tests, static migrations, API-only smoke test, Docker dry-run)**: \`${VALIDATE_RESULT}\`"
+            if [[ "${VALIDATE_RESULT}" != "success" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by software validation: ${VALIDATE_RESULT})\`"
+            elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED / GATED\` (not deployed — requires \`main\` branch and \`vars.ENABLE_GCP_DEPLOYMENTS=true\` or manual \`confirm_gcp_deploy=true\`)"
+            else
+              echo "- **GCP Cloud Run Deployment**: \`${DEPLOY_RESULT}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

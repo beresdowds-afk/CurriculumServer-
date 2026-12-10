@@ -1,0 +1,866 @@
+CURRICULUM SERVER — COMPLETE COMMERCIAL MODEL, SOFTWARE ACQUISITION, HYBRID BILLING AND ADMINISTRABLE PRICE BOOK UPGRADE
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+PRIMARY OBJECTIVE
+
+Upgrade Curriculum Server into a complete, configurable commercial platform that supports:
+
+1. Five independently selectable application suites.
+2. Selective subscription to individual optional features and modules.
+3. Annual subscriptions.
+4. Three academic-term subscription payments.
+5. Monthly instalments structured as four payments per academic term, with a configurable 5% administrative surcharge.
+6. One-time software acquisition.
+7. Lease-to-own software acquisition.
+8. Continuous pay-as-you-go and recurring operational services.
+9. Infrastructure and hosting services.
+10. One-time professional services.
+11. Editable pricing for every billable service from the central administrator dashboard.
+12. Nigerian tax configuration.
+13. Persistent invoicing, payment reconciliation, usage metering, provider cost attribution and financial reporting.
+
+This is an upgrade to the existing commercial architecture, not a replacement of functioning components.
+
+All work must be evidence-based, tenant-safe and backward-compatible.
+
+PART A — PRESERVE ALL THREE SOFTWARE ACQUISITION MODELS
+
+1. Software acquisition options
+
+The following three software acquisition arrangements must remain available.
+
+A. One-time software purchase
+
+A school may purchase the software outright through a one-time payment.
+
+The commercial system must:
+
+- Allow the school to purchase one suite, multiple suites or an approved complete software package.
+- Support selective optional feature purchases.
+- Record the software acquisition agreement.
+- Record the amount paid, invoice, payment reference and acquisition date.
+- Record the purchased software rights and applicable licence conditions.
+- Issue the correct ownership or perpetual-use entitlement as defined by the existing legal and licensing model.
+- Preserve a permanent acquisition record.
+
+One-time software acquisition does not include free perpetual cloud infrastructure, messaging, domains, tracking connectivity, third-party subscriptions or other continuously maintained services.
+
+These remain separately billable.
+
+B. Lease-to-own
+
+Retain the existing lease-to-own acquisition structure.
+
+The system must support:
+
+- Configurable acquisition price.
+- Initial deposit, if applicable.
+- Configurable instalment amount and frequency.
+- Configurable lease duration.
+- Outstanding acquisition balance.
+- Amount paid to date.
+- Remaining balance.
+- Late payment and grace-period rules.
+- Ownership-transfer or perpetual-use entitlement after fulfilment of the agreement.
+- Early settlement and approved adjustments.
+- Contract and payment history.
+
+Do not delete existing lease-to-own records or historical agreements.
+
+Do not confuse lease-to-own acquisition instalments with payments for continuous services.
+
+A school on lease-to-own must separately pay for ongoing services it consumes.
+
+C. Subscription acquisition
+
+Retain subscription-based software access.
+
+The recurring subscription arrangement must support:
+
+- Annual payment.
+- Three academic-term payments.
+- Four monthly instalments per academic term, with an administrative surcharge.
+
+These are payment arrangements for a subscription agreement, not three different software products.
+
+The system must clearly distinguish the subscription payment schedule from metered consumption charges.
+
+PART B — FIVE APPLICATION SUITES AND SELECTIVE FEATURES
+
+2. Application suite catalogue
+
+Retain the existing five canonical suites:
+
+1. Administration Suite.
+2. Teaching Suite.
+3. Assessment Suite.
+4. Accounts & Billing Suite.
+5. Logistics & Support Suite.
+
+Reuse the existing canonical suite IDs and feature architecture.
+
+Each suite must be independently purchasable.
+
+A school must be able to:
+
+- Purchase one suite.
+- Purchase two suites.
+- Purchase any combination of suites.
+- Purchase all five suites.
+- Add individual features selectively.
+- Upgrade or downgrade its selection under approved contract rules.
+
+Configure a minimum first-suite subscription price and additional-suite prices.
+
+Allow administrators to configure multi-suite discounts and bundle offers.
+
+Prevent duplicate billing for capabilities already included in purchased suites or bundles.
+
+3. Optional feature catalogue
+
+Support independently selectable modules and features, including:
+
+- F3 — CF-HR.
+- F7 — Question Bank Provisioning.
+- F8 — Secure CBT.
+- F9 — Adaptive Remedial Learning.
+- F11 — School Finance.
+- F14 — Gate Security.
+- F15 — Campus Logistics and its independently selectable child capabilities:
+  - Digital Library.
+  - Boarding/Hostel Management.
+  - School Transport.
+  - Vehicle Tracking Integration.
+- Custom Domain and White-label Services.
+- Other existing optional features in the canonical catalogue.
+
+For every feature, define:
+
+- Feature ID.
+- Parent suite.
+- Description.
+- Dependencies.
+- Production readiness.
+- Annual subscription price.
+- Three-term subscription price.
+- Monthly-instalment schedule price.
+- Included usage allowance, if applicable.
+- Separate consumption meter, where applicable.
+- Effective date.
+- Price version.
+- Active/inactive status.
+
+Do not sell a feature merely because it appears in a catalogue. Enforce technical readiness and dependencies.
+
+PART C — SUBSCRIPTION PAYMENT SCHEDULES
+
+4. Annual subscription payment
+
+Annual subscription price is the reference price before payment-schedule discounts.
+
+Offer a configurable annual-payment discount.
+
+Initial draft policy:
+
+- Three-term reference price: 100%.
+- Annual upfront payment: 90% of the three-term reference price.
+- Annual discount: 10%.
+
+Example:
+If the total three-term subscription is ₦300,000:
+
+- Three-term total: ₦300,000.
+- Annual upfront total: ₦270,000.
+
+The 10% discount must be configurable by administrators and applicable to eligible recurring subscription components according to the approved price policy.
+
+Do not automatically apply the annual discount to:
+
+- Metered consumption.
+- Third-party provider pass-through charges.
+- Domain renewal charges.
+- Vehicle tracking subscriptions.
+- Infrastructure consumption.
+- Professional services.
+  Unless an explicit approved offer says otherwise.
+
+5. Three academic-term payments
+
+Support:
+
+- First Term.
+- Second Term.
+- Third Term.
+
+The three-term arrangement must equal the configured three-term subscription reference price.
+
+Generate a separate invoice or payment obligation for each term.
+
+Maintain one academic-year subscription agreement and three linked term obligations.
+
+Support configurable term start dates, end dates, payment due dates, grace periods and renewal dates.
+
+6. Monthly instalments: four payments per term
+
+Retain monthly instalments as a payment arrangement for a school subscription, not as an independently billed monthly subscription.
+
+Each academic term has four monthly instalments.
+
+This produces 12 instalments across a three-term academic year.
+
+Initial draft policy:
+
+- Base amount: the applicable three-term subscription price.
+- Administrative surcharge: 5% over the full three-term subscription amount.
+- Total payable: 105% of the three-term reference price.
+- Divide the resulting amount into 12 scheduled instalments, subject to configured rounding and final-payment adjustment.
+
+Example:
+A ₦300,000 three-term subscription:
+
+- Base subscription: ₦300,000.
+- 5% administrative surcharge: ₦15,000.
+- Total: ₦315,000.
+- Twelve instalments: ₦26,250 each.
+
+The admin must be able to configure the surcharge percentage, number of instalments, schedule and rounding policy.
+
+Do not create a monthly recurring subscription product merely to implement these instalments.
+
+PART D — CONTINUOUSLY BILLABLE SERVICES
+
+7. Separate software acquisition from continuous services
+
+This distinction is mandatory.
+
+One-time software purchase and lease-to-own acquisition do not exempt a school from paying for ongoing operational services.
+
+The same principle applies to subscription customers.
+
+Every customer, regardless of software acquisition arrangement, must pay applicable continuous-service charges when those services are used or maintained on their behalf.
+
+Create a separate catalogue for continuously billable services.
+
+A. Communication services
+
+Support:
+
+- SMS.
+- WhatsApp Business messaging.
+- Email delivery.
+- OTP and verification messages.
+- Bulk messaging.
+- Message templates or other provider-specific services where applicable.
+
+Support consumption-based pricing, provider cost attribution, configurable allowances and overage charges.
+
+B. Domain services
+
+Support:
+
+- Domain registration.
+- Annual domain renewal.
+- DNS management.
+- Premium DNS.
+- Domain transfer.
+- SSL/TLS certificates where separately chargeable.
+- Custom-domain management.
+
+Renewal charges must be generated according to domain expiry and renewal dates.
+
+Do not represent domain renewal as part of perpetual software ownership.
+
+C. Vehicle tracking and school transport services
+
+Support:
+
+- School bus tracking platform subscription.
+- Per-active-vehicle tracking charges.
+- GPS device or telematics service charges.
+- SIM subscription and data connectivity.
+- Third-party tracking provider fees.
+- Additional tracking history or retention.
+- Fleet monitoring and integration services.
+
+Allow pricing per vehicle, per month, per device or by provider consumption.
+
+A school that owns the software but continues to use vehicle tracking must continue paying the applicable tracking and connectivity charges.
+
+D. Infrastructure and hosting services
+
+Support:
+
+- Shared cloud hosting.
+- Isolated database hosting.
+- Dedicated Cloud Run deployment: "INFRA_DEDICATED_CLOUD_RUN".
+- Dedicated Google Cloud project: "INFRA_DEDICATED_GCP_PROJECT".
+- Additional database capacity.
+- Additional storage.
+- Backup and retention.
+- Network egress.
+- Compute and memory upgrades.
+- Monitoring and premium infrastructure support.
+
+Support both fixed recurring charges and measured consumption.
+
+E. AI and intelligent services
+
+Support:
+
+- AI request consumption.
+- Input and output token consumption.
+- AI question generation.
+- AI script marking.
+- AI lesson generation.
+- AI tutoring.
+- AI remedial learning.
+- Other AI Gateway services.
+
+Feature subscription and AI consumption must be separate charges.
+
+A school may subscribe to an AI feature without receiving unlimited AI usage.
+
+F. Other external and operational services
+
+Support:
+
+- Maps and geolocation APIs.
+- External API consumption.
+- Payment connectivity or third-party processing charges, where contractually chargeable.
+- Biometric device cloud connectivity.
+- Premium identity verification.
+- Online examination proctoring.
+- External security and monitoring integrations.
+- Other third-party subscriptions and services.
+
+Every continuously billable service must have:
+
+- Unique service ID.
+- Service category.
+- Billing model.
+- Billing unit.
+- Rate.
+- Included allowance.
+- Overage policy.
+- Provider cost attribution.
+- Tenant attribution.
+- Billing frequency.
+- Renewal or expiry date, where applicable.
+- Active/inactive status.
+- Price version.
+
+PART E — ONE-TIME PROFESSIONAL SERVICES
+
+8. Professional services catalogue
+
+Support:
+
+- Standard onboarding.
+- Assisted onboarding.
+- School data migration.
+- Domain configuration.
+- Administrator training.
+- Staff training.
+- Custom integration.
+- Customisation.
+- Dedicated infrastructure setup.
+- Enterprise implementation.
+- Other approved services.
+
+These must be one-time billable services unless an explicit contract defines recurring delivery.
+
+Allow fixed prices, quantity-based prices, quotations, negotiated prices and approval workflows.
+
+PART F — CENTRAL ADMINISTRABLE PRICE BOOK
+
+9. All prices must be editable
+
+Extend the existing "PricingOffersManagementPortal".
+
+It must be the central administration interface for all commercial prices.
+
+Create logical management sections for:
+
+1. Software acquisition prices.
+2. Lease-to-own prices and terms.
+3. Application suite subscription prices.
+4. Optional feature subscription prices.
+5. Annual discounts.
+6. Three-term subscription prices.
+7. Monthly-instalment administrative surcharge.
+8. Metered consumption prices.
+9. Communication service prices.
+10. Domain and renewal prices.
+11. Vehicle tracking prices.
+12. Infrastructure and hosting prices.
+13. Professional services prices.
+14. Tax configuration.
+15. Discounts and promotions.
+16. Price approval and audit history.
+
+Administrators must be able to create, edit, publish, deactivate and archive every billable item.
+
+No price should be permanently embedded in frontend components or business logic.
+
+Use an authoritative backend pricing registry.
+
+Every price must support:
+
+- Currency.
+- Amount.
+- Billing unit.
+- Billing frequency.
+- Effective-from date.
+- Effective-to date, where applicable.
+- Version.
+- Active status.
+- Change reason.
+- Created-by and approved-by identities.
+- Historical price preservation.
+
+Do not retroactively change signed contracts or issued invoices.
+
+Replace empty/no-op callbacks in "apps/curriculum-server/src/App.tsx" with authenticated persistent backend operations.
+
+Verify that the public pricing page, school checkout, invoices and entitlement system all use the same authoritative published price version.
+
+PART G — DRAFT PRICE BOOK AND FINANCE SIGN-OFF
+
+10. Draft NGN prices
+
+Prepare a complete draft NGN price book for finance review.
+
+Include proposed launch prices for:
+
+Optional modules
+
+- F3 CF-HR.
+- F7 Question Bank Provisioning.
+- F8 Secure CBT.
+- F9 Adaptive Remedial Learning.
+- F11 School Finance.
+- F14 Gate Security.
+- F15 Digital Library.
+- F15 Boarding/Hostel.
+- F15 School Transport.
+- F15 Vehicle Tracking Integration.
+- Custom Domain.
+
+Infrastructure upgrades
+
+- "INFRA_ISOLATED_DB".
+- "INFRA_DEDICATED_CLOUD_RUN".
+- "INFRA_DEDICATED_GCP_PROJECT".
+
+Professional services
+
+- Standard onboarding.
+- Assisted onboarding.
+- Data migration.
+- Domain setup.
+- Training.
+- Integration.
+- Dedicated infrastructure setup.
+
+Continuous services
+
+- SMS.
+- WhatsApp.
+- Email.
+- OTP.
+- AI consumption.
+- Domain renewal.
+- Vehicle tracking per vehicle.
+- SIM/data connectivity.
+- Storage.
+- Network egress.
+- Other provider-based services.
+
+Where approved commercial figures already exist, preserve them and identify their source.
+
+Where no approved price exists, create a configurable draft NGN amount and mark it:
+
+"DRAFT — PENDING FINANCE SIGN-OFF"
+
+Do not treat draft amounts as published prices.
+
+Provide an exportable price-book review report with:
+
+- Service ID.
+- Description.
+- Proposed price.
+- Unit.
+- Billing frequency.
+- Estimated provider cost.
+- Proposed gross margin.
+- Tax treatment.
+- Price approval status.
+
+Finance must be able to approve or change every draft price from the admin dashboard.
+
+PART H — NIGERIAN TAX POLICY CONFIGURATION
+
+11. VAT
+
+Configure Nigeria as the initial tax jurisdiction.
+
+Initial draft:
+
+- Standard VAT: 7.5%.
+- Price display: tax-exclusive.
+- VAT shown as a separate invoice line.
+- Effective-dated tax rules.
+- Configurable taxable, exempt and zero-rated classifications.
+- Separate VAT reporting and reconciliation.
+
+Do not hard-code VAT as an unchangeable application constant.
+
+The system must support tax-rule changes and effective dates, including the Nigerian tax instruments taking effect from 1 January 2027.
+
+Finance must approve the final tax treatment of software acquisition, lease-to-own, subscription, digital services, infrastructure, professional services and third-party charges.
+
+12. Withholding Tax
+
+Enable WHT credit tracking for institutional B2B customers at launch.
+
+Support:
+
+- Customer withholding-tax status.
+- Applicable transaction classification.
+- Configurable rates and effective dates.
+- Gross invoice amount.
+- VAT amount.
+- WHT deduction amount.
+- Cash actually received.
+- WHT credit receivable.
+- Withholding-tax certificate.
+- Remittance evidence.
+- Reconciliation status.
+- Outstanding tax credits.
+
+Do not assume every school customer is entitled or required to deduct WHT.
+
+Do not hard-code a universal WHT rate.
+
+WHT must not be silently treated as a discount or reduction in the gross invoice value.
+
+Provide a tax configuration approval workflow for finance.
+
+PART I — STUDENT CAPACITY AND SOFT OVER-LIMIT POLICY
+
+13. Student capacity
+
+Support configurable student capacity tiers.
+
+Known capacity thresholds:
+
+- 200 students.
+- 500 students.
+- 1,200 students.
+- 5,000 students.
+
+Preserve the ability to configure a fifth tier or enterprise/custom capacity where required. Do not invent an unapproved fifth threshold.
+
+When a school exceeds its licensed student capacity:
+
+- Do not immediately block student enrolment.
+- Apply a configurable soft grace buffer.
+- Initial draft buffer: 5% above the plan limit.
+- Give at least 14 days' notice.
+- Notify the proprietor and authorised administrators.
+- Record the date the threshold was exceeded.
+- Record the over-limit student count.
+- Show the applicable next capacity tier and price.
+- Generate an automatic upgrade invoice for the next term, subject to configured rules and notification.
+- Allow administrators to review and approve exceptional cases.
+
+Do not interrupt teaching, examinations, student access or essential school operations in the middle of an academic term solely because of a modest student-count overage.
+
+Support configurable overage thresholds, notice periods, upgrade rules and exception approvals.
+
+PART J — CMAG METERING ALIGNMENT
+
+14. Authorise PR 3
+
+Authorise PR 3 to align:
+
+"server/messaging/deliveryEngine.ts"
+
+with the authoritative CMAG usage schema.
+
+The audit identified a discrepancy between:
+
+- "cmag_usage_records"
+- "cmag_usage_daily"
+
+Investigate the actual PostgreSQL migrations, database tables, queries, writers and consumers.
+
+Determine the authoritative event-level and aggregate-level schema.
+
+Implement the necessary alignment so that SMS and WhatsApp usage metering feeds the commercial usage engine and tenant wallet cleanly.
+
+Requirements:
+
+- Preserve event-level usage evidence.
+- Preserve daily aggregation where required.
+- Ensure idempotent processing.
+- Ensure tenant attribution.
+- Ensure provider attribution.
+- Prevent duplicate billing.
+- Prevent lost or double-counted messages.
+- Support reconciliation between delivery events, CMAG records and commercial wallet transactions.
+- Add automated tests.
+
+Do not delete historical usage records.
+
+Do not silently replace one schema with another without a migration and compatibility plan.
+
+PR 3 must be isolated and reviewable.
+
+PART K — PAYMENT EXECUTION KILL-SWITCH
+
+15. Replace the unconditional payment throw
+
+Authorise the change to:
+
+"server/billingPaymentsProviders.ts"
+
+Specifically, replace the unconditional throw in:
+
+"requirePaymentsEnabled()"
+
+with an explicit fail-closed environment gate.
+
+Required policy:
+
+"BILLING_PAYMENTS_LIVE_ENABLED=true"
+
+must be explicitly configured before live Paystack processing can execute.
+
+Default:
+"false"
+
+Behaviour:
+
+- Missing variable: live payments disabled.
+- Empty variable: live payments disabled.
+- Any value other than the explicitly accepted true value: live payments disabled.
+- Explicit true: live payment execution may proceed only after all other provider and environment validations succeed.
+
+Support staging and sandbox payment verification independently of live payment execution.
+
+Do not accidentally permit a sandbox configuration to initiate live transactions.
+
+Do not activate live payment processing as part of this implementation.
+
+Do not add production payment secrets or enable the live flag.
+
+Add tests for:
+
+- Missing environment variable.
+- False.
+- Empty value.
+- Invalid value.
+- Explicit true.
+- Sandbox verification while live payments are disabled.
+- Rejection of live transaction execution while disabled.
+
+The live payment flag must remain false until formal acceptance sign-off.
+
+PART L — METERING, WALLET AND INVOICING
+
+16. Commercial usage engine
+
+Reuse the existing AI Gateway usage metering and CMAG messaging metering.
+
+Create one unified commercial metering interface without duplicating existing event sources.
+
+Each usage event must support:
+
+- Unique event ID.
+- Tenant ID.
+- Application suite or feature ID.
+- Service ID.
+- Meter ID.
+- Provider ID.
+- Quantity.
+- Unit.
+- Provider cost.
+- Customer billable rate.
+- Currency.
+- Timestamp.
+- Idempotency key.
+- Source reference.
+- Processing status.
+- Reconciliation status.
+
+Support:
+
+- Postpaid usage invoices.
+- Prepaid wallets where appropriate.
+- Included allowances.
+- Overage charges.
+- Service-specific billing cycles.
+- Refunds and corrections.
+- Provider-cost reconciliation.
+
+Failed or rejected consumption must not be billed as successfully completed usage.
+
+Do not mix acquisition payments, subscription invoices and usage invoices into an ambiguous balance.
+
+PART M — FINANCIAL REPORTING
+
+17. Commercial dashboard
+
+Provide separate financial reporting for:
+
+- One-time software sales.
+- Lease-to-own acquisition receivables.
+- Subscription revenue.
+- Annual subscription discounts.
+- Three-term collections.
+- Monthly-instalment collections.
+- Optional feature subscriptions.
+- Metered consumption.
+- Communication revenue.
+- Domain registration and renewals.
+- Vehicle tracking revenue.
+- Infrastructure and hosting revenue.
+- Professional services.
+- Provider expenditure.
+- VAT payable.
+- WHT credits receivable.
+- Refunds and credits.
+- Outstanding receivables.
+- Gross margin by school and service.
+
+Clearly distinguish actual financial records from forecasts, estimates and draft prices.
+
+PART N — IMPLEMENTATION AND CONTROL
+
+18. Reuse existing architecture
+
+Inspect and reuse:
+
+- PricingOffersManagementPortal.
+- bundleArchitectureData.
+- Existing subscription types and records.
+- School checkout.
+- Proprietor self-service portal.
+- Application Registry.
+- Canonical Feature Architecture.
+- Entitlement Enforcement.
+- Provisioning Orchestrator.
+- CFIPRE.
+- CS-IIME.
+- Cost Governance.
+- AI Gateway usage metering.
+- CMAG messaging delivery and usage records.
+- Existing payment adapters.
+- Existing PostgreSQL and migration framework.
+
+Do not create duplicate commercial registries, duplicate usage meters, duplicate payment systems or a second tenant entitlement engine.
+
+19. Required delivery phases
+
+Phase 0: Read-only commercial and database audit.
+
+Phase 1: Authoritative price book and draft NGN catalogue.
+
+Phase 2: One-time acquisition, lease-to-own and subscription model integration.
+
+Phase 3: Suite and selective feature subscriptions.
+
+Phase 4: Academic billing schedules, discounts and instalments.
+
+Phase 5: Continuous-service catalogue and unified usage metering.
+
+Phase 6: Infrastructure, hosting and professional services billing.
+
+Phase 7: Nigerian tax and WHT credit tracking.
+
+Phase 8: CMAG schema alignment under PR 3.
+
+Phase 9: Payment kill-switch and sandbox verification.
+
+Phase 10: Student over-limit soft grace policy.
+
+Phase 11: Financial reporting, integration testing and acceptance review.
+
+20. Required acceptance tests
+
+Test at minimum:
+
+1. One-time software acquisition.
+2. Lease-to-own acquisition and completion.
+3. Continued metered charges after one-time acquisition.
+4. Continued metered charges during lease-to-own.
+5. Annual subscription with 10% discount.
+6. Three-term subscription.
+7. Twelve monthly instalments with 5% surcharge.
+8. One-suite and multi-suite selection.
+9. Selective feature purchase.
+10. Feature already included in suite does not get double-billed.
+11. Domain renewal invoice after software acquisition.
+12. SMS and WhatsApp metering and wallet reconciliation.
+13. Vehicle tracking per-active-vehicle billing.
+14. AI usage and failed-request handling.
+15. Infrastructure upgrade billing.
+16. Professional services invoicing.
+17. VAT calculation and effective-date handling.
+18. WHT credit recording and reconciliation.
+19. Price change does not rewrite an existing signed contract.
+20. Student over-limit notice and grace period.
+21. Automatic next-term upgrade invoice.
+22. CMAG event idempotency and daily aggregation.
+23. Sandbox payment verification while live payments remain disabled.
+24. Live payment rejection when "BILLING_PAYMENTS_LIVE_ENABLED" is false.
+25. Cross-tenant access denial.
+26. Admin price persistence after reload.
+27. Full commercial audit history.
+
+21. Governance and deployment restrictions
+
+Use a dedicated feature branch and pull requests.
+
+Do not commit directly to main.
+
+Do not deploy to production.
+
+Do not enable live payments.
+
+Do not create production payment secrets.
+
+Do not create or modify Cloud SQL instances.
+
+Do not change GCP IAM roles, service accounts, Cloud Run identities, domains or infrastructure.
+
+Do not modify production customer financial records.
+
+Preserve existing historical subscriptions, invoices, payments, lease agreements and usage records.
+
+Require human review before production migration or activation.
+
+22. Required final deliverables
+
+Return:
+
+1. Existing versus proposed commercial architecture.
+2. Exact repository evidence and file paths.
+3. Database and migration design.
+4. Draft NGN price book.
+5. Configurable tax policy design.
+6. Acquisition and payment schedule design.
+7. Continuous-services catalogue.
+8. CMAG PR 3 implementation report.
+9. Payment kill-switch implementation report.
+10. Student-cap grace policy report.
+11. Automated test results.
+12. Security and backward-compatibility assessment.
+13. List of items requiring finance or executive approval.
+14. Pull request links and commit references.
+
+Do not claim completion until code, migrations and tests have actually been verified.
+
+The objective is one coherent commercial platform that can sell software through outright acquisition, lease-to-own or subscription, while separately and reliably billing every ongoing service that Curriculum Server must continually operate, renew or purchase for its schools.

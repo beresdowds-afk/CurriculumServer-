@@ -16,6 +16,17 @@ export const PERMISSIONS = {
   studentsTransfer: 'students.transfer',
   studentsPromote: 'students.promote',
   studentsGraduate: 'students.graduate',
+  studentsMedicalRead: 'students.medical.read',
+  studentsMedicalManage: 'students.medical.manage',
+  admissionsRead: 'admissions.read',
+  admissionsManage: 'admissions.manage',
+  guardiansRead: 'guardians.read',
+  guardiansManage: 'guardians.manage',
+  guardiansVerify: 'guardians.verify',
+  departmentsRead: 'departments.read',
+  departmentsManage: 'departments.manage',
+  sessionsRead: 'sessions.read',
+  sessionsManage: 'sessions.manage',
   classesRead: 'classes.read',
   classesManage: 'classes.manage',
   classesCreate: 'classes.create',
@@ -27,24 +38,354 @@ export const PERMISSIONS = {
   staffAppoint: 'staff.appoint',
   identityInvite: 'identity.invite',
   identityManage: 'identity.manage',
+  identitySessionsManage: 'identity.sessions.manage',
+  identityMfaManage: 'identity.mfa.manage',
   permissionsManage: 'permissions.manage',
+  auditRead: 'audit.read',
   studentLifecycleManage: 'student_lifecycle.manage',
   questionBankRead: 'question_bank.read',
   questionBankManage: 'question_bank.manage',
   questionBankReview: 'question_bank.review',
+  questionBankProvisioningRead: 'question_bank.provisioning.read',
+  questionBankProvisioningManage: 'question_bank.provisioning.manage',
+  questionBankTextbooksRead: 'question_bank.textbooks.read',
+  questionBankTextbooksManage: 'question_bank.textbooks.manage',
+  questionBankTextbooksReview: 'question_bank.textbooks.review',
   assessmentsRead: 'assessments.read',
   assessmentsManage: 'assessments.manage',
+  assessmentsGenerate: 'assessments.generate',
+  assessmentsReview: 'assessments.review',
+  assessmentsPublish: 'assessments.publish',
+  assessmentsMarkingSchemeRead: 'assessments.marking_scheme.read',
+  assessmentsUsageRead: 'assessments.usage.read',
   sharedCurriculumConsume: 'shared.curriculum.consume',
-  sharedTextbooksConsume: 'shared.textbooks.consume'
+  sharedTextbooksConsume: 'shared.textbooks.consume',
+  aiGatewayRead: 'ai.gateway.read',
+  aiCurriculumGenerate: 'ai.curriculum.generate',
+  aiAssessmentsGenerate: 'ai.assessments.generate',
+  aiCbtGenerate: 'ai.cbt.generate',
+  aiTutorUse: 'ai.tutor.use',
+  teachingAssignmentsManage: 'teaching.assignments.manage',
+  teachingDeliveryRead: 'teaching.delivery.read',
+  teachingDeliveryManage: 'teaching.delivery.manage',
+  teachingEvidenceRead: 'teaching.evidence.read',
+  assessmentsScopeAuthorize: 'assessments.scope.authorize',
+  schoolFinancePoliciesRead: 'school_finance.policies.read',
+  schoolFinancePoliciesCreate: 'school_finance.policies.create',
+  schoolFinancePoliciesApprove: 'school_finance.policies.approve',
+  schoolFinancePoliciesSupersede: 'school_finance.policies.supersede',
+  schoolFinanceSettlementRead: 'school_finance.settlement.read',
+  schoolFinanceSettlementRequest: 'school_finance.settlement.request',
+  schoolFinanceSettlementApprove: 'school_finance.settlement.approve',
+  schoolFinanceSettlementVerify: 'school_finance.settlement.verify',
+  schoolFinanceSettlementManage: 'school_finance.settlement.manage',
+  logisticsConfigurationRead: 'logistics.configuration.read',
+  logisticsConfigurationManage: 'logistics.configuration.manage',
+  logisticsGateRead: 'logistics.gate.read',
+  logisticsGateManage: 'logistics.gate.manage',
+  logisticsGuardiansManage: 'logistics.guardians.manage',
+  logisticsHostelRead: 'logistics.hostel.read',
+  logisticsHostelManage: 'logistics.hostel.manage',
+  logisticsExeatRead: 'logistics.exeat.read',
+  logisticsExeatRequest: 'logistics.exeat.request',
+  logisticsExeatApprove: 'logistics.exeat.approve',
+  logisticsExeatDepart: 'logistics.exeat.depart',
+  logisticsExeatReturn: 'logistics.exeat.return',
+  logisticsMovementRead: 'logistics.movement.read',
+  logisticsMovementRecord: 'logistics.movement.record',
+  logisticsDiningRead: 'logistics.dining.read',
+  logisticsDiningManage: 'logistics.dining.manage',
+  logisticsDiningEntitlementManage: 'logistics.dining.entitlement.manage',
+  logisticsDiningAttendanceRecord: 'logistics.dining.attendance.record',
+  logisticsDietaryRead: 'logistics.dietary.read',
+  logisticsDietaryManage: 'logistics.dietary.manage',
+  logisticsDietaryException: 'logistics.dietary.exception',
+  logisticsTransportRead: 'logistics.transport.read',
+  logisticsTransportManage: 'logistics.transport.manage',
+  logisticsTransportPassengersManage: 'logistics.transport.passengers.manage',
+  logisticsGpsRead: 'logistics.gps.read',
+  logisticsGpsManage: 'logistics.gps.manage',
+  logisticsLibraryRead: 'logistics.library.read',
+  logisticsLibraryManage: 'logistics.library.manage',
+  logisticsLibraryStorageManage: 'logistics.library.storage.manage',
+  logisticsAuditRead: 'logistics.audit.read',
+  attendanceRead: 'attendance.read',
+  attendanceAdjust: 'attendance.adjust',
+  attendanceDevicesManage: 'attendance.devices.manage',
+  attendanceDevicesActivate: 'attendance.devices.activate',
+  attendanceDevicesSuspend: 'attendance.devices.suspend',
+  attendanceDevicesRevoke: 'attendance.devices.revoke',
+  attendanceCredentialsManage: 'attendance.credentials.manage',
+  attendanceDevicesProvision: 'attendance.devices.provision',
+  sharedMessagingDiscover: 'shared.messaging.discover',
+  sharedMessagingAuthorize: 'shared.messaging.authorize',
+  sharedMessagingHealth: 'shared.messaging.health',
+  sharedMessagingConsume: 'shared.messaging.consume',
+  messagingConfigRead: 'messaging.config.read',
+  messagingConfigManage: 'messaging.config.manage',
+  messagingSend: 'messaging.send',
+  messagingBroadcast: 'messaging.broadcast',
+  messagingEmergency: 'messaging.emergency',
+  messagingTemplatesManage: 'messaging.templates.manage',
+  messagingPreferencesManage: 'messaging.preferences.manage',
+  messagingReportsRead: 'messaging.reports.read',
+  messagingRetry: 'messaging.retry',
+  messagingAuditRead: 'messaging.audit.read',
+
+  // Reusable Feature Lifecycle
+  featuresLifecycleRead: 'features.lifecycle.read',
+  featuresLifecycleManage: 'features.lifecycle.manage',
+
+  // 1. Adaptive Remedial Engine
+  remedialEvidenceRead: 'remedial.evidence.read',
+  remedialEvidenceWrite: 'remedial.evidence.write',
+  remedialInterventionsManage: 'remedial.interventions.manage',
+  remedialInterventionsApprove: 'remedial.interventions.approve',
+  remedialAssignmentsComplete: 'remedial.assignments.complete',
+  remedialOverrideExecute: 'remedial.override.execute',
+
+  // 2. AI Curriculum Advisor & Platform Admin
+  aiSchoolConfigManage: 'ai.school_config.manage',
+  aiPlatformAdminManage: 'ai.platform.manage',
+
+  // 3. Secure CBT Lockdown
+  cbtExamsRead: 'cbt.exams.read',
+  cbtExamsManage: 'cbt.exams.manage',
+  cbtExamsApprove: 'cbt.exams.approve',
+  cbtSessionsAttempt: 'cbt.sessions.attempt',
+  cbtInvigilateManage: 'cbt.invigilate.manage',
+  cbtMarkingManage: 'cbt.marking.manage',
+  cbtResultsPublish: 'cbt.results.publish',
+
+  // 4. Bursary PSP Multi-Split
+  bursaryFeesRead: 'bursary.fees.read',
+  bursaryFeesManage: 'bursary.fees.manage',
+  bursaryInvoicesManage: 'bursary.invoices.manage',
+  bursarySplitsManage: 'bursary.splits.manage',
+  bursarySplitsApprove: 'bursary.splits.approve',
+  bursaryPaymentsInitiate: 'bursary.payments.initiate',
+  bursaryLedgerRead: 'bursary.ledger.read',
+  bursaryReconcileManage: 'bursary.reconcile.manage',
+  bursaryRefundsManage: 'bursary.refunds.manage',
+
+  // 5. Parent-Ward Security Hub
+  parentHubWardsRead: 'parent_hub.wards.read',
+  parentHubGuardiansBind: 'parent_hub.guardians.bind',
+  parentHubPermissionsManage: 'parent_hub.permissions.manage',
+  parentHubPickupPassesIssue: 'parent_hub.pickup_passes.issue',
+  parentHubPickupPassesRevoke: 'parent_hub.pickup_passes.revoke',
+  parentHubGateVerify: 'parent_hub.gate.verify',
+  parentHubEmergencyReleaseExecute: 'parent_hub.emergency_release.execute',
+
+  // Central Storage Services (Feature 35)
+  centralStorageRead: 'central_storage.read',
+  centralStorageManage: 'central_storage.manage',
+  centralStorageObjectsWrite: 'central_storage.objects.write',
+  centralStorageDecommissionApprove: 'central_storage.decommission.approve',
+
+  // Custom Domain & White-label (Feature 33)
+  domainsRead: 'domains.read',
+  domainsManage: 'domains.manage',
+  whitelabelManage: 'whitelabel.manage',
+
+  // Hybrid Edge Synchronisation (Feature 34)
+  edgeSyncRead: 'edge_sync.read',
+  edgeSyncNodesManage: 'edge_sync.nodes.manage',
+  edgeSyncExecute: 'edge_sync.sync.execute',
+  edgeSyncConflictsResolve: 'edge_sync.conflicts.resolve',
+
+  // Payment Provider Connectivity (Feature 36)
+  paymentConnectivityRead: 'payment_connectivity.read',
+  paymentConnectivityProvision: 'payment_connectivity.provision',
+  paymentConnectivityManage: 'payment_connectivity.manage',
+
+  // School Finance Accounting (Feature 20)
+  schoolFinanceAccountingRead: 'school_finance.accounting.read',
+  schoolFinanceAccountingPost: 'school_finance.accounting.post',
+  schoolFinanceExpensesManage: 'school_finance.expenses.manage',
+  schoolFinanceExpensesApprove: 'school_finance.expenses.approve',
+  schoolFinancePayrollManage: 'school_finance.payroll.manage',
+  schoolFinancePayrollApprove: 'school_finance.payroll.approve',
+  schoolFinanceStatementsRead: 'school_finance.statements.read',
+
+  // Quality Assurance Execution Engine (Feature 25)
+  qaRunsRead: 'qa.runs.read',
+  qaRunsExecute: 'qa.runs.execute',
+
+  // Central AI Gateway Shared Service (Feature 30)
+  sharedAiGatewayDiscover: 'shared.ai_gateway.discover',
+  sharedAiGatewayAuthorize: 'shared.ai_gateway.authorize',
+  sharedAiGatewayHealth: 'shared.ai_gateway.health',
+  sharedAiGatewayConsume: 'shared.ai_gateway.consume',
+
+  // Lesson Planning & Approval (Feature 6)
+  lessonPlansRead: 'lesson_plans.read',
+  lessonPlansManage: 'lesson_plans.manage',
+  lessonPlansSubmit: 'lesson_plans.submit',
+  lessonPlansReview: 'lesson_plans.review',
+  lessonPlansApprove: 'lesson_plans.approve',
+
+  // Academic Analytics (Feature 16)
+  analyticsRead: 'analytics.read',
+  analyticsExport: 'analytics.export',
+  analyticsRefresh: 'analytics.refresh',
+
+  // School Instance Reusable Authentication Template (SIRAT)
+  authConfigRead: 'auth.config.read',
+  authConfigManage: 'auth.config.manage',
+  authRolesCustomManage: 'auth.roles.custom.manage',
+  authCentralIamVerify: 'auth.central_iam.verify',
+  authGoogleLink: 'auth.google.link',
+
+  // Curriculum Flow Human Resource Management Suite (CF-HR — feat_hr_management)
+  hrConfigRead: 'hr.config.read',
+  hrConfigManage: 'hr.config.manage',
+  hrRecruitmentRead: 'hr.recruitment.read',
+  hrRecruitmentManage: 'hr.recruitment.manage',
+  hrApplicantsRead: 'hr.applicants.read',
+  hrApplicantsManage: 'hr.applicants.manage',
+  hrInterviewsManage: 'hr.interviews.manage',
+  hrInterviewsAssess: 'hr.interviews.assess',
+  hrAppointmentsApprove: 'hr.appointments.approve',
+  hrEmployeesRead: 'hr.employees.read',
+  hrEmployeesManage: 'hr.employees.manage',
+  hrDocumentsRead: 'hr.documents.read',
+  hrDocumentsManage: 'hr.documents.manage',
+  hrDocumentsVerify: 'hr.documents.verify',
+  hrDocumentsDelete: 'hr.documents.delete',
+  hrLifecycleManage: 'hr.lifecycle.manage',
+  hrAssignmentsManage: 'hr.assignments.manage',
+  hrAssignmentsApprove: 'hr.assignments.approve',
+  hrConfidentialRead: 'hr.confidential.read',
+  hrConfidentialManage: 'hr.confidential.manage',
+  hrReportsRead: 'hr.reports.read',
+  hrCommunicationsManage: 'hr.communications.manage',
+  hrAuditRead: 'hr.audit.read',
+  hrDirectoryRead: 'hr.directory.read',
+
+  // CS-TAME Traffic Visibility (Tenant Read-Only; Platform Admin remains strictly super_admin)
+  trafficSummaryRead: 'traffic.summary.read',
+  trafficPoliciesRead: 'traffic.policies.read',
+
+  // CS-SCME — Central Secrets & Credentials Management Engine (platform-only; never tenant-assignable)
+  scmeDashboardRead: 'scme.dashboard.read',
+  scmeCredentialsRead: 'scme.credentials.read',
+  scmeCredentialsRegister: 'scme.credentials.register',
+  scmeCredentialsManage: 'scme.credentials.manage',
+  scmeCredentialsAccess: 'scme.credentials.access',
+  scmeCredentialsRotate: 'scme.credentials.rotate',
+  scmeCredentialsRevoke: 'scme.credentials.revoke',
+  scmeCredentialsApprove: 'scme.credentials.approve',
+  scmeApprovalsManage: 'scme.approvals.manage',
+  scmePoliciesManage: 'scme.policies.manage',
+  scmeAuditRead: 'scme.audit.read',
+  scmeIntegrationsManage: 'scme.integrations.manage'
 } as const;
 
 export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS];
 
+/**
+ * Granular platform-level permissions for CS-SCME operations.
+ * Strictly separated from tenant RBAC (`requirePermission`) and enforced exclusively
+ * through platform-level administrator authentication (`requirePlatformPermission`).
+ */
+export const SCME_PLATFORM_PERMISSIONS = Object.freeze({
+  dashboardRead: 'scme.dashboard.read',
+  credentialsRegister: 'scme.credentials.register',
+  credentialsRead: 'scme.credentials.read',
+  credentialsManage: 'scme.credentials.manage',
+  credentialsAccess: 'scme.credentials.access',
+  credentialsRotate: 'scme.credentials.rotate',
+  credentialsRevoke: 'scme.credentials.revoke',
+  policiesManage: 'scme.policies.manage',
+  approvalsManage: 'scme.approvals.manage',
+  credentialsApprove: 'scme.credentials.approve',
+  integrationsManage: 'scme.integrations.manage',
+  auditRead: 'scme.audit.read'
+} as const);
+
+export type ScmePlatformPermissionCode =
+  typeof SCME_PLATFORM_PERMISSIONS[keyof typeof SCME_PLATFORM_PERMISSIONS];
+
+export const PLATFORM_PERMISSIONS = Object.freeze({
+  adminAccess: 'platform.admin.access',
+  iamRead: 'platform.iam.read',
+  iamManage: 'platform.iam.manage',
+  auditRead: 'platform.audit.read',
+  tenantsRead: 'platform.tenants.read',
+  tenantsProvision: 'platform.tenants.provision',
+  controlPlaneAll: 'platform.control_plane.all',
+  flowAdminAccess: 'flow.admin.access',
+  flowProvisioningManage: 'flow.provisioning.manage',
+  flowTenantsConfigure: 'flow.tenants.configure',
+  flowFeaturesManage: 'flow.features.manage',
+  flowMonitoringRead: 'flow.monitoring.read',
+  scmeDashboardRead: SCME_PLATFORM_PERMISSIONS.dashboardRead,
+  scmeCredentialsRegister: SCME_PLATFORM_PERMISSIONS.credentialsRegister,
+  scmeCredentialsRead: SCME_PLATFORM_PERMISSIONS.credentialsRead,
+  scmeCredentialsManage: SCME_PLATFORM_PERMISSIONS.credentialsManage,
+  scmeCredentialsAccess: SCME_PLATFORM_PERMISSIONS.credentialsAccess,
+  scmeCredentialsRotate: SCME_PLATFORM_PERMISSIONS.credentialsRotate,
+  scmeCredentialsRevoke: SCME_PLATFORM_PERMISSIONS.credentialsRevoke,
+  scmePoliciesManage: SCME_PLATFORM_PERMISSIONS.policiesManage,
+  scmeApprovalsManage: SCME_PLATFORM_PERMISSIONS.approvalsManage,
+  scmeCredentialsApprove: SCME_PLATFORM_PERMISSIONS.credentialsApprove,
+  scmeIntegrationsManage: SCME_PLATFORM_PERMISSIONS.integrationsManage,
+  scmeAuditRead: SCME_PLATFORM_PERMISSIONS.auditRead
+} as const);
+
+export type PlatformPermissionCode =
+  typeof PLATFORM_PERMISSIONS[keyof typeof PLATFORM_PERMISSIONS];
+
+const PLATFORM_ONLY_PERMISSION_PREFIXES = ['platform.', 'flow.', 'scme.'] as const;
+
+/**
+ * Returns true if the permission code belongs strictly to the platform administration
+ * plane and must never be granted to or evaluated for tenant school users.
+ */
+export function isPlatformOnlyPermission(permission: string): boolean {
+  if (typeof permission !== 'string') return false;
+  const normalized = permission.trim().toLowerCase();
+  return PLATFORM_ONLY_PERMISSION_PREFIXES.some(prefix => normalized.startsWith(prefix));
+}
+
 export const TENANT_ROLES = {
   tenantAdmin: 'tenant_admin',
+  proprietor: 'proprietor',
+  principal: 'principal',
+  principalAdministrator: 'principal_administrator',
+  vicePrincipalAcademic: 'vice_principal_academic',
+  vicePrincipalAdministration: 'vice_principal_administration',
+  academicCoordinator: 'academic_coordinator',
+  administrativeAssistant: 'administrative_assistant',
+  departmentHead: 'department_head',
+  examinationOfficer: 'examination_officer',
+  bursar: 'bursar',
+  deanStudentAffairs: 'dean_student_affairs',
+  ictSystemAdministrator: 'ict_system_administrator',
+  ictTechnician: 'ict_technician',
+  teacher: 'teacher',
+  subjectTeacher: 'subject_teacher',
+  examiner: 'examiner',
   staff: 'staff',
-  readOnly: 'read_only'
+  readOnly: 'read_only',
+  student: 'student',
+  parent: 'parent',
+  securityOfficer: 'security_officer',
+  housemaster: 'housemaster',
+  hostelAssistant: 'hostel_assistant',
+  diningOfficer: 'dining_officer',
+  transportManager: 'transport_manager',
+  libraryAdministrator: 'library_administrator',
+  hrAdministrator: 'hr_administrator',
+  hrOfficer: 'hr_officer',
+  interviewPanelMember: 'interview_panel_member',
+  hrAuditor: 'hr_auditor'
 } as const;
+
+export type TenantRoleCode = typeof TENANT_ROLES[keyof typeof TENANT_ROLES];
+
+export const SCHOOL_ROLE_CODES: readonly TenantRoleCode[] = Object.values(TENANT_ROLES);
 
 // Platform administration is deliberately not a tenant role.
 export const PLATFORM_ADMIN_ROLE = 'super_admin';

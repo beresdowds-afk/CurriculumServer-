@@ -1,28 +1,54 @@
 name: Provision PostgreSQL Databases
 
 on:
-  push:
+  pull_request:
+    branches: [main]
     paths:
       - 'deploy/provision-postgresql-databases.sh'
       - 'src/db/migrations/**'
       - 'server/db/migrate.ts'
+      - 'server/db/migrations.ts'
       - 'server/db/readiness.ts'
+      - 'scripts/postgres-acceptance.ts'
+      - 'scripts/verify-migrations-static.ts'
+      - '.github/workflows/provision-postgresql-databases.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/provision-postgresql-databases.sh'
+      - 'src/db/migrations/**'
+      - 'server/db/migrate.ts'
+      - 'server/db/migrations.ts'
+      - 'server/db/readiness.ts'
+      - 'scripts/postgres-acceptance.ts'
+      - 'scripts/verify-migrations-static.ts'
       - '.github/workflows/provision-postgresql-databases.yml'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Provisioning mode (gcp-cloudsql or direct-postgres)'
+        description: 'Provisioning mode (supabase-postgres, direct-postgres, or optional gcp-cloudsql)'
         required: false
-        default: 'gcp-cloudsql'
+        default: 'supabase-postgres'
         type: choice
         options:
-          - gcp-cloudsql
+          - supabase-postgres
           - direct-postgres
+          - gcp-cloudsql
       dry_run:
         description: 'Run in dry-run inspection mode without mutations'
         required: false
+        default: true
+        type: boolean
+      confirm_gcp_infrastructure:
+        description: 'Explicitly authorize live GCP Cloud SQL execution (requires active billing & ENABLE_GCP_DEPLOYMENTS=true)'
+        required: false
         default: false
         type: boolean
+      piam_approval_reference:
+        description: 'Verified PIAM approval reference (required when dry_run=false for live production apply)'
+        required: false
+        default: ''
+        type: string
       seed_nerdc_baseline:
         description: 'Load unverified baseline NERDC TypeScript curriculum dataset (is_official_verified=false)'
         required: false
@@ -31,8 +57,20 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
+concurrency:
+  group: provision-postgresql-${{ github.ref }}
+  cancel-in-progress: false
+
+# Scope Governance:
+#   - Strictly PostgreSQL-only provisioning & migration verification.
+#   - Firestore is EXPRESSLY EXCLUDED and must never be provisioned by this workflow.
+#   - Central Firebase Auth / Storage are NOT provisioned here; WIF provider and CI
+#     service account bindings remain unchanged.
+#   - Instance-name discrepancy note (do not rename silently): this workflow and
+#     deploy/provision-postgresql-databases.sh reference `curriculum-postgres-prod`,
+#     whereas Phase 1 / infrastructure planning docs reference `curriculum-postgres-primary`.
+#     Keep both explicitly tracked for separate operator resolution.
 env:
   PROJECT_ID: curious-subject-477114-e4
   REGION: europe-west1
@@ -43,8 +81,11 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning & migrations (001-016)
+    name: Verify PostgreSQL 16 provisioning, migrations (001-079) & acceptance tests (GCP-independent)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     services:
       postgres:
         image: postgres:16
@@ -62,23 +103,26 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies reproducibly
+        run: npm ci
 
-      - name: Validate provisioning script syntax & permissions
+      - name: Validate provisioning script syntax, static migration inventory & no-Firestore boundary
         run: |
-          test -x deploy/provision-postgresql-databases.sh
+          mkdir -p artifacts/pg-provision
+          test -f deploy/provision-postgresql-databases.sh
           bash -n deploy/provision-postgresql-databases.sh
+          npm run test:migrations:static | tee artifacts/pg-provision/static-migrations.json
+          npx tsx --test server/security/centralFirebaseArchitecture.test.ts | tee artifacts/pg-provision/no-firestore-boundary.log
 
-      - name: Run provisioning script against ephemeral PostgreSQL 16
+      - name: Run provisioning script & checksum verification against ephemeral PostgreSQL 16
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           TEST_DATABASE_URL: postgres://curriculum_runtime:ci-runtime-password-32-characters@localhost:5432/curriculum_platform?sslmode=disable
@@ -86,10 +130,12 @@ jobs:
           CONTROL_PLANE_SECRET: ci-only-hmac-context-signing-key-32chars
           NODE_ENV: test
         run: |
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only
+          set -o pipefail
+          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes | tee artifacts/pg-provision/apply.log
+          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only | tee artifacts/pg-provision/verify.log
+          npm run db:migrate:status | tee artifacts/pg-provision/migrate-status.log
 
-      - name: Run PostgreSQL acceptance & Stage 2 curriculum/textbook/QB suites
+      - name: Run mandatory PostgreSQL acceptance, RLS, P3 security, and CS-IIME suites
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           TEST_DATABASE_URL: postgres://curriculum_runtime:ci-runtime-password-32-characters@localhost:5432/curriculum_platform?sslmode=disable
@@ -99,72 +145,181 @@ jobs:
           CONTROL_PLANE_SECRET: ci-only-hmac-context-signing-key-32chars
           NODE_ENV: test
         run: |
-          npm run test:postgres:acceptance
-          npx tsx --test server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts
+          set -o pipefail
+          npm run test:postgres:acceptance | tee artifacts/pg-provision/acceptance.log
+          npx tsx --test server/p3SecurityIntegrity.test.ts server/csiime/*.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts | tee artifacts/pg-provision/governance-tests.log
+
+      - name: Upload ephemeral PostgreSQL verification reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pg-ephemeral-verification-${{ github.run_id }}
+          path: artifacts/pg-provision/
+          retention-days: 14
+          if-no-files-found: warn
 
   provision-target-postgresql:
-    name: Provision live PostgreSQL databases on push to main
+    name: Governed live PostgreSQL provisioning (manual dispatch + environment approval + infra gate)
     needs: verify-postgresql-provisioning
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'supabase-postgres' || inputs.mode == 'direct-postgres' || vars.ENABLE_GCP_DEPLOYMENTS == 'true' || inputs.confirm_gcp_infrastructure == true)
+    environment: provisioning-production
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Enforce PIAM approval reference and validate connection mode without exposing secrets
+        id: resolve_connection_mode
+        shell: bash
+        env:
+          REQUESTED_MODE: ${{ inputs.mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PIAM_REF: ${{ inputs.piam_approval_reference }}
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          CONTROL_PLANE_SECRET: ${{ secrets.CONTROL_PLANE_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${DRY_RUN}" != "true" && -z "${PIAM_REF}" ]]; then
+            echo "::error::Live production PostgreSQL apply requires a verified piam_approval_reference."
+            exit 1
+          fi
+
+          # Evaluate secret presence strictly inside step-scoped env (never in workflow if: expressions
+          # and never echoed to logs).
+          HAS_DIRECT_URL="false"
+          if [[ -n "${MIGRATION_DATABASE_URL:-}" ]]; then
+            HAS_DIRECT_URL="true"
+          fi
+
+          if [[ "${REQUESTED_MODE}" == "supabase-postgres" || "${REQUESTED_MODE}" == "direct-postgres" ]]; then
+            if [[ "${HAS_DIRECT_URL}" != "true" ]]; then
+              echo "::error::Mode '${REQUESTED_MODE}' requires the MIGRATION_DATABASE_URL secret in the 'provisioning-production' environment."
+              exit 1
+            fi
+            if [[ "${DRY_RUN}" != "true" && -z "${CONTROL_PLANE_SECRET:-}" ]]; then
+              echo "::error::Live production apply in '${REQUESTED_MODE}' mode requires CONTROL_PLANE_SECRET."
+              exit 1
+            fi
+            RESOLVED_MODE="${REQUESTED_MODE}"
+          elif [[ "${REQUESTED_MODE}" == "gcp-cloudsql" ]]; then
+            RESOLVED_MODE="gcp-cloudsql"
+          else
+            echo "::error::Unsupported provisioning mode '${REQUESTED_MODE}'."
+            exit 1
+          fi
+
+          echo "CS-IIME workflow_run_id=${GITHUB_RUN_ID} resolved_mode=${RESOLVED_MODE} dry_run=${DRY_RUN} piam_ref=${PIAM_REF:-<dry-run>}"
+          echo "resolved_mode=${RESOLVED_MODE}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies reproducibly
+        run: npm ci
 
-      - name: Provision managed PostgreSQL via MIGRATION_DATABASE_URL secret
-        if: ${{ secrets.MIGRATION_DATABASE_URL != '' }}
+      - name: Provision Supabase / managed PostgreSQL via MIGRATION_DATABASE_URL secret
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'supabase-postgres' || steps.resolve_connection_mode.outputs.resolved_mode == 'direct-postgres'
+        shell: bash
         env:
+          RESOLVED_MODE: ${{ steps.resolve_connection_mode.outputs.resolved_mode }}
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           CONTROL_PLANE_SECRET: ${{ secrets.CONTROL_PLANE_SECRET }}
           RUNTIME_DB_PASSWORD: ${{ secrets.RUNTIME_DB_PASSWORD }}
           TEST_DATABASE_URL: ${{ secrets.RUNTIME_DATABASE_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SEED_NERDC_BASELINE: ${{ inputs.seed_nerdc_baseline }}
           NODE_ENV: production
         run: |
+          set -euo pipefail
           ACTION_FLAG="--apply"
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+          if [[ "${DRY_RUN}" == "true" ]]; then
             ACTION_FLAG="--dry-run"
           fi
-          EXTRA_FLAGS=""
-          if [[ "${{ inputs.seed_nerdc_baseline }}" == "true" ]]; then
-            EXTRA_FLAGS="--seed-nerdc-baseline"
+          EXTRA_ARGS=()
+          if [[ "${SEED_NERDC_BASELINE}" == "true" ]]; then
+            EXTRA_ARGS+=(--seed-nerdc-baseline)
           fi
-          ./deploy/provision-postgresql-databases.sh --mode=direct-postgres "$ACTION_FLAG" --yes $EXTRA_FLAGS
+          bash deploy/provision-postgresql-databases.sh --mode="${RESOLVED_MODE}" "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
-        if: ${{ secrets.MIGRATION_DATABASE_URL == '' }}
-        uses: google-github-actions/auth@v2
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
+        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
         with:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: ${{ env.CI_SERVICE_ACCOUNT }}
 
       - name: Set up Google Cloud SDK
-        if: ${{ secrets.MIGRATION_DATABASE_URL == '' }}
-        uses: google-github-actions/setup-gcloud@v2
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
+        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-016)
-        if: ${{ secrets.MIGRATION_DATABASE_URL == '' }}
+      - name: Verify active keyless GCP WIF identity
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIVE_ACCOUNT="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+          if [[ "${ACTIVE_ACCOUNT}" != "${CI_SERVICE_ACCOUNT}" ]]; then
+            echo "::error::Unexpected active GCP WIF identity '${ACTIVE_ACCOUNT}' (expected '${CI_SERVICE_ACCOUNT}')."
+            exit 1
+          fi
+          echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
+
+      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-063)
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
+        shell: bash
         env:
           CONTROL_PLANE_SECRET: ${{ secrets.CONTROL_PLANE_SECRET }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SEED_NERDC_BASELINE: ${{ inputs.seed_nerdc_baseline }}
           NODE_ENV: production
         run: |
+          set -euo pipefail
           ACTION_FLAG="--apply"
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+          if [[ "${DRY_RUN}" == "true" ]]; then
             ACTION_FLAG="--dry-run"
           fi
-          EXTRA_FLAGS=""
-          if [[ "${{ inputs.seed_nerdc_baseline }}" == "true" ]]; then
-            EXTRA_FLAGS="--seed-nerdc-baseline"
+          EXTRA_ARGS=()
+          if [[ "${SEED_NERDC_BASELINE}" == "true" ]]; then
+            EXTRA_ARGS+=(--seed-nerdc-baseline)
           fi
-          ./deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql "$ACTION_FLAG" --yes $EXTRA_FLAGS
+          bash deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
+
+  provisioning-status:
+    name: Publish honest PostgreSQL validation vs live infrastructure status
+    needs: [verify-postgresql-provisioning, provision-target-postgresql]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and infrastructure provisioning status
+        env:
+          VERIFY_RESULT: ${{ needs.verify-postgresql-provisioning.result }}
+          PROVISION_RESULT: ${{ needs.provision-target-postgresql.result }}
+        run: |
+          {
+            echo "### PostgreSQL Validation & Provisioning Status"
+            echo "- **Ephemeral PostgreSQL 16 Software Validation (migrations 001-063, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
+            if [[ "${VERIFY_RESULT}" != "success" ]]; then
+              echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED (blocked by ephemeral PostgreSQL validation: ${VERIFY_RESULT})\`"
+            elif [[ "${PROVISION_RESULT}" == "skipped" ]]; then
+              echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED / GATED\` (requires manual \`workflow_dispatch\` on \`main\` with \`ENABLE_GCP_DEPLOYMENTS=true\` or \`confirm_gcp_infrastructure=true\`)"
+            else
+              echo "- **Live Infrastructure Provisioning**: \`${PROVISION_RESULT}\`"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

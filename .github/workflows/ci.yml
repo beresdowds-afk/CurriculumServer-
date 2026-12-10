@@ -1,18 +1,103 @@
 name: CI
+  
 
 on:
-  pull_request:
-    branches: [main]
   push:
-    branches: [main, feature/school-administration-identity-stage2]
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Typecheck, PostgreSQL tests, and production builds
+  software-validation:
+    name: Software Validation (Typecheck, Unit/Security Tests, Static Migrations & Production Builds)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: TypeScript compilation and static typecheck
+        run: npm run lint
+
+      - name: Static database migration discovery and checksum validation
+        run: |
+          mkdir -p artifacts/ci
+          npm run test:migrations:static | tee artifacts/ci/static-migrations.json
+
+      - name: Run software unit, security, workflow, and governance tests (GCP-independent)
+        env:
+          CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+          NODE_ENV: test
+        run: |
+          set -o pipefail
+          npm test | tee artifacts/ci/unit-security-tests.log
+
+      
+      
+      
+      
+      
+      - name: Run static P3 security readiness gate (must have zero FAIL or BLOCKED)
+        run: |
+          set +e
+          npx tsx scripts/verify-p3-production-readiness.ts --json > artifacts/ci/p3-readiness-static.json
+          RC=$?
+          set -e
+          # Exit 0 = all verified; Exit 2 = zero FAIL/BLOCKED with live infra checks honestly NOT_VERIFIED.
+          # All other exit codes must fail CI.
+          if [[ "$RC" -ne 0 && "$RC" -ne 2 ]]; then
+            echo "::error::P3 security/integrity readiness check failed or returned an unexpected exit code: ${RC}"
+            cat artifacts/ci/p3-readiness-static.json || true
+            exit 1
+          fi
+
+          echo "Static P3 readiness exited with code ${RC} (0 FAIL, 0 BLOCKED; live infrastructure checks honestly classified)."
+
+      - name: Build and verify all production application artifacts
+        run: |
+          set -euo pipefail
+          npm run build:all
+          test -f dist/server.cjs
+          test -f dist/server-app/index.html
+          test -f dist/server-runtime/index.cjs
+          test -f dist/flow-app/index.html
+          test -f dist/flow-runtime/index.cjs
+          ls -lh dist/server.cjs dist/server-app/index.html dist/server-runtime/index.cjs dist/flow-app/index.html dist/flow-runtime/index.cjs > artifacts/ci/build-manifest.txt
+
+
+      - name: Upload software validation reports and build manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-software-validation-${{ github.run_id }}
+          path: |
+            artifacts/ci/
+            dist/server-app/index.html
+            dist/flow-app/index.html
+          retention-days: 14
+          if-no-files-found: warn
+
+  postgres-integration:
+    name: Ephemeral PostgreSQL 16 Migrations, RLS & Acceptance Tests (GCP-independent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
     services:
       postgres:
         image: postgres:16
@@ -30,43 +115,50 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+          cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies reproducibly
+        run: npm ci
 
-      - name: Apply migrations to disposable PostgreSQL
+      - name: Apply migrations and verify checksums on disposable PostgreSQL
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
           NODE_ENV: test
-        run: npm run db:migrate
+        run: |
+          mkdir -p artifacts/postgres
+          npm run db:migrate | tee artifacts/postgres/migrate-up.log
+          npm run db:migrate:status | tee artifacts/postgres/migrate-status.log
 
-      - name: Create non-owner runtime role
+      - name: Create non-owner runtime role with least-privilege schema grants
         run: |
           psql postgres://postgres:postgres@localhost:5432/curriculum_platform \
             -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE curriculum_runtime LOGIN PASSWORD 'runtime-test'; \
-                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks TO curriculum_runtime; \
-                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks TO curriculum_runtime; \
-                REVOKE ALL ON control_plane.authorization_context_keys FROM curriculum_runtime; \
-                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks TO curriculum_runtime;"
+            -c "CREATE ROLE curriculum_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'runtime-test'; \
+                GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO curriculum_runtime; \
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO curriculum_runtime; \
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT USAGE, SELECT ON SEQUENCES TO curriculum_runtime; \
+                REVOKE ALL ON control_plane.authorization_context_keys FROM PUBLIC; \
+                REVOKE ALL ON control_plane.authorization_context_keys FROM curriculum_runtime;"
 
-      - name: Typecheck
-        run: npm run lint
-
-      - name: Run unit and PostgreSQL acceptance tests
+      - name: Run full test suite with PostgreSQL integration enabled
         env:
           TEST_DATABASE_URL: postgres://curriculum_runtime:runtime-test@localhost:5432/curriculum_platform
           TEST_DATABASE_SSLMODE: disable
           DATABASE_TEST_DISPOSABLE: '1'
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
-        run: npm test
+          NODE_ENV: test
+        run: |
+          set -o pipefail
+          npm test | tee artifacts/postgres/full-tests-with-pg.log
 
       - name: Run mandatory PostgreSQL acceptance tests (no skips permitted)
         env:
@@ -76,7 +168,16 @@ jobs:
           DATABASE_TEST_DISPOSABLE: '1'
           POSTGRES_ACCEPTANCE: '1'
           CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
-        run: npm run test:postgres:acceptance
+          NODE_ENV: test
+        run: |
+          set -o pipefail
+          npm run test:postgres:acceptance | tee artifacts/postgres/acceptance.log
 
-      - name: Build all production applications
-        run: npm run build:all
+      - name: Upload PostgreSQL migration and acceptance reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-postgres-acceptance-${{ github.run_id }}
+          path: artifacts/postgres/
+          retention-days: 14
+          if-no-files-found: warn

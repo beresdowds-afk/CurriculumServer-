@@ -124,6 +124,79 @@ export class ServerSecretVault {
       throw new Error('Credential decryption failed');
     }
   }
+
+  /**
+   * Validates STORAGE_VAULT_KEYS and STORAGE_VAULT_ACTIVE_KEY_ID configuration
+   * without returning or logging any plaintext key material.
+   */
+  static validateConfiguration(): {
+    valid: boolean;
+    activeKeyId: string | null;
+    configuredKeyIds: string[];
+    error?: string;
+  } {
+    try {
+      const { activeKeyId, keys } = this.getKeyConfiguration();
+      return {
+        valid: true,
+        activeKeyId,
+        configuredKeyIds: Array.from(keys.keys())
+      };
+    } catch (err) {
+      return {
+        valid: false,
+        activeKeyId: null,
+        configuredKeyIds: [],
+        error: err instanceof Error ? err.message : 'Vault key configuration invalid'
+      };
+    }
+  }
+
+  /**
+   * Inspects envelope header metadata (version and keyId) without decrypting plaintext.
+   */
+  static inspectEnvelope(envelope: string): { version: string; keyId: string } {
+    if (typeof envelope !== 'string') {
+      throw new Error('Credential envelope is malformed');
+    }
+    const parts = envelope.split('.');
+    if (parts.length !== 5) {
+      throw new Error('Credential envelope is malformed');
+    }
+    const [version, keyId] = parts;
+    if (version !== this.version || !this.keyIdPattern.test(keyId)) {
+      throw new Error('Credential envelope is malformed');
+    }
+    return { version, keyId };
+  }
+
+  /**
+   * Controlled key-rotation re-encryption helper: decrypts with the envelope's
+   * historical keyId and immediately re-encrypts with STORAGE_VAULT_ACTIVE_KEY_ID.
+   * Never logs or returns plaintext.
+   */
+  static reEncrypt(envelope: string): {
+    envelope: string;
+    previousKeyId: string;
+    activeKeyId: string;
+    rotated: boolean;
+  } {
+    const { keyId: previousKeyId } = this.inspectEnvelope(envelope);
+    const { activeKeyId } = this.getKeyConfiguration();
+    if (previousKeyId === activeKeyId) {
+      // Validate authenticity without needlessly rotating
+      this.decrypt(envelope);
+      return { envelope, previousKeyId, activeKeyId, rotated: false };
+    }
+    const plaintext = this.decrypt(envelope);
+    const rotatedEnvelope = this.encrypt(plaintext);
+    return {
+      envelope: rotatedEnvelope,
+      previousKeyId,
+      activeKeyId,
+      rotated: true
+    };
+  }
 }
 
 export class StorageAndDatabaseManager {

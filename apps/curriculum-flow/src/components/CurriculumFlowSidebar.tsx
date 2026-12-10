@@ -21,9 +21,13 @@ import {
   ChevronLeft,
   ChevronRight,
   UserCheck,
-  CheckCircle2
+  CheckCircle2,
+  KeyRound,
+  MessageSquare,
+  Globe
 } from 'lucide-react';
 import { UserRole } from '@/src/types';
+import { evaluateSchoolHomepageAccess } from '@/src/utils/homepageAccessPolicy';
 
 export type FlowNavTab = 
   | 'command_center'
@@ -48,30 +52,52 @@ export type FlowNavTab =
   | 'parent_dashboard'
   | 'admin_assistant_dashboard'
   | 'logistics_suite'
-  | 'quality_assurance';
+  | 'messaging_gateway'
+  | 'ai_curriculum_advisor'
+  | 'parent_ward_security'
+  | 'feature_governance'
+  | 'landing_page_manager'
+  | 'quality_assurance'
+  | 'user_profiles';
 
 interface CurriculumFlowSidebarProps {
   activeTab: FlowNavTab;
   onSelectTab: (tab: FlowNavTab) => void;
   userRole: UserRole;
+  assignedAdminRoles?: string[];
+  isProprietorDoublingAsPrincipal?: boolean;
   schoolName: string;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
   activeTab,
   onSelectTab,
   userRole,
-  schoolName
+  assignedAdminRoles,
+  isProprietorDoublingAsPrincipal = false,
+  schoolName,
+  isCollapsed: controlledCollapsed,
+  onToggleCollapse
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const isCollapsed = controlledCollapsed ?? internalCollapsed;
+  const toggleCollapse = onToggleCollapse ?? (() => setInternalCollapsed(prev => !prev));
 
   // Determine permitted navigation sections based on role
-  const isLeadership = ['principal', 'principal_admin', 'vice_principal_academic', 'vice_principal_admin', 'academic_coordinator', 'super_admin'].includes(userRole);
+  const isLeadership = ['proprietor', 'principal', 'principal_admin', 'vice_principal_academic', 'vice_principal_admin', 'academic_coordinator', 'super_admin'].includes(userRole);
+  const isIctStaff = ['ict_system_admin', 'ict_system_administrator', 'ict_technician'].includes(userRole);
   const isTeacher = ['teacher', 'subject_teacher', 'hod', 'hod_sciences', 'hod_arts'].includes(userRole) || isLeadership;
   const isBursar = ['bursar_finance'].includes(userRole) || isLeadership;
   const isStudent = userRole === 'student';
   const isParent = userRole === 'parent';
   const isAdminAssistant = ['admin_assistant', 'administrative_assistant'].includes(userRole) || isLeadership;
+  const homepageAccess = evaluateSchoolHomepageAccess({
+    role: userRole,
+    assignedAdminRoles,
+    isProprietorDoublingAsPrincipal
+  });
 
   return (
     <aside className={`${isCollapsed ? 'w-20' : 'w-64'} transition-all duration-300 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col h-screen select-none shrink-0 text-slate-700 dark:text-slate-300 relative`}>
@@ -93,7 +119,7 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
           )}
         </div>
         <button
-          onClick={() => setIsCollapsed(!isCollapsed)}
+          onClick={toggleCollapse}
           className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all shrink-0"
           title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
         >
@@ -158,6 +184,55 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             >
               <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               {!isCollapsed && <span>Academic Analytics</span>}
+            </button>
+            <button
+              onClick={() => onSelectTab('feature_governance')}
+              title={isCollapsed ? "Module Governance" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'feature_governance'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Settings className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              {!isCollapsed && <span>Module Governance</span>}
+            </button>
+            {homepageAccess.canEditInstanceFooter && (
+              <button
+                onClick={() => onSelectTab('landing_page_manager')}
+                title={isCollapsed ? "Landing Page & Footer" : undefined}
+                className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                  activeTab === 'landing_page_manager'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                {!isCollapsed && <span>Landing Page &amp; Footer</span>}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ICT Operations & School Website Management */}
+        {isIctStaff && !isLeadership && (
+          <div className="space-y-1">
+            {!isCollapsed && (
+              <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                ICT &amp; Digital Portal
+              </div>
+            )}
+            <button
+              onClick={() => onSelectTab('landing_page_manager')}
+              title={isCollapsed ? "Landing Page & Footer" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'landing_page_manager'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              {!isCollapsed && <span>Landing Page &amp; Footer</span>}
             </button>
           </div>
         )}
@@ -244,6 +319,18 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
               <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               {!isCollapsed && <span>Adaptive Remedial Hub</span>}
             </button>
+            <button
+              onClick={() => onSelectTab('ai_curriculum_advisor')}
+              title={isCollapsed ? "AI Curriculum Advisor" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'ai_curriculum_advisor'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              {!isCollapsed && <span>AI Curriculum Advisor</span>}
+            </button>
           </div>
         )}
 
@@ -256,18 +343,70 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
               </div>
             )}
             {(isAdminAssistant || isLeadership) && (
-              <button
-                onClick={() => onSelectTab('student_registers')}
-                title={isCollapsed ? "Student Registers & Arms" : undefined}
-                className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
-                  activeTab === 'student_registers'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Users className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                {!isCollapsed && <span>Student Registers & Arms</span>}
-              </button>
+              <>
+                <button
+                  onClick={() => onSelectTab('student_registers')}
+                  title={isCollapsed ? "Student Registers & Arms" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'student_registers'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Users className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Student Registers & Admissions</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('teacher_pool')}
+                  title={isCollapsed ? "Staff & Teacher Pool" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'teacher_pool'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <GraduationCap className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Staff & Teacher Pool</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('class_groups')}
+                  title={isCollapsed ? "Classes & Departments" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'class_groups'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Classes & Departments</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('academic_calendar')}
+                  title={isCollapsed ? "Sessions & Calendar" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'academic_calendar'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Calendar className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Sessions & Calendar</span>}
+                </button>
+                {isLeadership && (
+                  <button
+                    onClick={() => onSelectTab('user_profiles')}
+                    title={isCollapsed ? "IAM, Roles & Guardians" : undefined}
+                    className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                      activeTab === 'user_profiles'
+                        ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    {!isCollapsed && <span>IAM, Roles & Guardians</span>}
+                  </button>
+                )}
+              </>
             )}
             {(isAdminAssistant || isLeadership) && (
               <button
@@ -298,18 +437,44 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
               </button>
             )}
             {(isAdminAssistant || isLeadership) && (
-              <button
-                onClick={() => onSelectTab('logistics_suite')}
-                title={isCollapsed ? "Transport & Library" : undefined}
-                className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
-                  activeTab === 'logistics_suite'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Truck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                {!isCollapsed && <span>Transport & Library</span>}
-              </button>
+              <>
+                <button
+                  onClick={() => onSelectTab('logistics_suite')}
+                  title={isCollapsed ? "Transport & Library" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'logistics_suite'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Truck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Transport & Library</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('messaging_gateway')}
+                  title={isCollapsed ? "SMS & WhatsApp Comms" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'messaging_gateway'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>SMS & WhatsApp Comms</span>}
+                </button>
+                <button
+                  onClick={() => onSelectTab('parent_ward_security')}
+                  title={isCollapsed ? "Parent-Ward Security Hub" : undefined}
+                  className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+                    activeTab === 'parent_ward_security'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  {!isCollapsed && <span>Parent-Ward Security Hub</span>}
+                </button>
+              </>
             )}
           </div>
         )}
@@ -352,10 +517,26 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
             <button
               onClick={() => onSelectTab('parent_dashboard')}
               title={isCollapsed ? "Wards & Academic Progress" : undefined}
-              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300`}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold ${
+                activeTab === 'parent_dashboard'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               <Home className="w-4 h-4 text-indigo-600 shrink-0" />
               {!isCollapsed && <span>Wards & Academic Progress</span>}
+            </button>
+            <button
+              onClick={() => onSelectTab('parent_ward_security')}
+              title={isCollapsed ? "Ward Pickup Security Hub" : undefined}
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold ${
+                activeTab === 'parent_ward_security'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              {!isCollapsed && <span>Ward Pickup Security Hub</span>}
             </button>
           </div>
         )}

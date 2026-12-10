@@ -1,0 +1,798 @@
+IMPLEMENTATION PROMPT: BUILD AND PERFECT THE CURRICULUM FLOW HUMAN RESOURCE MANAGEMENT (CF-HR) REUSABLE TEMPLATE
+
+1. OBJECTIVE
+
+Inspect the "beresdowds-afk/CurriculumServer-" repository and implement a complete, production-ready, reusable Human Resource Management template for Curriculum Flow.
+
+Feature name:
+
+Curriculum Flow Human Resource Management Suite (CF-HR)
+
+Feature ID:
+
+"feat_hr_management"
+
+The objective is to make CF-HR a fully functional, independently provisionable feature that can be included in any new or existing Curriculum Flow school instance through the Curriculum Feature Intelligence and Provisioning Readiness Engine.
+
+CF-HR must provide each school with its own complete HR management system.
+
+It must not operate as a shared staff management platform or central employee registry.
+
+This is an implementation task, not merely a design or documentation exercise. Inspect the existing architecture, reuse suitable components, resolve conflicts, implement missing capabilities, add migrations and tests, and integrate the finished template into the provisioning architecture.
+
+Do not assume that existing staff administration functionality constitutes a complete HR system.
+
+---
+
+2. MANDATORY ARCHITECTURAL RULE: INDEPENDENT SCHOOL HR OWNERSHIP
+
+Every provisioned school instance must independently own and control its HR operations and data.
+
+Each school must have its own:
+
+1. HR database records and database access boundary.
+2. Applicant and recruitment records.
+3. Employee and personnel records.
+4. Employment and appointment history.
+5. Personnel documents and document storage.
+6. Recruitment portal and vacancy management.
+7. Interview and assessment records.
+8. Employment contracts and appointment records.
+9. Staff onboarding and separation records.
+10. HR audit logs.
+11. HR access permissions and role assignments.
+12. HR notification and email configuration.
+
+Curriculum Flow supplies reusable HR software and provisioning functionality.
+
+It does not become the employer, custodian of a central staff registry, or repository of school personnel information.
+
+Strict prohibitions
+
+Do not implement or retain the following as CF-HR functionality:
+
+- Shared staff pools.
+- Central employee registries.
+- Central applicant databases.
+- Central personnel-document repositories.
+- Shared employee profiles across schools.
+- Cross-school staff identity matching.
+- Automatic linking of the same person's employment records across schools.
+- Automatic transfer of personnel records between schools.
+- Shared HR authentication or staff membership.
+- Central IAM authentication for school HR users.
+- Central IAM role assignment for school HR users.
+- CMAG-based authentication, OTP or verification for school HR users.
+- Centralised HR access permissions that override school-instance permissions.
+
+Do not create an architecture in which one school's HR administrator can access another school's HR records.
+
+Important boundary
+
+Remove shared staff and identity functionality from the CF-HR feature and its dependencies.
+
+Do not unnecessarily delete or damage the separate Curriculum Server central IAM functionality used for authorised platform administration, central control-plane operations or other legitimate platform functions.
+
+Likewise, do not remove unrelated school-instance authentication functionality. Instead, ensure CF-HR uses the authentication and authorisation infrastructure belonging to the individual school instance.
+
+---
+
+3. SCHOOL-INSTANCE AUTHENTICATION AND ACCESS CONTROL
+
+CF-HR must consume the provisioned school's own authentication and RBAC infrastructure.
+
+Each school independently manages:
+
+- HR user accounts.
+- Staff login and authentication.
+- Authentication credentials.
+- Password recovery.
+- Optional school-configured Google SSO.
+- User sessions.
+- HR permissions.
+- Role assignments.
+- Account suspension and revocation.
+- Access logs.
+
+Do not use Curriculum Server central IAM or CMAG to authenticate, identify, verify or authorise individual school HR users.
+
+The same person may work in multiple schools, but each school must independently authenticate and authorise that person.
+
+Using the same email address or telephone number in different schools must not automatically link their accounts or employment records.
+
+Applicant and employee identity separation
+
+Public recruitment applicants must not automatically become school users.
+
+An applicant must be able to:
+
+1. Visit the school's recruitment portal.
+2. View published vacancies.
+3. Submit an application.
+4. Upload supporting documents.
+5. Receive application communications.
+6. Track their application using an appropriate secure mechanism.
+
+Only after the school approves an appointment and the applicant accepts the offer should the employee onboarding process begin.
+
+The onboarding process must create or associate a new employee record within that school's own HR environment and initiate school-local account creation where required.
+
+---
+
+4. REMOVE SHARED STAFF AND IDENTITY FUNCTIONALITY
+
+Conduct a repository-wide inspection to identify existing functionality that could cause CF-HR to depend on shared staff or identity infrastructure.
+
+Inspect, among other relevant areas:
+
+- Staff repositories.
+- User and membership repositories.
+- Staff-to-user linking.
+- Staff appointments.
+- Identity and authentication services.
+- Central IAM integrations.
+- CMAG integrations.
+- Shared employee or applicant data models.
+- Cross-tenant staff lookup.
+- Shared staff document storage.
+- Shared HR notification services.
+
+For each identified dependency:
+
+1. Determine whether it is necessary for CF-HR.
+2. Determine whether it creates cross-school staff or identity sharing.
+3. Remove the dependency from CF-HR where it violates the architecture.
+4. Replace it with a school-instance-owned implementation where required.
+5. Preserve unrelated platform functionality.
+6. Add regression tests proving that CF-HR cannot access shared staff or identity records.
+
+Do not simply hide shared functionality in the user interface while retaining its backend access.
+
+Remove the underlying CF-HR dependency and enforce the boundary at the database, service, API and authorisation layers.
+
+Do not delete existing "production.staff" or other school-administration structures without first determining their actual usage. Where appropriate, extend existing school-local staff functionality rather than creating duplicate employee records.
+
+---
+
+5. COMPLETE CF-HR FUNCTIONAL SCOPE
+
+Implement CF-HR as a complete HR management suite.
+
+A. Recruitment and Vacancy Management
+
+Each school must be able to:
+
+- Create and publish vacancies.
+- Define job titles and descriptions.
+- Define departments and reporting relationships.
+- Specify qualifications and experience requirements.
+- Set application opening and closing dates.
+- Define employment type and compensation information where applicable.
+- Publish vacancies on its own recruitment portal.
+- Close, suspend or reopen recruitment campaigns.
+- Manage multiple recruitment campaigns independently.
+
+B. Applicant Management
+
+Implement:
+
+- Applicant registration and profiles.
+- Application submission.
+- CV and résumé uploads.
+- Supporting document uploads.
+- Applicant contact information.
+- Qualification and experience records.
+- Application reference numbers.
+- Application status tracking.
+- Duplicate application detection within the same school.
+- Applicant communication history.
+- Application withdrawal.
+- Application data retention and deletion policies.
+
+Duplicate detection must operate only within the individual school's HR database. It must not search other schools.
+
+C. Recruitment Workflow
+
+Implement a configurable recruitment lifecycle:
+
+1. Application received.
+2. Initial review.
+3. Document verification.
+4. Shortlisting.
+5. Interview scheduling.
+6. Interview assessment.
+7. Final selection.
+8. Approval.
+9. Offer issued.
+10. Offer accepted or declined.
+11. Appointment.
+12. Employee onboarding.
+
+Support multiple interview stages, interview panels, assessment criteria and decision records.
+
+Every decision must have an authorised human decision-maker.
+
+AI may assist with CV extraction, document classification, interview-question generation and administrative drafting. AI must not independently reject applicants or make final employment decisions.
+
+D. Employee and Personnel Management
+
+Implement complete employee profiles, including:
+
+- Employee number.
+- Personal information.
+- Contact information.
+- Emergency contacts.
+- Employment details.
+- Department.
+- Designation.
+- Employment category.
+- Employment type.
+- Qualifications.
+- Professional certifications.
+- Relevant professional registration numbers.
+- Verification status.
+- Appointment date.
+- Probation status.
+- Employment status.
+- Reporting supervisor.
+- Personnel document references.
+
+Where existing school-local staff tables already support these fields, extend them rather than creating conflicting duplicate employee records.
+
+E. Personnel Document Management
+
+Implement secure personnel document management for each school.
+
+Support:
+
+- CVs and résumés.
+- Educational certificates.
+- Professional certificates.
+- Identification documents.
+- Employment contracts.
+- Appointment letters.
+- Reference documents.
+- Training certificates.
+- Performance records.
+- Disciplinary documents.
+- Resignation and separation documents.
+
+Provide:
+
+- Document categorisation.
+- Upload and download.
+- Version control.
+- Document verification status.
+- Expiry dates where relevant.
+- Access restrictions.
+- Audit trails.
+- Retention policies.
+- Secure deletion workflows.
+
+Use the individual school's provisioned document storage infrastructure.
+
+A shared storage provider may be used as an underlying technology only if each school's storage boundary, credentials, namespace and access policies are independently enforced.
+
+Do not create a central personnel-document repository.
+
+Implement actual file validation and malware scanning before documents become available for use. Do not treat a database status flag as proof that scanning has occurred.
+
+F. Employment Lifecycle Management
+
+Implement:
+
+- Appointment and confirmation.
+- Probation management.
+- Employment contract management.
+- Contract renewal.
+- Promotion.
+- Department transfer.
+- Designation changes.
+- Staff leave records.
+- Training and professional development records.
+- Performance appraisal.
+- Disciplinary records.
+- Suspension.
+- Resignation.
+- Retirement.
+- Termination.
+- Staff separation and exit processes.
+
+Maintain a complete, school-local employment history.
+
+Historical employment records must not be overwritten when an employee's designation, department or status changes.
+
+G. Staff Assignment and Principal Authority
+
+The Principal must have the appropriate delegated authority to manage and approve staff assignments within the school.
+
+Support:
+
+- Academic and non-academic staff classification.
+- Department assignment.
+- Designation assignment.
+- Subject allocation.
+- Class allocation.
+- Administrative responsibilities.
+- Operational responsibilities.
+- Reporting hierarchy.
+- Delegated management responsibilities.
+- School-system access role approval.
+
+Maintain a strict distinction between:
+
+1. Employment designation and appointment.
+2. Academic and operational assignments.
+3. Application permissions and system access roles.
+
+The HR suite must integrate with the school's local RBAC system without replacing it.
+
+A Principal must not be able to grant permissions beyond their own delegated authority.
+
+Employment appointment must not automatically confer unrestricted system access.
+
+H. Staff Directory and HR Reporting
+
+Provide a school-local staff directory with appropriate permission-based visibility.
+
+Implement reports covering:
+
+- Staff headcount.
+- Department distribution.
+- Academic and non-academic staff.
+- Employment categories.
+- Recruitment campaigns.
+- Applicant pipeline.
+- Vacancies.
+- Staff turnover.
+- Contract expiry.
+- Probation.
+- Leave.
+- Qualifications.
+- Professional certification verification.
+- Performance appraisal completion.
+- Staff separation.
+
+All reports must derive from the individual school's own HR data.
+
+---
+
+6. SCHOOL-INSTANCE MESSAGING AND EMAIL INTEGRATION
+
+CF-HR is permitted and expected to use the messaging and email infrastructure provisioned for the individual school instance.
+
+This is an explicit permitted shared-service consumption model at the software infrastructure level, not a shared HR data model.
+
+Use the school's own provisioned communication services for:
+
+- Application acknowledgement.
+- Application status updates.
+- Interview invitations.
+- Interview reminders.
+- Requests for additional documents.
+- Recruitment decisions.
+- Appointment and offer letters.
+- Offer acceptance notifications.
+- Onboarding instructions.
+- Contract expiry reminders.
+- HR announcements where authorised.
+
+Mandatory communication rules
+
+1. Use the messaging and email providers configured for the individual school instance.
+2. Resolve provider credentials through the school's own secret/configuration boundary.
+3. Do not use CMAG for CF-HR communications.
+4. Do not route HR OTP or authentication through central messaging infrastructure.
+5. Do not expose applicant or employee information to other school instances.
+6. Maintain school-local communication logs and delivery statuses.
+7. Provide configurable email templates and notification preferences.
+8. Support retry handling and failed-delivery reporting.
+9. Respect applicant communication consent and applicable data-protection requirements.
+
+The underlying messaging/email provider may be a platform-supported integration, but the school instance must control its own configuration, sender identity, credentials and HR communication records.
+
+---
+
+7. DATABASE DESIGN AND MIGRATIONS
+
+Inspect the existing database schema before implementing new tables.
+
+Avoid duplicate staff and employee data models.
+
+Extend existing school-local staff structures where appropriate.
+
+Implement the additional HR structures required for a complete system. These may include:
+
+- "hr_departments"
+- "hr_job_positions"
+- "hr_vacancies"
+- "hr_recruitment_campaigns"
+- "hr_applicants"
+- "hr_applications"
+- "hr_application_documents"
+- "hr_interviews"
+- "hr_interview_panels"
+- "hr_interview_assessments"
+- "hr_employment_offers"
+- "hr_employee_documents"
+- "hr_employment_contracts"
+- "hr_employment_history"
+- "hr_staff_assignments"
+- "hr_onboarding_records"
+- "hr_probation_records"
+- "hr_leave_records"
+- "hr_performance_appraisals"
+- "hr_training_records"
+- "hr_disciplinary_records"
+- "hr_separation_records"
+- "hr_communication_logs"
+- "hr_audit_logs"
+
+These are suggested logical structures, not an instruction to duplicate existing tables.
+
+Use the repository's established database naming, migration and repository conventions.
+
+Database requirements
+
+- Every HR record must belong to the school instance's database boundary.
+- Enforce appropriate foreign keys and constraints.
+- Apply school-local access control.
+- Protect sensitive personnel fields.
+- Maintain immutable or tamper-evident audit history for critical HR actions.
+- Implement appropriate data retention and deletion policies.
+- Prevent cross-school queries and record access.
+- Ensure migrations are repeatable and safe.
+- Provide rollback procedures where supported.
+
+Use the existing migration and provisioning conventions. Provide ".sh" scripts where necessary for automated database provisioning, migration execution and verification.
+
+Do not run destructive production migrations without an explicit, safe migration plan.
+
+---
+
+8. REUSABLE TEMPLATE ARCHITECTURE
+
+CF-HR must be implemented as a reusable feature template rather than a one-off school implementation.
+
+The template must contain:
+
+1. Reusable frontend components.
+2. Reusable backend services.
+3. School-local HR data models.
+4. School-local database migrations.
+5. School-local authentication integration.
+6. School-local RBAC integration.
+7. School-local document storage integration.
+8. School-local audit integration.
+9. School-provisioned messaging integration.
+10. School-provisioned email integration.
+11. HR configuration and settings.
+12. API routes and validation.
+13. Provisioning manifests.
+14. Feature metadata.
+15. Automated tests.
+16. Operational documentation.
+
+The template must support independent configuration of:
+
+- School name and branding.
+- Recruitment portal appearance.
+- Departments.
+- Job categories.
+- Employment types.
+- Recruitment workflows.
+- Interview stages.
+- Assessment criteria.
+- Document requirements.
+- HR roles and permissions.
+- Notification templates.
+- Email sender configuration.
+- Messaging configuration.
+- Retention policies.
+
+Do not hard-code one school's configuration into the reusable template.
+
+---
+
+9. PROVISIONING ENGINE INTEGRATION
+
+Integrate CF-HR with the Curriculum Feature Intelligence and Provisioning Readiness Engine.
+
+Register the feature using:
+
+"feat_hr_management"
+
+The provisioning engine must be able to:
+
+1. Discover CF-HR as a provisionable feature.
+2. Read its metadata and dependencies.
+3. Check its compatibility with a target school instance.
+4. Determine whether required infrastructure is available.
+5. Resolve dependencies.
+6. Provision its database structures.
+7. Apply HR migrations.
+8. Configure school-local authentication and RBAC integration.
+9. Configure school-local document storage.
+10. Connect the school's provisioned email and messaging services.
+11. Apply default HR configuration.
+12. Register its API and frontend components.
+13. Execute provisioning acceptance tests.
+14. Record provisioning status.
+15. Support safe retries and failure recovery.
+16. Support future upgrades without destroying school HR data.
+
+Mandatory dependencies
+
+CF-HR must declare and validate these dependencies:
+
+Dependency| Requirement
+School-instance database| Mandatory
+School-instance authentication| Mandatory
+School-instance RBAC| Mandatory
+School-instance document storage| Mandatory
+School-instance audit infrastructure| Mandatory
+School-instance email service| Mandatory
+School-instance messaging service| Mandatory where messaging is enabled
+Recruitment portal/frontend| Mandatory
+HR backend/API| Mandatory
+
+Central IAM and CMAG must not appear as CF-HR dependencies.
+
+Do not mark CF-HR as provisionable merely because its metadata has been registered.
+
+It must pass actual provisioning, integration and isolation tests.
+
+---
+
+10. SECURITY, PRIVACY AND AUDIT
+
+Implement least-privilege access throughout the suite.
+
+Suggested school-local roles include:
+
+- Proprietor.
+- Principal.
+- HR Administrator.
+- HR Officer.
+- Department Head.
+- Interview Panel Member.
+- Staff Member.
+- Read-only Auditor.
+
+Role names and permissions must be configurable within the school instance.
+
+Protect:
+
+- Applicant personal information.
+- Employee records.
+- Identification documents.
+- Financial and compensation information.
+- Disciplinary records.
+- Performance appraisals.
+- Employment contracts.
+
+Enforce permissions at the API and data-access layers, not just in the frontend.
+
+Record critical actions, including:
+
+- Applicant record creation and modification.
+- Document uploads and downloads.
+- Verification decisions.
+- Interview assessments.
+- Recruitment decisions.
+- Appointment approvals.
+- Role assignments.
+- Employment changes.
+- Access revocation.
+- Separation and deletion actions.
+
+Audit records must be school-local.
+
+Do not expose confidential HR records to users merely because they have general school staff access.
+
+---
+
+11. STAFF MOVEMENT BETWEEN SCHOOLS
+
+Implement the following strict behaviour.
+
+Example:
+
+A teacher employed by School A resigns and applies to School B.
+
+School A must:
+
+1. Retain its original employee record.
+2. Retain its personnel documents according to its retention policy.
+3. Change the employee's employment status to resigned or departed.
+4. Record the separation date and reason where appropriate.
+5. Revoke the employee's School A access.
+
+School B must:
+
+1. Receive a completely new application.
+2. Create a new applicant record.
+3. Collect the required documentation again.
+4. Conduct its own verification.
+5. Make its own recruitment decision.
+6. Create a new employee record if appointed.
+7. Create its own school-local authentication account.
+8. Assign its own roles and responsibilities.
+
+Do not automatically transfer records, credentials, employment history or documents from School A to School B.
+
+Any employment reference check must be separately authorised and consented to. It must not grant School B direct access to School A's HR database.
+
+---
+
+12. TESTING AND ACCEPTANCE REQUIREMENTS
+
+Implement automated tests covering:
+
+A. Functional tests
+
+- Create and publish vacancies.
+- Submit applications.
+- Upload applicant documents.
+- Process applications through recruitment stages.
+- Schedule interviews.
+- Record interview assessments.
+- Approve appointments.
+- Generate employment records.
+- Manage personnel documents.
+- Assign staff roles and responsibilities.
+- Manage employment lifecycle events.
+- Generate HR reports.
+- Send applicant communications through school-provisioned services.
+
+B. Isolation tests
+
+Create at least two independent test school instances.
+
+Verify that:
+
+1. School A cannot list School B applicants.
+2. School A cannot retrieve School B employees.
+3. School A cannot download School B personnel documents.
+4. School A cannot access School B HR audit logs.
+5. Shared email addresses do not cause account linking.
+6. Identical telephone numbers do not cause identity linking.
+7. Staff movement does not transfer employment records.
+8. Revoking a School A account does not revoke an independently created School B account.
+9. CF-HR cannot access central IAM staff or membership data.
+10. CF-HR cannot use CMAG for HR authentication or communication.
+
+C. Security tests
+
+Test:
+
+- Unauthorised HR access.
+- Privilege escalation.
+- Cross-school IDOR vulnerabilities.
+- Document access bypass.
+- Role assignment beyond delegated authority.
+- Sensitive field exposure.
+- Invalid file uploads.
+- Audit record manipulation.
+- Session revocation.
+- Applicant access to employee-only functions.
+
+D. Provisioning tests
+
+Demonstrate that the provisioning engine can create CF-HR in a new school instance without manual code changes.
+
+Verify that:
+
+- Database migrations complete.
+- HR tables are created.
+- School-local permissions are configured.
+- Document storage is connected.
+- Email integration works.
+- Messaging integration works where enabled.
+- Recruitment portal is available.
+- Initial configuration is applied.
+- Acceptance tests pass.
+- Provisioning status is correctly recorded.
+
+---
+
+13. FEATURE READINESS AND CAPABILITY REGISTRY
+
+Update the relevant feature registry, feature discovery metadata, provisioning manifests and readiness documentation.
+
+CF-HR must not be marked "ready" until all mandatory acceptance criteria have passed.
+
+Use explicit readiness states such as:
+
+- "not_implemented"
+- "in_progress"
+- "blocked"
+- "provisioning_ready"
+- "production_ready"
+
+Clearly distinguish implementation completeness from provisioning readiness.
+
+Document:
+
+- Implemented capabilities.
+- Remaining limitations.
+- Required infrastructure.
+- Provisioning steps.
+- Security boundaries.
+- Test evidence.
+- Known dependencies.
+
+Do not use registry declarations as a substitute for executable verification.
+
+---
+
+14. IMPLEMENTATION DISCIPLINE
+
+Before modifying files:
+
+1. Inspect the current repository structure and active branch.
+2. Identify the existing staff, authentication, RBAC, database, storage, messaging and provisioning implementations.
+3. Identify overlapping or conflicting functionality.
+4. Identify reusable components.
+5. Produce a concise implementation plan.
+6. Identify any existing production functionality that must be preserved.
+
+Then implement the changes in logical stages.
+
+Do not rewrite unrelated modules.
+
+Do not introduce a second authentication system if a suitable school-local authentication service already exists.
+
+Do not create duplicate employee records where existing school-local staff records can be extended.
+
+Do not introduce central IAM or CMAG dependencies.
+
+Do not use mock services, fake integrations or placeholder success responses to claim production readiness.
+
+Use the repository's established coding, migration, testing and deployment conventions.
+
+Keep changes on a feature branch and submit them through a pull request. Do not push directly to "main".
+
+---
+
+15. REQUIRED DELIVERABLES
+
+At completion, provide:
+
+1. Complete CF-HR reusable template.
+2. Updated database migrations.
+3. Backend HR services and API routes.
+4. Frontend HR management interface.
+5. Public recruitment portal.
+6. School-local authentication and RBAC integration.
+7. School-local document storage integration.
+8. School-provisioned messaging and email integration.
+9. Provisioning manifests and feature registry updates.
+10. Automated functional, security and isolation tests.
+11. Provisioning scripts where required.
+12. Technical documentation.
+13. Deployment and upgrade instructions.
+14. A detailed implementation report.
+
+The report must identify:
+
+- Files created.
+- Files modified.
+- Existing functionality reused.
+- Shared staff and identity dependencies removed from CF-HR.
+- Central IAM and CMAG references eliminated from CF-HR.
+- Database changes.
+- Provisioning dependencies.
+- Test results.
+- Outstanding issues.
+- Exact evidence supporting the final readiness classification.
+
+16. FINAL ACCEPTANCE CONDITION
+
+CF-HR is complete only when it can be independently provisioned into two or more Curriculum Flow school instances, with each instance operating its own recruitment, applicant management, employee records, authentication, HR permissions, personnel documents, employment lifecycle and audit records.
+
+The instances may use the messaging and email infrastructure provisioned for their respective schools.
+
+There must be no shared staff pool, shared employee registry, shared applicant database, shared personnel-document repository, shared HR identity system, central IAM dependency or CMAG dependency.
+
+The final result must be a genuinely reusable, independently provisionable, school-owned Human Resource Management Suite—not simply an expanded staff directory or a central HR service with tenant filters.

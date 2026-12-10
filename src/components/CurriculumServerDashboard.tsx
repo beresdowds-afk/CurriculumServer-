@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { customerOnboardingClient } from '../services/customerOnboardingClient';
 import { UniversalInstanceRecord, UniversalInstanceType } from '../types/customerOnboarding';
+import { ScmeSecurityPortal } from './ScmeSecurityPortal';
 import { 
   Server, 
   Building2, 
@@ -60,7 +61,8 @@ import {
   HelpCircle,
   Zap,
   ArrowRight,
-  Bot
+  Bot,
+  Layout
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -98,6 +100,7 @@ interface CurriculumServerDashboardProps {
   onNavigateToDomainPortal?: () => void;
   onOpenUniversalWizard?: () => void;
   onOpenGovernanceModal?: (tenant: TenantSchoolApp) => void;
+  onOpenLandingPageEditor?: (tenant: TenantSchoolApp) => void;
 }
 
 export type SaaSActiveTab = 
@@ -128,7 +131,8 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
   onNavigateToLanding = () => {},
   onNavigateToDomainPortal = () => {},
   onOpenUniversalWizard,
-  onOpenGovernanceModal = (_t) => {}
+  onOpenGovernanceModal = (_t) => {},
+  onOpenLandingPageEditor
 }) => {
   const [activeTab, setActiveTab] = useState<SaaSActiveTab>('provisioned_schools');
   const [searchQuery, setSearchQuery] = useState('');
@@ -255,43 +259,6 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
         deliveredAt: new Date().toISOString()
       }, null, 2));
     }, 600);
-  };
-
-  // Phase 8: Universal Onboarding Action Handlers
-  const handleSimulatePayment = async (record: UniversalInstanceRecord) => {
-    setActionLoadingId(record.instanceId);
-    setActionFeedbackMsg(null);
-    try {
-      const pRef = `PSTK_LIVE_REF_${Date.now().toString(16).substring(2, 8)}`;
-      const res = await customerOnboardingClient.verifyPayment(
-        record.instanceId,
-        pRef,
-        record.payment?.provider || 'paystack',
-        record.payment?.amountNGN || 150000
-      );
-      if (res.verified) {
-        setActionFeedbackMsg({
-          id: record.instanceId,
-          type: 'success',
-          message: `Official ${record.payment?.provider?.toUpperCase() || 'PSP'} payment verified successfully (Ref: ${res.reference}). Status updated to verified. Ready for IIAPE provisioning.`
-        });
-        await refreshUniversalRequests();
-      } else {
-        setActionFeedbackMsg({
-          id: record.instanceId,
-          type: 'error',
-          message: (res as any).message || 'Payment verification failed at PSP gateway.'
-        });
-      }
-    } catch (err: any) {
-      setActionFeedbackMsg({
-        id: record.instanceId,
-        type: 'error',
-        message: err.message || 'Payment verification failed.'
-      });
-    } finally {
-      setActionLoadingId(null);
-    }
   };
 
   const handleExecuteProvisioning = async (record: UniversalInstanceRecord) => {
@@ -946,6 +913,17 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                         <span>Governance & Hierarchy</span>
                       </button>
 
+                      {onOpenLandingPageEditor && (
+                        <button
+                          onClick={() => onOpenLandingPageEditor(tenant)}
+                          className="w-full py-2 rounded-xl bg-purple-950/60 hover:bg-purple-900/60 text-purple-200 border border-purple-500/30 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                          title="Open Landing Page & Footer Editor"
+                        >
+                          <Layout className="w-3.5 h-3.5 text-purple-400" />
+                          <span>Landing Page Editor</span>
+                        </button>
+                      )}
+
                       {/* Primary Launch Instance Button */}
                       <button
                         onClick={() => onSelectTenantToLaunch(tenant)}
@@ -1007,6 +985,16 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                           >
                             <Key className="w-3.5 h-3.5" />
                           </button>
+                          {onOpenLandingPageEditor && (
+                            <button
+                              onClick={() => onOpenLandingPageEditor(t)}
+                              className="px-2.5 py-1 rounded-lg bg-purple-900/70 hover:bg-purple-800 text-purple-100 border border-purple-700 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              title="Landing Page Editor"
+                            >
+                              <Layout className="w-3 h-3" />
+                              <span>Landing Page</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => onSelectTenantToLaunch(t)}
                             className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1"
@@ -1389,16 +1377,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                           </button>
                         )}
 
-                        {/* 2. Official PSP Payment Simulation */}
+                        {/* Provider callbacks, not browser actions, settle platform payments. */}
                         {req.payment?.paymentStatus !== 'verified' && (
-                          <button
-                            onClick={() => handleSimulatePayment(req)}
-                            disabled={isLoading}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-emerald-950/40"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" />
-                            <span>Verify {req.payment?.provider?.toUpperCase() || 'PSP'}</span>
-                          </button>
+                          <span className="px-3 py-1.5 rounded-xl border border-amber-700/40 text-amber-200 text-xs">
+                            Awaiting verified provider settlement
+                          </span>
                         )}
 
                         {/* 3. Execute Provisioning */}
@@ -1726,9 +1709,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
         </div>
       )}
 
-      {/* TAB 6: SECURITY VAULT & WEBHOOK TESTER */}
+      {/* TAB 6: CS-SCME SECURITY VAULT & WEBHOOK TESTER */}
       {activeTab === 'security_vault' && (
         <div className="space-y-6 animate-fadeIn">
+          <ScmeSecurityPortal />
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Live Webhook Tester */}
             <div className="lg:col-span-7 p-6 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-5">
@@ -1800,28 +1785,28 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               )}
             </div>
 
-            {/* Cryptographic Secrets & IAM Root */}
+            {/* Cryptographic Isolation & Compliance Summary */}
             <div className="lg:col-span-5 p-6 rounded-3xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-5">
               <div>
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
                   <Lock className="w-4 h-4 text-purple-400" />
-                  <span>SaaS Master Key & Root Governance</span>
+                  <span>Multi-Tenant Cryptographic Governance</span>
                 </h3>
-                <p className="text-xs text-slate-400">Platform-level cryptographic tokens & cross-tenant security</p>
+                <p className="text-xs text-slate-400">Zero static root keys in browser UI; governed exclusively via CS-SCME</p>
               </div>
 
               <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3 font-mono text-xs">
                 <div>
-                  <span className="text-slate-500 text-[10px] block uppercase">Platform Root Secret</span>
+                  <span className="text-slate-500 text-[10px] block uppercase">Control Plane Vault</span>
                   <div className="flex items-center justify-between text-slate-200 mt-1">
-                    <span>cf_root_sec_live_9981a7...</span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-[10px]">Active</span>
+                    <span>ServerSecretVault (AES-256-GCM) + Cloud KMS</span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-[10px]">Governed</span>
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-800">
                   <span className="text-slate-500 text-[10px] block uppercase">Multi-Tenant Isolation Protocol</span>
-                  <span className="text-slate-300 block mt-1">PostgreSQL Isolated Sharding + HMAC-SHA256 Signatures</span>
+                  <span className="text-slate-300 block mt-1">PostgreSQL RLS + HMAC-SHA256 + Tenant-Scoped Secret Manager</span>
                 </div>
               </div>
 
@@ -1831,7 +1816,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                   <span>TRCN & NDPR Data Compliance</span>
                 </div>
                 <p className="leading-relaxed text-[11px]">
-                  All biometric facial markers, CBT questions, and student grade ledgers are encrypted at rest with AES-256 and localized within Nigerian sovereign data partitions.
+                  All biometric facial markers, CBT questions, and student grade ledgers are encrypted at rest with AES-256 and localized within sovereign tenant partitions.
                 </p>
               </div>
             </div>

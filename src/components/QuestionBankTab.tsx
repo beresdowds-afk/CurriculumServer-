@@ -1,20 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { UserProfile, QuestionBankItem } from '../types';
 import { MOCK_QUESTION_BANK, MOCK_USERS } from '../data/curriculumFlowData';
+import {
+  schoolAssessmentApiClient,
+  type BulkImportPreviewResponse,
+  type CuratedSeedDatasetSummary,
+  type SeedDatasetInstallResponse
+} from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   Layers, 
   Sparkles, 
   Search, 
-  Plus, 
   CheckCircle2, 
   Copy, 
   Check, 
   RefreshCw, 
-  Filter, 
-  BookOpen, 
-  HelpCircle,
-  Award,
-  FlaskConical
+  FlaskConical,
+  AlertTriangle,
+  Upload,
+  Database,
+  ShieldCheck,
+  XCircle,
+  Ban
 } from 'lucide-react';
 
 interface QuestionBankTabProps {
@@ -26,29 +34,111 @@ interface QuestionBankTabProps {
 
 export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
   currentUser = MOCK_USERS[0],
-  questionBank = MOCK_QUESTION_BANK,
+  questionBank: propQuestionBank,
   onAddQuestion = (_item: QuestionBankItem) => {},
   onOpenExamBuilder = (_item?: any) => {}
 }) => {
+  const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
+  const [serverQuestions, setServerQuestions] = useState<QuestionBankItem[]>([]);
+  const [statusMessage, setStatusMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [isGeneratingBank, setIsGeneratingBank] = useState(false);
+
+  const questionBank: QuestionBankItem[] =
+    isAuthenticated && serverQuestions.length > 0
+      ? serverQuestions
+      : propQuestionBank || (isAuthenticated ? [] : MOCK_QUESTION_BANK);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
+  const [selectedType, setSelectedType] = useState<string>('all');
   const [selectedCognitive, setSelectedCognitive] = useState<string>('all');
+  const [selectedReviewStatus, setSelectedReviewStatus] = useState<string>('all');
   const [activeQuestionId, setActiveQuestionId] = useState<string>(questionBank[0]?.id || '');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isReviewingId, setIsReviewingId] = useState<string | null>(null);
+
+  // Curated Seed Dataset Installer state
+  const [showSeedPanel, setShowSeedPanel] = useState(false);
+  const [seedDatasets, setSeedDatasets] = useState<CuratedSeedDatasetSummary[]>([]);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>('curated-nigeria-secondary-sample-papers');
+  const [seedSubjectFilter, setSeedSubjectFilter] = useState<string>('all');
+  const [isInstallingSeed, setIsInstallingSeed] = useState(false);
+  const [seedResult, setSeedResult] = useState<SeedDatasetInstallResponse | null>(null);
+
+  // Bulk Sample-Paper Import state (CSV / XLSX / JSON)
+  const [showBulkImportPanel, setShowBulkImportPanel] = useState(false);
+  const [importFilename, setImportFilename] = useState<string>('');
+  const [importFormat, setImportFormat] = useState<'csv' | 'xlsx' | 'json'>('csv');
+  const [importRawContent, setImportRawContent] = useState<string>('');
+  const [importBase64Content, setImportBase64Content] = useState<string>('');
+  const [importCommitMode, setImportCommitMode] = useState<'atomic' | 'partial_verified'>('atomic');
+  const [importPreview, setImportPreview] = useState<BulkImportPreviewResponse['preview'] | null>(null);
+  const [isProcessingImport, setIsProcessingImport] = useState(false);
 
   // Variable Question Engine Modal/State
   const [isGeneratingVariants, setIsGeneratingVariants] = useState(false);
   const [generatedVariants, setGeneratedVariants] = useState<any[] | null>(null);
 
+  const mapServerItem = (q: any): QuestionBankItem => ({
+    id: q.id,
+    subject: q.subjectReferenceId || q.subject || 'General Mathematics',
+    subjectName: q.subjectReferenceId || q.subjectName || 'General Mathematics',
+    classGrade: q.classGradeName || q.classGrade || 'JSS 2',
+    topic: q.topicReferenceId || q.topic || 'Core Topic',
+    topicTitle: q.topicReferenceId || q.topicTitle || 'Core Topic',
+    learningObjective: Array.isArray(q.learningObjectiveIds) ? q.learningObjectiveIds.join(', ') : '',
+    curriculumObjective: q.textbookTitle ? `${q.textbookTitle} (${q.chapterTitle || 'Approved Chapter'})` : 'NERDC Approved Curriculum',
+    type: q.questionType || 'objective',
+    questionType: q.questionType || 'objective',
+    prompt: q.stem,
+    questionText: q.stem,
+    options: Array.isArray(q.options) ? q.options : undefined,
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    marks: q.marks || 2,
+    difficulty: q.difficulty || 'Medium',
+    cognitiveLevel: q.cognitiveDemand || 'Applying',
+    bloomsLevel: q.cognitiveDemand || 'Applying',
+    reviewStatus: q.reviewStatus || 'pending_review',
+    sourceType: q.sourceType || 'ai_practice'
+  } as unknown as QuestionBankItem);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    schoolAssessmentApiClient
+      .listSchoolQuestionBank()
+      .then((items) => {
+        if (!active) return;
+        const mapped = items.map(mapServerItem);
+        setServerQuestions(mapped);
+        if (mapped[0]?.id) setActiveQuestionId(mapped[0].id);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setStatusMessage({
+          kind: 'error',
+          text: err?.error || err?.message || 'Unable to load school question bank from PostgreSQL.'
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
   const filteredQuestions = questionBank.filter((q) => {
     const subj = q.subjectName || q.subject;
+    const qType = q.type || q.questionType;
     const cog = q.cognitiveLevel || q.bloomsLevel;
-    const promptText = q.prompt || q.questionText;
-    const topicText = q.topicTitle || q.topic;
-    const objText = q.learningObjective || q.curriculumObjective;
+    const promptText = q.prompt || q.questionText || '';
+    const topicText = q.topicTitle || q.topic || '';
+    const objText = q.learningObjective || q.curriculumObjective || '';
 
     if (selectedSubject !== 'all' && subj !== selectedSubject) return false;
+    if (selectedType !== 'all' && String(qType).toLowerCase() !== selectedType) return false;
     if (selectedCognitive !== 'all' && cog !== selectedCognitive) return false;
+    const revStatus = String((q as any).reviewStatus || 'pending_review');
+    if (selectedReviewStatus !== 'all' && revStatus !== selectedReviewStatus) return false;
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       const matchesPrompt = promptText.toLowerCase().includes(query);
@@ -61,45 +151,240 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
 
   const activeQuestion = questionBank.find(q => q.id === activeQuestionId) || filteredQuestions[0] || questionBank[0];
 
+  const reloadServerQuestions = async () => {
+    if (!isAuthenticated) return;
+    const items = await schoolAssessmentApiClient.listSchoolQuestionBank();
+    const mapped = items.map(mapServerItem);
+    setServerQuestions(mapped);
+    if (mapped[0]?.id && !activeQuestionId) setActiveQuestionId(mapped[0].id);
+  };
+
+  const handleOpenSeedPanel = async () => {
+    const next = !showSeedPanel;
+    setShowSeedPanel(next);
+    if (next) setShowBulkImportPanel(false);
+    if (next && seedDatasets.length === 0 && isAuthenticated) {
+      try {
+        const list = await schoolAssessmentApiClient.listSeedDatasets();
+        setSeedDatasets(list);
+        if (list[0]?.datasetId) setSelectedDatasetId(list[0].datasetId);
+      } catch (err: any) {
+        setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Unable to load curated seed dataset catalog.' });
+      }
+    }
+  };
+
+  const handleInstallCuratedDataset = async (dryRun: boolean) => {
+    if (!isAuthenticated) {
+      setStatusMessage({ kind: 'error', text: 'Authenticate to the school backend to validate or install curated sample datasets.' });
+      return;
+    }
+    setIsInstallingSeed(true);
+    setStatusMessage(null);
+    try {
+      const res = await schoolAssessmentApiClient.installSeedDataset(selectedDatasetId, {
+        dryRun,
+        ...(seedSubjectFilter !== 'all' ? { subjects: [seedSubjectFilter] } : {})
+      });
+      setSeedResult(res);
+      if (!dryRun) {
+        await reloadServerQuestions();
+      }
+      setStatusMessage({
+        kind: 'success',
+        text: dryRun
+          ? `Dry-run completed for ${res.datasetId} v${res.datasetVersion}: ${res.insertedCount} would install (pending_review), ${res.skippedCount} skipped, ${res.rejectedCount} rejected.`
+          : `Installed ${res.insertedCount} curated sample question(s) in pending_review status (${res.skippedCount} skipped, ${res.rejectedCount} rejected). Reviewer approval is required before examination publication.`
+      });
+    } catch (err: any) {
+      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Curated sample dataset installation failed.' });
+    } finally {
+      setIsInstallingSeed(false);
+    }
+  };
+
+  const handleImportFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFilename(file.name);
+    setImportPreview(null);
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xlsx')) {
+      setImportFormat('xlsx');
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const b64 = result.includes(',') ? result.split(',')[1] : result;
+        setImportBase64Content(b64);
+        setImportRawContent('');
+      };
+      reader.readAsDataURL(file);
+    } else {
+      setImportFormat(lower.endsWith('.json') ? 'json' : 'csv');
+      const reader = new FileReader();
+      reader.onload = () => {
+        setImportRawContent(String(reader.result || ''));
+        setImportBase64Content('');
+      };
+      reader.readAsText(file);
+    }
+  };
+
+  const handlePreviewBulkImport = async () => {
+    if (!isAuthenticated) {
+      setStatusMessage({ kind: 'error', text: 'Authenticate to the school backend to validate bulk sample-paper imports.' });
+      return;
+    }
+    setIsProcessingImport(true);
+    setStatusMessage(null);
+    try {
+      const res = await schoolAssessmentApiClient.previewBulkImport({
+        format: importFormat,
+        filename: importFilename || `import.${importFormat}`,
+        ...(importFormat === 'xlsx' ? { contentBase64: importBase64Content } : { content: importRawContent })
+      });
+      setImportPreview(res.preview);
+      setStatusMessage({
+        kind: res.preview.rejectedCount > 0 ? 'error' : 'success',
+        text: `Preview complete: ${res.preview.validCount} valid, ${res.preview.duplicateCount} duplicate(s), ${res.preview.rejectedCount} rejected (${res.preview.formulaSanitizedCells} spreadsheet formula cell(s) neutralized).`
+      });
+    } catch (err: any) {
+      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Bulk import preview failed.' });
+    } finally {
+      setIsProcessingImport(false);
+    }
+  };
+
+  const handleCommitBulkImport = async () => {
+    if (!isAuthenticated) return;
+    setIsProcessingImport(true);
+    setStatusMessage(null);
+    try {
+      const idempotencyKey = `ui-import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const res = await schoolAssessmentApiClient.commitBulkImport({
+        format: importFormat,
+        filename: importFilename || `import.${importFormat}`,
+        ...(importFormat === 'xlsx' ? { contentBase64: importBase64Content } : { content: importRawContent }),
+        commitMode: importCommitMode,
+        idempotencyKey
+      });
+      await reloadServerQuestions();
+      setStatusMessage({
+        kind: 'success',
+        text: `Bulk import batch ${res.batchId} committed (${res.status}): ${res.insertedCount} item(s) imported into pending_review, ${res.duplicateCount} duplicate(s), ${res.rejectedCount} rejected.`
+      });
+      setImportPreview(null);
+    } catch (err: any) {
+      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Bulk import commit failed.' });
+    } finally {
+      setIsProcessingImport(false);
+    }
+  };
+
+  const handleReviewQuestion = async (questionId: string, decision: 'approved' | 'rejected' | 'withdrawn') => {
+    if (!isAuthenticated) {
+      setStatusMessage({
+        kind: 'error',
+        text: 'Question approval decisions are enforced server-side. Sign in to the school backend as an authorized reviewer.'
+      });
+      return;
+    }
+    setIsReviewingId(questionId);
+    setStatusMessage(null);
+    try {
+      const updated = await schoolAssessmentApiClient.reviewQuestionBankItem(
+        questionId,
+        decision,
+        `${decision} by ${currentUser.name}`
+      );
+      const mapped = mapServerItem(updated);
+      setServerQuestions(prev => prev.map(q => (q.id === questionId ? mapped : q)));
+      setStatusMessage({
+        kind: 'success',
+        text: `Question ${questionId.slice(0, 8)} status updated to ${decision}.`
+      });
+    } catch (err: any) {
+      setStatusMessage({ kind: 'error', text: err?.error || err?.message || `Failed to mark question as ${decision}.` });
+    } finally {
+      setIsReviewingId(null);
+    }
+  };
+
   const handleCopyText = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const handleGenerateTextbookQuestions = async (questionType: 'objective' | 'theory' | 'practical') => {
+    setIsGeneratingBank(true);
+    setStatusMessage(null);
+    const subjectRef = selectedSubject === 'all' ? 'General Mathematics' : selectedSubject;
+    try {
+      const res = await schoolAssessmentApiClient.generateQuestions({
+        subjectReferenceId: subjectRef,
+        classGradeName: activeQuestion?.classGrade || 'JSS 2',
+        questionType,
+        count: questionType === 'objective' ? 3 : 2
+      });
+      const mapped = res.questions.map(mapServerItem);
+      setServerQuestions(prev => [...mapped, ...prev]);
+      mapped.forEach(q => onAddQuestion(q));
+      if (mapped[0]?.id) setActiveQuestionId(mapped[0].id);
+      setStatusMessage({
+        kind: 'success',
+        text: `Generated ${mapped.length} school-unique ${questionType} question(s) grounded in "${res.textbookGrounding.textbookTitle}" (pending review; ${res.uniquenessReport.duplicateRejections} duplicate(s) filtered).`
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        kind: 'error',
+        text: err?.error || err?.message || `Failed to generate ${questionType} questions.`
+      });
+    } finally {
+      setIsGeneratingBank(false);
+    }
+  };
+
   const handleGenerateVariations = async (item: QuestionBankItem) => {
     setIsGeneratingVariants(true);
     setGeneratedVariants(null);
+    setStatusMessage(null);
 
     const subj = item.subjectName || item.subject;
     const topic = item.topicTitle || item.topic;
-    const obj = item.learningObjective || item.curriculumObjective;
-    const promptText = item.prompt || item.questionText;
     const qType = item.type || item.questionType;
 
     try {
-      const response = await fetch('/api/ai/variable-questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subjectName: subj,
-          classGrade: item.classGrade,
-          topicTitle: topic,
-          learningObjective: obj,
-          baseQuestionPrompt: promptText,
-          questionType: qType,
-          variantCount: 3
-        })
+      const result = await schoolAssessmentApiClient.generateVariableQuestions({
+        subjectReferenceId: subj,
+        classGradeName: item.classGrade,
+        topicReferenceId: topic,
+        questionType: (qType as any) || 'calculation',
+        variantCount: 3
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to generate question variations');
-      }
-
-      const data = await response.json();
-      setGeneratedVariants(data.variations || []);
-    } catch (err) {
-      console.error('Variable question error:', err);
+      const mapped = result.questions.map(mapServerItem);
+      setGeneratedVariants(
+        result.questions.map((q, idx) => ({
+          variantLabel: `Form ${String.fromCharCode(65 + idx)}`,
+          questionText: q.stem,
+          correctAnswer: q.correctAnswer,
+          explanation: q.explanation,
+          textbookTitle: q.textbookTitle,
+          reviewStatus: q.reviewStatus
+        }))
+      );
+      setServerQuestions(prev => [...mapped, ...prev]);
+      mapped.forEach(q => onAddQuestion(q));
+      setStatusMessage({
+        kind: 'success',
+        text: `Generated ${result.questions.length} school-unique variable forms grounded in "${result.textbookGrounding.textbookTitle}" (pending review).`
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        kind: 'error',
+        text: err?.error || err?.message || 'Variable question generation failed.'
+      });
     } finally {
       setIsGeneratingVariants(false);
     }
@@ -123,53 +408,205 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs px-3 py-1.5 rounded-xl bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-medium">
-              {questionBank.length} Standardized Items
+              {questionBank.length} School-Owned Items
             </span>
             <button
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/v1/question-bank/seed-theory-questions', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.success && data.questions) {
-                    data.questions.forEach((q: any) => onAddQuestion(q));
-                    alert(`Successfully seeded ${data.questions.length} WAEC/NECO theory and practical questions!`);
-                  }
-                } catch (e) {
-                  console.error(e);
-                  alert('Failed to seed theory questions');
-                }
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('objective')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-sky-300 border border-sky-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Seed WAEC Theory Bank</span>
+              <span>Generate Objectives (Gemini)</span>
             </button>
             <button
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/v1/question-bank/seed-practical-questions', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.success && data.questions) {
-                    data.questions.forEach((q: any) => onAddQuestion(q));
-                    alert(`Successfully seeded ${data.questions.length} WAEC/NECO practical questions!`);
-                  }
-                } catch (e) {
-                  console.error(e);
-                  alert('Failed to seed practical questions');
-                }
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-teal-400 border border-teal-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('theory')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-emerald-400 border border-emerald-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Generate Theory (Gemini)</span>
+            </button>
+            <button
+              disabled={isGeneratingBank}
+              onClick={() => handleGenerateTextbookQuestions('practical')}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-teal-400 border border-teal-800/60 font-bold text-xs flex items-center gap-1.5 transition-all"
             >
               <FlaskConical className="w-3.5 h-3.5" />
-              <span>Seed WAEC Practical Bank</span>
+              <span>Generate Practical (Gemini)</span>
+            </button>
+            <button
+              onClick={handleOpenSeedPanel}
+              className="px-3 py-1.5 rounded-xl bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-700/70 font-bold text-xs flex items-center gap-1.5 transition-all"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Curated Sample Dataset</span>
+            </button>
+            <button
+              onClick={() => {
+                setShowBulkImportPanel(prev => !prev);
+                setShowSeedPanel(false);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-700/70 font-bold text-xs flex items-center gap-1.5 transition-all"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Bulk Import (CSV/XLSX/JSON)</span>
             </button>
           </div>
         </div>
 
+        {/* Curated Sample Dataset Opt-In Installer */}
+        {showSeedPanel && (
+          <div className="mt-4 p-4 rounded-2xl bg-slate-950/80 border border-indigo-800/60 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-indigo-300">Curated Versioned Sample Examination Dataset (Opt-In)</h3>
+                <p className="text-slate-400 text-[11px]">
+                  Editorially curated sample items explicitly labelled as <span className="font-mono text-indigo-300">editorially_curated_sample</span> (never represented as official WAEC/NECO past papers). Installs idempotently in <span className="font-mono text-amber-300">pending_review</span> without overwriting school-edited or approved questions.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={seedSubjectFilter}
+                  onChange={e => setSeedSubjectFilter(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+                >
+                  <option value="all">All Subjects</option>
+                  <option value="General Mathematics">General Mathematics</option>
+                  <option value="English Language">English Language</option>
+                  <option value="Physics">Physics</option>
+                  <option value="Chemistry">Chemistry</option>
+                  <option value="Biology">Biology</option>
+                  <option value="Basic Science">Basic Science</option>
+                  <option value="Civic Education">Civic Education</option>
+                  <option value="Economics">Economics</option>
+                </select>
+                <button
+                  disabled={isInstallingSeed}
+                  onClick={() => handleInstallCuratedDataset(true)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold"
+                >
+                  Dry Run Preview
+                </button>
+                <button
+                  disabled={isInstallingSeed}
+                  onClick={() => handleInstallCuratedDataset(false)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold"
+                >
+                  {isInstallingSeed ? 'Installing...' : 'Install Curated Sample Pack'}
+                </button>
+              </div>
+            </div>
+            {seedResult && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800 font-mono text-[11px]">
+                <div className="p-2 rounded-lg bg-slate-900 text-emerald-300">Inserted: {seedResult.insertedCount}</div>
+                <div className="p-2 rounded-lg bg-slate-900 text-slate-300">Skipped: {seedResult.skippedCount}</div>
+                <div className="p-2 rounded-lg bg-slate-900 text-amber-300">Rejected: {seedResult.rejectedCount}</div>
+                <div className="p-2 rounded-lg bg-slate-900 text-indigo-300">v{seedResult.datasetVersion}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Production Bulk Sample-Paper Import Drawer */}
+        {showBulkImportPanel && (
+          <div className="mt-4 p-4 rounded-2xl bg-slate-950/80 border border-amber-800/60 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-amber-300">Bulk Sample-Paper Import Pipeline (CSV, XLSX, JSON)</h3>
+                <p className="text-slate-400 text-[11px]">
+                  Enforces schema validation, duplicate detection, spreadsheet formula neutralization, and mandatory <span className="font-mono text-amber-300">pending_review</span> quarantine.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.json"
+                  onChange={handleImportFileSelected}
+                  className="text-xs text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200"
+                />
+                <select
+                  value={importCommitMode}
+                  onChange={e => setImportCommitMode(e.target.value as 'atomic' | 'partial_verified')}
+                  className="bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2 py-1.5 text-xs"
+                >
+                  <option value="atomic">Atomic (Rollback on Error)</option>
+                  <option value="partial_verified">Partial Verified Commit</option>
+                </select>
+                <button
+                  disabled={isProcessingImport || (!importRawContent && !importBase64Content)}
+                  onClick={handlePreviewBulkImport}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 font-semibold"
+                >
+                  Preview & Validate
+                </button>
+                <button
+                  disabled={isProcessingImport || (!importRawContent && !importBase64Content)}
+                  onClick={handleCommitBulkImport}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-slate-950 font-bold"
+                >
+                  Commit Import
+                </button>
+              </div>
+            </div>
+            {importPreview && (
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="flex flex-wrap gap-3 font-mono text-[11px]">
+                  <span className="text-slate-300">Total: {importPreview.totalRows}</span>
+                  <span className="text-emerald-400">Valid: {importPreview.validCount}</span>
+                  <span className="text-amber-300">Duplicates: {importPreview.duplicateCount}</span>
+                  <span className="text-rose-400">Rejected: {importPreview.rejectedCount}</span>
+                  <span className="text-sky-300">Formula Sanitized: {importPreview.formulaSanitizedCells}</span>
+                </div>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {importPreview.rows.slice(0, 20).map(r => (
+                    <div
+                      key={r.rowNumber}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
+                    >
+                      <span className="font-mono text-slate-400">Row {r.rowNumber}</span>
+                      <span className="truncate flex-1 text-slate-200">
+                        {r.normalizedItem?.stem || r.errors.join('; ') || r.duplicateReason}
+                      </span>
+                      <span
+                        className={`font-bold uppercase ${
+                          r.status === 'valid'
+                            ? 'text-emerald-400'
+                            : r.status === 'duplicate'
+                            ? 'text-amber-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {r.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {statusMessage && (
+          <div
+            className={`mt-4 px-4 py-3 rounded-xl border text-xs flex items-start gap-2 ${
+              statusMessage.kind === 'error'
+                ? 'bg-red-950/50 border-red-800/80 text-red-200'
+                : 'bg-emerald-950/50 border-emerald-800/80 text-emerald-200'
+            }`}
+          >
+            {statusMessage.kind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+            )}
+            <span>{statusMessage.text}</span>
+          </div>
+        )}
+
         {/* Filter Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 mt-6 pt-6 border-t border-slate-800 text-xs">
           <div>
             <label className="text-slate-400 font-medium block mb-1">Subject</label>
             <select
@@ -191,13 +628,15 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
           <div>
             <label className="text-slate-400 font-medium block mb-1">Question Type</label>
             <select
-              value={(selectedCognitive as any)}
-              onChange={(e) => setSelectedCognitive(e.target.value)}
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value)}
               className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="all">All Formats (Objective & Theory)</option>
               <option value="objective">Objective (MCQ)</option>
+              <option value="short_answer">Short Answer</option>
               <option value="theory">Theory & Structured</option>
+              <option value="calculation">Calculation</option>
               <option value="practical">Practical & Alternatives</option>
             </select>
           </div>
@@ -215,6 +654,22 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
               <option value="Applying">Applying</option>
               <option value="Analyzing">Analyzing</option>
               <option value="Evaluating">Evaluating</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-slate-400 font-medium block mb-1">Approval Status</label>
+            <select
+              value={selectedReviewStatus}
+              onChange={(e) => setSelectedReviewStatus(e.target.value)}
+              className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="all">All Statuses</option>
+              <option value="approved">Approved (Exam Eligible)</option>
+              <option value="pending_review">Pending Review</option>
+              <option value="draft">Draft</option>
+              <option value="rejected">Rejected</option>
+              <option value="withdrawn">Withdrawn</option>
             </select>
           </div>
 
@@ -286,12 +741,21 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
           <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-800">
               <div>
-                <div className="flex items-center gap-2 mb-2">
+                <div className="flex items-center gap-2 mb-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono text-xs font-bold capitalize">
                     {(activeQuestion.type || activeQuestion.questionType).replace('_', ' ')} • {activeQuestion.cognitiveLevel || activeQuestion.bloomsLevel}
                   </span>
                   <span className="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-emerald-400 border border-slate-700">
                     {activeQuestion.marks || activeQuestion.markAllocation} Marks
+                  </span>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${
+                    (activeQuestion as any).reviewStatus === 'approved'
+                      ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                      : (activeQuestion as any).reviewStatus === 'rejected' || (activeQuestion as any).reviewStatus === 'withdrawn'
+                      ? 'bg-rose-950 text-rose-300 border-rose-700'
+                      : 'bg-amber-950 text-amber-300 border-amber-700'
+                  }`}>
+                    {String((activeQuestion as any).reviewStatus || 'pending_review').replace('_', ' ')}
                   </span>
                 </div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-white">
@@ -300,24 +764,57 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
                 <p className="text-xs text-slate-400 mt-0.5">{activeQuestion.topicTitle || activeQuestion.topic}</p>
               </div>
 
-              {/* Variable Question Trigger Button */}
-              <button
-                onClick={() => handleGenerateVariations(activeQuestion)}
-                disabled={isGeneratingVariants}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs transition-all shadow-lg shadow-emerald-950/40 flex items-center gap-2 self-start"
-              >
-                {isGeneratingVariants ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Computing Variations...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>Generate Parallel Variations</span>
-                  </>
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                {(activeQuestion as any).reviewStatus !== 'approved' && (
+                  <button
+                    disabled={isReviewingId === activeQuestion.id}
+                    onClick={() => handleReviewQuestion(activeQuestion.id, 'approved')}
+                    className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Approve</span>
+                  </button>
                 )}
-              </button>
+                {(activeQuestion as any).reviewStatus !== 'rejected' && (
+                  <button
+                    disabled={isReviewingId === activeQuestion.id}
+                    onClick={() => handleReviewQuestion(activeQuestion.id, 'rejected')}
+                    className="px-3 py-2 rounded-xl bg-rose-950 hover:bg-rose-900 disabled:opacity-50 text-rose-200 border border-rose-800 font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>Reject</span>
+                  </button>
+                )}
+                {(activeQuestion as any).reviewStatus === 'approved' && (
+                  <button
+                    disabled={isReviewingId === activeQuestion.id}
+                    onClick={() => handleReviewQuestion(activeQuestion.id, 'withdrawn')}
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-amber-300 border border-amber-800/70 font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>Withdraw</span>
+                  </button>
+                )}
+
+                {/* Variable Question Trigger Button */}
+                <button
+                  onClick={() => handleGenerateVariations(activeQuestion)}
+                  disabled={isGeneratingVariants}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs transition-all shadow-lg shadow-emerald-950/40 flex items-center gap-2"
+                >
+                  {isGeneratingVariants ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Computing Variations...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>Generate Parallel Variations</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Targeted Learning Objective */}

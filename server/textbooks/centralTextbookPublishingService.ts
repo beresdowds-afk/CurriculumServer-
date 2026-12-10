@@ -27,10 +27,27 @@ export class CentralTextbookPublishingService {
       throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
     }
 
+    if (preCheck.isTestGeneration) {
+      throw new CentralTextbookError(
+        'VALIDATION_ERROR',
+        `Textbook ${textbookId} is a controlled test generation and can never be published.`
+      );
+    }
+
     if (preCheck.editorialApprovalStatus !== 'approved' || !preCheck.approvedBy || !preCheck.approvedAt) {
       throw new CentralTextbookError(
         'APPROVAL_REQUIRED',
         `Textbook ${textbookId} cannot be published until it receives central editorial approval.`
+      );
+    }
+
+    if (
+      preCheck.provenanceKind === 'ai_generated' &&
+      (preCheck.latestQaDecision === 'reject' || preCheck.latestQaDecision === 'correction_required')
+    ) {
+      throw new CentralTextbookError(
+        'APPROVAL_REQUIRED',
+        `AI-generated textbook ${textbookId} failed independent quality assurance (${preCheck.latestQaDecision}) and cannot be published.`
       );
     }
 

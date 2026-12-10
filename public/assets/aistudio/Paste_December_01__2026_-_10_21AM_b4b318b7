@@ -1,0 +1,1217 @@
+MASTER ENGINEERING PROMPT
+
+Curriculum Server: Comprehensive Architectural Refactoring, Feature Consolidation and Reusable Feature Standardisation
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Objective: Execute a comprehensive refactoring of the existing Curriculum Server architecture to establish a consistent, non-duplicated, independently reusable and provisionable school-feature architecture.
+
+This is an implementation assignment, not an architectural research exercise.
+
+You must inspect the existing repository, identify the actual implementation, and execute the required refactoring. Do not merely produce a report, propose future changes, create placeholder templates or update documentation while leaving the underlying architecture fragmented.
+
+---
+
+PART 1 — EXECUTION RULES
+
+1.1 Repository protection
+
+1. Inspect the current repository state before making changes.
+2. Identify the current branch, latest commit, working-tree status and existing open work.
+3. Do not modify "main" directly.
+4. Create a dedicated branch:
+
+"feature/canonical-school-feature-architecture-refactor"
+
+5. Preserve unrelated existing work.
+6. Do not overwrite existing functionality without understanding its dependencies.
+7. Do not delete an existing implementation simply because another template appears to perform the same function.
+8. Establish which implementation is authoritative before consolidating or retiring duplicates.
+9. Submit the completed work through a pull request.
+10. Do not deploy to production as part of this assignment unless separately authorised.
+
+1.2 Evidence-based implementation
+
+Before changing any component:
+
+- Locate its actual implementation.
+- Identify its callers and consumers.
+- Identify database tables, migrations, APIs, background jobs and event contracts.
+- Identify its feature registration and provisioning configuration.
+- Identify existing tests.
+- Determine whether it is active, obsolete, duplicated, incomplete or merely registered.
+
+Do not invent repository paths, database structures, APIs or service capabilities.
+
+Where the existing architecture differs from this specification, document the discrepancy and resolve it using the intended architecture below.
+
+1.3 Preserve existing working infrastructure
+
+The refactoring must preserve and correctly integrate the existing:
+
+- Application registration and provisioning systems.
+- School registration and onboarding.
+- Database provisioning.
+- Tenant isolation and security boundaries.
+- Storage provisioning.
+- Central shared services.
+- Authentication and authorisation.
+- Deployment and infrastructure automation.
+- Existing application APIs and user-facing functionality.
+
+Do not introduce replacement engines unnecessarily.
+
+Do not create parallel provisioning engines, competing registries or duplicate authentication infrastructure.
+
+---
+
+PART 2 — ESTABLISH THE CANONICAL SCHOOL FEATURE ARCHITECTURE
+
+Refactor the existing feature architecture around the following canonical feature catalogue.
+
+Every canonical feature must have:
+
+- One authoritative feature ID.
+- One authoritative owner.
+- One clearly defined responsibility.
+- A defined capability set.
+- A configuration schema.
+- Dependencies and compatibility rules.
+- Central-service dependencies, where applicable.
+- Database and storage requirements.
+- School IAM permission requirements.
+- Provisioning requirements.
+- Acceptance tests.
+- Readiness evidence.
+- Version and lifecycle status.
+
+Do not create multiple feature identities for the same responsibility.
+
+2.1 Mandatory foundation
+
+F0 — School Instance IAM & Authentication
+
+Canonical identity:
+
+"school_instance_iam"
+
+This is a mandatory foundation for every provisioned school application.
+
+It must provide:
+
+- School-instance-specific user accounts and identity associations.
+- Local authentication and authorisation.
+- Google SSO/OIDC integration.
+- CMAG OTP and MFA integration.
+- School membership management.
+- School-scoped RBAC.
+- Permission and role management.
+- Session management and refresh-token rotation.
+- Parent and guardian access isolation.
+- Student authentication and access controls.
+- Staff and teacher authentication.
+- Proprietor and principal access controls.
+- ICT and support staff permissions.
+- Authentication and authorisation audit records.
+- Account lifecycle management.
+- Secure logout and session revocation.
+
+Identity boundary
+
+Maintain two distinct identity responsibilities.
+
+Curriculum Server Central IAM
+
+Responsible for platform-level identity verification and privileged platform authority.
+
+School Instance IAM
+
+Responsible for authentication, membership and access control inside an individual school instance.
+
+Central IAM verification must not automatically establish a school-instance session.
+
+Every user must authenticate into the particular school instance they intend to access.
+
+A principal, proprietor, ICT administrator, teacher, parent or student must not receive access to another school instance merely because they have been authenticated elsewhere.
+
+School-instance IAM must remain independently authoritative for local access decisions.
+
+Do not implement a shared staff identity infrastructure.
+
+---
+
+2.2 Core school administration and identity
+
+F1 — School Administration & Academic Structure
+
+Canonical ID:
+
+"school_administration"
+
+Responsibilities:
+
+- School profile and configuration.
+- Academic sessions and terms.
+- Classes and levels.
+- Departments.
+- Subjects.
+- Academic structure.
+- School operational configuration.
+
+Remove authentication and general identity-management responsibilities from this feature.
+
+It must consume School Instance IAM.
+
+F2 — Student & Guardian Management
+
+Canonical ID:
+
+"student_guardian_management"
+
+Consolidate:
+
+- Student registration.
+- Guardian registration.
+- Student records.
+- Guardian records.
+- Student enrolment.
+- Guardian-student relationships.
+- Student lifecycle.
+- Parent and guardian access associations.
+- Student document records.
+- Student profile management.
+
+Integrate the existing Parent-Ward Security Hub responsibilities into this feature.
+
+However, access enforcement must remain under School Instance IAM.
+
+Do not create a second authentication or authorisation implementation inside Student & Guardian Management.
+
+F3 — CF-HR: Human Resources Management
+
+Canonical ID:
+
+"cf_hr"
+
+This feature must become the authoritative owner of all school-local staff and human-resources management.
+
+Consolidate:
+
+- Staff records.
+- Recruitment.
+- Vacancy management.
+- Applicant registration.
+- Applicant evaluation.
+- Employment records.
+- Personnel documents.
+- Employment history.
+- Departmental placement.
+- Staff assignments.
+- Employee lifecycle.
+- Staff attendance.
+- Staff punctuality.
+- Leave and absence management.
+- HR reporting.
+- HR audit records.
+
+Mandatory CF-HR architecture requirements
+
+Each school must have its own:
+
+- HR database records.
+- Staff records.
+- Applicant records.
+- Employment history.
+- Personnel documents.
+- HR audit records.
+- Staff lifecycle.
+- HR configuration.
+
+CF-HR must not introduce:
+
+- A central staff pool.
+- Shared staff registries.
+- Cross-school employee linking.
+- Cross-school staff transfers.
+- Shared staff identity infrastructure.
+- Shared employee databases.
+- Cross-school HR permissions.
+
+A teacher leaving one school and joining another must be registered independently in the new school.
+
+The new school must not automatically inherit the previous school's employment records, HR documents or permissions.
+
+CF-HR must consume School Instance IAM for authentication and access control.
+
+Employment designations must not automatically become application security permissions.
+
+For example, being designated Head of Mathematics in CF-HR must not automatically grant permission to approve lesson plans.
+
+CF-HR may consume the school's provisioned email and messaging services for applicant communication. It must not introduce an independent messaging infrastructure.
+
+If a previous CF-HR implementation exists, inspect and consolidate it rather than creating a competing implementation.
+
+F4 — Attendance & Punctuality Management
+
+Canonical ID:
+
+"attendance_punctuality"
+
+Responsibilities:
+
+- Student attendance.
+- Student punctuality.
+- Absence management.
+- Attendance registers.
+- Attendance reporting.
+- Attendance history.
+- Optional biometric/RFID integration.
+
+Staff attendance and employee timekeeping belong to CF-HR, not this feature.
+
+Biometric attendance must be an optional integration capability rather than a separate competing attendance feature.
+
+Where biometric devices serve both students and employees, records must be routed to the correct school-local feature and data ownership boundary.
+
+---
+
+2.3 Teaching, learning and assessment
+
+F5 — Curriculum Intelligence & AI Advisory
+
+Canonical ID:
+
+"curriculum_intelligence"
+
+Consolidate the existing AI Curriculum Advisor responsibilities.
+
+Capabilities:
+
+- Curriculum interpretation.
+- Curriculum coverage analysis.
+- Learning objective analysis.
+- Teacher guidance.
+- Curriculum recommendations.
+- Central textbook and curriculum retrieval.
+- AI-assisted teaching recommendations.
+
+Consume:
+
+- Central AI Gateway.
+- Central Curriculum Retrieval.
+- Central Textbook Repository.
+
+Do not implement a separate Gemini infrastructure inside each school instance.
+
+AI operations must respect school entitlements, quotas, metering, auditing and tenant isolation.
+
+F6 — Lesson Planning & Teaching Delivery
+
+Canonical ID:
+
+"lesson_planning_delivery"
+
+Consolidate:
+
+- Lesson planning.
+- Lesson approval.
+- Teaching schedules.
+- Lesson delivery tracking.
+- Teaching monitoring.
+- Teacher feedback.
+- Lesson completion.
+- Curriculum coverage evidence.
+
+Remove duplicated implementations of these responsibilities from separate feature templates.
+
+F7 — Question Bank & Assessment Management
+
+Canonical ID:
+
+"question_bank_assessment"
+
+Consolidate:
+
+- Question bank.
+- Question generation.
+- Question categorisation.
+- Question metadata.
+- Test creation.
+- Examination configuration.
+- Assessment scheduling.
+- Assessment marking.
+- Assessment administration.
+
+AI-generated questions must use the central AI Gateway and central curriculum/textbook resources.
+
+However, generated assessment content and school-specific examination sets must remain independently owned by each school instance.
+
+Two schools must not automatically receive identical question sets merely because they use the same curriculum, textbook or AI model.
+
+Preserve question provenance, generation metadata, school ownership and appropriate uniqueness controls.
+
+F8 — Secure CBT & Examination Delivery
+
+Canonical ID:
+
+"secure_cbt"
+
+Consolidate:
+
+- Secure CBT lockdown.
+- Examination session management.
+- Candidate examination access.
+- Examination integrity controls.
+- Concurrency management.
+- Secure examination delivery.
+- Examination monitoring.
+
+Keep this feature separate from F7.
+
+F8 consumes assessment content from F7 through defined contracts.
+
+Do not duplicate question-bank management inside Secure CBT.
+
+F9 — Adaptive Learning & Remedial Management
+
+Canonical ID:
+
+"adaptive_learning_remedial"
+
+Consolidate:
+
+- Adaptive remedial engine.
+- Learning-gap identification.
+- Student performance analysis.
+- Personalised remedial activities.
+- Adaptive learning pathways.
+- Remedial progress tracking.
+
+Consume authorised assessment and academic-performance data.
+
+Do not duplicate the assessment engine or academic records implementation.
+
+F10 — Academic Records & Reporting
+
+Canonical ID:
+
+"academic_records_reporting"
+
+Consolidate:
+
+- Results processing.
+- Academic records.
+- Report cards.
+- Academic transcripts.
+- Broadsheets.
+- Student performance history.
+- Academic analytics.
+- Academic reporting.
+
+Ensure this feature owns the authoritative academic-record and reporting responsibilities.
+
+Do not maintain separate, conflicting results-processing and academic-analytics implementations.
+
+---
+
+2.4 Finance and engagement
+
+F11 — School Finance & Bursary Management
+
+Canonical ID:
+
+"school_finance"
+
+Consolidate:
+
+- Fee schedules.
+- Student billing.
+- Payment collection records.
+- Bursary management.
+- Scholarship records.
+- Financial ledger.
+- Expenses.
+- Payroll-related financial integration.
+- Financial reporting.
+- Financial analytics.
+- Payment reconciliation.
+
+Integrate Bursary PSP Multi-Split as an optional capability.
+
+Consume centrally managed Payment Provider Connectivity.
+
+Do not create a second payment-provider infrastructure.
+
+Maintain strict school-level financial data isolation.
+
+Ensure payment-provider credentials, webhook configuration and financial records are protected and properly scoped.
+
+Do not conflate application-level payment processing with Google Cloud billing.
+
+F12 — Parent & Guardian Engagement
+
+Canonical ID:
+
+"parent_guardian_engagement"
+
+Consolidate the parent-facing engagement responsibilities:
+
+- Parent portal.
+- Ward monitoring.
+- Academic progress visibility.
+- School notices.
+- Parent-teacher interaction.
+- Parent communication preferences.
+
+Consume:
+
+- Student & Guardian Management.
+- School Instance IAM.
+- School Communications.
+
+Do not duplicate student records or parent authentication.
+
+F13 — School Communications & Notifications
+
+Canonical ID:
+
+"school_communications"
+
+Consolidate school-facing communication configuration and functionality:
+
+- SMS notifications.
+- WhatsApp notifications.
+- Email notifications.
+- School announcements.
+- Notification templates.
+- Delivery tracking.
+- Communication preferences.
+- School-configured messaging workflows.
+
+Consume CMAG.
+
+Do not create a separate school messaging gateway or duplicate central messaging infrastructure.
+
+---
+
+2.5 Campus logistics
+
+F14 — Gate Security & Guardian Pickup
+
+Canonical ID:
+
+"gate_security_pickup"
+
+Consolidate:
+
+- Gate security.
+- Visitor registration.
+- Guardian pickup.
+- Pickup scanner.
+- Authorised collection verification.
+- Security incident records.
+
+Consume Student & Guardian Management and School Instance IAM through authorised contracts.
+
+F15 — Digital Library & Learning Resources
+
+Canonical ID:
+
+"digital_library"
+
+Consolidate:
+
+- Digital library.
+- Resource repository.
+- Resource catalogue.
+- Digital books.
+- Content organisation.
+- Access management.
+- Borrowing and resource-use workflows.
+
+Consume central textbook resources where appropriate, but maintain school-specific library ownership, configuration and permissions.
+
+F16 — Boarding & Hostel Management
+
+Canonical ID:
+
+"boarding_hostel"
+
+Consolidate:
+
+- Boarding-house management.
+- Hostel records.
+- Room allocation.
+- Bed allocation.
+- Boarding student assignments.
+- Hostel attendance.
+- Boarding operational records.
+
+F17 — School Transport & Fleet Management
+
+Canonical ID:
+
+"school_transport"
+
+Consolidate:
+
+- School bus management.
+- Vehicle assignments.
+- Route management.
+- Stops.
+- Student transport assignments.
+- Transport operations.
+- Transport incident records.
+- Vehicle tracking integration.
+
+Separate school-owned transport configuration and operational data from central GPS/telemetry infrastructure.
+
+Central Vehicle Tracking must remain a central shared service.
+
+The previously identified registry status is planned/deferred. Do not falsely mark it operational or make transport dependent on an unavailable service without an appropriate readiness gate.
+
+---
+
+PART 3 — FEATURE CONSOLIDATION AND DUPLICATE ELIMINATION
+
+Inspect every existing feature registration, feature template, bundle entry, application capability, service contract and provisioning configuration.
+
+Identify all duplicates, overlaps, obsolete identities and inconsistent implementations.
+
+At minimum, reconcile the following:
+
+Existing capability| Canonical destination
+Student Registration| F2
+Student Record| F2
+Guardian Registration| F2
+Parent-Ward Security Hub| F2, with IAM enforcement
+Staff Record| F3
+Staff Administration| F3
+Staff Attendance| F3
+Lesson Planning| F6
+Lesson Approval| F6
+Teacher Delivery Tracking| F6
+Teaching Monitoring| F6
+Teaching Feedback| F6
+Question Bank| F7
+Question Generation| F7
+Tests| F7
+Examination Content Management| F7
+Secure CBT Lockdown| F8
+Examination Session Management| F8
+Adaptive Remedial Engine| F9
+Results Processing| F10
+Academic Records| F10
+Academic Analytics| F10
+Fee Schedules| F11
+Bursary Billing| F11
+Bursary Ledger| F11
+Bursary PSP Multi-Split| F11 optional capability
+Payroll/Financial Expenses| F11, with appropriate CF-HR integration
+WhatsApp/SMS Broadcast| F13
+Gate Security| F14
+Guardian Pickup Scanner| F14
+Digital Library| F15
+Resource Repository| F15
+Boarding House| F16
+Transportation and Route Management| F17
+
+Consolidation rules
+
+1. Do not retain two canonical feature IDs for one responsibility.
+2. Preserve legitimate optional capabilities.
+3. Preserve distinct features where their operational responsibilities differ.
+4. Maintain compatibility with existing APIs where necessary.
+5. Introduce explicit migration or alias mechanisms for retired feature IDs.
+6. Update every consumer of retired IDs.
+7. Prevent old feature IDs from being silently provisioned as independent implementations.
+8. Do not destroy existing school data or remove working database tables without a justified migration.
+9. Remove obsolete code only after verifying that no active consumers depend on it.
+10. Keep an auditable mapping from every retired feature ID to its canonical destination.
+
+Important distinctions
+
+- F7 and F8 must remain separate.
+- F3 and School Instance IAM must remain separate.
+- F2 and School Instance IAM must remain separate.
+- Student attendance belongs to F4; employee attendance belongs to F3.
+- Central messaging infrastructure and F13 must remain separate.
+- Central GPS/telemetry and F17 must remain separate.
+- Central AI infrastructure and F5 must remain separate.
+
+---
+
+PART 4 — STANDARDISE FEATURE SUITES
+
+Retain the five existing feature suites as selectable product packages.
+
+However, they must resolve to the canonical reusable feature IDs.
+
+Administration Suite
+
+- F1 School Administration & Academic Structure.
+- F2 Student & Guardian Management.
+- F4 Attendance & Punctuality Management.
+- F3 CF-HR, where explicitly selected or included in a defined workforce package.
+
+Do not automatically include CF-HR unless the suite definition explicitly requires it.
+
+Teaching Suite
+
+- F5 Curriculum Intelligence & AI Advisory.
+- F6 Lesson Planning & Teaching Delivery.
+- F9 Adaptive Learning & Remedial Management.
+
+Assessment Suite
+
+- F7 Question Bank & Assessment Management.
+- F8 Secure CBT & Examination Delivery, where selected.
+- F10 Academic Records & Reporting.
+
+Accounts & Billing Suite
+
+- F11 School Finance & Bursary Management.
+
+Logistics Support Suite
+
+- F14 Gate Security & Guardian Pickup.
+- F15 Digital Library & Learning Resources.
+- F16 Boarding & Hostel Management.
+- F17 School Transport & Fleet Management.
+
+Suite requirements
+
+Each suite must have:
+
+- A canonical suite ID.
+- A version.
+- A defined list of constituent canonical feature IDs.
+- Required and optional features.
+- Dependencies.
+- Compatibility rules.
+- Central-service requirements.
+- Provisioning configuration.
+- Readiness requirements.
+
+Selecting a suite must expand into its canonical features.
+
+A suite must never create a second implementation of a feature.
+
+Individual features must remain independently selectable where their dependencies and readiness permit.
+
+---
+
+PART 5 — CENTRAL SHARED-SERVICE OWNERSHIP
+
+Maintain a strict distinction between school-instance features and centrally operated shared services.
+
+Inspect and reconcile the existing central shared-service registry.
+
+The following central services must retain clear platform ownership:
+
+1. Central AI Gateway.
+2. Central Curriculum Retrieval.
+3. Central Textbook Repository.
+4. CMAG – Central Messaging & Authentication Gateway.
+5. Central Storage Services.
+6. Payment Provider Connectivity.
+7. Custom Domain & White-label.
+8. Hybrid Edge Synchronisation.
+9. Central Vehicle Tracking & Telemetry.
+10. Curriculum Server Central IAM.
+
+These services must be consumed through explicit, authorised service contracts.
+
+Do not create a duplicate central service inside a school instance.
+
+Do not convert a centrally managed service into a school-owned feature merely to make it selectable.
+
+For every central service, define:
+
+- Canonical service ID.
+- Platform owner.
+- Supported consumers.
+- Authentication method.
+- Tenant identification and authorisation.
+- Entitlement requirements.
+- Quotas and usage limits where applicable.
+- Configuration contract.
+- Health/readiness status.
+- Failure behaviour.
+- Audit requirements.
+
+Tenant isolation
+
+A central service must never expose one school's data to another school.
+
+School-specific records, configurations, files, messages, generated assessments and operational data must remain correctly tenant-scoped.
+
+Central service access must be authorised on every relevant operation, not merely based on a caller-supplied tenant identifier.
+
+---
+
+PART 6 — DATABASE, DOCUMENT STORAGE AND IAM BOUNDARIES
+
+Establish explicit ownership and isolation requirements for every canonical feature.
+
+6.1 School-local data
+
+Each school instance must own its own:
+
+- Student database records.
+- Guardian records.
+- Staff and HR records.
+- Attendance records.
+- Academic records.
+- Assessment records.
+- Examination records.
+- Finance records.
+- Library configuration and school-owned resources.
+- Boarding records.
+- Transport records.
+- Local IAM accounts, memberships, roles and permissions.
+- School audit records.
+
+CF-HR records and documents must remain entirely school-local.
+
+6.2 Storage
+
+Use the centrally managed storage infrastructure where appropriate, but enforce school-specific ownership, access controls, quotas and isolation.
+
+A central storage service does not imply shared school documents.
+
+CF-HR personnel documents must be isolated from other schools.
+
+Student documents must be isolated from other schools.
+
+Financial documents must be protected according to their specific permissions.
+
+6.3 IAM integration
+
+For every canonical feature, define:
+
+- Required roles.
+- Required permissions.
+- Access-control boundaries.
+- Administrative operations.
+- Read/write permissions.
+- Sensitive-data access.
+- Audit requirements.
+
+All features must consume School Instance IAM.
+
+Do not create independent authentication systems inside features.
+
+Do not grant permissions merely because a user has a particular job title.
+
+Ensure parent/guardian access is restricted to authorised wards.
+
+Ensure staff access is limited to the school instance and responsibilities for which the user is authorised.
+
+---
+
+PART 7 — STANDARDISE THE PROVISIONING CONTRACT
+
+Inspect the existing "ApplicationBuilderConfigurationV1" and associated provisioning contracts.
+
+Refactor them so the canonical architecture is represented consistently.
+
+The provisioning contract must distinguish:
+
+1. Application selection.
+2. Mandatory foundations.
+3. Feature-suite selection.
+4. Individual feature selection.
+5. Feature dependencies.
+6. Central-service dependencies.
+7. Feature configuration.
+8. Authentication foundation.
+9. Database architecture.
+10. Storage architecture.
+11. Deployment configuration.
+
+The authoritative configuration must support all four composition models:
+
+Model A — Application only
+
+Provision the selected application with its mandatory foundations.
+
+Model B — Application + feature suites
+
+Provision the selected application with any valid combination of feature suites.
+
+Model C — Application + individual features
+
+Provision the selected application with individually selected reusable features.
+
+Model D — Application + feature suites + individual features
+
+Provision the selected application with selected suites and additional individual features.
+
+The system must resolve duplicate selections automatically.
+
+For example, if a user selects the Administration Suite and separately selects Student & Guardian Management, the same feature must not be provisioned twice.
+
+Dependencies must be resolved and validated.
+
+Incompatible combinations must be rejected with an explanation.
+
+Unavailable central services must produce a readiness failure or an explicitly supported degraded configuration. Never silently claim that an unavailable service has been provisioned.
+
+Do not assume every application registered in the repository has a production-ready provisioning template.
+
+Preserve the distinction between application registration and application provisioning readiness.
+
+---
+
+PART 8 — FEATURE READINESS AND LIFECYCLE
+
+Refactor the feature registries so that feature status is authoritative and consistent.
+
+Every feature must have distinguishable lifecycle states, including:
+
+1. Draft.
+2. Registered.
+3. Implemented.
+4. Template available.
+5. Provisioning configured.
+6. Acceptance tests passed.
+7. Production approved.
+8. Provisionable.
+9. Provisioned.
+10. Active.
+11. Deprecated.
+
+Do not treat "published: true" or "provisionable: true" as sufficient proof of production readiness.
+
+A feature may only be marked production-ready when its required evidence exists.
+
+Required evidence must include, as applicable:
+
+- Functional implementation.
+- Configuration schema.
+- Database migration.
+- Tenant isolation tests.
+- IAM integration.
+- Central-service integration.
+- Provisioning tests.
+- Failure-handling tests.
+- Security tests.
+- Acceptance tests.
+- Operational readiness.
+
+A feature with incomplete evidence must remain blocked from production provisioning.
+
+Ensure the readiness engine and registries use the same canonical identities and definitions.
+
+Do not implement the full CFIPRE orchestration engine as part of this refactoring. The objective here is to establish the consistent architecture and the authoritative contracts that CFIPRE will subsequently consume.
+
+---
+
+PART 9 — EXISTING APPLICATION AND ENGINE INTEGRATION
+
+Inspect the existing application registry and all registered applications.
+
+Do not assume that every registered application is a school-instance application.
+
+Preserve the distinction between:
+
+- Curriculum Server control-plane application.
+- Curriculum Flow school application.
+- CBT Sovereign application.
+- Curriculum Research & Policy Analytics application.
+
+Determine which canonical school features belong to Curriculum Flow and which capabilities belong to other applications.
+
+Where a feature is shared across applications, define an explicit ownership and consumption contract.
+
+Do not duplicate the same feature implementation merely because multiple applications consume it.
+
+Inspect existing engines and preserve their responsibilities.
+
+The refactoring must not create competing implementations of:
+
+- Application registration.
+- School provisioning.
+- Database provisioning.
+- Storage provisioning.
+- Authentication.
+- Infrastructure deployment.
+- Domain management.
+- Central service management.
+
+Where existing engines have overlapping responsibilities, document the overlap and consolidate only where justified by actual code and dependency evidence.
+
+Do not implement CFIPRE as a replacement for those engines.
+
+---
+
+PART 10 — TESTING AND ACCEPTANCE REQUIREMENTS
+
+Create or update tests to prove the refactored architecture works.
+
+At minimum, implement the following test groups.
+
+10.1 Canonical feature registry tests
+
+Verify:
+
+- Every canonical feature has exactly one authoritative identity.
+- Retired feature IDs map to their correct canonical destinations.
+- No duplicate active feature implementation is registered.
+- Every feature has an owner.
+- Every feature has a valid configuration schema.
+- Every feature has its dependency definitions.
+- Every feature has its central-service requirements.
+
+10.2 Feature suite tests
+
+Verify:
+
+- The five suites expand to the correct canonical feature IDs.
+- No suite provisions duplicate features.
+- Optional features remain optional.
+- Dependencies are resolved correctly.
+- Invalid combinations are rejected.
+
+10.3 CF-HR tests
+
+Verify:
+
+- Staff records are school-local.
+- Applicant records are school-local.
+- Employment history is school-local.
+- Personnel documents are school-local.
+- HR access uses School Instance IAM.
+- A staff member cannot access another school's HR records.
+- A staff member leaving a school does not cause their employment records to migrate to another school.
+- CF-HR does not create or depend on a shared staff pool.
+- Applicant communications use provisioned school messaging services.
+
+10.4 School IAM tests
+
+Verify:
+
+- Every school instance receives the mandatory IAM foundation.
+- Users authenticate independently into each school instance.
+- Central IAM verification does not automatically establish a school session.
+- School roles and permissions remain school-scoped.
+- Parent/guardian access is restricted to authorised wards.
+- Staff job titles do not automatically grant application permissions.
+- Sessions and refresh tokens are securely managed.
+- School IAM does not depend on a central staff database.
+
+10.5 Feature boundary tests
+
+Verify:
+
+- Student attendance belongs to F4.
+- Staff attendance belongs to CF-HR.
+- Question Bank is separate from Secure CBT.
+- Results processing and academic reporting have one authoritative implementation.
+- Messaging features consume CMAG.
+- Transport consumes central telemetry through an authorised contract.
+- School finance consumes central payment connectivity.
+- AI features consume the central AI Gateway.
+
+10.6 Provisioning composition tests
+
+Test all four composition models:
+
+1. Application only.
+2. Application plus feature suites.
+3. Application plus individual features.
+4. Application plus feature suites and individual features.
+
+Verify that:
+
+- Mandatory foundations are always included.
+- Duplicate selections are resolved.
+- Dependencies are resolved.
+- Incompatible features are rejected.
+- Central-service entitlements are checked.
+- Production readiness is checked.
+- Tenant database and storage requirements are preserved.
+- A valid provisioning configuration can be generated.
+
+10.7 Regression tests
+
+Run the existing relevant tests.
+
+Do not weaken, delete or bypass existing acceptance tests to make the refactoring pass.
+
+Do not substitute mocked success responses for actual provisioning or integration tests.
+
+Clearly distinguish unit, integration, database and end-to-end test results.
+
+---
+
+PART 11 — IMPLEMENTATION AND DELIVERY PROCESS
+
+Execute the work in controlled phases on the dedicated branch.
+
+Recommended implementation sequence:
+
+Phase 1: Repository audit, dependency mapping and baseline test results.
+
+Phase 2: Canonical feature identity and ownership registry.
+
+Phase 3: Feature consolidation, migration and compatibility mappings.
+
+Phase 4: CF-HR integration and removal of standalone staff-record duplication.
+
+Phase 5: School Instance IAM standardisation and mandatory foundation enforcement.
+
+Phase 6: Teaching, assessment, academic reporting and finance consolidation.
+
+Phase 7: Campus logistics and communications consolidation.
+
+Phase 8: Central shared-service contract reconciliation.
+
+Phase 9: Feature suite and application provisioning contract reconciliation.
+
+Phase 10: Readiness registry, lifecycle and acceptance-test reconciliation.
+
+Phase 11: Full regression and provisioning composition tests.
+
+These phases are a proposed execution order, not permission to skip dependencies. Adjust the sequence when repository evidence requires it.
+
+Do not mark a phase complete merely because files were created or types were updated.
+
+A phase is complete only when the implementation and its relevant acceptance tests pass.
+
+---
+
+PART 12 — REQUIRED FINAL REPORT
+
+When implementation is complete, provide a detailed report containing:
+
+A. Baseline architecture
+
+- Existing feature count.
+- Existing feature template count.
+- Existing feature-suite count.
+- Existing central shared-service count.
+- Existing application count.
+- Existing duplicate and overlapping feature identities.
+- Existing test baseline.
+
+B. Refactored architecture
+
+- Final canonical feature catalogue.
+- Final mandatory foundation.
+- Final feature-suite definitions.
+- Final central shared-service catalogue.
+- Final application-to-feature ownership mapping.
+- Final feature dependency map.
+
+C. Consolidation report
+
+For every retired, renamed, merged or adapted feature, show:
+
+Previous feature ID| Previous responsibility| Canonical feature ID| Action| Migration/compatibility treatment
+
+D. CF-HR verification
+
+Demonstrate:
+
+- School-local HR data ownership.
+- Independent school HR storage.
+- School-instance IAM integration.
+- No shared staff pool.
+- No shared employee database.
+- No cross-school HR access.
+
+E. School IAM verification
+
+Demonstrate:
+
+- Mandatory inclusion.
+- Independent school authentication.
+- Central IAM boundary.
+- Local RBAC.
+- Parent-ward isolation.
+- Staff and student access isolation.
+
+F. Provisioning verification
+
+Show actual test results for all four composition models.
+
+G. Central service verification
+
+For each central service, show:
+
+- Ownership.
+- Consumers.
+- Contract.
+- Tenant isolation.
+- Readiness status.
+- Whether it is actually operational or remains deferred.
+
+H. Test evidence
+
+Report:
+
+- Tests executed.
+- Tests passed.
+- Tests failed.
+- Tests skipped.
+- Database acceptance results.
+- Tenant isolation results.
+- Provisioning acceptance results.
+- Outstanding blockers.
+
+Do not report a test as passed unless it was actually executed.
+
+I. Remaining work
+
+Separate:
+
+1. Completed architectural refactoring.
+2. Implemented but not production-ready features.
+3. Outstanding implementation blockers.
+4. External provider or credential dependencies.
+5. Work reserved for the subsequent CFIPRE implementation.
+
+J. Pull request
+
+Provide:
+
+- Branch name.
+- Final commit SHA.
+- Pull request URL.
+- Summary of changes.
+- Migration notes.
+- Test evidence.
+- Known risks.
+- Rollback instructions.
+
+---
+
+FINAL ACCEPTANCE CONDITION
+
+The refactoring is successful only when the existing Curriculum Server repository has one consistent and authoritative reusable school-feature architecture.
+
+The final architecture must demonstrate:
+
+1. One canonical identity per reusable feature.
+2. One clear owner per feature.
+3. No duplicate implementations of the same responsibility.
+4. CF-HR as the authoritative school-local HR feature.
+5. School Instance IAM as the mandatory authentication foundation.
+6. No central staff pool or shared staff identity infrastructure.
+7. Correct separation of school features and central shared services.
+8. Correct feature-suite expansion into canonical features.
+9. Consistent feature dependencies and compatibility rules.
+10. Production-readiness evidence that cannot be bypassed by simple registry flags.
+11. Working application and feature-composition contracts.
+12. Preserved database, storage and tenant-isolation boundaries.
+13. Passing relevant regression and acceptance tests.
+
+Do not stop after producing the audit. Execute the refactoring.
+
+Do not stop after creating the canonical registry. Refactor the actual feature implementations, templates, contracts and consumers.
+
+Do not declare success because the code compiles. Demonstrate that the resulting architecture can correctly compose and provision school applications using the canonical features.
+
+The final deliverable is a refactored, tested and internally consistent Curriculum Server architecture, ready for the subsequent completion of CFIPRE.

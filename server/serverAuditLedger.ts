@@ -2,48 +2,150 @@ import fs from 'fs';
 import path from 'path';
 import { lazySingleton } from './lazySingleton';
 import crypto from 'crypto';
+import type { DatabasePool } from './db/postgres';
+import {
+  type AuditCheckpoint,
+  type AuditQueryFilters,
+  CENTRAL_AUDIT_CHECKPOINT_INTERVAL,
+  CENTRAL_AUDIT_GENESIS_PREV_HASH,
+  PostgresAuditRepository,
+  type PostgresAuditRepositoryOptions
+} from './db/postgresAuditRepository';
+import {
+  type AuditSigningKeyGovernanceService,
+  LEGACY_HMAC_DEFAULT_KEY_VERSION
+} from './security/auditSigningKeyGovernance';
+import {
+  buildCanonicalCheckpointManifest,
+  computeExpectedCheckpointSpecs,
+  loadCheckpointsFromDirectory,
+  verifyAuditCheckpointsSync,
+  writeFileAtomically
+} from './security/auditCheckpointVerifier';
 import {
   EnterpriseAuditEvent,
   AuditLogOptions,
   AuditLedgerIntegrityResult,
   IServerAuditBackend,
+  buildCanonicalAuditPayload,
   canonicalDeterministicStringify,
-  redactSensitiveMetadata,
-  getAuditSigningKey
+  escapeCsvAuditCell,
+  getAuditSigningKey,
+  sanitizeAuditEventForExport,
+  sanitizeAuditInput
 } from '../src/services/tamperEvidentAuditService';
 
-export interface AuditCheckpoint {
-  checkpointId: string;
-  startSequence: number;
-  endSequence: number;
-  eventCount: number;
-  chainedRootHash: string;
-  timestamp: string;
-  signedBy: string;
-  signature: string;
+export type { AuditCheckpoint, AuditQueryFilters };
+
+export type AuditStorageMode = 'postgresql' | 'file_local_dev';
+
+export interface ServerAuditLedgerOptions extends PostgresAuditRepositoryOptions {
+  pool?: DatabasePool;
+  baseDir?: string;
 }
 
-const LEDGER_BASE_DIR = path.join(process.cwd(), 'data', 'audit_ledger');
-const LEDGER_STREAM_FILE = path.join(LEDGER_BASE_DIR, 'ledger.jsonl');
-const CHECKPOINTS_DIR = path.join(LEDGER_BASE_DIR, 'checkpoints');
-const ARCHIVE_DIR = path.join(LEDGER_BASE_DIR, 'archive');
-
-const GENESIS_PREV_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
-const CHECKPOINT_INTERVAL = 10;
+const DEFAULT_LEDGER_BASE_DIR = path.join(process.cwd(), 'data', 'audit_ledger');
+const GENESIS_PREV_HASH = CENTRAL_AUDIT_GENESIS_PREV_HASH;
+const CHECKPOINT_INTERVAL = CENTRAL_AUDIT_CHECKPOINT_INTERVAL;
 
 export class ServerAuditLedger implements IServerAuditBackend {
   private inMemoryCache: EnterpriseAuditEvent[] = [];
   private isInitialized = false;
+  private postgresRepository: PostgresAuditRepository | null = null;
+  private keyGovernance: AuditSigningKeyGovernanceService | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private pendingWriteCount = 0;
+  private lastDurableWriteError: Error | null = null;
 
-  constructor() {
-    this.ensureStorageDirectories();
-    this.initializeLedger();
+  private readonly baseDir: string;
+  private readonly streamFile: string;
+  private readonly checkpointsDir: string;
+  private readonly archiveDir: string;
+  private readonly checkpointInterval: number;
+  private readonly repoOptions: PostgresAuditRepositoryOptions;
+
+  constructor(options: ServerAuditLedgerOptions = {}) {
+    this.baseDir = options.baseDir || DEFAULT_LEDGER_BASE_DIR;
+    this.streamFile = path.join(this.baseDir, 'ledger.jsonl');
+    this.checkpointsDir = path.join(this.baseDir, 'checkpoints');
+    this.archiveDir = path.join(this.baseDir, 'archive');
+    this.checkpointInterval = options.checkpointInterval ?? CHECKPOINT_INTERVAL;
+    this.keyGovernance = options.keyGovernance ?? null;
+    this.repoOptions = {
+      chainId: options.chainId,
+      checkpointInterval: this.checkpointInterval,
+      instanceId: options.instanceId,
+      autoBootstrapGenesis: options.autoBootstrapGenesis,
+      keyGovernance: options.keyGovernance,
+      callerService: options.callerService
+    };
+
+    if (options.pool) {
+      this.postgresRepository = new PostgresAuditRepository(options.pool, this.repoOptions);
+    } else {
+      this.ensureStorageDirectories();
+      this.initializeLedger();
+    }
+  }
+
+  /**
+   * Attaches the shared PostgreSQL pool so this instance operates in authoritative
+   * multi-instance durable mode (no local JSONL file writes).
+   */
+  public attachPostgresPool(
+    pool: DatabasePool,
+    options: PostgresAuditRepositoryOptions = {}
+  ): void {
+    this.postgresRepository = new PostgresAuditRepository(pool, {
+      ...this.repoOptions,
+      ...options,
+      keyGovernance: options.keyGovernance ?? this.keyGovernance ?? undefined
+    });
+    this.lastDurableWriteError = null;
+  }
+
+  /**
+   * Attaches the Cloud KMS Audit Signing Key Governance Service to this ledger
+   * and its underlying PostgreSQL repository.
+   */
+  public attachKeyGovernance(governance: AuditSigningKeyGovernanceService): void {
+    this.keyGovernance = governance;
+    if (this.postgresRepository) {
+      this.postgresRepository.attachKeyGovernance(governance);
+    }
+  }
+
+  public getKeyGovernance(): AuditSigningKeyGovernanceService | null {
+    return this.keyGovernance;
+  }
+
+  /**
+   * Detaches PostgreSQL mode (primarily for local development / unit testing).
+   */
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+  }
+
+  public getStorageMode(): AuditStorageMode {
+    return this.postgresRepository ? 'postgresql' : 'file_local_dev';
+  }
+
+  public getPostgresRepository(): PostgresAuditRepository | null {
+    return this.postgresRepository;
+  }
+
+  public getLastDurableWriteError(): Error | null {
+    return this.lastDurableWriteError;
+  }
+
+  public getPendingDurableWriteCount(): number {
+    return this.pendingWriteCount;
   }
 
   private ensureStorageDirectories(): void {
-    if (!fs.existsSync(LEDGER_BASE_DIR)) fs.mkdirSync(LEDGER_BASE_DIR, { recursive: true, mode: 0o700 });
-    if (!fs.existsSync(CHECKPOINTS_DIR)) fs.mkdirSync(CHECKPOINTS_DIR, { recursive: true, mode: 0o700 });
-    if (!fs.existsSync(ARCHIVE_DIR)) fs.mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.baseDir)) fs.mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.checkpointsDir)) fs.mkdirSync(this.checkpointsDir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.archiveDir)) fs.mkdirSync(this.archiveDir, { recursive: true, mode: 0o700 });
   }
 
   private computeSha256(content: string): string {
@@ -66,12 +168,17 @@ export class ServerAuditLedger implements IServerAuditBackend {
   }
 
   public initializeLedger(): void {
+    if (this.postgresRepository) {
+      // In PostgreSQL mode, genesis & chain head live authoritatively in PostgreSQL.
+      this.isInitialized = true;
+      return;
+    }
     if (this.isInitialized) return;
     this.ensureStorageDirectories();
 
     this.inMemoryCache = [];
-    if (fs.existsSync(LEDGER_STREAM_FILE)) {
-      const lines = fs.readFileSync(LEDGER_STREAM_FILE, 'utf8').split('\n').filter(Boolean);
+    if (fs.existsSync(this.streamFile)) {
+      const lines = fs.readFileSync(this.streamFile, 'utf8').split('\n').filter(Boolean);
       for (const line of lines) {
         try {
           const entry: EnterpriseAuditEvent = JSON.parse(line);
@@ -82,7 +189,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
       }
     }
 
-    // Genesis event creation if ledger is fresh
+    // Genesis event creation if local file ledger is fresh
     if (this.inMemoryCache.length === 0) {
       const now = new Date().toISOString();
       const genesisPayload = {
@@ -126,12 +233,12 @@ export class ServerAuditLedger implements IServerAuditBackend {
         previousEntryHash: GENESIS_PREV_HASH,
         entryHash,
         signature,
-        ipAddress: '127.0.0.1',
+        ipAddress: 'system_internal',
         deviceMetadata: 'System Kernel'
       };
 
       this.inMemoryCache.push(genesisEntry);
-      fs.writeFileSync(LEDGER_STREAM_FILE, JSON.stringify(genesisEntry) + '\n', { mode: 0o600 });
+      fs.writeFileSync(this.streamFile, JSON.stringify(genesisEntry) + '\n', { mode: 0o600 });
       this.createSignedCheckpoint(1, 1, entryHash);
     }
 
@@ -141,17 +248,18 @@ export class ServerAuditLedger implements IServerAuditBackend {
   private createSignedCheckpoint(startSeq: number, endSeq: number, rootHash: string): AuditCheckpoint {
     const now = new Date().toISOString();
     const count = endSeq - startSeq + 1;
-    const checkpointId = `chk_seq_${String(endSeq).padStart(6, '0')}_${Date.now()}`;
+    const checkpointId = `chk_seq_${String(endSeq).padStart(6, '0')}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const secret = getAuditSigningKey();
+    const signedBy = 'CurriculumServer Audit Authority (HMAC-SHA256)';
 
-    const manifestToSign = canonicalDeterministicStringify({
+    const manifestToSign = buildCanonicalCheckpointManifest({
       checkpointId,
       startSequence: startSeq,
       endSequence: endSeq,
       eventCount: count,
       chainedRootHash: rootHash,
       timestamp: now,
-      signedBy: 'CurriculumServer Audit Authority (HMAC-SHA256)'
+      signedBy
     });
 
     const signature = this.computeHmac(secret, manifestToSign);
@@ -163,104 +271,239 @@ export class ServerAuditLedger implements IServerAuditBackend {
       eventCount: count,
       chainedRootHash: rootHash,
       timestamp: now,
-      signedBy: 'CurriculumServer Audit Authority (HMAC-SHA256)',
+      signedBy,
       signature
     };
 
-    const checkpointPath = path.join(CHECKPOINTS_DIR, `${checkpointId}.json`);
-    const archivePath = path.join(ARCHIVE_DIR, `${checkpointId}.archive.json`);
+    const checkpointPath = path.join(this.checkpointsDir, `${checkpointId}.json`);
+    const archivePath = path.join(this.archiveDir, `${checkpointId}.archive.json`);
     const jsonStr = JSON.stringify(checkpoint, null, 2);
 
-    fs.writeFileSync(checkpointPath, jsonStr, { mode: 0o600 });
-    fs.writeFileSync(archivePath, jsonStr, { mode: 0o600 });
+    // Atomic temp-file + fsync + rename prevents partial/truncated checkpoint files on crash
+    writeFileAtomically(checkpointPath, jsonStr, 0o600);
+    writeFileAtomically(archivePath, jsonStr, 0o600);
 
     return checkpoint;
   }
 
+  private cacheCommittedEvent(entry: EnterpriseAuditEvent): void {
+    const existingIdx = this.inMemoryCache.findIndex(e => e.sequenceNumber === entry.sequenceNumber);
+    if (existingIdx >= 0) {
+      this.inMemoryCache[existingIdx] = entry;
+    } else {
+      this.inMemoryCache.push(entry);
+      if (this.inMemoryCache.length > 2000) {
+        this.inMemoryCache.splice(0, this.inMemoryCache.length - 2000);
+      }
+    }
+  }
+
+  /**
+   * Preserves synchronous caller compatibility.
+   * - In PostgreSQL mode: sanitizes immediately and enqueues a serialized transactional
+   *   PostgreSQL write (awaitable via `flushPendingDurableWrites()`), without touching local files.
+   * - In local dev/test mode: appends synchronously to `data/audit_ledger/ledger.jsonl`.
+   */
   public logPlatformAction(record: AuditLogOptions): EnterpriseAuditEvent {
+    if (this.postgresRepository) {
+      const repo = this.postgresRepository;
+      const sanitized = sanitizeAuditInput(record, 'Node Express Server');
+      const now = new Date().toISOString();
+      const provisionalId = `evt_aud_pending_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const provisionalPrevHash =
+        this.inMemoryCache.length > 0
+          ? this.inMemoryCache[this.inMemoryCache.length - 1].entryHash
+          : GENESIS_PREV_HASH;
+      const provisionalSeq =
+        this.inMemoryCache.length > 0
+          ? this.inMemoryCache[this.inMemoryCache.length - 1].sequenceNumber + 1
+          : 1;
+
+      const canonicalPayload = buildCanonicalAuditPayload({
+        sequenceNumber: provisionalSeq,
+        previousEntryHash: provisionalPrevHash,
+        timestamp: now,
+        actor: sanitized.actor,
+        actorRole: sanitized.actorRole,
+        action: sanitized.action,
+        target: sanitized.target,
+        result: sanitized.result,
+        details: sanitized.details,
+        tenantId: sanitized.tenantId,
+        outcome: sanitized.outcome,
+        redactedMetadata: sanitized.redactedMetadata
+      });
+      const provisionalHash = this.computeSha256(canonicalDeterministicStringify(canonicalPayload));
+      const activeKmsMeta = this.keyGovernance?.getActiveSigningKeyMetadata();
+      const provisionalSig = activeKmsMeta
+        ? 'pending_cloud_kms_asymmetric_signature_commit_in_progress'
+        : process.env.NODE_ENV === 'production'
+          ? 'pending_kms_fail_closed_verification'
+          : this.computeHmac(getAuditSigningKey(), provisionalHash);
+
+      const provisionalEntry: EnterpriseAuditEvent = {
+        id: provisionalId,
+        timestamp: now,
+        sequenceNumber: provisionalSeq,
+        previousEntryHash: provisionalPrevHash,
+        entryHash: provisionalHash,
+        signature: provisionalSig,
+        signingKeyVersion: activeKmsMeta?.keyVersionId || LEGACY_HMAC_DEFAULT_KEY_VERSION,
+        signingAlgorithm: activeKmsMeta?.algorithm || 'LEGACY_HMAC_SHA256',
+        actor: sanitized.actor,
+        actorRole: sanitized.actorRole,
+        action: sanitized.action,
+        target: sanitized.target,
+        result: sanitized.result,
+        details: sanitized.details,
+        tenantId: sanitized.tenantId || 'global',
+        tenantSchoolName: sanitized.tenantSchoolName,
+        actorId: sanitized.actorId,
+        resourceType: sanitized.resourceType,
+        resourceId: sanitized.resourceId,
+        outcome: sanitized.outcome,
+        reason: sanitized.reason,
+        correlationId: sanitized.correlationId || `corr_${provisionalId}`,
+        redactedMetadata: sanitized.redactedMetadata,
+        ipAddress: sanitized.ipAddress,
+        deviceMetadata: sanitized.deviceMetadata
+      };
+
+      // Queue authoritative transactional PostgreSQL persistence
+      this.pendingWriteCount += 1;
+      const task = this.pendingDurableWriteChain
+        .then(async () => {
+          const committed = await repo.appendEvent(record);
+          this.cacheCommittedEvent(committed);
+          this.lastDurableWriteError = null;
+        })
+        .catch(err => {
+          const safeError = err instanceof Error ? err : new Error('Durable audit persistence failed.');
+          this.lastDurableWriteError = safeError;
+          console.error(`Durable central audit write failed: ${safeError.message}`);
+        })
+        .finally(() => {
+          this.pendingWriteCount = Math.max(0, this.pendingWriteCount - 1);
+        });
+      this.pendingDurableWriteChain = task;
+
+      return sanitizeAuditEventForExport(provisionalEntry);
+    }
+
     if (!this.isInitialized) this.initializeLedger();
 
     const now = new Date().toISOString();
-    const id = `evt_aud_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const id = `evt_aud_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
     const seq = this.inMemoryCache.length + 1;
-    const prevHash = this.inMemoryCache.length > 0 
-      ? this.inMemoryCache[this.inMemoryCache.length - 1].entryHash 
+    const prevHash = this.inMemoryCache.length > 0
+      ? this.inMemoryCache[this.inMemoryCache.length - 1].entryHash
       : GENESIS_PREV_HASH;
 
-    const safeMetadata = redactSensitiveMetadata(record.metadata || {});
+    // Centralized sanitization boundary BEFORE canonical payload, hashing, signing, caching, or disk write
+    const sanitized = sanitizeAuditInput(record, 'Node Express Server');
 
-    const canonicalPayload = {
+    const canonicalPayload = buildCanonicalAuditPayload({
       sequenceNumber: seq,
       previousEntryHash: prevHash,
       timestamp: now,
-      actor: record.actor,
-      actorRole: record.actorRole,
-      action: record.action,
-      target: record.target,
-      result: record.result,
-      details: record.details,
-      tenantId: record.tenantId || 'global',
-      outcome: record.outcome || (record.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-      redactedMetadata: safeMetadata
-    };
+      actor: sanitized.actor,
+      actorRole: sanitized.actorRole,
+      action: sanitized.action,
+      target: sanitized.target,
+      result: sanitized.result,
+      details: sanitized.details,
+      tenantId: sanitized.tenantId,
+      outcome: sanitized.outcome,
+      redactedMetadata: sanitized.redactedMetadata
+    });
 
     const canonicalStr = canonicalDeterministicStringify(canonicalPayload);
     const entryHash = this.computeSha256(canonicalStr);
     const secret = getAuditSigningKey();
     const signature = this.computeHmac(secret, entryHash);
 
+    // Explicit allowlisted construction — NEVER spread raw caller `record`
     const entry: EnterpriseAuditEvent = {
-      ...record,
       id,
       timestamp: now,
       sequenceNumber: seq,
       previousEntryHash: prevHash,
       entryHash,
       signature,
-      actorId: record.actorId || record.actor,
-      resourceType: record.resourceType || 'general',
-      resourceId: record.resourceId || record.target,
-      outcome: record.outcome || (record.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-      reason: record.reason || record.details,
-      correlationId: record.correlationId || `corr_${id}`,
-      redactedMetadata: safeMetadata,
-      ipAddress: record.ipAddress || '127.0.0.1',
-      deviceMetadata: record.deviceMetadata || 'Node Express Server'
+      actor: sanitized.actor,
+      actorRole: sanitized.actorRole,
+      action: sanitized.action,
+      target: sanitized.target,
+      result: sanitized.result,
+      details: sanitized.details,
+      tenantId: sanitized.tenantId,
+      tenantSchoolName: sanitized.tenantSchoolName,
+      actorId: sanitized.actorId,
+      resourceType: sanitized.resourceType,
+      resourceId: sanitized.resourceId,
+      outcome: sanitized.outcome,
+      reason: sanitized.reason,
+      correlationId: sanitized.correlationId || `corr_${id}`,
+      redactedMetadata: sanitized.redactedMetadata,
+      ipAddress: sanitized.ipAddress,
+      deviceMetadata: sanitized.deviceMetadata
     };
 
-    // 1. Append-only write to durable disk file
-    fs.appendFileSync(LEDGER_STREAM_FILE, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    // 1. Append-only write to local dev disk file
+    fs.appendFileSync(this.streamFile, JSON.stringify(entry) + '\n', { mode: 0o600 });
 
     // 2. Add to in-memory verified cache
     this.inMemoryCache.push(entry);
 
-    // 3. Periodic checkpoint creation (every CHECKPOINT_INTERVAL events)
-    if (seq % CHECKPOINT_INTERVAL === 0) {
-      const start = seq - CHECKPOINT_INTERVAL + 1;
+    // 3. Periodic checkpoint creation (every checkpointInterval events)
+    if (seq % this.checkpointInterval === 0) {
+      const start = Math.max(1, seq - this.checkpointInterval + 1);
       this.createSignedCheckpoint(start, seq, entryHash);
     }
 
-    return entry;
+    return sanitizeAuditEventForExport(entry);
+  }
+
+  /**
+   * Authoritative async write. In PostgreSQL mode, commits transactionally with advisory +
+   * row locking and returns the exact committed event with authoritative sequence & hash.
+   */
+  public async logPlatformActionAsync(record: AuditLogOptions): Promise<EnterpriseAuditEvent> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      const committed = await this.postgresRepository.appendEvent(record);
+      this.cacheCommittedEvent(committed);
+      return committed;
+    }
+    return this.logPlatformAction(record);
+  }
+
+  /**
+   * Awaits any in-flight durable writes triggered via legacy synchronous `logPlatformAction()`.
+   */
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
   }
 
   public getAuditRecords(tenantId?: string): EnterpriseAuditEvent[] {
-    if (!this.isInitialized) this.initializeLedger();
-    const list = [...this.inMemoryCache].reverse();
+    if (!this.isInitialized && !this.postgresRepository) this.initializeLedger();
+    const list = [...this.inMemoryCache].reverse().map(sanitizeAuditEventForExport);
     if (tenantId) {
       return list.filter(r => r.tenantId?.toLowerCase() === tenantId.toLowerCase());
     }
     return list;
   }
 
-  public queryAuditEvents(filters: {
-    tenantId?: string;
-    actor?: string;
-    action?: string;
-    startDate?: string;
-    endDate?: string;
-    limit?: number;
-  }): EnterpriseAuditEvent[] {
-    if (!this.isInitialized) this.initializeLedger();
+  public async getAuditRecordsAsync(tenantId?: string): Promise<EnterpriseAuditEvent[]> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      return this.postgresRepository.getAuditRecords(tenantId);
+    }
+    return this.getAuditRecords(tenantId);
+  }
+
+  public queryAuditEvents(filters: AuditQueryFilters): EnterpriseAuditEvent[] {
+    if (!this.isInitialized && !this.postgresRepository) this.initializeLedger();
     let results = [...this.inMemoryCache].reverse();
 
     if (filters.tenantId) {
@@ -285,23 +528,97 @@ export class ServerAuditLedger implements IServerAuditBackend {
       results = results.slice(0, filters.limit);
     }
 
-    return results;
+    return results.map(sanitizeAuditEventForExport);
+  }
+
+  public async queryAuditEventsAsync(filters: AuditQueryFilters = {}): Promise<EnterpriseAuditEvent[]> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      return this.postgresRepository.queryAuditEvents(filters);
+    }
+    return this.queryAuditEvents(filters);
   }
 
   public verifyLedgerIntegrity(): AuditLedgerIntegrityResult {
-    this.initializeLedger();
-
-    if (!fs.existsSync(LEDGER_STREAM_FILE)) {
-      return { isValid: true, totalRecords: 0 };
+    if (this.postgresRepository) {
+      // Synchronous verification cannot query PostgreSQL; direct callers to async method.
+      // Return verifiable local-cache status if populated, or require async verification.
+      return {
+        isValid: this.lastDurableWriteError === null,
+        totalRecords: this.inMemoryCache.length,
+        ...(this.inMemoryCache.length > 0
+          ? { lastVerifiedHash: this.inMemoryCache[this.inMemoryCache.length - 1].entryHash }
+          : {}),
+        ...(this.lastDurableWriteError
+          ? { reason: `Durable audit write error: ${this.lastDurableWriteError.message}` }
+          : {})
+      };
     }
 
-    const lines = fs.readFileSync(LEDGER_STREAM_FILE, 'utf8').split('\n').filter(Boolean);
+    this.initializeLedger();
+
+    const lines = fs.existsSync(this.streamFile)
+      ? fs.readFileSync(this.streamFile, 'utf8').split('\n').filter(Boolean)
+      : [];
+
+    const secret = getAuditSigningKey();
+    const liveLoaded = loadCheckpointsFromDirectory(this.checkpointsDir);
+    const archiveLoaded = loadCheckpointsFromDirectory(this.archiveDir);
+    const parseOrIncompleteFailures = [...liveLoaded.failures, ...archiveLoaded.failures];
+
     if (lines.length === 0) {
-      return { isValid: true, totalRecords: 0 };
+      if (
+        liveLoaded.checkpoints.length > 0 ||
+        archiveLoaded.checkpoints.length > 0 ||
+        parseOrIncompleteFailures.length > 0
+      ) {
+        const emptyCheckpointVerification = verifyAuditCheckpointsSync(
+          {
+            totalEvents: 0,
+            eventHashBySequence: new Map(),
+            checkpoints: liveLoaded.checkpoints,
+            archiveCheckpoints: archiveLoaded.checkpoints,
+            parseOrIncompleteFailures,
+            checkpointInterval: this.checkpointInterval,
+            includeGenesisCheckpoint: true
+          },
+          (_cp, canonicalManifest) => {
+            const expectedSig = this.computeHmac(secret, canonicalManifest);
+            return this.safeCompare(_cp.signature, expectedSig)
+              ? { valid: true }
+              : { valid: false, reason: 'HMAC-SHA256 checkpoint signature mismatch.' };
+          }
+        );
+        if (!emptyCheckpointVerification.isValid) {
+          return {
+            isValid: false,
+            totalRecords: 0,
+            corruptedAtSequence: emptyCheckpointVerification.corruptedAtSequence,
+            corruptedCheckpointId: emptyCheckpointVerification.corruptedCheckpointId,
+            failureCode: emptyCheckpointVerification.failureCode,
+            reason: emptyCheckpointVerification.reason,
+            checkpointVerification: emptyCheckpointVerification
+          };
+        }
+      }
+      return {
+        isValid: true,
+        totalRecords: 0,
+        lastCheckpointSequence: 0,
+        checkpointVerification: {
+          isValid: true,
+          totalCheckpoints: 0,
+          expectedCheckpointCount: 0,
+          verifiedCheckpointCount: 0,
+          expectedCheckpointSequences: [],
+          missingCheckpointSequences: [],
+          highestVerifiedCheckpointSequence: 0
+        }
+      };
     }
 
     let expectedPrevHash = GENESIS_PREV_HASH;
-    const secret = getAuditSigningKey();
+    const hashBySequence = new Map<number, string>();
 
     for (let i = 0; i < lines.length; i++) {
       let entry: EnterpriseAuditEvent;
@@ -312,6 +629,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: i + 1,
+          failureCode: 'EVENT_PARSE_ERROR',
           reason: `Unparseable JSON entry at line ${i + 1}: ${err.message}`
         };
       }
@@ -322,6 +640,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: entry.sequenceNumber,
+          failureCode: 'EVENT_SEQUENCE_BROKEN',
           reason: `Broken sequence ordering at record ${i + 1}. Expected sequence ${i + 1} but found ${entry.sequenceNumber}. (Record deletion or reordering detected)`
         };
       }
@@ -332,12 +651,13 @@ export class ServerAuditLedger implements IServerAuditBackend {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: entry.sequenceNumber,
+          failureCode: 'EVENT_HASH_POINTER_MISMATCH',
           reason: `Hash pointer mismatch at sequence ${entry.sequenceNumber}. Stored previousEntryHash does not match computed preceding block hash.`
         };
       }
 
       // Check 3: Cryptographic SHA-256 payload integrity
-      const canonicalPayload = {
+      const canonicalPayload = buildCanonicalAuditPayload({
         sequenceNumber: entry.sequenceNumber,
         previousEntryHash: entry.previousEntryHash,
         timestamp: entry.timestamp,
@@ -347,10 +667,10 @@ export class ServerAuditLedger implements IServerAuditBackend {
         target: entry.target,
         result: entry.result,
         details: entry.details,
-        tenantId: entry.tenantId || 'global',
-        outcome: entry.outcome || (entry.result === 'SUCCESS' ? 'SUCCESS' : 'FAILURE'),
-        redactedMetadata: entry.redactedMetadata || {}
-      };
+        tenantId: entry.tenantId,
+        outcome: entry.outcome,
+        redactedMetadata: entry.redactedMetadata
+      });
 
       const calculatedHash = this.computeSha256(canonicalDeterministicStringify(canonicalPayload));
       if (calculatedHash !== entry.entryHash) {
@@ -358,6 +678,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: entry.sequenceNumber,
+          failureCode: 'EVENT_PAYLOAD_TAMPERED',
           reason: `Payload tamper detected at sequence ${entry.sequenceNumber}. Recalculated SHA-256 (${calculatedHash}) does not match stored hash (${entry.entryHash}).`
         };
       }
@@ -369,28 +690,107 @@ export class ServerAuditLedger implements IServerAuditBackend {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: entry.sequenceNumber,
+          failureCode: 'EVENT_SIGNATURE_INVALID',
           reason: `Cryptographic HMAC-SHA256 signature verification failed at sequence ${entry.sequenceNumber}. Unauthorized entry signature forgery detected.`
         };
       }
 
+      hashBySequence.set(entry.sequenceNumber, entry.entryHash);
       expectedPrevHash = entry.entryHash;
+    }
+
+    // Check 5: Comprehensive cryptographic & structural checkpoint verification (live + archive)
+    const checkpointVerification = verifyAuditCheckpointsSync(
+      {
+        totalEvents: lines.length,
+        eventHashBySequence: hashBySequence,
+        checkpoints: liveLoaded.checkpoints,
+        archiveCheckpoints: archiveLoaded.checkpoints,
+        parseOrIncompleteFailures,
+        checkpointInterval: this.checkpointInterval,
+        includeGenesisCheckpoint: true
+      },
+      (cp, canonicalManifest) => {
+        const expectedSig = this.computeHmac(secret, canonicalManifest);
+        return this.safeCompare(cp.signature, expectedSig)
+          ? { valid: true }
+          : { valid: false, reason: 'HMAC-SHA256 checkpoint signature mismatch.' };
+      }
+    );
+
+    if (!checkpointVerification.isValid) {
+      return {
+        isValid: false,
+        totalRecords: lines.length,
+        corruptedAtSequence: checkpointVerification.corruptedAtSequence,
+        corruptedCheckpointId: checkpointVerification.corruptedCheckpointId,
+        failureCode: checkpointVerification.failureCode,
+        reason: checkpointVerification.reason,
+        checkpointVerification
+      };
     }
 
     return {
       isValid: true,
       totalRecords: lines.length,
       lastVerifiedHash: expectedPrevHash,
-      lastCheckpointSequence: Math.floor(lines.length / CHECKPOINT_INTERVAL) * CHECKPOINT_INTERVAL
+      lastCheckpointSequence: checkpointVerification.highestVerifiedCheckpointSequence,
+      checkpointVerification
     };
+  }
+
+  /**
+   * Safely cleans up leftover `.tmp.` files from interrupted local checkpoint writes
+   * without altering or deleting any committed `.json` checkpoint files, and reports
+   * any expected checkpoint sequences still missing after cleanup.
+   */
+  public recoverInterruptedCheckpointWrites(): {
+    removedTempFiles: string[];
+    missingCheckpointSequences: number[];
+  } {
+    if (this.postgresRepository) {
+      return { removedTempFiles: [], missingCheckpointSequences: [] };
+    }
+    const removedTempFiles: string[] = [];
+    for (const dir of [this.checkpointsDir, this.archiveDir]) {
+      if (!fs.existsSync(dir)) continue;
+      for (const filename of fs.readdirSync(dir)) {
+        if (filename.includes('.tmp.')) {
+          const fullPath = path.join(dir, filename);
+          fs.unlinkSync(fullPath);
+          removedTempFiles.push(filename);
+        }
+      }
+    }
+
+    const totalEvents = fs.existsSync(this.streamFile)
+      ? fs.readFileSync(this.streamFile, 'utf8').split('\n').filter(Boolean).length
+      : 0;
+    const expectedSpecs = computeExpectedCheckpointSpecs(totalEvents, this.checkpointInterval, true);
+    const liveLoaded = loadCheckpointsFromDirectory(this.checkpointsDir);
+    const presentEndSequences = new Set(liveLoaded.checkpoints.map(c => c.endSequence));
+    const missingCheckpointSequences = expectedSpecs
+      .map(s => s.endSequence)
+      .filter(seq => !presentEndSequences.has(seq));
+
+    return { removedTempFiles, missingCheckpointSequences };
+  }
+
+  public async verifyLedgerIntegrityAsync(): Promise<AuditLedgerIntegrityResult> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      return this.postgresRepository.verifyLedgerIntegrity();
+    }
+    return this.verifyLedgerIntegrity();
   }
 
   public getCheckpoints(): AuditCheckpoint[] {
     const list: AuditCheckpoint[] = [];
-    if (!fs.existsSync(CHECKPOINTS_DIR)) return list;
-    const files = fs.readdirSync(CHECKPOINTS_DIR).filter(f => f.endsWith('.json'));
+    if (!fs.existsSync(this.checkpointsDir)) return list;
+    const files = fs.readdirSync(this.checkpointsDir).filter(f => f.endsWith('.json'));
     for (const f of files) {
       try {
-        const raw = fs.readFileSync(path.join(CHECKPOINTS_DIR, f), 'utf8');
+        const raw = fs.readFileSync(path.join(this.checkpointsDir, f), 'utf8');
         list.push(JSON.parse(raw));
       } catch {
         // ignore malformed
@@ -399,25 +799,33 @@ export class ServerAuditLedger implements IServerAuditBackend {
     return list.sort((a, b) => b.endSequence - a.endSequence);
   }
 
+  public async getCheckpointsAsync(): Promise<AuditCheckpoint[]> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      return this.postgresRepository.getCheckpoints();
+    }
+    return this.getCheckpoints();
+  }
+
   public exportAuditReport(tenantId?: string, format: 'json' | 'csv' = 'json'): string {
-    const events = this.queryAuditEvents({ tenantId });
+    const events = this.queryAuditEvents({ tenantId }).map(sanitizeAuditEventForExport);
     const integrity = this.verifyLedgerIntegrity();
 
     if (format === 'csv') {
       const headers = ['Sequence', 'ID', 'Timestamp', 'Actor', 'Role', 'Tenant', 'Action', 'Target', 'Result', 'Outcome', 'SHA256_Hash', 'Signature'];
       const rows = events.map(e => [
         e.sequenceNumber,
-        `"${e.id}"`,
-        `"${e.timestamp}"`,
-        `"${(e.actor || '').replace(/"/g, '""')}"`,
-        `"${e.actorRole || ''}"`,
-        `"${e.tenantId || ''}"`,
-        `"${e.action}"`,
-        `"${(e.target || '').replace(/"/g, '""')}"`,
-        `"${e.result}"`,
-        `"${e.outcome || ''}"`,
-        `"${e.entryHash}"`,
-        `"${e.signature}"`
+        escapeCsvAuditCell(e.id, false),
+        escapeCsvAuditCell(e.timestamp, false),
+        escapeCsvAuditCell(e.actor),
+        escapeCsvAuditCell(e.actorRole),
+        escapeCsvAuditCell(e.tenantId || ''),
+        escapeCsvAuditCell(e.action),
+        escapeCsvAuditCell(e.target),
+        escapeCsvAuditCell(e.result),
+        escapeCsvAuditCell(e.outcome || ''),
+        escapeCsvAuditCell(e.entryHash, false),
+        escapeCsvAuditCell(e.signature, false)
       ]);
       return [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
     }
@@ -425,25 +833,42 @@ export class ServerAuditLedger implements IServerAuditBackend {
     return JSON.stringify({
       exportTimestamp: new Date().toISOString(),
       tenantScope: tenantId || 'ALL_TENANTS',
+      storageBackend: this.getStorageMode(),
       totalRecords: events.length,
       cryptographicChainIntegrity: integrity,
       records: events
     }, null, 2);
   }
 
+  public async exportAuditReportAsync(
+    tenantId?: string,
+    format: 'json' | 'csv' = 'json'
+  ): Promise<string> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+      return this.postgresRepository.exportAuditReport(tenantId, format);
+    }
+    return this.exportAuditReport(tenantId, format);
+  }
+
   /**
-   * For automated testing only: drops ledger and checkpoints
+   * For automated testing only: drops local file-backed ledger and checkpoints
    */
   public resetLedgerForTesting(): void {
+    if (this.postgresRepository) {
+      this.inMemoryCache = [];
+      this.lastDurableWriteError = null;
+      return;
+    }
     try {
-      if (fs.existsSync(LEDGER_STREAM_FILE)) fs.unlinkSync(LEDGER_STREAM_FILE);
-      if (fs.existsSync(CHECKPOINTS_DIR)) {
-        const files = fs.readdirSync(CHECKPOINTS_DIR);
-        for (const f of files) fs.unlinkSync(path.join(CHECKPOINTS_DIR, f));
+      if (fs.existsSync(this.streamFile)) fs.unlinkSync(this.streamFile);
+      if (fs.existsSync(this.checkpointsDir)) {
+        const files = fs.readdirSync(this.checkpointsDir);
+        for (const f of files) fs.unlinkSync(path.join(this.checkpointsDir, f));
       }
-      if (fs.existsSync(ARCHIVE_DIR)) {
-        const files = fs.readdirSync(ARCHIVE_DIR);
-        for (const f of files) fs.unlinkSync(path.join(ARCHIVE_DIR, f));
+      if (fs.existsSync(this.archiveDir)) {
+        const files = fs.readdirSync(this.archiveDir);
+        for (const f of files) fs.unlinkSync(path.join(this.archiveDir, f));
       }
     } catch {
       // ignore

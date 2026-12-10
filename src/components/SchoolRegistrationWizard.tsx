@@ -1,11 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import type {
+  ApplicationTemplateRecord,
+  ProvisioningWorkflowStepRecord,
   SchoolProvisioningOperationResponse,
   SchoolProvisioningConfirmation,
   SchoolProvisioningRequest
 } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { INITIAL_REGISTERED_APPLICATIONS, INITIAL_REGISTERED_FEATURES } from '../data/applicationRegistryData';
+import { buildApplicationInstanceConfiguration } from '../data/applicationInstanceConfiguration';
+import {
+  MESSAGING_GATEWAY_FEATURE_TEMPLATE,
+  defaultMessagingGatewaySettings,
+  validateMessagingGatewaySettings,
+  type MessagingGatewayAuthPolicy,
+  type MessagingGatewayChannel,
+  type MessagingGatewayTemplateSettings
+} from '../data/messagingGatewayFeatureTemplate';
+import {
+  getSevenFeatureTemplate,
+  validateSevenFeatureConfiguration
+} from '../data/sevenFeatureTemplates';
 
 interface SchoolRegistrationWizardProps {
   isOpen: boolean;
@@ -100,18 +115,42 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [error, setError] = useState('');
   const [result, setResult] = useState<SchoolProvisioningConfirmation | null>(null);
   const [operation, setOperation] = useState<SchoolProvisioningOperationResponse | null>(null);
+  const [workflowSteps, setWorkflowSteps] = useState<ProvisioningWorkflowStepRecord[]>([]);
+  const [templates, setTemplates] = useState<ApplicationTemplateRecord[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState('school-standard');
+  const [messagingSettings, setMessagingSettings] = useState<MessagingGatewayTemplateSettings>(() =>
+    defaultMessagingGatewaySettings()
+  );
+  const [centralAiGatewaySelected, setCentralAiGatewaySelected] = useState(false);
+  const [questionBankAiEnabled, setQuestionBankAiEnabled] = useState(false);
+  const [questionBankCbtEnabled, setQuestionBankCbtEnabled] = useState(false);
+  const [lessonPlanAiDraftingEnabled, setLessonPlanAiDraftingEnabled] = useState(false);
+  const [analyticsCsvExportEnabled, setAnalyticsCsvExportEnabled] = useState(true);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
   useEffect(() => {
     if (!isOpen || !unifiedApiClient.isAuthenticated('control_plane')) return;
+    unifiedApiClient.getApplicationTemplates({ provisionable: true })
+      .then(list => {
+        setTemplates(list);
+        if (list.length > 0 && !list.some(t => t.templateId === selectedTemplateId)) {
+          setSelectedTemplateId(list[0].templateId);
+        }
+      })
+      .catch(() => {});
+
     const operationId = new URLSearchParams(window.location.search).get('provisioning_operation');
     if (!operationId) return;
     setStep(5);
     setIsSubmitting(true);
-    unifiedApiClient.getSchoolProvisioningOperation(operationId)
-      .then(record => {
+    Promise.all([
+      unifiedApiClient.getSchoolProvisioningOperation(operationId),
+      unifiedApiClient.getProvisioningWorkflowSteps(operationId).catch(() => [] as ProvisioningWorkflowStepRecord[])
+    ])
+      .then(([record, steps]) => {
         setOperation(record);
         setResult(record.provisioning || null);
+        setWorkflowSteps(steps);
       })
       .catch(error => setError(getErrorDetails(error).message))
       .finally(() => setIsSubmitting(false));
@@ -137,15 +176,118 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     }
   };
 
+  const activeTemplate = templates.find(t => t.templateId === selectedTemplateId);
+  const messagingEnabled = selectedFeatures.includes(MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId);
+  const aiAdvisorEnabled = selectedFeatures.includes('ai_curriculum_advisor');
+  const questionBankEnabled = selectedFeatures.includes('feat_question_bank');
+  const lessonPlanningEnabled = selectedFeatures.includes('feat_lesson_planning_approval');
+  const teacherDeliveryEnabled = selectedFeatures.includes('feat_teacher_delivery_tracking');
+  const academicAnalyticsEnabled = selectedFeatures.includes('feat_academic_analytics');
+  const centralAiGatewayRequired =
+    aiAdvisorEnabled ||
+    (questionBankEnabled && questionBankAiEnabled) ||
+    (lessonPlanningEnabled && lessonPlanAiDraftingEnabled);
+  const centralAiGatewayActive = centralAiGatewayRequired || centralAiGatewaySelected;
+
+  const messagingSettingsValidation = messagingEnabled
+    ? validateMessagingGatewaySettings(messagingSettings)
+    : { valid: true, errors: [] as string[] };
+
+  const updateMessagingSettings = (patch: Partial<MessagingGatewayTemplateSettings>) => {
+    setMessagingSettings(previous => {
+      const next: MessagingGatewayTemplateSettings = { ...previous, ...patch };
+      const channels = new Set<MessagingGatewayChannel>(['email']);
+      if (next.smsEnabled) channels.add('sms');
+      if (next.whatsappEnabled) channels.add('whatsapp');
+      const permittedChannels = Array.from(channels);
+      const preferredChannel = permittedChannels.includes(next.preferredChannel)
+        ? next.preferredChannel
+        : (next.smsEnabled ? 'sms' : next.whatsappEnabled ? 'whatsapp' : 'email');
+      return {
+        ...next,
+        permittedChannels,
+        preferredChannel
+      };
+    });
+  };
+
+  let builtApplicationConfiguration: SchoolProvisioningRequest['applicationConfiguration'] | undefined;
+  let configurationBuildError = '';
+  const selectedSharedServices: string[] = [];
+  if (messagingEnabled) selectedSharedServices.push(MESSAGING_GATEWAY_FEATURE_TEMPLATE.centralServiceId);
+  if (centralAiGatewayActive) selectedSharedServices.push('central_ai_gateway');
+
+  const sevenFeatureConfigEntries: Record<string, { templateId: string; templateVersion: string; settings: Record<string, unknown> }> = {};
+  for (const fid of selectedFeatures) {
+    const sevenTpl = getSevenFeatureTemplate(fid);
+    if (!sevenTpl || sevenTpl.featureId === 'central_ai_gateway') continue;
+    const settings: Record<string, unknown> = { ...sevenTpl.defaultSettings };
+    if (fid === 'feat_question_bank') {
+      settings.enableAiQuestionGeneration = questionBankAiEnabled;
+      settings.enableCbtIntegration = questionBankCbtEnabled;
+    } else if (fid === 'feat_lesson_planning_approval') {
+      settings.enableAiDrafting = lessonPlanAiDraftingEnabled;
+    } else if (fid === 'feat_academic_analytics') {
+      settings.enableCsvExport = analyticsCsvExportEnabled;
+    }
+    const validation = validateSevenFeatureConfiguration(fid, settings);
+    if (!validation.valid) {
+      configurationBuildError = `${fid}: ${validation.errors.join(' ')}`;
+    } else {
+      sevenFeatureConfigEntries[fid] = {
+        templateId: sevenTpl.templateId,
+        templateVersion: sevenTpl.templateVersion,
+        settings: validation.settings ?? settings
+      };
+    }
+  }
+
+  const shouldBuildConfig =
+    messagingEnabled ||
+    centralAiGatewayActive ||
+    Object.keys(sevenFeatureConfigEntries).length > 0;
+
+  if (shouldBuildConfig && !configurationBuildError) {
+    if (messagingEnabled && !messagingSettingsValidation.valid) {
+      configurationBuildError = messagingSettingsValidation.errors.join(' ');
+    } else {
+      try {
+        builtApplicationConfiguration = buildApplicationInstanceConfiguration({
+          applicationId,
+          templateId: activeTemplate?.templateId || 'school-standard',
+          templateVersion: activeTemplate?.templateVersion || '1',
+          enabledCapabilities: selectedFeatures,
+          centralServiceDependencies: [...new Set(selectedSharedServices)],
+          deploymentArchitecture: 'shared_database',
+          featureConfigurations: {
+            ...sevenFeatureConfigEntries,
+            ...(messagingEnabled
+              ? {
+                  [MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId]: {
+                    templateId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateId,
+                    templateVersion: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateVersion,
+                    settings: messagingSettingsValidation.settings ?? messagingSettings
+                  }
+                }
+              : {})
+          }
+        });
+      } catch (err) {
+        configurationBuildError = err instanceof Error ? err.message : 'Feature configuration is invalid.';
+      }
+    }
+  }
+
   const payload: SchoolProvisioningRequest = {
     school,
     configuration,
     administrator,
     applicationId,
     architecture: 'shared_database',
-    templateId: 'school-standard',
-    templateVersion: '1',
+    templateId: activeTemplate?.templateId || 'school-standard',
+    templateVersion: activeTemplate?.templateVersion || '1',
     enabledFeatures: selectedFeatures,
+    ...(builtApplicationConfiguration ? { applicationConfiguration: builtApplicationConfiguration } : {}),
     commercial: {
       commercialModel,
       planReference,
@@ -177,7 +319,12 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       window.history.replaceState(null, '', url);
       setIdempotencyKey(newIdempotencyKey());
       try {
-        setOperation(await unifiedApiClient.getSchoolProvisioningOperation(confirmation.operationId));
+        const [op, steps] = await Promise.all([
+          unifiedApiClient.getSchoolProvisioningOperation(confirmation.operationId),
+          unifiedApiClient.getProvisioningWorkflowSteps(confirmation.operationId).catch(() => [] as ProvisioningWorkflowStepRecord[])
+        ]);
+        setOperation(op);
+        setWorkflowSteps(steps);
       } catch {
         setError('School state was saved, but status refresh is temporarily unavailable.');
       }
@@ -210,9 +357,13 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     setIsSubmitting(true);
     setError('');
     try {
-      const refreshed = await unifiedApiClient.getSchoolProvisioningOperation(operationId);
+      const [refreshed, steps] = await Promise.all([
+        unifiedApiClient.getSchoolProvisioningOperation(operationId),
+        unifiedApiClient.getProvisioningWorkflowSteps(operationId).catch(() => [] as ProvisioningWorkflowStepRecord[])
+      ]);
       setOperation(refreshed);
       setResult(refreshed.provisioning || null);
+      setWorkflowSteps(steps);
     } catch (requestError) {
       setError(getErrorDetails(requestError).message);
     } finally {
@@ -229,6 +380,8 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       const refreshed = await unifiedApiClient.retrySchoolProvisioning(operationId);
       setOperation(refreshed);
       setResult(refreshed.provisioning || null);
+      const steps = await unifiedApiClient.getProvisioningWorkflowSteps(operationId).catch(() => [] as ProvisioningWorkflowStepRecord[]);
+      setWorkflowSteps(steps);
     } catch (requestError) {
       const details = getErrorDetails(requestError);
       setError(details.message);
@@ -342,32 +495,305 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 )}
               </select>
             </label>
-            <div className="sm:col-span-2 rounded-xl border border-slate-700 p-4">
-              <h3 className="font-semibold text-white">Production-approved features</h3>
-              <p className="mb-3 mt-1 text-xs text-slate-400">
-                Only registry capabilities marked provisionable and production-approved are selectable. The shared PostgreSQL architecture is used; no dedicated cloud resources are created.
-              </p>
-              <div className="space-y-2">
+            {templates.length > 0 && (
+              <label className="block text-sm text-slate-300">
+                <span className="mb-1.5 block">Provisionable application template (PostgreSQL catalog)</span>
+                <select
+                  value={selectedTemplateId}
+                  onChange={event => {
+                    const nextId = event.target.value;
+                    setSelectedTemplateId(nextId);
+                    const matched = templates.find(t => t.templateId === nextId);
+                    if (matched?.defaultFeatures?.length) {
+                      setSelectedFeatures(matched.defaultFeatures);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5"
+                >
+                  {templates.map(tpl => (
+                    <option key={`${tpl.templateId}-${tpl.templateVersion}`} value={tpl.templateId}>
+                      {tpl.displayName} (v{tpl.templateVersion} • {tpl.category})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="sm:col-span-2 rounded-xl border border-slate-700 p-4 space-y-4">
+              <div>
+                <h3 className="font-semibold text-white">Production-approved features</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Only registry capabilities marked provisionable and production-approved are selectable. Mandatory dependencies are enforced automatically; optional/conditional dependencies are disclosed below.
+                </p>
+              </div>
+              <div className="space-y-2.5">
                 {INITIAL_REGISTERED_FEATURES.filter(feature =>
                   feature.applicationAssociation === applicationId &&
                   feature.readiness?.includes('provisionable') &&
                   feature.readiness.includes('production_approved')
-                ).map(feature => (
-                  <label key={feature.featureId} className="flex items-start gap-3 text-sm text-slate-200">
+                ).map(feature => {
+                  const sevenTpl = getSevenFeatureTemplate(feature.featureId);
+                  return (
+                    <label key={feature.featureId} className="flex items-start gap-3 text-sm text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={selectedFeatures.includes(feature.featureId)}
+                        onChange={event => {
+                          const checked = event.target.checked;
+                          setSelectedFeatures(previous => {
+                            if (checked) {
+                              const next = new Set([...previous, feature.featureId]);
+                              if (sevenTpl) {
+                                for (const edge of sevenTpl.dependencyEdges) {
+                                  if (edge.type === 'mandatory' && edge.targetKind === 'feature') {
+                                    next.add(edge.targetId);
+                                  }
+                                }
+                              }
+                              return Array.from(next);
+                            }
+                            return previous.filter(id => id !== feature.featureId);
+                          });
+                        }}
+                      />
+                      <span className="flex-1">
+                        <span className="font-medium text-white">{feature.name}</span>
+                        <span className="ml-2 font-mono text-xs text-slate-500">{feature.featureId}</span>
+                        {sevenTpl && (
+                          <span className="mt-0.5 block text-[11px] text-slate-400">
+                            Template {sevenTpl.templateId}@{sevenTpl.templateVersion}
+                            {sevenTpl.dependencyEdges.some(e => e.targetId === 'central_ai_gateway')
+                              ? ` · ${sevenTpl.dependencyEdges.find(e => e.targetId === 'central_ai_gateway')?.type === 'mandatory' ? 'Requires' : 'Optional'} central_ai_gateway`
+                              : ''}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Central Shared Platform Service Dependencies */}
+              <div className="border-t border-slate-800 pt-3 space-y-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Central Shared Platform Services (Curriculum Server)
+                </h4>
+                <label className="flex items-start gap-3 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={centralAiGatewayActive}
+                    disabled={centralAiGatewayRequired}
+                    onChange={event => setCentralAiGatewaySelected(event.target.checked)}
+                  />
+                  <span>
+                    <strong className="text-white">Central AI Gateway</strong>{' '}
+                    <span className="font-mono text-slate-500">central_ai_gateway</span>
+                    <span className="block text-slate-400">
+                      {centralAiGatewayRequired
+                        ? 'Auto-bound (mandatory for AI Curriculum Advisor or enabled AI generation features). Provider API keys remain strictly server-side.'
+                        : 'Optional shared AI routing, quota enforcement, and Gemini gateway service owned by Curriculum Server.'}
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              {/* Conditional Feature Settings */}
+              {(questionBankEnabled || lessonPlanningEnabled || academicAnalyticsEnabled) && (
+                <div className="border-t border-slate-800 pt-3 space-y-2 text-xs text-slate-300">
+                  <h4 className="font-semibold uppercase tracking-wider text-slate-300">
+                    Independent Feature Options
+                  </h4>
+                  {questionBankEnabled && (
+                    <div className="flex flex-wrap gap-4">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={questionBankAiEnabled}
+                          onChange={e => setQuestionBankAiEnabled(e.target.checked)}
+                        />
+                        <span>Question Bank: Enable AI generation (binds central_ai_gateway)</span>
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={questionBankCbtEnabled}
+                          onChange={e => setQuestionBankCbtEnabled(e.target.checked)}
+                        />
+                        <span>Question Bank: Enable optional CBT delivery link</span>
+                      </label>
+                    </div>
+                  )}
+                  {lessonPlanningEnabled && (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={lessonPlanAiDraftingEnabled}
+                        onChange={e => setLessonPlanAiDraftingEnabled(e.target.checked)}
+                      />
+                      <span>Lesson Planning: Enable AI drafting assistant (binds central_ai_gateway)</span>
+                    </label>
+                  )}
+                  {academicAnalyticsEnabled && (
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={analyticsCsvExportEnabled}
+                          onChange={e => setAnalyticsCsvExportEnabled(e.target.checked)}
+                        />
+                        <span>Academic Analytics: Enable audited CSV/JSON exports</span>
+                      </label>
+                      {(!teacherDeliveryEnabled || !lessonPlanningEnabled) && (
+                        <div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-2.5 text-[11px] text-amber-200">
+                          <strong>Dependency Disclosure (Academic Analytics):</strong>{' '}
+                          {!teacherDeliveryEnabled
+                            ? 'Teacher Delivery Tracking is not selected — syllabus coverage and teacher delivery metrics will transparently report as unavailable rather than showing synthetic data. '
+                            : ''}
+                          {!lessonPlanningEnabled
+                            ? 'Lesson Planning & Approval is not selected — lesson plan approval compliance metrics will be excluded.'
+                            : ''}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {configurationBuildError && !messagingEnabled && (
+                <p role="alert" className="text-xs text-rose-300">{configurationBuildError}</p>
+              )}
+            </div>
+            {messagingEnabled && (
+              <div className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950/60 p-4 space-y-3">
+                <div>
+                  <h3 className="font-semibold text-white">SMS & WhatsApp Communication Gateway Configuration</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Connects this school instance to central_messaging. Provider credentials and webhook secrets stay exclusively in Curriculum Server vault storage.
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 text-xs text-slate-200">
+                  <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
-                      checked={selectedFeatures.includes(feature.featureId)}
-                      onChange={event => setSelectedFeatures(previous =>
-                        event.target.checked
-                          ? [...new Set([...previous, feature.featureId])]
-                          : previous.filter(id => id !== feature.featureId)
-                      )}
+                      checked={messagingSettings.smsEnabled}
+                      onChange={e => updateMessagingSettings({ smsEnabled: e.target.checked })}
                     />
-                    <span>{feature.name}<span className="ml-2 font-mono text-xs text-slate-500">{feature.featureId}</span></span>
+                    <span>Enable SMS delivery</span>
                   </label>
-                ))}
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={messagingSettings.whatsappEnabled}
+                      onChange={e => updateMessagingSettings({ whatsappEnabled: e.target.checked })}
+                    />
+                    <span>Enable WhatsApp delivery</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={messagingSettings.authDeliveryEnabled}
+                      onChange={e => updateMessagingSettings({ authDeliveryEnabled: e.target.checked })}
+                    />
+                    <span>Enable SMS/WhatsApp OTP & MFA</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={messagingSettings.schoolCommsEnabled}
+                      onChange={e => updateMessagingSettings({ schoolCommsEnabled: e.target.checked })}
+                    />
+                    <span>Enable parent/staff school broadcasts</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={messagingSettings.fallbackEnabled}
+                      onChange={e => updateMessagingSettings({ fallbackEnabled: e.target.checked })}
+                    />
+                    <span>Allow explicit secondary failover</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={messagingSettings.shareTenantConfigWithFlow !== false}
+                      onChange={e => updateMessagingSettings({ shareTenantConfigWithFlow: e.target.checked })}
+                    />
+                    <span>Share school config with Curriculum Flow</span>
+                  </label>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 text-sm text-slate-300">
+                  <label className="block">
+                    <span className="mb-1 block text-xs">Preferred channel</span>
+                    <select
+                      value={messagingSettings.preferredChannel}
+                      onChange={e => updateMessagingSettings({ preferredChannel: e.target.value as MessagingGatewayChannel })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    >
+                      {messagingSettings.permittedChannels.map(ch => (
+                        <option key={ch} value={ch}>{ch.toUpperCase()}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs">Auth OTP channel policy</span>
+                    <select
+                      value={messagingSettings.authChannelPolicy}
+                      onChange={e => updateMessagingSettings({ authChannelPolicy: e.target.value as MessagingGatewayAuthPolicy })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    >
+                      {MESSAGING_GATEWAY_FEATURE_TEMPLATE.supportedAuthChannelPolicies.map(policy => (
+                        <option key={policy} value={policy}>{policy}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs">Requested SMS Sender ID (3–11 chars)</span>
+                    <input
+                      type="text"
+                      maxLength={11}
+                      value={messagingSettings.smsSenderName || ''}
+                      placeholder="e.g. CurricFlow"
+                      onChange={e => updateMessagingSettings({ smsSenderName: e.target.value })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs">WhatsApp E.164 Sender (if dedicated)</span>
+                    <input
+                      type="text"
+                      value={messagingSettings.whatsappSenderNumber || ''}
+                      placeholder="+2348000000000"
+                      onChange={e => updateMessagingSettings({ whatsappSenderNumber: e.target.value })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs">Daily quota</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={messagingSettings.dailyQuota ?? 1000}
+                      onChange={e => updateMessagingSettings({ dailyQuota: Math.max(0, Number(e.target.value || 0)) })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white tabular-nums"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs">Monthly quota</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={20000000}
+                      value={messagingSettings.monthlyQuota ?? 20000}
+                      onChange={e => updateMessagingSettings({ monthlyQuota: Math.max(0, Number(e.target.value || 0)) })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white tabular-nums"
+                    />
+                  </label>
+                </div>
+                {configurationBuildError && (
+                  <p role="alert" className="text-xs text-rose-300">{configurationBuildError}</p>
+                )}
               </div>
-            </div>
+            )}
             <h3 className="sm:col-span-2 mt-2 font-semibold text-white">Commercial configuration</h3>
             <label className="block text-sm text-slate-300">
               <span className="mb-1.5 block">Commercial model</span>
@@ -402,6 +828,9 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
               <p className="mt-3 text-slate-300">{configuration.timeZone} · {configuration.currency} · {configuration.language}</p>
               <p className="text-slate-400">{configuration.academicSession} · {configuration.academicTermStructure.map(term => term.name).join(', ')}</p>
               <p className="mt-2 text-slate-300">Slug: {school.slug} · Short name: {school.shortName}</p>
+              <p className="mt-2 text-xs text-emerald-300">
+                Mandatory Authentication Foundation: School Instance Reusable Authentication Template (SIRAT v1.0.0) — isolated school sessions, CMAG OTP, Google OIDC with explicit linking, and Central IAM verification boundary.
+              </p>
               <h3 className="mb-2 mt-4 font-semibold text-white">First administrator</h3>
               <p>{administrator.fullName} · {administrator.email}</p>
               <p className="mt-3 text-slate-400">
@@ -455,6 +884,35 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 <p className="mt-3 text-xs text-amber-300">Requested DNS/TLS configuration is recorded for manual follow-up; no external deployment is claimed.</p>
               )}
               {operation?.error && <p role="alert" className="mt-3 text-sm text-rose-300">{operation.error.code}: {operation.error.message}</p>}
+              {workflowSteps.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-slate-800 space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Persisted provisioning workflow timeline
+                  </h4>
+                  <ol className="space-y-1.5 text-xs">
+                    {workflowSteps.map(wfStep => (
+                      <li
+                        key={wfStep.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2"
+                      >
+                        <span className="text-slate-200">
+                          <span className="font-mono text-slate-400 mr-2">{wfStep.stepOrder}.</span>
+                          {wfStep.stepName}
+                        </span>
+                        <span className={`font-mono uppercase px-2 py-0.5 rounded text-[10px] ${
+                          wfStep.status === 'completed'
+                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                            : wfStep.status === 'failed'
+                            ? 'bg-rose-950 text-rose-300 border border-rose-700'
+                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}>
+                          {wfStep.status}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
             </div>
             {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
             <div className="flex justify-end gap-3">

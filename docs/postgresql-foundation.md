@@ -1,28 +1,123 @@
-# PostgreSQL application foundation
+# PostgreSQL & Supabase Database Architecture Foundation
 
 ## Status and scope
 
-The server-side PostgreSQL driver, configuration validation, pool, transactional repositories, versioned migration runner, tenant RLS policies, readiness checks, and school-instance provisioning repository are implemented in application code. The registration operation durably creates shared-database records and invitation delivery state; application runtime readiness stays pending until an application-specific health check has been recorded. These components do not provision a database or external infrastructure. See [school-instance-provisioning.md](./school-instance-provisioning.md) for API status semantics and deployment requirements.
+**Supabase PostgreSQL** is the intended central production database provider for Curriculum Server, replacing Cloud SQL as the assumed central production database target while preserving full standard PostgreSQL 16+ portability through the existing Node.js `pg` (`PostgresRuntime`) driver.
 
-The root `server.ts` health reporting is truthful, storage/database and student reads no longer expose fixture records, and legacy tenant-sensitive routes fail closed. School registration and administrator access use the PostgreSQL-backed routes documented in `school-instance-provisioning.md`; the first administrator is activated through a one-time email invitation. Server-side token signing requires `CONTROL_PLANE_SECRET`, and browser code cannot mint privileged tokens. Readiness checks database/RLS state and provisioning configuration but does not verify that a configured mail provider will deliver. Resource provisioning, payment verification, MFA, and PIAM remain unavailable. Existing onboarding, lifecycle, audit, academic, and other JSON-backed managers have not all been migrated; those paths are not made PostgreSQL-ready by this foundation and must be moved behind repositories before they can be treated as durable platform state.
+Mandatory architectural boundaries preserved across this adaptation:
 
-## Database and connection settings
+1. **Standard PostgreSQL portability:** All database access uses standard `pg.Pool` (`server/db/postgres.ts`). The Supabase JavaScript client SDK (`@supabase/supabase-js`) is intentionally **not** used for server-side database access.
+2. **Central IAM remains authoritative:** Supabase Auth is **not** enabled or used to replace Curriculum Server Central IAM, platform administrator authorization, or tenant RBAC.
+3. **CS-SCME remains authoritative:** All credential lifecycle management, Secret Manager storage, Cloud KMS envelope encryption, audit logging, and startup hydration remain governed by CS-SCME (`server/scme/*`), persisting durable metadata in Supabase PostgreSQL `control_plane.scme_*` tables.
+4. **School provisioning flexibility preserved:** Both **shared-database tenant isolation** (`shared_schema_isolated` on the central Supabase PostgreSQL cluster) and **standalone/dedicated school database provisioning** (`dedicated_database`, `dedicated_customer_gcp_project`) remain intact in `server/tenantDatabaseProvisioner.ts`, `server/db/schoolProvisioningRepository.ts`, and `server/csiime/*`.
+5. **No live infrastructure provisioned by code:** This repository configures and validates database compatibility; it does not automatically create Supabase projects, Cloud SQL instances, Cloud Run services, Secret Manager secrets, or live schema mutations.
 
-PostgreSQL 15 or later is the supported minimum. No additional extension is required; `gen_random_uuid()` is built into PostgreSQL 13 and later. The intended database name is `curriculum_platform`, with `control_plane` and `curriculum_flow` schemas. The implementation is not GCP-specific and supports an approved external PostgreSQL service.
+## Database provider, TLS, and pooling settings
 
-Set either:
+PostgreSQL 16 or later is required for production. The `pgcrypto` extension is required for HMAC-verified database authorization contexts (`production.verified_authorization_context_kind()`, `production.current_invitation_token_hash()`).
 
-```text
-DATABASE_URL=postgresql://<user>:<password>@<host>:5432/curriculum_platform
+### Provider & pool mode configuration
+
+| Variable | Allowed Values | Default / Purpose |
+| --- | --- | --- |
+| `DATABASE_PROVIDER` | `supabase_postgres`, `standard_postgres`, `cloud_sql_postgres` | Defaults to `supabase_postgres` in production (or when targeting `*.supabase.co` / `*.pooler.supabase.com`), `standard_postgres` locally, or `cloud_sql_postgres` when using `/cloudsql/` sockets. Rejects `/cloudsql/` sockets when `DATABASE_PROVIDER=supabase_postgres`. |
+| `DATABASE_POOL_MODE` | `supavisor_transaction`, `supavisor_session`, `direct` | Production Cloud Run services default to `supavisor_transaction` (`:6543`). Auto-inferred from port `6543`, `?pgbouncer=true`, `?pool_mode=transaction`, or `*.pooler.supabase.com`. |
+| `DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Restricted non-owner application runtime credentials (`curriculum_runtime`). Injected via Secret Manager (`curriculum-postgres-runtime-url`). |
+| `MIGRATION_DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Separate privileged migration/owner role used **exclusively** by controlled migration jobs (`npm run db:migrate`, `scripts/run-migrations.sh`). **Must** use Direct or Supavisor Session pooling (`:5432`) and **must not** match `DATABASE_URL` in production. |
+| `PGSSLMODE` | `verify-full`, `verify-ca`, `require`, `disable` | Defaults to `verify-full`. Production TCP connections strictly reject `disable`. |
+| `PGSSLROOTCERT` / `DATABASE_SSL_CA_CERT` | File path or PEM string | Optional Supabase Root CA certificate bundle for `verify-full` certificate validation (`rejectUnauthorized: true`). |
+| `PG_POOL_MAX` | `1`–`100` | Bounded per-replica pool size (`4` for `unified-backend`, `3` for `curriculum-scme`, `10` default local). |
+| `PG_CONNECTION_TIMEOUT_MS` | `1000`–`60000` | Defaults to `5000` ms. |
+| `PG_IDLE_TIMEOUT_MS` | `1000`–`300000` | Defaults to `30000` ms. |
+| `PG_STATEMENT_TIMEOUT_MS` | `1000`–`300000` | Defaults to `15000` ms (runtime) and `120000` ms (migrations). |
+| `CSTAME_DB_MAX_CONNECTIONS` / `CSTAME_DB_RESERVED_HEADROOM` | Positive integers | Provider-neutral connection budget for CS-TAME (legacy `CSTAME_CLOUD_SQL_*` aliases remain supported). **Operators must confirm exact limits against the selected Supabase plan and Supavisor pooler tier before production launch.** |
+
+### Supavisor transaction pooling compatibility (`:6543`)
+
+Curriculum Server runtime queries are safe for Supavisor transaction pooling (`:6543`):
+- Tenant and control-plane RLS scopes use transaction-local `set_config('app.tenant_id', $1, true)` and `set_config('app.authorization_context', $2, true)` strictly inside explicit `BEGIN ... COMMIT/ROLLBACK` transactions (`server/db/tenantContext.ts`).
+- Application queries do **not** use named prepared statements, session-level `SET`, `LISTEN`/`NOTIFY`, or temporary tables across requests.
+- Migrations (`server/db/migrations.ts`) acquire a session-level `pg_advisory_lock` and therefore **cannot** run over Supavisor transaction pooling (`:6543`). Both `server/db/postgres.ts` (`readMigrationPostgresConfig`), `server/db/migrate.ts`, `scripts/run-migrations.sh`, `server/cfipre/migrationOrchestrationService.ts`, and `deploy/provision-postgresql-databases.sh` fail closed if a migration URL targets port `6543`, `?pool_mode=transaction`, or `?pgbouncer=true`.
+
+### Strict frontend & secret boundary
+
+- `DATABASE_URL`, `MIGRATION_DATABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` must **never** appear in browser/PWA code (`src/`), client bundles, logs, error messages, or health endpoints.
+- Supabase PostgREST (`anon` / `authenticated` Data API) should be disabled or restricted in the Supabase project configuration so all application access flows exclusively through the authenticated Curriculum Server backend (`unified-backend` and internal `curriculum-scme`).
+
+## Controlled migrations (001–081)
+
+Migrations live in `src/db/migrations/` and are executed transactionally in ascending numeric order via `server/db/migrate.ts` (`server/db/migrations.ts`), recording SHA-256 checksums and execution state in `control_plane.schema_migrations`.
+
+### Critical Supabase compatibility migrations (`079`, `080`, and `081`)
+
+On Supabase PostgreSQL, `pgcrypto` is pre-installed in the `extensions` schema rather than `public`. Historical migration `010_verified_database_authorization_context.sql` referenced `public.hmac(...)` with `SET search_path = pg_catalog, public, production, control_plane`, which would cause HMAC RLS checks to fail closed on Supabase.
+
+Forward-only migration **`079_supabase_postgres_pgcrypto_and_rls_compatibility.sql`** resolves this cleanly without mutating applied historical migrations:
+- Recreates all `SECURITY DEFINER` authorization-context and RLS helper functions (`010`, `054`, `064`) with `SET search_path = pg_catalog, public, extensions, production, control_plane` and unqualified `hmac(...)`, resolving `pgcrypto` portably in both Supabase (`extensions`) and standard PostgreSQL (`public`).
+- Adds `production.pgcrypto_hmac_available()` so `/readyz` (`server/db/readiness.ts`) explicitly verifies `pgcrypto` installation and live `hmac()` execution.
+- Preserves exact function signatures, least-privilege `REVOKE ALL / GRANT EXECUTE` boundaries, and Forced RLS policies.
+
+Forward-only migration **`080_cs_scme_durable_transactional_outbox.sql`** eliminates in-process CS-SCME telemetry volatility:
+- Adds `control_plane.scme_persistence_outbox` and `control_plane.scme_dependency_access_dedup` with Forced RLS, `FOR UPDATE SKIP LOCKED` partial indexes, lease-based crash recovery, and delivered-only retention indexing.
+- 100% compatible with Supabase PostgreSQL and Supavisor Transaction Pooling (`:6543`) with zero session-level advisory locks or session state. See `docs/security/CS_SCME_DURABLE_OUTBOX_ARCHITECTURE.md` for architecture, failure classifications, metrics, and operator runbook.
+
+Forward-only migration **`081_supabase_internal_schema_and_rls_lockdown.sql`** completes database-level isolation for Supabase PostgreSQL independently of PostgREST settings:
+- Hardens `control_plane.scme_persistence_outbox` RLS policy to require HMAC-verified `production.current_tenant_id()` rather than unverified `current_setting('app.current_tenant_id', true)`.
+- Enables and forces RLS (`ENABLE + FORCE ROW LEVEL SECURITY`) on `control_plane.authorization_context_keys` (zero permissive policies — deny-all to runtime) and on all 27 previously unprotected tables from migrations `069` (`billing.*`), `075`/`078` (`control_plane.scme_*`), and `076`/`077` (`control_plane.central_audit_*`), gating access exclusively to HMAC-verified `production.is_verified_control_plane_context()`.
+- Explicitly revokes all schema, table, sequence, function, and default privileges across all 9 internal schemas (`attendance`, `billing`, `central_curriculum`, `central_textbooks`, `cloud_billing`, `control_plane`, `curriculum_flow`, `production`, `school_finance`) from `PUBLIC` and (on Supabase) from `anon` and `authenticated`.
+
+### Running migrations safely
+
+Run only from an operator-approved controlled migration job using `MIGRATION_DATABASE_URL` (Direct or Supavisor Session mode on port `5432`) — never from Cloud Run container startup:
+
+```sh
+# 1. Inspect pending migrations (zero mutations)
+MIGRATION_DATABASE_URL="postgresql://<migrator>:<password>@<supabase-session-or-direct-host>:5432/postgres?sslmode=verify-full" \
+  npm run db:migrate:status
+
+# 2. Dry-run verification
+MIGRATION_DATABASE_URL="..." npm run db:migrate -- up --dry-run
+
+# 3. Apply migrations 001–081 and sync authorization_context HMAC key
+NODE_ENV=production \
+MIGRATION_DATABASE_URL="..." \
+CONTROL_PLANE_SECRET="<32+ char secret from Secret Manager>" \
+  bash scripts/run-migrations.sh
 ```
 
-or all of `PGHOST`, `PGPORT` (optional; defaults to `5432`), `PGDATABASE`, `PGUSER`, and `PGPASSWORD`. Do not set both forms together. `PGSSLMODE` accepts `verify-full` (default), `verify-ca`, `require`, or `disable`; production TCP connections reject `disable`. A Unix-domain socket can use `disable` when TLS is terminated by an approved local connector/proxy. Credentials must be injected through a local ignored `.env` file or the deployment platform's approved secret mechanism; never place real credentials in source, build arguments, logs, or health responses.
+Or use the idempotent provisioning script:
 
-The pool is bounded to 10 connections and uses a 5-second connect timeout, 30-second idle timeout, and 15-second query/statement timeout. Connection errors and repository failures expose only categorized, secret-free messages. Pool shutdown is tied to server `SIGTERM` and `SIGINT`.
+```sh
+./deploy/provision-postgresql-databases.sh --mode=supabase-postgres --dry-run
+./deploy/provision-postgresql-databases.sh --mode=supabase-postgres --apply --yes
+```
+
+## Database identities, RLS, and readiness verification
+
+Use strictly separated PostgreSQL identities:
+1. **Migration / schema owner role (`MIGRATION_DATABASE_URL`):** Owns schemas/tables and runs `001`–`081`. Used only by controlled migration jobs (`curriculum-ci-deployer` only; never accessible to Cloud Run runtime services).
+2. **Restricted runtime role (`curriculum_runtime` via `DATABASE_URL`):** `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`. Owns zero application tables, has explicit schema `USAGE` (including `extensions` on Supabase) + table DML + sequence grants, and has `control_plane.authorization_context_keys` explicitly revoked.
+3. **Never use `postgres` or `supabase_admin` or `service_role` for ordinary runtime queries.**
+
+`inspectPlatformReadiness()` (`server/db/readiness.ts`) and `/readyz` verify all required dimensions independently:
+- Configuration present (`provider`, `poolMode`)
+- Database connectivity (`SELECT 1`)
+- Migrations current and checksum-valid (`001`–`081`, including `060`, `079`, `080`, and `081`)
+- Required extensions available (`pgcrypto` installed + `production.pgcrypto_hmac_available()`)
+- Runtime role & permissions verified (non-superuser, non-`BYPASSRLS`, non-owner, no table privileges on `control_plane.authorization_context_keys`)
+- Forced RLS & HMAC-signed tenant context verified
+- CS-SCME startup hydration & durable outbox recovery status (`scmeHydrated`, `outboxSchemaVerified`)
+
+## Cloud Run deployment configuration
+
+- `deploy/cloud-run/unified-backend-service.yaml` and `deploy/cloud-run/curriculum-scme-service.yaml` no longer attach `run.googleapis.com/cloudsql-instances` by default.
+- Both services connect to Supabase PostgreSQL over TLS (`PGSSLMODE=verify-full`, `DATABASE_PROVIDER=supabase_postgres`, `DATABASE_POOL_MODE=supavisor_transaction`) using the Secret Manager secret `curriculum-postgres-runtime-url`.
+- Existing GCP runtime service accounts (`backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com`, `scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com`), Artifact Registry paths, Cloud KMS keys, and Secret Manager containers are preserved unchanged.
+- Note on network egress: Cloud Run services require outbound TCP connectivity to the Supabase PostgreSQL / Supavisor host (`:6543` for runtime, `:5432` for migration jobs). If IP allowlisting (Supabase Network Restrictions) is enabled, Cloud Run egress must route through a static Cloud NAT IP allowlisted in Supabase.
 
 ## Local development and tests
 
-An operator may use a disposable local PostgreSQL 16 instance, for example:
+For disposable local PostgreSQL 16 verification:
 
 ```sh
 docker run --name curriculum-postgres-dev \
@@ -32,41 +127,23 @@ docker run --name curriculum-postgres-dev \
   -p 5432:5432 postgres:16
 ```
 
-Populate a local `.env` with the explicit connection variables and `PGSSLMODE=disable`; do not commit that file. For isolated persistence/RLS tests, apply migrations to a separate disposable database as its migration owner, then use a non-owner runtime role without superuser or `BYPASSRLS` for `TEST_DATABASE_URL`. Run `npm run test:postgres:acceptance` with `POSTGRES_ACCEPTANCE=1`, `DATABASE_TEST_DISPOSABLE=1`, `TEST_DATABASE_URL` and `MIGRATION_DATABASE_URL`; it applies migrations, checks the runtime role is non-owner/non-superuser/non-BYPASSRLS, and fails instead of skipping. (`npm run test:postgres` runs the same tests but skips without the safeguards; `npm run test:db` runs only the database unit tests.) Tests write and delete only synthetic records. Never point it at production or a shared database.
-
-## Controlled migrations
-
-Migrations are SQL files under `src/db/migrations`, discovered by numeric filename prefix and applied in ascending order. `001_initial_control_plane.sql` is preserved; `002_durable_control_plane.sql` adds the lifecycle model and RLS, `003_tenant_relationship_integrity.sql` constrains relational tenant ownership, `004_historical_record_provenance.sql` labels pre-existing jobs/users/students unverified, `005_production_tenant_boundary.sql` creates the production tenant schema, `006_school_instance_provisioning.sql` adds schools, administrator identities, configuration, instances, and invitations, and `007_durable_school_application_provisioning.sql` adds versioned configuration snapshots, durable operations, commercial/deployment state, and the invitation outbox. The runner stores version, checksum, start/execution time, duration, and `running`/`applied`/`failed` status in `control_plane.schema_migrations`, rejects edits to applied migration contents, and serializes runners with a PostgreSQL advisory lock. Each migration and its success record are transactional. Failed migrations roll back and are separately recorded as failed when the database remains available.
-
-Run only from an operator-approved, controlled migration job or maintenance process, not from normal application startup or independently in each Cloud Run instance:
+Run unit and static verification suites:
 
 ```sh
-npm run db:migrate:status
-npm run db:migrate -- up --dry-run
-npm run db:migrate -- up
+npm run test:migrations:static
+npm run test:db
+npm run test:scme
 ```
 
-The status and dry-run commands do not execute migration SQL. Migrations are forward-only; there is no automatic down migration or destructive cleanup. For a failed migration, retain the failure record, inspect the sanitized migration name and database-side diagnostics, confirm transactional rollback, correct the cause, and re-run the controlled migration command. If a migration has already applied, do not edit it: prepare and review a new forward migration. Recovery from data damage requires an operator-approved restore from a verified backup and a documented recovery plan; backup/restore automation is not implemented here.
+For full disposable PostgreSQL acceptance testing (`POSTGRES_ACCEPTANCE=1`, `DATABASE_TEST_DISPOSABLE=1`, `MIGRATION_DATABASE_URL`, `TEST_DATABASE_URL`), run `npm run test:postgres:acceptance`.
 
-## Database identities and tenant security
+## Backups, PITR, plan capacity, and disaster recovery
 
-Use separate identities:
-
-* **Migration/owner identity:** owns the schemas and tables, can create/alter schema objects, and applies migrations. It is for the controlled migration process only.
-* **Application runtime identity:** is not a superuser, schema/table owner, or `BYPASSRLS` role. Grant only the required schema usage, table DML, and sequence privileges. It must not be used by the migration process.
-* **Privileged control-plane operations:** require a server-verified platform administrator session. The provisioning repository sets a transaction-local control-plane context only after platform authorization; browser-provided tenant identifiers do not authorize it.
-* **Tenant application operations:** require a server-issued, signed principal and active membership verified from PostgreSQL, then set `app.tenant_id` with transaction-local `set_config`. The RLS policies default deny when that context is absent, and the context is reset at transaction end, including rollback paths. See `school-instance-provisioning.md` for the application-level authorization boundary and residual risk.
-
-`FORCE ROW LEVEL SECURITY` is enabled on tenant-owned tables. School administrator sessions are checked against active database memberships on every protected request. The runtime GUC-based RLS context assumes the application process is trusted; it is not a boundary against arbitrary SQL execution under the runtime role. Database owner credentials must never be used for ordinary tenant queries.
-
-## Cloud Run and Cloud SQL compatibility
-
-No Cloud Run service, Cloud SQL instance, IAM role, VPC, secret, billing setting, or deployment was changed. A Cloud Run deployment must supply the application runtime credentials through an approved secret-injection mechanism and provide network connectivity to the approved PostgreSQL service.
-
-For Cloud SQL, an operator may select a Cloud SQL Auth Proxy/connector Unix socket or private-IP connectivity with the required Serverless VPC Access/private networking. This repository does not configure or install a Cloud SQL connector, grant IAM database authentication, attach a VPC, or provision an instance. Direct TCP TLS must validate the server certificate; do not disable certificate checks or use `rejectUnauthorized: false`. Confirm the selected Cloud SQL connectivity option supports the configured Node `pg` connection settings before deployment.
-
-The repository's existing Cloud Run frontend containers serve static assets and their `/healthz` route reports process liveness only. They are not changed by this application foundation and do not establish that the database-backed root API has been deployed.
-
-## Backups and recovery
-
-This change does not configure backups, point-in-time recovery, encryption keys, replication, retention, or restore testing. An operator must define and verify database backups and recovery objectives before production use. Backup status must not be inferred from resource configuration rows or historical fixtures.
+This repository does **not** automatically configure or assume Supabase plan quotas, backups, or Point-in-Time Recovery (PITR). Before Prompt 7 / production provisioning, operators **must explicitly confirm and record** from the target Supabase organization and project billing settings:
+- **Selected Supabase plan tier & compute add-on** (e.g., Pro / Team / Enterprise + exact Compute size: Micro / Small / Medium / Large / XL).
+- **Database disk size, IOPS/throughput limits, and auto-scaling policy**.
+- **Exact direct connection limit (`max_connections`) and Supavisor Transaction Pooler max client / default pool size limits** — required to reconcile `CSTAME_DB_MAX_CONNECTIONS`, `CSTAME_DB_RESERVED_HEADROOM`, and Cloud Run `maxScale * PG_POOL_MAX` (`unified-backend` + `curriculum-scme`).
+- **Daily backup retention duration** and whether the **Point-in-Time Recovery (PITR) add-on** is purchased and enabled (with exact WAL retention window matching RPO/RTO targets).
+- **Restore drill evidence** into a disposable staging Supabase project verifying migrations `001`–`081`, Forced RLS, HMAC authorization context, `anon`/`authenticated` zero-privilege isolation, and CS-SCME hydration.
+- **Network restrictions & TLS enforcement** (`Enforce SSL on incoming connections`) enabled in the Supabase Dashboard, plus Cloud NAT static egress IP allowlisting if IP restrictions are turned on.
+- **PostgREST Data API exposure** restricted/disabled in Supabase Dashboard (defense-in-depth alongside Migration `081` database-level `REVOKE ALL` and Forced RLS across all 9 internal schemas).

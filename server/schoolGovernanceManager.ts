@@ -73,10 +73,22 @@ export class SchoolGovernanceManager {
     const isDual = initialData?.principal?.isAlsoIctTechnician ?? 
       Boolean(org?.isPrincipalAlsoIctTechnician);
 
+    const resolvedProprietorEmail = org?.proprietorEmail || (provisionerRole === 'proprietor' ? provisionerEmail : initialData?.proprietor?.email);
+    const resolvedPrincipalEmail = org?.principalEmail || (provisionerRole === 'principal' ? provisionerEmail : 'principal@school.sch.ng');
+    const isProprietorAlsoPrincipal =
+      initialData?.isProprietorAlsoPrincipal ??
+      org?.isProprietorAlsoPrincipal ??
+      Boolean(
+        resolvedProprietorEmail &&
+        resolvedPrincipalEmail &&
+        resolvedProprietorEmail.trim().toLowerCase() === resolvedPrincipalEmail.trim().toLowerCase()
+      );
+
     const hierarchy: InstanceGovernanceHierarchy = {
       provisionedByRole: provisionerRole,
       provisionerName,
       provisionerEmail,
+      isProprietorAlsoPrincipal,
       proprietor: provisionerRole === 'proprietor' ? {
         name: org?.proprietorName || provisionerName,
         email: org?.proprietorEmail || provisionerEmail,
@@ -84,7 +96,7 @@ export class SchoolGovernanceManager {
       } : (initialData?.proprietor || undefined),
       principal: {
         name: org?.principalName || (provisionerRole === 'principal' ? provisionerName : 'Dr. (Mrs.) A. O. Adeleke'),
-        email: org?.principalEmail || (provisionerRole === 'principal' ? provisionerEmail : 'principal@school.sch.ng'),
+        email: resolvedPrincipalEmail,
         phone: org?.principalPhone || org?.contactPhone,
         appointedBy: provisionerRole === 'proprietor' ? 'proprietor' : 'self_provisioned',
         appointedAt: new Date().toISOString(),
@@ -110,7 +122,7 @@ export class SchoolGovernanceManager {
         {
           role: 'principal',
           name: org?.principalName || provisionerName,
-          email: org?.principalEmail || provisionerEmail,
+          email: resolvedPrincipalEmail,
           appointedByRole: provisionerRole,
           appointedByName: provisionerName,
           appointedAt: new Date().toISOString(),
@@ -378,6 +390,76 @@ export class SchoolGovernanceManager {
   }
 
   /**
+   * Authoritatively checks whether the School Proprietor also holds the School Principal role
+   * for the given provisioned school instance.
+   */
+  public isProprietorDoublingAsPrincipal(instanceId: string, actorEmail?: string): boolean {
+    const hierarchy = this.hierarchies[instanceId];
+    if (!hierarchy) {
+      return false;
+    }
+    if (hierarchy.isProprietorAlsoPrincipal === true) {
+      return true;
+    }
+    const propEmail = hierarchy.proprietor?.email?.trim().toLowerCase();
+    const princEmail = hierarchy.principal?.email?.trim().toLowerCase();
+    if (propEmail && princEmail && propEmail === princEmail) {
+      return true;
+    }
+    const normalizedActor = actorEmail?.trim().toLowerCase();
+    if (normalizedActor && propEmail && normalizedActor === propEmail) {
+      return true;
+    }
+    return false;
+  }
+
+  public getProprietorEmail(instanceId: string): string | undefined {
+    return this.hierarchies[instanceId]?.proprietor?.email;
+  }
+
+  /**
+   * Configures whether the School Proprietor doubles as the School Principal for an instance.
+   * Restricted strictly to School Proprietor or Platform Super Admin.
+   */
+  public setProprietorDoublesAsPrincipal(
+    instanceId: string,
+    callerRole: string,
+    callerName: string,
+    doublesAsPrincipal: boolean
+  ): { success: boolean; hierarchy?: InstanceGovernanceHierarchy; error?: string } {
+    if (callerRole !== 'proprietor' && callerRole !== 'super_admin') {
+      return {
+        success: false,
+        error: 'PERMISSION_DENIED: Only the School Proprietor or Platform Super Admin can configure whether the Proprietor doubles as the Principal.'
+      };
+    }
+
+    const hierarchy = this.getOrCreateHierarchy(instanceId);
+    hierarchy.isProprietorAlsoPrincipal = Boolean(doublesAsPrincipal);
+    if (doublesAsPrincipal && hierarchy.proprietor && hierarchy.principal) {
+      hierarchy.principal.email = hierarchy.proprietor.email;
+      hierarchy.principal.name = hierarchy.proprietor.name;
+    }
+
+    this.hierarchies[instanceId] = hierarchy;
+    this.savePersistence();
+
+    TamperEvidentAuditService.logPlatformAction({
+      actor: callerName,
+      actorRole: callerRole,
+      tenantId: `tenant_${instanceId}`,
+      action: 'security_profile_applied',
+      target: `instance:${instanceId}:proprietor_doubles_as_principal`,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      details: `${callerRole} ${callerName} set isProprietorAlsoPrincipal=${Boolean(doublesAsPrincipal)} for instance ${instanceId}`,
+      ipAddress: '127.0.0.1'
+    });
+
+    return { success: true, hierarchy };
+  }
+
+  /**
    * Provisioning Gatekeeper: Strictly validates whether a user can initiate instance provisioning
    * Enforces: "ICT technician cannot single-handedly make a school instance provisioning."
    */
@@ -401,3 +483,4 @@ export class SchoolGovernanceManager {
 }
 
 export const schoolGovernanceManager = lazySingleton(() => SchoolGovernanceManager.getInstance());
+

@@ -38,3 +38,13 @@ The backend maintains a versioned registry for `central_curriculum`, `central_te
 Tenant-facing discovery, authorization, and health foundations are under `/api/v1/shared/{curriculum,textbooks,vehicle-tracking}`. They require the existing signed tenant session, active database-verified membership, a tenant-owned active application instance, a declared `centralServiceDependencies` entry, an explicit database-backed permission, and a non-expired, non-revoked platform entitlement. Requests and entitlement lifecycle changes are audited; entitlement administration uses the existing platform-administrator and signed control-plane transaction mechanisms. The entitlement table is forced through PostgreSQL RLS.
 
 Central curriculum and textbook records are not stored as school-owned records by this foundation. School-instance Question Bank, examinations, assessment, and CBT remain instance-owned. Application service dependencies are recorded separately from locally provisioned capabilities; this extends the configuration contract without implementing the later Application Builder workflow.
+
+## 5. Authoritative Runtime Traffic Management — CS-TAME
+
+**CS-TAME** (Curriculum Server Traffic Allocation, Management and Enforcement Engine) is the single authoritative central runtime traffic-management and resource-allocation engine across Curriculum Server, Curriculum Flow, all provisioned school instances (both shared multi-tenant and dedicated deployments), Central AI Gateway, shared platform services, and background workers.
+
+- **Key Isolation**: Enforces 5-dimension traffic keys (`platform_id + tenant_id + application_instance_id + service_id + capability_id`) strictly from verified server-side tenant identities.
+- **Distributed Coordination**: Supports Memorystore for Redis (`RedisRespCoordinator`) and PostgreSQL (`PostgresDistributedCoordinator`) with circuit-breaking fail-closed protection for critical operations.
+- **Separation of Concerns**: CS-TAME governs runtime quotas, concurrency leases, fair multi-tenant workload scheduling, noisy-neighbour isolation, routing policy checks, and traffic intelligence. Infrastructure mutations recommended by CS-TAME are executed exclusively by **CS-IIME** under PIAM human approval.
+- **Reference Specifications**: See `CS_TAME_CURRENT_STATE_AUDIT.md`, `CS_TAME_TARGET_ARCHITECTURE.md`, `CS_TAME_INTEGRATION_CONTRACTS.md`, `CS_TAME_DATABASE_DESIGN.md`, `CS_TAME_GCP_INFRASTRUCTURE_REQUIREMENTS.md`, `CS_TAME_SECURITY_MODEL.md`, `CS_TAME_OPERATIONS_RUNBOOK.md`, and `CS_TAME_ACCEPTANCE_REPORT.md`.
+

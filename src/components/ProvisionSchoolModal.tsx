@@ -42,6 +42,9 @@ import {
   CURRICULUM_FLOW_BUNDLES, 
   calculateBundlePricing 
 } from '../data/bundleArchitectureData';
+import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
+import { REUSABLE_FEATURE_IDS, type ReusableFeatureId } from '../../packages/shared-types/src/reusableFeatures';
+import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
 
 interface ProvisionSchoolModalProps {
   isOpen: boolean;
@@ -116,17 +119,33 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
 
   // Legacy feature flags for compatibility
   const [enabledFeatures, setEnabledFeatures] = useState<Record<OptionalFeatureKey, boolean>>({
-    ai_curriculum_advisor: true,
-    adaptive_remedial_engine: true,
+    ai_curriculum_advisor: false,
+    adaptive_remedial_engine: false,
     biometric_rfid_gate: false,
-    secure_cbt_lockdown: true,
-    bursary_psp_multi_split: true,
-    parent_ward_security_hub: true,
+    secure_cbt_lockdown: false,
+    bursary_psp_multi_split: false,
+    parent_ward_security_hub: false,
     custom_domain_whitelabel: false,
     hybrid_offline_sync: false,
     whatsapp_sms_broadcast: true,
     spanner_audit_trail: true
   });
+
+  const selectedReusableFeatures: Record<ReusableFeatureId, boolean> = {
+    adaptive_remedial_engine: Boolean(enabledFeatures.adaptive_remedial_engine),
+    ai_curriculum_advisor: Boolean(enabledFeatures.ai_curriculum_advisor),
+    secure_cbt_lockdown: Boolean(enabledFeatures.secure_cbt_lockdown),
+    bursary_psp_multi_split: Boolean(enabledFeatures.bursary_psp_multi_split),
+    parent_ward_security_hub: Boolean(enabledFeatures.parent_ward_security_hub)
+  };
+
+  // Messaging Gateway settings for whatsapp_sms_broadcast
+  const [smsSenderId, setSmsSenderId] = useState('CurricFlow');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [messagingAuthPolicy, setMessagingAuthPolicy] = useState<'sms_only' | 'whatsapp_only' | 'sms_then_whatsapp' | 'whatsapp_then_sms'>('sms_then_whatsapp');
+  const [questionBankProvisioningEnabled, setQuestionBankProvisioningEnabled] = useState(false);
+  const [questionBankSourceMode, setQuestionBankSourceMode] = useState<'school_owned_textbooks' | 'central_ai_textbook_bank'>('school_owned_textbooks');
+  const [stepError, setStepError] = useState('');
 
   // Step 4: Provisioning Animation & Result State
   const [isProvisioning, setIsProvisioning] = useState(false);
@@ -345,6 +364,12 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         inAppFeatureOverrides: inAppFeatureOverrides,
         bundleUpgradeRequests: [],
         enabledFeatures: enabledFeatures,
+        featureLifecycleStates: Object.fromEntries(
+          REUSABLE_FEATURE_IDS.map(fid => [fid, enabledFeatures[fid] ? 'enabled' : 'available'])
+        ) as any,
+        featureConfigurations: Object.fromEntries(
+          REUSABLE_FEATURE_IDS.filter(fid => enabledFeatures[fid]).map(fid => [fid, REUSABLE_FEATURE_CATALOG[fid].defaultSettings])
+        ),
         rateLimitReqPerMin: 1000,
         createdAt: new Date().toISOString(),
         provisionedByAdmin: 'Curriculum Server Multi-Tenant Engine',
@@ -774,17 +799,17 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: 4-Bundle Licensing Model */}
+          {/* STEP 3: 5-Suite Commercial Licensing Model */}
           {currentStep === 3 && (
             <div className="space-y-4 animate-fadeIn">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                     <Layers className="w-4 h-4 text-emerald-400" />
-                    Select Architectural Bundles for Provisioning
+                    Select Application Suites (1–5) for Provisioning
                   </h4>
                   <p className="text-[11px] text-slate-400">
-                    Schools can select any combination of the modular suites. Multi-bundle discount applied automatically.
+                    Select any combination of the 5 canonical suites across One-Time Purchase, Lease-to-Own, or Subscription (Annual -10%, 3 Terms, or 4 Monthly Instalments/Term +5%). Continuous services are billed separately.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -792,10 +817,10 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     onClick={selectAllBundles}
                     className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
                   >
-                    Select All (Max Savings)
+                    Select All 5 Suites (Max Discount)
                   </button>
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    {bundlePricingCalculation.selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Bundles
+                    {bundlePricingCalculation.selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Suites
                   </span>
                 </div>
               </div>
@@ -883,6 +908,140 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                   </p>
                 </div>
               </div>
+
+              {/* Optional Question Bank & Content Provisioning Selector (Disabled by Default) */}
+              <div className="p-4 rounded-2xl border border-slate-800 bg-slate-950/70 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h5 className="text-xs font-bold text-white">
+                      Optional: Question Bank &amp; Content Provisioning (school_question_bank_content_provisioning)
+                    </h5>
+                    <p className="text-[11px] text-slate-400">
+                      Opt-in only. Disabled by default so no extra storage is allocated and no background AI usage runs unless explicitly selected.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-emerald-300 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={questionBankProvisioningEnabled}
+                      onChange={e => setQuestionBankProvisioningEnabled(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-900"
+                    />
+                    Enable
+                  </label>
+                </div>
+                {questionBankProvisioningEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <label
+                      className={`p-3 rounded-xl border text-[11px] cursor-pointer ${
+                        questionBankSourceMode === 'school_owned_textbooks'
+                          ? 'border-emerald-500 bg-emerald-950/30 text-emerald-100'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="provisionQbSourceMode"
+                        checked={questionBankSourceMode === 'school_owned_textbooks'}
+                        onChange={() => setQuestionBankSourceMode('school_owned_textbooks')}
+                        className="mr-2"
+                      />
+                      <strong>A. School-owned textbooks &amp; materials</strong>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Starter packages, bulk imports, blueprints, review &amp; optional school textbook storage (no central AI required).
+                      </p>
+                    </label>
+                    <label
+                      className={`p-3 rounded-xl border text-[11px] cursor-pointer ${
+                        questionBankSourceMode === 'central_ai_textbook_bank'
+                          ? 'border-indigo-500 bg-indigo-950/30 text-indigo-100'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="provisionQbSourceMode"
+                        checked={questionBankSourceMode === 'central_ai_textbook_bank'}
+                        onChange={() => setQuestionBankSourceMode('central_ai_textbook_bank')}
+                        className="mr-2"
+                      />
+                      <strong>B. Central AI textbook bank</strong>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Approved central textbooks via Gemini into school PostgreSQL bank (pending review, AI entitlement caps enforced).
+                      </p>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Central SMS & WhatsApp Communication Gateway Toggle & Policy */}
+              <div className="p-4 rounded-2xl border border-slate-800 bg-slate-950/70 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h5 className="text-xs font-bold text-white">SMS & WhatsApp Communication Gateway (central_messaging)</h5>
+                    <p className="text-[11px] text-slate-400">
+                      Enables OTP/MFA authentication, parent/guardian alerts, and emergency broadcasts via central CMAG without exposing provider API keys.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-emerald-300 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={enabledFeatures.whatsapp_sms_broadcast}
+                      onChange={e => setEnabledFeatures(prev => ({ ...prev, whatsapp_sms_broadcast: e.target.checked }))}
+                      className="rounded border-slate-700 text-emerald-600 bg-slate-950"
+                    />
+                    <span>{enabledFeatures.whatsapp_sms_broadcast ? 'Enabled' : 'Disabled'}</span>
+                  </label>
+                </div>
+
+                {enabledFeatures.whatsapp_sms_broadcast && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-xs">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">OTP / MFA Channel Policy</label>
+                      <select
+                        value={messagingAuthPolicy}
+                        onChange={e => setMessagingAuthPolicy(e.target.value as typeof messagingAuthPolicy)}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      >
+                        <option value="sms_only">SMS Only</option>
+                        <option value="whatsapp_only">WhatsApp Only</option>
+                        <option value="sms_then_whatsapp">SMS then WhatsApp</option>
+                        <option value="whatsapp_then_sms">WhatsApp then SMS</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">SMS Sender ID (3–11 chars)</label>
+                      <input
+                        type="text"
+                        maxLength={11}
+                        value={smsSenderId}
+                        onChange={e => setSmsSenderId(e.target.value)}
+                        placeholder="CurricFlow"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">WhatsApp Sender (E.164 optional)</label>
+                      <input
+                        type="text"
+                        value={whatsappNumber}
+                        onChange={e => setWhatsappNumber(e.target.value)}
+                        placeholder="+2348000000000"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 5 Independent Reusable School Feature Modules */}
+              <ReusableFeaturesProvisioningPanel
+                mode="selection"
+                selectedFeatures={selectedReusableFeatures}
+                onToggleFeature={(fid, next) =>
+                  setEnabledFeatures(prev => ({ ...prev, [fid]: next }))
+                }
+              />
             </div>
           )}
 
@@ -997,19 +1156,23 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
           )}
 
           {currentStep < 3 && (
-            <button
-              onClick={() => {
-                if (!schoolName) {
-                  alert('Please enter the school name first.');
-                  return;
-                }
-                setCurrentStep((prev) => (prev + 1) as any);
-              }}
-              className="ml-auto px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-950/50 flex items-center gap-2 transition-all"
-            >
-              <span>Continue</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="ml-auto flex items-center gap-3">
+              {stepError && <span role="alert" className="text-xs text-rose-400">{stepError}</span>}
+              <button
+                onClick={() => {
+                  if (!schoolName.trim()) {
+                    setStepError('Please enter the school name first.');
+                    return;
+                  }
+                  setStepError('');
+                  setCurrentStep((prev) => (prev + 1) as any);
+                }}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-950/50 flex items-center gap-2 transition-all"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
 
           {currentStep === 3 && (

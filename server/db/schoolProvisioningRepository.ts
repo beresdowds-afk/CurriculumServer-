@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { QueryResultRow } from 'pg';
 import type {
+  ProvisioningWorkflowStepRecord,
   SchoolProvisioningConfirmation,
   SchoolProvisioningOperationResponse,
   SchoolProvisioningRequest
@@ -26,6 +27,14 @@ import {
 import { advanceLifecycle } from './applicationLifecycle';
 import { assertAuthorized, type AuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
+import { validateAttendanceCapabilityRequest } from '../../src/data/attendanceDeviceProvisioningTemplate';
+import {
+  MESSAGING_GATEWAY_FEATURE_TEMPLATE,
+  validateMessagingGatewaySettings
+} from '../../src/data/messagingGatewayFeatureTemplate';
+import { CmagCommunicationEngine } from '../messaging/communicationEngine';
+import { CmagDeliveryEngine } from '../messaging/deliveryEngine';
+import { SiratAuthService } from '../authorization/siratAuthService';
 
 interface ProvisioningRow extends QueryResultRow {
   operation_id: string;
@@ -55,6 +64,7 @@ interface InvitationRow extends QueryResultRow {
   administrator_email: string;
   expires_at: Date;
   invitation_status: string;
+  intended_role_code: string;
   existing_user_id: string | null;
   existing_password_hash: string | null;
 }
@@ -312,6 +322,15 @@ export class SchoolProvisioningRepository {
         );
         if (existing.rows[0]) return mapProvisioningRow(existing.rows[0], true);
 
+        await this.recordWorkflowStep(client, {
+          operationId,
+          stepOrder: 1,
+          stepCode: 'validate_request',
+          stepName: 'Validate Provisioning Request',
+          status: 'completed',
+          details: { applicationId: input.applicationId, templateId: input.templateId, templateVersion: input.templateVersion }
+        });
+
         const tenantResult = await client.query<{ id: string; created_at: Date }>(
           `INSERT INTO production.tenants (display_name, status, created_by, tenant_slug)
            VALUES ($1, 'pending', $2, $3) RETURNING id, created_at`,
@@ -367,6 +386,16 @@ export class SchoolProvisioningRepository {
            VALUES ($1, $2, 1, $3::jsonb, $4)`,
           [tenant.id, schoolId, JSON.stringify(input.configuration), initiatedBy]
         );
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 2,
+          stepCode: 'allocate_tenant_school',
+          stepName: 'Allocate Tenant & School Record',
+          status: 'completed',
+          details: { tenantId: tenant.id, schoolId }
+        });
         const application = INITIAL_REGISTERED_APPLICATIONS.find(item => item.appId === input.applicationId);
         if (!application) throw new Error('APPLICATION_REGISTRY_ENTRY_UNAVAILABLE');
         const applicationConfiguration = input.applicationConfiguration ??
@@ -419,6 +448,47 @@ export class SchoolProvisioningRepository {
             applicationConfiguration.schemaVersion, JSON.stringify(configuration), initiatedBy
           ]
         );
+
+        // Mandatory SIRAT Authentication Foundation: every provisioned school instance
+        // receives its own isolated authentication configuration, CMAG instance scope,
+        // and provisioning readiness verification before the instance can be marked ready.
+        const siratService = new SiratAuthService({ pool: this.pool });
+        const siratAuthSpec = applicationConfiguration.authenticationFoundation;
+        const siratResult = await siratService.provisionSiratFoundationInTransaction(client, {
+          tenantId: tenant.id,
+          schoolId,
+          applicationInstanceId: instanceId,
+          applicationId: input.applicationId,
+          schoolName: input.school.name,
+          customDomain: input.deployment?.requestedCustomDomain,
+          primaryColor: input.school.primaryBrandColor ?? '#1d4ed8',
+          accentColor: input.school.accentBrandColor ?? '#0f766e',
+          supportEmail: input.school.officialContactEmail,
+          supportPhone: input.school.telephone,
+          allowedRedirectUris: siratAuthSpec?.allowedRedirectUris,
+          enabledMethods: siratAuthSpec?.enabledMethods as any,
+          registrationPolicy: siratAuthSpec?.registrationPolicy,
+          loginPolicy: siratAuthSpec?.loginPolicy,
+          actorSubject: initiatedBy
+        });
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 7,
+          stepCode: 'provision_authentication_foundation',
+          stepName: 'Provision & Verify School Authentication Foundation (SIRAT)',
+          status: 'completed',
+          details: {
+            templateId: siratResult.configuration.templateId,
+            templateVersion: siratResult.configuration.templateVersion,
+            verificationPassed: siratResult.verificationPassed,
+            enabledMethods: siratResult.configuration.enabledMethods,
+            registrationPolicy: siratResult.configuration.registrationPolicy,
+            loginPolicy: siratResult.configuration.loginPolicy
+          }
+        });
+
         const logisticsConfiguration =
           applicationConfiguration.featureConfigurations?.feat_logistics_support;
         if (logisticsConfiguration) {
@@ -438,6 +508,82 @@ export class SchoolProvisioningRepository {
             [tenant.id, schoolId, JSON.stringify(capabilities),
               JSON.stringify(logisticsConfiguration.settings)]
           );
+        }
+        const attendanceConfiguration =
+          applicationConfiguration.featureConfigurations?.feat_biometric_attendance;
+        const attendanceCapability = attendanceConfiguration
+          ? validateAttendanceCapabilityRequest(attendanceConfiguration.settings)
+          : { valid: true, errors: [], settings: { requestCapability: false } };
+        if (!attendanceCapability.valid || !attendanceCapability.settings) {
+          throw new Error('ATTENDANCE_CAPABILITY_CONFIGURATION_INVALID');
+        }
+        await client.query(
+          `INSERT INTO attendance.school_capabilities
+             (tenant_id, school_id, application_instance_id, status,
+              requested_configuration, requested_by, requested_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, CASE WHEN $4 = 'requested' THEN now() END)`,
+          [
+            tenant.id, schoolId, instanceId,
+            attendanceCapability.settings.requestCapability ? 'requested' : 'not_requested',
+            JSON.stringify(attendanceCapability.settings),
+            attendanceCapability.settings.requestCapability ? initiatedBy : null
+          ]
+        );
+        const messagingRequested =
+          input.enabledFeatures.includes(MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId) ||
+          Boolean(applicationConfiguration.centralServiceDependencies?.includes('central_messaging'));
+        if (messagingRequested) {
+          const messagingConfigEntry =
+            applicationConfiguration.featureConfigurations?.[MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId];
+          const validatedMessaging = messagingConfigEntry
+            ? validateMessagingGatewaySettings(messagingConfigEntry.settings)
+            : { valid: true, errors: [], settings: undefined };
+          if (!validatedMessaging.valid) {
+            throw new Error('MESSAGING_GATEWAY_CONFIGURATION_INVALID');
+          }
+          const deliveryEngine = new CmagDeliveryEngine(this.pool);
+          const commsEngine = new CmagCommunicationEngine(this.pool, deliveryEngine);
+          const msgOpts = validatedMessaging.settings;
+          const provisionedMessaging = await commsEngine.provisionTenantMessagingInTransaction(client, {
+            tenantId: tenant.id,
+            applicationInstanceId: instanceId,
+            applicationId: input.applicationId,
+            updatedBy: initiatedBy,
+            options: msgOpts
+              ? {
+                  smsEnabled: msgOpts.smsEnabled,
+                  whatsappEnabled: msgOpts.whatsappEnabled,
+                  authDeliveryEnabled: msgOpts.authDeliveryEnabled,
+                  schoolCommsEnabled: msgOpts.schoolCommsEnabled,
+                  preferredChannel: msgOpts.preferredChannel,
+                  authChannelPolicy: msgOpts.authChannelPolicy,
+                  fallbackEnabled: msgOpts.fallbackEnabled,
+                  permittedChannels: msgOpts.permittedChannels,
+                  defaultLocale: msgOpts.defaultLocale,
+                  jurisdiction: msgOpts.jurisdiction,
+                  enabledCategories: msgOpts.enabledCategories,
+                  dailyQuota: msgOpts.dailyQuota,
+                  monthlyQuota: msgOpts.monthlyQuota,
+                  smsSenderName: msgOpts.smsSenderName,
+                  whatsappSenderNumber: msgOpts.whatsappSenderNumber,
+                  shareTenantConfig: msgOpts.shareTenantConfigWithFlow
+                }
+              : undefined
+          });
+          await this.recordWorkflowStep(client, {
+            operationId,
+            tenantId: tenant.id,
+            schoolId,
+            stepOrder: 6,
+            stepCode: 'provision_messaging_gateway',
+            stepName: 'Provision SMS & WhatsApp Communication Gateway',
+            status: 'completed',
+            details: {
+              serviceId: 'central_messaging',
+              featureId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId,
+              readinessStatus: provisionedMessaging.readinessStatus
+            }
+          });
         }
         await client.query(
           `INSERT INTO production.school_commercial_agreements
@@ -474,19 +620,40 @@ export class SchoolProvisioningRepository {
            VALUES ($1, $2, $3, $4, $5, $6)`,
           [idempotencyKey, requestHash, tenant.id, schoolId, instanceId, initiatedBy]
         );
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 3,
+          stepCode: 'configure_instance',
+          stepName: 'Configure Application Instance',
+          status: 'completed',
+          details: { instanceId, architecture: input.architecture }
+        });
+        const invitationToken = createInvitationToken();
         const invitationResult = await client.query<{ id: string }>(
           `INSERT INTO production.school_admin_invitations
              (tenant_id, school_id, administrator_name, administrator_email,
-              token_hash, expires_at, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+              intended_role_code, token_hash, expires_at, created_by)
+           VALUES ($1, $2, $3, $4, 'tenant_admin', $5, $6, $7) RETURNING id`,
           [tenant.id, schoolId, input.administrator.fullName, input.administrator.email,
-            randomBytes(32), new Date(Date.now() + 24 * 60 * 60 * 1000), initiatedBy]
+            invitationToken.tokenHash, new Date(Date.now() + 24 * 60 * 60 * 1000), initiatedBy]
         );
         await client.query(
           `INSERT INTO production.invitation_outbox (tenant_id, invitation_id)
            VALUES ($1, $2)`,
           [tenant.id, invitationResult.rows[0].id]
         );
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 4,
+          stepCode: 'queue_admin_invitation',
+          stepName: 'Queue Administrator Invitation',
+          status: 'completed',
+          details: { invitationId: invitationResult.rows[0].id }
+        });
         await client.query(
           `UPDATE production.application_instances
            SET status = 'ready_for_activation', provisioning_status = 'ready', updated_at = now()
@@ -497,6 +664,16 @@ export class SchoolProvisioningRepository {
           templateId: input.templateId,
           templateVersion: input.templateVersion,
           validatedAgainst: 'application_registry'
+        });
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 5,
+          stepCode: 'verify_template_readiness',
+          stepName: 'Verify Template & Feature Readiness',
+          status: 'completed',
+          details: { templateId: input.templateId, templateVersion: input.templateVersion }
         });
         await client.query(
           `UPDATE production.school_provisioning_operations
@@ -780,6 +957,7 @@ export class SchoolProvisioningRepository {
         `SELECT invitation.id, invitation.tenant_id, invitation.school_id,
                 invitation.administrator_name, invitation.administrator_email,
                 invitation.expires_at, invitation.status AS invitation_status,
+                invitation.intended_role_code,
                 user_record.id AS existing_user_id,
                 user_record.password_hash AS existing_password_hash
          FROM production.school_admin_invitations invitation
@@ -810,7 +988,7 @@ export class SchoolProvisioningRepository {
       await setInvitationTenantContext(client, candidate.tenant_id, tokenHash);
       const invitationResult = await client.query<InvitationRow>(
         `SELECT id, tenant_id, school_id, administrator_name, administrator_email,
-                expires_at, status AS invitation_status
+                expires_at, status AS invitation_status, intended_role_code
          FROM production.school_admin_invitations
          WHERE id = $1 AND token_hash = $2
          FOR UPDATE`,
@@ -818,16 +996,24 @@ export class SchoolProvisioningRepository {
       );
       const invitation = invitationResult.rows[0];
       if (!invitation || invitation.invitation_status !== 'pending' ||
-          invitation.expires_at.getTime() <= Date.now()) {
+          invitation.expires_at.getTime() <= Date.now() ||
+          invitation.intended_role_code !== 'tenant_admin') {
         throw new Error('INVITATION_INVALID_OR_EXPIRED');
       }
-      const userResult = await client.query<{ id: string; password_hash: string }>(
-        `SELECT id, password_hash FROM production.users
+      const userResult = await client.query<{
+        id: string;
+        password_hash: string;
+        account_status: 'active' | 'suspended';
+      }>(
+        `SELECT id, password_hash, account_status FROM production.users
          WHERE lower(email) = lower($1) FOR UPDATE`,
         [invitation.administrator_email]
       );
       let userId: string;
       if (userResult.rows[0]) {
+        if (userResult.rows[0].account_status !== 'active') {
+          throw new Error('ACCOUNT_INACTIVE');
+        }
         if (!existingPasswordHash || existingPasswordHash !== userResult.rows[0].password_hash) {
           throw new Error('ACCOUNT_CREDENTIALS_CHANGED');
         }
@@ -843,12 +1029,21 @@ export class SchoolProvisioningRepository {
         userId = inserted.rows[0].id;
       }
 
+      const existingMembership = await client.query(
+        `SELECT 1 FROM production.memberships
+         WHERE tenant_id = $1 AND user_id = $2
+         FOR UPDATE`,
+        [invitation.tenant_id, userId]
+      );
+      if (existingMembership.rowCount !== 0) {
+        throw new Error('ADMIN_MEMBERSHIP_ALREADY_EXISTS');
+      }
       const membership = await client.query(
-        `INSERT INTO production.memberships (tenant_id, user_subject, user_id, role)
-         VALUES ($1, $2, $3, 'tenant_admin')
+        `INSERT INTO production.memberships (tenant_id, user_subject, user_id, role, status)
+         VALUES ($1, $2, $3, $4, 'active')
          ON CONFLICT (tenant_id, user_subject) DO NOTHING
          RETURNING user_id`,
-        [invitation.tenant_id, userId, userId]
+        [invitation.tenant_id, userId, userId, invitation.intended_role_code]
       );
       if (membership.rowCount !== 1) {
         throw new Error('ADMIN_MEMBERSHIP_ALREADY_EXISTS');
@@ -856,15 +1051,24 @@ export class SchoolProvisioningRepository {
       await client.query(
         `INSERT INTO production.membership_role_assignments
            (tenant_id, user_subject, role_code, assigned_by)
-         VALUES ($1, $2, 'tenant_admin', $3)`,
-        [invitation.tenant_id, userId, `invitation:${invitation.id}`]
+         VALUES ($1, $2, $3, $4)`,
+        [invitation.tenant_id, userId, invitation.intended_role_code, `invitation:${invitation.id}`]
       );
       await client.query(
-        `UPDATE production.school_admin_invitations
-         SET status = 'accepted', accepted_at = now(), token_hash = $2
-         WHERE id = $1`,
-        [invitation.id, randomBytes(32)]
+        `INSERT INTO production.audit_events (tenant_id, actor_subject, action, details)
+         VALUES ($1, $2, 'membership_role_assigned', $3::jsonb)`,
+        [invitation.tenant_id, `invitation:${invitation.id}`,
+          JSON.stringify({ invitationId: invitation.id, roleCode: invitation.intended_role_code })]
       );
+      const accepted = await client.query(
+        `UPDATE production.school_admin_invitations
+         SET status = 'accepted', accepted_at = now(), token_hash = $2, updated_at = now()
+         WHERE id = $1 AND tenant_id = $3 AND token_hash = $4
+           AND status = 'pending' AND expires_at > now()
+         RETURNING id`,
+        [invitation.id, createInvitationToken().tokenHash, invitation.tenant_id, tokenHash]
+      );
+      if (accepted.rowCount !== 1) throw new Error('INVITATION_INVALID_OR_EXPIRED');
       await client.query(
         `UPDATE production.tenants SET status = 'approved', updated_at = now()
          WHERE id = $1`,
@@ -1298,5 +1502,98 @@ export class SchoolProvisioningRepository {
       requestPayload: operation.request_payload,
       initiatedBy: operation.initiated_by
     };
+  }
+
+  async getProvisioningWorkflowSteps(
+    operationId: string,
+    principal: VerifiedTenantPrincipal
+  ): Promise<ProvisioningWorkflowStepRecord[]> {
+    return withControlPlaneTransaction(this.pool, principal, async client => {
+      const result = await client.query<{
+        id: string;
+        operation_id: string;
+        tenant_id: string | null;
+        school_id: string | null;
+        step_order: number;
+        step_code: string;
+        step_name: string;
+        status: ProvisioningWorkflowStepRecord['status'];
+        details: Record<string, unknown>;
+        error_message: string | null;
+        started_at: Date | null;
+        completed_at: Date | null;
+        updated_at: Date;
+      }>(
+        `SELECT id, operation_id, tenant_id, school_id, step_order, step_code,
+                step_name, status, details, error_message, started_at, completed_at, updated_at
+         FROM production.school_provisioning_workflow_steps
+         WHERE operation_id = $1
+         ORDER BY step_order ASC`,
+        [operationId]
+      );
+      return result.rows.map(row => ({
+        id: row.id,
+        operationId: row.operation_id,
+        tenantId: row.tenant_id,
+        schoolId: row.school_id,
+        stepOrder: row.step_order,
+        stepCode: row.step_code,
+        stepName: row.step_name,
+        status: row.status,
+        details: row.details ?? {},
+        errorMessage: row.error_message,
+        startedAt: row.started_at?.toISOString() ?? null,
+        completedAt: row.completed_at?.toISOString() ?? null,
+        updatedAt: row.updated_at.toISOString()
+      }));
+    });
+  }
+
+  private async recordWorkflowStep(
+    client: DatabaseClient,
+    input: {
+      operationId: string;
+      tenantId?: string | null;
+      schoolId?: string | null;
+      stepOrder: number;
+      stepCode: string;
+      stepName: string;
+      status: ProvisioningWorkflowStepRecord['status'];
+      details?: Record<string, unknown>;
+      errorMessage?: string | null;
+    }
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO production.school_provisioning_workflow_steps
+         (operation_id, tenant_id, school_id, step_order, step_code, step_name,
+          status, details, error_message, started_at, completed_at)
+       VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9,
+         now(),
+         CASE WHEN $7 IN ('completed', 'skipped') THEN now() ELSE NULL END
+       )
+       ON CONFLICT (operation_id, step_code) DO UPDATE SET
+         tenant_id = COALESCE(EXCLUDED.tenant_id, production.school_provisioning_workflow_steps.tenant_id),
+         school_id = COALESCE(EXCLUDED.school_id, production.school_provisioning_workflow_steps.school_id),
+         status = EXCLUDED.status,
+         details = EXCLUDED.details,
+         error_message = EXCLUDED.error_message,
+         completed_at = CASE
+           WHEN EXCLUDED.status IN ('completed', 'skipped') THEN COALESCE(production.school_provisioning_workflow_steps.completed_at, now())
+           ELSE production.school_provisioning_workflow_steps.completed_at
+         END,
+         updated_at = now()`,
+      [
+        input.operationId,
+        input.tenantId ?? null,
+        input.schoolId ?? null,
+        input.stepOrder,
+        input.stepCode,
+        input.stepName,
+        input.status,
+        JSON.stringify(input.details ?? {}),
+        input.errorMessage ?? null
+      ]
+    );
   }
 }

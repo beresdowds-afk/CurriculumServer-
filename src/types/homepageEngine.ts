@@ -181,7 +181,15 @@ export interface HomepageTemplateDefinition {
 export interface HomepageAuditRecord {
   id: string;
   instanceId: string;
-  action: 'draft_updated' | 'published' | 'rolled_back' | 'template_switched' | 'preset_applied';
+  action:
+    | 'draft_updated'
+    | 'published'
+    | 'rolled_back'
+    | 'template_switched'
+    | 'preset_applied'
+    | 'change_submitted_for_approval'
+    | 'change_approved_and_published'
+    | 'change_rejected';
   actorEmail: string;
   actorRole: string;
   timestamp: string;
@@ -189,3 +197,77 @@ export interface HomepageAuditRecord {
   notes: string;
   correlationId?: string;
 }
+
+export type HomepageChangeRequestType = 'footer_edit' | 'landing_page_edit';
+
+export type HomepageApprovalStatus = 'pending_proprietor_approval' | 'approved' | 'rejected';
+
+export interface HomepagePendingApproval {
+  approvalId: string;
+  instanceId: string;
+  tenantId: string;
+  changeType: HomepageChangeRequestType;
+  status: HomepageApprovalStatus;
+  submittedByEmail: string;
+  submittedByRole: string;
+  submittedAt: string;
+  summary: string;
+  changelog?: string;
+  proposedFooter?: FooterEditableFields;
+  proposedConfiguration?: HomepageConfiguration;
+  reviewedByEmail?: string;
+  reviewedByRole?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
+  publishedVersionNumber?: number;
+}
+
+export interface SchoolHomepageAccessPolicy {
+  canEditPlatformFooters: boolean;
+  canEditInstanceFooter: boolean;
+  canEditInstanceLandingPage: boolean;
+  requiresProprietorApproval: boolean;
+  canApprovePendingChanges: boolean;
+  isProprietorDoublingAsPrincipal: boolean;
+  denialReason?: string;
+}
+
+export type LandingFooterAppKey = 'curriculum_server' | 'curriculum_flow';
+
+export interface LandingFooterConfig {
+  appKey: LandingFooterAppKey;
+  copyrightText: string;
+  institutionalAddress: string;
+  email: string;
+  phoneNumber: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface FooterEditableFields {
+  copyrightText: string;
+  institutionalAddress: string;
+  email: string;
+  phoneNumber: string;
+}
+
+export interface ProvisionedInstanceSummary {
+  instanceId: string;
+  tenantId: string;
+  schoolSlug: string;
+  institutionName: string;
+  domain?: string;
+  templateId: HomepageTemplateId;
+  presetType: InstitutionPresetType;
+  status: 'draft' | 'published';
+  versionNumber: number;
+  updatedAt: string;
+  copyrightText: string;
+  institutionalAddress: string;
+  email: string;
+  phoneNumber: string;
+  pendingApprovalCount?: number;
+  isProprietorAlsoPrincipal?: boolean;
+}
+
+

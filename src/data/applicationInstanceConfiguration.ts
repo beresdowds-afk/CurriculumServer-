@@ -10,12 +10,75 @@ import {
   validateProvisionableFeatures
 } from './applicationRegistryData';
 import { SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE } from '../../packages/shared-types/src/schoolAdministrationTemplate';
+import {
+  SIRAT_AUTHENTICATION_TEMPLATE,
+  validateSiratAuthConfiguration,
+  type SiratAuthMethod
+} from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import type { ApplicationBuilderConfigurationV1 } from '../../packages/shared-types/src/apiContracts';
-import { CENTRAL_SHARED_SERVICE_IDS } from '../../packages/shared-types/src/sharedServiceContracts';
+import {
+  CANONICAL_CENTRAL_SERVICE_IDS,
+  CENTRAL_SHARED_SERVICE_IDS
+} from '../../packages/shared-types/src/sharedServiceContracts';
+import { isCanonicalFeatureOrFoundationId } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import {
+  getCanonicalFeatureDefinition,
+  validateCanonicalFeatureConfiguration
+} from './canonicalSchoolFeatureCatalog';
 import {
   LOGISTICS_FEATURE_TEMPLATE,
   validateLogisticsFeatureConfiguration
 } from './logisticsFeatureTemplate';
+import {
+  SCHOOL_FINANCE_FEATURE_TEMPLATE,
+  validateSchoolFinanceTemplateSettings
+} from './schoolFinanceFeatureTemplate';
+import { ACADEMIC_RECORDS_FEATURE_TEMPLATE } from './academicRecordsFeatureTemplate';
+import { ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE } from './adaptiveRemedialCbtFeatureTemplate';
+import {
+  ATTENDANCE_DEVICE_PROVISIONING_TEMPLATE,
+  validateAttendanceCapabilityRequest
+} from './attendanceDeviceProvisioningTemplate';
+import {
+  MESSAGING_GATEWAY_FEATURE_TEMPLATE,
+  validateMessagingGatewaySettings
+} from './messagingGatewayFeatureTemplate';
+import {
+  ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE,
+  validateAdaptiveRemedialSettings
+} from './adaptiveRemedialFeatureTemplate';
+import {
+  AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE,
+  validateAiCurriculumAdvisorSettings
+} from './aiCurriculumAdvisorFeatureTemplate';
+import {
+  SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE,
+  validateSecureCbtLockdownSettings
+} from './secureCbtLockdownFeatureTemplate';
+import {
+  BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE,
+  validateBursaryPspMultiSplitSettings
+} from './bursaryPspMultiSplitFeatureTemplate';
+import {
+  PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE,
+  validateParentWardSecurityHubSettings
+} from './parentWardSecurityHubFeatureTemplate';
+import {
+  ACADEMIC_ANALYTICS_FEATURE_TEMPLATE,
+  LESSON_PLANNING_APPROVAL_TEMPLATE,
+  QUESTION_BANK_FEATURE_TEMPLATE,
+  STUDENT_REGISTRATION_FEATURE_TEMPLATE,
+  TEACHER_DELIVERY_TRACKING_TEMPLATE,
+  validateAcademicAnalyticsSettings,
+  validateLessonPlanningApprovalSettings,
+  validateQuestionBankSettings,
+  validateStudentRegistrationSettings,
+  validateTeacherDeliveryTrackingSettings
+} from './sevenFeatureTemplates';
+import {
+  HR_MANAGEMENT_FEATURE_TEMPLATE,
+  validateHrManagementSettings
+} from './hrManagementFeatureTemplate';
 
 export const APPLICATION_CONFIGURATION_CONTRACT_VERSION = 1;
 
@@ -57,6 +120,22 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     status: 'draft',
     provisionable: false,
     capabilities: SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.capabilities
+  },
+  {
+    applicationId: 'app_curriculum_flow',
+    templateId: SIRAT_AUTHENTICATION_TEMPLATE.templateId,
+    versions: [SIRAT_AUTHENTICATION_TEMPLATE.templateVersion],
+    status: SIRAT_AUTHENTICATION_TEMPLATE.status,
+    provisionable: SIRAT_AUTHENTICATION_TEMPLATE.provisionable,
+    capabilities: [
+      'school_instance_identity',
+      'google_sso_oidc',
+      'cmag_otp_auth',
+      'central_iam_verification_bridge',
+      'session_refresh_rotation',
+      'school_scoped_rbac',
+      'parent_ward_access_isolation'
+    ]
   }
 ];
 
@@ -77,6 +156,134 @@ export const APPLICATION_FEATURE_TEMPLATE_REGISTRY: readonly ApplicationFeatureT
     versions: [LOGISTICS_FEATURE_TEMPLATE.templateVersion],
     status: 'draft',
     provisionable: false
+  },
+  {
+    applicationId: SCHOOL_FINANCE_FEATURE_TEMPLATE.applicationId,
+    featureId: SCHOOL_FINANCE_FEATURE_TEMPLATE.featureId,
+    templateId: SCHOOL_FINANCE_FEATURE_TEMPLATE.templateId,
+    versions: [SCHOOL_FINANCE_FEATURE_TEMPLATE.templateVersion],
+    status: SCHOOL_FINANCE_FEATURE_TEMPLATE.status,
+    provisionable: SCHOOL_FINANCE_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ACADEMIC_RECORDS_FEATURE_TEMPLATE.applicationId,
+    featureId: ACADEMIC_RECORDS_FEATURE_TEMPLATE.featureId,
+    templateId: ACADEMIC_RECORDS_FEATURE_TEMPLATE.templateId,
+    versions: [ACADEMIC_RECORDS_FEATURE_TEMPLATE.templateVersion],
+    status: ACADEMIC_RECORDS_FEATURE_TEMPLATE.status,
+    provisionable: ACADEMIC_RECORDS_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.applicationId,
+    featureId: ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.featureId,
+    templateId: ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.templateId,
+    versions: [ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.templateVersion],
+    status: ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.status,
+    provisionable: ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: 'app_curriculum_flow',
+    featureId: ATTENDANCE_DEVICE_PROVISIONING_TEMPLATE.featureId,
+    templateId: ATTENDANCE_DEVICE_PROVISIONING_TEMPLATE.templateId,
+    versions: [ATTENDANCE_DEVICE_PROVISIONING_TEMPLATE.templateVersion],
+    status: 'draft',
+    provisionable: false
+  },
+  {
+    applicationId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.applicationId,
+    featureId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId,
+    templateId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateId,
+    versions: [MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateVersion],
+    status: MESSAGING_GATEWAY_FEATURE_TEMPLATE.status,
+    provisionable: MESSAGING_GATEWAY_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.applicationId,
+    featureId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.featureId,
+    templateId: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.templateId,
+    versions: [ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.templateVersion],
+    status: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.status,
+    provisionable: ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.applicationId,
+    featureId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.featureId,
+    templateId: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.templateId,
+    versions: [AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.templateVersion],
+    status: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.status,
+    provisionable: AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.applicationId,
+    featureId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.featureId,
+    templateId: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.templateId,
+    versions: [SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.templateVersion],
+    status: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.status,
+    provisionable: SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.applicationId,
+    featureId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.featureId,
+    templateId: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.templateId,
+    versions: [BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.templateVersion],
+    status: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.status,
+    provisionable: BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.applicationId,
+    featureId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.featureId,
+    templateId: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.templateId,
+    versions: [PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.templateVersion],
+    status: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.status,
+    provisionable: PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.applicationId,
+    featureId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.featureId,
+    templateId: STUDENT_REGISTRATION_FEATURE_TEMPLATE.templateId,
+    versions: [STUDENT_REGISTRATION_FEATURE_TEMPLATE.templateVersion],
+    status: STUDENT_REGISTRATION_FEATURE_TEMPLATE.status,
+    provisionable: STUDENT_REGISTRATION_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: LESSON_PLANNING_APPROVAL_TEMPLATE.applicationId,
+    featureId: LESSON_PLANNING_APPROVAL_TEMPLATE.featureId,
+    templateId: LESSON_PLANNING_APPROVAL_TEMPLATE.templateId,
+    versions: [LESSON_PLANNING_APPROVAL_TEMPLATE.templateVersion],
+    status: LESSON_PLANNING_APPROVAL_TEMPLATE.status,
+    provisionable: LESSON_PLANNING_APPROVAL_TEMPLATE.provisionable
+  },
+  {
+    applicationId: TEACHER_DELIVERY_TRACKING_TEMPLATE.applicationId,
+    featureId: TEACHER_DELIVERY_TRACKING_TEMPLATE.featureId,
+    templateId: TEACHER_DELIVERY_TRACKING_TEMPLATE.templateId,
+    versions: [TEACHER_DELIVERY_TRACKING_TEMPLATE.templateVersion],
+    status: TEACHER_DELIVERY_TRACKING_TEMPLATE.status,
+    provisionable: TEACHER_DELIVERY_TRACKING_TEMPLATE.provisionable
+  },
+  {
+    applicationId: QUESTION_BANK_FEATURE_TEMPLATE.applicationId,
+    featureId: QUESTION_BANK_FEATURE_TEMPLATE.featureId,
+    templateId: QUESTION_BANK_FEATURE_TEMPLATE.templateId,
+    versions: [QUESTION_BANK_FEATURE_TEMPLATE.templateVersion],
+    status: QUESTION_BANK_FEATURE_TEMPLATE.status,
+    provisionable: QUESTION_BANK_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.applicationId,
+    featureId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.featureId,
+    templateId: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.templateId,
+    versions: [ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.templateVersion],
+    status: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.status,
+    provisionable: ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.provisionable
+  },
+  {
+    applicationId: HR_MANAGEMENT_FEATURE_TEMPLATE.applicationId,
+    featureId: HR_MANAGEMENT_FEATURE_TEMPLATE.featureId,
+    templateId: HR_MANAGEMENT_FEATURE_TEMPLATE.templateId,
+    versions: [HR_MANAGEMENT_FEATURE_TEMPLATE.templateVersion],
+    status: HR_MANAGEMENT_FEATURE_TEMPLATE.status,
+    provisionable: HR_MANAGEMENT_FEATURE_TEMPLATE.provisionable
   }
 ];
 
@@ -94,6 +301,7 @@ export interface ApplicationConfigurationInput {
   configurationVersion?: number;
   deploymentArchitecture: DeploymentArchitecture;
   featureConfigurations?: ApplicationBuilderConfigurationV1['featureConfigurations'];
+  authenticationFoundation?: ApplicationBuilderConfigurationV1['authenticationFoundation'];
 }
 
 export function validateApplicationInstanceConfiguration(
@@ -148,7 +356,8 @@ export function validateApplicationInstanceConfiguration(
     if (serviceDependencies !== undefined) {
       if (!Array.isArray(serviceDependencies) ||
           serviceDependencies.some(id => typeof id !== 'string' ||
-            !CENTRAL_SHARED_SERVICE_IDS.includes(id as typeof CENTRAL_SHARED_SERVICE_IDS[number])) ||
+            (!CENTRAL_SHARED_SERVICE_IDS.includes(id as typeof CENTRAL_SHARED_SERVICE_IDS[number]) &&
+              !CANONICAL_CENTRAL_SERVICE_IDS.includes(id as typeof CANONICAL_CENTRAL_SERVICE_IDS[number]))) ||
           new Set(serviceDependencies).size !== serviceDependencies.length) {
         errors.push('Central service dependencies must be unique registered central service identifiers.');
       }
@@ -165,6 +374,20 @@ export function validateApplicationInstanceConfiguration(
       if (registered && JSON.stringify([...(declared ?? [])].sort()) !== JSON.stringify([...registered.dependencies].sort())) {
         errors.push(`Declared dependencies for '${id}' do not match the registry.`);
       }
+    }
+
+    // Shared Central AI Gateway mandatory & conditional dependency enforcement
+    const centralDeps = new Set(config.centralServiceDependencies ?? []);
+    if (config.enabledCapabilities.includes('ai_curriculum_advisor') && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'ai_curriculum_advisor' requires shared platform service 'central_ai_gateway' in centralServiceDependencies.");
+    }
+    const qbSettings = config.featureConfigurations?.['feat_question_bank']?.settings as Record<string, unknown> | undefined;
+    if (config.enabledCapabilities.includes('feat_question_bank') && qbSettings?.enableAiQuestionGeneration === true && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'feat_question_bank' with AI question generation enabled requires shared platform service 'central_ai_gateway'.");
+    }
+    const lpSettings = config.featureConfigurations?.['feat_lesson_planning_approval']?.settings as Record<string, unknown> | undefined;
+    if (config.enabledCapabilities.includes('feat_lesson_planning_approval') && lpSettings?.enableAiLessonDrafting === true && !centralDeps.has('central_ai_gateway')) {
+      errors.push("Feature 'feat_lesson_planning_approval' with AI lesson drafting enabled requires shared platform service 'central_ai_gateway'.");
     }
   }
   const evidence = config.validationEvidence;
@@ -183,6 +406,20 @@ export function validateApplicationInstanceConfiguration(
       continue;
     }
     const featureConfiguration = rawFeatureConfiguration;
+    if (isCanonicalFeatureOrFoundationId(featureId)) {
+      const canonicalDef = getCanonicalFeatureDefinition(featureId);
+      if (
+        !canonicalDef ||
+        canonicalDef.provisioningRequirements.templateId !== featureConfiguration.templateId ||
+        canonicalDef.provisioningRequirements.templateVersion !== featureConfiguration.templateVersion
+      ) {
+        errors.push(`Unsupported canonical feature configuration '${featureId}'.`);
+        continue;
+      }
+      const canonicalValidation = validateCanonicalFeatureConfiguration(featureId, featureConfiguration.settings);
+      errors.push(...canonicalValidation.errors);
+      continue;
+    }
     const featureTemplate = APPLICATION_FEATURE_TEMPLATE_REGISTRY.find(template =>
       template.applicationId === config.applicationId &&
       template.featureId === featureId &&
@@ -193,7 +430,77 @@ export function validateApplicationInstanceConfiguration(
       continue;
     }
     if (!featureTemplate.versions.includes(featureConfiguration.templateVersion)) {
-      errors.push('Unsupported Campus Logistics & Support template version.');
+      errors.push(`Unsupported version for feature configuration '${featureId}'.`);
+    }
+    if (featureId === SCHOOL_FINANCE_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateSchoolFinanceTemplateSettings(featureConfiguration.settings).errors);
+      if (!featureTemplate.provisionable || featureTemplate.status !== 'published') {
+        errors.push('School finance template is registered but not provisionable.');
+      }
+      continue;
+    }
+    if (featureId === ACADEMIC_RECORDS_FEATURE_TEMPLATE.featureId) {
+      errors.push('Academic records template is registered but not provisionable.');
+      continue;
+    }
+    if (featureId === ADAPTIVE_REMEDIAL_CBT_FEATURE_TEMPLATE.featureId) {
+      errors.push('Adaptive remedial and secure CBT template is registered but not provisionable.');
+      continue;
+    }
+    if (featureId === ATTENDANCE_DEVICE_PROVISIONING_TEMPLATE.featureId) {
+      errors.push(...validateAttendanceCapabilityRequest(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateMessagingGatewaySettings(featureConfiguration.settings).errors);
+      if (!featureTemplate.provisionable || featureTemplate.status !== 'published') {
+        errors.push('SMS & WhatsApp Communication Gateway template is registered but not provisionable.');
+      }
+      continue;
+    }
+    if (featureId === ADAPTIVE_REMEDIAL_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAdaptiveRemedialSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === AI_CURRICULUM_ADVISOR_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAiCurriculumAdvisorSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === SECURE_CBT_LOCKDOWN_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateSecureCbtLockdownSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === BURSARY_PSP_MULTI_SPLIT_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateBursaryPspMultiSplitSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === PARENT_WARD_SECURITY_HUB_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateParentWardSecurityHubSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === STUDENT_REGISTRATION_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateStudentRegistrationSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === LESSON_PLANNING_APPROVAL_TEMPLATE.featureId) {
+      errors.push(...validateLessonPlanningApprovalSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === TEACHER_DELIVERY_TRACKING_TEMPLATE.featureId) {
+      errors.push(...validateTeacherDeliveryTrackingSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === QUESTION_BANK_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateQuestionBankSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === ACADEMIC_ANALYTICS_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateAcademicAnalyticsSettings(featureConfiguration.settings).errors);
+      continue;
+    }
+    if (featureId === HR_MANAGEMENT_FEATURE_TEMPLATE.featureId) {
+      errors.push(...validateHrManagementSettings(featureConfiguration.settings).errors);
+      continue;
     }
     const logistics = validateLogisticsFeatureConfiguration(featureConfiguration.settings);
     errors.push(...logistics.errors);
@@ -212,6 +519,23 @@ export function validateApplicationInstanceConfiguration(
           errors.push(`Logistics capability '${capability}' must also be enabled in the application feature selection.`);
         }
       }
+    }
+  }
+  if (config.authenticationFoundation !== undefined) {
+    const auth = config.authenticationFoundation;
+    if (
+      auth.templateId !== SIRAT_AUTHENTICATION_TEMPLATE.templateId ||
+      auth.mandatory !== true
+    ) {
+      errors.push('School instance authentication foundation must reference the mandatory SIRAT template.');
+    } else {
+      const siratValidation = validateSiratAuthConfiguration({
+        enabledMethods: auth.enabledMethods as SiratAuthMethod[],
+        registrationPolicy: auth.registrationPolicy,
+        loginPolicy: auth.loginPolicy,
+        allowedRedirectUris: auth.allowedRedirectUris
+      });
+      errors.push(...siratValidation.errors);
     }
   }
   return { valid: errors.length === 0, errors: [...new Set(errors)] };
@@ -249,8 +573,17 @@ export function buildApplicationInstanceConfiguration(
         'capabilities_canonical',
         'capabilities_production_ready',
         'capability_dependencies_satisfied',
-        'architecture_provisionable'
+        'architecture_provisionable',
+        'sirat_authentication_foundation_included'
       ]
+    },
+    authenticationFoundation: input.authenticationFoundation ?? {
+      templateId: SIRAT_AUTHENTICATION_TEMPLATE.templateId,
+      templateVersion: SIRAT_AUTHENTICATION_TEMPLATE.templateVersion,
+      mandatory: true,
+      enabledMethods: ['email_password', 'google_sso', 'phone_otp', 'email_otp'],
+      registrationPolicy: 'invitation_only',
+      loginPolicy: 'mfa_privileged'
     },
     ...(input.featureConfigurations ? { featureConfigurations: input.featureConfigurations } : {})
   };
@@ -269,3 +602,5 @@ export function isCapabilityEnabled(
       INITIAL_REGISTERED_FEATURES.find(f => f.featureId === canonicalFeatureId(capabilityId))!
     ).productionReady;
 }
+
+export { composeSchoolApplicationProvisioning } from './provisioningCompositionEngine';

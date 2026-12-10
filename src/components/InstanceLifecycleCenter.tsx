@@ -53,6 +53,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
   const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'governance' | 'versioning' | 'migration' | 'monitoring' | 'self_service'>('governance');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [pendingRollbackConfirm, setPendingRollbackConfirm] = useState(false);
 
   // Transition Modal State
   const [isTransitionModalOpen, setIsTransitionModalOpen] = useState(false);
@@ -162,7 +163,13 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
 
   const handleExecuteRollback = async () => {
     if (!currentInstance) return;
-    if (!window.confirm(`Are you sure you want to rollback ${currentInstance.instanceId} to its previous version snapshot?`)) return;
+    if (!pendingRollbackConfirm) {
+      setPendingRollbackConfirm(true);
+      showToast(`Click Rollback again to confirm reverting ${currentInstance.instanceId} to its previous snapshot.`, 'info');
+      setTimeout(() => setPendingRollbackConfirm(false), 5000);
+      return;
+    }
+    setPendingRollbackConfirm(false);
     try {
       const updated = await instanceLifecycleClient.rollbackVersion(currentInstance.instanceId);
       setInstances(prev => prev.map(i => i.instanceId === updated.instanceId ? updated : i));

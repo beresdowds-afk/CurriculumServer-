@@ -1,14 +1,13 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import { NERDC_SUBJECTS_DATABASE, NERDC_STATS } from './src/data/nerdcDatabase';
 import { ClassGrade } from './src/types';
 import { NerdcAnnualUpdateWorkerService } from './src/services/nerdcAnnualUpdateWorker';
 import { TenantSecurityContextManager } from './src/services/tenantSecurityContext';
-import { ServerTenantTokenService } from './server/tenantTokenService';
+import { ServerTenantTokenService, isPlatformAdminTokenContext } from './server/tenantTokenService';
 import { EntitlementEnforcementService } from './src/services/entitlementEnforcementService';
 import { TamperEvidentAuditService } from './src/services/tamperEvidentAuditService';
 import { TenantLifecycleManager } from './src/services/tenantLifecycleManager';
@@ -16,9 +15,32 @@ import { textbookGenerationEngine } from './src/services/textbookGenerationEngin
 import { CentralCurriculumError } from './server/curriculum/centralCurriculumRepository';
 import { CentralCurriculumService } from './server/curriculum/centralCurriculumService';
 import { CentralTextbookService } from './server/textbooks/centralTextbookService';
+import { GeminiTextbookOperationalAdapter } from './server/textbooks/geminiTextbookAdapter';
 import { CentralTextbookError } from './server/textbooks/centralTextbookRepository';
+import { createTextbookGovernanceRouter } from './server/textbooks/textbookGovernanceRoutes';
 import { InstanceQuestionBankService } from './server/questionBank/instanceQuestionBankService';
 import { InstanceQuestionBankError } from './server/questionBank/instanceQuestionBankRepository';
+import { createQuestionBankRouter } from './server/questionBank/routes';
+import { QuestionBankProvisioningService } from './server/questionBank/questionBankProvisioningService';
+import { createQuestionBankProvisioningRouter } from './server/questionBank/questionBankProvisioningRoutes';
+import { CentralStorageService } from './server/storage/centralStorageService';
+import { createSchoolAssessmentRouter } from './server/assessments/routes';
+import { PostgresSchoolAssessmentRepository } from './server/assessments/assessmentRepository';
+import { CentralTextbookRetrievalAdapter } from './server/assessments/centralTextbookRetrievalAdapter';
+import { GeminiAssessmentClient } from './server/assessments/geminiAssessmentClient';
+import { SchoolAssessmentGenerationService } from './server/assessments/assessmentGenerationService';
+import { SchoolAssessmentError } from './server/assessments/assessmentTypes';
+import { LessonPlanningService } from './server/lessonPlanning/lessonPlanningService';
+import { createLessonPlanningRouter } from './server/lessonPlanning/routes';
+import { AcademicAnalyticsService } from './server/analytics/academicAnalyticsService';
+import { createAcademicAnalyticsRouter } from './server/analytics/routes';
+import {
+  StudentRegistrationExtensionsService,
+  StudentRegistrationExtensionError
+} from './server/students/registrationExtensionsService';
+import { createApplicationInstancePermissionGuard, extractApplicationInstanceId } from './server/authorization/applicationInstanceScope';
+import { TeachingEvidenceService } from './server/teachingEvidence/teachingEvidenceService';
+import { TeachingEvidenceError } from './server/teachingEvidence/teachingEvidenceTypes';
 import { runSecurityHardeningTestSuite } from './server/securityHardeningTests';
 import { serverBackupService } from './server/serverBackupService';
 import { defaultBackupStorageProvider } from './server/serverBackupStorage';
@@ -46,7 +68,10 @@ import { instanceLifecycleManager } from './server/instanceLifecycleManager';
 import { costGovernanceManager } from './server/costGovernanceManager';
 import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
-import { serverPaymentEngine } from './server/serverPaymentEngine';
+import { createHomepageRouter } from './server/homepageRoutes';
+import { createCommercialRouter } from './server/commercial/commercialRoutes';
+import { createScmeRouter, ScmeService } from './server/scme';
+import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
 import type { SchoolProvisioningConfirmation, SchoolProvisioningRequest } from './packages/shared-types/src/apiContracts';
 import { postgresRuntime, DatabaseFailure } from './server/db/postgres';
 import { ControlPlaneRepository } from './server/db/controlPlaneRepository';
@@ -57,9 +82,18 @@ import {
   type PersistedProvisioningOperation,
   type PersistedSchoolProvisioning
 } from './server/db/schoolProvisioningRepository';
-import { createVerifiedTenantPrincipal } from './server/db/tenantContext';
+import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from './server/db/tenantContext';
+import { createStrictCorsMiddleware, buildCorsPolicyConfig } from './server/security/corsPolicy';
+import { evaluateP3ProductionReadiness } from './server/security/p3ProductionReadiness';
+import { PersistentSyncError, PersistentSyncService } from './server/sync/persistentSyncService';
+import {
+  createProductionPiamVerificationAdapter,
+  UnavailablePiamVerificationAdapter
+} from './server/piamVerificationAdapter';
+import { createProductionPrivilegedMfaVerifier } from './server/security/privilegedMfaAssurance';
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
-import { createAuthorizationMiddleware } from './server/authorization/middleware';
+import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
+import { createAuthorizationMiddleware, resolveRequestClientIp } from './server/authorization/middleware';
 import { PERMISSIONS } from './server/authorization/permissions';
 import {
   SchoolAdministrationError,
@@ -71,8 +105,19 @@ import {
   type StudentLifecycleStatus,
   type StudentTransition
 } from './server/db/schoolAdministrationRepository';
-import { evaluateProductionCapabilityGate } from './server/capabilities/productionCapabilityRegistry';
+import { ApplicationTemplateRepository } from './server/db/applicationTemplateRepository';
+import { createApiCapabilityGateMiddleware } from './server/capabilities/productionCapabilityMiddleware';
+import { AttendanceProvisioningRepository } from './server/attendance/attendanceProvisioningRepository';
+import { createAttendanceProvisioningRouter } from './server/attendance/provisioningRoutes';
+import { createAttendanceDeviceManagementRouter } from './server/attendance/deviceManagementRoutes';
+import { createAttendanceDeviceIngestionRouter } from './server/attendance/deviceIngestionRoutes';
+import { createSchoolAdministrationGuards } from './server/authorization/schoolAdministrationGuards';
 import { LogisticsError, LogisticsRepository } from './server/logistics/logisticsRepository';
+import { LogisticsGpsRepository, LogisticsGpsRepositoryError } from './server/logistics/logisticsGpsRepository';
+import { TraccarGpsAdapter, TraccarGpsError } from './server/logistics/traccarGpsAdapter';
+import { LogisticsLibraryStorageError, LogisticsLibraryStorageService } from './server/logistics/logisticsLibraryStorageService';
+import { GooglePlatformAccessTokenProvider } from './server/logistics/googlePlatformAccessTokenProvider';
+import { createLogisticsCompletionRouter } from './server/logistics/logisticsRoutes';
 import { validateLogisticsFeatureConfiguration } from './src/data/logisticsFeatureTemplate';
 import type { AuthorizedPrincipal } from './server/authorization/authorizedPrincipal';
 import type { CentralSharedServiceId, SharedServiceOperation } from './packages/shared-types/src/sharedServiceContracts';
@@ -84,6 +129,49 @@ import {
   sharedServiceDiscovery
 } from './server/sharedServices/authorization';
 import { createSlidingWindowRateLimiter } from './server/sharedServices/rateLimiter';
+import type { AiApplicationId, AiCapabilityId, AiTaskType } from './packages/shared-types/src/aiGatewayContracts';
+import { CentralAiGatewayService } from './server/ai/gatewayService';
+import { createAiGatewayRouter, sendAiGatewayError } from './server/ai/routes';
+import { authenticateAiRequest } from './server/ai/authAndEntitlement';
+import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/ai/modelConfig';
+import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
+import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
+import { createSiratAuthRouter } from './server/authorization/siratRoutes';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  InMemoryPlatformAdminAuthStore,
+  PlatformAdminGoogleSsoService,
+  PostgresPlatformAdminAuthStore,
+  loadConfiguredPlatformAdminAccountsFromEnv
+} from './server/authorization/platformAdminGoogleSsoService';
+import {
+  createPlatformAdminGoogleSsoRouter,
+  parseCookies
+} from './server/authorization/platformAdminGoogleSsoRoutes';
+import { createCentralOwnershipRouter } from './server/authorization/centralOwnershipRoutes';
+import { createHrManagementRouter } from './server/hr/routes';
+import { CmagEventHooks } from './server/messaging/eventHooks';
+import { createFeaturesRouter } from './server/features/routes';
+import { createRemedialRouter } from './server/remedial/routes';
+import { createAiAdvisorAndPlatformAdminRouter } from './server/ai/advisorAndAdminRoutes';
+import { createCbtLockdownRouter } from './server/cbt/routes';
+import { createBursaryRouter } from './server/bursary/routes';
+import { createParentWardRouter } from './server/parentWard/routes';
+import { createProvisioningReadinessRouter } from './server/features/provisioningReadinessRoutes';
+import { createCentralStorageRouter } from './server/storage/routes';
+import { createCustomDomainRouter } from './server/domains/routes';
+import { createPaymentConnectivityRouter } from './server/paymentConnectivity/routes';
+import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/routes';
+import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
+import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
+import { createQaRouter } from './server/qa/routes';
+import { createCfipreRouter } from './server/cfipre/routes';
+import { createCsIimeRouter } from './server/csiime/routes';
+import {
+  createAuthoritativeCsTameGatewayMiddleware,
+  createCsTameRouters,
+  getDefaultCsTameManager
+} from './server/cstame';
 import {
   hashInvitationToken,
   hashPassword,
@@ -100,12 +188,28 @@ import {
   verifyPassword
 } from './server/schoolProvisioning';
 
+import {
+  AuditSigningGovernanceError,
+  AuditSigningKeyGovernanceService
+} from './server/security/auditSigningKeyGovernance';
+
 dotenv.config();
 
+// Dedicated Cloud KMS Audit Signing Key Governance (decoupled from CONTROL_PLANE_SECRET)
+const auditSigningKeyGovernance = new AuditSigningKeyGovernanceService();
+
 // Connect durable cryptographic server audit ledger backend
+if (postgresRuntime.configured) {
+  const pool = postgresRuntime.getPool();
+  auditSigningKeyGovernance.attachPostgresPool(pool);
+  serverAuditLedger.attachPostgresPool(pool, { keyGovernance: auditSigningKeyGovernance });
+} else {
+  serverAuditLedger.attachKeyGovernance(auditSigningKeyGovernance);
+}
 TamperEvidentAuditService.setServerBackend(serverAuditLedger);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 const getCustomerOnboardingManager = () => CustomerOnboardingManager.getInstance();
 const getSchoolProvisioningRepository = () => new SchoolProvisioningRepository(postgresRuntime.getPool());
@@ -158,7 +262,17 @@ async function deliverSchoolInvitation(
   return await repository.getProvisioningStatus(record.instanceId, principal) || record;
 }
 
-app.use(express.json());
+app.use((req, res, next) => {
+  const paymentWebhook = /^\/api\/v1\/server\/payments\/webhook\/[^/]+$/.test(req.path);
+  const parser = paymentWebhook
+    ? express.raw({ type: 'application/json', limit: '256kb' })
+    : express.json({
+        verify: (verifyReq, _res, buf) => {
+          (verifyReq as any).rawBody = buf;
+        }
+      });
+  parser(req, res, next);
+});
 
 function productionPersistenceUnavailable(req: Request, res: Response, capabilityId?: string): void {
   res.status(503).json({
@@ -172,9 +286,64 @@ function productionPersistenceUnavailable(req: Request, res: Response, capabilit
 }
 
 app.get('/healthz', (_req: Request, res: Response) => {
-  res.status(200).json({ status: 'alive', timestamp: new Date().toISOString() });
+  const aiCfg = resolveGeminiRuntimeConfig();
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(200).json({
+    status: 'alive',
+    probe: 'liveness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    postgresConfigured: postgresRuntime.configured,
+    aiGateway: {
+      authMode: aiCfg.authMode,
+      region: aiCfg.gcpLocation
+    },
+    timestamp: new Date().toISOString()
+  });
 });
- 
+
+app.get('/livez', (_req: Request, res: Response) => {
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(200).json({
+    status: 'alive',
+    probe: 'liveness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/readyz', async (_req: Request, res: Response) => {
+  const corsCfg = buildCorsPolicyConfig();
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind,
+    {
+      providerProfile: postgresRuntime.getProviderProfile(),
+      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+    }
+  );
+  const corsValid = corsCfg.invalidConfiguredOrigins.length === 0;
+  const ready = readiness.ready && corsValid;
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
+    corsPolicyValid: corsValid,
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Correlation ID & Request Tracing Middleware
 app.use((req: Request, res: Response, next: express.NextFunction) => {
@@ -185,23 +354,36 @@ app.use((req: Request, res: Response, next: express.NextFunction) => {
     : `req_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   (req as any).correlationId = correlationId;
   res.setHeader('X-Correlation-ID', correlationId);
-
-  // Authoritative Cross-Origin Resource Sharing (CORS) Configuration
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Correlation-ID, X-Tenant-ID, X-Application-Instance-ID, X-Requested-With');
-  }
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
-
   next();
 });
+
+// Priority 3 (P3.6): Strict Allowlist-Based CORS Enforcement
+// Never reflects arbitrary origins or permits wildcard origins with credentials.
+app.use(createStrictCorsMiddleware());
+
+// Every API namespace must pass the capability registry before route registration.
+app.use('/api', createApiCapabilityGateMiddleware());
+
+// CS-TAME Authoritative Request-Path Traffic Governance Gateway:
+// Enforces verified tenant identity, forged-header blocking, workload classification,
+// Cloud SQL connection admission control, weighted distributed rate limits, and
+// TTL-protected concurrency leases on EVERY /api/* route before business handlers run.
+const csTameManager = getDefaultCsTameManager(
+  postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+  {
+    getPoolMetrics: () => postgresRuntime.getPoolMetrics(),
+    allowUnavailableHealthOnly: process.env.CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR !== 'true',
+    requestPathIntegrated: true
+  }
+);
+app.use(
+  '/api',
+  createAuthoritativeCsTameGatewayMiddleware({
+    manager: csTameManager,
+    verifyBearerToken: token => ServerTenantTokenService.verifyTenantToken(token),
+    serviceName: process.env.K_SERVICE || 'unified-backend'
+  })
+);
 
 // Server-side authorization guard for Control Plane operations (Hardened against header spoofing & weak tokens)
 function requireSuperAdmin(req: Request, res: Response, next: express.NextFunction) {
@@ -216,10 +398,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
 
   // Strictly reject client-controlled headers like x-user-role or x-role as proof of authentication
   if (!token) {
+    const clientIp = resolveRequestClientIp(req);
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: 'CONTROL_PLANE_UNAUTHENTICATED',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: clientIp,
       endpoint: req.originalUrl || req.path,
       payloadSummary: 'Privileged control plane access attempted without valid cryptographic bearer token. Client-controlled role headers ignored.',
       severity: 'HIGH',
@@ -231,11 +414,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       actorRole: 'anonymous',
       tenantId: 'platform_control_plane',
       action: 'control_plane_access_blocked',
-      target: req.originalUrl || req.path,
+      target: req.path,
       result: 'BLOCKED',
       outcome: 'BLOCKED',
       reason: 'No bearer token provided. Client-controlled headers ignored.',
-      ipAddress: req.ip || '127.0.0.1',
+      ipAddress: clientIp,
       deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
       details: 'Attempted access to privileged control plane route without cryptographic bearer token.'
     });
@@ -252,11 +435,14 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
   }
 
   const verification = ServerTenantTokenService.verifyTenantToken(token);
-  if (!verification.valid || !verification.context || verification.context.role !== 'super_admin') {
+  if (!verification.valid || !verification.context ||
+      !isPlatformAdminTokenContext(verification.context) ||
+      !isPlatformAdminEmail(verification.context.email || '')) {
+    const clientIp = resolveRequestClientIp(req);
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: verification.context?.tenantId || 'UNKNOWN',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: clientIp,
       endpoint: req.originalUrl || req.path,
       payloadSummary: `Invalid or non-super-admin token presented for privileged route: ${verification.error || 'Insufficient privileges'}`,
       severity: 'CRITICAL',
@@ -268,11 +454,11 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       actorRole: verification.context?.role || 'unauthorized',
       tenantId: verification.context?.tenantId || 'platform_control_plane',
       action: 'control_plane_access_blocked',
-      target: req.originalUrl || req.path,
+      target: req.path,
       result: 'BLOCKED',
       outcome: 'BLOCKED',
       reason: verification.error || 'Token lacks super_admin role',
-      ipAddress: req.ip || '127.0.0.1',
+      ipAddress: clientIp,
       deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
       details: `Forbidden privileged route access attempt: ${verification.error || 'Insufficient role'}`
     });
@@ -359,8 +545,8 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
   }
   const verification = ServerTenantTokenService.verifyTenantToken(token);
   const context = verification.context;
-  if (!verification.valid || !context || context.role !== 'super_admin' ||
-      !context.email || !isPlatformAdminEmail(context.email)) {
+  if (!verification.valid || !context || !isPlatformAdminTokenContext(context) ||
+      !isPlatformAdminEmail(context.email || '')) {
     res.status(403).json({
       success: false,
       error: 'Platform administrator authorization is required.',
@@ -400,26 +586,86 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
   }
 }
 
+let cachedPlatformAdminSsoService: PlatformAdminGoogleSsoService | undefined;
+function getPlatformAdminGoogleSsoService(): PlatformAdminGoogleSsoService {
+  if (cachedPlatformAdminSsoService) return cachedPlatformAdminSsoService;
+  if (postgresRuntime.configured) {
+    cachedPlatformAdminSsoService = new PlatformAdminGoogleSsoService({
+      store: new PostgresPlatformAdminAuthStore(postgresRuntime.getPool())
+    });
+  } else {
+    const store = new InMemoryPlatformAdminAuthStore();
+    for (const admin of loadConfiguredPlatformAdminAccountsFromEnv(process.env)) {
+      store.upsertAdmin(admin);
+    }
+    cachedPlatformAdminSsoService = new PlatformAdminGoogleSsoService({ store });
+  }
+  return cachedPlatformAdminSsoService;
+}
+
 const authorizationMiddleware = createAuthorizationMiddleware({
   verifyToken: token => ServerTenantTokenService.verifyTenantToken(token),
   signingConfigured: hasSecureControlPlaneSecret,
   authorization: () => new AuthorizationRepository(postgresRuntime.getPool()),
-  internalServiceKey: () => process.env.INTERNAL_SERVICE_KEY
+  platformAdministratorAllowed: isPlatformAdminEmail,
+  resolvePlatformSessionCookie: async cookieHeader => {
+    const cookies = parseCookies(cookieHeader);
+    const sessionToken = cookies[ADMIN_SESSION_COOKIE_NAME];
+    if (!sessionToken) return null;
+    const validated = await getPlatformAdminGoogleSsoService().validateSessionToken(sessionToken);
+    return {
+      sessionId: validated.session.id,
+      adminId: validated.administrator.id,
+      email: validated.administrator.email,
+      roles: validated.administrator.centralIamRoles,
+      permissions: validated.administrator.centralIamPermissions,
+      surface: validated.session.surface,
+      centralSessionGroupId: validated.session.centralSessionGroupId,
+      canAccessCurriculumServer: validated.publicView.administrator.canAccessCurriculumServer,
+      canAccessCurriculumFlow: validated.publicView.administrator.canAccessCurriculumFlow
+    };
+  },
+  resolvePlatformAdminProfile: async (email, sessionId) =>
+    getPlatformAdminGoogleSsoService().resolveAdministratorProfile(email, sessionId),
+  assertPlatformSessionActive: async sessionId => {
+    try {
+      const { administrator } = await getPlatformAdminGoogleSsoService().assertSessionIdActive(sessionId);
+      return administrator.centralIamRoles.includes('super_admin');
+    } catch {
+      return false;
+    }
+  },
+  internalServiceAudience: () => process.env.INTERNAL_SERVICE_AUDIENCE,
+  authorizedInternalCallers: () => (process.env.INTERNAL_SERVICE_CALLERS || '')
+    .split(',').map(email => email.trim().toLowerCase()).filter(Boolean),
+  authorizedInternalOperations: () => {
+    const policy = JSON.parse(process.env.INTERNAL_SERVICE_OPERATIONS || '{}');
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
+        Object.values(policy).some(operations =>
+          !Array.isArray(operations) || operations.some(operation => typeof operation !== 'string')
+        )) {
+      throw new Error('Internal service operation policy is invalid.');
+    }
+    return Object.fromEntries(Object.entries(policy).map(([email, operations]) => [
+      email.trim().toLowerCase(),
+      operations as string[]
+    ]));
+  },
+  internalServiceKey: () => process.env.INTERNAL_SERVICE_KEY,
+  privilegedMfaVerifier: () => createProductionPrivilegedMfaVerifier()
 });
+app.use('/api/v1/platform/attendance', createAttendanceProvisioningRouter(
+  requireProvisioningPlatformAdmin,
+  () => new AttendanceProvisioningRepository(postgresRuntime.getPool())
+));
+const schoolAdministrationGuards = createSchoolAdministrationGuards(authorizationMiddleware);
 
 function resolveApplicationInstanceId(req: Request): string {
-  const headerInstanceId = req.headers['x-application-instance-id'];
-  const queryInstanceId = typeof req.query.applicationInstanceId === 'string'
-    ? req.query.applicationInstanceId
-    : undefined;
-  const bodyInstanceId = typeof req.body?.applicationInstanceId === 'string'
-    ? req.body.applicationInstanceId
-    : undefined;
-  if (typeof headerInstanceId === 'string') {
-    if (bodyInstanceId && headerInstanceId !== bodyInstanceId) return '';
-    return headerInstanceId;
-  }
-  return bodyInstanceId || queryInstanceId || '';
+  return extractApplicationInstanceId(req);
+}
+
+function requireApplicationInstancePermission(permission: string) {
+  return createApplicationInstancePermissionGuard(authorizationMiddleware, permission);
 }
 
 function getCentralCurriculumService(): CentralCurriculumService {
@@ -429,7 +675,8 @@ function getCentralCurriculumService(): CentralCurriculumService {
 function getCentralTextbookService(): CentralTextbookService {
   const curriculumService = getCentralCurriculumService();
   return new CentralTextbookService(postgresRuntime.getPool(), {
-    curriculumPort: curriculumService.retrieval
+    curriculumPort: curriculumService.retrieval,
+    aiAdapter: new GeminiTextbookOperationalAdapter(centralAiGatewayService)
   });
 }
 
@@ -437,22 +684,74 @@ function getInstanceQuestionBankService(): InstanceQuestionBankService {
   return new InstanceQuestionBankService(postgresRuntime.getPool());
 }
 
+function getTeachingEvidenceService(): TeachingEvidenceService {
+  return new TeachingEvidenceService(postgresRuntime.getPool());
+}
+
+let cachedCmagEventHooks: CmagEventHooks | undefined;
+function getCmagEventHooks(): CmagEventHooks {
+  cachedCmagEventHooks ??= new CmagEventHooks(postgresRuntime.getPool());
+  return cachedCmagEventHooks;
+}
+const safeCmagWorkflowHooks = {
+  emitTenantWorkflowNotification: async (event: Parameters<CmagEventHooks['emitTenantWorkflowNotification']>[0]) =>
+    postgresRuntime.configured ? getCmagEventHooks().emitTenantWorkflowNotification(event) : { queued: false }
+};
+
+let cachedCmagRouters: ReturnType<typeof createCmagRouters> | undefined;
+function getCmagRouters() {
+  cachedCmagRouters ??= createCmagRouters({
+    getPool: () => postgresRuntime.getPool(),
+    isConfigured: () => postgresRuntime.configured,
+    authorizationMiddleware,
+    requirePlatformAdmin: authorizationMiddleware.platformAdministrator
+  });
+  return cachedCmagRouters;
+}
+
 const sharedServiceRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.SHARED_SERVICE_RATE_LIMIT_MAX || 240)),
-  serviceLabel: 'central-shared-services'
+  serviceLabel: 'central-shared-services',
+  csTameManager
 });
 
 const questionBankRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(10, Number(process.env.QUESTION_BANK_RATE_LIMIT_MAX || 180)),
-  serviceLabel: 'instance-question-bank'
+  serviceLabel: 'instance-question-bank',
+  csTameManager
 });
 
 const authLoginRateLimiter = createSlidingWindowRateLimiter({
   windowMs: 60_000,
   maxRequests: Math.max(5, Number(process.env.AUTH_RATE_LIMIT_MAX || 30)),
-  serviceLabel: 'school-auth-login'
+  serviceLabel: 'school-auth-login',
+  csTameManager
+});
+
+const billingPaymentsRateLimiter = createSlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: Math.max(10, Number(process.env.BILLING_PAYMENTS_RATE_LIMIT_MAX || 120)),
+  serviceLabel: 'billing-payments',
+  keyGenerator: req => req.ip || 'anonymous',
+  csTameManager
+});
+
+const protectedBillingRateLimiter = createSlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: Math.max(10, Number(process.env.BILLING_PAYMENTS_RATE_LIMIT_MAX || 120)),
+  serviceLabel: 'protected-billing-operations',
+  keyGenerator: req => req.ip || 'anonymous',
+  csTameManager
+});
+
+const attendanceRateLimiter = createSlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: Math.max(10, Number(process.env.ATTENDANCE_RATE_LIMIT_MAX || 240)),
+  serviceLabel: 'attendance-devices',
+  keyGenerator: req => req.get('X-Device-Identity')?.trim() || req.ip || 'anonymous',
+  csTameManager
 });
 
 function requireSharedServiceAccess(
@@ -466,9 +765,9 @@ function requireSharedServiceAccess(
         const applicationInstanceId = resolveApplicationInstanceId(req);
         const tenant = (req as any).trustedTenantContext;
         const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
-        const callerKind = req.headers['x-internal-service-key'] === undefined
-          ? 'tenant_user'
-          : 'internal_service';
+        const callerKind = (req as any).internalServiceIdentity
+          ? 'internal_service'
+          : 'tenant_user';
         const effectiveRequestedOp = operation === 'authorize' && typeof req.body?.operation === 'string'
           ? req.body.operation
           : requestedConsumeOperation;
@@ -575,7 +874,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
     TenantSecurityContextManager.recordViolation({
       violationType: 'UNAUTHORIZED_FEATURE_ACCESS',
       sourceTenantId: requestedTenantId || 'UNAUTHENTICATED',
-      actorIp: req.ip || '127.0.0.1',
+      actorIp: resolveRequestClientIp(req),
       endpoint: req.originalUrl || req.path,
       payloadSummary: 'School application access attempted without Bearer token.',
       severity: 'HIGH',
@@ -608,11 +907,12 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
   if (requestedTenantId && verification.context.role !== 'super_admin') {
     const isCleanMatch = verification.context.tenantId.trim().toLowerCase() === requestedTenantId.trim().toLowerCase();
     if (!isCleanMatch) {
+      const clientIp = resolveRequestClientIp(req);
       TenantSecurityContextManager.recordViolation({
         violationType: 'CROSS_TENANT_ACCESS_ATTEMPT',
         sourceTenantId: verification.context.tenantId,
         targetTenantId: requestedTenantId,
-        actorIp: req.ip || '127.0.0.1',
+        actorIp: clientIp,
         endpoint: req.originalUrl || req.path,
         payloadSummary: `Cross-tenant access attempted by ${verification.context.tenantId} to foreign target ${requestedTenantId}`,
         severity: 'CRITICAL',
@@ -628,7 +928,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
         result: 'BLOCKED',
         outcome: 'BLOCKED',
         reason: 'Attempted to access foreign tenant resources without authorization.',
-        ipAddress: req.ip || '127.0.0.1',
+        ipAddress: clientIp,
         deviceMetadata: (req.headers['user-agent'] as string) || 'API Client',
         details: `Token tenantId ${verification.context.tenantId} attempted operation on ${requestedTenantId}`
       });
@@ -648,74 +948,108 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
   return productionPersistenceUnavailable(req, res);
 }
 
-// Fail-closed production gate: only enabled, evidence-backed capability route
-// groups are served; everything else under /api/v1 returns 503.
-app.use('/api/v1', (req: Request, res: Response, next: express.NextFunction) => {
-  const decision = evaluateProductionCapabilityGate(req.method, req.path);
-  if (decision.allowed) {
-    next();
-    return;
-  }
-  productionPersistenceUnavailable(req, res, decision.capabilityId);
+// -------------------------------------------------------------
+// CENTRAL AI GATEWAY & INTELLIGENT REQUEST ROUTER (Unified Backend)
+// -------------------------------------------------------------
+const centralAiGatewayService = CentralAiGatewayService.withPostgresPool(
+  () => ({
+    configured: postgresRuntime.configured,
+    getPool: () => postgresRuntime.getPool()
+  }),
+  { csTameManager }
+);
+
+const getAiAuthDeps = () => ({
+  pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+  poolConfigured: postgresRuntime.configured,
+  internalServiceAudience: process.env.INTERNAL_SERVICE_AUDIENCE,
+  authorizedInternalCallers: (process.env.INTERNAL_SERVICE_CALLERS || '')
+    .split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
 });
 
-// Initialize Google Gemini AI SDK on the server side
-// Supports both Application Default Credentials (ADC) on Google Cloud,
-// and API Key authentication when provided.
-function getGenAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const project = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT || process.env.PROJECT_ID;
-  const location = process.env.GOOGLE_CLOUD_LOCATION || process.env.GCP_LOCATION || 'us-central1';
+app.use(
+  '/api/ai/v1',
+  createAiGatewayRouter({
+    gateway: centralAiGatewayService,
+    getAuthDeps: getAiAuthDeps
+  })
+);
 
-  if (apiKey && apiKey.trim() !== '' && apiKey !== 'MY_GEMINI_API_KEY') {
-    return new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-
-  // Application Default Credentials (ADC) mode for GCP / Vertex AI projects
-  return new GoogleGenAI({
-    vertexai: true,
-    project: project || undefined,
-    location: location || 'us-central1',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+function buildGatewayCallerFromTenantReq(req: Request): AuthenticatedAiCaller {
+  const tenant = (req as any).trustedTenantContext;
+  const authPrincipal = (req as any).authorizedPrincipal as AuthorizedPrincipal | undefined;
+  const permissions = authPrincipal
+    ? [...new Set(authPrincipal.grants.flatMap(g => g.permissions))]
+    : [PERMISSIONS.questionBankManage, PERMISSIONS.aiAssessmentsGenerate];
+  return {
+    callerType: 'tenant_user',
+    userId: tenant?.userId || authPrincipal?.userId || 'school_staff',
+    email: tenant?.email || 'school_staff',
+    role: tenant?.role || authPrincipal?.roles?.[0] || 'staff',
+    tenantId: tenant?.tenantId || null,
+    applicationInstanceId: resolveApplicationInstanceId(req),
+    verifiedPrincipal: tenant,
+    authorizedPrincipal: authPrincipal,
+    permissions
+  };
 }
 
-// Dynamic proxy ensuring latest ADC / environment credentials (GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION) are used per-request
-const ai = new Proxy({} as GoogleGenAI, {
-  get(_target, prop) {
-    const client = getGenAIClient();
-    const val = (client as any)[prop];
-    if (typeof val === 'function') {
-      return val.bind(client);
-    }
-    return val;
-  },
-});
-
-// Helper for fallback generation if API key is not yet set or returns empty
-function generateExamId(classGrade: string, subjectCode: string, term: string): string {
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  const cleanGrade = classGrade.replace(/\s+/g, '');
-  const cleanTerm = term.replace(/\s+/g, '').toUpperCase();
-  return `CF-EXAM-${cleanGrade}-${subjectCode.slice(0, 3).toUpperCase()}-${cleanTerm}-${rand}`;
+async function delegateLegacyAiRoute(
+  req: Request,
+  res: Response,
+  config: {
+    applicationId: AiApplicationId;
+    capability: AiCapabilityId;
+    taskType: AiTaskType;
+  }
+): Promise<void> {
+  const correlationId = (req as any).correlationId as string | undefined;
+  try {
+    const caller = await authenticateAiRequest(req, getAiAuthDeps());
+    const headerTenantId = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'] : undefined;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const envelope = await centralAiGatewayService.execute({
+      caller,
+      envelope: {
+        applicationId: (body.applicationId as AiApplicationId) || config.applicationId,
+        capability: config.capability,
+        taskType: config.taskType,
+        ...(typeof body.tenantId === 'string' ? { tenantId: body.tenantId } : {}),
+        ...(typeof body.applicationInstanceId === 'string'
+          ? { applicationInstanceId: body.applicationInstanceId }
+          : {}),
+        payload: body,
+        correlationId
+      },
+      headerTenantId,
+      headerCorrelationId: correlationId
+    });
+    res.json(envelope.data);
+  } catch (err) {
+    sendAiGatewayError(res, err, correlationId);
+  }
 }
 
 // -------------------------------------------------------------
 // CORE CURRICULUM APIS
 // -------------------------------------------------------------
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({ status: 'alive', platform: 'CurriculumFlow', time: new Date().toISOString() });
+app.get('/api/health', (_req: Request, res: Response) => {
+  const aiCfg = resolveGeminiRuntimeConfig();
+  res.setHeader('X-Curriculum-Service', process.env.K_SERVICE || 'unified-backend');
+  res.setHeader('X-Curriculum-Commit', process.env.BUILD_COMMIT_SHA || 'dev');
+  res.json({
+    status: 'alive',
+    service: process.env.K_SERVICE || 'unified-backend',
+    runtime: 'unified-backend',
+    commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+    platform: 'CurriculumFlow',
+    postgresConfigured: postgresRuntime.configured,
+    aiGateway: {
+      authMode: aiCfg.authMode,
+      region: aiCfg.gcpLocation
+    },
+    time: new Date().toISOString()
+  });
 });
 
 // Domain Ingress & DNS Diagnostic Endpoint for curriculumflow.ai.studio and custom domains
@@ -759,18 +1093,19 @@ app.get('/api/domains/diagnose', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/adc-diagnostic', (req: Request, res: Response) => {
-  const project = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT || process.env.PROJECT_ID || 'adc-auto-detect';
-  const location = process.env.GOOGLE_CLOUD_LOCATION || process.env.GCP_LOCATION || 'us-central1';
-  const authMode = process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' ? 'API_KEY' : 'VERTEX_AI_ADC';
-
+app.get('/api/admin/adc-diagnostic', (_req: Request, res: Response) => {
+  const cfg = resolveGeminiRuntimeConfig();
   res.json({
-    status: 'ok',
-    authMode,
-    project,
-    location,
+    status: cfg.authMode === 'unconfigured' ? 'degraded' : 'ok',
+    authMode: cfg.authMode === 'api_key' ? 'API_KEY' : cfg.authMode === 'vertex_ai_adc' ? 'VERTEX_AI_ADC' : 'UNCONFIGURED',
+    project: cfg.gcpProjectId || PLATFORM_GCP_ENVIRONMENT.projectId,
+    location: cfg.gcpLocation || PLATFORM_GCP_ENVIRONMENT.region,
+    runtimeServiceAccount: cfg.runtimeServiceAccount,
     timestamp: new Date().toISOString(),
-    message: 'Google Cloud ADC environment re-initialized successfully with latest credentials.',
+    message:
+      cfg.authMode === 'unconfigured'
+        ? 'Neither GEMINI_API_KEY nor Vertex AI ADC environment is configured.'
+        : 'Central AI Gateway Gemini runtime environment initialized cleanly.'
   });
 });
 
@@ -863,7 +1198,7 @@ app.post('/api/nerdc/worker/config', requireSuperAdmin, (req: Request, res: Resp
     resourceType: 'system_service',
     resourceId: 'nerdc_annual_update_worker',
     details: `Updated worker config: revision ${updated.currentRevisionTag}, isEnabled: ${updated.isEnabled}, schedule: ${updated.cronSchedule}`,
-    ipAddress: req.ip || '127.0.0.1'
+    ipAddress: resolveRequestClientIp(req)
   });
 
   res.json({ message: 'NERDC Annual Update Worker configuration updated successfully', config: updated });
@@ -885,7 +1220,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
       resourceType: 'curriculum',
       resourceId: report.executionId,
       details: `Triggered manual sync. Processed ${report.subjectsProcessed} subjects, ${report.diffs.length} diffs detected.`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
 
     res.json({ message: 'NERDC Curriculum baseline synchronization executed successfully', report });
@@ -902,7 +1237,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
       resourceType: 'curriculum',
       resourceId: 'manual_sync_failed',
       details: `Sync dispatch failed: ${err.message}`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
     res.status(500).json({ error: err.message || 'Worker sync failed' });
   }
@@ -1282,712 +1617,217 @@ app.get('/api/v1/production/drills', requireSuperAdmin, async (req: Request, res
 });
 
 // -------------------------------------------------------------
-// 1. LESSON NOTE GENERATOR (Principal-Standardized NERDC Format)
+// LEGACY /api/ai/* ROUTES (Routed cleanly through Central AI Gateway)
 // -------------------------------------------------------------
 app.post('/api/ai/lesson-plan', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, topicTitle, subTopic, durationMinutes, term, week, contextNotes } = req.body;
+  await delegateLegacyAiRoute(req, res, {
+    applicationId: 'CURRICULUM_SERVER',
+    capability: 'LESSON_GENERATION',
+    taskType: 'lesson_note'
+  });
+});
 
-    if (!subjectName || !classGrade || !topicTitle) {
-      res.status(400).json({ error: 'Missing required parameters: subjectName, classGrade, topicTitle are required.' });
+app.post('/api/ai/adaptive-remedial', async (req: Request, res: Response) => {
+  await delegateLegacyAiRoute(req, res, {
+    applicationId: 'CURRICULUM_FLOW',
+    capability: 'ASSESSMENT_SUPPORT',
+    taskType: 'adaptive_remedial'
+  });
+});
+
+async function handleLegacySchoolAssessmentRoute(
+  req: Request,
+  res: Response,
+  mode: 'variable_questions' | 'secure_exam' | 'exam_builder'
+): Promise<void> {
+  const correlationId = (req as any).correlationId as string | undefined;
+  try {
+    const runtime = getSchoolAssessmentRuntime();
+    if (!runtime) {
+      res.status(503).json({
+        success: false,
+        error:
+          'PostgreSQL persistence is unavailable for school assessment generation. File-based or in-memory fallbacks are disabled.',
+        code: 'ASSESSMENT_PERSISTENCE_UNAVAILABLE',
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
       return;
     }
 
-    const systemPrompt = `You are a certified Nigerian Senior Educational Curriculum Specialist and Master Teacher adhering strictly to the Nigerian Educational Research and Development Council (NERDC) National Curriculum standards for Basic Education (JSS 1-3) and Senior Secondary Education (SSS 1-3).
-Generate a complete, official, ready-to-teach Nigerian standard Lesson Note that an Academic Coordinator and School Principal can review and approve.
-The lesson note must contain:
-1. Subject, Class, Term, Week, Topic, Sub-Topic, Duration (e.g. 40 or 80 minutes), Average Age of Learners.
-2. Behavioral Objectives (using Bloom's taxonomy action verbs e.g., define, list, calculate, illustrate, state, contrast).
-3. Previous Knowledge / Entry Behavior of students.
-4. Instructional Materials / Teaching Aids (culturally accessible in Nigerian schools).
-5. Reference Textbooks (official NERDC/STAN/WABP approved series).
-6. Introduction / Set Induction (3-8 minutes).
-7. Step-by-Step Presentation (Step 1, Step 2, Step 3) detailing Teacher's Activities, Students' Activities, and Core Learning Points.
-8. Guided Practice and Independent Practice sections.
-9. Formative Evaluation Questions.
-10. Summary and Conclusion.
-11. Homework Assignment (including real WAEC/NECO/BECE styled questions where applicable).
-12. Teacher's Remarks.`;
+    const tenant = (req as any).trustedTenantContext;
+    const authorized = (req as any).authorizedPrincipal;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const instanceId =
+      (req as any).applicationInstanceId ||
+      (typeof req.headers['x-application-instance-id'] === 'string'
+        ? req.headers['x-application-instance-id']
+        : '') ||
+      (typeof body.applicationInstanceId === 'string' ? body.applicationInstanceId : '') ||
+      tenant?.applicationInstanceId ||
+      '';
 
-    const userPrompt = `Generate a rigorous official NERDC Lesson Note for:
-- Subject: ${subjectName}
-- Class Level: ${classGrade}
-- Topic: ${topicTitle}
-- Sub-Topic: ${subTopic || 'Core concepts and applications'}
-- Term: ${term || 'Term 1'}
-- Week: ${week || 5}
-- Duration: ${durationMinutes || 80} minutes
-- Special Pedagogical / Context Notes: ${contextNotes || 'Focus on active student participation, practical illustrations, and Nigerian real-life context.'}
+    if (!tenant || !authorized || !instanceId) {
+      res.status(403).json({
+        success: false,
+        error: 'Verified tenant session and school applicationInstanceId are required.',
+        code: 'FORBIDDEN',
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
 
-Format the response strictly as valid JSON according to the specified schema.`;
+    const schoolId = await runtime.resolveSchoolId(tenant, instanceId);
+    const scopedPermissions = new Set<string>([PERMISSIONS.assessmentsGenerate]);
+    for (const grant of authorized.grants || []) {
+      const matchesInstance =
+        grant.scopes.length === 0 ||
+        grant.scopes.some(
+          (s: { resourceType: string; resourceId: string }) =>
+            s.resourceType === 'application_instance' &&
+            s.resourceId.toLowerCase() === instanceId.toLowerCase()
+        );
+      if (matchesInstance) {
+        for (const p of grant.permissions) scopedPermissions.add(p);
+      }
+    }
+    const actor = {
+      tenant,
+      schoolId,
+      applicationInstanceId: instanceId,
+      userId: authorized.userId || tenant.userId,
+      role: authorized.roles?.[0] || tenant.role || 'teacher',
+      permissions: scopedPermissions
+    };
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            subject: { type: Type.STRING },
-            classGrade: { type: Type.STRING },
-            topic: { type: Type.STRING },
-            subTopic: { type: Type.STRING },
-            term: { type: Type.STRING },
-            duration: { type: Type.STRING },
-            averageAge: { type: Type.STRING },
-            behavioralObjectives: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            previousKnowledge: { type: Type.STRING },
-            instructionalMaterials: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            referenceBooks: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            introduction: {
-              type: Type.OBJECT,
-              properties: {
-                duration: { type: Type.STRING },
-                activity: { type: Type.STRING },
-              },
-              required: ['duration', 'activity'],
-            },
-            presentationSteps: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  stepNumber: { type: Type.INTEGER },
-                  title: { type: Type.STRING },
-                  durationMinutes: { type: Type.INTEGER },
-                  teacherActivity: { type: Type.STRING },
-                  studentActivity: { type: Type.STRING },
-                  learningPoint: { type: Type.STRING },
-                },
-                required: ['stepNumber', 'title', 'durationMinutes', 'teacherActivity', 'studentActivity', 'learningPoint'],
-              },
-            },
-            guidedPractice: { type: Type.STRING },
-            independentPractice: { type: Type.STRING },
-            evaluationQuestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            summaryAndConclusion: { type: Type.STRING },
-            assignment: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            teacherRemarks: { type: Type.STRING },
-          },
-          required: [
-            'subject',
-            'classGrade',
-            'topic',
-            'subTopic',
-            'behavioralObjectives',
-            'previousKnowledge',
-            'instructionalMaterials',
-            'presentationSteps',
-            'evaluationQuestions',
-            'assignment',
-          ],
-        },
-      },
-    });
+    const subjectRef = String(body.subjectReferenceId || body.subjectId || body.subjectName || '').trim();
+    const classGrade = String(body.classGradeName || body.classGrade || '').trim();
+    const topicRef = String(body.topicReferenceId || body.topicId || body.topic || '').trim();
 
-    const parsed = JSON.parse(response.text || '{}');
-    res.json(parsed);
-  } catch (error: any) {
-    console.error('Error generating lesson plan:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate lesson note' });
-  }
-});
-
-// -------------------------------------------------------------
-// 2. ADAPTIVE REMEDIAL LESSON & INTERVENTION ENGINE
-// -------------------------------------------------------------
-app.post('/api/ai/adaptive-remedial', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, topicTitle, teacherComment, understandingLevel, failedObjectives } = req.body;
-
-    const systemPrompt = `You are an Adaptive Learning & Remedial Education Director for Nigerian secondary schools.
-When a teacher reports that students struggled with a topic (e.g. fair/poor understanding), design an adaptive remedial intervention unit.
-Rather than repeating the exact same lecture, construct:
-1. Exact Diagnostic Weakness: Identify the root misconception or cognitive hurdle.
-2. Remedial Objectives: Concrete, bite-sized corrective goals.
-3. Remedial Pedagogical Strategies: Alternative analogies, visual representations, or chunking techniques.
-4. Simplified Explanation: Clear, accessible breakdown of the core concept.
-5. Scaffolded Practice Exercises: 3 levels (Basic, Intermediate, Mastery) with guided hints.
-6. Quick Reassessment Questions: 3 targeted questions to confirm student mastery before moving to the next syllabus topic.`;
-
-    const userPrompt = `Generate an Adaptive Remedial Unit for:
-- Subject: ${subjectName}
-- Class: ${classGrade}
-- Topic: ${topicTitle}
-- Reported Understanding: ${understandingLevel || 'Poor/Fair'}
-- Teacher Observation: ${teacherComment || 'Students struggled to apply concepts to non-routine problems.'}
-- Specific Objectives Struggled With: ${Array.isArray(failedObjectives) ? failedObjectives.join(', ') : 'Fundamental application and calculations'}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            topicTitle: { type: Type.STRING },
-            weaknessIdentified: { type: Type.STRING },
-            masteryScoreEstimate: { type: Type.INTEGER },
-            remedialObjectives: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            remedialStrategies: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            simplifiedExplanation: { type: Type.STRING },
-            scaffoldedPracticeExercises: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  level: { type: Type.STRING },
-                  prompt: { type: Type.STRING },
-                  guidanceHint: { type: Type.STRING },
-                },
-                required: ['level', 'prompt', 'guidanceHint'],
-              },
-            },
-            reassessmentQuestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-          },
-          required: [
-            'topicTitle',
-            'weaknessIdentified',
-            'remedialObjectives',
-            'remedialStrategies',
-            'simplifiedExplanation',
-            'scaffoldedPracticeExercises',
-            'reassessmentQuestions',
-          ],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    res.json(parsed);
-  } catch (error: any) {
-    console.error('Error generating adaptive remedial:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate adaptive remedial unit' });
-  }
-});
-
-// -------------------------------------------------------------
-// 3. VARIABLE QUESTION GENERATOR (Dynamic Parameterized Variants)
-// -------------------------------------------------------------
-app.post('/api/ai/variable-questions', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, topicTitle, baseQuestion, objective, variantCount } = req.body;
-
-    const count = variantCount || 3;
-    const systemPrompt = `You are a Senior Assessment Item Writer and Psychometrician for WAEC and NECO.
-You generate controlled, mathematically and scientifically valid question variants from a base template or curriculum objective.
-Key rules:
-- Vary numbers, scenarios, and contexts while strictly preserving:
-  1. Identical cognitive difficulty and Bloom's level.
-  2. Identical curriculum learning objective.
-  3. Clean mathematical arithmetic (ensure integers or neat surds/decimals where appropriate).
-  4. Plausible distractors (A, B, C, D) based on common student misconceptions.
-- Provide complete step-by-step solutions and the exact variable parameters used for each variant.`;
-
-    const userPrompt = `Generate ${count} distinct variable variants for:
-- Subject: ${subjectName}
-- Class Level: ${classGrade}
-- Topic: ${topicTitle}
-- Base Question / Objective: ${baseQuestion || objective || 'Core calculation or analysis on this topic'}
-
-Format strictly as JSON array of variants.`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              variantNumber: { type: Type.INTEGER },
-              questionText: { type: Type.STRING },
-              options: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    key: { type: Type.STRING },
-                    text: { type: Type.STRING },
-                  },
-                  required: ['key', 'text'],
-                },
-              },
-              correctAnswer: { type: Type.STRING },
-              stepByStepSolution: { type: Type.STRING },
-              variablesUsed: {
-                type: Type.OBJECT,
-                additionalProperties: { type: Type.STRING },
-              },
-              difficulty: { type: Type.STRING },
-              alignedObjective: { type: Type.STRING },
-            },
-            required: ['variantNumber', 'questionText', 'correctAnswer', 'stepByStepSolution', 'difficulty', 'alignedObjective'],
-          },
-        },
-      },
-    });
-
-    const variants = JSON.parse(response.text || '[]');
-    res.json({ variants, subject: subjectName, topic: topicTitle });
-  } catch (error: any) {
-    console.error('Error generating variable questions:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate question variants' });
-  }
-});
-
-// -------------------------------------------------------------
-// 4. SECURE EXAMINATION GENERATOR (With Unique Exam ID & Hash)
-// -------------------------------------------------------------
-app.post('/api/ai/secure-exam', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, term, totalQuestions, mcqCount, theoryCount, targetExam, difficultyMix } = req.body;
-
-    const examId = generateExamId(classGrade || 'SS2', subjectName || 'MTH', term || 'T1');
-    const hash = crypto.createHash('sha256').update(`${examId}-${Date.now()}-${Math.random()}`).digest('hex');
-
-    const systemPrompt = `You are the Chief Examination Officer and Syllabus Item Bank Director for WAEC, NECO, and BECE.
-Generate a complete, official, highly rigorous Examination Paper.
-Structure:
-- Section A: Multiple-Choice Objective questions (Options A, B, C, D) across all curriculum themes for the term.
-- Section B: Structured Theory & Problem Solving questions with sub-parts (a, b) and marked allocations.
-Ensure balanced Bloom's taxonomy: Knowledge, Comprehension, Application, Analysis, and Evaluation.`;
-
-    const userPrompt = `Generate a Secure Examination Paper for:
-- Subject: ${subjectName}
-- Class Level: ${classGrade}
-- Term: ${term || 'Term 1'}
-- Target Standard: ${targetExam || 'WAEC/NECO Standard'}
-- Specifications: ${mcqCount || 5} Multiple Choice Questions + ${theoryCount || 2} Structured Theory Questions.
-- Difficulty Distribution: ${difficultyMix || '30% Easy, 50% Medium, 20% Hard'}.
-
-Generate authentic questions with options, marks, cognitive levels, and topics.`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            durationMinutes: { type: Type.INTEGER },
-            totalMarks: { type: Type.INTEGER },
-            instructions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            sections: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  sectionName: { type: Type.STRING },
-                  instructions: { type: Type.STRING },
-                  marks: { type: Type.INTEGER },
-                  questions: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        questionNumber: { type: Type.INTEGER },
-                        questionType: { type: Type.STRING },
-                        questionText: { type: Type.STRING },
-                        options: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              key: { type: Type.STRING },
-                              text: { type: Type.STRING },
-                            },
-                            required: ['key', 'text'],
-                          },
-                        },
-                        marks: { type: Type.INTEGER },
-                        topic: { type: Type.STRING },
-                        cognitiveLevel: { type: Type.STRING },
-                        difficulty: { type: Type.STRING },
-                      },
-                      required: ['questionNumber', 'questionType', 'questionText', 'marks', 'topic', 'cognitiveLevel', 'difficulty'],
-                    },
-                  },
-                },
-                required: ['sectionName', 'instructions', 'marks', 'questions'],
-              },
-            },
-          },
-          required: ['title', 'durationMinutes', 'totalMarks', 'instructions', 'sections'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    const securePaper = {
-      ...parsed,
-      examId,
-      generationHash: `sha256-${hash}`,
-      subjectName,
-      classGrade,
-      term: term || 'Term 1',
-      academicSession: '2026/2027 Session',
-      isLocked: false,
-      releaseDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      isReleasedForPrinting: false,
-      authorizedByPrincipal: false,
-      markingSchemeId: `ms-${examId.toLowerCase()}`,
-      markingSchemeUnlocked: false,
-      auditTrail: [
+    if (mode === 'variable_questions') {
+      const outcome = await runtime.service.generateVariableQuestions(
+        actor,
         {
-          id: `aud-${Date.now()}`,
-          timestamp: new Date().toISOString(),
-          userId: 'usr-exam-01',
-          userName: 'Mr. David Sanusi',
-          userRole: 'exam_officer',
-          action: 'generated',
-          notes: `Generated ${totalQuestions || 7}-item randomized examination paper under Exam ID ${examId}`,
+          subjectReferenceId: subjectRef,
+          classGradeName: classGrade,
+          topicReferenceId: topicRef || 'general',
+          ...(typeof body.curriculumVersionId === 'string' ? { curriculumVersionId: body.curriculumVersionId } : {}),
+          variantCount: Number(body.variantCount || body.count || 3),
+          ...(typeof body.idempotencyKey === 'string' ? { idempotencyKey: body.idempotencyKey } : {})
         },
-      ],
-    };
+        correlationId
+      );
+      res.status(201).json({ success: true, ...outcome, correlationId, timestamp: new Date().toISOString() });
+      return;
+    }
 
-    res.json(securePaper);
-  } catch (error: any) {
-    console.error('Error generating secure exam:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate secure examination' });
+    const category =
+      mode === 'secure_exam'
+        ? ((body.assessmentCategory as any) || 'end_of_term_exam')
+        : ((body.assessmentCategory as any) || 'continuous_assessment');
+
+    const outcome = await runtime.service.generateSchoolAssessment(
+      actor,
+      {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        assessmentCategory: category,
+        examBodyStandard: typeof body.examBodyStandard === 'string' ? (body.examBodyStandard as any) : 'NERDC',
+        subjectReferenceId: subjectRef,
+        classGradeName: classGrade,
+        term: String(body.term || 'First Term'),
+        academicSession: typeof body.academicSession === 'string' ? body.academicSession : '2026/2027',
+        curriculumVersionId: typeof body.curriculumVersionId === 'string' ? body.curriculumVersionId : undefined,
+        topicReferenceIds: Array.isArray(body.topicReferenceIds)
+          ? body.topicReferenceIds.map(String)
+          : topicRef
+          ? [topicRef]
+          : undefined,
+        objectiveCount: Number(body.objectiveCount || (mode === 'secure_exam' ? 5 : 4)),
+        theoryCount: Number(body.theoryCount || (mode === 'secure_exam' ? 2 : 1)),
+        practicalCount: Number(body.practicalCount || 0),
+        durationMinutes: Number(body.durationMinutes || (mode === 'secure_exam' ? 90 : 45)),
+        ...(typeof body.idempotencyKey === 'string' ? { idempotencyKey: body.idempotencyKey } : {})
+      },
+      correlationId
+    );
+    res.status(201).json({ success: true, ...outcome, correlationId, timestamp: new Date().toISOString() });
+  } catch (err) {
+    if (err instanceof SchoolAssessmentError) {
+      res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        code: err.code,
+        ...(err.details ? { details: err.details } : {}),
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'School assessment generation failed.',
+      code: 'INTERNAL_ASSESSMENT_ERROR',
+      correlationId,
+      timestamp: new Date().toISOString()
+    });
   }
-});
+}
 
-// -------------------------------------------------------------
-// 5. SEPARATE SECURE MARKING SCHEME GENERATOR
-// -------------------------------------------------------------
+app.post(
+  '/api/ai/variable-questions',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'variable_questions');
+  }
+);
+
+app.post(
+  '/api/ai/secure-exam',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'secure_exam');
+  }
+);
+
 app.post('/api/ai/marking-scheme', async (req: Request, res: Response) => {
-  try {
-    const { examId, subjectName, classGrade, term, questionsPayload } = req.body;
-
-    const systemPrompt = `You are the Chief Examiner for WAEC/NECO.
-Generate the Official Confidential Marking Scheme and Step-by-Step Scoring Guide corresponding strictly to the provided examination questions.
-Key guidelines:
-1. For Objective/MCQ: Provide exact key (A, B, C, or D), concise rationale, and trap analysis for common errors.
-2. For Theory/Structured Questions:
-   - Provide full Model Answer and working.
-   - Break marks down by Method Marks (M), Accuracy Marks (A), and Units (B). E.g., formula (1 mark), substitution (1 mark), calculation (2 marks), final unit (1 mark).
-   - State explicit Partial Credit Rules and Examiner Grading Caveats.`;
-
-    const userPrompt = `Generate the Official Marking Scheme for Exam ID ${examId || 'CF-EXAM-2026'}:
-- Subject: ${subjectName}
-- Class: ${classGrade}
-- Term: ${term || 'Term 1'}
-- Questions to Mark:
-${JSON.stringify(questionsPayload || [])}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            totalMarks: { type: Type.INTEGER },
-            generalMarkingInstructions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            items: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  questionNumber: { type: Type.INTEGER },
-                  section: { type: Type.STRING },
-                  correctAnswer: { type: Type.STRING },
-                  modelAnswer: { type: Type.STRING },
-                  totalMarks: { type: Type.INTEGER },
-                  stepBreakdown: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        stepDescription: { type: Type.STRING },
-                        marksAwarded: { type: Type.NUMBER },
-                      },
-                      required: ['stepDescription', 'marksAwarded'],
-                    },
-                  },
-                  partialCreditRules: { type: Type.STRING },
-                  examinerNotes: { type: Type.STRING },
-                },
-                required: ['questionNumber', 'section', 'correctAnswer', 'modelAnswer', 'totalMarks', 'stepBreakdown', 'partialCreditRules'],
-              },
-            },
-          },
-          required: ['title', 'totalMarks', 'generalMarkingInstructions', 'items'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    const markingScheme = {
-      ...parsed,
-      examId: examId || 'CF-EXAM-2026',
-      subjectName,
-      classGrade,
-      term: term || 'Term 1',
-      createdAt: new Date().toISOString(),
-      isReleasedToTeachers: false,
-    };
-
-    res.json(markingScheme);
-  } catch (error: any) {
-    console.error('Error generating marking scheme:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate marking scheme' });
-  }
+  await delegateLegacyAiRoute(req, res, {
+    applicationId: 'CURRICULUM_FLOW',
+    capability: 'MARKING_ASSISTANCE',
+    taskType: 'marking_scheme'
+  });
 });
 
-// -------------------------------------------------------------
-// 6. TAUGHT-ONLY ASSESSMENT GENERATOR
-// -------------------------------------------------------------
-app.post('/api/ai/taught-assessment', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, assessmentType, completedTopics, totalQuestions, questionType } = req.body;
-
-    const topicsArray = Array.isArray(completedTopics) ? completedTopics : [];
-    const systemPrompt = `You are a School Assessment Specialist for CurriculumFlow.
-CRITICAL CONSTRAINT: You must generate assessment items STRICTLY AND ONLY based on the topics and learning objectives that have been taught and marked as completed.
-Do NOT introduce concepts from future or un-taught syllabus weeks.
-Provide a guarantee note confirming 100% curriculum alignment to covered materials.`;
-
-    const userPrompt = `Generate a ${assessmentType || 'Class Test'} for:
-- Subject: ${subjectName}
-- Class: ${classGrade}
-- Total Questions: ${totalQuestions || 5}
-- Question Type: ${questionType || 'mixed'}
-- ONLY COVER THESE COMPLETED TOPICS & OBJECTIVES:
-${JSON.stringify(topicsArray, null, 2)}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            subjectName: { type: Type.STRING },
-            classGrade: { type: Type.STRING },
-            assessmentType: { type: Type.STRING },
-            totalMarks: { type: Type.INTEGER },
-            coveredTopicsList: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            guaranteeNote: { type: Type.STRING },
-            questions: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  questionNumber: { type: Type.INTEGER },
-                  section: { type: Type.STRING },
-                  questionType: { type: Type.STRING },
-                  questionText: { type: Type.STRING },
-                  options: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        key: { type: Type.STRING },
-                        text: { type: Type.STRING },
-                      },
-                      required: ['key', 'text'],
-                    },
-                  },
-                  marks: { type: Type.INTEGER },
-                  topic: { type: Type.STRING },
-                  cognitiveLevel: { type: Type.STRING },
-                  difficulty: { type: Type.STRING },
-                },
-                required: ['questionNumber', 'section', 'questionType', 'questionText', 'marks', 'topic', 'cognitiveLevel', 'difficulty'],
-              },
-            },
-            markingGuide: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  questionNumber: { type: Type.INTEGER },
-                  section: { type: Type.STRING },
-                  correctAnswer: { type: Type.STRING },
-                  modelAnswer: { type: Type.STRING },
-                  totalMarks: { type: Type.INTEGER },
-                  stepBreakdown: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        stepDescription: { type: Type.STRING },
-                        marksAwarded: { type: Type.NUMBER },
-                      },
-                      required: ['stepDescription', 'marksAwarded'],
-                    },
-                  },
-                  partialCreditRules: { type: Type.STRING },
-                },
-                required: ['questionNumber', 'section', 'correctAnswer', 'modelAnswer', 'totalMarks', 'stepBreakdown', 'partialCreditRules'],
-              },
-            },
-          },
-          required: ['title', 'subjectName', 'classGrade', 'assessmentType', 'totalMarks', 'coveredTopicsList', 'guaranteeNote', 'questions', 'markingGuide'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    res.json(parsed);
-  } catch (error: any) {
-    console.error('Error generating taught assessment:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate taught assessment' });
+app.post(
+  '/api/ai/taught-assessment',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsScopeAuthorize),
+  async (req: Request, res: Response) => {
+    await executeTaughtAssessmentGeneration(req, res, { legacyShape: true });
   }
-});
+);
 
-// -------------------------------------------------------------
-// 7. AI SCHEME OF WORK BUILDER (12 Weeks Breakdown)
-// -------------------------------------------------------------
+app.post(
+  '/api/ai/exam-builder',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsGenerate),
+  async (req: Request, res: Response) => {
+    await handleLegacySchoolAssessmentRoute(req, res, 'exam_builder');
+  }
+);
+
 app.post('/api/ai/scheme-of-work', async (req: Request, res: Response) => {
-  try {
-    const { subjectName, classGrade, term } = req.body;
-
-    const systemPrompt = `You are an expert Nigerian Educational Research and Development Council (NERDC) Curriculum Officer.
-Generate a structured 12-week Scheme of Work for a Nigerian secondary school term conforming to official NERDC themes, topics, performance objectives, teacher/student activities, teaching materials, and evaluation guides.
-Include Mid-Term Break/Revision at Week 6/7, and Revision & Final Examination at Week 11 & 12.`;
-
-    const userPrompt = `Generate a full 12-week Scheme of Work for:
-- Subject: ${subjectName}
-- Class: ${classGrade}
-- Term: ${term || 'Term 1'}
-Ensure authentic NERDC syllabus progression.`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            subject: { type: Type.STRING },
-            classGrade: { type: Type.STRING },
-            term: { type: Type.STRING },
-            weeks: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  week: { type: Type.INTEGER },
-                  topic: { type: Type.STRING },
-                  subTopics: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  objectives: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  teacherActivities: { type: Type.STRING },
-                  studentActivities: { type: Type.STRING },
-                  materials: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  evaluation: { type: Type.STRING },
-                },
-                required: ['week', 'topic', 'subTopics', 'objectives', 'teacherActivities', 'studentActivities', 'materials', 'evaluation'],
-              },
-            },
-          },
-          required: ['subject', 'classGrade', 'term', 'weeks'],
-        },
-      },
-    });
-
-    const scheme = JSON.parse(response.text || '{}');
-    res.json(scheme);
-  } catch (error: any) {
-    console.error('Error generating scheme of work:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate scheme of work' });
-  }
+  await delegateLegacyAiRoute(req, res, {
+    applicationId: 'CURRICULUM_SERVER',
+    capability: 'LESSON_GENERATION',
+    taskType: 'scheme_of_work'
+  });
 });
 
-// -------------------------------------------------------------
-// 8. AI CURRICULUM TUTOR & ADVISOR
-// -------------------------------------------------------------
 app.post('/api/ai/curriculum-tutor', async (req: Request, res: Response) => {
-  try {
-    const { question, subjectContext, classContext, topicContext, userRole } = req.body;
-
-    const systemPrompt = `You are the CurriculumFlow AI Senior Academic Advisor and Nigerian National Curriculum Specialist.
-You provide authoritative, highly pedagogical, and administrative guidance to School Principals, Academic Coordinators, Teachers, and Examination Officers.
-Grounded in the NERDC curriculum standards (JSS 1-3, SSS 1-3) and WAEC/NECO/BECE assessment benchmarks.
-Maintain a professional, supportive, and clear tone with structured headers, bulleted points, Bloom's level classifications, and actionable classroom guidance.`;
-
-    const userPrompt = `Role Context: ${userRole || 'Academic Administrator'}
-- Subject Context: ${subjectContext || 'General Curriculum'}
-- Class Grade: ${classContext || 'Secondary School'}
-- Topic Context: ${topicContext || 'Academic Standards'}
-
-User Query: ${question}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.7-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-      },
-    });
-
-    res.json({ answer: response.text });
-  } catch (error: any) {
-    console.error('Error in curriculum advisor:', error);
-    res.status(500).json({ error: error.message || 'Failed to process inquiry' });
-  }
+  await delegateLegacyAiRoute(req, res, {
+    applicationId: 'CURRICULUM_SERVER',
+    capability: 'CURRICULUM_CONTENT_GENERATION',
+    taskType: 'curriculum_tutor'
+  });
 });
 
 // =============================================================
@@ -2096,6 +1936,24 @@ app.get('/api/v1/students', requireSchoolAuth, requireTrustedDatabaseIdentity, a
 // Tenant- and school-scoped logistics API. These routes remain fail-closed in
 // the capability registry until the production readiness evidence is complete.
 const logisticsRepository = () => new LogisticsRepository(postgresRuntime.getPool());
+const logisticsGpsRepository = () => {
+  let adapter: TraccarGpsAdapter;
+  try {
+    adapter = new TraccarGpsAdapter({
+      baseUrl: process.env.TRACCAR_API_URL || '',
+      apiToken: process.env.TRACCAR_API_TOKEN || '',
+      maxTelemetryAgeSeconds: Number(process.env.TRACCAR_MAX_TELEMETRY_AGE_SECONDS || 300)
+    });
+  } catch (error) {
+    if (error instanceof TraccarGpsError) throw new LogisticsGpsRepositoryError('PROVIDER_NOT_READY');
+    throw error;
+  }
+  return new LogisticsGpsRepository(postgresRuntime.getPool(), adapter);
+};
+const logisticsLibraryStorageService = () => new LogisticsLibraryStorageService(
+  postgresRuntime.getPool(),
+  { platformTokens: new GooglePlatformAccessTokenProvider() }
+);
 const logisticsActor = (req: Request) => (req as any).authorizedPrincipal as AuthorizedPrincipal;
 const respondLogisticsFailure = (req: Request, res: Response, error: unknown) => {
   const known = error instanceof LogisticsError;
@@ -2111,6 +1969,46 @@ const respondLogisticsFailure = (req: Request, res: Response, error: unknown) =>
     success: false,
     code,
     error: known ? error.message : 'The logistics operation could not be completed.',
+    correlationId: (req as any).correlationId,
+    timestamp: new Date().toISOString()
+  });
+};
+const respondLogisticsGpsFailure = (req: Request, res: Response, error: unknown) => {
+  const known = error instanceof LogisticsGpsRepositoryError;
+  const status = known
+    ? error.code === 'FORBIDDEN' || error.code === 'FEATURE_DISABLED' ? 403
+      : error.code === 'NOT_FOUND' ? 404
+        : error.code === 'CONFLICT' ? 409
+          : error.code === 'INVALID_INPUT' ? 400 : 503
+    : 503;
+  res.status(status).json({
+    success: false,
+    code: known ? error.code : 'GPS_PROVIDER_UNAVAILABLE',
+    error: known && error.code === 'INVALID_INPUT'
+      ? 'GPS operation fields are invalid.'
+      : 'The configured Traccar provider or verified device is unavailable.',
+    correlationId: (req as any).correlationId,
+    timestamp: new Date().toISOString()
+  });
+};
+const respondLogisticsLibraryFailure = (req: Request, res: Response, error: unknown) => {
+  const known = error instanceof LogisticsLibraryStorageError;
+  const status = known
+    ? error.code === 'FORBIDDEN' ? 403
+      : error.code === 'NOT_FOUND' ? 404
+        : error.code === 'INVALID_INPUT' || error.code === 'INVALID_CONFIGURATION' ? 400
+          : error.code === 'CONFLICT' ? 409 : 503
+    : 503;
+  res.status(status).json({
+    success: false,
+    code: known ? error.code : 'LIBRARY_STORAGE_UNAVAILABLE',
+    error: known && error.code === 'INVALID_INPUT'
+      ? 'Library file operation fields are invalid.'
+      : known && error.code === 'INVALID_CONFIGURATION'
+        ? 'Library storage configuration is invalid.'
+        : known && error.code === 'FORBIDDEN'
+          ? 'The authenticated account cannot access this library resource.'
+          : 'Library storage is unavailable or has not been verified.',
     correlationId: (req as any).correlationId,
     timestamp: new Date().toISOString()
   });
@@ -2147,13 +2045,17 @@ app.patch(
     }
     try {
       const configuration = validated.configuration;
+      if (configuration.capabilities.gps_geofencing) {
+        await logisticsGpsRepository().assertConfigurationReady(logisticsActor(req));
+      }
       const data = await logisticsRepository().updateConfiguration(logisticsActor(req), {
         capabilities: configuration.capabilities,
         settings: { ...configuration }
       });
       res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
-      respondLogisticsFailure(req, res, error);
+      if (error instanceof LogisticsGpsRepositoryError) respondLogisticsGpsFailure(req, res, error);
+      else respondLogisticsFailure(req, res, error);
     }
   }
 );
@@ -2174,11 +2076,14 @@ app.get(
 const logisticsHostelRoute = (
   method: 'post' | 'get' | 'delete',
   path: string,
-  permission: string,
+  permission: string | string[],
   handler: (req: Request) => Promise<unknown>,
   status = 200
 ) => {
-  app[method](path, authorizationMiddleware.requirePermission(permission), async (req: Request, res: Response) => {
+  const permissionMiddleware = Array.isArray(permission)
+    ? requireAnyLogisticsPermission(...permission)
+    : authorizationMiddleware.requirePermission(permission);
+  app[method](path, permissionMiddleware, async (req: Request, res: Response) => {
     try {
       const data = await handler(req);
       res.status(status).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
@@ -2187,6 +2092,42 @@ const logisticsHostelRoute = (
     }
   });
 };
+const requireAnyLogisticsPermission = (...permissions: string[]) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    authorizationMiddleware.activeMembership(req, res, () => {
+      const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      if (permissions.some(permission => actor.hasPermission(permission))) {
+        next();
+        return;
+      }
+      res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'The required logistics permission is not granted.',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+    });
+  };
+const requireLibraryReadPermission = (req: Request, res: Response, next: NextFunction) =>
+  authorizationMiddleware.activeMembership(req, res, () => {
+    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+    const allowed = actor.roles.includes('student')
+      ? actor.grants.some(grant => grant.permissions.includes('logistics.library.read') &&
+          grant.scopes.some(scope => scope.resourceType === 'student'))
+      : actor.hasPermission('logistics.library.read');
+    if (!allowed) {
+      res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'The required library permission is not granted.',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    next();
+  });
 const bodyText = (value: unknown) => (typeof value === 'string' ? value : '');
 
 // Tenant and school are always derived from the authenticated principal; bodies never carry them.
@@ -2213,13 +2154,244 @@ logisticsHostelRoute('post', '/api/v1/logistics/hostel/transfers', 'logistics.ho
   }));
 logisticsHostelRoute('post', '/api/v1/logistics/hostel/allocations/:allocationId/vacate', 'logistics.hostel.manage', req =>
   logisticsRepository().vacateAllocation(logisticsActor(req), req.params.allocationId));
-logisticsHostelRoute('get', '/api/v1/logistics/hostel/allocations', 'logistics.hostel.read', req =>
+logisticsHostelRoute('get', '/api/v1/logistics/hostel/allocations', ['logistics.hostel.read', 'logistics.hostel.manage'], req =>
   logisticsRepository().listBedAllocations(logisticsActor(req), {
     page: req.query.page === undefined ? undefined : Number(req.query.page),
     pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize),
     studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined,
     status: typeof req.query.status === 'string' ? req.query.status : undefined
   }));
+app.get(
+  '/api/v1/logistics/hostel/register',
+  requireAnyLogisticsPermission('logistics.hostel.read', 'logistics.hostel.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listBoardingRegister(logisticsActor(req), {
+        buildingId: bodyText(req.query.buildingId),
+        kind: bodyText(req.query.kind) as 'evening' | 'curfew',
+        serviceDate: bodyText(req.query.serviceDate)
+      });
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsFailure(req, res, error);
+    }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/hostel/register', 'logistics.hostel.manage', req =>
+  logisticsRepository().recordBoardingRegister(logisticsActor(req), {
+    kind: bodyText(req.body?.kind) as 'evening' | 'curfew',
+    studentId: bodyText(req.body?.studentId),
+    serviceDate: bodyText(req.body?.serviceDate),
+    status: bodyText(req.body?.status) as 'present' | 'absent' | 'excused' | 'unaccounted',
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/hostel/assignments', 'logistics.hostel.manage', req =>
+  logisticsRepository().assignHostelStaff(logisticsActor(req), {
+    buildingId: bodyText(req.body?.buildingId),
+    userId: bodyText(req.body?.userId),
+    role: bodyText(req.body?.role) as 'housemaster' | 'assistant',
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/hostel/assignments/:assignmentId/revoke', 'logistics.hostel.manage', req =>
+  logisticsRepository().revokeHostelStaff(logisticsActor(req), {
+    assignmentId: req.params.assignmentId,
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+logisticsHostelRoute('post', '/api/v1/logistics/dining/meals', 'logistics.dining.manage', req =>
+  logisticsRepository().scheduleMeal(logisticsActor(req), {
+    diningHall: bodyText(req.body?.diningHall),
+    serviceDate: bodyText(req.body?.serviceDate),
+    servicePeriod: bodyText(req.body?.servicePeriod),
+    menu: Array.isArray(req.body?.menu) ? req.body.menu : [],
+    startsAt: bodyText(req.body?.startsAt),
+    endsAt: bodyText(req.body?.endsAt),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+app.get(
+  '/api/v1/logistics/dining/dietary-restrictions',
+  authorizationMiddleware.requirePermission('logistics.dietary.read'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listDietaryRestrictions(
+        logisticsActor(req), bodyText(req.query.studentId)
+      );
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsFailure(req, res, error);
+    }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/dining/dietary-restrictions', 'logistics.dietary.manage', req =>
+  logisticsRepository().authorizeDietaryRestriction(logisticsActor(req), {
+    studentId: bodyText(req.body?.studentId),
+    restriction: bodyText(req.body?.restriction),
+    startsOn: bodyText(req.body?.startsOn),
+    ...(req.body?.endsOn ? { endsOn: bodyText(req.body.endsOn) } : {}),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/dining/dietary-restrictions/:restrictionId/revoke', 'logistics.dietary.manage', req =>
+  logisticsRepository().revokeDietaryRestriction(logisticsActor(req), {
+    restrictionId: req.params.restrictionId,
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+
+app.get(
+  '/api/v1/logistics/transport/routes',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listTransportRoutes(logisticsActor(req));
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/routes', 'logistics.transport.manage', req =>
+  logisticsRepository().createTransportRoute(logisticsActor(req), {
+    name: bodyText(req.body?.name),
+    stops: Array.isArray(req.body?.stops) ? req.body.stops : [],
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+app.get(
+  '/api/v1/logistics/transport/drivers',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listTransportDrivers(logisticsActor(req));
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+app.get(
+  '/api/v1/logistics/transport/vehicles',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listTransportVehicles(logisticsActor(req));
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/drivers', 'logistics.transport.manage', req =>
+  logisticsRepository().registerTransportDriver(logisticsActor(req), {
+    fullName: bodyText(req.body?.fullName),
+    licenceNumber: bodyText(req.body?.licenceNumber),
+    licenceValidUntil: bodyText(req.body?.licenceValidUntil),
+    qualified: req.body?.qualified === true,
+    ...(req.body?.userId ? { userId: bodyText(req.body.userId) } : {}),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/vehicles', 'logistics.transport.manage', req =>
+  logisticsRepository().registerTransportVehicle(logisticsActor(req), {
+    registration: bodyText(req.body?.registration),
+    operatorType: bodyText(req.body?.operatorType) as 'school_owned' | 'outsourced',
+    capacity: Number(req.body?.capacity),
+    approved: req.body?.approved === true,
+    inspectionValidUntil: bodyText(req.body?.inspectionValidUntil),
+    insuranceValidUntil: bodyText(req.body?.insuranceValidUntil),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/drivers/:driverId/qualification', 'logistics.transport.manage', req =>
+  logisticsRepository().updateTransportDriverQualification(logisticsActor(req), {
+    driverId: req.params.driverId,
+    licenceValidUntil: bodyText(req.body?.licenceValidUntil),
+    qualified: req.body?.qualified === true,
+    status: bodyText(req.body?.status) as 'active' | 'suspended' | 'retired',
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+logisticsHostelRoute('post', '/api/v1/logistics/transport/vehicles/:vehicleId/compliance', 'logistics.transport.manage', req =>
+  logisticsRepository().updateTransportVehicleCompliance(logisticsActor(req), {
+    vehicleId: req.params.vehicleId,
+    inspectionValidUntil: bodyText(req.body?.inspectionValidUntil),
+    insuranceValidUntil: bodyText(req.body?.insuranceValidUntil),
+    approved: req.body?.approved === true,
+    status: bodyText(req.body?.status) as 'active' | 'suspended' | 'retired',
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+logisticsHostelRoute('post', '/api/v1/logistics/transport/vehicles/:vehicleId/maintenance', 'logistics.transport.manage', req =>
+  logisticsRepository().scheduleVehicleMaintenance(logisticsActor(req), {
+    vehicleId: req.params.vehicleId,
+    description: bodyText(req.body?.description),
+    dueOn: bodyText(req.body?.dueOn),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('get', '/api/v1/logistics/transport/vehicles/:vehicleId/maintenance', ['logistics.transport.read', 'logistics.transport.manage'], req =>
+  logisticsRepository().listVehicleMaintenance(logisticsActor(req), req.params.vehicleId));
+logisticsHostelRoute('post', '/api/v1/logistics/transport/maintenance/:maintenanceId/complete', 'logistics.transport.manage', req =>
+  logisticsRepository().completeVehicleMaintenance(logisticsActor(req), {
+    maintenanceId: req.params.maintenanceId,
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+app.get(
+  '/api/v1/logistics/transport/student-routes',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listStudentRoutes(
+        logisticsActor(req), bodyText(req.query.studentId)
+      );
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/student-routes', 'logistics.transport.manage', req =>
+  logisticsRepository().subscribeStudentRoute(logisticsActor(req), {
+    studentId: bodyText(req.body?.studentId),
+    routeId: bodyText(req.body?.routeId),
+    pickupStopId: bodyText(req.body?.pickupStopId),
+    dropoffStopId: bodyText(req.body?.dropoffStopId),
+    startsOn: bodyText(req.body?.startsOn),
+    ...(req.body?.endsOn ? { endsOn: bodyText(req.body.endsOn) } : {}),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/student-routes/:subscriptionId/end', 'logistics.transport.manage', req =>
+  logisticsRepository().endStudentRoute(logisticsActor(req), {
+    subscriptionId: req.params.subscriptionId,
+    endsOn: bodyText(req.body?.endsOn),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+app.get(
+  '/api/v1/logistics/transport/trips',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listTransportTrips(
+        logisticsActor(req), { tripDate: bodyText(req.query.tripDate) }
+      );
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/trips', 'logistics.transport.manage', req =>
+  logisticsRepository().scheduleTrip(logisticsActor(req), {
+    routeId: bodyText(req.body?.routeId),
+    tripDate: bodyText(req.body?.tripDate),
+    departureAt: bodyText(req.body?.departureAt),
+    arrivalAt: bodyText(req.body?.arrivalAt),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/trips/:tripId/complete', 'logistics.transport.manage', req =>
+  logisticsRepository().completeTrip(logisticsActor(req), {
+    tripId: req.params.tripId,
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }));
+app.get(
+  '/api/v1/logistics/transport/trips/:tripId/incidents',
+  requireAnyLogisticsPermission('logistics.transport.read', 'logistics.transport.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsRepository().listTransportIncidents(logisticsActor(req), req.params.tripId);
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) { respondLogisticsFailure(req, res, error); }
+  }
+);
+logisticsHostelRoute('post', '/api/v1/logistics/transport/trips/:tripId/incidents', 'logistics.transport.passengers.manage', req =>
+  logisticsRepository().recordTransportIncident(logisticsActor(req), {
+    tripId: req.params.tripId,
+    ...(req.body?.studentId ? { studentId: bodyText(req.body.studentId) } : {}),
+    type: bodyText(req.body?.type) as 'missed_pickup' | 'incident',
+    description: bodyText(req.body?.description),
+    idempotencyKey: String(req.headers['idempotency-key'] || '')
+  }), 201);
 
 app.get(
   '/api/v1/logistics/exeats',
@@ -2317,6 +2489,25 @@ app.post(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().authorizeExeatDeparture(logisticsActor(req), req.params.exeatId);
+      if (postgresRuntime.configured) {
+        const actor = logisticsActor(req);
+        const guardianId = typeof (data as any)?.guardianId === 'string' ? (data as any).guardianId : undefined;
+        const studentId = typeof (data as any)?.studentId === 'string' ? (data as any).studentId : undefined;
+        const toPhone = typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : undefined;
+        if (guardianId || toPhone) {
+          void getCmagEventHooks().emitTenantWorkflowNotification({
+            tenantId: actor.tenantId,
+            category: 'logistics',
+            purpose: 'exeat_departure_authorized',
+            guardianId,
+            studentId,
+            toPhone,
+            message: `Exeat departure authorized for request ${req.params.exeatId}.`,
+            idempotencyKey: `exeat-departure:${req.params.exeatId}`,
+            actorSubject: actor.userId
+          }).catch(() => {});
+        }
+      }
       res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
@@ -2375,9 +2566,11 @@ app.post(
   '/api/v1/logistics/dining/meals/:mealId/attendance',
   authorizationMiddleware.requirePermission('logistics.dining.attendance.record'),
   async (req: Request, res: Response) => {
-    const { studentId, overrideReason } = req.body ?? {};
+    const { studentId, overrideReason, dietaryFulfilled, dietaryExceptionReason } = req.body ?? {};
     if (typeof studentId !== 'string' ||
-        (overrideReason !== undefined && typeof overrideReason !== 'string')) {
+        (overrideReason !== undefined && typeof overrideReason !== 'string') ||
+        (dietaryFulfilled !== undefined && typeof dietaryFulfilled !== 'boolean') ||
+        (dietaryExceptionReason !== undefined && typeof dietaryExceptionReason !== 'string')) {
       res.status(400).json({
         success: false,
         code: 'VALIDATION_FAILED',
@@ -2392,7 +2585,9 @@ app.post(
         mealId: req.params.mealId,
         studentId,
         idempotencyKey: String(req.headers['idempotency-key'] || ''),
-        ...(overrideReason ? { overrideReason } : {})
+        ...(overrideReason ? { overrideReason } : {}),
+        ...(dietaryFulfilled !== undefined ? { dietaryFulfilled } : {}),
+        ...(dietaryExceptionReason ? { dietaryExceptionReason } : {})
       });
       res.status(data.replayed ? 200 : 201).json({
         success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
@@ -2474,19 +2669,81 @@ app.post(
   }
 );
 
-app.get(
-  '/api/v1/logistics/library/resources',
-  authorizationMiddleware.requirePermission('logistics.library.read'),
+app.post(
+  '/api/v1/logistics/transport/vehicles/:vehicleId/gps-device',
+  authorizationMiddleware.requirePermission('logistics.gps.manage'),
+  async (req: Request, res: Response) => {
+    const { providerDeviceId, providerUniqueId } = req.body ?? {};
+    if (typeof providerDeviceId !== 'number' || typeof providerUniqueId !== 'string') {
+      res.status(400).json({
+        success: false,
+        code: 'VALIDATION_FAILED',
+        error: 'GPS device binding fields are invalid.',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    try {
+      const data = await logisticsGpsRepository().verifyAndBindDevice(logisticsActor(req), {
+        vehicleId: req.params.vehicleId, providerDeviceId, providerUniqueId
+      });
+      res.status(201).json({
+        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      respondLogisticsGpsFailure(req, res, error);
+    }
+  }
+);
+
+app.post(
+  '/api/v1/logistics/transport/vehicles/:vehicleId/telemetry/sync',
+  authorizationMiddleware.requirePermission('logistics.gps.read'),
   async (req: Request, res: Response) => {
     try {
-      const data = await logisticsRepository().listLibraryResources(logisticsActor(req), {
+      const data = await logisticsGpsRepository().syncVehicleTelemetry(
+        logisticsActor(req), req.params.vehicleId
+      );
+      res.json({
+        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      respondLogisticsGpsFailure(req, res, error);
+    }
+  }
+);
+
+app.post(
+  '/api/v1/logistics/transport/gps-device-bindings/:bindingId/revoke',
+  authorizationMiddleware.requirePermission('logistics.gps.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsGpsRepository().revokeDeviceBinding(
+        logisticsActor(req), req.params.bindingId
+      );
+      res.json({
+        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      respondLogisticsGpsFailure(req, res, error);
+    }
+  }
+);
+
+app.get(
+  '/api/v1/logistics/library/resources',
+  requireLibraryReadPermission,
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsLibraryStorageService().listResources(logisticsActor(req), {
         page: req.query.page === undefined ? undefined : Number(req.query.page),
         pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize),
         search: typeof req.query.search === 'string' ? req.query.search : undefined
       });
       res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
-      respondLogisticsFailure(req, res, error);
+      respondLogisticsLibraryFailure(req, res, error);
     }
   }
 );
@@ -2520,6 +2777,109 @@ app.post(
       res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
+    }
+  }
+);
+
+app.get(
+  '/api/v1/logistics/library/storage',
+  authorizationMiddleware.requirePermission('logistics.library.storage.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsLibraryStorageService().getConfiguration(logisticsActor(req));
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsLibraryFailure(req, res, error);
+    }
+  }
+);
+app.put(
+  '/api/v1/logistics/library/storage',
+  authorizationMiddleware.requirePermission('logistics.library.storage.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await logisticsLibraryStorageService().configure(logisticsActor(req), req.body);
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsLibraryFailure(req, res, error);
+    }
+  }
+);
+app.post(
+  '/api/v1/logistics/library/resources/:resourceId/visibility',
+  authorizationMiddleware.requirePermission('logistics.library.manage'),
+  async (req: Request, res: Response) => {
+    try {
+      await logisticsLibraryStorageService().setResourceVisibility(logisticsActor(req), {
+        resourceId: req.params.resourceId,
+        visibility: req.body?.visibility,
+        studentIds: Array.isArray(req.body?.studentIds) ? req.body.studentIds : []
+      });
+      res.json({
+        success: true, data: { resourceId: req.params.resourceId },
+        correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      respondLogisticsLibraryFailure(req, res, error);
+    }
+  }
+);
+app.put(
+  '/api/v1/logistics/library/resources/:resourceId/file',
+  authorizationMiddleware.requirePermission('logistics.library.manage'),
+  async (req: Request, res: Response) => {
+    const contentLength = Number(req.headers['content-length']);
+    const contentType = typeof req.headers['content-type'] === 'string'
+      ? req.headers['content-type'].split(';', 1)[0].trim()
+      : '';
+    if (!Number.isSafeInteger(contentLength) || contentLength < 1 ||
+        contentLength > 250 * 1024 * 1024 || !contentType) {
+      res.status(400).json({
+        success: false,
+        code: 'VALIDATION_FAILED',
+        error: 'A valid file Content-Length and Content-Type are required.',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    try {
+      const data = await logisticsLibraryStorageService().uploadResource(logisticsActor(req), {
+        resourceId: req.params.resourceId,
+        contentType,
+        contentLength,
+        content: req
+      });
+      res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsLibraryFailure(req, res, error);
+    }
+  }
+);
+app.get(
+  '/api/v1/logistics/library/resources/:resourceId/download',
+  requireLibraryReadPermission,
+  async (req: Request, res: Response) => {
+    try {
+      const version = typeof req.query.version === 'string' ? Number(req.query.version) : undefined;
+      const result = await logisticsLibraryStorageService().openResource(logisticsActor(req), {
+        resourceId: req.params.resourceId,
+        ...(version !== undefined ? { version } : {}),
+        action: 'download'
+      });
+      res.status(200);
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('Content-Length', String(result.contentLength));
+      res.setHeader('Content-Disposition', `attachment; filename="resource-v${result.version}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      result.stream.on('error', () => {
+        if (res.headersSent) res.destroy();
+        else respondLogisticsLibraryFailure(req, res, new LogisticsLibraryStorageError('STORAGE_FAILED'));
+      });
+      result.stream.pipe(res);
+    } catch (error) {
+      respondLogisticsLibraryFailure(req, res, error);
     }
   }
 );
@@ -2558,6 +2918,44 @@ app.post(
   }
 );
 
+app.get(
+  '/api/v1/logistics/gate/events',
+  requireAnyLogisticsPermission('logistics.gate.read', 'logistics.gate.manage'),
+  async (req: Request, res: Response) => {
+    const direction = req.query.direction === 'entry' || req.query.direction === 'exit'
+      ? req.query.direction
+      : undefined;
+    const outcome = req.query.outcome === 'authorized' || req.query.outcome === 'denied'
+      ? req.query.outcome
+      : undefined;
+    const gateLocationId = req.query.gateLocationId;
+    if ((req.query.direction !== undefined && direction === undefined) ||
+        (req.query.outcome !== undefined && outcome === undefined) ||
+        (gateLocationId !== undefined && typeof gateLocationId !== 'string')) {
+      res.status(400).json({
+        success: false,
+        code: 'VALIDATION_FAILED',
+        error: 'Gate-event filters are invalid.',
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    try {
+      const data = await logisticsRepository().listGateEvents(logisticsActor(req), {
+        page: req.query.page === undefined ? undefined : Number(req.query.page),
+        pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize),
+        ...(direction ? { direction } : {}),
+        ...(outcome ? { outcome } : {}),
+        ...(typeof gateLocationId === 'string' ? { gateLocationId } : {})
+      });
+      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    } catch (error) {
+      respondLogisticsFailure(req, res, error);
+    }
+  }
+);
+
 app.post(
   '/api/v1/logistics/gate/scans',
   authorizationMiddleware.requirePermission('logistics.gate.manage'),
@@ -2588,6 +2986,25 @@ app.post(
       respondLogisticsFailure(req, res, error);
     }
   }
+);
+
+app.use(
+  '/api/v1',
+  createLogisticsCompletionRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware,
+    createRepository: logisticsRepository,
+    createGpsRepository: () => {
+      try {
+        return logisticsGpsRepository();
+      } catch (error) {
+        if (error instanceof LogisticsGpsRepositoryError) {
+          return new LogisticsGpsRepository(postgresRuntime.getPool(), null);
+        }
+        throw error;
+      }
+    }
+  })
 );
 
 // 6. API v1 - Health & Tenant Container Probe
@@ -2623,68 +3040,196 @@ app.post('/api/v1/control-plane/issue-token', (_req: Request, res: Response) => 
   });
 });
 
-// Control Plane Audit Ledger (Tamper-Evident SHA-256 HMAC Chain with persistent storage & filtering)
-app.get('/api/v1/control-plane/audit-ledger', requireSuperAdmin, (req: Request, res: Response) => {
-  const { tenantId, actor, action, startDate, endDate, limit } = req.query;
-  const records = serverAuditLedger.queryAuditEvents({
-    tenantId: tenantId as string,
-    actor: actor as string,
-    action: action as string,
-    startDate: startDate as string,
-    endDate: endDate as string,
-    limit: limit ? parseInt(limit as string, 10) : 100
-  });
-  const integrity = serverAuditLedger.verifyLedgerIntegrity();
-  res.json({
-    totalRecords: records.length,
-    ledgerIntegrity: integrity,
-    records
-  });
+// Control Plane Audit Ledger (Tamper-Evident SHA-256 HMAC Chain with durable PostgreSQL storage & filtering)
+app.get('/api/v1/control-plane/audit-ledger', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { tenantId, actor, action, startDate, endDate, limit } = req.query;
+    const parsedLimit = limit ? parseInt(limit as string, 10) : 100;
+    const [records, integrity] = await Promise.all([
+      serverAuditLedger.queryAuditEventsAsync({
+        tenantId: tenantId as string,
+        actor: actor as string,
+        action: action as string,
+        startDate: startDate as string,
+        endDate: endDate as string,
+        limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100
+      }),
+      serverAuditLedger.verifyLedgerIntegrityAsync()
+    ]);
+    res.json({
+      storageMode: serverAuditLedger.getStorageMode(),
+      totalRecords: records.length,
+      ledgerIntegrity: integrity,
+      records
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit ledger query failed.',
+      storageMode: serverAuditLedger.getStorageMode(),
+      detail: err instanceof Error ? err.message : 'Audit query failed'
+    });
+  }
 });
 
 // Verify cryptographic integrity of entire audit ledger
-app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, (req: Request, res: Response) => {
-  const result = serverAuditLedger.verifyLedgerIntegrity();
-  res.json(result);
+app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const result = await serverAuditLedger.verifyLedgerIntegrityAsync();
+    res.json({
+      ...result,
+      storageMode: serverAuditLedger.getStorageMode()
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      isValid: false,
+      totalRecords: 0,
+      storageMode: serverAuditLedger.getStorageMode(),
+      reason: err instanceof Error ? err.message : 'Audit verification failed'
+    });
+  }
 });
 
 // Export cryptographically verified audit records (JSON / CSV format)
-app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, (req: Request, res: Response) => {
-  const { tenantId, format } = req.query;
-  const exportFormat = (format === 'csv' ? 'csv' : 'json') as 'json' | 'csv';
-  const exported = serverAuditLedger.exportAuditReport(tenantId as string, exportFormat);
+app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { tenantId, format } = req.query;
+    const exportFormat = (format === 'csv' ? 'csv' : 'json') as 'json' | 'csv';
+    const exported = await serverAuditLedger.exportAuditReportAsync(tenantId as string, exportFormat);
 
-  TamperEvidentAuditService.logPlatformAction({
-    actor: (req as any).tenantContext?.email || 'super_admin',
-    actorRole: 'super_admin',
-    action: 'audit_ledger_exported',
-    target: tenantId ? `tenant:${tenantId}` : 'system:all_tenants',
-    result: 'SUCCESS',
-    details: `Exported audit ledger report in ${exportFormat.toUpperCase()} format`,
-    tenantId: (tenantId as string) || 'platform_control_plane',
-    outcome: 'SUCCESS',
-    resourceType: 'audit_ledger',
-    resourceId: (tenantId as string) || 'global'
-  });
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: (req as any).tenantContext?.email || 'super_admin',
+      actorRole: 'super_admin',
+      action: 'audit_ledger_exported',
+      target: tenantId ? `tenant:${tenantId}` : 'system:all_tenants',
+      result: 'SUCCESS',
+      details: `Exported audit ledger report in ${exportFormat.toUpperCase()} format`,
+      tenantId: (tenantId as string) || 'platform_control_plane',
+      outcome: 'SUCCESS',
+      resourceType: 'audit_ledger',
+      resourceId: (tenantId as string) || 'global'
+    });
 
-  if (exportFormat === 'csv') {
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.csv"`);
-    res.send(exported);
-  } else {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.json"`);
-    res.send(exported);
+    if (exportFormat === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.csv"`);
+      res.send(exported);
+    } else {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.json"`);
+      res.send(exported);
+    }
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit ledger export failed.',
+      detail: err instanceof Error ? err.message : 'Audit export failed'
+    });
   }
 });
 
 // List signed periodic audit checkpoints
-app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, (req: Request, res: Response) => {
-  const checkpoints = serverAuditLedger.getCheckpoints();
+app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const checkpoints = await serverAuditLedger.getCheckpointsAsync();
+    res.json({
+      storageMode: serverAuditLedger.getStorageMode(),
+      totalCheckpoints: checkpoints.length,
+      checkpoints
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      error: 'Durable audit checkpoint query failed.',
+      detail: err instanceof Error ? err.message : 'Checkpoint retrieval failed'
+    });
+  }
+});
+
+// Audit Signing Key Governance — public metadata, active/historical versions & migration stage (ZERO private keys)
+app.get('/api/v1/control-plane/audit-ledger/signing-keys', requireSuperAdmin, (_req: Request, res: Response) => {
   res.json({
-    totalCheckpoints: checkpoints.length,
-    checkpoints
+    storageMode: serverAuditLedger.getStorageMode(),
+    governance: auditSigningKeyGovernance.getPublicGovernanceStatus(),
+    lifecycleEvents: auditSigningKeyGovernance.getLifecycleEvents()
   });
+});
+
+// Safe zero-downtime Cloud KMS audit signing key rotation (super_admin only)
+app.post('/api/v1/control-plane/audit-ledger/signing-keys/rotate', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { newKeyVersionResource, reason } = req.body || {};
+    if (typeof newKeyVersionResource !== 'string' || !newKeyVersionResource.trim()) {
+      res.status(400).json({ error: 'newKeyVersionResource is required.' });
+      return;
+    }
+    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const rotated = await auditSigningKeyGovernance.rotateToKmsKeyVersion(
+      newKeyVersionResource.trim(),
+      { actorIdentity, actorRole: 'super_admin' },
+      typeof reason === 'string' && reason.trim() ? reason.trim() : 'Controlled audit signing key rotation'
+    );
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: actorIdentity,
+      actorRole: 'super_admin',
+      action: 'audit_signing_key_rotated',
+      target: rotated.activeKey.keyVersionId,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      tenantId: 'platform_control_plane',
+      details: `Rotated audit signing key from ${rotated.previousKeyVersionId || 'none'} to ${rotated.activeKey.keyVersionId}`,
+      metadata: {
+        previousKeyVersionId: rotated.previousKeyVersionId,
+        activeKeyVersionId: rotated.activeKey.keyVersionId,
+        publicKeySha256: rotated.activeKey.publicKeySha256
+      }
+    });
+    res.json({
+      status: 'ROTATED',
+      previousKeyVersionId: rotated.previousKeyVersionId,
+      activeKey: rotated.activeKey
+    });
+  } catch (err: any) {
+    const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : 'Audit signing key rotation failed.',
+      code: err instanceof AuditSigningGovernanceError ? err.code : 'AUDIT_SIGNING_ROTATION_FAILED'
+    });
+  }
+});
+
+// Safe retirement of a verify_only historical audit signing key version (super_admin only)
+app.post('/api/v1/control-plane/audit-ledger/signing-keys/retire', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { keyVersionId, reason } = req.body || {};
+    if (typeof keyVersionId !== 'string' || !keyVersionId.trim()) {
+      res.status(400).json({ error: 'keyVersionId is required.' });
+      return;
+    }
+    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const retired = await auditSigningKeyGovernance.retireKeyVersion(
+      keyVersionId.trim(),
+      { actorIdentity, actorRole: 'super_admin' },
+      typeof reason === 'string' && reason.trim() ? reason.trim() : 'Retired historical audit signing key version'
+    );
+    await TamperEvidentAuditService.logPlatformActionAsync({
+      actor: actorIdentity,
+      actorRole: 'super_admin',
+      action: 'audit_signing_key_retired',
+      target: retired.keyVersionId,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      tenantId: 'platform_control_plane',
+      details: `Retired historical audit signing key version ${retired.keyVersionId}`
+    });
+    res.json({
+      status: 'RETIRED',
+      key: retired
+    });
+  } catch (err: any) {
+    const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : 'Audit signing key retirement failed.',
+      code: err instanceof AuditSigningGovernanceError ? err.code : 'AUDIT_SIGNING_RETIRE_FAILED'
+    });
+  }
 });
 
 // Automated Enterprise Audit Ledger Verification Test Suite
@@ -2745,7 +3290,7 @@ app.post('/api/v1/tenants/:id/lifecycle-state', requireSuperAdmin, (req: Request
     action: targetState === 'suspended' ? 'tenant_suspended' : targetState === 'active' ? 'tenant_reactivated' : 'tenant_archived',
     target: `tenant:${id}`,
     result: 'SUCCESS',
-    ipAddress: req.ip || '127.0.0.1',
+    ipAddress: resolveRequestClientIp(req),
     deviceMetadata: 'Control Plane API Gateway',
     details: `Transitioned state to ${targetState.toUpperCase()}. Reason: ${reason || 'Administrative action'}`
   });
@@ -2790,7 +3335,7 @@ app.post('/api/v1/tenants/:id/snapshots', async (req: Request, res: Response) =>
       dummyTenant, 
       false, 
       actorName || 'Platform Administrator',
-      req.ip || '127.0.0.1'
+      resolveRequestClientIp(req)
     );
     res.json({ 
       success: true, 
@@ -2819,7 +3364,7 @@ app.post('/api/v1/tenants/:id/restore', async (req: Request, res: Response) => {
       confirmationReason: confirmationReason || 'Operational disaster recovery request',
       confirmedBy: confirmedBy || 'Authorized Administrator',
       actorName: confirmedBy || 'Platform Administrator',
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
 
     res.json(result);
@@ -2918,7 +3463,11 @@ app.get('/api/v1/embed/portal-widget', (req: Request, res: Response) => {
 // -------------------------------------------------------------
 function handleInstanceQuestionBankError(req: Request, res: Response, err: unknown, fallbackMessage: string) {
   if (err instanceof InstanceQuestionBankError) {
-    const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'FORBIDDEN' ? 403 : 400;
+    const status =
+      err.code === 'NOT_FOUND' ? 404 :
+      err.code === 'FORBIDDEN' ? 403 :
+      err.code === 'CONFLICT' ? 409 :
+      400;
     res.status(status).json({
       success: false,
       error: err.message,
@@ -2937,575 +3486,821 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
   });
 }
 
-app.use('/api/v1/question-bank', questionBankRateLimiter);
-app.use('/api/v1/assessments', questionBankRateLimiter);
+const getSchoolAssessmentRuntime = () => {
+  const pool = postgresRuntime.getPool();
+  if (!pool) return null;
+  const repository = new PostgresSchoolAssessmentRepository(pool);
+  const textbookProvider = new CentralTextbookRetrievalAdapter(pool);
+  const geminiClient = new GeminiAssessmentClient();
+  const service = new SchoolAssessmentGenerationService(repository, textbookProvider, geminiClient);
+  return {
+    service,
+    repository,
+    resolveSchoolId: (principal: any, instanceId: string) =>
+      repository.resolveSchoolIdForInstance(principal, instanceId)
+  };
+};
 
-app.get(
-  '/api/v1/question-bank/categories',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankRead),
-  async (req: Request, res: Response) => {
-    try {
-      const categories = await getInstanceQuestionBankService().listCategories(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
-      );
-      res.json({ success: true, total: categories.length, categories });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to list question bank categories');
-    }
-  }
+app.use(
+  '/api/v1',
+  createQuestionBankRouter({
+    getService: getInstanceQuestionBankService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter,
+    centralAiGatewayService,
+    buildGatewayCallerFromTenantReq,
+    sendAiGatewayError,
+    getSchoolAssessmentRuntime
+  })
 );
 
-app.post(
-  '/api/v1/question-bank/categories',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const { name, description, subjectReferenceId } = req.body ?? {};
-      if (!name || typeof name !== 'string') {
-        res.status(400).json({ success: false, error: 'Category name is required', code: 'VALIDATION_FAILED' });
-        return;
+app.use(
+  '/api/v1',
+  createSchoolAssessmentRouter({
+    getPool: () => postgresRuntime.getPool(),
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+let questionBankProvisioningServiceSingleton: QuestionBankProvisioningService | null = null;
+const getQuestionBankProvisioningService = () => {
+  if (!questionBankProvisioningServiceSingleton) {
+    const pool = postgresRuntime.getPool();
+    questionBankProvisioningServiceSingleton = new QuestionBankProvisioningService({
+      pool,
+      questionBankService: getInstanceQuestionBankService(),
+      centralStorageService: new CentralStorageService(pool),
+      getSchoolAssessmentRuntime
+    });
+  }
+  return questionBankProvisioningServiceSingleton;
+};
+
+app.use(
+  '/api/v1',
+  createQuestionBankProvisioningRouter({
+    getService: getQuestionBankProvisioningService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+let lessonPlanningServiceSingleton: LessonPlanningService | null = null;
+const getLessonPlanningService = () => {
+  if (!lessonPlanningServiceSingleton) {
+    lessonPlanningServiceSingleton = new LessonPlanningService(postgresRuntime.getPool());
+  }
+  return lessonPlanningServiceSingleton;
+};
+
+let academicAnalyticsServiceSingleton: AcademicAnalyticsService | null = null;
+const getAcademicAnalyticsService = () => {
+  if (!academicAnalyticsServiceSingleton) {
+    academicAnalyticsServiceSingleton = new AcademicAnalyticsService(postgresRuntime.getPool());
+  }
+  return academicAnalyticsServiceSingleton;
+};
+
+let studentRegistrationExtensionsSingleton: StudentRegistrationExtensionsService | null = null;
+const getStudentRegistrationExtensionsService = () => {
+  if (!studentRegistrationExtensionsSingleton) {
+    studentRegistrationExtensionsSingleton = new StudentRegistrationExtensionsService(postgresRuntime.getPool());
+  }
+  return studentRegistrationExtensionsSingleton;
+};
+
+app.use(
+  '/api/v1',
+  createLessonPlanningRouter({
+    getService: getLessonPlanningService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+app.use(
+  '/api/v1',
+  createAcademicAnalyticsRouter({
+    getService: getAcademicAnalyticsService,
+    auth: authorizationMiddleware,
+    rateLimiter: questionBankRateLimiter
+  })
+);
+
+// -------------------------------------------------------------
+// PHASE A: TEACHER ACADEMIC PROGRESS AUTHORITY & EVIDENCE ROUTES
+// -------------------------------------------------------------
+function buildTeachingActorContext(req: Request) {
+  return {
+    tenant: (req as any).trustedTenantContext,
+    applicationInstanceId: resolveApplicationInstanceId(req),
+    authorizedPrincipal: (req as any).authorizedPrincipal as AuthorizedPrincipal | undefined,
+    userId: (req as any).trustedTenantContext?.userId,
+    role: (req as any).trustedTenantContext?.role
+  };
+}
+
+function handleTeachingEvidenceError(req: Request, res: Response, err: unknown, fallbackMessage: string) {
+  if (err instanceof TeachingEvidenceError) {
+    res.status(err.httpStatus).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+      ...(err.details ? { details: err.details } : {}),
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+  if (err instanceof AiGatewayError) {
+    sendAiGatewayError(res, err, (req as any).correlationId);
+    return;
+  }
+  if (err instanceof InstanceQuestionBankError) {
+    handleInstanceQuestionBankError(req, res, err, fallbackMessage);
+    return;
+  }
+  res.status(503).json({
+    success: false,
+    error: err instanceof Error ? err.message : fallbackMessage,
+    code: 'TEACHING_EVIDENCE_UNAVAILABLE',
+    correlationId: (req as any).correlationId,
+    timestamp: new Date().toISOString()
+  });
+}
+
+async function executeTaughtAssessmentGeneration(
+  req: Request,
+  res: Response,
+  options: { legacyShape?: boolean } = {}
+) {
+  const correlationId = (req as any).correlationId as string | undefined;
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const scopeAuthorizationId =
+    typeof body.scopeAuthorizationId === 'string' ? body.scopeAuthorizationId.trim() : '';
+
+  if (!scopeAuthorizationId) {
+    res.status(403).json({
+      success: false,
+      error:
+        'A persisted teacher-authorized scopeAuthorizationId grounded in verified PostgreSQL teaching evidence is required. Client-submitted completedTopics are ignored.',
+      code: 'SCOPE_AUTHORIZATION_REQUIRED',
+      correlationId,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+
+  try {
+    const actorCtx = buildTeachingActorContext(req);
+    const teachingService = getTeachingEvidenceService();
+    const evaluated = await teachingService.resolveAndValidateAuthorizedScopeForGeneration(
+      actorCtx,
+      scopeAuthorizationId,
+      { requireCallerIsAuthorizingTeacher: true }
+    );
+
+    const caller = buildGatewayCallerFromTenantReq(req);
+    const gatewayResult = await centralAiGatewayService.execute<{
+      title: string;
+      subjectName: string;
+      classGrade: string;
+      assessmentType: string;
+      totalMarks: number;
+      coveredTopicsList: string[];
+      guaranteeNote: string;
+      questions: Array<{
+        questionNumber: number;
+        section: string;
+        questionType: string;
+        questionText: string;
+        options?: Array<{ key: string; text: string }>;
+        marks: number;
+        topic: string;
+        topicId?: string;
+        learningObjectiveIds?: string[];
+        cognitiveLevel: string;
+        difficulty: string;
+      }>;
+      markingGuide: Array<{
+        questionNumber: number;
+        section: string;
+        correctAnswer: string;
+        modelAnswer: string;
+        totalMarks: number;
+        stepBreakdown: Array<{ stepDescription: string; marksAwarded: number }>;
+        partialCreditRules: string;
+      }>;
+      scopeAuthorizationId?: string;
+      scopeVersion?: number;
+      scopeHash?: string;
+      curriculumVersionId?: string;
+      reviewStatus?: string;
+      reviewRequired?: boolean;
+    }>({
+      caller,
+      envelope: {
+        applicationId: 'SCHOOL_INSTANCE',
+        capability: 'SCHOOL_ASSESSMENT_GENERATION',
+        taskType: 'taught_assessment',
+        tenantId: caller.tenantId || undefined,
+        applicationInstanceId: actorCtx.applicationInstanceId,
+        payload: {
+          scopeAuthorizationId: evaluated.scopeAuthorization.id,
+          strictVerifiedEvidence: true
+        },
+        correlationId
       }
-      const category = await getInstanceQuestionBankService().createCategory(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        { name, description, subjectReferenceId }
-      );
-      res.status(201).json({ success: true, category });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to create question category');
-    }
-  }
-);
+    });
 
-app.get(
-  '/api/v1/question-bank',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankRead),
-  async (req: Request, res: Response) => {
-    try {
-      const { subjectId, subjectReferenceId, classGrade, questionType, reviewStatus, difficulty, categoryId } = req.query;
-      const questions = await getInstanceQuestionBankService().listQuestions(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        {
-          subjectReferenceId: (subjectReferenceId || subjectId) as string,
-          classGradeName: classGrade as string,
-          questionType: questionType as string,
-          reviewStatus: reviewStatus as string,
-          difficulty: difficulty as string,
-          categoryId: categoryId as string
+    const qbService = getInstanceQuestionBankService();
+    const guideByNumber = new Map(
+      (gatewayResult.data.markingGuide || []).map(g => [Number(g.questionNumber), g])
+    );
+
+    const createdQuestions = [];
+    for (const q of gatewayResult.data.questions || []) {
+      const guide = guideByNumber.get(Number(q.questionNumber));
+      const rawType = String(q.questionType || 'objective').toLowerCase();
+      const mappedType =
+        rawType.includes('theory') || rawType.includes('essay')
+          ? 'theory'
+          : rawType.includes('practical')
+          ? 'practical'
+          : rawType.includes('calc')
+          ? 'calculation'
+          : 'objective';
+      const difficulty =
+        q.difficulty === 'Easy' || q.difficulty === 'Medium' || q.difficulty === 'Hard'
+          ? q.difficulty
+          : 'Medium';
+
+      const fallbackTopicId = evaluated.scopedTopics[0]?.topicId || evaluated.scopeAuthorization.selectedTopicIds[0];
+      const topicRef =
+        q.topicId && evaluated.scopeAuthorization.selectedTopicIds.includes(q.topicId)
+          ? q.topicId
+          : fallbackTopicId;
+      const objRefs = Array.isArray(q.learningObjectiveIds) && q.learningObjectiveIds.length > 0
+        ? q.learningObjectiveIds.filter(id => evaluated.scopedObjectiveIds.includes(id))
+        : evaluated.scopedObjectiveIds;
+
+      const saved = await qbService.createQuestion(actorCtx.tenant, actorCtx.applicationInstanceId, {
+        subjectReferenceId: evaluated.assignment.subjectId,
+        classGradeName: evaluated.assignment.classGradeName,
+        curriculumVersionId: evaluated.assignment.curriculumVersionId,
+        topicReferenceId: topicRef,
+        learningObjectiveIds: objRefs.length > 0 ? objRefs : evaluated.scopedObjectiveIds,
+        questionType: mappedType,
+        stem: q.questionText,
+        options: Array.isArray(q.options) ? q.options : null,
+        correctAnswer: guide?.correctAnswer || guide?.modelAnswer || 'See official marking guide',
+        explanation: guide?.modelAnswer || '',
+        markingRubric: guide?.stepBreakdown || null,
+        marks: Number(q.marks || 2),
+        difficulty,
+        cognitiveDemand: q.cognitiveLevel || 'Application',
+        sourceType: 'ai_practice',
+        sourceReference: `Central AI Gateway Taught Assessment (Scope v${evaluated.scopeAuthorization.scopeVersion})`,
+        creationMethod: 'ai_assisted',
+        reviewStatus: 'pending_review',
+        metadata: {
+          scopeAuthorizationId: evaluated.scopeAuthorization.id,
+          scopeVersion: evaluated.scopeAuthorization.scopeVersion,
+          aiGatewayRequestId: gatewayResult.requestId,
+          section: evaluated.assignment.section,
+          academicSession: evaluated.assignment.academicSession,
+          term: evaluated.assignment.term
         }
-      );
-      res.json({ success: true, total: questions.length, questions });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to load instance question bank');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const payload = req.body ?? {};
-      const subjectReferenceId = payload.subjectReferenceId || payload.subjectId;
-      if (!payload.stem || !subjectReferenceId) {
-        res.status(400).json({ success: false, error: 'Missing required question parameters: stem, subjectId' });
-        return;
-      }
-      const saved = await getInstanceQuestionBankService().createQuestion(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        {
-          id: payload.id,
-          categoryId: payload.categoryId,
-          subjectReferenceId,
-          classGradeName: payload.classGrade || payload.classGradeName || 'JSS 1',
-          curriculumVersionId: payload.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
-          topicReferenceId: payload.topicId || payload.topicReferenceId || 'general',
-          learningObjectiveIds: payload.learningObjectiveIds || [],
-          questionType: payload.questionType || 'objective',
-          stem: payload.stem,
-          options: payload.options,
-          correctAnswer: payload.correctAnswer || 'A',
-          explanation: payload.explanation || '',
-          markingRubric: payload.markingRubric,
-          marks: payload.marks || 2,
-          difficulty: payload.difficulty || 'Medium',
-          cognitiveDemand: payload.cognitiveDemand || 'Application',
-          sourceType: payload.sourceType || 'teacher_authored',
-          sourceReference: payload.sourceReference,
-          creationMethod: payload.creationMethod || 'manual',
-          reviewStatus: payload.reviewStatus || 'pending_review',
-          metadata: payload.metadata
-        }
-      );
-      res.status(201).json({ success: true, question: saved });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to save question');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/items/:id/review',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankReview),
-  async (req: Request, res: Response) => {
-    try {
-      const { id } = req.params;
-      const { reviewStatus } = req.body ?? {};
-      const tenant = (req as any).trustedTenantContext;
-      const updated = await getInstanceQuestionBankService().reviewQuestion(
-        tenant,
-        resolveApplicationInstanceId(req),
-        id,
-        reviewStatus
-      );
-      TamperEvidentAuditService.logPlatformAction({
-        actor: tenant.email || tenant.userId || 'school_curator',
-        actorRole: tenant.role,
-        tenantId: tenant.tenantId,
-        action: reviewStatus === 'approved' ? 'question_item_approved' : reviewStatus === 'rejected' ? 'question_item_rejected' : 'question_item_reviewed',
-        target: `question:${id}`,
-        result: 'SUCCESS',
-        outcome: 'SUCCESS',
-        resourceType: 'instance_question_item',
-        resourceId: id,
-        details: `School Question ${id} updated to status '${reviewStatus}'`,
-        ipAddress: req.ip || '127.0.0.1'
       });
-      res.json({ success: true, question: updated });
+      createdQuestions.push(saved);
+    }
+
+    const mappedAssessmentType =
+      evaluated.scopeAuthorization.assessmentType === 'quiz'
+        ? 'quiz'
+        : evaluated.scopeAuthorization.assessmentType === 'exam' ||
+          evaluated.scopeAuthorization.assessmentType === 'midterm_exam'
+        ? 'exam'
+        : evaluated.scopeAuthorization.assessmentType === 'continuous_assessment'
+        ? 'continuous_assessment'
+        : 'test';
+
+    const blueprint = await qbService.createBlueprint(actorCtx.tenant, actorCtx.applicationInstanceId, {
+      title: gatewayResult.data.title || evaluated.scopeAuthorization.title,
+      subjectReferenceId: evaluated.assignment.subjectId,
+      classGradeName: evaluated.assignment.classGradeName,
+      term: evaluated.assignment.term,
+      curriculumVersionId: evaluated.assignment.curriculumVersionId,
+      assessmentType: mappedAssessmentType,
+      questionFormatsCount: evaluated.scopeAuthorization.questionTypesConfig,
+      totalMarks: evaluated.scopeAuthorization.totalMarks,
+      difficultyMix: evaluated.scopeAuthorization.difficultyMix,
+      timeAllowanceMinutes: evaluated.scopeAuthorization.durationMinutes,
+      allowVerifiedPastQuestions: false,
+      allowAiPracticeQuestions: true,
+      completedTopicsOnly: true,
+      selectedTopicIds: evaluated.scopeAuthorization.selectedTopicIds,
+      scopeAuthorizationId: evaluated.scopeAuthorization.id,
+      selectedObjectiveIds: evaluated.scopeAuthorization.selectedObjectiveIds,
+      sourceDeliveryIds: evaluated.scopeAuthorization.sourceDeliveryIds,
+      authorizedTeacherUserId: evaluated.scopeAuthorization.teacherUserId,
+      academicSession: evaluated.assignment.academicSession,
+      section: evaluated.assignment.section
+    });
+
+    const provenance = await teachingService.recordGenerationProvenance(actorCtx, {
+      scopeAuthorization: evaluated.scopeAuthorization,
+      blueprintId: blueprint.id,
+      generatedQuestionIds: createdQuestions.map(q => q.id),
+      aiGatewayRequestId: gatewayResult.requestId,
+      providerId: gatewayResult.routing.providerId,
+      modelId: gatewayResult.routing.modelId,
+      generationStatus: 'generated'
+    });
+
+    const responsePayload = {
+      ...gatewayResult.data,
+      scopeAuthorizationId: evaluated.scopeAuthorization.id,
+      scopeVersion: evaluated.scopeAuthorization.scopeVersion,
+      curriculumVersionId: evaluated.assignment.curriculumVersionId,
+      blueprint,
+      persistedQuestions: createdQuestions,
+      provenance,
+      reviewRequired: true,
+      reviewStatus: 'pending_review',
+      gatewayRequestId: gatewayResult.requestId,
+      routing: gatewayResult.routing,
+      usage: gatewayResult.usage
+    };
+
+    if (options.legacyShape) {
+      res.json(responsePayload);
+      return;
+    }
+    res.status(201).json({ success: true, assessment: responsePayload });
+  } catch (err) {
+    handleTeachingEvidenceError(req, res, err, 'Taught assessment generation failed');
+  }
+}
+
+app.use('/api/v1/teaching', questionBankRateLimiter);
+
+app.get(
+  '/api/v1/teaching/assignments',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
+  async (req: Request, res: Response) => {
+    try {
+      const assignments = await getTeachingEvidenceService().listAssignments(buildTeachingActorContext(req), {
+        teacherUserId: typeof req.query.teacherUserId === 'string' ? req.query.teacherUserId : undefined,
+        academicSession: typeof req.query.academicSession === 'string' ? req.query.academicSession : undefined,
+        term: typeof req.query.term === 'string' ? req.query.term : undefined,
+        classId: typeof req.query.classId === 'string' ? req.query.classId : undefined,
+        subjectId: typeof req.query.subjectId === 'string' ? req.query.subjectId : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined
+      });
+      res.json({ success: true, total: assignments.length, assignments });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to review question item');
+      handleTeachingEvidenceError(req, res, err, 'Failed to list teacher subject assignments');
     }
   }
 );
 
-app.delete(
-  '/api/v1/question-bank/items/:id',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
+app.post(
+  '/api/v1/teaching/assignments',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingAssignmentsManage),
   async (req: Request, res: Response) => {
     try {
-      const deleted = await getInstanceQuestionBankService().deleteQuestion(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
+      const body = req.body ?? {};
+      const actorCtx = buildTeachingActorContext(req);
+      const assignment = await getTeachingEvidenceService().createAssignment(actorCtx, {
+        schoolId: body.schoolId,
+        academicSession: String(body.academicSession || ''),
+        term: String(body.term || ''),
+        classId: String(body.classId || ''),
+        section: typeof body.section === 'string' ? body.section : undefined,
+        subjectId: String(body.subjectId || ''),
+        curriculumVersionId: String(body.curriculumVersionId || ''),
+        staffId: typeof body.staffId === 'string' ? body.staffId : undefined,
+        teacherUserId: String(body.teacherUserId || ''),
+        assignedBy: actorCtx.tenant?.email || actorCtx.userId || 'school_admin',
+        effectiveTo: typeof body.effectiveTo === 'string' ? body.effectiveTo : null,
+        metadata: body.metadata && typeof body.metadata === 'object' ? body.metadata : {}
+      });
+      res.status(201).json({ success: true, assignment });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to create teacher subject assignment');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/teaching/assignments/:id/revoke',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingAssignmentsManage),
+  async (req: Request, res: Response) => {
+    try {
+      const assignment = await getTeachingEvidenceService().revokeAssignment(
+        buildTeachingActorContext(req),
+        req.params.id,
+        String(req.body?.reason || 'Assignment revoked')
+      );
+      res.json({ success: true, assignment });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to revoke teacher assignment');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/teaching/assignments/:id/curriculum-topics',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
+  async (req: Request, res: Response) => {
+    try {
+      const topics = await getTeachingEvidenceService().listCurriculumTopicsForAssignment(
+        buildTeachingActorContext(req),
         req.params.id
       );
-      if (!deleted) {
-        res.status(404).json({ success: false, error: 'Question not found' });
-        return;
-      }
-      res.json({ success: true, deleted: true });
+      res.json({ success: true, total: topics.length, topics });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to delete question item');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/seed-past-questions',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const list = await getInstanceQuestionBankService().seedStarterPastQuestions(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
-      );
-      res.json({ success: true, total: list.length, questions: list });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to seed instance past questions');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/seed-theory-questions',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const list = await getInstanceQuestionBankService().seedStarterTheoryQuestions(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
-      );
-      res.json({ success: true, total: list.length, questions: list });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to seed instance theory questions');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/seed-practical-questions',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const list = await getInstanceQuestionBankService().seedStarterPracticalQuestions(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
-      );
-      res.json({ success: true, total: list.length, questions: list });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to seed instance practical questions');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/generate-practical',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const { subjectName, subjectId, classGrade, topic, count } = req.body ?? {};
-      if (!subjectName || !classGrade) {
-        res.status(400).json({ error: 'Missing required parameters: subjectName, classGrade' });
-        return;
-      }
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Generate ${count || 2} practical assessment questions for Subject: ${subjectName}, Class: ${classGrade}, Topic: ${topic || 'Laboratory Practical'}`,
-        config: {
-          systemInstruction: 'You are an expert science practical examiner. Return JSON with questions having stem, correctAnswer, explanation, marks, difficulty, cognitiveDemand, markingRubric.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    stem: { type: Type.STRING },
-                    correctAnswer: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                    marks: { type: Type.INTEGER },
-                    difficulty: { type: Type.STRING },
-                    cognitiveDemand: { type: Type.STRING },
-                    markingRubric: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          stepDescription: { type: Type.STRING },
-                          marksAwarded: { type: Type.NUMBER }
-                        },
-                        required: ['stepDescription', 'marksAwarded']
-                      }
-                    }
-                  },
-                  required: ['stem', 'correctAnswer', 'explanation', 'marks', 'difficulty', 'cognitiveDemand', 'markingRubric']
-                }
-              }
-            },
-            required: ['questions']
-          }
-        }
-      });
-      const parsed = JSON.parse(response.text || '{}');
-      const createdItems = [];
-      const qbService = getInstanceQuestionBankService();
-      const tenant = (req as any).trustedTenantContext;
-      const instanceId = resolveApplicationInstanceId(req);
-      for (const item of parsed.questions || []) {
-        const saved = await qbService.createQuestion(tenant, instanceId, {
-          subjectReferenceId: subjectId || subjectName,
-          classGradeName: classGrade,
-          topicReferenceId: topic || 'practical-general',
-          questionType: 'practical',
-          stem: item.stem,
-          correctAnswer: item.correctAnswer || 'See model answer',
-          explanation: item.explanation || '',
-          markingRubric: item.markingRubric || [],
-          marks: item.marks || 10,
-          difficulty: item.difficulty || 'Medium',
-          cognitiveDemand: item.cognitiveDemand || 'Analysis',
-          sourceType: 'ai_practice',
-          sourceReference: 'Instance Question Bank AI Generator',
-          creationMethod: 'ai_assisted',
-          reviewStatus: 'pending_review'
-        });
-        createdItems.push(saved);
-      }
-      res.json({ success: true, count: createdItems.length, questions: createdItems });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to generate practical questions');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/generate-theory',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const { subjectName, subjectId, classGrade, topic, count, questionType } = req.body ?? {};
-      if (!subjectName || !classGrade) {
-        res.status(400).json({ error: 'Missing required parameters: subjectName, classGrade' });
-        return;
-      }
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Generate ${count || 2} ${questionType || 'theory'} questions for Subject: ${subjectName}, Class: ${classGrade}, Topic: ${topic || 'Core Curriculum'}`,
-        config: {
-          systemInstruction: 'You are an expert Chief Examiner. Return JSON questions array with stem, correctAnswer, explanation, marks, difficulty, cognitiveDemand, markingRubric.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    stem: { type: Type.STRING },
-                    correctAnswer: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                    marks: { type: Type.INTEGER },
-                    difficulty: { type: Type.STRING },
-                    cognitiveDemand: { type: Type.STRING },
-                    markingRubric: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          stepDescription: { type: Type.STRING },
-                          marksAwarded: { type: Type.NUMBER }
-                        },
-                        required: ['stepDescription', 'marksAwarded']
-                      }
-                    }
-                  },
-                  required: ['stem', 'correctAnswer', 'explanation', 'marks', 'difficulty', 'cognitiveDemand', 'markingRubric']
-                }
-              }
-            },
-            required: ['questions']
-          }
-        }
-      });
-      const parsed = JSON.parse(response.text || '{}');
-      const createdItems = [];
-      const qbService = getInstanceQuestionBankService();
-      const tenant = (req as any).trustedTenantContext;
-      const instanceId = resolveApplicationInstanceId(req);
-      for (const item of parsed.questions || []) {
-        const saved = await qbService.createQuestion(tenant, instanceId, {
-          subjectReferenceId: subjectId || subjectName,
-          classGradeName: classGrade,
-          topicReferenceId: topic || 'general',
-          questionType: questionType || 'theory',
-          stem: item.stem,
-          correctAnswer: item.correctAnswer || 'See model answer',
-          explanation: item.explanation || '',
-          markingRubric: item.markingRubric || [],
-          marks: item.marks || 8,
-          difficulty: item.difficulty || 'Medium',
-          cognitiveDemand: item.cognitiveDemand || 'Application',
-          sourceType: 'ai_practice',
-          sourceReference: 'Instance Question Bank AI Generator',
-          creationMethod: 'ai_assisted',
-          reviewStatus: 'pending_review'
-        });
-        createdItems.push(saved);
-      }
-      res.json({ success: true, count: createdItems.length, questions: createdItems });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to generate theory questions');
-    }
-  }
-);
-
-app.post(
-  '/api/v1/question-bank/generate-objective',
-  authorizationMiddleware.requirePermission(PERMISSIONS.questionBankManage),
-  async (req: Request, res: Response) => {
-    try {
-      const { subjectName, subjectId, classGrade, topic, count } = req.body ?? {};
-      if (!subjectName || !classGrade) {
-        res.status(400).json({ error: 'Missing required parameters: subjectName, classGrade' });
-        return;
-      }
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Generate ${count || 3} objective multiple-choice questions for Subject: ${subjectName}, Class: ${classGrade}, Topic: ${topic || 'General Core Topics'}`,
-        config: {
-          systemInstruction: 'Return JSON questions array with stem, options (A-D), correctAnswer, explanation, difficulty, cognitiveDemand.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    stem: { type: Type.STRING },
-                    options: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: { key: { type: Type.STRING }, text: { type: Type.STRING } },
-                        required: ['key', 'text']
-                      }
-                    },
-                    correctAnswer: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                    difficulty: { type: Type.STRING },
-                    cognitiveDemand: { type: Type.STRING }
-                  },
-                  required: ['stem', 'options', 'correctAnswer', 'explanation', 'difficulty', 'cognitiveDemand']
-                }
-              }
-            },
-            required: ['questions']
-          }
-        }
-      });
-      const parsed = JSON.parse(response.text || '{}');
-      const createdItems = [];
-      const qbService = getInstanceQuestionBankService();
-      const tenant = (req as any).trustedTenantContext;
-      const instanceId = resolveApplicationInstanceId(req);
-      for (const item of parsed.questions || []) {
-        const saved = await qbService.createQuestion(tenant, instanceId, {
-          subjectReferenceId: subjectId || subjectName,
-          classGradeName: classGrade,
-          topicReferenceId: topic || 'general',
-          questionType: 'objective',
-          stem: item.stem,
-          options: item.options,
-          correctAnswer: item.correctAnswer || 'A',
-          explanation: item.explanation || '',
-          marks: 2,
-          difficulty: item.difficulty || 'Medium',
-          cognitiveDemand: item.cognitiveDemand || 'Application',
-          sourceType: 'ai_practice',
-          sourceReference: 'Instance Question Bank AI Generator',
-          creationMethod: 'ai_assisted',
-          reviewStatus: 'pending_review'
-        });
-        createdItems.push(saved);
-      }
-      res.json({ success: true, count: createdItems.length, questions: createdItems });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to generate objective questions');
+      handleTeachingEvidenceError(req, res, err, 'Failed to load curriculum topics for assignment');
     }
   }
 );
 
 app.get(
-  '/api/v1/assessment-blueprints',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsRead),
+  '/api/v1/teaching/lesson-notes',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
   async (req: Request, res: Response) => {
     try {
-      const blueprints = await getInstanceQuestionBankService().listBlueprints(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
+      const lessonNotes = await getTeachingEvidenceService().listLessonNotes(
+        buildTeachingActorContext(req),
+        typeof req.query.assignmentId === 'string' ? req.query.assignmentId : undefined
       );
-      res.json({ success: true, blueprints });
+      res.json({ success: true, total: lessonNotes.length, lessonNotes });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to load assessment blueprints');
+      handleTeachingEvidenceError(req, res, err, 'Failed to list lesson notes');
     }
   }
 );
 
 app.post(
-  '/api/v1/assessment-blueprints',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsManage),
+  '/api/v1/teaching/lesson-notes',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
   async (req: Request, res: Response) => {
     try {
-      const payload = req.body ?? {};
-      const blueprint = await getInstanceQuestionBankService().createBlueprint(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
+      const body = req.body ?? {};
+      const lessonNote = await getTeachingEvidenceService().createLessonNote(buildTeachingActorContext(req), {
+        assignmentId: String(body.assignmentId || ''),
+        topicId: typeof body.topicId === 'string' ? body.topicId : null,
+        topicTitle: String(body.topicTitle || ''),
+        objectiveIds: Array.isArray(body.objectiveIds) ? body.objectiveIds : [],
+        title: String(body.title || body.topicTitle || 'Lesson Note'),
+        noteContent: body.noteContent && typeof body.noteContent === 'object' ? body.noteContent : {},
+        generationSource: body.generationSource || 'teacher_authored',
+        aiGatewayRequestId: typeof body.aiGatewayRequestId === 'string' ? body.aiGatewayRequestId : null
+      });
+      res.status(201).json({
+        success: true,
+        lessonNote,
+        countsAsTaught: false,
+        notice: 'Lesson note persisted cleanly. Lesson note creation does not mark a topic as taught.'
+      });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to persist lesson note');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/teaching/deliveries',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
+  async (req: Request, res: Response) => {
+    try {
+      const deliveries = await getTeachingEvidenceService().listDeliveries(buildTeachingActorContext(req), {
+        assignmentId: typeof req.query.assignmentId === 'string' ? req.query.assignmentId : undefined,
+        teacherUserId: typeof req.query.teacherUserId === 'string' ? req.query.teacherUserId : undefined,
+        academicSession: typeof req.query.academicSession === 'string' ? req.query.academicSession : undefined,
+        term: typeof req.query.term === 'string' ? req.query.term : undefined,
+        classId: typeof req.query.classId === 'string' ? req.query.classId : undefined,
+        subjectId: typeof req.query.subjectId === 'string' ? req.query.subjectId : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        resolutionStatus: typeof req.query.resolutionStatus === 'string' ? req.query.resolutionStatus : undefined
+      });
+      res.json({ success: true, total: deliveries.length, deliveries });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to list teaching deliveries');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/teaching/deliveries',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const delivery = await getTeachingEvidenceService().createDeliveryRecord(buildTeachingActorContext(req), {
+        assignmentId: String(body.assignmentId || ''),
+        topicId: typeof body.topicId === 'string' ? body.topicId : null,
+        topicTitle: String(body.topicTitle || ''),
+        lessonNoteId: typeof body.lessonNoteId === 'string' ? body.lessonNoteId : null,
+        weekNumber: body.weekNumber === undefined ? undefined : Number(body.weekNumber),
+        scheduledDate: typeof body.scheduledDate === 'string' ? body.scheduledDate : undefined
+      });
+      res.status(201).json({ success: true, delivery });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to create teaching delivery record');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/teaching/deliveries/:id/transition',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
+  async (req: Request, res: Response) => {
+    try {
+      const targetStatus = req.body?.targetStatus;
+      if (targetStatus !== 'received' && targetStatus !== 'opened' && targetStatus !== 'acknowledged') {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: "targetStatus must be one of 'received', 'opened', or 'acknowledged'."
+        });
+        return;
+      }
+      const delivery = await getTeachingEvidenceService().transitionDeliveryStage(
+        buildTeachingActorContext(req),
+        req.params.id,
+        targetStatus
+      );
+      res.json({ success: true, delivery });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to transition teaching delivery stage');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/teaching/deliveries/:id/complete',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const targetStatus = body.targetStatus === 'taught' ? 'taught' : 'completed';
+      const result = await getTeachingEvidenceService().confirmTeachingCompletion(
+        buildTeachingActorContext(req),
+        req.params.id,
         {
-          title: payload.title,
-          subjectReferenceId: payload.subjectReferenceId || payload.subjectId,
-          classGradeName: payload.classGradeName || payload.classGrade,
-          term: payload.term || 'Term 1',
-          curriculumVersionId: payload.curriculumVersionId || 'NERDC-9YEAR-BASIC-2024',
-          assessmentType: payload.assessmentType || 'exam',
-          questionFormatsCount: payload.questionFormatsCount || {},
-          totalMarks: Number(payload.totalMarks || 100),
-          difficultyMix: payload.difficultyMix || {},
-          timeAllowanceMinutes: payload.timeAllowanceMinutes,
-          allowVerifiedPastQuestions: payload.allowVerifiedPastQuestions,
-          allowAiPracticeQuestions: payload.allowAiPracticeQuestions,
-          completedTopicsOnly: payload.completedTopicsOnly,
-          selectedTopicIds: payload.selectedTopicIds
+          targetStatus,
+          confirmTaught: Boolean(body.confirmTaught),
+          coverageMode: body.coverageMode || 'full',
+          coveredObjectiveIds: Array.isArray(body.coveredObjectiveIds) ? body.coveredObjectiveIds : undefined,
+          uncoveredObjectiveIds: Array.isArray(body.uncoveredObjectiveIds) ? body.uncoveredObjectiveIds : undefined,
+          understandingLevel: body.understandingLevel,
+          studentEngagement: body.studentEngagement,
+          remedialNeeded: body.remedialNeeded,
+          remedialTopic: body.remedialTopic,
+          teacherComments: body.teacherComments,
+          challengesNoted: body.challengesNoted,
+          idempotencyKey:
+            typeof body.idempotencyKey === 'string'
+              ? body.idempotencyKey
+              : typeof req.headers['idempotency-key'] === 'string'
+              ? req.headers['idempotency-key']
+              : undefined
         }
       );
-      res.status(201).json({ success: true, blueprint });
+      res.json({
+        success: true,
+        idempotentReplay: result.idempotentReplay,
+        delivery: result.record
+      });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to create assessment blueprint');
-    }
-  }
-);
-
-app.get(
-  '/api/v1/assessments/exams',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsRead),
-  async (req: Request, res: Response) => {
-    try {
-      const exams = await getInstanceQuestionBankService().listExamConfigurations(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req)
-      );
-      res.json({ success: true, exams });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to list exam configurations');
+      handleTeachingEvidenceError(req, res, err, 'Failed to confirm teaching completion');
     }
   }
 );
 
 app.post(
-  '/api/v1/assessments/exams',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsManage),
+  '/api/v1/teaching/deliveries/:id/correct',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
   async (req: Request, res: Response) => {
     try {
-      const payload = req.body ?? {};
-      const exam = await getInstanceQuestionBankService().createExamConfiguration(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        payload
+      const body = req.body ?? {};
+      const delivery = await getTeachingEvidenceService().correctDeliveryRecord(
+        buildTeachingActorContext(req),
+        req.params.id,
+        {
+          correctionReason: String(body.correctionReason || ''),
+          coverageMode: body.coverageMode,
+          coveredObjectiveIds: Array.isArray(body.coveredObjectiveIds) ? body.coveredObjectiveIds : undefined,
+          uncoveredObjectiveIds: Array.isArray(body.uncoveredObjectiveIds) ? body.uncoveredObjectiveIds : undefined,
+          understandingLevel: body.understandingLevel,
+          studentEngagement: body.studentEngagement,
+          remedialNeeded: body.remedialNeeded,
+          remedialTopic: body.remedialTopic,
+          teacherComments: body.teacherComments,
+          challengesNoted: body.challengesNoted
+        }
       );
-      res.status(201).json({ success: true, exam });
+      res.json({ success: true, delivery });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to create exam configuration');
-    }
-  }
-);
-
-app.get(
-  '/api/v1/assessments/records',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsRead),
-  async (req: Request, res: Response) => {
-    try {
-      const records = await getInstanceQuestionBankService().listAssessmentRecords(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        req.query.examConfigurationId as string | undefined
-      );
-      res.json({ success: true, records });
-    } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to list assessment records');
+      handleTeachingEvidenceError(req, res, err, 'Failed to correct teaching delivery record');
     }
   }
 );
 
 app.post(
-  '/api/v1/assessments/records',
-  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsManage),
+  '/api/v1/teaching/deliveries/:id/map-curriculum',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryManage),
   async (req: Request, res: Response) => {
     try {
-      const record = await getInstanceQuestionBankService().recordAssessmentSubmission(
-        (req as any).trustedTenantContext,
-        resolveApplicationInstanceId(req),
-        req.body ?? {}
+      const body = req.body ?? {};
+      const delivery = await getTeachingEvidenceService().mapUnresolvedTopic(
+        buildTeachingActorContext(req),
+        req.params.id,
+        {
+          topicId: String(body.topicId || ''),
+          coveredObjectiveIds: Array.isArray(body.coveredObjectiveIds) ? body.coveredObjectiveIds : undefined,
+          reason: String(body.reason || 'Manual curriculum mapping')
+        }
       );
-      res.status(201).json({ success: true, record });
+      res.json({ success: true, delivery });
     } catch (err) {
-      handleInstanceQuestionBankError(req, res, err, 'Failed to persist assessment record');
+      handleTeachingEvidenceError(req, res, err, 'Failed to map delivery topic to NERDC curriculum');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/teaching/deliveries/:id/admin-verify',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingAssignmentsManage),
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const delivery = await getTeachingEvidenceService().adminVerifyDelivery(
+        buildTeachingActorContext(req),
+        req.params.id,
+        {
+          adminVerificationStatus: body.adminVerificationStatus || 'verified',
+          reason: String(body.reason || 'Verified by school academic authority')
+        }
+      );
+      res.json({ success: true, delivery });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to update admin verification status');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/teaching/deliveries/:id/audit-history',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
+  async (req: Request, res: Response) => {
+    try {
+      const history = await getTeachingEvidenceService().getDeliveryAuditHistory(
+        buildTeachingActorContext(req),
+        req.params.id
+      );
+      res.json({ success: true, total: history.length, history });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to load teaching delivery audit history');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/teaching/progress',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingDeliveryRead),
+  async (req: Request, res: Response) => {
+    try {
+      const progress = await getTeachingEvidenceService().getSubjectProgress(buildTeachingActorContext(req), {
+        teacherUserId: typeof req.query.teacherUserId === 'string' ? req.query.teacherUserId : undefined,
+        academicSession: typeof req.query.academicSession === 'string' ? req.query.academicSession : undefined,
+        term: typeof req.query.term === 'string' ? req.query.term : undefined,
+        classId: typeof req.query.classId === 'string' ? req.query.classId : undefined,
+        subjectId: typeof req.query.subjectId === 'string' ? req.query.subjectId : undefined,
+        assignmentId: typeof req.query.assignmentId === 'string' ? req.query.assignmentId : undefined
+      });
+      res.json({ success: true, total: progress.length, progress });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to compute authoritative subject progress');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/teaching/evidence',
+  authorizationMiddleware.requirePermission(PERMISSIONS.teachingEvidenceRead),
+  async (req: Request, res: Response) => {
+    try {
+      const assignmentId = typeof req.query.assignmentId === 'string' ? req.query.assignmentId : '';
+      if (!assignmentId) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: 'assignmentId query parameter is required.'
+        });
+        return;
+      }
+      const evidence = await getTeachingEvidenceService().getVerifiedTaughtEvidence(
+        buildTeachingActorContext(req),
+        assignmentId,
+        typeof req.query.purpose === 'string' ? req.query.purpose : undefined
+      );
+      res.json({ success: true, evidence });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to retrieve verified taught evidence');
+    }
+  }
+);
+
+app.get(
+  '/api/v1/assessments/scope-authorizations',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsRead),
+  async (req: Request, res: Response) => {
+    try {
+      const authorizations = await getTeachingEvidenceService().listScopeAuthorizations(
+        buildTeachingActorContext(req),
+        {
+          assignmentId: typeof req.query.assignmentId === 'string' ? req.query.assignmentId : undefined,
+          status: typeof req.query.status === 'string' ? req.query.status : undefined
+        }
+      );
+      res.json({ success: true, total: authorizations.length, authorizations });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to list assessment scope authorizations');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/assessments/scope-authorizations',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsScopeAuthorize),
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const authorization = await getTeachingEvidenceService().createAssessmentScopeAuthorization(
+        buildTeachingActorContext(req),
+        {
+          assignmentId: String(body.assignmentId || ''),
+          assessmentType: body.assessmentType || 'class_test',
+          title: String(body.title || ''),
+          selectedTopicIds: Array.isArray(body.selectedTopicIds) ? body.selectedTopicIds : [],
+          selectedObjectiveIds: Array.isArray(body.selectedObjectiveIds) ? body.selectedObjectiveIds : [],
+          questionCount: Number(body.questionCount || 0),
+          questionTypesConfig: body.questionTypesConfig,
+          objectiveTheoryBalance: body.objectiveTheoryBalance,
+          totalMarks: Number(body.totalMarks || 0),
+          difficultyMix: body.difficultyMix,
+          durationMinutes: body.durationMinutes === undefined ? undefined : Number(body.durationMinutes),
+          instructions: typeof body.instructions === 'string' ? body.instructions : ''
+        }
+      );
+      res.status(201).json({ success: true, authorization });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to authorize assessment scope');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/assessments/scope-authorizations/:id/revoke',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsScopeAuthorize),
+  async (req: Request, res: Response) => {
+    try {
+      const authorization = await getTeachingEvidenceService().revokeScopeAuthorization(
+        buildTeachingActorContext(req),
+        req.params.id,
+        String(req.body?.reason || 'Revoked by assigned teacher')
+      );
+      res.json({ success: true, authorization });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to revoke assessment scope authorization');
+    }
+  }
+);
+
+app.post(
+  '/api/v1/assessments/taught-generate',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsScopeAuthorize),
+  async (req: Request, res: Response) => {
+    await executeTaughtAssessmentGeneration(req, res, { legacyShape: false });
+  }
+);
+
+app.get(
+  '/api/v1/assessments/provenance',
+  authorizationMiddleware.requirePermission(PERMISSIONS.assessmentsRead),
+  async (req: Request, res: Response) => {
+    try {
+      const provenance = await getTeachingEvidenceService().listGenerationProvenance(
+        buildTeachingActorContext(req),
+        typeof req.query.scopeAuthorizationId === 'string' ? req.query.scopeAuthorizationId : undefined
+      );
+      res.json({ success: true, total: provenance.length, provenance });
+    } catch (err) {
+      handleTeachingEvidenceError(req, res, err, 'Failed to load assessment generation provenance');
     }
   }
 );
@@ -3542,11 +4337,95 @@ app.get('/api/v1/flow/status', (req: Request, res: Response) => {
   });
 });
 
+// Protected Curriculum Flow Operational & Provisioning Administration Endpoints
+// (Central IAM `curriculum_flow` surface authorization — isolated from school SIRAT)
+app.get(
+  '/api/v1/flow/admin/overview',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.admin.access']),
+  async (req: Request, res: Response) => {
+    const adminSession = (req as any).platformAdminSession as
+      | { adminId: string; email: string; roles: readonly string[]; permissions: readonly string[]; surface?: string }
+      | undefined;
+    const readiness = await inspectPlatformReadiness(
+      postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+      postgresRuntime.configured,
+      postgresRuntime.configurationFailureKind
+    );
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        authority: 'central_iam',
+        operator: {
+          adminId: adminSession?.adminId ?? (req as any).trustedTenantContext?.userId ?? 'verified',
+          email: adminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+          roles: adminSession?.roles ?? ['super_admin'],
+          permissions: adminSession?.permissions ?? ['platform.control_plane.all']
+        },
+        provisioningReady: readiness.provisioning.executionAvailable,
+        databaseConnected: readiness.database.connectionVerified,
+        migrationIntegrity: readiness.migrationIntegrity,
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
+app.get(
+  '/api/v1/flow/admin/provisioning-status',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.monitoring.read']),
+  async (_req: Request, res: Response) => {
+    const readiness = await inspectPlatformReadiness(
+      postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+      postgresRuntime.configured,
+      postgresRuntime.configurationFailureKind
+    );
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        provisioning: readiness.provisioning,
+        database: readiness.database,
+        migrationIntegrity: readiness.migrationIntegrity,
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
+app.post(
+  '/api/v1/flow/admin/feature-flags/evaluate',
+  authorizationMiddleware.curriculumFlowAdministrator(['flow.features.manage']),
+  (req: Request, res: Response) => {
+    const featureKey = typeof req.body?.featureKey === 'string' ? req.body.featureKey.trim() : '';
+    const targetTenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim() : '';
+    if (!featureKey) {
+      res.status(400).json({
+        success: false,
+        code: 'INVALID_REQUEST',
+        error: 'featureKey is required.'
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      data: {
+        surface: 'curriculum_flow',
+        featureKey,
+        tenantId: targetTenantId || null,
+        evaluatedBy: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+        policySource: 'central_iam_flow_governance',
+        timestamp: new Date().toISOString()
+      }
+    });
+  }
+);
+
 // -------------------------------------------------------------
 // UNIFIED BACKEND CONNECTIVITY AND INTEGRATION CONTRACT (UBCIC) APIS
 // -------------------------------------------------------------
 
-// 1. Shared Unified Health Check & Integration Test Suite
+// 1. Shared Unified Health, Readiness & Dependency Diagnostics
 app.get('/api/v1/health', async (_req: Request, res: Response) => {
   const readiness = await inspectPlatformReadiness(
     postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
@@ -3555,13 +4434,110 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
   );
   res.status(readiness.ready ? 200 : 503).json({
     status: readiness.ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
     platform: 'Curriculum Unified Platform (Server + Flow)',
-    version: '1.4.0',
-
+    version: '1.5.0',
     database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
     provisioning: readiness.provisioning,
-
     timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/readyz', async (_req: Request, res: Response) => {
+  const corsCfg = buildCorsPolicyConfig();
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind,
+    {
+      providerProfile: postgresRuntime.getProviderProfile(),
+      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+    }
+  );
+  const ready = readiness.ready && corsCfg.invalidConfiguredOrigins.length === 0;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    probe: 'readiness',
+    service: process.env.K_SERVICE || 'unified-backend',
+    database: readiness.database,
+    migrationIntegrity: readiness.migrationIntegrity,
+    corsPolicyValid: corsCfg.invalidConfiguredOrigins.length === 0,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/health/dependencies', async (_req: Request, res: Response) => {
+  const readiness = await inspectPlatformReadiness(
+    postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresRuntime.configured,
+    postgresRuntime.configurationFailureKind
+  );
+  const piamAdapter = createProductionPiamVerificationAdapter();
+  const piamHealth = piamAdapter.checkHealth
+    ? await piamAdapter.checkHealth()
+    : { configured: false, reachable: false, authenticated: false, verifier: 'unconfigured', detail: 'PIAM adapter unconfigured.' };
+  const corsCfg = buildCorsPolicyConfig();
+  const allCriticalHealthy =
+    readiness.database.connectionVerified &&
+    readiness.migrationIntegrity.checksumValid &&
+    readiness.migrationIntegrity.migration060Status === 'applied_verified' &&
+    hasSecureControlPlaneSecret() &&
+    corsCfg.invalidConfiguredOrigins.length === 0;
+
+  res.status(allCriticalHealthy ? 200 : 503).json({
+    status: allCriticalHealthy ? 'healthy' : 'degraded',
+    probe: 'dependency_health',
+    service: process.env.K_SERVICE || 'unified-backend',
+    dependencies: {
+      postgresql: {
+        configured: readiness.database.configured,
+        connected: readiness.database.connectionVerified,
+        runtimePermissionsVerified: readiness.migrationIntegrity.runtimePermissionsVerified,
+        error: readiness.database.error ?? null
+      },
+      migrations: {
+        filesAvailable: readiness.migrationIntegrity.migrationFilesAvailable,
+        checksumValid: readiness.migrationIntegrity.checksumValid,
+        checksumMismatchCount: readiness.migrationIntegrity.checksumMismatches.length,
+        migration060Status: readiness.migrationIntegrity.migration060Status,
+        migration060TablesAvailable: readiness.migrationIntegrity.migration060TablesAvailable,
+        schemaReady: readiness.migrationIntegrity.schemaReady
+      },
+      authentication: {
+        signingSecretConfigured: hasSecureControlPlaneSecret(),
+        platformAdminConfigured: hasConfiguredPlatformAdminAccounts()
+      },
+      piam: {
+        configured: piamHealth.configured,
+        reachable: piamHealth.reachable,
+        authenticated: piamHealth.authenticated ?? false,
+        verifier: piamHealth.verifier
+      },
+      persistentSync: {
+        persistenceMode: postgresRuntime.configured ? 'postgresql' : 'unavailable',
+        ready: readiness.database.connectionVerified && readiness.database.rlsPoliciesAvailable
+      },
+      cors: {
+        strictAllowlistEnforced: true,
+        invalidConfiguredOriginCount: corsCfg.invalidConfiguredOrigins.length
+      }
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/v1/server/admin/readiness/p3', requireProvisioningPlatformAdmin, async (_req: Request, res: Response) => {
+  const report = await evaluateP3ProductionReadiness({
+    repoRoot: process.cwd(),
+    env: process.env,
+    pool: postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
+    postgresConfigured: postgresRuntime.configured,
+    postgresConfigError: postgresRuntime.configurationFailureKind
+  });
+  res.status(report.productionSignOffEligible ? 200 : 503).json({
+    success: report.productionSignOffEligible,
+    report
   });
 });
 
@@ -3600,16 +4576,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
     });
     return;
   }
-  const adminTenant: any = {
-    id: 'platform-control-plane',
-    appId: 'curriculum-server-control-plane',
-    schoolName: 'Curriculum Server Control Plane',
-    subscriptionTier: 'platform',
-    status: 'active'
-  };
-  const token = ServerTenantTokenService.issueTenantToken(
-    adminTenant, 'super_admin', 3600, adminEmail
-  );
+  const token = ServerTenantTokenService.issuePlatformAdminToken(adminEmail);
   TamperEvidentAuditService.logPlatformAction({
     actor: adminEmail,
     actorRole: 'super_admin',
@@ -3619,7 +4586,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
     result: 'SUCCESS',
     outcome: 'SUCCESS',
     details: 'Platform administrator authenticated using the configured email allowlist and security key.',
-    ipAddress: req.ip || '127.0.0.1'
+    ipAddress: resolveRequestClientIp(req)
   });
   res.json({
     success: true,
@@ -3769,13 +4736,24 @@ app.get('/api/v1/server/infrastructure/jobs', requireSuperAdmin, (req: Request, 
   }
 });
 
-app.get('/api/v1/server/audit-logs', requireSuperAdmin, (req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: serverAuditLedger.queryAuditEvents({ limit: 50 }),
-    correlationId: (req as any).correlationId,
-    timestamp: new Date().toISOString()
-  });
+app.get('/api/v1/server/audit-logs', requireSuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const data = await serverAuditLedger.queryAuditEventsAsync({ limit: 50 });
+    res.json({
+      success: true,
+      storageMode: serverAuditLedger.getStorageMode(),
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Durable audit log retrieval failed.',
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
@@ -3844,6 +4822,20 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     }
 
     const data = toSchoolProvisioningConfirmation(record);
+    if (postgresRuntime.configured && !record.idempotentReplay) {
+      const alertPhone = typeof process.env.PLATFORM_ALERT_PHONE === 'string' ? process.env.PLATFORM_ALERT_PHONE.trim() : '';
+      const alertEmail = typeof process.env.PLATFORM_ALERT_EMAIL === 'string' ? process.env.PLATFORM_ALERT_EMAIL.trim() : initiatedBy;
+      void getCmagEventHooks().emitPlatformOperationalAlert({
+        category: 'platform_provisioning',
+        purpose: 'school_instance_provisioned',
+        toPhone: alertPhone || undefined,
+        toEmail: alertPhone ? undefined : alertEmail,
+        channel: alertPhone ? 'sms' : 'email',
+        message: `School ${data.schoolName} (${data.schoolId}) provisioned by ${initiatedBy}.`,
+        idempotencyKey: `provision-alert:${data.schoolId}`,
+        metadata: { schoolId: data.schoolId, tenantId: data.tenantId, applicationId: data.applicationId }
+      }).catch(() => {});
+    }
     res.status(record.idempotentReplay ? 200 : 201).json({
       success: true,
       data,
@@ -4014,7 +5006,8 @@ app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
     const message = error instanceof Error ? error.message : '';
     const invalid = message === 'INVITATION_INVALID_OR_EXPIRED' ||
       message === 'ADMIN_MEMBERSHIP_ALREADY_EXISTS' ||
-      message === 'ACCOUNT_CREDENTIALS_CHANGED';
+      message === 'ACCOUNT_CREDENTIALS_CHANGED' ||
+      message === 'ACCOUNT_INACTIVE';
     res.status(invalid ? 400 : 503).json({
       success: false,
       error: invalid ? 'Invitation is invalid, expired, or already used.' :
@@ -4042,12 +5035,33 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       return;
     }
     // The token role claim is informational; PostgreSQL decides roles and permissions.
+    const authRepo = new AuthorizationRepository(postgresRuntime.getPool());
+    const challenge = await authRepo.createLoginMfaChallenge(account.tenantId, account.email, account.userId);
+    if (challenge) {
+      res.json({
+        success: true,
+        data: {
+          mfaRequired: true,
+          challengeId: challenge.challengeId,
+          challengeToken: challenge.challengeToken,
+          expiresAt: challenge.expiresAt.toISOString(),
+          tenantId: account.tenantId,
+          schoolName: account.schoolName
+        },
+        correlationId: (req as any).correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
     const loginPrincipal = createVerifiedTenantPrincipal({
       valid: true,
       context: { tenantId: account.tenantId, role: account.role, email: account.email } as any
     });
-    const session = await new AuthorizationRepository(postgresRuntime.getPool())
-      .createSession(loginPrincipal, account.userId, 12 * 60 * 60);
+    const session = await authRepo.createSession(loginPrincipal, account.userId, 12 * 60 * 60, {
+      authMethod: 'password',
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent')
+    });
     const token = ServerTenantTokenService.issueTenantToken({
       id: account.tenantId,
       appId: 'curriculum-school-application',
@@ -4072,13 +5086,214 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
   }
 });
 
-app.get('/api/v1/application-templates', requireProvisioningPlatformAdmin, (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: APPLICATION_TEMPLATE_REGISTRY,
-    correlationId: (_req as any).correlationId,
-    timestamp: new Date().toISOString()
-  });
+app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Request, res: Response) => {
+  const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : '';
+  const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
+  const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  if (!tenantId || !challengeId || !challengeToken || !code) {
+    res.status(400).json({ success: false, error: 'MFA challenge details and verification code are required.', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  try {
+    const verified = await new AuthorizationRepository(postgresRuntime.getPool()).verifyLoginMfaChallenge(
+      tenantId,
+      challengeId,
+      challengeToken,
+      code,
+      12 * 60 * 60,
+      { ipAddress: req.ip, userAgent: req.get('user-agent') }
+    );
+    const token = ServerTenantTokenService.issueTenantToken({
+      id: tenantId,
+      appId: 'curriculum-school-application',
+      schoolName: verified.schoolName,
+      subscriptionTier: 'standard',
+      status: 'active'
+    } as any, verified.role, 12 * 60 * 60, verified.email, verified.userId, verified.sessionId);
+    res.json({
+      success: true,
+      data: {
+        token,
+        tenantId,
+        schoolName: verified.schoolName,
+        user: { id: verified.userId, name: verified.fullName, email: verified.email, role: verified.role },
+        expiresIn: 12 * 60 * 60
+      },
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/auth/logout', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+    await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
+      actor, actor.sessionId, 'User signed out'
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/auth/oidc/google/start', async (req: Request, res: Response) => {
+  const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : '';
+  const redirectUri = typeof req.query.redirectUri === 'string' ? req.query.redirectUri : '';
+  if (!tenantId || !redirectUri) {
+    res.status(400).json({ success: false, error: 'tenantId and redirectUri are required.', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  try {
+    const result = await new AuthorizationRepository(postgresRuntime.getPool()).createOidcAuthState(tenantId, redirectUri);
+    res.json({
+      success: true,
+      data: {
+        state: result.state,
+        codeChallenge: result.codeChallenge,
+        authorizationUrl: result.authorizationUrl,
+        expiresAt: result.expiresAt.toISOString()
+      },
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/auth/oidc/google/callback', authLoginRateLimiter, async (req: Request, res: Response) => {
+  const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : '';
+  const state = typeof req.body?.state === 'string' ? req.body.state : '';
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  const redirectUri = typeof req.body?.redirectUri === 'string' ? req.body.redirectUri : '';
+  if (!tenantId || !state || !code || !redirectUri) {
+    res.status(400).json({ success: false, error: 'OIDC tenantId, state, code, and redirectUri are required.', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  try {
+    const signedIn = await new AuthorizationRepository(postgresRuntime.getPool()).consumeOidcAuthStateAndSignIn({
+      tenantId,
+      state,
+      code,
+      redirectUri,
+      ttlSeconds: 12 * 60 * 60,
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent')
+    });
+    const token = ServerTenantTokenService.issueTenantToken({
+      id: tenantId,
+      appId: 'curriculum-school-application',
+      schoolName: signedIn.schoolName,
+      subscriptionTier: 'standard',
+      status: 'active'
+    } as any, signedIn.role, 12 * 60 * 60, signedIn.email, signedIn.userId, signedIn.sessionId);
+    res.json({
+      success: true,
+      data: {
+        token,
+        tenantId,
+        schoolName: signedIn.schoolName,
+        user: { id: signedIn.userId, name: signedIn.fullName, email: signedIn.email, role: signedIn.role },
+        expiresIn: 12 * 60 * 60
+      },
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/invitations/preview', async (req: Request, res: Response) => {
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!/^[A-Za-z0-9_-]{40,80}$/.test(token)) {
+    res.status(400).json({ success: false, error: 'A valid invitation token is required.', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  try {
+    const invitation = await new AuthorizationRepository(postgresRuntime.getPool()).getMemberInvitation(
+      hashInvitationToken(token)
+    );
+    if (!invitation) {
+      res.status(404).json({ success: false, error: 'Invitation is invalid or expired.', code: 'INVITATION_INVALID' });
+      return;
+    }
+    res.json({
+      success: true,
+      data: {
+        ...invitation,
+        expiresAt: invitation.expiresAt.toISOString()
+      },
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    res.status(503).json({ success: false, error: 'Invitation lookup is unavailable.', code: 'DATABASE_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/schools/invitations/accept', async (req: Request, res: Response) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!/^[A-Za-z0-9_-]{40,80}$/.test(token) || password.length < 12 || password.length > 256) {
+    res.status(400).json({ success: false, error: 'A valid invitation token and password (min 12 chars) are required.', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  try {
+    const accepted = await new AuthorizationRepository(postgresRuntime.getPool()).acceptMemberInvitation(
+      hashInvitationToken(token),
+      password
+    );
+    res.json({
+      success: true,
+      data: accepted,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/provision/:operationId/steps', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const steps = await getSchoolProvisioningRepository().getProvisioningWorkflowSteps(
+      req.params.operationId,
+      (req as any).trustedTenantContext
+    );
+    res.json({
+      success: true,
+      data: steps,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    res.status(503).json({ success: false, error: 'Provisioning workflow steps are unavailable.', code: 'DATABASE_UNAVAILABLE' });
+  }
+});
+
+app.get('/api/v1/application-templates', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const templates = await new ApplicationTemplateRepository(postgresRuntime.getPool()).listTemplates(
+      {
+        provisionableOnly: req.query.provisionable === 'true',
+        category: typeof req.query.category === 'string' ? req.query.category : undefined
+      },
+      (req as any).trustedTenantContext
+    );
+    res.json({
+      success: true,
+      data: templates,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    res.status(503).json({ success: false, error: 'Application templates are unavailable.', code: 'DATABASE_UNAVAILABLE' });
+  }
 });
 
 app.use('/api/v1/shared', sharedServiceRateLimiter);
@@ -4086,7 +5301,9 @@ app.use('/api/v1/shared', sharedServiceRateLimiter);
 const sharedServiceApiPaths: Record<CentralSharedServiceId, string> = {
   central_curriculum: '/api/v1/shared/curriculum',
   central_textbooks: '/api/v1/shared/textbooks',
-  central_vehicle_tracking: '/api/v1/shared/vehicle-tracking'
+  central_vehicle_tracking: '/api/v1/shared/vehicle-tracking',
+  central_messaging: '/api/v1/shared/messaging',
+  central_ai_gateway: '/api/v1/shared/ai-gateway'
 };
 
 for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServiceId[]) {
@@ -4157,7 +5374,7 @@ const rejectTenantCentralModification = (serviceName: 'curriculum' | 'textbooks'
       outcome: 'BLOCKED',
       resourceType: serviceName === 'curriculum' ? 'central_curriculum' : 'central_textbook',
       details: `Tenant attempted disallowed ${req.method} on central authoritative ${serviceName} API`,
-      ipAddress: req.ip || '127.0.0.1'
+      ipAddress: resolveRequestClientIp(req)
     });
     res.status(403).json({
       success: false,
@@ -4845,6 +6062,14 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
   }
 });
 
+app.use(
+  '/api/v1/platform/textbook-governance',
+  createTextbookGovernanceRouter({
+    requireSuperAdmin: requireProvisioningPlatformAdmin,
+    getTextbookService: getCentralTextbookService
+  })
+);
+
 app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   const { tenantId, applicationInstanceId, serviceId, expiresAt } = req.body ?? {};
   const parsedExpiry = typeof expiresAt === 'string' ? new Date(expiresAt) : undefined;
@@ -4938,36 +6163,47 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
 app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSIONS.schoolProfileRead), async (req: Request, res: Response) => {
   try {
     const principal = (req as any).trustedTenantContext;
+    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
     const school = await getSchoolProvisioningRepository().getSchool(principal);
     if (!school) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
       return;
     }
+    const identity = await getSchoolAdministrationRepository().getSchoolIdentity(actor, school.id).catch(() => null);
     const data = {
       schoolId: school.id,
       tenantId: school.tenant_id,
       slug: school.school_slug,
-      name: school.name,
-      shortName: school.short_name,
+      name: identity?.name ?? school.name,
+      shortName: identity?.short_name ?? school.short_name,
       displayName: school.display_name,
-      schoolType: school.school_type,
-      country: school.country,
-      stateProvince: school.state_province,
-      city: school.city,
-      physicalAddress: school.physical_address,
-      officialContactEmail: school.official_contact_email,
-      telephone: school.telephone,
-      website: school.website,
-      motto: school.motto,
-      principalName: school.principal_name,
-      principalEmail: school.principal_email,
-      principalPhone: school.principal_phone,
-      ictAdministratorName: school.ict_administrator_name,
-      ictAdministratorEmail: school.ict_administrator_email,
-      ictAdministratorPhone: school.ict_administrator_phone,
-      logoUrl: school.logo_url,
-      primaryBrandColor: school.primary_brand_color,
-      accentBrandColor: school.accent_brand_color,
+      legalName: identity?.legal_name ?? school.name,
+      registeredIdentity: identity?.registered_identity ?? null,
+      schoolType: identity?.school_type ?? school.school_type,
+      ownership: identity?.ownership ?? 'private',
+      educationalClassification: identity?.educational_classification ?? 'k12',
+      country: identity?.country ?? school.country,
+      stateProvince: identity?.state_province ?? school.state_province,
+      city: identity?.city ?? school.city,
+      physicalAddress: identity?.physical_address ?? school.physical_address,
+      administrativeAddress: identity?.administrative_address ?? null,
+      postalCode: identity?.postal_code ?? null,
+      officialContactEmail: identity?.official_contact_email ?? school.official_contact_email,
+      telephone: identity?.telephone ?? school.telephone,
+      website: identity?.website ?? school.website,
+      motto: identity?.motto ?? school.motto,
+      principalName: identity?.principal_name ?? school.principal_name,
+      principalEmail: identity?.principal_email ?? school.principal_email,
+      principalPhone: identity?.principal_phone ?? school.principal_phone,
+      ictAdministratorName: identity?.ict_administrator_name ?? school.ict_administrator_name,
+      ictAdministratorEmail: identity?.ict_administrator_email ?? school.ict_administrator_email,
+      ictAdministratorPhone: identity?.ict_administrator_phone ?? school.ict_administrator_phone,
+      logoUrl: identity?.logo_url ?? school.logo_url,
+      primaryBrandColor: identity?.primary_brand_color ?? school.primary_brand_color,
+      accentBrandColor: identity?.accent_brand_color ?? school.accent_brand_color,
+      operationalPolicies: identity?.operational_policies ?? {},
+      institutionalStatus: identity?.institutional_status ?? 'active',
+      activatedAt: identity?.activated_at instanceof Date ? identity.activated_at.toISOString() : (school.activated_at?.toISOString() || null),
       timeZone: school.time_zone,
       currency: school.currency,
       language: school.default_language,
@@ -4985,6 +6221,146 @@ app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSI
     res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
   } catch {
     res.status(503).json({ success: false, error: 'School details are unavailable.', code: 'DATABASE_UNAVAILABLE' });
+  }
+});
+
+const handleUpdateSchoolProfile = async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const updated = await getSchoolAdministrationRepository().updateSchoolProfile(
+      (req as any).authorizedPrincipal, schoolId, req.body || {}
+    );
+    res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+};
+app.patch('/api/v1/schools/me', schoolAdministrationGuards.schoolProfileUpdate, handleUpdateSchoolProfile);
+app.put('/api/v1/schools/me', schoolAdministrationGuards.schoolProfileUpdate, handleUpdateSchoolProfile);
+
+app.post('/api/v1/schools/me/status', authorizationMiddleware.requirePermission(PERMISSIONS.schoolConfigurationManage), async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const { toStatus, reason, evidence } = req.body || {};
+    if (typeof toStatus !== 'string' || typeof reason !== 'string' || !reason.trim()) {
+      res.status(400).json({ success: false, error: 'toStatus and reason are required.', code: 'VALIDATION_FAILED' });
+      return;
+    }
+    const updated = await getSchoolAdministrationRepository().transitionSchoolStatus(
+      (req as any).authorizedPrincipal, schoolId, toStatus as any, reason, evidence || {}
+    );
+    res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/status-history', schoolAdministrationGuards.schoolStatusRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().getSchoolStatusHistory((req as any).authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/departments', schoolAdministrationGuards.departmentsRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().listDepartments((req as any).authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/departments', schoolAdministrationGuards.departmentsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().createDepartment((req as any).authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.patch('/api/v1/schools/me/departments/:departmentId', schoolAdministrationGuards.departmentsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().updateDepartment(
+      (req as any).authorizedPrincipal, schoolId, req.params.departmentId, req.body || {}
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sessionsRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().listAcademicSessions((req as any).authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sessionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().createAcademicSession((req as any).authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/academic-sessions/:sessionId/activate', schoolAdministrationGuards.sessionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().activateAcademicSession(
+      (req as any).authorizedPrincipal, schoolId, req.params.sessionId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/academic-sessions/:sessionId/terms', schoolAdministrationGuards.sessionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().createAcademicTerm(
+      (req as any).authorizedPrincipal, schoolId, req.params.sessionId, req.body || {}
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/academic-terms/:termId/activate', schoolAdministrationGuards.sessionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().activateAcademicTerm(
+      (req as any).authorizedPrincipal, schoolId, req.params.termId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
   }
 });
 
@@ -5044,6 +6420,27 @@ app.put('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(P
   }
 });
 
+function iamAuthorizationFailure(req: Request, res: Response, error: unknown): void {
+  const code = error instanceof Error ? error.message : 'DATABASE_UNAVAILABLE';
+  const status =
+    code === 'FORBIDDEN' || code === 'MEMBERSHIP_INACTIVE' ? 403
+      : ['MEMBERSHIP_NOT_FOUND', 'ROLE_NOT_FOUND', 'ROLE_ASSIGNMENT_NOT_FOUND', 'INVITATION_NOT_FOUND', 'SESSION_NOT_FOUND', 'MFA_FACTOR_NOT_FOUND', 'TENANT_NOT_FOUND'].includes(code) ? 404
+        : ['ROLE_ALREADY_ASSIGNED', 'INVALID_MEMBERSHIP_TRANSITION'].includes(code) ? 409
+          : ['INVALID_MFA_CHALLENGE', 'INVALID_MFA_CODE', 'OIDC_STATE_INVALID', 'OIDC_EMAIL_UNVERIFIED'].includes(code) ? 401
+            : ['TENANT_ROLE_INVALID', 'INVALID_INVITATION_NAME', 'INVALID_INVITATION_EMAIL', 'INVALID_INVITATION_REVOCATION', 'INVALID_SESSION_REVOCATION', 'INVALID_MEMBERSHIP_SUSPENSION', 'INVALID_MEMBERSHIP_REACTIVATION', 'INVALID_MEMBERSHIP_REVOCATION', 'INVALID_ROLE_REVOCATION', 'INVALID_REDIRECT_URI', 'INVITATION_INVALID_OR_EXPIRED', 'ACCOUNT_INACTIVE'].includes(code) ? 400
+              : 503;
+  const userMessage = status === 503
+    ? (code === 'OIDC_NOT_CONFIGURED' ? 'Google OIDC authentication is not configured.' : 'Identity service is temporarily unavailable.')
+    : code.replace(/_/g, ' ').toLowerCase();
+  res.status(status).json({
+    success: false,
+    error: userMessage,
+    code: status === 503 && code !== 'OIDC_NOT_CONFIGURED' ? 'DATABASE_UNAVAILABLE' : code,
+    correlationId: (req as any).correlationId,
+    timestamp: new Date().toISOString()
+  });
+}
+
 function schoolAdministrationFailure(req: Request, res: Response, error: unknown): void {
   const databaseCode = (error as { code?: string })?.code;
   const forbidden = error instanceof Error && error.message === 'FORBIDDEN';
@@ -5057,8 +6454,13 @@ function schoolAdministrationFailure(req: Request, res: Response, error: unknown
         ? 'VALIDATION_FAILED'
         : 'DATABASE_UNAVAILABLE';
   const status = code === 'FORBIDDEN' ? 403
-    : code === 'STUDENT_NOT_FOUND' || code === 'CLASS_NOT_FOUND' || code === 'STAFF_NOT_FOUND' ? 404
-      : code === 'CONFLICT' || code === 'INVALID_STUDENT_TRANSITION' ? 409
+    : [
+        'STUDENT_NOT_FOUND', 'CLASS_NOT_FOUND', 'STAFF_NOT_FOUND',
+        'DEPARTMENT_NOT_FOUND', 'SESSION_NOT_FOUND', 'TERM_NOT_FOUND',
+        'ADMISSION_NOT_FOUND', 'GUARDIAN_NOT_FOUND', 'MEDICAL_PROFILE_NOT_FOUND',
+        'DIGITAL_ID_NOT_FOUND', 'ALLOCATION_NOT_FOUND'
+      ].includes(code) ? 404
+      : code === 'CONFLICT' || code === 'INVALID_STUDENT_TRANSITION' || code === 'INVALID_STATUS_TRANSITION' ? 409
         : code === 'VALIDATION_FAILED' || code === 'INVALID_INPUT' ? 400
           : 503;
   const message = error instanceof SchoolAdministrationError
@@ -5092,13 +6494,72 @@ async function getCurrentSchoolId(req: Request, res: Response): Promise<string |
   return school.id;
 }
 
-app.get('/api/v1/schools/me/students', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.use('/api/v1', createSchoolFinanceRouter({
+  getPool: () => postgresRuntime.getPool(),
+  authorizationMiddleware,
+  cmagHooks: safeCmagWorkflowHooks
+}));
+
+app.use(
+  '/api/v1',
+  attendanceRateLimiter,
+  createAttendanceDeviceManagementRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware
+  }),
+  createAttendanceDeviceIngestionRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware,
+    cmagHooks: safeCmagWorkflowHooks
+  })
+);
+
+const cmagRouters = getCmagRouters();
+app.use('/api/v1', cmagRouters.authOtpRouter, cmagRouters.webhookRouter);
+app.use('/api/v1/platform/messaging', cmagRouters.platformRouter);
+app.use('/api/v1/messaging', cmagRouters.tenantRouter);
+
+const siratAuth = createSiratAuthRouter({
+  getPool: () => postgresRuntime.getPool(),
+  isConfigured: () => postgresRuntime.configured,
+  getDeliveryEngine: () => cmagRouters.getDeliveryEngine(),
+  authorizationMiddleware
+});
+app.use('/api/v1/schools/auth/google/instance', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/refresh', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/recovery', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/register', authLoginRateLimiter);
+app.use('/api/v1', siratAuth.router);
+app.use('/api/v1/platform/auth/google', authLoginRateLimiter);
+app.use('/api/v1/platform/auth/handoff', authLoginRateLimiter);
+app.use('/api/v1/platform/auth/refresh', authLoginRateLimiter);
+app.use(
+  '/api/v1',
+  createPlatformAdminGoogleSsoRouter({
+    getService: getPlatformAdminGoogleSsoService
+  })
+);
+app.use(
+  '/api/v1',
+  createCentralOwnershipRouter({
+    getPool: () => postgresRuntime.getPool(),
+    authorizationMiddleware
+  })
+);
+
+const hrManagement = createHrManagementRouter({
+  getPool: () => postgresRuntime.getPool(),
+  authorizationMiddleware
+});
+app.use('/api/v1', hrManagement.router);
+
+app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const lifecycleStatuses = new Set<StudentLifecycleStatus>([
-      'applicant', 'admitted', 'active', 'transferred', 'graduated', 'withdrawn', 'legacy_unverified'
+      'applicant', 'admitted', 'enrolled', 'active', 'suspended', 'transferred', 'graduated', 'withdrawn', 'legacy_unverified'
     ]);
     if (status && !lifecycleStatuses.has(status as StudentLifecycleStatus)) {
       res.status(400).json({
@@ -5145,7 +6606,7 @@ app.get('/api/v1/schools/me/students', authorizationMiddleware.activeMembership,
   }
 });
 
-app.post('/api/v1/schools/me/students', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5156,7 +6617,18 @@ app.post('/api/v1/schools/me/students', authorizationMiddleware.activeMembership
         schoolId,
         admissionNumber: typeof body?.admissionNumber === 'string' ? body.admissionNumber : '',
         firstName: typeof body?.firstName === 'string' ? body.firstName : '',
-        lastName: typeof body?.lastName === 'string' ? body.lastName : ''
+        lastName: typeof body?.lastName === 'string' ? body.lastName : '',
+        ...(typeof body?.dateOfBirth === 'string' || body?.dateOfBirth === null ? { dateOfBirth: body.dateOfBirth as string | null } : {}),
+        ...(typeof body?.gender === 'string' || body?.gender === null ? { gender: body.gender as any } : {}),
+        ...(typeof body?.nationality === 'string' || body?.nationality === null ? { nationality: body.nationality as string | null } : {}),
+        ...(typeof body?.stateOfOrigin === 'string' || body?.stateOfOrigin === null ? { stateOfOrigin: body.stateOfOrigin as string | null } : {}),
+        ...(typeof body?.lgaOfOrigin === 'string' || body?.lgaOfOrigin === null ? { lgaOfOrigin: body.lgaOfOrigin as string | null } : {}),
+        ...(typeof body?.residentialAddress === 'string' || body?.residentialAddress === null ? { residentialAddress: body.residentialAddress as string | null } : {}),
+        ...(Array.isArray(body?.previousSchoolHistory) ? { previousSchoolHistory: body.previousSchoolHistory as any } : {}),
+        ...(body?.academicHistorySummary && typeof body.academicHistorySummary === 'object' && !Array.isArray(body.academicHistorySummary) ? { academicHistorySummary: body.academicHistorySummary as any } : {}),
+        ...(Array.isArray(body?.emergencyContacts) ? { emergencyContacts: body.emergencyContacts as any } : {}),
+        ...(typeof body?.photoUrl === 'string' || body?.photoUrl === null ? { photoUrl: body.photoUrl as string | null } : {}),
+        ...(typeof body?.rfidCardUid === 'string' || body?.rfidCardUid === null ? { rfidCardUid: body.rfidCardUid as string | null } : {})
       }
     );
     res.status(201).json({
@@ -5170,7 +6642,60 @@ app.post('/api/v1/schools/me/students', authorizationMiddleware.activeMembership
   }
 });
 
-app.get('/api/v1/schools/me/students/:studentId', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.post('/api/v1/schools/me/students/admission-number/next', schoolAdministrationGuards.studentCreate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const data = await getStudentRegistrationExtensionsService().generateSchoolAdmissionNumber(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`,
+      typeof body.prefix === 'string' ? body.prefix : 'ADM'
+    );
+    res.status(201).json({
+      success: true,
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.studentCreate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const data = await getStudentRegistrationExtensionsService().bulkImportStudents(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      rows as any[],
+      typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`
+    );
+    res.status(201).json({
+      success: true,
+      data,
+      correlationId: (req as any).correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.studentRecordRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5183,7 +6708,7 @@ app.get('/api/v1/schools/me/students/:studentId', authorizationMiddleware.active
   }
 });
 
-app.patch('/api/v1/schools/me/students/:studentId', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.studentUpdate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5204,6 +6729,36 @@ app.patch('/api/v1/schools/me/students/:studentId', authorizationMiddleware.acti
         data[field] = body[field];
       }
     }
+    for (const field of ['dateOfBirth', 'gender', 'nationality', 'stateOfOrigin', 'lgaOfOrigin', 'residentialAddress', 'photoUrl', 'rfidCardUid'] as const) {
+      if (body && Object.hasOwn(body, field)) {
+        if (typeof body[field] !== 'string' && body[field] !== null) {
+          res.status(400).json({ success: false, error: 'Student update data is invalid.', code: 'VALIDATION_FAILED' });
+          return;
+        }
+        (data as any)[field] = body[field];
+      }
+    }
+    if (body && Object.hasOwn(body, 'previousSchoolHistory')) {
+      if (!Array.isArray(body.previousSchoolHistory)) {
+        res.status(400).json({ success: false, error: 'previousSchoolHistory must be an array.', code: 'VALIDATION_FAILED' });
+        return;
+      }
+      data.previousSchoolHistory = body.previousSchoolHistory as any;
+    }
+    if (body && Object.hasOwn(body, 'academicHistorySummary')) {
+      if (!body.academicHistorySummary || typeof body.academicHistorySummary !== 'object' || Array.isArray(body.academicHistorySummary)) {
+        res.status(400).json({ success: false, error: 'academicHistorySummary must be an object.', code: 'VALIDATION_FAILED' });
+        return;
+      }
+      data.academicHistorySummary = body.academicHistorySummary as any;
+    }
+    if (body && Object.hasOwn(body, 'emergencyContacts')) {
+      if (!Array.isArray(body.emergencyContacts)) {
+        res.status(400).json({ success: false, error: 'emergencyContacts must be an array.', code: 'VALIDATION_FAILED' });
+        return;
+      }
+      data.emergencyContacts = body.emergencyContacts as any;
+    }
     const result = await getSchoolAdministrationRepository().updateStudent(
       (req as any).authorizedPrincipal, schoolId, req.params.studentId, data
     );
@@ -5213,17 +6768,17 @@ app.patch('/api/v1/schools/me/students/:studentId', authorizationMiddleware.acti
   }
 });
 
-app.post('/api/v1/schools/me/students/:studentId/lifecycle', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.post('/api/v1/schools/me/students/:studentId/lifecycle', schoolAdministrationGuards.lifecycle, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     let transition: StudentTransition | undefined;
-    if (body?.type === 'admit' || body?.type === 'activate' || body?.type === 'graduate') {
+    if (body?.type === 'admit' || body?.type === 'enroll' || body?.type === 'activate' || body?.type === 'graduate') {
       transition = { type: body.type };
     } else if (body?.type === 'external_transfer' && typeof body.destination === 'string') {
       transition = { type: 'external_transfer', destination: body.destination };
-    } else if ((body?.type === 'withdraw' || body?.type === 'reinstate') &&
+    } else if ((body?.type === 'withdraw' || body?.type === 'reinstate' || body?.type === 'suspend') &&
         typeof body.reason === 'string') {
       transition = { type: body.type, reason: body.reason };
     }
@@ -5246,7 +6801,7 @@ app.post('/api/v1/schools/me/students/:studentId/lifecycle', authorizationMiddle
   }
 });
 
-app.post('/api/v1/schools/me/students/:studentId/class', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.post('/api/v1/schools/me/students/:studentId/class', schoolAdministrationGuards.assignClass, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5278,7 +6833,7 @@ app.post('/api/v1/schools/me/students/:studentId/class', authorizationMiddleware
   }
 });
 
-app.get('/api/v1/schools/me/students/:studentId/history', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.get('/api/v1/schools/me/students/:studentId/history', schoolAdministrationGuards.studentRecordRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5291,7 +6846,266 @@ app.get('/api/v1/schools/me/students/:studentId/history', authorizationMiddlewar
   }
 });
 
-app.post('/api/v1/schools/me/classes', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.get('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGuards.studentMedicalRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().getStudentMedicalProfile(
+      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.put('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGuards.studentMedicalManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().upsertStudentMedicalProfile(
+      (req as any).authorizedPrincipal, schoolId, req.params.studentId, req.body || {}
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministrationGuards.studentDigitalIdRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().getStudentDigitalIdCard(
+      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministrationGuards.studentDigitalIdManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const expiresInDays = typeof req.body?.expiresInDays === 'number' ? req.body.expiresInDays : 365;
+    const data = await getSchoolAdministrationRepository().issueStudentDigitalIdCard(
+      (req as any).authorizedPrincipal, schoolId, req.params.studentId, expiresInDays
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/students/:studentId/digital-id/revoke', schoolAdministrationGuards.studentDigitalIdManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().revokeStudentDigitalIdCard(
+      (req as any).authorizedPrincipal, schoolId, req.params.studentId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    if (status && !['submitted', 'under_review', 'waitlisted', 'approved', 'rejected', 'enrolled'].includes(status)) {
+      res.status(400).json({ success: false, error: 'Admission status filter is invalid.', code: 'VALIDATION_FAILED' });
+      return;
+    }
+    const data = await getSchoolAdministrationRepository().listAdmissions(
+      (req as any).authorizedPrincipal, schoolId, status as any
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().createAdmissionApplication(
+      (req as any).authorizedPrincipal, schoolId, req.body || {}
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/admissions/:admissionId/review', schoolAdministrationGuards.admissionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().reviewAdmission(
+      (req as any).authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+    );
+    if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
+      const principal = (req as any).authorizedPrincipal;
+      void getCmagEventHooks().emitTenantWorkflowNotification({
+        tenantId: principal.tenantId,
+        category: 'admissions',
+        purpose: 'admission_reviewed',
+        toPhone: typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : (data as any).guardianPhone,
+        message: `Admission application ${req.params.admissionId} status updated to ${String((data as any)?.status || req.body?.decision || 'reviewed')}.`,
+        idempotencyKey: `admission-review:${req.params.admissionId}:${String((data as any)?.status || '')}`,
+        actorSubject: principal.userId
+      }).catch(() => {});
+    }
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/admissions/:admissionId/enroll', schoolAdministrationGuards.admissionsManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().enrollAdmission(
+      (req as any).authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+    );
+    if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
+      const principal = (req as any).authorizedPrincipal;
+      void getCmagEventHooks().emitTenantWorkflowNotification({
+        tenantId: principal.tenantId,
+        category: 'admissions',
+        purpose: 'admission_enrolled',
+        toPhone: typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : (data as any).guardianPhone,
+        message: `Student enrollment confirmed for admission ${req.params.admissionId}.`,
+        idempotencyKey: `admission-enroll:${req.params.admissionId}`,
+        actorSubject: principal.userId
+      }).catch(() => {});
+    }
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/guardians/my-wards', schoolAdministrationGuards.guardianSelfRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().listMyWards((req as any).authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().listGuardians(
+      (req as any).authorizedPrincipal, schoolId, typeof req.query.search === 'string' ? req.query.search : undefined
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().createGuardian((req as any).authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.patch('/api/v1/schools/me/guardians/:guardianId', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().updateGuardian(
+      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/guardians/:guardianId/verify', schoolAdministrationGuards.guardiansVerify, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().verifyGuardian(
+      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body?.status
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/guardians/:guardianId/students', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().linkStudentGuardian(
+      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.patch('/api/v1/schools/me/guardians/:guardianId/students/:studentId/consent', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const data = await getStudentRegistrationExtensionsService().updateGuardianConsent(
+      (req as any).authorizedPrincipal,
+      schoolId,
+      req.params.guardianId,
+      req.params.studentId,
+      {
+        consentGranted: Boolean(body.consentGranted),
+        ...(typeof body.consentNotes === 'string' ? { consentNotes: body.consentNotes } : {})
+      }
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    if (error instanceof StudentRegistrationExtensionError) {
+      res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
+      return;
+    }
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.delete('/api/v1/schools/me/guardians/:guardianId/students/:studentId', schoolAdministrationGuards.guardiansManage, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    await getSchoolAdministrationRepository().unlinkStudentGuardian(
+      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.params.studentId
+    );
+    res.json({ success: true, data: { unlinked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/classes', schoolAdministrationGuards.classCreate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5302,7 +7116,14 @@ app.post('/api/v1/schools/me/classes', authorizationMiddleware.activeMembership,
         schoolId,
         name: typeof body?.name === 'string' ? body.name : '',
         academicYear: typeof body?.academicYear === 'string' ? body.academicYear : '',
-        section: typeof body?.section === 'string' ? body.section : 'General'
+        section: typeof body?.section === 'string' ? body.section : 'General',
+        ...(typeof body?.departmentId === 'string' || body?.departmentId === null ? { departmentId: body.departmentId as string | null } : {}),
+        ...(typeof body?.academicSessionId === 'string' || body?.academicSessionId === null ? { academicSessionId: body.academicSessionId as string | null } : {}),
+        ...(typeof body?.gradeLevel === 'string' ? { gradeLevel: body.gradeLevel } : {}),
+        ...(typeof body?.arm === 'string' ? { arm: body.arm } : {}),
+        ...(typeof body?.roomNumber === 'string' ? { roomNumber: body.roomNumber } : {}),
+        ...(typeof body?.capacity === 'number' ? { capacity: body.capacity } : {}),
+        ...(typeof body?.classTeacherStaffId === 'string' || body?.classTeacherStaffId === null ? { classTeacherStaffId: body.classTeacherStaffId as string | null } : {})
       }
     );
     res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
@@ -5311,7 +7132,7 @@ app.post('/api/v1/schools/me/classes', authorizationMiddleware.activeMembership,
   }
 });
 
-app.get('/api/v1/schools/me/classes', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.get('/api/v1/schools/me/classes', schoolAdministrationGuards.classRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5346,13 +7167,13 @@ app.get('/api/v1/schools/me/classes', authorizationMiddleware.activeMembership, 
   }
 });
 
-app.patch('/api/v1/schools/me/classes/:classId', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.classUpdate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     const data: UpdateClassInput = {};
-    for (const field of ['name', 'academicYear', 'section'] as const) {
+    for (const field of ['name', 'academicYear', 'section', 'gradeLevel', 'arm', 'roomNumber', 'status'] as const) {
       if (body && Object.hasOwn(body, field)) {
         if (typeof body[field] !== 'string') {
           res.status(400).json({
@@ -5364,8 +7185,24 @@ app.patch('/api/v1/schools/me/classes/:classId', authorizationMiddleware.activeM
           });
           return;
         }
-        data[field] = body[field];
+        (data as any)[field] = body[field];
       }
+    }
+    for (const field of ['departmentId', 'academicSessionId', 'classTeacherStaffId'] as const) {
+      if (body && Object.hasOwn(body, field)) {
+        if (typeof body[field] !== 'string' && body[field] !== null) {
+          res.status(400).json({ success: false, error: 'Class update data is invalid.', code: 'VALIDATION_FAILED' });
+          return;
+        }
+        (data as any)[field] = body[field];
+      }
+    }
+    if (body && Object.hasOwn(body, 'capacity')) {
+      if (typeof body.capacity !== 'number') {
+        res.status(400).json({ success: false, error: 'Class capacity must be a number.', code: 'VALIDATION_FAILED' });
+        return;
+      }
+      data.capacity = body.capacity;
     }
     const result = await getSchoolAdministrationRepository().updateClass(
       (req as any).authorizedPrincipal, schoolId, req.params.classId, data
@@ -5376,7 +7213,7 @@ app.patch('/api/v1/schools/me/classes/:classId', authorizationMiddleware.activeM
   }
 });
 
-app.get('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.get('/api/v1/schools/me/staff', schoolAdministrationGuards.staffRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5385,7 +7222,7 @@ app.get('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, as
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     if ((page !== undefined && (!Number.isInteger(page) || page < 1)) ||
         (pageSize !== undefined && (!Number.isInteger(pageSize) || pageSize < 1)) ||
-        (status !== undefined && !['active', 'suspended', 'departed'].includes(status))) {
+        (status !== undefined && !['active', 'on_leave', 'suspended', 'retired', 'departed'].includes(status))) {
       res.status(400).json({
         success: false,
         error: 'Staff filters are invalid.',
@@ -5402,7 +7239,7 @@ app.get('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, as
         page,
         pageSize,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        status: status as 'active' | 'suspended' | 'departed' | undefined
+        status: status as any
       }
     );
     res.json({
@@ -5416,12 +7253,12 @@ app.get('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, as
   }
 });
 
-app.post('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.post('/api/v1/schools/me/staff', schoolAdministrationGuards.staffCreate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
-    if (body?.email !== undefined && typeof body.email !== 'string' ||
+    if (body?.email !== undefined && body.email !== null && typeof body.email !== 'string' ||
         body?.departmentId !== undefined && body.departmentId !== null && typeof body.departmentId !== 'string') {
       res.status(400).json({
         success: false,
@@ -5441,7 +7278,19 @@ app.post('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, a
         lastName: typeof body?.lastName === 'string' ? body.lastName : '',
         designation: typeof body?.designation === 'string' ? body.designation : '',
         email: typeof body?.email === 'string' ? body.email : null,
-        departmentId: typeof body?.departmentId === 'string' ? body.departmentId : null
+        departmentId: typeof body?.departmentId === 'string' ? body.departmentId : null,
+        ...(typeof body?.staffCategory === 'string' ? { staffCategory: body.staffCategory as any } : {}),
+        ...(typeof body?.employmentType === 'string' ? { employmentType: body.employmentType as any } : {}),
+        ...(typeof body?.phone === 'string' || body?.phone === null ? { phone: body.phone as string | null } : {}),
+        ...(typeof body?.photoUrl === 'string' || body?.photoUrl === null ? { photoUrl: body.photoUrl as string | null } : {}),
+        ...(typeof body?.qualification === 'string' || body?.qualification === null ? { qualification: body.qualification as string | null } : {}),
+        ...(Array.isArray(body?.certifications) ? { certifications: body.certifications as string[] } : {}),
+        ...(typeof body?.trcnNumber === 'string' || body?.trcnNumber === null ? { trcnNumber: body.trcnNumber as string | null } : {}),
+        ...(typeof body?.trcnVerified === 'boolean' ? { trcnVerified: body.trcnVerified } : {}),
+        ...(typeof body?.biometricId === 'string' || body?.biometricId === null ? { biometricId: body.biometricId as string | null } : {}),
+        ...(typeof body?.maxPeriodsPerWeek === 'number' ? { maxPeriodsPerWeek: body.maxPeriodsPerWeek } : {}),
+        ...(typeof body?.hireDate === 'string' || body?.hireDate === null ? { hireDate: body.hireDate as string | null } : {}),
+        ...(typeof body?.specializationNotes === 'string' || body?.specializationNotes === null ? { specializationNotes: body.specializationNotes as string | null } : {})
       }
     );
     res.status(201).json({
@@ -5455,7 +7304,7 @@ app.post('/api/v1/schools/me/staff', authorizationMiddleware.activeMembership, a
   }
 });
 
-app.get('/api/v1/schools/me/staff/:staffId', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.get('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffRecordRead, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5468,7 +7317,7 @@ app.get('/api/v1/schools/me/staff/:staffId', authorizationMiddleware.activeMembe
   }
 });
 
-app.patch('/api/v1/schools/me/staff/:staffId', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+app.patch('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffUpdate, async (req: Request, res: Response) => {
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
@@ -5480,7 +7329,19 @@ app.patch('/api/v1/schools/me/staff/:staffId', authorizationMiddleware.activeMem
       ['lastName', (value: unknown) => typeof value === 'string'],
       ['email', (value: unknown) => typeof value === 'string' || value === null],
       ['designation', (value: unknown) => typeof value === 'string'],
-      ['departmentId', (value: unknown) => typeof value === 'string' || value === null]
+      ['departmentId', (value: unknown) => typeof value === 'string' || value === null],
+      ['staffCategory', (value: unknown) => typeof value === 'string'],
+      ['employmentType', (value: unknown) => typeof value === 'string'],
+      ['phone', (value: unknown) => typeof value === 'string' || value === null],
+      ['photoUrl', (value: unknown) => typeof value === 'string' || value === null],
+      ['qualification', (value: unknown) => typeof value === 'string' || value === null],
+      ['certifications', (value: unknown) => Array.isArray(value)],
+      ['trcnNumber', (value: unknown) => typeof value === 'string' || value === null],
+      ['trcnVerified', (value: unknown) => typeof value === 'boolean'],
+      ['biometricId', (value: unknown) => typeof value === 'string' || value === null],
+      ['maxPeriodsPerWeek', (value: unknown) => typeof value === 'number'],
+      ['hireDate', (value: unknown) => typeof value === 'string' || value === null],
+      ['specializationNotes', (value: unknown) => typeof value === 'string' || value === null]
     ] as const) {
       if (body && Object.hasOwn(body, field)) {
         if (!valid(body[field])) {
@@ -5502,6 +7363,317 @@ app.patch('/api/v1/schools/me/staff/:staffId', authorizationMiddleware.activeMem
     res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/staff/:staffId/link-user', schoolAdministrationGuards.staffLinkAccount, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().linkStaffUserAccount(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body?.userId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/staff/:staffId/unlink-user', schoolAdministrationGuards.staffLinkAccount, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().unlinkStaffUserAccount(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/staff/:staffId/appointments', schoolAdministrationGuards.staffAppoint, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().appointStaffRole(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdministrationGuards.staffRecordRead, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().listStaffSubjectAllocations(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdministrationGuards.staffUpdate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().allocateStaffSubject(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body || {}
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.delete('/api/v1/schools/me/staff/:staffId/subject-allocations/:allocationId', schoolAdministrationGuards.staffUpdate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    await getSchoolAdministrationRepository().revokeStaffSubjectAllocation(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.params.allocationId
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.staffUpdate, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await getSchoolAdministrationRepository().transitionStaffStatus(
+      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    schoolAdministrationFailure(req, res, error);
+  }
+});
+
+// Central IAM Roles, Permissions, Memberships, Invitations, Sessions, MFA & Audit Events
+app.get('/api/v1/schools/me/roles', schoolAdministrationGuards.rolesRead, async (req: Request, res: Response) => {
+  try {
+    const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
+      (req as any).authorizedPrincipal
+    );
+    res.json({ success: true, data: result.roles, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/permissions', schoolAdministrationGuards.permissionsRead, async (req: Request, res: Response) => {
+  try {
+    const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
+      (req as any).authorizedPrincipal
+    );
+    res.json({ success: true, data: result.permissions, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/memberships', schoolAdministrationGuards.membershipRead, async (req: Request, res: Response) => {
+  try {
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMemberships(
+      (req as any).authorizedPrincipal
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).assignRole(
+      (req as any).authorizedPrincipal,
+      typeof req.body?.userId === 'string' ? req.body.userId : '',
+      typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
+    );
+    res.json({ success: true, data: { assigned: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.delete('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).revokeRole(
+      (req as any).authorizedPrincipal,
+      typeof req.body?.userId === 'string' ? req.body.userId : '',
+      typeof req.body?.roleCode === 'string' ? req.body.roleCode : '',
+      typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/memberships/:userId/suspend', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).suspendMembership(
+      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data: { suspended: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/memberships/:userId/reactivate', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).reactivateMembership(
+      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data: { reactivated: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/memberships/:userId/revoke', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).revokeMembership(
+      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityInvite, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).listInvitations(
+      (req as any).authorizedPrincipal, schoolId
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityInvite, async (req: Request, res: Response) => {
+  try {
+    const schoolId = await getCurrentSchoolId(req, res);
+    if (!schoolId) return;
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMemberInvitation(
+      (req as any).authorizedPrincipal,
+      { schoolId, ...(req.body || {}) }
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/invitations/:invitationId/revoke', schoolAdministrationGuards.identityInvite, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).revokeMemberInvitation(
+      (req as any).authorizedPrincipal, req.params.invitationId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/sessions', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+  try {
+    const userIdFilter = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).listSessions(
+      (req as any).authorizedPrincipal, userIdFilter
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/sessions/:sessionId/revoke', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
+      (req as any).authorizedPrincipal,
+      req.params.sessionId,
+      typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason : 'Revoked by user or administrator'
+    );
+    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/audit-events', schoolAdministrationGuards.auditRead, async (req: Request, res: Response) => {
+  try {
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).queryAuditEvents(
+      (req as any).authorizedPrincipal,
+      {
+        action: typeof req.query.action === 'string' ? req.query.action : undefined,
+        limit: Number.isFinite(limit) ? limit : undefined
+      }
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.get('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
+  try {
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMfaFactors(
+      (req as any).authorizedPrincipal
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
+  try {
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMfaTotpEnrollment(
+      (req as any).authorizedPrincipal,
+      typeof req.body?.friendlyName === 'string' ? req.body.friendlyName : undefined
+    );
+    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.post('/api/v1/schools/me/mfa/totp/:factorId/verify', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
+  try {
+    const data = await new AuthorizationRepository(postgresRuntime.getPool()).verifyMfaTotpEnrollment(
+      (req as any).authorizedPrincipal,
+      req.params.factorId,
+      typeof req.body?.code === 'string' ? req.body.code : ''
+    );
+    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
+  }
+});
+
+app.delete('/api/v1/schools/me/mfa/totp/:factorId', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
+  try {
+    await new AuthorizationRepository(postgresRuntime.getPool()).disableMfaFactor(
+      (req as any).authorizedPrincipal, req.params.factorId
+    );
+    res.json({ success: true, data: { disabled: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+  } catch (error) {
+    iamAuthorizationFailure(req, res, error);
   }
 });
 
@@ -5556,26 +7728,6 @@ app.get('/api/v1/flow/school/:tenantId/students', requireSchoolAuth, requireTrus
       correlationId: (req as any).correlationId
     });
   }
-});
-
-app.get('/api/v1/flow/school/:tenantId/attendance', requireSchoolAuth, (req: Request, res: Response) => {
-  const attendance = serverSchoolManager.getAttendanceByTenant(req.params.tenantId);
-  res.json({
-    success: true,
-    data: attendance,
-    correlationId: (req as any).correlationId,
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.post('/api/v1/flow/school/:tenantId/attendance', requireSchoolAuth, (req: Request, res: Response) => {
-  const record = serverSchoolManager.recordAttendance(req.params.tenantId, req.body);
-  res.json({
-    success: true,
-    data: record,
-    correlationId: (req as any).correlationId,
-    timestamp: new Date().toISOString()
-  });
 });
 
 // -------------------------------------------------------------
@@ -5801,90 +7953,95 @@ app.post('/api/v1/server/onboarding/requests/:id/review', requireSuperAdmin, (re
   res.json({ success: true, data: updated });
 });
 
-// =============================================================================
-// CURRICULUM SERVER PLATFORM PAYMENT FLOW (PRODUCTION HARDENED)
-// =============================================================================
-
-// Payment initialization remains unavailable until a trusted provider adapter is configured.
-app.post('/api/v1/server/payments/initialize', (req: Request, res: Response) => {
-  res.status(503).json({
+// Platform application billing is proxied to the internal billing-payments service.
+app.use('/api/v1/server/payments', billingPaymentsRateLimiter);
+app.use('/api/v1/cloud-billing', billingPaymentsRateLimiter);
+app.post(
+  '/api/v1/server/payments/initialize',
+  authorizationMiddleware.requirePermission('billing.payments.create'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/initialize')
+);
+app.post(
+  '/api/v1/server/payments/verify',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/verify')
+);
+app.post(
+  '/api/v1/server/payments/webhook/:provider',
+  (req: Request, res: Response) => {
+    if (!/^(paystack|flutterwave|opay|interswitch|bank_transfer)$/.test(req.params.provider) ||
+        !Buffer.isBuffer(req.body)) {
+      res.status(400).json({ success: false, code: 'INVALID_WEBHOOK', error: 'Invalid payment provider callback.' });
+      return;
+    }
+    void proxyBillingPaymentsRequest(
+      req,
+      res,
+      `/api/v1/server/payments/webhook/${req.params.provider}`,
+      req.body
+    );
+  }
+);
+app.post(
+  '/api/v1/server/payments/refunds',
+  authorizationMiddleware.requirePermission('billing.payments.refund'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/refunds')
+);
+app.get(
+  '/api/v1/server/payments/readiness',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/readiness')
+);
+app.get(
+  '/api/v1/server/payments/transactions',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/transactions')
+);
+app.get(
+  '/api/v1/server/payments/reconciliation',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/server/payments/reconciliation')
+);
+app.get(
+  '/api/v1/server/payments/invoices/:invoiceNumber',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(
+    req, res, `/api/v1/server/payments/invoices/${encodeURIComponent(req.params.invoiceNumber)}`
+  )
+);
+app.get(
+  '/api/v1/server/payments/receipts/:receiptNumber',
+  authorizationMiddleware.requirePermission('billing.payments.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(
+    req, res, `/api/v1/server/payments/receipts/${encodeURIComponent(req.params.receiptNumber)}`
+  )
+);
+app.get(
+  '/api/v1/cloud-billing/projects/:projectId/billing-info',
+  protectedBillingRateLimiter,
+  requireSuperAdmin,
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(
+    req, res, `/api/v1/cloud-billing/projects/${encodeURIComponent(req.params.projectId)}/billing-info`
+  )
+);
+app.get(
+  '/api/v1/cloud-billing/usage-reports/:projectId',
+  authorizationMiddleware.requirePermission('cloud_billing.costs.read'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(
+    req, res, `/api/v1/cloud-billing/usage-reports/${encodeURIComponent(req.params.projectId)}`
+  )
+);
+app.post(
+  '/api/v1/cloud-billing/project-association-requests',
+  authorizationMiddleware.requirePermission('cloud_billing.association.request'),
+  (req: Request, res: Response) => void proxyBillingPaymentsRequest(req, res, '/api/v1/cloud-billing/project-association-requests')
+);
+app.post('/api/v1/cloud-billing/projects/:projectId/associate', (_req: Request, res: Response) => {
+  res.status(403).json({
     success: false,
-    code: 'PAYMENT_INITIALIZATION_UNAVAILABLE',
-    error: 'Payment checkout is unavailable until a trusted provider integration is configured.',
-    correlationId: (req as any).correlationId
+    code: 'CLOUD_BILLING_OPERATOR_REQUIRED',
+    error: 'Project billing association requires an independently authorized cloud-billing-operator operation.'
   });
-});
-
-// Payment Verification through official backend verification flow
-app.post('/api/v1/server/payments/verify', (req: Request, res: Response) => {
-  res.status(503).json({
-    success: false,
-    code: 'PAYMENT_VERIFICATION_UNAVAILABLE',
-    error: 'Payment verification is unavailable until a trusted provider verification adapter is configured.',
-    correlationId: (req as any).correlationId
-  });
-});
-
-// Platform Automated Webhook Endpoint with Cryptographic Signature Enforcement
-app.post('/api/v1/server/payments/webhook/:provider', (req: Request, res: Response) => {
-  const provider = req.params.provider as any;
-  const payload = req.body;
-  const rawBody = JSON.stringify(payload);
-
-  let verifiedSignature = false;
-
-  if (provider === 'paystack') {
-    const sig = req.headers['x-paystack-signature'] as string;
-    verifiedSignature = serverPaymentEngine.verifyPaystackSignature(rawBody, sig);
-  } else if (provider === 'flutterwave') {
-    const sig = req.headers['verif-hash'] as string;
-    verifiedSignature = serverPaymentEngine.verifyFlutterwaveSignature(sig);
-  } else if (provider === 'opay') {
-    const authHeader = req.headers['authorization'] as string;
-    verifiedSignature = serverPaymentEngine.verifyOPaySignature(payload, authHeader);
-  } else {
-    // Bank wire or standard test rail
-    verifiedSignature = true;
-  }
-
-  if (!verifiedSignature) {
-    res.status(401).json({ success: false, error: 'Invalid or forged PSP webhook cryptographic signature' });
-    return;
-  }
-
-  const reference = payload.data?.reference || payload.reference || `wh_${Date.now()}`;
-  const amountNGN = payload.data?.amount ? payload.data.amount / 100 : Number(payload.amount) || 250000;
-  const instanceId = payload.data?.metadata?.instanceId || payload.metadata?.instanceId;
-
-  const result = serverPaymentEngine.verifyPlatformPayment(
-    reference,
-    provider,
-    amountNGN,
-    instanceId,
-    `Verified via ${provider.toUpperCase()} Webhook Dispatch`
-  );
-
-  res.status(200).json({ received: true, reference, processed: result.success });
-});
-
-// Official Platform Tax Invoice Lookup
-app.get('/api/v1/server/payments/invoices/:invoiceNumber', (req: Request, res: Response) => {
-  const invoice = serverPaymentEngine.getPlatformInvoice(req.params.invoiceNumber);
-  if (!invoice) {
-    res.status(404).json({ success: false, error: 'Official platform invoice not found' });
-    return;
-  }
-  res.json({ success: true, data: invoice });
-});
-
-// Official Platform Electronic Receipt Lookup with QR Security Code
-app.get('/api/v1/server/payments/receipts/:receiptNumber', (req: Request, res: Response) => {
-  const receipt = serverPaymentEngine.getPlatformReceipt(req.params.receiptNumber);
-  if (!receipt) {
-    res.status(404).json({ success: false, error: 'Official platform receipt not found' });
-    return;
-  }
-  res.json({ success: true, data: receipt });
 });
 
 // Payment Production Readiness Compliance Audit Report
@@ -5907,127 +8064,21 @@ app.post('/api/v1/server/payments/run-tests', async (req: Request, res: Response
   });
 });
 
-// =============================================================================
-// PROVISIONED INSTANCE PAYMENT FLOW GENERATION & EXECUTION
-// =============================================================================
-
-// Get or Generate Instance Payment Configuration Profile
-app.get('/api/v1/instances/:instanceId/payments/profile', (req: Request, res: Response) => {
-  const profile = serverPaymentEngine.getInstancePaymentProfile(req.params.instanceId);
-  res.json({ success: true, data: profile });
-});
-
-// Initialize Instance Payment (Tuition, Admissions Application Fee, CBT Exam Pass, Levies)
-app.post('/api/v1/instances/:instanceId/payments/initialize', (req: Request, res: Response) => {
-  const { feeCategory, amountNGN, payerEmail, payerName, payerPhone, studentId, studentName, admissionNumber, applicantId, targetClass, cbtExamCode, provider, term, notes } = req.body;
-  if (!feeCategory || !amountNGN || !payerEmail || !payerName) {
-    res.status(400).json({ success: false, error: 'Missing required parameters (feeCategory, amountNGN, payerEmail, payerName)' });
-    return;
-  }
-
-  const result = serverPaymentEngine.initializeInstancePayment(req.params.instanceId, {
-    feeCategory,
-    amountNGN: Number(amountNGN),
-    payerEmail,
-    payerName,
-    payerPhone,
-    studentId,
-    studentName,
-    admissionNumber,
-    applicantId,
-    targetClass,
-    cbtExamCode,
-    provider: (provider || 'paystack') as any,
-    term,
-    notes
+// School student-fee collection is a separate financial domain and is not handled by
+// the platform subscription billing service.
+app.all('/api/v1/instances/:instanceId/payments/*', (_req: Request, res: Response) => {
+  res.status(410).json({
+    success: false,
+    code: 'STUDENT_FEES_NOT_PLATFORM_BILLING',
+    error: 'This endpoint no longer generates or verifies school fee payments.'
   });
-
-  res.json({ success: true, data: result });
 });
-
-// Verify Instance Payment
-app.post('/api/v1/instances/:instanceId/payments/verify', (req: Request, res: Response) => {
-  const { reference, provider, amountNGN, feeCategory, payerName, payerEmail, studentName, admissionNumber, applicantId, targetClass, cbtExamCode } = req.body;
-  if (!reference || !provider || !amountNGN) {
-    res.status(400).json({ success: false, error: 'reference, provider, and amountNGN are required' });
-    return;
-  }
-
-  const result = serverPaymentEngine.verifyInstancePayment(
-    req.params.instanceId,
-    reference,
-    provider as any,
-    Number(amountNGN),
-    {
-      feeCategory,
-      payerName,
-      payerEmail,
-      studentName,
-      admissionNumber,
-      applicantId,
-      targetClass,
-      cbtExamCode
-    }
-  );
-
-  res.json({ success: true, data: result });
-});
-
-// Instance Payment Webhook Receiver
-app.post('/api/v1/instances/:instanceId/payments/webhook/:provider', (req: Request, res: Response) => {
-  const { instanceId, provider } = req.params;
-  const payload = req.body;
-  const rawBody = JSON.stringify(payload);
-
-  let verified = false;
-  if (provider === 'paystack') {
-    const sig = req.headers['x-paystack-signature'] as string;
-    verified = serverPaymentEngine.verifyPaystackSignature(rawBody, sig);
-  } else if (provider === 'flutterwave') {
-    const sig = req.headers['verif-hash'] as string;
-    verified = serverPaymentEngine.verifyFlutterwaveSignature(sig);
-  } else if (provider === 'opay') {
-    const authHeader = req.headers['authorization'] as string;
-    verified = serverPaymentEngine.verifyOPaySignature(payload, authHeader);
-  } else {
-    verified = true;
-  }
-
-  if (!verified) {
-    res.status(401).json({ success: false, error: 'Invalid or forged PSP webhook signature' });
-    return;
-  }
-
-  const reference = payload.data?.reference || payload.reference || `inst_wh_${Date.now()}`;
-  const amountNGN = payload.data?.amount ? payload.data.amount / 100 : Number(payload.amount) || 15000;
-  const metadata = payload.data?.metadata || payload.metadata || {};
-
-  const result = serverPaymentEngine.verifyInstancePayment(
-    instanceId,
-    reference,
-    provider as any,
-    amountNGN,
-    metadata
-  );
-
-  res.status(200).json({ received: true, reference, processed: result.success });
-});
-
-// Get Instance Transaction Ledger
-app.get('/api/v1/instances/:instanceId/payments/transactions', (req: Request, res: Response) => {
-  const transactions = serverPaymentEngine.getInstanceTransactions(req.params.instanceId);
-  res.json({ success: true, data: transactions });
-});
-
-// Get Instance Verifiable Receipt
-app.get('/api/v1/instances/:instanceId/receipts/:receiptNumber', (req: Request, res: Response) => {
-  const transactions = serverPaymentEngine.getInstanceTransactions(req.params.instanceId);
-  const match = transactions.find(t => t.receiptNumber === req.params.receiptNumber);
-  if (!match) {
-    res.status(404).json({ success: false, error: 'Electronic receipt not found for this instance' });
-    return;
-  }
-  res.json({ success: true, data: match });
+app.all('/api/v1/instances/:instanceId/receipts/:receiptNumber', (_req: Request, res: Response) => {
+  res.status(410).json({
+    success: false,
+    code: 'STUDENT_FEES_NOT_PLATFORM_BILLING',
+    error: 'This endpoint no longer serves synthetic school fee receipts.'
+  });
 });
 
 // Provision Instance via IIAPE & GCP Adapters
@@ -6317,6 +8368,9 @@ app.post('/api/v1/server/cost-governance/instances/:id/quota', requireSuperAdmin
   }
 });
 
+// Commercial Model, Software Acquisitions, Hybrid Billing & Administrable Price Book APIs
+app.use('/api/v1', createCommercialRouter({ requireSuperAdmin, requireSchoolAuth }));
+
 // Final Production Readiness Report (Evaluating all 15 Acceptance Criteria)
 app.get('/api/v1/server/production-readiness', (_req: Request, res: Response) => {
   const report = productionHardeningEngine.generateProductionReadinessReport();
@@ -6339,117 +8393,66 @@ app.get('/api/v1/cbt/health', (_req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// MULTI-TENANT HOMEPAGE & BRANDING ENGINE ENDPOINTS
+// MULTI-TENANT HOMEPAGE, LANDING FOOTER & GENERATOR ENGINE
 // -------------------------------------------------------------
+app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
 
-// Public: Get all available homepage template definitions
-app.get('/api/v1/homepage/templates', (_req: Request, res: Response) => {
-  const templates = homepageEngineManager.getTemplates();
-  res.json({ success: true, data: templates });
-});
+// -------------------------------------------------------------
+// REUSABLE SCHOOL FEATURES (5 INDEPENDENT PRODUCTION MODULES)
+// -------------------------------------------------------------
+const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
+app.use(
+  '/api/v1',
+  createFeaturesRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createRemedialRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    centralAiGateway: centralAiGatewayService,
+    buildGatewayCallerFromTenantReq
+  }),
+  createAiAdvisorAndPlatformAdminRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    centralAiGateway: centralAiGatewayService,
+    buildGatewayCallerFromTenantReq
+  }),
+  createCbtLockdownRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createBursaryRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createParentWardRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createProvisioningReadinessRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createCentralStorageRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createCustomDomainRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createPaymentConnectivityRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createSchoolFinanceAccountingRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createIndependentLogisticsRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createHybridEdgeSyncRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createQaRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
 
-// Public: Resolve domain/hostname to instance ID
-app.get('/api/v1/homepage/resolve', (req: Request, res: Response) => {
-  const domain = req.query.domain as string;
-  if (!domain) {
-    res.status(400).json({ success: false, error: 'Domain query parameter is required' });
-    return;
-  }
-  const resolvedInstanceId = homepageEngineManager.resolveInstanceByDomain(domain);
-  res.json({ 
-    success: true, 
-    data: { 
-      domain, 
-      resolvedInstanceId, 
-      isResolved: !!resolvedInstanceId 
-    } 
-  });
-});
+app.use(
+  '/api/v1/cfipre',
+  createCfipreRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
 
-// Public: Get published homepage configuration for an instance or domain
-app.get('/api/v1/homepage/instance/:idOrDomain', (req: Request, res: Response) => {
-  const config = homepageEngineManager.getPublicHomepage(req.params.idOrDomain);
-  if (!config) {
-    res.status(404).json({ 
-      success: false, 
-      error: `No published homepage configuration found for instance or domain '${req.params.idOrDomain}'` 
-    });
-    return;
-  }
-  res.json({ success: true, data: config });
-});
+app.use(
+  '/api/v1/csiime',
+  createCsIimeRouter({ getPool: getOptionalPool, authorizationMiddleware })
+);
 
-// Administrative: Get full homepage configuration (draft, published, versions)
-app.get('/api/v1/server/homepage/:instanceId', requireSchoolAuth, (req: Request, res: Response) => {
-  try {
-    const actorContext = (req as any).tenantContext;
-    const data = homepageEngineManager.getAdminHomepage(req.params.instanceId, actorContext);
-    res.json({ success: true, data });
-  } catch (err: any) {
-    const status = err.message?.startsWith('ACCESS_DENIED') ? 403 : 400;
-    res.status(status).json({ success: false, error: err.message });
-  }
+const csTameRouters = createCsTameRouters({
+  manager: csTameManager,
+  getPool: getOptionalPool,
+  authorizationMiddleware
 });
+app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
+app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
-// Administrative: Save draft configuration
-app.put('/api/v1/server/homepage/:instanceId/draft', requireSchoolAuth, (req: Request, res: Response) => {
-  try {
-    const actorContext = (req as any).tenantContext;
-    const actorEmail = actorContext?.email || 'admin@school.sch.ng';
-    const updatedDraft = homepageEngineManager.saveDraft(
-      req.params.instanceId,
-      req.body,
-      actorEmail,
-      actorContext
-    );
-    res.json({ success: true, data: updatedDraft });
-  } catch (err: any) {
-    const status = err.message?.startsWith('ACCESS_DENIED') ? 403 : 400;
-    res.status(status).json({ success: false, error: err.message });
-  }
+const scmeService = new ScmeService({
+  getPool: getOptionalPool,
+  auditSigningGovernance: auditSigningKeyGovernance,
+  requireDurableHydration: process.env.NODE_ENV === 'production'
 });
-
-// Administrative: Publish draft configuration to live version
-app.post('/api/v1/server/homepage/:instanceId/publish', requireSchoolAuth, (req: Request, res: Response) => {
-  try {
-    const actorContext = (req as any).tenantContext;
-    const actorEmail = actorContext?.email || 'admin@school.sch.ng';
-    const changelog = req.body?.changelog || 'Published homepage updates from visual editor';
-    const published = homepageEngineManager.publishHomepage(
-      req.params.instanceId,
-      actorEmail,
-      changelog,
-      actorContext
-    );
-    res.json({ success: true, data: published });
-  } catch (err: any) {
-    const status = err.message?.startsWith('ACCESS_DENIED') ? 403 : 400;
-    res.status(status).json({ success: false, error: err.message });
-  }
-});
-
-// Administrative: Rollback to previous version snapshot
-app.post('/api/v1/server/homepage/:instanceId/rollback', requireSchoolAuth, (req: Request, res: Response) => {
-  try {
-    const actorContext = (req as any).tenantContext;
-    const actorEmail = actorContext?.email || 'admin@school.sch.ng';
-    const targetVersion = Number(req.body?.targetVersionNumber);
-    if (!targetVersion) {
-      res.status(400).json({ success: false, error: 'targetVersionNumber is required' });
-      return;
-    }
-    const restored = homepageEngineManager.rollbackVersion(
-      req.params.instanceId,
-      targetVersion,
-      actorEmail,
-      actorContext
-    );
-    res.json({ success: true, data: restored });
-  } catch (err: any) {
-    const status = err.message?.startsWith('ACCESS_DENIED') ? 403 : 400;
-    res.status(status).json({ success: false, error: err.message });
-  }
-});
+app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS
@@ -6464,12 +8467,14 @@ app.get('/api/v1/agent/ready', (req: Request, res: Response) => {
     postgresRuntime.configured,
     postgresRuntime.configurationFailureKind
   ).then(readiness => {
+    const mfaConfigured = createProductionPrivilegedMfaVerifier().isConfigured();
+    const piamConfigured = !(createProductionPiamVerificationAdapter() instanceof UnavailablePiamVerificationAdapter);
     res.status(503).json({
       status: 'not_ready',
       dependencies: {
         database: readiness.database,
-        mfaVerifier: 'not_configured',
-        piam: 'not_enforced',
+        mfaVerifier: mfaConfigured ? 'oidc_jwt_configured' : 'not_configured',
+        piam: piamConfigured ? 'http_configured' : 'not_enforced',
         orchestrator: 'not_configured'
       },
       provisioning: readiness.provisioning,
@@ -6503,43 +8508,192 @@ app.all('/api/v1/agent/requests/:requestId', respondProvisioningUnavailable);
 app.all('/api/v1/agent/requests/:requestId/:operation', respondProvisioningUnavailable);
 
 // -------------------------------------------------------------
-// PWA REAL-TIME SYNC API ENDPOINTS
+// PRIORITY 3 (P3.5): AUTHENTICATED, TENANT-SCOPED, DURABLE POSTGRESQL SYNC API
 // -------------------------------------------------------------
-app.get('/api/v1/sync/status', (req: Request, res: Response) => {
-  res.json({
-    success: true,
-    serverVersion: '2.4.0-prod',
-    timestamp: Date.now(),
-    syncStatus: 'ACTIVE',
-    activeConnections: 1
-  });
-});
+function requireAuthenticatedSyncPrincipal(req: Request, res: Response): VerifiedTenantPrincipal | null {
+  if (!hasSecureControlPlaneSecret()) {
+    res.status(503).json({
+      success: false,
+      code: 'AUTH_CONFIGURATION_UNAVAILABLE',
+      error: 'Sync authentication is unavailable until secure token signing is configured.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
 
-app.post('/api/v1/sync/push', (req: Request, res: Response) => {
+  const authHeader = (req.headers.authorization || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({
+      success: false,
+      code: 'SYNC_AUTHENTICATION_REQUIRED',
+      error: 'Valid Bearer token authentication is required for persistent sync operations.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  const verification = ServerTenantTokenService.verifyTenantToken(token);
+  const ctx = verification.context;
+  if (!verification.valid || !ctx || !ctx.tenantId || typeof ctx.role !== 'string') {
+    res.status(401).json({
+      success: false,
+      code: 'SYNC_TOKEN_INVALID',
+      error: verification.error || 'Bearer token is invalid or expired.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  // Reject any attempt to spoof a different tenant via X-Tenant-ID header
+  const claimedTenantHeader = typeof req.headers['x-tenant-id'] === 'string'
+    ? req.headers['x-tenant-id'].trim()
+    : '';
+  if (claimedTenantHeader && claimedTenantHeader !== ctx.tenantId) {
+    res.status(403).json({
+      success: false,
+      code: 'SYNC_CROSS_TENANT_FORBIDDEN',
+      error: 'Header X-Tenant-ID does not match the cryptographically verified session tenant.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+
+  return createVerifiedTenantPrincipal(verification);
+}
+
+function getPersistentSyncService(req: Request, res: Response): PersistentSyncService | null {
+  if (!postgresRuntime.configured) {
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_UNAVAILABLE',
+      error: 'Durable PostgreSQL sync persistence is unavailable; refusing to accept unpersisted mutations.',
+      correlationId: (req as any).correlationId
+    });
+    return null;
+  }
+  return new PersistentSyncService(postgresRuntime.getPool());
+}
+
+function getSyncApplicationInstanceId(req: Request, candidate?: unknown): string | undefined {
+  if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  const headerVal = req.headers['x-application-instance-id'];
+  if (typeof headerVal === 'string' && headerVal.trim()) return headerVal.trim();
+  return undefined;
+}
+
+app.get('/api/v1/sync/status', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
   try {
-    const { mutations } = req.body;
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ success: false, error: 'Invalid mutations payload format. Expected array.' });
+    const status = await syncService.getStatus(principal, {
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
+      clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
+    });
+    res.json({ success: true, ...status });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
       return;
     }
-    console.log(`[PWA Sync] Received ${mutations.length} offline batched mutations from pre-installed PWA.`);
-    res.json({
-      success: true,
-      processedCount: mutations.length,
-      timestamp: Date.now()
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to query persistent sync status from PostgreSQL.'
     });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-app.get('/api/v1/sync/poll', (req: Request, res: Response) => {
-  const since = Number(req.query.since) || 0;
-  res.json({
-    success: true,
-    since,
-    timestamp: Date.now(),
-    deltas: []
+app.post('/api/v1/sync/push', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const result = await syncService.pushMutations(principal, {
+      mutations: req.body?.mutations,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.body?.applicationInstanceId),
+      tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined,
+      clientId: typeof req.body?.clientId === 'string' ? req.body.clientId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to persist sync mutations to PostgreSQL.'
+    });
+  }
+});
+
+app.get('/api/v1/sync/poll', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const since = Number(req.query.since) || 0;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+    const result = await syncService.pollDeltas(principal, {
+      since,
+      limit,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.query.applicationInstanceId),
+      tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
+      clientId: typeof req.query.clientId === 'string' ? req.query.clientId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to poll persisted sync deltas from PostgreSQL.'
+    });
+  }
+});
+
+app.post('/api/v1/sync/conflicts/:conflictMutationId/resolve', async (req: Request, res: Response) => {
+  const principal = requireAuthenticatedSyncPrincipal(req, res);
+  if (!principal) return;
+  const syncService = getPersistentSyncService(req, res);
+  if (!syncService) return;
+  try {
+    const result = await syncService.resolveConflict(principal, {
+      conflictMutationId: req.params.conflictMutationId,
+      strategy: req.body?.strategy,
+      mergedPayload: req.body?.mergedPayload,
+      applicationInstanceId: getSyncApplicationInstanceId(req, req.body?.applicationInstanceId),
+      tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined
+    });
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    if (err instanceof PersistentSyncError) {
+      res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+      return;
+    }
+    res.status(503).json({
+      success: false,
+      code: 'SYNC_PERSISTENCE_ERROR',
+      error: 'Unable to resolve persisted sync conflict in PostgreSQL.'
+    });
+  }
+});
+
+app.use('/api', (req: Request, res: Response) => {
+  res.status(404).json({
+    success: false,
+    code: 'API_ROUTE_NOT_FOUND',
+    error: `API route not found: ${req.method} ${req.originalUrl}`
   });
 });
 
@@ -6548,10 +8702,32 @@ app.get('/api/v1/sync/poll', (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 async function startServer() {
+  // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing)
+  await auditSigningKeyGovernance.initializeFromEnvironment();
+
+  // Mandatory CS-SCME startup hydration & durable outbox crash recovery before serving traffic
+  try {
+    const scmeInit = await scmeService.initialize();
+    const outboxRec = scmeInit.startupOutboxRecovery;
+    console.log(
+      `[CS-SCME] Startup initialization complete: state=${scmeInit.state} mode=${scmeInit.mode} credentials=${scmeInit.hydratedRecordCounts.credentials} outboxSchemaVerified=${Boolean(scmeInit.outboxSchemaVerified)} reclaimedLeases=${outboxRec?.expiredLeasesReclaimed ?? 0} recoveredOutbox=${outboxRec?.deliveredDuringStartup ?? 0} pendingOutbox=${outboxRec?.remainingPending ?? 0}`
+    );
+  } catch (err) {
+    const safeMsg = err instanceof Error ? err.message : 'SCME startup hydration failed';
+    console.error(`[CS-SCME] Startup hydration failed (fail-closed active): ${safeMsg}`);
+    if (process.env.NODE_ENV === 'production' && process.env.SCME_FAIL_FAST_ON_BOOT === 'true') {
+      throw err;
+    }
+  }
+
   if (postgresRuntime.configured) {
     textbookGenerationEngine.configurePool(postgresRuntime.getPool());
+    if (process.env.CMAG_WORKER_DISABLED !== 'true') {
+      getCmagRouters().getDeliveryEngine().startWorker(buildCmagSystemWorkerPrincipal());
+    }
   }
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { 
         middlewareMode: true,
@@ -6562,10 +8738,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (process.env.UNIFIED_BACKEND_API_ONLY !== 'true' && fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      app.get('/', (_req: Request, res: Response) => {
+        res.status(200).json({
+          status: 'alive',
+          service: process.env.K_SERVICE || 'unified-backend',
+          runtime: 'unified-backend',
+          commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+          timestamp: new Date().toISOString()
+        });
+      });
+    }
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
@@ -6573,9 +8762,25 @@ async function startServer() {
   });
 
   const shutdown = () => {
+    getCmagRouters().getDeliveryEngine().stopWorker();
     server.close(() => {
-      void postgresRuntime.close().catch(() => {
-        console.error('PostgreSQL pool shutdown failed.');
+      void Promise.allSettled([
+        serverAuditLedger.flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable audit write flush failed during shutdown.');
+        }),
+        scmeService.shutdownFlush(5000).then(drain => {
+          if (!drain.drained) {
+            console.error(
+              `[CS-SCME] Shutdown persistence drain finished with ${drain.remainingUnresolved} unresolved security event(s).`
+            );
+          }
+        }).catch(() => {
+          console.error('[CS-SCME] Pending persistence drain failed during shutdown.');
+        })
+      ]).finally(() => {
+        void postgresRuntime.close().catch(() => {
+          console.error('PostgreSQL pool shutdown failed.');
+        });
       });
     });
   };

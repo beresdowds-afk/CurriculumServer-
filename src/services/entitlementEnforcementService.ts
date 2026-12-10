@@ -6,6 +6,11 @@ import {
   CurriculumFlowBundleKey 
 } from '../types';
 import { TenantSecurityContextManager } from './tenantSecurityContext';
+import { evaluateCanonicalFeatureEntitlements } from '../data/canonicalSchoolFeatureCatalog';
+import type {
+  FeatureEntitlementEvaluationRequest,
+  FeatureEntitlementEvaluationResult
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 export interface EntitlementCheckResult {
   allowed: boolean;
@@ -125,20 +130,28 @@ export class EntitlementEnforcementService {
       };
     }
 
-    // 2. Check feature state
+    // 2. Check explicit tenant entitlement & feature state (no hardcoded feature bypasses)
     const isExplicitlyEnabled = Boolean(tenant.enabledFeatures && tenant.enabledFeatures[featureKey]);
-    
-    // Core features always allowed for active tenants
-    const coreDefaultFeatures: OptionalFeatureKey[] = [
-      'ai_curriculum_advisor',
-      'bursary_psp_multi_split',
-      'parent_ward_security_hub'
-    ];
+    const lifecycleEntry = tenant.featureLifecycleStates?.[featureKey];
+    const isLifecycleAllowed =
+      !lifecycleEntry ||
+      lifecycleEntry.state === 'enabled' ||
+      lifecycleEntry.state === 'operational' ||
+      lifecycleEntry.state === 'degraded';
 
-    if (coreDefaultFeatures.includes(featureKey) || isExplicitlyEnabled) {
+    if (isExplicitlyEnabled && isLifecycleAllowed) {
       return {
         allowed: true,
         featureKey,
+        upgradeRequired: false
+      };
+    }
+
+    if (isExplicitlyEnabled && !isLifecycleAllowed) {
+      return {
+        allowed: false,
+        featureKey,
+        reason: `Feature '${featureKey}' is currently '${lifecycleEntry?.state}' and cannot accept runtime execution.`,
         upgradeRequired: false
       };
     }
@@ -276,5 +289,16 @@ export class EntitlementEnforcementService {
     }
 
     return { allowed: true, remaining, resetInSeconds };
+  }
+
+  /**
+   * Authoritative F0–F15 canonical feature and independent F15 Campus Logistics
+   * child-capability entitlement evaluation. Parent F15 entitlement never auto-enables
+   * unselected child capabilities, and legacy entitlements resolve to parent + exact child.
+   */
+  static evaluateCanonicalEntitlements(
+    request: FeatureEntitlementEvaluationRequest
+  ): FeatureEntitlementEvaluationResult {
+    return evaluateCanonicalFeatureEntitlements(request);
   }
 }

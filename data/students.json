@@ -34,5 +34,41 @@
     "parentPhone": "+234 803 123 4567",
     "status": "Active",
     "feeStatus": "Pending"
+  },
+  {
+    "id": "stu_tenant_a_1",
+    "tenantId": "tenant_apexbankwire120pschng_mw46133t",
+    "admissionNumber": "ADM-2026-1000",
+    "fullName": "Chinedu Eze",
+    "classGrade": "SS 2",
+    "gender": "Female",
+    "parentName": "Guardian Records",
+    "parentPhone": "+234 803 000 0000",
+    "status": "Active",
+    "feeStatus": "Pending"
+  },
+  {
+    "id": "stu_tenant_a_2",
+    "tenantId": "tenant_apexbankwire120pschng_mw46133t",
+    "admissionNumber": "ADM-2026-1001",
+    "fullName": "Fatima Garba",
+    "classGrade": "SS 2",
+    "gender": "Male",
+    "parentName": "Guardian Records",
+    "parentPhone": "+234 803 000 0000",
+    "status": "Active",
+    "feeStatus": "Paid"
+  },
+  {
+    "id": "stu_tenant_a_3",
+    "tenantId": "tenant_apexbankwire120pschng_mw46133t",
+    "admissionNumber": "ADM-2026-1002",
+    "fullName": "Emeka Nwosu",
+    "classGrade": "SS 2",
+    "gender": "Female",
+    "parentName": "Guardian Records",
+    "parentPhone": "+234 803 000 0000",
+    "status": "Active",
+    "feeStatus": "Paid"
   }
 ]

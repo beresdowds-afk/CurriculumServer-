@@ -6,6 +6,9 @@ import { defineConfig } from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      __CURRICULUM_APP_IDENTITY__: JSON.stringify(null),
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

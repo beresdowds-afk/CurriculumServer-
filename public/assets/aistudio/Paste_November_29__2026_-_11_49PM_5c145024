@@ -1,0 +1,655 @@
+MASTER IMPLEMENTATION PROMPT
+
+Complete, Secure and Perfect the School Instance Reusable Authentication Template (SIRAT)
+
+Curriculum Server / Curriculum Flow
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Implementation objective: Inspect, complete, integrate, test and prepare for provisioning a production-grade, reusable School Instance Authentication Template (SIRAT), which must be automatically available to every newly provisioned Curriculum Flow school instance.
+
+This is an implementation task, not merely a documentation or architectural proposal.
+
+---
+
+1. PRIMARY OBJECTIVE
+
+Complete the existing School Instance Authentication Template so that every provisioned school instance has its own independent, secure, configurable and fully functional authentication and authorization environment.
+
+The template must be reusable across all school instances without duplicating the underlying shared infrastructure services.
+
+The authentication template must consume and integrate the existing:
+
+1. Central Messaging Gateway (CMAG) for OTP delivery and verification through supported SMS, WhatsApp and email channels.
+2. Google SSO/OIDC services for Google-based authentication.
+3. Curriculum Server Central IAM for verification of authorized privileged identities.
+4. Existing tenant identity, authorization, membership, session and role-management infrastructure.
+5. Existing school-instance provisioning and application configuration engines.
+
+Do not create competing versions of CMAG, Google SSO, Central IAM, session management or authorization services. Extend and consume the existing implementations.
+
+2. MANDATORY ARCHITECTURAL PRINCIPLE
+
+There must be a strict separation between:
+
+A. Curriculum Server Central IAM
+
+Central IAM is responsible for verifying privileged identities and authority within the Curriculum Server control plane.
+
+The relevant privileged identities include:
+
+- Curriculum Server Super Admin.
+- School proprietor.
+- School principal.
+- School ICT administrator/staff.
+
+Central IAM must establish whether a person is an authorized privileged identity and whether that identity has the required control-plane or school-administration authority.
+
+B. School Instance Authentication
+
+Every school instance must independently authenticate its users, even when those users have already authenticated through Central IAM or another school instance.
+
+The following users must authenticate separately into each school instance:
+
+- Proprietors.
+- Principals.
+- ICT administrators and staff.
+- Other support staff.
+- Teachers.
+- Parents and guardians.
+- Students.
+
+A successful login to one school instance must never automatically authenticate a person into another school instance.
+
+A successful Central IAM authentication must never be treated as a substitute for school-instance authentication.
+
+Example:
+
+If one proprietor owns School A and School B:
+
+1. Central IAM may verify the proprietor's privileged identity.
+2. The proprietor must still register or be invited into School A.
+3. The proprietor must separately activate or authenticate their School A membership.
+4. The proprietor must separately register or be invited into School B.
+5. The proprietor must separately activate or authenticate their School B membership.
+6. The two schools must maintain independent membership, roles, permissions, sessions and audit records.
+
+The same principle applies to principals, ICT staff, teachers, parents and students.
+
+3. FIRST PHASE — READ-ONLY REPOSITORY AUDIT
+
+Before making any code changes, inspect the complete repository and establish the existing implementation.
+
+Inspect at minimum:
+
+- "src/data/applicationInstanceConfiguration.ts"
+- "packages/shared-types/src/schoolAdministrationTemplate"
+- "server/messaging/routes.ts"
+- "server/messaging/otpService.ts"
+- "server/authorization/authorizationRepository.ts"
+- "server/capabilities/productionCapabilityRegistry.ts"
+- Central IAM implementation and lifecycle tests.
+- Google SSO/OIDC implementation.
+- CMAG architecture, provider configuration and API contracts.
+- Tenant, membership, user, session and role database schemas.
+- Existing authentication frontend components.
+- Application Builder and application template registry.
+- School-instance provisioning engine.
+- Database migration and tenant-isolation tests.
+- "docs/api-route-authorization-matrix.md"
+- "docs/architecture/identity-and-authorization.md"
+- "docs/architecture/CMAG_CENTRAL_MESSAGING_GATEWAY.md"
+- "docs/architecture/CENTRAL_IAM_STAGE1_BASELINE.md"
+- "docs/architecture/SCHOOL_ADMINISTRATION_IDENTITY_STAGE2.md"
+
+Determine:
+
+1. What authentication functionality already exists.
+2. What is reusable and production-ready.
+3. What is partially implemented.
+4. What is incomplete or blocked.
+5. What is duplicated or overlapping.
+6. What must be integrated rather than rebuilt.
+7. What must be added to make the template independently provisionable.
+
+Do not assume that a documented endpoint is implemented. Verify its actual route, handler, persistence, authorization and tests.
+
+Produce a concise audit report with file paths, implementation evidence and identified gaps.
+
+Only proceed with implementation after establishing this baseline.
+
+4. BUILD THE REUSABLE AUTHENTICATION TEMPLATE
+
+Complete or extend the existing school administration identity template and application template registry.
+
+The final reusable template must contain the following functional components.
+
+4.1 School-instance identity foundation
+
+Every school instance must have:
+
+- A unique immutable "school_id" or tenant identifier.
+- A unique "application_instance_id".
+- Its own school identity configuration.
+- Its own authentication configuration.
+- Its own user membership records.
+- Its own roles and permissions.
+- Its own invitation and account-activation records.
+- Its own session and refresh-token lifecycle.
+- Its own authentication audit trail.
+
+The application instance must never derive its security boundary from a client-supplied tenant identifier alone.
+
+All identity operations must resolve and validate the authoritative school and application-instance context on the server.
+
+4.2 Authentication methods
+
+Implement and integrate the following authentication methods where supported by the existing architecture:
+
+1. Google SSO using the existing Google OIDC integration.
+2. Email and password authentication.
+3. Phone-based authentication using CMAG OTP.
+4. Email OTP using CMAG.
+5. WhatsApp OTP using CMAG, where enabled.
+6. Account activation through secure invitations.
+7. Password recovery and account recovery.
+8. MFA for privileged accounts, using existing supported MFA capabilities.
+
+Do not invent a new Google authentication provider.
+
+Do not send SMS, WhatsApp or email directly from the school application when CMAG already provides the corresponding service.
+
+The school instance must consume CMAG's APIs and provider configuration.
+
+4.3 Google SSO integration
+
+Google SSO must be integrated as a shared authentication service, while school-instance authorization remains independent.
+
+Requirements:
+
+- Use the existing Google OIDC implementation.
+- Validate ID-token signature, issuer, audience, expiry, nonce and state.
+- Use secure authorization-code flow with PKCE where applicable.
+- Validate redirect URIs against registered application-instance configuration.
+- Prevent open redirects and login-CSRF attacks.
+- Resolve the Google identity to the correct local user account.
+- Require explicit account linking or a secure verified linking procedure.
+- Do not automatically grant school membership merely because a Google account authenticated successfully.
+- Do not automatically grant principal, proprietor or ICT privileges based on email address or Google profile claims.
+- Require a valid school invitation, existing membership or authorized school-administration enrollment process.
+- Maintain separate memberships and sessions for each school instance.
+
+Google SSO success means the identity provider has authenticated the person. It does not, by itself, establish their authority within a school.
+
+4.4 CMAG integration
+
+CMAG must remain the centralized messaging and OTP delivery service.
+
+The school-instance authentication template must consume CMAG for:
+
+- OTP request.
+- OTP verification.
+- Login verification.
+- Invitation and activation notifications.
+- Password recovery notifications.
+- Email verification.
+- Phone verification.
+- Supported SMS and WhatsApp authentication flows.
+
+Every authentication request must include the correct authoritative context, including:
+
+- School/tenant identifier.
+- Application identifier.
+- Application-instance identifier.
+- User identifier where known.
+- Authentication purpose.
+- Challenge/session correlation identifier.
+
+CMAG must enforce application-instance boundaries.
+
+An OTP requested for School A must never be valid for School B.
+
+An OTP requested for one purpose must not be reusable for a different purpose.
+
+Implement:
+
+- Expiring OTP challenges.
+- Single-use verification.
+- Attempt limits and rate limits.
+- Resend throttling.
+- Abuse prevention.
+- Secure challenge storage.
+- Replay prevention.
+- Verification audit events.
+- Generic responses that do not disclose whether an account exists.
+
+Do not expose OTPs, provider credentials or sensitive challenge information in logs.
+
+Use the existing CMAG routes and services where possible. Add missing capabilities through backward-compatible extensions.
+
+4.5 Independent school user registration and activation
+
+Implement a controlled enrollment process.
+
+A user must not gain access to a school merely by supplying its school ID.
+
+Support:
+
+- School administrator invitation.
+- Staff invitation.
+- Teacher invitation.
+- Parent/guardian registration and ward association.
+- Student registration and activation.
+- Approved self-registration where enabled by school policy.
+- Proprietor and principal onboarding.
+- ICT administrator onboarding.
+
+Each invitation must be bound to the intended school and application instance.
+
+Invitation tokens must be:
+
+- Cryptographically secure.
+- Single-use.
+- Expiring.
+- Revocable.
+- Stored securely, preferably as hashes.
+- Auditable.
+
+The invitation acceptance process must verify the intended identity and create the appropriate school-specific membership.
+
+A user already registered in another school must still complete the enrollment and authentication process for the new school.
+
+4.6 School-specific roles and authorization
+
+Implement school-scoped RBAC.
+
+At minimum, support:
+
+- Proprietor.
+- Principal.
+- ICT Administrator.
+- Support Administrator.
+- Teaching Staff.
+- Non-teaching Staff.
+- Parent/Guardian.
+- Student.
+
+Allow configurable additional roles without weakening the mandatory system roles.
+
+Requirements:
+
+- Roles must be scoped to a school instance.
+- Permissions must be explicit and enforceable on the backend.
+- A user's role in one school must not determine their role in another.
+- Role changes must take effect according to the session-revalidation policy.
+- Privileged actions must be auditable.
+- School administrators must not be able to grant themselves Curriculum Server Super Admin privileges.
+- Tenant administrators must not be able to cross school boundaries.
+
+Do not rely on frontend-only role checks.
+
+4.7 Parent, guardian and student identity
+
+Implement secure relationships between parents/guardians and students.
+
+Requirements:
+
+- A parent may have relationships with multiple students in the same school.
+- A parent may have relationships with students in different schools.
+- A student must belong to the correct school instance.
+- Parent access must be limited to explicitly verified and authorized wards.
+- One parent's access must not expose another parent's student records.
+- Student accounts must have appropriate age- and school-policy-based access controls.
+- Parent and student identity records must not be confused with staff membership records.
+
+Use the existing database architecture and migration conventions. Do not create duplicate identity tables unnecessarily.
+
+5. SESSION MANAGEMENT AND SECURITY
+
+Implement complete school-instance session management.
+
+Every authenticated session must be associated with:
+
+- User identity.
+- School/tenant identifier.
+- Application identifier.
+- Application-instance identifier.
+- Membership identifier.
+- Authentication method.
+- Session identifier.
+- Issue and expiry timestamps.
+- Relevant authentication assurance information.
+
+Requirements:
+
+1. Independent sessions for different school instances.
+2. Secure session creation and validation.
+3. Secure refresh-token rotation where refresh tokens are used.
+4. Refresh-token reuse detection.
+5. Logout and session revocation.
+6. Administrator-initiated session revocation.
+7. Password-change session invalidation according to policy.
+8. Revocation following account suspension or membership removal.
+9. Appropriate idle and absolute session expiry.
+10. Secure cookie handling where cookies are used.
+11. CSRF protection where applicable.
+12. Protection against session fixation.
+13. Secure token storage and transport.
+14. Re-authentication for sensitive privileged operations.
+
+A session issued for School A must never be accepted by School B.
+
+A token must not become valid for a different application instance by changing a request header, URL parameter or client-side tenant identifier.
+
+Implement server-side authorization checks against the authoritative membership and session records.
+
+6. CENTRAL IAM INTEGRATION
+
+Central IAM must provide privileged identity verification without becoming the school-instance session authority.
+
+Implement a controlled integration for:
+
+- Curriculum Server Super Admin.
+- School proprietor.
+- School principal.
+- School ICT administrator/staff, where privileged verification is required.
+
+The integration must:
+
+1. Verify the Central IAM identity and its relevant authorization.
+2. Resolve the intended school and application instance.
+3. Confirm that the person has an approved relationship with that school.
+4. Require school-instance registration, invitation acceptance or membership activation.
+5. Require school-instance authentication.
+6. Establish an independent school membership and session.
+7. Record the privileged identity verification event.
+8. Record the school-instance authentication event separately.
+
+Central IAM must not bypass local school membership, account activation or session creation.
+
+A verified Central IAM identity must not automatically confer privileges in every school.
+
+7. AUTHENTICATION USER INTERFACE
+
+Complete a reusable authentication frontend that can be provisioned with each school instance.
+
+The interface must be responsive and configurable with each school's:
+
+- Name.
+- Logo.
+- Brand colours.
+- Custom domain.
+- Contact details.
+- Enabled authentication methods.
+- Registration policy.
+- Login policy.
+- Terms and privacy links.
+
+Provide the following screens:
+
+1. School login.
+2. Google SSO login.
+3. Email/password login.
+4. Phone OTP login.
+5. Email OTP login.
+6. WhatsApp OTP login, where enabled.
+7. Account registration, where permitted.
+8. Invitation acceptance.
+9. Account activation.
+10. Password recovery.
+11. MFA verification.
+12. Parent/guardian access.
+13. Student access.
+14. Staff access.
+15. Session-expired and access-denied screens.
+
+The UI must display the identity of the school instance being accessed.
+
+It must not suggest that logging into one school automatically logs the user into another.
+
+Authentication methods must be shown according to the school's provisioned configuration.
+
+Do not create separate duplicated login applications for every school. Use the reusable template with instance-specific configuration.
+
+8. PROVISIONING ENGINE INTEGRATION
+
+The completed authentication template must become a mandatory foundation for every provisioned school instance.
+
+Integrate it with:
+
+- Application Builder.
+- Application template registry.
+- Feature template registry.
+- Curriculum Feature Intelligence and Provisioning Readiness Engine.
+- School-instance provisioning engine.
+- Instance configuration repository.
+- Tenant database provisioning and migration engine.
+- Landing page generator.
+- Runtime feature configuration.
+
+Every supported provisioning route must include authentication and authorization.
+
+This includes:
+
+- Existing application/demo instance provisioning.
+- Standard Curriculum Flow school provisioning.
+- Application-suite combinations.
+- Feature-suite combinations.
+- Individual feature combinations.
+- New school-instance creation.
+
+Provisioning must automatically:
+
+1. Select the reusable authentication template.
+2. Resolve the school and application-instance identifiers.
+3. Create or configure the required school identity records.
+4. Apply required database migrations.
+5. Configure Google SSO integration.
+6. Configure CMAG application-instance scope.
+7. Set allowed authentication methods.
+8. Configure initial administrator invitation.
+9. Configure school roles and permissions.
+10. Configure the school login and landing page.
+11. Run authentication acceptance tests.
+12. Mark the authentication foundation ready only after verification succeeds.
+
+Authentication must not be an optional feature that can accidentally be omitted from a school instance.
+
+A school instance must not be marked active or ready for users until its authentication foundation passes the required provisioning checks.
+
+9. DATABASE AND MIGRATION REQUIREMENTS
+
+Inspect the existing schema before designing additional tables.
+
+Reuse existing tables and relationships wherever possible.
+
+Where changes are required:
+
+- Create forward-only, versioned SQL migrations.
+- Follow the repository's existing migration conventions.
+- Use ".sh" scripts for automated migration execution and provisioning where appropriate.
+- Ensure migrations are repeatable or safely guarded against duplicate execution.
+- Include rollback or recovery guidance where safe rollback is possible.
+- Never destroy existing school data.
+- Never weaken existing RLS policies.
+- Never trust caller-settable tenant context as proof of authorization.
+- Ensure application-instance isolation as well as tenant isolation.
+- Add appropriate indexes, foreign keys, uniqueness constraints and audit records.
+
+Every database query involving school identity, membership, role or session data must enforce the correct school and application-instance boundary.
+
+10. SECURITY ACCEPTANCE TESTS
+
+Create or extend automated tests to prove the following.
+
+Identity and tenant isolation
+
+- School A cannot read School B's users or memberships.
+- School A cannot modify School B's roles.
+- School A cannot validate School B's sessions.
+- School A cannot verify School B's OTP challenges.
+- School A cannot accept School B's invitation.
+- Changing a client-supplied tenant or application-instance ID cannot bypass authorization.
+
+Independent authentication
+
+- A user can belong to multiple schools.
+- A login to School A does not authenticate the user into School B.
+- A logout from School A does not accidentally log the user out of School B unless an explicitly designed global security action requires it.
+- Different roles for the same person in different schools are enforced independently.
+- A Central IAM login does not create an automatic school session.
+
+Google SSO
+
+- Valid Google OIDC authentication succeeds.
+- Invalid issuer, audience, nonce, state or signature is rejected.
+- Unauthorized redirect URIs are rejected.
+- Google authentication without school membership does not grant access.
+- Account linking cannot be hijacked.
+
+CMAG
+
+- OTP request and verification succeed through configured providers.
+- Expired OTPs are rejected.
+- Reused OTPs are rejected.
+- OTP attempt limits are enforced.
+- OTPs cannot be reused across schools, instances or purposes.
+- CMAG provider failure produces a safe, controlled error.
+
+Enrollment and authorization
+
+- Expired and revoked invitations are rejected.
+- Unauthorized role escalation is rejected.
+- Parent access is limited to verified wards.
+- Suspended memberships cannot authenticate.
+- Revoked sessions cannot be reused.
+- Privileged actions create audit events.
+
+Provisioning
+
+- A new school receives the complete authentication foundation.
+- Authentication configuration is instance-specific.
+- The initial administrator can be invited and activated.
+- Required migrations execute successfully.
+- The school cannot be marked ready if authentication tests fail.
+
+Run existing and new tests under the repository's supported restricted database roles, not only as a database superuser.
+
+11. OBSERVABILITY AND AUDIT
+
+Create structured, privacy-safe audit events for:
+
+- Login success and failure.
+- Google SSO success and failure.
+- OTP request and verification.
+- Invitation creation, acceptance and revocation.
+- Account activation.
+- Password changes and recovery.
+- MFA enrollment and verification.
+- Role and permission changes.
+- Membership suspension and restoration.
+- Session creation and revocation.
+- Central IAM privileged verification.
+- Cross-instance authorization denials.
+
+Include relevant school and application-instance identifiers.
+
+Never log passwords, OTP values, refresh tokens, access tokens, private credentials or sensitive identity-provider payloads.
+
+12. IMPLEMENTATION RULES
+
+1. Work on a new feature branch. Do not commit directly to "main".
+2. Preserve existing working implementations.
+3. Do not replace CMAG or Google SSO with mock services.
+4. Do not create duplicate messaging, authentication or identity engines.
+5. Do not introduce hardcoded credentials, secrets or provider tokens.
+6. Do not grant broad database or cloud permissions to make tests pass.
+7. Do not weaken RLS, tenant isolation or application-instance isolation.
+8. Do not mark incomplete endpoints as implemented.
+9. Do not use mock authentication as evidence of production readiness.
+10. Do not silently change existing API contracts.
+11. Maintain backward compatibility or provide explicit migration and compatibility plans.
+12. Add tests for every new authentication or authorization capability.
+13. Update API documentation, architecture documentation and the route authorization matrix.
+14. Keep changes focused on completing the reusable authentication foundation and its required integrations.
+15. Do not refactor unrelated application features.
+
+Where a required shared service is incomplete, identify the exact gap and implement only the necessary backward-compatible extension. Do not invent a second implementation.
+
+13. REQUIRED IMPLEMENTATION PHASES
+
+Phase 1 — Audit and architecture validation
+
+Produce the read-only baseline, identify existing reusable components and map all gaps.
+
+Phase 2 — Authentication foundation
+
+Complete school identity, membership, invitation, account activation, authentication methods, roles, sessions and authorization.
+
+Phase 3 — Shared service integration
+
+Integrate CMAG, Google SSO and Central IAM according to their distinct responsibilities.
+
+Phase 4 — Authentication frontend
+
+Complete the configurable, reusable school login, enrollment, activation and recovery interfaces.
+
+Phase 5 — Provisioning integration
+
+Make authentication a mandatory foundation in every supported school-instance provisioning pathway.
+
+Phase 6 — Security and acceptance testing
+
+Run tenant-isolation, application-instance-isolation, authentication, authorization, provider integration and provisioning tests.
+
+Phase 7 — Documentation and delivery
+
+Update the architecture, API route authorization matrix, database migration documentation, provisioning contracts and operational guidance.
+
+14. DEFINITION OF DONE
+
+The task is complete only when all the following conditions are demonstrated with repository evidence:
+
+- A reusable school-instance authentication template exists and is registered.
+- Every supported school provisioning pathway automatically consumes it.
+- Each school instance has independent identity, membership, role, session and authorization boundaries.
+- Google SSO works through the existing shared Google OIDC service.
+- CMAG provides the configured OTP and messaging workflows.
+- Central IAM verifies privileged identities without bypassing school-instance authentication.
+- All required user categories can be enrolled and authenticated according to school policy.
+- Parent/guardian and student access is securely associated with the correct school.
+- The login and account-management interfaces are configurable per school.
+- Backend authorization is enforced independently of frontend controls.
+- Database and application-instance isolation tests pass.
+- Provisioning acceptance tests pass.
+- No mock authentication or mock messaging is used as production evidence.
+- Documentation and route authorization matrix reflect the actual implementation.
+- Changes are delivered through a reviewable pull request.
+
+15. FINAL DELIVERY REPORT
+
+Provide:
+
+1. Initial audit findings.
+2. Existing components reused.
+3. New components implemented.
+4. Components extended.
+5. CMAG integration details and verified routes.
+6. Google SSO integration details and verified flows.
+7. Central IAM integration details.
+8. Database migrations added or modified.
+9. Frontend screens completed.
+10. Provisioning pathways integrated.
+11. Tests executed and exact pass/fail results.
+12. Remaining blockers and their dependencies.
+13. Security risks and mitigations.
+14. Changed file inventory.
+15. Branch name, commit references and pull request URL.
+16. A final readiness assessment distinguishing:
+
+- Implemented.
+- Tested.
+- Provisioning-ready.
+- Production-ready.
+
+Final instruction: Do not declare the reusable authentication template complete merely because the login screen exists or because CMAG and Google SSO are available independently. Completion requires their actual integration into an independently authenticated, tenant-isolated and application-instance-isolated school identity system that is automatically provisioned with every school instance.

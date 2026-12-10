@@ -33,6 +33,56 @@ export const USER_PROFILES: UserProfile[] = [
     isSystemRoot: true
   },
   {
+    id: 'usr-proprietor-01',
+    name: 'Alhaji (Dr.) Babatunde Balogun',
+    title: 'School Proprietor & Governing Chairman',
+    role: 'proprietor',
+    avatar: 'BB',
+    department: 'Board of Proprietors',
+    officeTitle: 'Office of the Proprietor',
+    email: 'proprietor@curriculumflow.edu.ng',
+    isEmailVerified: true,
+    phone: '+234 803 100 2000',
+    isPhoneVerified: true,
+    isGoogleLinked: true,
+    mfaEnabled: true,
+    assignedAdminRoles: ['proprietor'],
+    isSystemRoot: true
+  },
+  {
+    id: 'usr-proprietor-principal-01',
+    name: 'Dr. Chinedu Okafor',
+    title: 'Proprietor & Principal (Dual Authority)',
+    role: 'principal',
+    avatar: 'CO',
+    department: 'Office of the Proprietor & Principal',
+    officeTitle: 'Proprietor doubling as Principal',
+    email: 'proprietor.principal@curriculumflow.edu.ng',
+    isEmailVerified: true,
+    phone: '+234 803 100 2099',
+    isPhoneVerified: true,
+    isGoogleLinked: true,
+    mfaEnabled: true,
+    assignedAdminRoles: ['principal', 'proprietor'],
+    isSystemRoot: true
+  },
+  {
+    id: 'usr-ict-admin-01',
+    name: 'Engr. Tunde Bakare',
+    title: 'ICT System Administrator',
+    role: 'ict_system_admin',
+    avatar: 'TB',
+    department: 'ICT & Digital Infrastructure',
+    officeTitle: 'Directorate of ICT Operations',
+    email: 'ict@curriculumflow.edu.ng',
+    isEmailVerified: true,
+    phone: '+234 809 444 5566',
+    isPhoneVerified: true,
+    isGoogleLinked: true,
+    mfaEnabled: true,
+    assignedAdminRoles: ['ict_system_admin']
+  },
+  {
     id: 'usr-principal-01',
     name: 'Dr. (Mrs.) Funke Adeyemi',
     title: 'Principal & Chief Executive Officer',
@@ -1157,7 +1207,12 @@ export const MOCK_STUDENT_PROFILES = [
   }
 ];
 
-// Aliases for seamless imports
+/**
+ * LEGACY DEV-ONLY FIXTURES:
+ * Authoritative curriculum progress, teaching delivery records, and taught-assessment
+ * evidence are served exclusively from PostgreSQL via `/api/v1/teaching/*` and
+ * `/api/v1/assessments/*`. Do NOT use these aliases as production data sources.
+ */
 export const MOCK_USERS = USER_PROFILES;
 export const MOCK_KPIS = INITIAL_SCHOOL_KPIS;
 export const MOCK_LESSON_NOTES = INITIAL_LESSON_NOTES;

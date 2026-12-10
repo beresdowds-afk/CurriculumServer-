@@ -1679,11 +1679,6 @@ export interface StudentAccountSummary {
   invoicesCount: number;
   receiptsCount: number;
   lastPaymentDate?: string;
-  virtualNubanAccount: {
-    bankName: string;
-    accountNumber: string;
-    accountName: string;
-  };
   activeInstallmentPlan?: {
     planName: string;
     completedTranches: number;
@@ -2205,6 +2200,8 @@ export interface CurriculumFlowBundleFeature {
   defaultEnabled: boolean;
   isCore: boolean;
   iconName: string;
+  canonicalFeatureId?: string;
+  optionalCapabilityId?: string;
 }
 
 export interface CurriculumFlowBundle {
@@ -2224,6 +2221,10 @@ export interface CurriculumFlowBundle {
   isActive?: boolean;
   isCustom?: boolean;
   discountPercentage?: number;
+  canonicalSuiteId?: CurriculumFlowBundleKey;
+  canonicalFeatureIds?: readonly string[];
+  optionalCanonicalFeatureIds?: readonly string[];
+  centralServiceDependencies?: readonly string[];
 }
 
 export interface SubscriptionPlanOffer {
@@ -2333,16 +2334,24 @@ export interface OptionalFeatureDefinition {
 }
 
 export interface LeaseToOwnContract {
+  contractId?: string;
   totalBuyoutPrice: number; // e.g. ₦8,400,000
+  initialDeposit?: number;
   amortizationPeriodMonths: number; // e.g. 24 months
   monthlyAmortizationInstallment: number; // e.g. ₦350,000 / month
   monthsPaid: number; // e.g. 9
+  totalInstallmentsDue?: number;
+  verifiedAmountReceived?: number;
   totalEquityAccumulated: number; // e.g. ₦3,150,000
   remainingBuyoutBalance: number; // e.g. ₦5,250,000
   startDate: string;
+  scheduledPaymentDates?: string[];
   targetPerpetualHandoverDate: string;
   isPerpetualLicenseGranted: boolean;
   perpetualCertificateId?: string;
+  contractStatus?: 'pending_payment' | 'active' | 'in_grace' | 'defaulted' | 'completed_owned' | 'cancelled';
+  ownershipStatus?: 'unpaid' | 'pending_settlement' | 'lease_equity_accruing' | 'ownership_transferred';
+  activationStatus?: 'inactive' | 'trial_active' | 'active' | 'suspended' | 'revoked';
   escrowSourceCodeReleaseStatus: 'locked_in_escrow' | 'partial_escrow_audit' | 'released_to_client';
   earlyBuyoutDiscountPercent: number; // e.g. 10%
   // Computed & helper properties
@@ -2496,6 +2505,12 @@ export interface TenantSchoolApp {
 
   // Feature flags active for this school
   enabledFeatures: Record<OptionalFeatureKey, boolean>;
+  featureLifecycleStates?: Partial<Record<OptionalFeatureKey, {
+    state: import('../packages/shared-types/src/reusableFeatures').FeatureLifecycleState;
+    configVersion: number;
+    updatedAt: string;
+  }>>;
+  featureConfigurations?: Record<string, unknown>;
   
   // API & Webhook settings
   webhookUrl?: string;

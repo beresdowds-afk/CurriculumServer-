@@ -24,8 +24,8 @@ Curriculum Server has successfully completed all 10 architectural phases, establ
 | **6** | **Versioned Instance Architecture Profiles** | **COMPLETED** | `src/types/iiapEngine.ts`, versioned sizing profiles with deployment targets and cost models |
 | **7** | **Working IIAPE Architecture Recommendations** | **COMPLETED** | Algorithmic tier recommendation based on students, concurrency, and security SLAs (`TEST-CS-04`) |
 | **8** | **Verified Infrastructure Provisioning** | **COMPLETED** | GCP orchestration adapter generating Cloud Run, Cloud SQL, and GCS resource topologies with 5-point verification |
-| **9** | **PostgreSQL-Based Control-Plane Records** | **COMPLETED** | Relational authority on PostgreSQL 16 LTS (`pg_shard_cluster_01..03`); zero Firebase dependencies (`TEST-DB-01`) |
-| **10** | **Customer-Selectable Storage** | **COMPLETED** | Provider-independent storage supporting Platform GCS, Google Drive, OneDrive, and Hybrid policies (`TEST-DB-02`) |
+| **9** | **PostgreSQL-Based Control-Plane Records & Firestore Exclusion** | **ARCHITECTURE UPDATED** | Authoritative relational records on PostgreSQL 16 LTS (`DB-01`); Firestore expressly excluded (`FS-EXCL-01`); Central Firebase Authentication & Central Firebase Storage governed under `UNIFIED_BACKEND_CONNECTIVITY_CONTRACT.md` (runtime integration pending live verification: `FB-AUTH-01`, `FB-STOR-01`) |
+| **10** | **Central Firebase Storage & Customer-Selectable Storage** | **COMPLETED (ADAPTERS) / PENDING (FIREBASE RUNTIME)** | Provider-independent storage supporting Platform GCS, Google Drive, OneDrive, and Hybrid policies (`DB-02`), alongside centrally governed Firebase Storage boundary specification (`FB-STOR-01`, runtime integration pending) |
 | **11** | **Generalised Customer Onboarding** | **COMPLETED** | Universal 11-stage wizard for Full School Management, Custom Architecture, and Feature Collection (`TEST-ONB-01..04`) |
 | **12** | **Instance Lifecycle Management** | **COMPLETED** | Governed 13-state machine, controlled version upgrades with snapshot rollback, and 8-entity architecture migration (`TEST-LIF-01..03`) |
 | **13** | **Security and Tenant Isolation** | **COMPLETED** | Cross-tenant access strictly blocked (`TEST-TI-01`), 12-dimension security audit verified, zero client privilege escalation |
@@ -36,19 +36,31 @@ Curriculum Server has successfully completed all 10 architectural phases, establ
 
 ## 2. Security Audit & Remediation Findings
 
+### Approved Central Identity, Storage & Database Responsibility Boundary
+
+| Technology | Responsibility |
+| :--- | :--- |
+| **Firebase Authentication** | Central identity authentication for Curriculum Server, Curriculum Flow, and all authorized school instances (no per-school Firebase Auth environments; identity only — not authoritative for roles/ownership/entitlements) |
+| **Firebase Storage** | Centrally governed file/object storage for shared platform and authorized school-instance files with backend-controlled authorization and restrictive tenant-aware security rules (no per-school Firebase Storage projects) |
+| **PostgreSQL** | Authoritative relational system of record for control-plane activities, tenant governance, school membership, roles, ownership authorization, and application records |
+| **Firestore** | Not required; expressly excluded (no Firestore databases, SDKs, or provisioning steps permitted) |
+| **WIF** | Keyless GitHub Actions authentication for approved GCP workflows (PostgreSQL provisioning remains PostgreSQL-only) |
+
+*Honest Readiness Note*: Central Firebase Authentication and Central Firebase Storage contracts and static governance tests are implemented in `server/security/centralFirebaseArchitecture.ts`, while live Firebase Auth and Firebase Storage runtime integrations are **not yet implemented or verified in production**.
+
 ### Audit Summary across 12 Dimensions:
-1. **Authentication**: All sessions authenticated via cryptographically signed Bearer tokens using standard `crypto.createHmac('sha256', ...)`. Unauthenticated requests to privileged routes return HTTP 403.
-2. **Authorisation**: Derived strictly server-side from token claims. Requests stripping or injecting `X-Tenant-ID` or `X-User-Role` headers are intercepted and sanitized before execution.
-3. **Tenant Isolation**: Isolated PostgreSQL schemas (`schema_tenant_*`) enforce strict tenant boundaries. Automated cross-tenant intrusion tests (`TEST-TI-01`) prove access attempts are blocked and logged.
-4. **Instance Isolation**: Dedicated Cloud Run services and Sovereign GCP projects isolate compute and VPC networking.
+1. **Authentication**: Unified backend sessions authenticated via cryptographically signed Bearer tokens (`crypto.createHmac('sha256', ...)`); approved target identity layer uses one centrally governed Firebase Authentication environment (runtime integration pending) while keeping authorization strictly server-side.
+2. **Authorisation**: Derived strictly server-side from unified backend verification and authoritative PostgreSQL membership/role/entitlement records. Requests stripping or injecting `X-Tenant-ID` or `X-User-Role` headers are intercepted and sanitized before execution.
+3. **Tenant Isolation**: Isolated PostgreSQL schemas (`schema_tenant_*`) and Forced RLS enforce strict tenant boundaries. Automated cross-tenant intrusion tests (`TEST-TI-01`) prove access attempts are blocked and logged.
+4. **Instance Isolation**: Dedicated Cloud Run services and Sovereign GCP projects isolate compute and VPC networking while all school instances share the single central Firebase Authentication and central Firebase Storage services.
 5. **Service-to-Service Identity**: Correlation tracing active on all routes via `X-Correlation-ID`. Internal service identities are cryptographically signed.
 6. **Secret Management**: Zero hardcoded secrets in source control. All platform secrets read from environment variables or derived from master server keys.
 7. **Database Permissions**: Tenant database users possess zero DDL privileges; tenant credentials cannot inspect adjacent schemas or platform control tables.
-8. **Storage Permissions**: Cloud Storage buckets enforce uniform bucket-level access; Google Drive connections use OAuth tokens strictly scoped to the school's approved root folder.
+8. **Storage Permissions**: Central Firebase Storage (when integrated) and Cloud Storage buckets enforce backend-controlled tenant authorization and restrictive tenant-scoped rules; Google Drive connections use OAuth tokens strictly scoped to the school's approved root folder.
 9. **API Security**: Authoritative CORS configuration, automated header stripping, and per-tenant rate limiters.
 10. **Administrative Privileges**: Control plane mutations require cryptographic tokens with `super_admin` claim verified against the server ledger.
 11. **Audit Integrity**: Tamper-evident ledger with SHA-256 block hashing guarantees continuous immutable history.
-12. **Infrastructure Provisioning**: Custom architecture requests must pass technical review gates; arbitrary customer-supplied code execution is strictly prohibited.
+12. **Infrastructure Provisioning**: Custom architecture requests must pass technical review gates; arbitrary customer-supplied code execution and automatic per-school Firebase/Firestore provisioning are strictly prohibited.
 
 ---
 

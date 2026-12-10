@@ -1,0 +1,1109 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Server — Seven Feature Provisioning Readiness Remediation
+
+Objective: Upgrade Seven Existing Capabilities to Independently Provisionable Production Features
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Primary application: Curriculum Flow
+
+Platform: Curriculum Server
+
+Execution mode: Repository inspection → architecture mapping → gap analysis → implementation → database migrations (where required) → automated tests → provisioning integration → acceptance verification.
+
+Branch policy: Create a dedicated feature branch and submit changes through a pull request. Do not commit directly to "main".
+
+---
+
+1. MISSION
+
+Upgrade the following seven existing capabilities from implemented-but-not-independently-provisionable status to fully production-ready, independently selectable and provisionable features.
+
+No.| Feature| Ownership| Required outcome
+2| Student & Guardian Registration| Curriculum Flow| Independently provisionable feature
+5| AI Curriculum Advisor| Curriculum Flow| Independently provisionable feature
+6| Lesson Planning and Approval| Curriculum Flow| Independently provisionable feature
+7| Teacher Delivery Tracking| Curriculum Flow| Independently provisionable feature
+11| Question Bank| Curriculum Flow / CBT integration| Independently provisionable feature
+16| Academic Analytics| Curriculum Flow| Independently provisionable feature
+30| Central AI Gateway| Curriculum Server| Registered and provisionable shared platform service
+
+The mission is not to recreate these features.
+
+The repository already contains meaningful implementations, APIs, database structures, feature declarations and, in some cases, production capability gates.
+
+Your responsibility is to close the missing relationships between:
+
+1. Actual implementation.
+2. Feature registration.
+3. Feature template registration.
+4. Application compatibility.
+5. Dependency declarations.
+6. Tenant database provisioning.
+7. School-instance authorization.
+8. Shared-service entitlement.
+9. Production capability gates.
+10. Provisioning orchestration.
+11. Acceptance tests.
+12. Post-provisioning verification.
+
+A feature is NOT provisionable merely because it appears in a user interface, feature registry, capability registry or application configuration.
+
+It becomes provisionable only after the complete provisioning lifecycle has been implemented and verified.
+
+---
+
+2. NON-NEGOTIABLE ARCHITECTURAL RULES
+
+2.1 Preserve school-instance isolation
+
+Each school instance must retain its own isolated database and document storage.
+
+Do not introduce a central pool of students, guardians, teachers, lesson records, questions, academic analytics or other school operational records.
+
+The following information must remain inside the relevant school's database:
+
+- Student records.
+- Guardian records.
+- Student-guardian relationships.
+- Guardian consent and authorization.
+- Lesson plans.
+- Lesson approvals.
+- Teacher assignments.
+- Teaching delivery records.
+- Subject coverage.
+- Question banks.
+- Generated examination questions.
+- Assessment records.
+- School-level academic analytics.
+- School-level AI activity records where they contain tenant-specific operational data.
+
+Central services may provide processing, orchestration, reference data and infrastructure.
+
+They must not become shared repositories of school operational data.
+
+2.2 Preserve authentication boundaries
+
+Every school instance must retain its own authentication and authorization boundary.
+
+The Central IAM service must not replace school-instance authentication.
+
+Users must authenticate separately into each school instance.
+
+The central AI gateway may verify platform service identities and entitlement claims, but all school-specific requests must resolve to a verified school-instance identity and authorized school membership.
+
+Do not trust caller-supplied tenant IDs, school IDs or control-plane administrator flags.
+
+2.3 Preserve existing production capability gates
+
+Do not bypass or weaken:
+
+- "productionCapabilityRegistry"
+- "productionCapabilityMiddleware"
+- Tenant context verification.
+- Authorization middleware.
+- School-scoped permissions.
+- Idempotency requirements.
+- Audit logging.
+- Rate limiting.
+- Usage metering.
+
+If an existing capability is marked ready, preserve its readiness protections and integrate the feature with the appropriate provisioning and acceptance mechanisms.
+
+Do not mark capabilities ready simply to make a test pass.
+
+2.4 Preserve existing working integrations
+
+Do not recreate existing Gemini integration, teaching evidence services, question bank services, authorization services or analytics endpoints.
+
+Reuse and extend existing implementations.
+
+Do not introduce mock implementations, fake provider responses, fixture-based production functionality or placeholder success responses.
+
+---
+
+3. PHASE ZERO — READ-ONLY REPOSITORY AND ARCHITECTURE AUDIT
+
+Before changing code, inspect the complete implementation of all seven capabilities.
+
+Inspect at minimum:
+
+- "src/data/applicationRegistryData.ts"
+- "src/types/applicationRegistry.ts"
+- "src/data/applicationInstanceConfiguration.ts"
+- All seven feature declarations.
+- All corresponding feature templates.
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "server/capabilities/productionCapabilityMiddleware.ts"
+- "server/sharedServices/registry.ts"
+- "server/db/applicationTemplateRepository.ts"
+- Provisioning configuration validators.
+- Provisioning plans and orchestration.
+- School-instance database provisioning.
+- Tenant context and authorization middleware.
+- AI gateway, Gemini provider and capability routing.
+- Teaching evidence services and routes.
+- Question bank services, routes and acceptance tests.
+- Academic analytics services and components.
+- Database migrations and migration runners.
+- Existing feature readiness and production acceptance tests.
+
+Also identify:
+
+1. All existing feature identifiers.
+2. All existing application identifiers.
+3. All feature template identifiers.
+4. Existing capability identifiers.
+5. All dependency identifiers.
+6. All database migrations associated with the seven capabilities.
+7. All UI components and API clients.
+8. All provisioning hooks and lifecycle transitions.
+9. Existing test coverage.
+10. Existing production blockers.
+
+Produce a machine-readable and human-readable audit report.
+
+Do not start implementation until the actual architecture and identified integration gaps have been documented.
+
+Do not assume filenames or feature identifiers in this prompt are authoritative. Resolve the actual identifiers from the repository.
+
+---
+
+4. PHASE ONE — CREATE A SINGLE AUTHORITATIVE FEATURE READINESS CONTRACT
+
+Establish a consistent readiness contract across the Application Registry, Feature Registry, Feature Template Registry, Production Capability Registry and Provisioning Engine.
+
+Do not create a competing registry if an authoritative registry already exists.
+
+Each feature must expose or resolve the following information:
+
+- Stable feature ID.
+- Display name.
+- Owning application.
+- Feature version.
+- Implementation status.
+- Registration status.
+- Template status.
+- Provisioning status.
+- Database requirements.
+- Storage requirements.
+- Authentication requirements.
+- Authorization requirements.
+- Required capabilities.
+- Required shared services.
+- Required dependent features.
+- Compatible application versions.
+- Deployment requirements.
+- Environment configuration schema.
+- Migration requirements.
+- Health checks.
+- Acceptance test references.
+- Activation requirements.
+- Rollback requirements.
+
+Use explicit lifecycle states:
+
+"NOT_IMPLEMENTED"
+
+"IMPLEMENTED"
+
+"REGISTERED"
+
+"TEMPLATE_READY"
+
+"DEPENDENCIES_READY"
+
+"ACCEPTANCE_PASSED"
+
+"PROVISIONABLE"
+
+"PROVISIONING"
+
+"PROVISIONED"
+
+"ACTIVE"
+
+"FAILED"
+
+"SUSPENDED"
+
+"DEPRECATED"
+
+The engine must distinguish between:
+
+- Implementation readiness.
+- Feature registration readiness.
+- Template readiness.
+- Provisioning readiness.
+- Actual provisioning completion.
+- Runtime activation.
+
+Do not collapse these into one boolean field.
+
+4.1 Readiness evaluation
+
+Implement a deterministic readiness evaluator.
+
+For every feature, it must identify:
+
+- Missing prerequisites.
+- Failed prerequisites.
+- Incompatible application versions.
+- Missing database migrations.
+- Missing permissions.
+- Missing service entitlements.
+- Missing provider configuration.
+- Failed acceptance tests.
+- Unavailable deployment resources.
+
+The result must contain:
+
+- Feature ID.
+- Readiness decision.
+- Current lifecycle state.
+- Blocking reasons.
+- Required remediation.
+- Dependency resolution.
+- Verification evidence.
+- Evaluated version.
+- Evaluation timestamp.
+
+Only features whose complete requirements pass may return "PROVISIONABLE".
+
+No manual override may bypass security, isolation or acceptance requirements.
+
+---
+
+5. PHASE TWO — REMEDIATE THE SIX CURRICULUM FLOW FEATURES
+
+FEATURE 2: STUDENT AND GUARDIAN REGISTRATION
+
+Upgrade the existing student and guardian registration implementation into an independently provisionable feature.
+
+Requirements
+
+1. Establish an explicit registered feature with a stable identifier.
+2. Create or complete its reusable feature template.
+3. Register it against Curriculum Flow.
+4. Define its database schema and migration dependencies.
+5. Ensure it provisions into the individual school's database.
+6. Implement student registration and admission workflows.
+7. Implement guardian registration and verification workflows.
+8. Implement multiple guardian relationships per student.
+9. Implement controlled guardian access to student information.
+10. Implement guardian consent and authorization.
+11. Prevent unauthorized guardian access to unrelated students.
+12. Implement student admission-number generation with school-specific uniqueness.
+13. Support import and bulk registration with validation.
+14. Provide audit records for registration, approval and changes.
+15. Provide registration acceptance tests.
+
+Security requirements
+
+- Student and guardian records must never cross school boundaries.
+- A guardian must only access explicitly authorized wards.
+- Parent-ward relationships must be independently verified.
+- No client-supplied relationship claim may grant access.
+- Guardian permissions must be revocable.
+- All privileged changes must be audited.
+
+Acceptance criteria
+
+- Feature can be independently selected in the school builder.
+- Feature provisions its schema into a new school database.
+- Student registration works.
+- Guardian registration works.
+- Parent-ward authorization works.
+- Cross-school access tests fail securely.
+- Feature can be disabled and re-enabled without losing existing records.
+- Existing student records remain intact during upgrades.
+
+---
+
+FEATURE 5: AI CURRICULUM ADVISOR
+
+Upgrade the existing Gemini-powered AI Curriculum Advisor into a reusable, independently provisionable Curriculum Flow feature.
+
+Architecture
+
+The AI Curriculum Advisor is a school-instance feature.
+
+The Central AI Gateway is its shared platform dependency.
+
+The feature must not establish a separate Gemini credential or provider connection for each school.
+
+All AI requests must route through the central AI gateway.
+
+Requirements
+
+1. Register the AI Curriculum Advisor as a standalone Curriculum Flow feature.
+2. Create or complete its reusable feature template.
+3. Declare its Central AI Gateway dependency.
+4. Declare Central Curriculum Retrieval as a dependency where curriculum retrieval is required.
+5. Declare Central Textbook Repository as a dependency where textbook retrieval is required.
+6. Define supported AI operations.
+7. Define school-level authorization policies.
+8. Define per-school usage limits and entitlements.
+9. Implement school-specific configuration.
+10. Support subject, class and educational-level context.
+11. Support curriculum-aligned lesson and learning recommendations.
+12. Ensure AI responses use approved curriculum sources where required.
+13. Record request metadata, usage, errors and token consumption.
+14. Support configurable model and routing policies from the control plane.
+15. Provide complete acceptance tests.
+
+Security and data requirements
+
+- AI requests must be attributed to the authenticated school instance.
+- School A must not access School B's prompts, records, documents or learning analytics.
+- Central AI usage metering must distinguish individual school instances.
+- Sensitive student information must not be sent unnecessarily to an external model.
+- AI output must not automatically acquire administrative authority.
+- Model configuration and provider credentials remain centrally managed.
+
+Acceptance criteria
+
+- The feature is independently selectable.
+- It cannot provision without the Central AI Gateway entitlement.
+- It provisions its school-level configuration.
+- Gemini requests route through the central gateway.
+- School-specific authorization is enforced.
+- Usage is metered per school.
+- Curriculum context is retrieved through approved services.
+- Failure of the gateway produces a controlled failure, not fake output.
+
+---
+
+FEATURE 6: LESSON PLANNING AND APPROVAL
+
+Upgrade existing lesson planning and lesson-note workflows into an independently provisionable feature.
+
+Reuse the existing teaching evidence architecture.
+
+Requirements
+
+1. Create or complete the reusable feature template.
+2. Register it independently in the feature registry.
+3. Register its application compatibility with Curriculum Flow.
+4. Declare its database and API requirements.
+5. Provision lesson planning tables and required indexes.
+6. Implement teacher lesson-plan creation.
+7. Implement lesson-plan editing and version history.
+8. Implement submission for review.
+9. Implement principal or authorized academic administrator approval.
+10. Implement rejection with reasons.
+11. Implement resubmission.
+12. Implement approval history.
+13. Support curriculum and subject alignment.
+14. Support class and academic-term assignment.
+15. Support attachments using school-instance storage.
+16. Integrate notifications through provisioned school messaging.
+17. Implement complete audit trails.
+
+Authorization
+
+Teachers may create and submit their own lesson plans.
+
+Only authorized reviewers may approve or reject submitted plans.
+
+Principals and other approved academic authorities must operate within their school's authorization boundary.
+
+A teacher must not approve their own lesson plan unless an explicitly authorized exceptional policy exists.
+
+Acceptance criteria
+
+- Independently selectable.
+- Provisioned into a school database.
+- Teachers can create and submit plans.
+- Authorized reviewers can approve or reject.
+- All transitions are persisted.
+- Version history is preserved.
+- Notifications use the school messaging entitlement.
+- Cross-tenant access is rejected.
+- Database and API acceptance tests pass.
+
+---
+
+FEATURE 7: TEACHER DELIVERY TRACKING
+
+Upgrade the existing teaching delivery and evidence services into an independently provisionable feature.
+
+Requirements
+
+1. Create or complete its reusable feature template.
+2. Register it independently.
+3. Declare dependencies on the required school administration, class, subject and teacher assignment capabilities.
+4. Integrate with the existing teaching evidence service.
+5. Provision all required database structures.
+6. Support teacher-subject assignments.
+7. Support class and topic coverage tracking.
+8. Support weekly and termly teaching delivery records.
+9. Support completion and non-completion evidence.
+10. Support authorized academic oversight.
+11. Support principal review.
+12. Implement immutable audit history for important changes.
+13. Integrate with Academic Analytics.
+14. Integrate with the AI Curriculum Advisor where authorized.
+15. Support remediation triggers without making the remedial feature a mandatory dependency.
+
+Important distinction
+
+Lesson Planning and Approval and Teacher Delivery Tracking are separate selectable features.
+
+Lesson Planning manages what teachers intend to teach and the approval process.
+
+Teacher Delivery Tracking records what was actually delivered.
+
+They may be selected together but must not become inseparable.
+
+Acceptance criteria
+
+- Teacher Delivery Tracking can be selected independently.
+- The feature provisions its database structures.
+- Teacher assignments are retrieved securely.
+- Delivery records are persistent.
+- Progress is calculated from real records.
+- Authorized reviewers can access oversight reports.
+- Audit history is preserved.
+- Academic Analytics can consume its permitted data.
+- Cross-school access tests pass.
+
+---
+
+FEATURE 11: QUESTION BANK
+
+Upgrade the existing tenant-scoped Question Bank into an independently provisionable Curriculum Flow feature.
+
+Preserve the existing instance question bank implementation and its production capability gate.
+
+Requirements
+
+1. Register Question Bank as an independently selectable Curriculum Flow feature.
+2. Create or complete its reusable feature template.
+3. Register all dependencies.
+4. Integrate its existing APIs with the school-instance builder.
+5. Declare required database migrations.
+6. Provision the question bank into each school's database.
+7. Support subject, class, level, topic and curriculum alignment.
+8. Support multiple-choice and structured question types.
+9. Support marking schemes and explanations.
+10. Support question difficulty and metadata.
+11. Support controlled question review and approval.
+12. Support question import and validation.
+13. Support school-specific question creation.
+14. Support Gemini-powered question generation through the Central AI Gateway.
+15. Ensure generated question sets are school-specific.
+16. Support versioning and archival.
+17. Support audit logging.
+18. Preserve question ownership and access boundaries.
+
+AI integration
+
+Do not give Question Bank direct access to Gemini credentials.
+
+Use the Central AI Gateway.
+
+Question generation must incorporate:
+
+- School-instance context.
+- Subject.
+- Class and level.
+- Curriculum topic.
+- Learning objectives.
+- Difficulty distribution.
+- Question format.
+- Marking requirements.
+
+Two different school instances requesting the same subject and class must not receive an automatically reused identical generated examination set.
+
+Use appropriate school-specific generation context, controlled variation and originality validation.
+
+CBT integration
+
+Question Bank must remain a reusable Curriculum Flow feature.
+
+CBT may consume its authorized APIs through an explicit integration contract.
+
+Do not make the separate CBT application mandatory for basic Question Bank provisioning.
+
+Acceptance criteria
+
+- Feature can be independently selected.
+- It provisions into the school's database.
+- Existing capability gates remain enforced.
+- School-scoped question creation and retrieval work.
+- Cross-tenant question retrieval fails.
+- AI generation works through the central gateway.
+- Question review and approval work.
+- CBT integration does not expose unauthorized questions.
+- Existing integration and database acceptance tests pass.
+
+---
+
+FEATURE 16: ACADEMIC ANALYTICS
+
+Upgrade existing Academic Analytics into an independently provisionable feature.
+
+Reuse existing teaching evidence, academic records and analytics implementations.
+
+Requirements
+
+1. Create or complete its reusable feature template.
+2. Register it as an independently selectable Curriculum Flow feature.
+3. Declare its actual data dependencies.
+4. Support optional integration with Teacher Delivery Tracking.
+5. Support optional integration with Academic Records.
+6. Support class, subject, teacher and student-level reporting where the relevant source features are provisioned.
+7. Provision required school-level analytics structures.
+8. Implement real database-backed analytics.
+9. Implement coverage calculations.
+10. Implement subject performance analysis.
+11. Implement class-level performance summaries.
+12. Implement teacher delivery summaries.
+13. Implement academic-term comparisons.
+14. Implement authorized school-level reporting.
+15. Implement export and report generation where supported.
+16. Support date and academic-session filters.
+17. Support refresh and data consistency controls.
+18. Implement acceptance tests.
+
+Dependency behaviour
+
+Academic Analytics must not assume that every possible data source is available.
+
+For example:
+
+- Without Teacher Delivery Tracking, teacher delivery analytics must be unavailable or explicitly limited.
+- Without Academic Records, final-results analytics must be unavailable.
+- Without Question Bank or Examination and Assessment, examination analytics must not fabricate results.
+
+The feature must expose which analytics are available based on the school's selected features.
+
+Security
+
+- Teachers only see data within their authorized scope.
+- Principals and authorized administrators may access wider school-level reports.
+- Student-level reports require appropriate permissions.
+- Aggregation must not expose information across schools.
+- All exports must enforce the same access controls as the underlying reports.
+
+Acceptance criteria
+
+- Independently selectable.
+- Provisions its own required database structures.
+- Uses real tenant-scoped data.
+- Dependency-aware analytics work.
+- Unsupported analytics are clearly identified.
+- No fixture-based production data.
+- Role-based access tests pass.
+- Cross-tenant isolation tests pass.
+
+---
+
+6. PHASE THREE — CENTRAL AI GATEWAY AS A PROVISIONABLE SHARED PLATFORM SERVICE
+
+This is a platform-level remediation, not another school-instance application feature.
+
+The Central AI Gateway must be registered as an authoritative shared service in the same service-management architecture used for Central Curriculum Retrieval, Central Textbook Repository and Central Messaging.
+
+Do not install a separate gateway into every school instance.
+
+Do not create independent Gemini credentials for each school.
+
+6.1 Shared-service registration
+
+Register the actual Central AI Gateway implementation in the authoritative shared-service registry.
+
+Use the existing naming conventions and identifiers wherever possible.
+
+The registration must describe:
+
+- Service identifier.
+- Service name.
+- Service ownership.
+- Service version.
+- Lifecycle status.
+- Provisioning status.
+- Supported operations.
+- Authentication requirements.
+- Authorization requirements.
+- Required runtime dependencies.
+- Provider dependencies.
+- Secret requirements.
+- Usage metering.
+- Health checks.
+- Entitlement model.
+- School-instance compatibility.
+- Acceptance tests.
+- Operational readiness evidence.
+
+The service must be independently manageable from the Curriculum Server control plane.
+
+6.2 AI provider integration
+
+Reuse the existing Gemini provider implementation.
+
+Implement or complete:
+
+- Provider health verification.
+- Credential verification.
+- Model availability verification.
+- Timeout handling.
+- Retry policies.
+- Rate limiting.
+- Circuit breaking.
+- Provider error normalization.
+- Usage accounting.
+- Model routing.
+- Provider failover only where a genuinely configured alternative exists.
+
+Never return fabricated AI responses when a provider is unavailable.
+
+6.3 School-instance entitlements
+
+The central service must support school-specific entitlement records.
+
+Each entitlement must identify:
+
+- School instance.
+- Enabled AI capabilities.
+- Allowed models or model policies.
+- Usage limits.
+- Rate limits.
+- Feature restrictions.
+- Entitlement status.
+- Expiration or renewal policy where applicable.
+
+A school must not be able to change its own entitlement by modifying a request.
+
+6.4 Capability registration
+
+Reconcile the existing capability registry with the AI Gateway shared-service registration.
+
+Preserve the existing question-generation and assessment-generation capabilities.
+
+Verify that all AI-dependent school features reference the correct capability identifiers.
+
+Do not automatically enable every AI capability for every school.
+
+6.5 Usage and audit
+
+Implement or verify:
+
+- Per-school usage metering.
+- Per-feature usage attribution.
+- Model attribution.
+- Token consumption.
+- Request outcomes.
+- Error rates.
+- Request correlation IDs.
+- Administrative audit events.
+
+Do not store unnecessary sensitive prompts or student information in central operational logs.
+
+6.6 Acceptance criteria
+
+- Central AI Gateway is registered in the shared-service registry.
+- Service readiness is independently evaluated.
+- Service health can be verified.
+- Gemini connectivity is verified.
+- Entitlements can be issued and revoked.
+- Each school is separately identifiable.
+- Unauthorized AI operations are rejected.
+- Usage is correctly attributed.
+- AI-dependent features can verify service availability before provisioning.
+- Central service failure is handled safely.
+- Existing AI capabilities continue to work.
+
+---
+
+7. PHASE FOUR — FEATURE DEPENDENCY AND COMPATIBILITY GRAPH
+
+Implement or update the authoritative feature dependency graph.
+
+The following relationships must be represented explicitly.
+
+Feature| Dependency| Dependency type
+Student & Guardian Registration| School Administration & Identity| Mandatory
+AI Curriculum Advisor| Central AI Gateway| Mandatory
+AI Curriculum Advisor| Central Curriculum Retrieval| Conditional
+AI Curriculum Advisor| Central Textbook Repository| Conditional
+Lesson Planning and Approval| School Administration & Identity| Mandatory
+Teacher Delivery Tracking| School Administration & Identity| Mandatory
+Teacher Delivery Tracking| Class and Department Management| Mandatory
+Question Bank| School Administration & Identity| Mandatory
+Question Bank| Central AI Gateway| Conditional for AI generation
+Academic Analytics| School Administration & Identity| Mandatory
+Academic Analytics| Teacher Delivery Tracking| Conditional
+Academic Analytics| Academic Records and Results| Conditional
+
+Resolve any missing or conflicting dependencies against actual repository contracts.
+
+The dependency graph must support:
+
+1. Mandatory dependencies.
+2. Optional dependencies.
+3. Conditional dependencies.
+4. Version compatibility.
+5. Circular dependency detection.
+6. Dependency health verification.
+7. Provisioning order.
+8. Rollback order.
+9. Missing dependency reporting.
+
+A feature with an unmet mandatory dependency must not be selectable for provisioning.
+
+Optional dependencies must not prevent provisioning.
+
+Conditional dependencies must be evaluated against the selected feature configuration.
+
+---
+
+8. PHASE FIVE — SCHOOL BUILDER INTEGRATION
+
+Integrate the seven capabilities into the actual school-instance builder.
+
+Do not create a separate demonstration builder.
+
+The existing builder must be able to:
+
+1. Display the seven features.
+2. Retrieve their authoritative registry records.
+3. Display their readiness.
+4. Display required dependencies.
+5. Display optional dependencies.
+6. Determine application compatibility.
+7. Allow independent selection.
+8. Validate feature combinations.
+9. Generate a provisioning plan.
+10. Execute provisioning.
+11. Record provisioning results.
+12. Verify activation.
+
+Required builder behaviour
+
+When a school selects Student Registration, the builder must recognize its relationship with School Administration & Identity.
+
+When a school selects Question Bank with AI question generation, it must recognize the Central AI Gateway entitlement requirement.
+
+When a school selects Academic Analytics without Academic Records, it must identify the analytics capabilities that will be unavailable.
+
+When a school selects Lesson Planning without Teacher Delivery Tracking, both must still provision independently.
+
+When a school selects Teacher Delivery Tracking, it must not automatically install the complete Academic Analytics feature unless explicitly requested.
+
+The builder must display clear reasons for any unavailable selection.
+
+Never present an unavailable feature as successfully provisioned.
+
+---
+
+9. PHASE SIX — DATABASE AND STORAGE PROVISIONING
+
+Inspect existing migrations before adding new migrations.
+
+Do not create duplicate tables, conflicting migrations or parallel database architectures.
+
+For every required schema change:
+
+1. Create a numbered migration using the repository's established migration convention.
+2. Make migrations safe and idempotent where supported.
+3. Add indexes and constraints.
+4. Enforce tenant isolation.
+5. Add rollback or documented recovery procedures.
+6. Update schema version tracking.
+7. Include migrations in automated school-instance provisioning.
+
+Use the repository's existing ".sh" scripts and migration runner for database provisioning.
+
+Do not use ad hoc manual database modifications.
+
+Data isolation requirements
+
+All seven school-level capabilities must operate using the school's own database.
+
+Documents, attachments and exported files must use school-instance storage.
+
+The Central AI Gateway must not become a central database for school operational records.
+
+---
+
+10. PHASE SEVEN — AUTOMATED ACCEPTANCE TESTS
+
+A feature cannot be promoted to "PROVISIONABLE" without passing its complete acceptance suite.
+
+Implement tests for all seven capabilities.
+
+10.1 Registry and template tests
+
+Verify:
+
+- Feature registration.
+- Stable identifiers.
+- Template registration.
+- Application compatibility.
+- Version compatibility.
+- Dependency declarations.
+- Provisioning configuration validation.
+- Readiness-state transitions.
+
+10.2 Provisioning tests
+
+For each feature:
+
+1. Create a test school instance.
+2. Select the feature independently.
+3. Generate the provisioning plan.
+4. Validate dependencies.
+5. Provision the required database structures.
+6. Apply migrations.
+7. Configure the feature.
+8. Activate its APIs.
+9. Run its health checks.
+10. Verify its final status.
+
+10.3 Tenant isolation tests
+
+Create at least two independent school instances.
+
+Verify:
+
+- School A cannot retrieve School B's students.
+- School A cannot retrieve School B's guardians.
+- School A cannot retrieve School B's lesson plans.
+- School A cannot retrieve School B's delivery records.
+- School A cannot retrieve School B's questions.
+- School A cannot retrieve School B's analytics.
+- School A cannot consume School B's AI entitlement.
+- School A cannot modify School B's configuration.
+
+Include negative tests for manipulated headers, query parameters, request bodies, forged tenant context and unauthorized principals.
+
+10.4 Feature combination tests
+
+Verify:
+
+- Student Registration provisions independently.
+- Lesson Planning provisions independently.
+- Teacher Delivery Tracking provisions independently.
+- Question Bank provisions independently without CBT.
+- Question Bank provisions with authorized AI generation when the gateway entitlement is available.
+- AI Curriculum Advisor provisions with the gateway.
+- Academic Analytics provisions with only its mandatory dependencies.
+- Academic Analytics accurately handles missing optional data sources.
+
+10.5 Failure and recovery tests
+
+Test:
+
+- Missing dependency.
+- Missing entitlement.
+- Failed database migration.
+- Unavailable Gemini provider.
+- Failed API health check.
+- Duplicate provisioning request.
+- Provisioning retry.
+- Rollback.
+- Feature disablement.
+- Feature reactivation.
+
+All retries must be idempotent.
+
+A failed feature provisioning operation must not leave the school instance in a falsely active state.
+
+---
+
+11. PHASE EIGHT — PRODUCTION READINESS PROMOTION
+
+After all tests pass, update the appropriate registry records.
+
+Promote each feature independently.
+
+Do not use a blanket status update.
+
+For each of the six Curriculum Flow features, require:
+
+- Registered.
+- Template ready.
+- Dependencies ready.
+- Database ready.
+- Authorization ready.
+- Acceptance tests passed.
+- Provisioning integration passed.
+- Activation verification passed.
+
+Then promote the feature to "PROVISIONABLE".
+
+For the Central AI Gateway, require:
+
+- Shared-service registration.
+- Provider readiness.
+- Entitlement verification.
+- Security verification.
+- Usage metering verification.
+- Health-check verification.
+- Acceptance tests passed.
+
+Then promote the service to its corresponding provisionable shared-service state.
+
+Do not mark a service "PROVISIONED" merely because it has been registered or marked ready.
+
+"PROVISIONED" must reflect actual deployment and verified operational configuration.
+
+---
+
+12. PHASE NINE — DOCUMENTATION AND AUDIT EVIDENCE
+
+Update the repository documentation to include:
+
+1. Seven-feature readiness report.
+2. Central AI Gateway service registration.
+3. Feature dependency graph.
+4. Provisioning lifecycle.
+5. Database migration requirements.
+6. Tenant isolation design.
+7. Builder integration.
+8. Acceptance test evidence.
+9. Operational configuration requirements.
+10. Remaining external prerequisites.
+
+Produce:
+
+"docs/architecture/SEVEN_FEATURE_PROVISIONING_READINESS_REPORT.md"
+
+Also produce a machine-readable report using the repository's established reporting format.
+
+For every feature, report:
+
+Field| Required evidence
+Feature ID| Actual registry identifier
+Implementation| Verified implementation
+Registration| Registry record
+Template| Template identifier and version
+Dependencies| Resolved dependency graph
+Database| Migration evidence
+Security| Authorization and isolation tests
+Acceptance| Test results
+Builder| Independent selection verification
+Provisioning| Successful execution evidence
+Activation| Health and functionality evidence
+Final status| Actual readiness outcome
+
+Clearly distinguish completed engineering requirements from external operational prerequisites such as provider credentials.
+
+---
+
+13. EXECUTION AND DELIVERY RULES
+
+- Work on a dedicated feature branch.
+- Never push directly to "main".
+- Inspect before editing.
+- Reuse existing implementation.
+- Do not introduce duplicate registries.
+- Do not weaken security gates.
+- Do not bypass acceptance tests.
+- Do not use mocks as production implementations.
+- Do not invent successful provider connectivity.
+- Do not introduce shared school operational databases.
+- Do not change established runtime service identities without documented necessity.
+- Do not grant broad GCP permissions to make provisioning work.
+- Do not create user-managed service account keys.
+- Use existing deployment identities and workload identity federation where applicable.
+- Use minimal, explicitly scoped IAM permissions.
+- Record every required IAM grant with principal, purpose, exact permissions, resource scope, temporary/permanent classification and verification.
+- Use existing automated migration and deployment scripts.
+- Keep all changes traceable through commits and pull requests.
+
+If a required external provider configuration is unavailable, implement and test the integration contract but keep the affected operational capability blocked. Do not misrepresent it as production-ready.
+
+---
+
+14. FINAL COMPLETION REPORT
+
+At completion, provide a factual report containing:
+
+A. Initial state
+
+The exact status of each of the seven capabilities before remediation.
+
+B. Changes implemented
+
+Every modified registry, template, service, route, migration, configuration and test.
+
+C. Final feature classification
+
+Feature| Registered| Template ready| Dependencies ready| Acceptance passed| Provisionable
+Student & Guardian Registration| | | | | 
+AI Curriculum Advisor| | | | | 
+Lesson Planning and Approval| | | | | 
+Teacher Delivery Tracking| | | | | 
+Question Bank| | | | | 
+Academic Analytics| | | | | 
+Central AI Gateway| | | | | 
+
+D. Automated test evidence
+
+Report:
+
+- Unit tests.
+- Integration tests.
+- Database acceptance tests.
+- Provisioning tests.
+- Tenant isolation tests.
+- Feature combination tests.
+- Production capability gate tests.
+- Health checks.
+
+Include actual executed commands and numerical results.
+
+E. Deployment readiness
+
+Identify:
+
+- Database migrations awaiting deployment.
+- Required environment variables.
+- Required secrets.
+- Required external provider configurations.
+- Required IAM permissions.
+- Any remaining manual approval.
+- Any blocked production operation.
+
+F. Git delivery
+
+Provide:
+
+- Branch name.
+- Commit hashes.
+- Pull request number and URL.
+- Changed file summary.
+- Outstanding issues.
+
+G. Final decision
+
+For each feature, explicitly state one of:
+
+- "PROVISIONABLE"
+- "IMPLEMENTED_NOT_REGISTERED"
+- "NOT_READY"
+- "NOT_IMPLEMENTED"
+
+Only declare the overall mission successful when all seven capabilities have achieved their required provisioning status, with actual test evidence.
+
+If any capability remains blocked, identify its exact blocker and do not claim completion.
+
+FINAL DIRECTIVE
+
+The objective is to make these seven existing capabilities real, reusable provisioning units within Curriculum Server.
+
+The six Curriculum Flow features must become independently selectable and deployable into isolated school instances.
+
+The Central AI Gateway must become a formally registered, centrally managed and independently verifiable shared platform service.
+
+All seven must participate in the same authoritative feature intelligence, compatibility, dependency resolution and provisioning-readiness architecture.
+
+Do not merely update their status labels.
+
+Implement the actual missing integration, configuration, provisioning, security and acceptance mechanisms necessary to make the status truthful.
+
+The deliverable is seven genuinely provisionable capabilities, not seven green registry entries.

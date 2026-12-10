@@ -1,0 +1,102 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: curriculum-scme
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    managed-by: cs-iime
+    security-tier: control-plane-critical
+  annotations:
+    # Internal-only ingress: CS-SCME is NEVER exposed directly to public browsers or frontend workloads
+    run.googleapis.com/ingress: internal
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "6"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+        # Central production database is Supabase PostgreSQL over TLS (no Cloud SQL attachment required).
+    spec:
+      containerConcurrency: 40
+      timeoutSeconds: 120
+      serviceAccountName: scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      containers:
+        - image: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-scme@sha256:REPLACE_WITH_IMMUTABLE_DIGEST
+          ports:
+            - containerPort: 8080
+              name: http1
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "1024Mi"
+          startupProbe:
+            httpGet:
+              path: /api/v1/scme/health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/v1/scme/health
+              port: 8080
+            periodSeconds: 15
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: SCME_ENVIRONMENT
+              value: "PRODUCTION"
+            - name: GCP_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: GCP_PROJECT_NUMBER
+              value: "797788066041"
+            - name: GCP_REGION
+              value: "europe-west1"
+            - name: SCME_RUNTIME_SERVICE_ACCOUNT
+              value: "scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: SCME_SERVICE_AUDIENCE
+              value: "https://curriculum-scme-797788066041.europe-west1.run.app"
+            - name: SCME_SECRET_MANAGER_ENABLED
+              value: "true"
+            - name: SCME_ENFORCE_IAM_VERIFICATION
+              value: "true"
+            - name: SCME_HYDRATION_TIMEOUT_MS
+              value: "15000"
+            - name: SCME_KMS_KEY_RESOURCE
+              value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key"
+            - name: SCME_DEFAULT_LEASE_SECONDS
+              value: "300"
+            - name: SCME_MAX_LEASE_SECONDS
+              value: "900"
+            - name: DATABASE_PROVIDER
+              value: "supabase_postgres"
+            - name: DATABASE_POOL_MODE
+              value: "supavisor_transaction"
+            - name: PGSSLMODE
+              value: "verify-full"
+            - name: PG_POOL_MAX
+              value: "3"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-postgres-runtime-url
+                  key: latest
+            - name: STORAGE_VAULT_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-scme-storage-vault-keys
+                  key: latest
+            - name: STORAGE_VAULT_ACTIVE_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-scme-storage-vault-active-key-id
+                  key: latest
+            - name: AUDIT_CHAIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-audit-chain-secret
+                  key: latest

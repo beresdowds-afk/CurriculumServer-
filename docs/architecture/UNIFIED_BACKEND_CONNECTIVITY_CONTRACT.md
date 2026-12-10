@@ -69,17 +69,30 @@ These requirements govern all existing implementations and every future phase (P
 - **Zero Duplicated Business Logic**: Business rules (licensing, status transitions, amortization calculations) reside on the backend.
 - **No Disconnected Mock APIs**: Frontends do not fall back to volatile fabricated state when durable backend operations are expected.
 
-### C. Unified Data Governance & PostgreSQL Authority
-- **PostgreSQL Relational Authority**: PostgreSQL 16 LTS is the sole, authoritative system of record.
-- **Zero Firebase Footprint**: Neither Firestore, Firebase Authentication, nor Firebase Cloud Storage may be introduced into the project.
-- **Preserved Phase 1–7 Records**: Customer organizations, school instances, student profiles, attendance ledgers, IIAPE profiles, registry catalogs, and audit chains remain intact.
-- **Sharded Architecture**: Schema namespace isolation, dedicated customer databases, and customer-project hardware isolation remain strictly respected.
+### C. Unified Data, Identity & Storage Governance (Approved Technology Responsibility Matrix)
+
+Curriculum Server, Curriculum Flow, and all authorized school instances operate under one centrally governed identity and object-storage architecture paired with PostgreSQL relational authority.
+
+| Technology | Responsibility |
+| :--- | :--- |
+| **Firebase Authentication** | Central identity authentication shared across Curriculum Server, Curriculum Flow, and all authorized school instances |
+| **Firebase Storage** | Centrally governed file/object storage for shared platform and authorized school-instance files under backend authorization and restrictive tenant-aware security rules |
+| **PostgreSQL** | Authoritative relational system of record for control-plane activities, platform records, tenant governance, school-instance records, school membership, roles, ownership authorization, and entitlements |
+| **Firestore** | **Not required; expressly excluded — must not be provisioned, enabled, or added as an SDK dependency** |
+| **WIF (Workload Identity Federation)** | Keyless GitHub Actions authentication for approved GCP workflows (PostgreSQL provisioning workflow remains PostgreSQL-only) |
+
+- **PostgreSQL Relational Authority**: PostgreSQL 16 LTS is the sole authoritative relational system of record. Firebase must never replace PostgreSQL or become a competing relational persistence layer.
+- **Single Central Firebase Authentication & Storage Boundary**: All authorized school instances share the one centrally governed Firebase Authentication environment and one centrally governed Firebase Storage service. Automatic per-school Firebase projects, per-school Firebase Authentication environments, or per-school Firebase Storage infrastructure are strictly prohibited.
+- **Firestore Expressly Excluded**: Do not create Firestore databases, add Firestore SDK dependencies, or add Firestore provisioning to GitHub Actions, WIF workflows, shell scripts, Terraform, deployment manifests, or GCP orchestration, and do not silently enable Firestore as a side effect of Firebase Auth or Storage setup.
+- **Preserved Phase 1–7 Records**: Customer organizations, school instances, student profiles, attendance ledgers, IIAPE profiles, registry catalogs, and audit chains remain intact in PostgreSQL.
+- **Sharded Architecture**: Schema namespace isolation, dedicated customer databases, and customer-project hardware isolation remain strictly respected for PostgreSQL workloads.
 
 ### D. Unified Identity and Security
-- **Authoritative Identity Provider**: Both applications use the cryptographic token context manager (`TenantSecurityContextManager`) with HMAC-SHA256 signatures.
+- **Identity vs. Authorization Boundary**: Central Firebase Authentication establishes verified user identity (authentication only; runtime integration currently specified in `server/security/centralFirebaseArchitecture.ts` and pending live implementation/verification). Firebase Authentication must **not** become the authoritative source of school ownership, tenant membership, school roles, or platform entitlements.
+- **Authoritative Backend & PostgreSQL Authorization**: The unified backend (`TenantSecurityContextManager` / `ServerTenantTokenService` with HMAC-SHA256 signatures and PostgreSQL membership/role records) remains solely responsible for school membership, roles, ownership authorization, tenant context, and access decisions.
 - **Separation of Privileges**: Platform Super Admin privileges (`role: super_admin`) and School Principal/Staff privileges (`role: principal`, `role: teacher`) remain mutually exclusive and rigorously checked on the server.
-- **Server-Side Authorisation**: A user cannot gain access to a school instance simply because a browser client presents a tenant identifier header.
-- **Cross-Tenant Rejection**: Any attempt by Tenant A to access Tenant B's data is rejected at the middleware level, logged to the immutable audit ledger, and flagged.
+- **Server-Side Authorisation**: A user cannot gain access to a school instance simply because a browser client presents a tenant identifier header or an unmapped identity token.
+- **Cross-Tenant Rejection**: Any attempt by Tenant A to access Tenant B's data or storage prefix is rejected at the middleware level, logged to the immutable audit ledger, and flagged.
 
 ### E. Application Independence
 - **Curriculum Server**: Controls platform operations, SaaS billing, provisioning gates, and feature entitlements.
@@ -209,8 +222,11 @@ All communication between frontends and backend MUST follow the contracts in `pa
 | `GET` | `/api/v1/flow/school/:tenantId/profile` | `requireSchoolAuth` | Retrieve school profile & entitlements |
 | `GET` | `/api/v1/flow/school/:tenantId/students` | `requireSchoolAuth` | Retrieve tenant-isolated student roster |
 | `POST` | `/api/v1/flow/school/:tenantId/students` | `requireSchoolAuth` | Enroll student into school instance |
-| `GET` | `/api/v1/flow/school/:tenantId/attendance` | `requireSchoolAuth` | Retrieve daily attendance register |
-| `POST` | `/api/v1/flow/school/:tenantId/attendance` | `requireSchoolAuth` | Submit biometric/manual attendance record |
+| `GET` | `/api/v1/flow/school/:tenantId/attendance` | Retired | Legacy JSON-backed attendance route removed; no longer registered |
+| `POST` | `/api/v1/flow/school/:tenantId/attendance` | Retired | Legacy JSON-backed attendance route removed; no longer registered |
+| `POST` | `/api/v1/attendance/device-events` | Blocked by production capability gate | Device-authenticated event ingestion; implementation not started |
+| `POST` | `/api/v1/attendance/device-events/batch` | Blocked by production capability gate | Offline batch ingestion; implementation not started |
+| `GET` | `/api/v1/attendance/register` | Blocked by production capability gate | Canonical attendance register; implementation not started |
 | `GET` | `/api/v1/integration/test` | Public | Automated UBCIC 12-test suite execution |
 
 ---
@@ -241,37 +257,41 @@ The payload contains:
 
 ---
 
-## 7. Storage & Database Architecture Compliance (Phase 7)
+## 7. Storage & Database Architecture Compliance (Phase 7 & Central Firebase Storage Governance)
 
-1. **Database Sharding Strategies**:
+1. **Database Sharding Strategies (PostgreSQL Authoritative)**:
    - `shared_schema_isolated`: Shared PostgreSQL cluster with tenant schemas and Row-Level Security (RLS).
    - `dedicated_database`: Dedicated PostgreSQL database instance on private VPC (`10.82.0.x`).
    - `dedicated_customer_gcp_project`: Customer-owned GCP Project with CMEK encryption and hardware project isolation.
-2. **Customer-Selectable Storage**:
-   - `private_drive`: School-controlled Google Drive or OneDrive using OAuth tokens stored in encrypted vaults (`ServerSecretVault`).
-   - `platform_storage`: Managed Google Cloud Storage buckets in `europe-west2`.
-   - `hybrid`: Content-routed placement rules (sensitive transcripts to Private Drive; CBT anti-malpractice video to GCS).
+2. **Centrally Governed Firebase Storage & Provider-Independent Storage**:
+   - **Central Firebase Storage Service**: One centrally governed Firebase Storage service provides shared platform and authorized school-instance file storage under backend-controlled authorization and restrictive tenant-scoped security rules (`tenants/{tenantId}/instances/{applicationInstanceId}/...`). Per-school Firebase Storage projects/buckets are prohibited. *(Implementation gap: interface and static boundary checks are prepared in `server/security/centralFirebaseArchitecture.ts`; live Firebase Storage runtime integration is not yet implemented or verified.)*
+   - `private_drive`: Existing school-controlled Google Drive or OneDrive adapter using OAuth tokens stored in encrypted vaults (`ServerSecretVault`).
+   - `platform_storage`: Existing managed Google Cloud Storage adapter.
+   - `hybrid`: Content-routed placement rules preserving existing working storage adapters.
 
 ---
 
 ## 8. Automated UBCIC Integration Test Suite
 
-The test suite in `server/unifiedConnectivityTests.ts` must execute cleanly before any release or subsequent architectural phase.
+The test suite in `server/unifiedConnectivityTests.ts` and static governance checks in `server/security/centralFirebaseArchitecture.test.ts` must execute truthfully before any release or subsequent architectural phase.
 
 | Test ID | Category | Name | Success Criterion |
 | :--- | :--- | :--- | :--- |
 | **CS-01** | Curriculum Server | Super Admin Token Verification | HMAC-SHA256 signature verified; role = `super_admin` |
-| **CS-02** | Curriculum Server | Authoritative Instance Registry | Retrieved provisioned schools from PostgreSQL store |
+| **CS-02** | Curriculum Server | Authoritative Instance Registry | Retrieved provisioned schools from authoritative PostgreSQL store |
 | **CS-03** | Curriculum Server | App & Feature Registry | Verified application and modular feature catalog |
 | **CS-04** | Curriculum Server | IIAPE Architecture Profiles | Verified versioned profiles with deployment targets |
 | **CF-01** | Curriculum Flow | School Tenant-Scoped Auth | Principal authenticated with isolated tenant context |
-| **CF-02** | Curriculum Flow | Authoritative School Profile | Configuration resolved with storage and DB strategy |
+| **CF-02** | Curriculum Flow | Authoritative School Profile | Configuration resolved with storage and DB strategy from PostgreSQL |
 | **CF-03** | Curriculum Flow | Student Records Registry | Retrieved student records strictly isolated to tenant |
 | **ID-01** | Shared Identity | Role Boundary Enforcement | School Principal token rejected for Control Plane |
 | **ID-02** | Shared Identity | Cryptographic Tamper Protection | Tampered signature rejected immediately |
 | **TI-01** | Tenant Isolation | Strict Cross-Tenant Rejection | Tenant A token accessing Tenant B blocked & audited |
-| **DB-01** | Deployment & DB | PostgreSQL Relational Authority | All shards on PostgreSQL 16 LTS; zero Firebase |
+| **DB-01** | Deployment & DB | PostgreSQL Relational Authority | PostgreSQL 16 LTS provider verified as authoritative relational store |
 | **DB-02** | Deployment & DB | Customer Storage Portability | Private Drive, GCS, and Hybrid rules operational |
+| **FB-AUTH-01** | Shared Identity | Central Firebase Authentication Governance | Single central Firebase Auth environment verified; zero per-school Auth provisioning; truthfully reports `not_implemented` until live integration exists |
+| **FB-STOR-01** | Deployment & DB | Central Firebase Storage Tenant Boundary | Central Firebase Storage boundary & tenant-aware access rules verified; truthfully reports `not_implemented` until live integration exists |
+| **FS-EXCL-01** | Deployment & DB | Firestore Express Exclusion | Zero Firestore SDK dependencies and zero Firestore provisioning commands in workflows/scripts |
 
 ---
 
@@ -279,8 +299,12 @@ The test suite in `server/unifiedConnectivityTests.ts` must execute cleanly befo
 
 Any engineer or automated agent working on Phase 8 or subsequent work must adhere to the following blocking constraints:
 
-1. **Do Not Reintroduce Firebase**: Any import of `firebase`, `@firebase/*`, or Firestore will be rejected.
+1. **Enforce Central Firebase Governance & Express Firestore Exclusion**:
+   - Use **one** centrally governed Firebase Authentication environment and **one** centrally governed Firebase Storage service across Curriculum Server, Curriculum Flow, and all authorized school instances.
+   - Never create per-school Firebase projects, per-school Firebase Authentication environments, or per-school Firebase Storage infrastructure.
+   - Never introduce Firestore SDK dependencies (`@google-cloud/firestore`, `firebase/firestore`, `firebase-admin/firestore`) or Firestore provisioning in workflows, scripts, Terraform, or orchestration.
+   - Never use Firebase as a replacement for PostgreSQL relational data, tenant membership, roles, ownership, or entitlements.
 2. **Do Not Import Server Modules in Client Code**: Never import files under `/server/*` into `/src/*` or `/apps/*`. Use `packages/shared-types` and client service singletons.
-3. **Preserve UBCIC Tests**: `server/unifiedConnectivityTests.ts` must maintain a 100% pass rate (12 / 12 passing).
+3. **Preserve Truthful UBCIC & Static Architecture Tests**: Never hardcode boolean passes (such as the removed `zeroFirebase = true`); report unimplemented integrations honestly until verified.
 4. **Maintain CORS & Tracing**: Every new endpoint in `server.ts` must propagate `correlationId` and adhere to established authentication guards.
-5. **Durable Persistence**: Never replace durable storage (`serverSchoolManager.ts`, PostgreSQL) with volatile component state.
+5. **Durable Persistence & PostgreSQL-Only WIF Provisioning**: Never replace authoritative PostgreSQL persistence with volatile state, and keep `.github/workflows/provision-postgresql-databases.yml` strictly scoped to PostgreSQL provisioning.

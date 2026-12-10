@@ -4,6 +4,14 @@ import {
   CurriculumFlowBundleFeature,
   BundleUpgradeRequest 
 } from '../types';
+import {
+  CANONICAL_FEATURE_SUITES,
+  getCanonicalFeatureSuite
+} from './canonicalSchoolFeatureCatalog';
+import type {
+  CanonicalFeatureSuiteId,
+  CanonicalSchoolFeatureId
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
   {
@@ -19,11 +27,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     borderColor: 'border-indigo-500/30',
     badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
     iconName: 'Users',
+    canonicalSuiteId: 'administration',
+    canonicalFeatureIds: ['school_administration', 'student_guardian_management', 'attendance_punctuality'],
+    optionalCanonicalFeatureIds: ['cf_hr'],
+    centralServiceDependencies: ['central_iam'],
     features: [
       {
         id: 'feat_admin_student_record',
         key: 'student_record',
         bundleKey: 'administration',
+        canonicalFeatureId: 'student_guardian_management',
         name: 'Student Record',
         description: 'Complete student lifecycle registry, admissions bio-data, class rosters, digital student ID cards, and guardian ward mappings.',
         subItems: [
@@ -41,27 +54,29 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_admin_staff_record',
         key: 'staff_record',
         bundleKey: 'administration',
-        name: 'Staff Record',
-        description: 'Faculty and non-teaching personnel database, TRCN registration numbers, subject allocations, and IAM governance roles.',
+        canonicalFeatureId: 'cf_hr',
+        name: 'Staff Record (Optional CF-HR)',
+        description: 'Optional school-local CF-HR workforce records, recruitment, staff attendance, and employment history (explicitly selected, never auto-included).',
         subItems: [
+          'School-Local Personnel Records & Employment History',
           'TRCN Certification & Qualifications',
-          'Subject Teacher & Form Master Mapping',
-          'Workload & Teaching Period Allocations',
-          'Office of Principal IAM Administrative Roles',
-          'MFA Security & Session Management'
+          'Subject Teacher & Form Master Assignments',
+          'Staff Attendance & Leave Governance (CF-HR)',
+          'Consumes School Instance IAM (Job Titles Never Auto-Grant RBAC)'
         ],
-        defaultEnabled: true,
-        isCore: true,
+        defaultEnabled: false,
+        isCore: false,
         iconName: 'UserCheck'
       },
       {
         id: 'feat_admin_attendance',
         key: 'attendance',
         bundleKey: 'administration',
-        name: 'Attendance',
-        description: 'Class registers, morning roll call, subject-level session attendance, and termly aggregate attendance percentages.',
+        canonicalFeatureId: 'attendance_punctuality',
+        name: 'Student Attendance',
+        description: 'Student class registers, morning roll call, subject-level session attendance, and termly aggregate attendance percentages.',
         subItems: [
-          'Daily Morning & Afternoon Roll Calls',
+          'Daily Morning & Afternoon Student Roll Calls',
           'Subject-by-Subject Session Logging',
           'Termly Aggregate Attendance % on Broadsheets',
           'Absence Reason & Medical Leave Approvals',
@@ -75,14 +90,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_admin_punctuality',
         key: 'punctuality',
         bundleKey: 'administration',
-        name: 'Punctuality',
-        description: 'Biometric and RFID turnstile clock-ins, late-arrival scorecards, movement gate passes, and perimeter security logs.',
+        canonicalFeatureId: 'attendance_punctuality',
+        optionalCapabilityId: 'biometric_rfid_integration',
+        name: 'Student Punctuality & Optional Biometrics',
+        description: 'Student punctuality tracking with optional biometric/RFID device integration (employee punches route to CF-HR).',
         subItems: [
-          'Biometric Facial & RFID Gate Time Tracking',
-          'Late Arrival & Early Departure Scorecards',
-          'Digital Gate Exit & Movement Passes',
-          'Perimeter Gate Security & Pickup Authorization',
-          'Staff & Student Punctuality Indices'
+          'Optional Biometric Facial & RFID Device Integration',
+          'Student Late Arrival & Early Departure Scorecards',
+          'Attendance Exception & Absence Analytics',
+          'Strict Routing Separation: Student (F4) vs Staff (F3 CF-HR)',
+          'Attendance History & Audit Logs'
         ],
         defaultEnabled: true,
         isCore: false,
@@ -103,11 +120,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     borderColor: 'border-emerald-500/30',
     badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
     iconName: 'BookOpen',
+    canonicalSuiteId: 'teaching',
+    canonicalFeatureIds: ['curriculum_intelligence', 'lesson_planning_delivery', 'adaptive_learning_remedial'],
+    optionalCanonicalFeatureIds: [],
+    centralServiceDependencies: ['central_ai_gateway', 'central_curriculum', 'central_textbooks'],
     features: [
       {
         id: 'feat_teach_lesson_notes',
         key: 'lesson_notes',
         bundleKey: 'teaching',
+        canonicalFeatureId: 'lesson_planning_delivery',
         name: 'Lesson Notes',
         description: 'Structured 3-stage lesson notes aligned with NERDC schemes of work, Bloom’s taxonomy objectives, and HOD/Principal review signoffs.',
         subItems: [
@@ -125,6 +147,7 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_teach_delivery',
         key: 'delivery',
         bundleKey: 'teaching',
+        canonicalFeatureId: 'lesson_planning_delivery',
         name: 'Delivery',
         description: 'Classroom teaching logs, timetable execution synchronization, period verification, and syllabus pacing.',
         subItems: [
@@ -142,8 +165,9 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_teach_monitoring',
         key: 'monitoring',
         bundleKey: 'teaching',
-        name: 'Monitoring',
-        description: 'Academic coordinator and HOD supervisory observations, syllabus velocity audits, and delayed lesson alerts.',
+        canonicalFeatureId: 'curriculum_intelligence',
+        name: 'Curriculum Intelligence & Monitoring',
+        description: 'AI Curriculum Advisory, syllabus coverage analysis, and supervisory monitoring grounded in Central Curriculum & Textbooks.',
         subItems: [
           'HOD & Coordinator Lesson Observation Notes',
           'Syllabus Velocity & Curriculum Pacing Index',
@@ -159,8 +183,9 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_teach_feedback',
         key: 'feedback',
         bundleKey: 'teaching',
-        name: 'Feedback',
-        description: 'Teacher self-reflection, student comprehension diagnostics, HOD supervisory feedback, and adaptive remedial triggers.',
+        canonicalFeatureId: 'adaptive_learning_remedial',
+        name: 'Feedback & Adaptive Remedial',
+        description: 'Teacher reflection, learning-gap diagnostics, HOD supervisory feedback, and personalized adaptive remedial pathways.',
         subItems: [
           'Teacher Post-Lesson Self-Reflections',
           'Student Comprehension & Difficulty Ratings',
@@ -187,18 +212,23 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     borderColor: 'border-amber-500/30',
     badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
     iconName: 'Award',
+    canonicalSuiteId: 'assessment',
+    canonicalFeatureIds: ['question_bank_assessment', 'academic_records_reporting'],
+    optionalCanonicalFeatureIds: ['secure_cbt'],
+    centralServiceDependencies: ['central_curriculum'],
     features: [
       {
         id: 'feat_assess_question_bank',
         key: 'question_bank',
         bundleKey: 'assessment',
+        canonicalFeatureId: 'question_bank_assessment',
         name: 'Question Bank',
-        description: 'Curriculum-tagged item vault classified by Bloom’s cognitive taxonomy with AI question generator and variable options.',
+        description: 'Curriculum-tagged item vault classified by Bloom’s cognitive taxonomy with school-unique AI question generation.',
         subItems: [
           'Bloom’s Taxonomy Tagged Items (6 Cognitive Levels)',
-          'AI-Powered Variable Question Generator',
+          'AI-Powered School-Unique Question Generator (Central AI Gateway)',
           'WAEC / NECO / BECE / JAMB Past Question Vault',
-          'Randomized CBT Variant Distractor Sets',
+          'Randomized Variant Distractor Sets',
           'Subject HOD Item Moderation & Approval'
         ],
         defaultEnabled: true,
@@ -209,6 +239,7 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_assess_tests',
         key: 'tests',
         bundleKey: 'assessment',
+        canonicalFeatureId: 'question_bank_assessment',
         name: 'Tests',
         description: 'Continuous Assessment (CA 1 & CA 2) creation with automated barrier enforcement ensuring only verified taught topics are tested.',
         subItems: [
@@ -226,31 +257,33 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_assess_exams',
         key: 'exams',
         bundleKey: 'assessment',
-        name: 'Exams',
-        description: 'Secure terminal examination builder, encrypted question vaults, timed lockdown CBT sessions, and anti-leak marking schemes.',
+        canonicalFeatureId: 'secure_cbt',
+        name: 'Exams & Optional Secure CBT Delivery',
+        description: 'Examination configuration (F7) with optional Secure CBT Lockdown Delivery (F8, explicitly selected).',
         subItems: [
-          'Secure Examination Paper & Time-lock Vaults',
-          'Anti-Leak Encrypted Marking Scheme Vault',
-          'Lockdown CBT Kiosk with Randomization',
+          'Secure Examination Paper & Time-lock Vaults (F7)',
+          'Anti-Leak Encrypted Marking Scheme Vault (F7)',
+          'Optional Lockdown CBT Session Delivery (F8)',
           'Exam Centre & Seat Number Allocations',
           'Principal & Exam Officer Cryptographic Unlocks'
         ],
-        defaultEnabled: true,
-        isCore: true,
+        defaultEnabled: false,
+        isCore: false,
         iconName: 'Lock'
       },
       {
         id: 'feat_assess_results',
         key: 'results',
         bundleKey: 'assessment',
-        name: 'Results',
-        description: 'Class broadsheet compilation, cumulative GPA/percentages, affective/psychomotor evaluation, and printable report cards with QR codes.',
+        canonicalFeatureId: 'academic_records_reporting',
+        name: 'Academic Records, Results & Analytics',
+        description: 'Single authoritative results processing, class broadsheets, transcripts, academic analytics, and printable report cards.',
         subItems: [
           'Automated Class Broadsheet Compilation',
           'Weighted CA (40%) + Exam (60%) Computation',
           'Affective & Psychomotor Behavioral Scoring',
           'Principal & Form Teacher Automated Remarks',
-          'Official Printable Report Cards with QR Verification'
+          'Official Printable Report Cards & Analytics Exports'
         ],
         defaultEnabled: true,
         isCore: true,
@@ -271,11 +304,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     borderColor: 'border-sky-500/30',
     badgeColor: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
     iconName: 'Building2',
+    canonicalSuiteId: 'accounts_billing',
+    canonicalFeatureIds: ['school_finance'],
+    optionalCanonicalFeatureIds: [],
+    centralServiceDependencies: ['central_payment_connectivity'],
     features: [
       {
         id: 'feat_acct_fee_schedules',
         key: 'fee_schedules',
         bundleKey: 'accounts_billing',
+        canonicalFeatureId: 'school_finance',
         name: 'Fee Schedules',
         description: 'Comprehensive fee matrix by class grade, day vs boarding status, compulsory tuition, levies, and sundry elective items.',
         subItems: [
@@ -293,8 +331,10 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_acct_payments_psp',
         key: 'payments_psp',
         bundleKey: 'accounts_billing',
-        name: 'Payments & PSP',
-        description: 'Multi-channel payment gateway integrations (Paystack, Flutterwave, Bank Transfer), automated settlement splits, and dedicated student virtual accounts.',
+        canonicalFeatureId: 'school_finance',
+        optionalCapabilityId: 'bursary_psp_multi_split',
+        name: 'Payments & Optional PSP Multi-Split',
+        description: 'Consumes Central Payment Provider Connectivity (Paystack, Flutterwave, OPay) with optional Bursary PSP Multi-Split.',
         subItems: [
           'Paystack, Flutterwave & Bank Wire Gateway',
           'Dedicated Student Virtual NUBAN Accounts',
@@ -310,6 +350,7 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_acct_bursary_ledger',
         key: 'bursary_ledger',
         bundleKey: 'accounts_billing',
+        canonicalFeatureId: 'school_finance',
         name: 'Bursary & Ledger',
         description: 'Double-entry student accounting ledgers, itemized invoice generators, cryptographic receipts, and structured installment plans.',
         subItems: [
@@ -327,10 +368,11 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_acct_payroll_expenses',
         key: 'payroll_expenses',
         bundleKey: 'accounts_billing',
+        canonicalFeatureId: 'school_finance',
         name: 'Payroll & Expenses',
-        description: 'Faculty salary allowances, operational expenditure tracking, vendor disbursements, and departmental budget allocations.',
+        description: 'Faculty salary allowances (integrated via CF-HR boundary), operational expenditure tracking, vendor disbursements, and departmental budgets.',
         subItems: [
-          'Staff Payroll & Allowance Calculations',
+          'Staff Payroll & Allowance Integration (CF-HR Boundary)',
           'Operational & Administrative Expense Tracking',
           'Vendor Disbursements & Purchase Approvals',
           'Departmental Science & ICT Budget Controls',
@@ -344,6 +386,7 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_acct_financial_analytics',
         key: 'financial_analytics',
         bundleKey: 'accounts_billing',
+        canonicalFeatureId: 'school_finance',
         name: 'Financial Analytics',
         description: 'Revenue collection dashboards, fee recovery velocity, payment channel breakdowns, and budgetary forecasts.',
         subItems: [
@@ -363,8 +406,8 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     key: 'logistics_support',
     name: 'Logistics Support Management Suite',
     shortName: 'Logistics & Support',
-    tagline: 'Gate Security, E-Library, Boarding Hostels & School Bus Management',
-    description: 'Optional campus logistics feature template. Each capability requires explicit school configuration and verified provisioning; notifications, GPS, and file storage require configured providers.',
+    tagline: 'Gate Security, Digital Library, Boarding Hostels & School Bus Management',
+    description: 'Standardised Logistics Support Suite expanding strictly to canonical features Gate Security & Pickup (F14) and Campus Logistics (F15). F15 child capabilities (digital_library, boarding_hostel, school_transport, central_vehicle_tracking_integration) remain independently selectable and readiness-gated.',
     monthlyPriceNGN: 85000,
     yearlyPriceNGN: 850000,
     color: 'from-purple-600 to-pink-700',
@@ -372,11 +415,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
     borderColor: 'border-purple-500/30',
     badgeColor: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
     iconName: 'Boxes',
+    canonicalSuiteId: 'logistics_support',
+    canonicalFeatureIds: ['gate_security_pickup', 'campus_logistics'],
+    optionalCanonicalFeatureIds: [],
+    centralServiceDependencies: [],
     features: [
       {
         id: 'feat_logistics_gate_security',
         key: 'gate_security_kiosk',
         bundleKey: 'logistics_support',
+        canonicalFeatureId: 'gate_security_pickup',
         name: 'Gate Security Kiosk & Pickup Scanner',
         description: 'Gate operations with server-side guardian and pickup authorization. Parent notifications require a configured delivery provider.',
         subItems: [
@@ -394,8 +442,10 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_logistics_elibrary',
         key: 'digital_elibrary',
         bundleKey: 'logistics_support',
+        canonicalFeatureId: 'campus_logistics',
+        optionalCapabilityId: 'digital_library',
         name: 'Digital E-Library & Curriculum Resource Repository',
-        description: 'School-owned resource metadata and review workflow. File upload and download require a configured tenant-isolated storage adapter.',
+        description: 'F15 Campus Logistics child capability for school-owned digital library and resource metadata. File upload and download require a configured tenant-isolated storage adapter.',
         subItems: [
           'NERDC Approved Digital Textbooks & Readers',
           'WAEC / NECO / JAMB Past Question Vault with Solutions',
@@ -411,8 +461,10 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_logistics_boarding_house',
         key: 'boarding_house_suite',
         bundleKey: 'logistics_support',
+        canonicalFeatureId: 'campus_logistics',
+        optionalCapabilityId: 'boarding_hostel',
         name: 'Boarding House & Hostel Management Suite',
-        description: 'Optional boarding-school records for facilities, occupancy, movements, exeats, roll calls, and dining; not required for day schools.',
+        description: 'F15 Campus Logistics child capability for boarding-school facilities, occupancy, movements, exeats, roll calls, and dining; not required for day schools.',
         subItems: [
           'D3.js Dormitory Occupancy & Bed Space Visualizer',
           'Digital Student Exeat Request & Mobile House Master Approval',
@@ -428,14 +480,16 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
         id: 'feat_logistics_transportation',
         key: 'bus_transportation',
         bundleKey: 'logistics_support',
+        canonicalFeatureId: 'campus_logistics',
+        optionalCapabilityId: 'school_transport',
         name: 'School Bus Transportation & Route Management',
-        description: 'School-owned or outsourced transport records. GPS and parent notifications require configured, verified providers and devices.',
+        description: 'F15 Campus Logistics child capability for school-owned or outsourced transport records. Live GPS telemetry (central_vehicle_tracking_integration) remains deferred and readiness-gated.',
         subItems: [
           'Bus Route & Pickup Stop Management',
           'Trip Passenger Check-In & Drop-Off Records',
           'Driver Profile & License Expiry Tracking',
           'Vehicle Preventative Maintenance Schedules',
-          'Optional GPS and Geofencing Integration'
+          'Readiness-Gated Central GPS Telemetry Contract (Deferred)'
         ],
         defaultEnabled: false,
         isCore: false,
@@ -445,9 +499,45 @@ export const CURRICULUM_FLOW_BUNDLES: CurriculumFlowBundle[] = [
   }
 ];
 
+/**
+ * Expands any selection of Feature Suites into deduplicated canonical school feature IDs.
+ * Optional suite features (cf_hr in administration, secure_cbt in assessment) are ONLY included
+ * when explicitly passed in `optionalSuiteFeatures`.
+ */
+export function expandBundlesToCanonicalFeatures(
+  selectedSuiteIds: readonly CanonicalFeatureSuiteId[],
+  optionalSuiteFeatures: readonly CanonicalSchoolFeatureId[] = []
+): CanonicalSchoolFeatureId[] {
+  const result: CanonicalSchoolFeatureId[] = [];
+  const allowedOptional = new Set<CanonicalSchoolFeatureId>();
+
+  for (const suiteId of selectedSuiteIds) {
+    const suite = getCanonicalFeatureSuite(suiteId);
+    if (!suite) continue;
+    for (const fid of suite.requiredFeatureIds) {
+      if (!result.includes(fid)) result.push(fid);
+    }
+    for (const opt of suite.optionalFeatureIds) {
+      allowedOptional.add(opt);
+    }
+  }
+
+  for (const opt of optionalSuiteFeatures) {
+    if (allowedOptional.has(opt) && !result.includes(opt)) {
+      result.push(opt);
+    }
+  }
+
+  return result;
+}
+
+export { CANONICAL_FEATURE_SUITES };
+
 // Helper to calculate total price for any combination of bundles
 export function calculateBundlePricing(
-  selectedBundleKeys: CurriculumFlowBundleKey[],
+  selectedBundleKeys:
+    | CurriculumFlowBundleKey[]
+    | Partial<Record<CurriculumFlowBundleKey, boolean>>,
   billingCycleOrIsYearly: 'monthly' | 'yearly' | boolean = 'yearly'
 ): {
   subtotalNGN: number;
@@ -463,7 +553,13 @@ export function calculateBundlePricing(
     ? billingCycleOrIsYearly 
     : billingCycleOrIsYearly === 'yearly';
 
-  const selectedBundles = CURRICULUM_FLOW_BUNDLES.filter(b => selectedBundleKeys.includes(b.key));
+  const normalizedBundleKeys: CurriculumFlowBundleKey[] = Array.isArray(selectedBundleKeys)
+    ? selectedBundleKeys
+    : (Object.entries(selectedBundleKeys || {}) as [CurriculumFlowBundleKey, boolean | undefined][])
+        .filter(([, enabled]) => Boolean(enabled))
+        .map(([key]) => key);
+
+  const selectedBundles = CURRICULUM_FLOW_BUNDLES.filter(b => normalizedBundleKeys.includes(b.key));
   
   const subtotalMonthlyNGN = selectedBundles.reduce((sum, b) => sum + b.monthlyPriceNGN, 0);
   const subtotalYearlyNGN = selectedBundles.reduce((sum, b) => sum + b.yearlyPriceNGN, 0);

@@ -1,9 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   UserProfile, 
   ClassGrade, 
   QuestionType 
 } from '../types';
+import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import { 
   ShieldCheck, 
   FileCheck2, 
@@ -72,12 +74,15 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedGrade, setSelectedGrade] = useState<string>('all');
   
+  const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
+  const [statusBanner, setStatusBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
   // Modal states
   const [showImportModal, setShowImportModal] = useState(false);
   const [inspectQuestion, setInspectQuestion] = useState<ProvenanceQuestionItem | null>(null);
 
-  // Initial mock provenance questions dataset
-  const [questions, setQuestions] = useState<ProvenanceQuestionItem[]>([
+  // Initial provenance questions dataset (replaced with PostgreSQL school question bank when authenticated)
+  const [questions, setQuestions] = useState<ProvenanceQuestionItem[]>(() => isAuthenticated ? [] : [
     {
       id: 'prov-q1',
       sourceCategory: 'verified_past_exam',
@@ -187,7 +192,7 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
     {
       id: 'prov-q5',
       sourceCategory: 'ai_assisted_practice',
-      aiModelIdentifier: 'gemini-3.7-flash (Server-Side)',
+      aiModelIdentifier: 'gemini-4-hydrogen (Central AI Gateway)',
       copyrightComplianceStatus: 'independent_authoring',
       subject: 'Physics',
       classGrade: 'SS 1',
@@ -204,6 +209,68 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
       createdAt: '2025-02-13T12:00:00Z'
     }
   ]);
+
+  const mapServerToProvenance = (q: any): ProvenanceQuestionItem => {
+    const sourceType = String(q.sourceType || 'imported_unverified');
+    const sourceCategory: QuestionSourceCategory =
+      sourceType === 'verified_past_question'
+        ? 'verified_past_exam'
+        : sourceType === 'official_sample'
+        ? 'official_sample'
+        : sourceType === 'teacher_authored'
+        ? 'teacher_authored'
+        : sourceType === 'ai_practice'
+        ? 'ai_assisted_practice'
+        : 'imported_unverified';
+    const rawRev = String(q.reviewStatus || 'pending_review');
+    return {
+      id: String(q.id),
+      sourceCategory,
+      examinationBody: 'Internal',
+      sourceReference: q.sourceReference || undefined,
+      copyrightComplianceStatus:
+        q.copyrightStatus === 'cleared_original_editorial' || q.copyrightStatus === 'public_domain_official_sample'
+          ? 'independent_authoring'
+          : q.copyrightStatus === 'licensed_institution'
+          ? 'institutional_license'
+          : 'pending_verification',
+      subject: String(q.subjectReferenceId || 'General Mathematics'),
+      classGrade: String(q.classGradeName || 'SS 2') as ClassGrade,
+      topic: String(q.topicReferenceId || 'Core Topic'),
+      questionType: q.questionType === 'objective' ? 'multiple_choice' : 'structured_theory',
+      questionText: String(q.stem || ''),
+      options: Array.isArray(q.options) ? q.options : undefined,
+      expectedAnswer: String(q.correctAnswer || ''),
+      solution: String(q.explanation || ''),
+      difficulty: (q.difficulty || 'Medium') as 'Easy' | 'Medium' | 'Hard',
+      reviewStatus: rawRev === 'approved' ? 'approved' : rawRev === 'rejected' || rawRev === 'withdrawn' ? 'rejected' : 'pending',
+      reviewedBy: q.reviewerId ? `Reviewer ${String(q.reviewerId).slice(0, 8)}` : undefined,
+      reviewedAt: q.approvalTimestamp || undefined,
+      aiModelIdentifier: q.geminiModel || undefined,
+      createdAt: String(q.createdAt || new Date().toISOString())
+    };
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let mounted = true;
+    schoolAssessmentApiClient
+      .listSchoolQuestionBank()
+      .then(items => {
+        if (!mounted) return;
+        setQuestions(items.map(mapServerToProvenance));
+      })
+      .catch((err: any) => {
+        if (!mounted) return;
+        setStatusBanner({
+          kind: 'error',
+          text: err?.error || err?.message || 'Unable to load school question provenance records.'
+        });
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
 
   // Filtered questions
   const filteredQuestions = useMemo(() => {
@@ -245,34 +312,48 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
     });
   }, [questions, activeSubTab, searchQuery, selectedExamBody, selectedSubject, selectedGrade]);
 
-  const handleApproveImport = (id: string) => {
-    setQuestions(prev => prev.map(q => {
-      if (q.id === id) {
-        return {
-          ...q,
-          sourceCategory: 'verified_past_exam',
-          copyrightComplianceStatus: 'verified_fair_use',
-          reviewStatus: 'approved',
-          reviewedBy: `${currentUser.name} (${currentUser.title})`,
-          reviewedAt: new Date().toISOString()
-        };
+  const handleApproveImport = async (id: string) => {
+    setStatusBanner(null);
+    if (isAuthenticated) {
+      try {
+        const updated = await schoolAssessmentApiClient.reviewQuestionBankItem(
+          id,
+          'approved',
+          `Verified and approved by ${currentUser.name}`
+        );
+        setQuestions(prev => prev.map(q => (q.id === id ? mapServerToProvenance(updated) : q)));
+        setStatusBanner({ kind: 'success', text: 'Question verified and approved on the backend.' });
+      } catch (err: any) {
+        setStatusBanner({ kind: 'error', text: err?.error || err?.message || 'Backend approval failed.' });
       }
-      return q;
-    }));
+      return;
+    }
+    setStatusBanner({
+      kind: 'error',
+      text: 'Approval requires an authenticated backend reviewer session.'
+    });
   };
 
-  const handleRejectImport = (id: string) => {
-    setQuestions(prev => prev.map(q => {
-      if (q.id === id) {
-        return {
-          ...q,
-          reviewStatus: 'rejected',
-          reviewedBy: `${currentUser.name} (${currentUser.title})`,
-          reviewedAt: new Date().toISOString()
-        };
+  const handleRejectImport = async (id: string) => {
+    setStatusBanner(null);
+    if (isAuthenticated) {
+      try {
+        const updated = await schoolAssessmentApiClient.reviewQuestionBankItem(
+          id,
+          'rejected',
+          `Rejected during provenance review by ${currentUser.name}`
+        );
+        setQuestions(prev => prev.map(q => (q.id === id ? mapServerToProvenance(updated) : q)));
+        setStatusBanner({ kind: 'success', text: 'Question rejected on the backend.' });
+      } catch (err: any) {
+        setStatusBanner({ kind: 'error', text: err?.error || err?.message || 'Backend rejection failed.' });
       }
-      return q;
-    }));
+      return;
+    }
+    setStatusBanner({
+      kind: 'error',
+      text: 'Rejection requires an authenticated backend reviewer session.'
+    });
   };
 
   const pendingCount = questions.filter(q => q.sourceCategory === 'imported_unverified' && q.reviewStatus === 'pending').length;
@@ -281,6 +362,17 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
 
   return (
     <div className="space-y-6 pb-12 animate-fadeIn">
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium ${
+            statusBanner.kind === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          {statusBanner.text}
+        </div>
+      )}
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 rounded-2xl p-6 text-white shadow-xl border border-indigo-800/40 relative overflow-hidden">
         <div className="absolute right-0 top-0 translate-x-12 -translate-y-12 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -713,29 +805,73 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
               </button>
             </div>
 
-            <form onSubmit={e => {
+            <form onSubmit={async e => {
               e.preventDefault();
               const form = e.currentTarget as HTMLFormElement;
               const formData = new FormData(form);
+              const sourceCat = formData.get('sourceCategory') as QuestionSourceCategory;
+              const subject = String(formData.get('subject') || '').trim();
+              const classGrade = String(formData.get('classGrade') || 'SS 2') as ClassGrade;
+              const topic = String(formData.get('topic') || '').trim();
+              const questionText = String(formData.get('questionText') || '').trim();
+              const expectedAnswer = String(formData.get('expectedAnswer') || '').trim();
+              const solution = String(formData.get('solution') || '').trim();
+              const sourceReference = String(formData.get('sourceReference') || '').trim();
+              const difficulty = (formData.get('difficulty') || 'Medium') as 'Easy' | 'Medium' | 'Hard';
+
+              if (isAuthenticated) {
+                try {
+                  const created = await schoolAssessmentApiClient.createQuestionBankItem({
+                    subjectReferenceId: subject,
+                    classGradeName: classGrade,
+                    topicReferenceId: topic,
+                    questionType: 'theory',
+                    stem: questionText,
+                    correctAnswer: expectedAnswer,
+                    explanation: solution,
+                    marks: 2,
+                    difficulty,
+                    sourceType:
+                      sourceCat === 'official_sample'
+                        ? 'official_sample'
+                        : sourceCat === 'teacher_authored'
+                        ? 'teacher_authored'
+                        : 'imported_unverified',
+                    sourceReference: sourceReference || undefined
+                  });
+                  setQuestions(prev => [mapServerToProvenance(created), ...prev]);
+                  setStatusBanner({
+                    kind: 'success',
+                    text: 'Question registered in pending_review status. Reviewer approval is required before examination publication.'
+                  });
+                  setShowImportModal(false);
+                } catch (err: any) {
+                  setStatusBanner({
+                    kind: 'error',
+                    text: err?.error || err?.message || 'Failed to register question on the backend.'
+                  });
+                }
+                return;
+              }
+
+              // Offline preview mode: never auto-approve client-side; always stage as pending review
               const newQ: ProvenanceQuestionItem = {
                 id: `prov-q-${Date.now()}`,
-                sourceCategory: formData.get('sourceCategory') as QuestionSourceCategory,
-                examinationBody: (formData.get('examinationBody') || 'WAEC') as any,
+                sourceCategory: sourceCat === 'verified_past_exam' ? 'imported_unverified' : sourceCat,
+                examinationBody: (formData.get('examinationBody') || 'Internal') as any,
                 examYear: Number(formData.get('examYear')) || 2024,
-                examPaper: formData.get('examPaper') as string,
-                sourceReference: formData.get('sourceReference') as string,
-                copyrightComplianceStatus: 'verified_fair_use',
-                subject: formData.get('subject') as string,
-                classGrade: formData.get('classGrade') as ClassGrade,
-                topic: formData.get('topic') as string,
-                questionType: 'multiple_choice',
-                questionText: formData.get('questionText') as string,
-                expectedAnswer: formData.get('expectedAnswer') as string,
-                solution: formData.get('solution') as string,
-                difficulty: formData.get('difficulty') as any,
-                reviewStatus: 'approved',
-                reviewedBy: `${currentUser.name} (${currentUser.title})`,
-                reviewedAt: new Date().toISOString(),
+                examPaper: String(formData.get('examPaper') || ''),
+                sourceReference,
+                copyrightComplianceStatus: 'pending_verification',
+                subject,
+                classGrade,
+                topic,
+                questionType: 'structured_theory',
+                questionText,
+                expectedAnswer,
+                solution,
+                difficulty,
+                reviewStatus: 'pending',
                 createdAt: new Date().toISOString()
               };
               setQuestions(prev => [newQ, ...prev]);

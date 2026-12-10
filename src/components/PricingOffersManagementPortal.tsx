@@ -19,6 +19,7 @@ import {
 } from '../mockCurriculumServerData';
 import { CURRICULUM_FLOW_BUNDLES } from '../data/bundleArchitectureData';
 import { TLD_PRICING_CATALOG } from '../mockDomainRegistrarData';
+import { AuthoritativePriceBookConsole } from './AuthoritativePriceBookConsole';
 import { 
   Tag, 
   BadgePercent, 
@@ -61,6 +62,7 @@ import {
 } from 'lucide-react';
 
 export type PricingManagementTab = 
+  | 'price_book'
   | 'plans' 
   | 'bundles' 
   | 'addons' 
@@ -127,7 +129,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
   const activePromoOffers = promoOffers && promoOffers.length > 0 ? promoOffers : INITIAL_PROMO_OFFERS;
   const activeAuditLogs = auditLogs && auditLogs.length > 0 ? auditLogs : INITIAL_PRICING_AUDIT_LOGS;
 
-  const [activeTab, setActiveTab] = useState<PricingManagementTab>('plans');
+  const [activeTab, setActiveTab] = useState<PricingManagementTab>('price_book');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [currencyView, setCurrencyView] = useState<'NGN' | 'USD'>('NGN');
@@ -523,7 +525,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
             </h1>
             
             <p className="text-slate-300 text-xs sm:text-sm max-w-3xl leading-relaxed">
-              Create, edit, and orchestrate all SaaS subscription tiers, 4+1 modular bundles, feature add-ons, NiRA domain registry fees, and promotional campaigns in real time across the platform.
+              Manage the central NGN commercial price book across One-Time Software Purchase, Lease-to-Own, 3-schedule Subscriptions, 5 independently selectable application suites, optional modules, continuously billable services, and Nigerian VAT/WHT rules.
             </p>
           </div>
 
@@ -732,8 +734,9 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
         <div className="flex items-center justify-between border-b border-slate-800 pb-4 overflow-x-auto gap-4">
           <div className="flex items-center gap-2">
             {[
-              { id: 'plans', label: 'Subscription Plans & Tiers', count: subscriptionPlans.length, icon: Layers },
-              { id: 'bundles', label: 'Modular 4+1 Bundles', count: flowBundles.length, icon: Building2 },
+              { id: 'price_book', label: 'Authoritative Price Book (16 Sections)', count: 16, icon: Sliders },
+              { id: 'plans', label: 'Legacy Plans & Tiers', count: subscriptionPlans.length, icon: Layers },
+              { id: 'bundles', label: '5 Application Suites', count: flowBundles.length, icon: Building2 },
               { id: 'addons', label: 'Add-On Feature Modules', count: optionalFeatures.length, icon: Zap },
               { id: 'domains', label: 'Domain & TLD Rates', count: tldPlans.length, icon: Globe },
               { id: 'promos', label: 'Promotions & Coupons', count: promoOffers.length, icon: Tag },
@@ -777,6 +780,11 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
             />
           </div>
         </div>
+
+        {/* TAB 0: AUTHORITATIVE CENTRAL COMMERCIAL PRICE BOOK (ALL 16 SECTIONS) */}
+        {activeTab === 'price_book' && (
+          <AuthoritativePriceBookConsole adminEmail={currentUser.email} />
+        )}
 
         {/* TAB 1: SUBSCRIPTION PLANS & TIERS */}
         {activeTab === 'plans' && (

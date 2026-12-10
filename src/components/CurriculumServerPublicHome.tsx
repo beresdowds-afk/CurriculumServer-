@@ -24,6 +24,9 @@ import {
   ExternalLink,
   Laptop
 } from 'lucide-react';
+import { LandingFooter } from './LandingFooter';
+import { homepageClient } from '../services/homepageClient';
+import type { LandingFooterConfig } from '../types/homepageEngine';
 
 interface CurriculumServerPublicHomeProps {
   onGetStarted: () => void;
@@ -31,16 +34,41 @@ interface CurriculumServerPublicHomeProps {
   onOpenControlPlaneLogin: () => void;
   onOpenCustomerPortalLogin?: () => void;
   onNavigateToConsole?: () => void;
+  onNavigateToControlPlaneTab?: (tab: string) => void;
+  initialFooter?: LandingFooterConfig;
 }
 
 export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProps> = ({
   onGetStarted,
   onExploreFlow,
   onOpenControlPlaneLogin,
-  onOpenCustomerPortalLogin
+  onOpenCustomerPortalLogin,
+  onNavigateToConsole,
+  onNavigateToControlPlaneTab,
+  initialFooter
 }) => {
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
   const [pricingCycle, setPricingCycle] = useState<'monthly' | 'yearly' | 'lease_to_own'>('yearly');
+  const [footerConfig, setFooterConfig] = useState<LandingFooterConfig>(() =>
+    initialFooter || homepageClient.getCachedPlatformFooter('curriculum_server')
+  );
+
+  React.useEffect(() => {
+    if (initialFooter) {
+      setFooterConfig(initialFooter);
+      return;
+    }
+    let mounted = true;
+    void homepageClient.getPlatformFooter('curriculum_server').then(cfg => {
+      if (mounted) setFooterConfig(cfg);
+    });
+    const unsub = homepageClient.subscribePlatformFooter('curriculum_server', setFooterConfig);
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [initialFooter]);
+
   const toggleFaq = (idx: number) => {
     setActiveFaq(prev => prev === idx ? null : idx);
   };
@@ -48,6 +76,27 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
   const handleQuickPlatformLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     onOpenControlPlaneLogin();
+  };
+
+  const navigateControlPlaneTab = (tab: string) => {
+    if (onNavigateToControlPlaneTab) {
+      onNavigateToControlPlaneTab(tab);
+    } else if (onNavigateToConsole) {
+      onNavigateToConsole();
+    } else {
+      onOpenControlPlaneLogin();
+    }
+  };
+
+  const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(sectionId) : null;
+    if (el) {
+      e.preventDefault();
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${sectionId}`);
+      }
+    }
   };
 
   const faqItems = [
@@ -80,8 +129,12 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       {/* ------------------------------------------------------------- */}
       <header className="sticky top-0 z-50 bg-[#070A0F]/90 backdrop-blur-xl border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-950/40">
+          <button
+            type="button"
+            onClick={() => typeof window !== 'undefined' && window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center gap-3 text-left cursor-pointer group"
+          >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-950/40 group-hover:scale-105 transition-transform">
               <Server className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -90,28 +143,30 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </div>
               <p className="text-[11px] font-medium text-slate-400">Multi-Architecture Educational SaaS Platform</p>
             </div>
-          </div>
+          </button>
 
           <nav className="hidden lg:flex items-center gap-8 text-sm font-medium text-slate-300">
-            <a href="#overview" className="hover:text-white transition-colors">Overview</a>
-            <a href="#ecosystem" className="hover:text-white transition-colors">Ecosystem</a>
-            <a href="#iiape" className="hover:text-white transition-colors">IIAPE Engine</a>
-            <a href="#architecture" className="hover:text-white transition-colors">Architecture</a>
-            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
-            <a href="#faq" className="hover:text-white transition-colors">FAQ</a>
+            <a href="#overview" onClick={(e) => scrollToSection(e, 'overview')} className="hover:text-white transition-colors">Overview</a>
+            <a href="#ecosystem" onClick={(e) => scrollToSection(e, 'ecosystem')} className="hover:text-white transition-colors">Ecosystem</a>
+            <a href="#iiape" onClick={(e) => scrollToSection(e, 'iiape')} className="hover:text-white transition-colors">IIAPE Engine</a>
+            <a href="#architecture" onClick={(e) => scrollToSection(e, 'architecture')} className="hover:text-white transition-colors">Architecture</a>
+            <a href="#pricing" onClick={(e) => scrollToSection(e, 'pricing')} className="hover:text-white transition-colors">Pricing</a>
+            <a href="#faq" onClick={(e) => scrollToSection(e, 'faq')} className="hover:text-white transition-colors">FAQ</a>
           </nav>
 
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={onOpenControlPlaneLogin}
-              className="px-4 py-2 text-sm font-semibold text-slate-300 hover:text-white transition-colors flex items-center gap-1.5"
+              className="px-4 py-2 text-sm font-semibold text-slate-300 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Lock className="w-4 h-4 text-purple-400" />
               <span>Admin Login</span>
             </button>
             <button
+              type="button"
               onClick={onGetStarted}
-              className="px-5 py-2.5 text-sm font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg shadow-purple-950/50 transition-all flex items-center gap-2"
+              className="px-5 py-2.5 text-sm font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg shadow-purple-950/50 transition-all flex items-center gap-2 cursor-pointer"
             >
               <span>Get Started</span>
               <ArrowRight className="w-4 h-4" />
@@ -147,21 +202,24 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 
               <div className="pt-2 flex flex-wrap items-center gap-4">
                 <button
+                  type="button"
                   onClick={onGetStarted}
-                  className="px-6 py-3.5 text-base font-bold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl shadow-xl shadow-purple-950/40 transition-all flex items-center gap-2"
+                  className="px-6 py-3.5 text-base font-bold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl shadow-xl shadow-purple-950/40 transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <span>Get Started</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <a
                   href="#overview"
+                  onClick={(e) => scrollToSection(e, 'overview')}
                   className="px-6 py-3.5 text-base font-semibold bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 rounded-xl transition-all"
                 >
                   Explore the Platform
                 </a>
                 <button
+                  type="button"
                   onClick={onExploreFlow}
-                  className="px-6 py-3.5 text-base font-semibold bg-indigo-950/60 hover:bg-indigo-900/80 border border-indigo-700/70 text-indigo-300 rounded-xl transition-all flex items-center gap-2"
+                  className="px-6 py-3.5 text-base font-semibold bg-indigo-950/60 hover:bg-indigo-900/80 border border-indigo-700/70 text-indigo-300 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <GraduationCap className="w-4 h-4" />
                   <span>Curriculum Flow ERP</span>
@@ -228,7 +286,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       {/* ------------------------------------------------------------- */}
       {/* 3. PLATFORM OVERVIEW                                          */}
       {/* ------------------------------------------------------------- */}
-      <section id="overview" className="py-20 border-b border-slate-800/80 bg-[#0A0E17]">
+      <section id="overview" className="scroll-mt-24 py-20 border-b border-slate-800/80 bg-[#0A0E17]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl">
             <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Architectural Foundation</p>
@@ -277,7 +335,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       {/* ------------------------------------------------------------- */}
       {/* 4. MULTI-APPLICATION ECOSYSTEM                                */}
       {/* ------------------------------------------------------------- */}
-      <section id="ecosystem" className="py-20 border-b border-slate-800/80">
+      <section id="ecosystem" className="scroll-mt-24 py-20 border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-2xl">
@@ -340,7 +398,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </p>
               <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
                 <span>Docker Image: v2.0.1-gov</span>
-                <span className="text-slate-400">Registered</span>
+                <button
+                  type="button"
+                  onClick={() => navigateControlPlaneTab('application_registry')}
+                  className="text-cyan-400 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Open Registry</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
               </div>
             </div>
 
@@ -361,7 +426,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </p>
               <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
                 <span>Docker Image: v3.1.0-cbt</span>
-                <span className="text-slate-400">Registered</span>
+                <button
+                  type="button"
+                  onClick={() => navigateControlPlaneTab('application_registry')}
+                  className="text-purple-400 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Open Registry</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
               </div>
             </div>
           </div>
@@ -371,7 +443,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       {/* ------------------------------------------------------------- */}
       {/* 5. IIAPE PROVISIONING ENGINE                                  */}
       {/* ------------------------------------------------------------- */}
-      <section id="iiape" className="py-20 border-b border-slate-800/80 bg-[#0A0E17]">
+      <section id="iiape" className="scroll-mt-24 py-20 border-b border-slate-800/80 bg-[#0A0E17]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-6 space-y-5">
@@ -469,9 +541,78 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       </section>
 
       {/* ------------------------------------------------------------- */}
+      {/* 5B. MULTI-ARCHITECTURE ISOLATION & SOVEREIGN SECURITY         */}
+      {/* ------------------------------------------------------------- */}
+      <section id="architecture" className="scroll-mt-24 py-20 border-b border-slate-800/80 bg-[#070A0F]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Sovereign Architecture</p>
+              <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+                Multi-Tenant Isolation, Storage Choice &amp; Cryptographic Governance
+              </h2>
+              <p className="mt-3 text-base text-slate-300">
+                Deploy every school instance with verified ownership records, PostgreSQL row-level security, customer-selectable storage placement, and tamper-evident SHA-256 audit chains.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigateControlPlaneTab('storage_database')}
+                className="px-4 py-2.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <HardDrive className="w-4 h-4 text-purple-400" />
+                <span>Storage &amp; Database Portal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateControlPlaneTab('iam_governance')}
+                className="px-4 py-2.5 text-xs font-bold bg-purple-950/70 hover:bg-purple-900/70 border border-purple-700/60 text-purple-200 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-purple-400" />
+                <span>IAM &amp; Audit Governance</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-purple-950 border border-purple-700/60 flex items-center justify-center text-purple-400">
+                <Layers className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-white">Tenant Isolation Boundaries</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Signed server sessions, active PostgreSQL membership checks, tenant-scoped queries, and strict row-level security prevent cross-school data access.
+              </p>
+            </div>
+
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-950 border border-indigo-700/60 flex items-center justify-center text-indigo-400">
+                <Lock className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-white">SHA-256 Tamper-Evident Ledger</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Every ownership authorization, provisioning step, curriculum update, and administrative approval is hash-chained for statutory NDPR and FERPA audits.
+              </p>
+            </div>
+
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-white">Central Ownership Authority</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Central IAM maintains the authoritative school ownership registry, proprietor approvals, and principal/ICT appointment verification before instance activation.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
       {/* 6. PRICING & SUBSCRIPTION INFORMATION                          */}
       {/* ------------------------------------------------------------- */}
-      <section id="pricing" className="py-20 border-b border-slate-800/80">
+      <section id="pricing" className="scroll-mt-24 py-20 border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto">
             <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Transparent Licensing</p>
@@ -611,7 +752,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       {/* ------------------------------------------------------------- */}
       {/* 7. FREQUENTLY ASKED QUESTIONS                                  */}
       {/* ------------------------------------------------------------- */}
-      <section id="faq" className="py-20 border-b border-slate-800/80 bg-[#0A0E17]">
+      <section id="faq" className="scroll-mt-24 py-20 border-b border-slate-800/80 bg-[#0A0E17]">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center">
             <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Questions & Answers</p>
@@ -679,60 +820,17 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       </section>
 
       {/* ------------------------------------------------------------- */}
-      {/* 9. ENTERPRISE FOOTER                                          */}
+      {/* 9. ENTERPRISE FOOTER (Super Admin edits moved to Admin Portal)*/}
       {/* ------------------------------------------------------------- */}
-      <footer className="bg-[#05070B] py-12 text-slate-400 text-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-4 gap-8">
-          <div>
-            <div className="flex items-center gap-2 text-white font-bold text-sm">
-              <Server className="w-4 h-4 text-purple-400" />
-              <span>CURRICULUM SERVER</span>
-            </div>
-            <p className="mt-3 leading-relaxed">
-              Authoritative multi-architecture educational SaaS platform providing sovereign instance provisioning, PostgreSQL relational storage, and NERDC curriculum management.
-            </p>
-          </div>
-
-          <div>
-            <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Applications</h4>
-            <ul className="space-y-2">
-              <li><button onClick={onExploreFlow} className="hover:text-white transition-colors">Curriculum Flow ERP</button></li>
-              <li><span className="text-slate-500">Research & Policy Analytics</span></li>
-              <li><span className="text-slate-500">CBT Sovereign Engine</span></li>
-              <li><span className="text-slate-500">NERDC Annual Worker</span></li>
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Architecture & Security</h4>
-            <ul className="space-y-2">
-              <li><a href="#iiape" className="hover:text-white transition-colors">IIAPE Engine</a></li>
-              <li><a href="#overview" className="hover:text-white transition-colors">PostgreSQL 16 LTS</a></li>
-              <li><a href="#overview" className="hover:text-white transition-colors">Customer Storage Choice</a></li>
-              <li><span className="hover:text-white transition-colors">SHA-256 Tamper Ledger</span></li>
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Governance</h4>
-            <ul className="space-y-2">
-              <li><button onClick={onOpenControlPlaneLogin} className="hover:text-white transition-colors">Platform Admin Access</button></li>
-              <li><button onClick={onOpenCustomerPortalLogin} className="hover:text-white transition-colors">Customer Self-Service</button></li>
-              <li><span>Statutory NERDC Alignment</span></li>
-              <li><span>NDPR / FERPA Compliance</span></li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p>© {new Date().getFullYear()} Curriculum Server Enterprise. All rights reserved.</p>
-          <div className="flex items-center gap-6">
-            <span>Unified Architecture v1.4.0</span>
-            <span aria-hidden="true">·</span>
-            <span>Independent Frontend Deployments</span>
-          </div>
-        </div>
-      </footer>
+      <LandingFooter
+        variant="curriculum_server"
+        footer={footerConfig}
+        canEditFooter={false}
+        onExploreFlow={onExploreFlow}
+        onOpenControlPlaneLogin={onOpenControlPlaneLogin}
+        onOpenCustomerPortalLogin={onOpenCustomerPortalLogin}
+        onNavigateToControlPlaneTab={navigateControlPlaneTab}
+      />
     </div>
   );
 };

@@ -1,0 +1,216 @@
+name: CS-IIME Governed Infrastructure Execution (Path B)
+
+# Protected GitHub Actions worker for Path B (GITHUB_GOVERNED_EXECUTION) operations:
+#   - New GCP project creation & billing association
+#   - Dedicated school Cloud Run / Cloud SQL / infrastructure bootstrap
+#   - Material shared Curriculum Flow capacity expansion
+#   - Independent central Curriculum Server control-plane expansion
+#   - Privileged IAM/WIF modifications, privileged script apply, payment onboarding,
+#     cross-project tenant migrations, and destructive resource decommissioning.
+#
+# Security & Dual-Control Invariants:
+#   1. Minimal workflow inputs ONLY (dispatch_id, execution_id, contract_id, target_environment).
+#      Authoritative contract details are retrieved from the CS-IIME API and verified via SHA-256.
+#   2. Replay-protected single-use atomic execution claim via CS-IIME control plane.
+#   3. Independent PIAM approval bound to immutable SHA-256 contractHash.
+#   4. Protected GitHub Environment human approval (csiime-privileged-staging or
+#      csiime-privileged-production) with required reviewers, prevent_self_review=true,
+#      and protected_branches=true.
+#   5. All GitHub Actions pinned to immutable 40-character commit SHAs.
+#   6. Keyless Google Cloud authentication via Workload Identity Federation (WIF).
+#   7. Zero fabricated success evidence: real worker executes declared steps, independently
+#      queries live provider state, and signs evidence with HMAC-SHA256.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dispatch_id:
+        description: 'CS-IIME dispatch UUID'
+        required: true
+        type: string
+      execution_id:
+        description: 'CS-IIME parent execution UUID'
+        required: true
+        type: string
+      contract_id:
+        description: 'Immutable CS-IIME execution contract ID'
+        required: true
+        type: string
+      target_environment:
+        description: 'Protected GitHub Environment tier'
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: csiime-governed-${{ inputs.target_environment }}-${{ inputs.contract_id }}
+  cancel-in-progress: false
+
+env:
+  GCP_REGION: europe-west1
+  GCP_WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+  GCP_DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+
+jobs:
+  validate-contract:
+    name: Retrieve & Verify Authoritative Contract + Environment Protection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      github_environment: ${{ steps.retrieve.outputs.github_environment }}
+      contract_hash: ${{ steps.retrieve.outputs.contract_hash }}
+      operation_type: ${{ steps.retrieve.outputs.operation_type }}
+      target_project_id: ${{ steps.retrieve.outputs.target_project_id }}
+      validated_at: ${{ steps.retrieve.outputs.validated_at }}
+    steps:
+      - name: Enforce protected main branch execution
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Governed workflow may only execute from refs/heads/main (got '${GITHUB_REF}')."
+            exit 1
+          fi
+          if [ "${GITHUB_REF_PROTECTED}" != "true" ]; then
+            echo "::error::Target branch '${GITHUB_REF}' is not protected; failing closed."
+            exit 1
+          fi
+
+      - name: Checkout trusted main ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@39370e3970a6d050c480ffad7ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Retrieve canonical immutable contract from CS-IIME & verify SHA-256 integrity
+        id: retrieve
+        env:
+          DISPATCH_ID: ${{ inputs.dispatch_id }}
+          EXECUTION_ID: ${{ inputs.execution_id }}
+          CONTRACT_ID: ${{ inputs.contract_id }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          CSIIME_API_BASE_URL: ${{ vars.CSIIME_API_BASE_URL }}
+          CSIIME_WORKER_AUTH_SECRET: ${{ secrets.CSIIME_WORKER_AUTH_SECRET }}
+        run: |
+          node scripts/csiime-worker/governed-worker.mjs retrieve-and-verify
+
+      - name: Verify Protected GitHub Environment rules (required reviewers + prevent self-review + protected branches)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CSIIME_GITHUB_ENV: ${{ steps.retrieve.outputs.github_environment }}
+        run: |
+          node scripts/piam-governance/cli.mjs verify-csiime-environment
+
+  execute-governed-contract:
+    name: Claim, Execute & Independently Verify Governed Contract (Protected Human Gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [validate-contract]
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: csiime-privileged-${{ inputs.target_environment }}
+    steps:
+      - name: Enforce protected main branch execution inside protected environment
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ] || [ "${GITHUB_REF_PROTECTED}" != "true" ]; then
+            echo "::error::Execution blocked: protected refs/heads/main required."
+            exit 1
+          fi
+
+      - name: Checkout trusted main ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@39370e3970a6d050c480ffad7ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation (Keyless)
+        id: auth
+        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+
+      - name: Setup Cloud SDK
+        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
+
+      - name: Verify active keyless GCP WIF identity
+        id: wif_check
+        run: |
+          ACTIVE_ACCOUNT="$(gcloud auth list --filter=status:ACTIVE --format='value(account)')"
+          echo "Active keyless WIF account: ${ACTIVE_ACCOUNT}"
+          if [ "${ACTIVE_ACCOUNT}" != "${GCP_DEPLOYER_SA}" ]; then
+            echo "::error::Unexpected active GCP account '${ACTIVE_ACCOUNT}'."
+            exit 1
+          fi
+          echo "wif_principal=${ACTIVE_ACCOUNT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Atomically claim execution, run declared steps, independently verify GCP state, and reconcile signed evidence
+        env:
+          DISPATCH_ID: ${{ inputs.dispatch_id }}
+          EXECUTION_ID: ${{ inputs.execution_id }}
+          CONTRACT_ID: ${{ inputs.contract_id }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_JOB: ${{ github.job }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ACTIVE_WIF_PRINCIPAL: ${{ steps.wif_check.outputs.wif_principal }}
+          CSIIME_API_BASE_URL: ${{ vars.CSIIME_API_BASE_URL }}
+          CSIIME_WORKER_AUTH_SECRET: ${{ secrets.CSIIME_WORKER_AUTH_SECRET }}
+        run: |
+          node scripts/csiime-worker/governed-worker.mjs claim-execute-and-reconcile
+
+      - name: Upload sanitized CS-IIME governed execution evidence artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: csiime-governed-evidence-${{ inputs.dispatch_id }}
+          path: csiime-governed-evidence.json
+          retention-days: 90
+          if-no-files-found: warn
+
+  emit-summary:
+    name: Emit Dual-Control Summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [validate-contract, execute-governed-contract]
+    if: always()
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize governed execution status
+        run: |
+          {
+            echo "## CS-IIME Governed Execution Summary"
+            echo ""
+            echo "- Dispatch ID: \`${{ inputs.dispatch_id }}\`"
+            echo "- Execution ID: \`${{ inputs.execution_id }}\`"
+            echo "- Contract ID: \`${{ inputs.contract_id }}\`"
+            echo "- Authoritative Contract Hash: \`${{ needs.validate-contract.outputs.contract_hash }}\`"
+            echo "- Operation: \`${{ needs.validate-contract.outputs.operation_type }}\`"
+            echo "- Target Environment: \`csiime-privileged-${{ inputs.target_environment }}\`"
+            echo "- Target GCP Project: \`${{ needs.validate-contract.outputs.target_project_id }}\`"
+            echo "- Validate Contract & Environment: **${{ needs.validate-contract.result }}**"
+            echo "- Claim, Execute & Verify: **${{ needs.execute-governed-contract.result }}**"
+          } >> "${GITHUB_STEP_SUMMARY}"

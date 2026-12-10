@@ -64,5 +64,6 @@ export interface PlatformCostGovernanceSummary {
     networkingEgressNGN: number;
     iamAndSecurityNGN: number;
   };
+  costBasis?: 'rate_card_estimate' | 'provider_actual' | 'mixed';
   reconciliationNotes: string;
 }

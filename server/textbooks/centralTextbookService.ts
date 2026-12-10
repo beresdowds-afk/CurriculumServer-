@@ -1,3 +1,4 @@
+import type { GovernedIllustrationMetadata } from '../../packages/shared-types/src/textbookGovernance';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
@@ -12,6 +13,11 @@ import { CentralTextbookGenerationService, type TextbookAiAdapter } from './cent
 import { CentralTextbookPublishingService } from './centralTextbookPublishingService';
 import { CentralTextbookError, CentralTextbookRepository } from './centralTextbookRepository';
 import { CentralTextbookStorageProvider, defaultTextbookStorageProvider } from './centralTextbookStorage';
+import {
+  TextbookGovernanceRepository,
+  type TextbookGovernanceRepositoryContract
+} from './textbookGovernanceRepository';
+import { TextbookIllustrationService } from './textbookIllustrationService';
 import type {
   CentralTextbookCoverageManifest,
   CentralTextbookDetail,
@@ -24,6 +30,8 @@ import type {
 
 export class CentralTextbookService {
   readonly repository: CentralTextbookRepository;
+  readonly governance: TextbookGovernanceRepositoryContract;
+  readonly illustrations: TextbookIllustrationService;
   readonly coverage: CentralTextbookCoverageService;
   readonly editorial: CentralTextbookEditorialService;
   readonly publishing: CentralTextbookPublishingService;
@@ -37,21 +45,32 @@ export class CentralTextbookService {
       curriculumPort?: CurriculumRetrievalPort;
       curriculumRepo?: CentralCurriculumRepository;
       aiAdapter?: TextbookAiAdapter;
+      governanceRepo?: TextbookGovernanceRepositoryContract;
+      illustrationService?: TextbookIllustrationService;
     } = {}
   ) {
     this.storage = options.storage || defaultTextbookStorageProvider;
     const curriculumPort: CurriculumRetrievalPort = options.curriculumPort
       || new CurriculumRetrievalAdapter(options.curriculumRepo || new CentralCurriculumRepository(pool));
     this.repository = new CentralTextbookRepository(pool);
+    this.governance = options.governanceRepo || new TextbookGovernanceRepository(pool);
+    this.illustrations = options.illustrationService || new TextbookIllustrationService();
     this.coverage = new CentralTextbookCoverageService(pool, curriculumPort);
-    this.editorial = new CentralTextbookEditorialService(pool, this.repository, this.coverage, curriculumPort);
+    this.editorial = new CentralTextbookEditorialService(
+      pool,
+      this.repository,
+      this.coverage,
+      curriculumPort,
+      this.governance
+    );
     this.publishing = new CentralTextbookPublishingService(pool, this.repository, this.coverage);
     this.generation = new CentralTextbookGenerationService(
       pool,
       curriculumPort,
       this.repository,
       this.coverage,
-      options.aiAdapter
+      options.aiAdapter,
+      this.governance
     );
   }
 
@@ -117,6 +136,83 @@ export class CentralTextbookService {
       bytesSize: stored.bytesSize,
       accessScope: input.accessScope || 'entitled_private'
     });
+  }
+
+  async renderAndVerifyIllustration(
+    actor: VerifiedTenantPrincipal,
+    textbookId: string,
+    illustrationId: string
+  ): Promise<{
+    illustration: GovernedIllustrationMetadata;
+    mediaAsset: CentralTextbookMediaAsset;
+  }> {
+    if (actor.role !== 'super_admin') {
+      throw new CentralTextbookError('FORBIDDEN', 'Only Super Admin operators may render and verify textbook illustrations.');
+    }
+    const book = await this.repository.getTextbookById(actor, textbookId);
+    if (!book) {
+      throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
+    }
+    const illustrations = await this.governance.getIllustrationsForTextbook(actor, textbookId);
+    const target = illustrations.find(i => i.id === illustrationId);
+    if (!target) {
+      throw new CentralTextbookError('NOT_FOUND', `Illustration ${illustrationId} not found on textbook ${textbookId}.`);
+    }
+
+    const section = book.chapters
+      .flatMap(ch => ch.sections)
+      .find(sec => sec.id === target.sectionId);
+    const resolvedCtx = await this.governance.getLatestResolvedContextForTextbook(actor, textbookId);
+    const styleGuidelines =
+      resolvedCtx?.resolvedPolicy.illustrationRules.styleGuidelines ||
+      'Clean, high-contrast educational textbook diagram with clear labels matching lesson text.';
+
+    const outcome = await this.illustrations.renderAndVerifyIllustration({
+      illustration: target,
+      subjectName: book.subjectName,
+      targetClassGrade: book.classGradeName,
+      styleGuidelines,
+      lessonExcerpt: section?.contentMarkdown || target.verbalExplanation
+    });
+
+    const imageBuffer = Buffer.from(outcome.rendered.base64Data, 'base64');
+    const ext = outcome.rendered.mimeType.includes('jpeg') ? 'jpg' : 'png';
+    const mediaAsset = await this.uploadPrivateMedia(actor, {
+      textbookId,
+      chapterId: target.chapterId || undefined,
+      sectionId: target.sectionId || undefined,
+      assetType: 'illustration',
+      title: target.illustrationTitle,
+      altText: target.accessibilityDescription || target.caption,
+      mimeType: outcome.rendered.mimeType,
+      fileName: `illustration-${illustrationId}.${ext}`,
+      content: imageBuffer,
+      accessScope: 'entitled_private'
+    });
+
+    const updatedIllustration = await this.governance.updateIllustrationVerification(actor, illustrationId, {
+      mediaAssetId: mediaAsset.id,
+      imageModel: outcome.rendered.imageModel,
+      validationStatus: outcome.finalStatus,
+      lessonConsistencyVerified: outcome.finalStatus === 'verified',
+      visualVerificationReport: {
+        checkedAt: new Date().toISOString(),
+        method: 'combined',
+        passed: outcome.finalStatus === 'verified',
+        contradictions: [
+          ...(outcome.verification.contradictions || []),
+          ...(outcome.deterministicCheck.contradictions || [])
+        ],
+        missingLabels: [
+          ...(outcome.verification.missingLabels || []),
+          ...(outcome.deterministicCheck.missingLabels || [])
+        ],
+        unmatchedComponents: outcome.deterministicCheck.unmatchedComponents || [],
+        notes: outcome.verification.summary || outcome.deterministicCheck.notes
+      }
+    });
+
+    return { illustration: updatedIllustration, mediaAsset };
   }
 
   async readEntitledMedia(

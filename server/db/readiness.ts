@@ -1,6 +1,16 @@
-import type { DatabasePool } from './postgres';
+import type {
+  DatabasePool,
+  DatabasePoolMode,
+  DatabaseProvider,
+  DatabaseProviderProfile
+} from './postgres';
 import { classifyDatabaseError, DatabaseFailure, postgresRuntime } from './postgres';
-import { discoverMigrations, inspectMigrations } from './migrations';
+import {
+  discoverMigrations,
+  inspectMigrationIntegrity,
+  type Migration060Status,
+  type MigrationChecksumMismatch
+} from './migrations';
 import {
   APPLICATION_TEMPLATE_REGISTRY,
   SUPPORTED_APPLICATION_TEMPLATES
@@ -99,7 +109,120 @@ const REQUIRED_TABLES = [
   'central_textbooks.textbook_illustrations',
   'central_textbooks.textbook_glossaries',
   'central_textbooks.textbook_validation_reports',
-  'central_textbooks.textbook_revisions'
+  'central_textbooks.textbook_revisions',
+  'central_textbooks.textbook_generation_policies',
+  'central_textbooks.textbook_policy_versions',
+  'central_textbooks.textbook_policy_activation_history',
+  'central_textbooks.textbook_resolved_generation_contexts',
+  'central_textbooks.textbook_governance_audit_logs',
+  'production.ai_gateway_capabilities',
+  'production.tenant_ai_entitlements',
+  'production.ai_gateway_requests',
+  'production.ai_gateway_usage_metrics',
+  'production.ai_gateway_audit_events',
+  'production.teacher_subject_assignments',
+  'production.lesson_note_records',
+  'production.teaching_delivery_records',
+  'production.teaching_delivery_audit_history',
+  'production.assessment_scope_authorizations',
+  'production.assessment_generation_provenance',
+  'production.school_status_history',
+  'production.academic_sessions',
+  'production.academic_terms',
+  'production.student_admissions',
+  'production.student_medical_profiles',
+  'production.student_digital_id_cards',
+  'production.guardians',
+  'production.student_guardians',
+  'production.staff_subject_allocations',
+  'production.staff_separation_history',
+  'production.member_invitations',
+  'production.user_mfa_factors',
+  'production.mfa_challenges',
+  'production.oidc_auth_states',
+  'production.school_provisioning_workflow_steps',
+  'production.application_templates',
+  'control_plane.school_ownership_records',
+  'control_plane.school_ownership_versions',
+  'control_plane.school_ownership_representatives',
+  'control_plane.school_ownership_evidence',
+  'control_plane.school_ownership_assertions',
+  'control_plane.school_ownership_transfers',
+  'control_plane.school_privileged_appointments',
+  'control_plane.school_ownership_audit_logs',
+  'production.school_local_ownership_mirrors',
+  'control_plane.cmag_platform_config',
+  'control_plane.cmag_provider_configs',
+  'control_plane.cmag_sender_identities',
+  'control_plane.cmag_whatsapp_templates',
+  'control_plane.cmag_platform_auth_challenges',
+  'control_plane.cmag_platform_outbox',
+  'control_plane.cmag_platform_attempts',
+  'control_plane.cmag_webhook_events',
+  'control_plane.cmag_usage_daily',
+  'control_plane.cmag_audit_events',
+  'production.cmag_tenant_configs',
+  'production.cmag_application_configs',
+  'production.cmag_sender_identities',
+  'production.cmag_message_templates',
+  'production.cmag_recipient_preferences',
+  'production.cmag_auth_challenges',
+  'production.cmag_broadcasts',
+  'production.cmag_usage_daily',
+  'production.cmag_delivery_receipts',
+  'production.cmag_audit_events',
+  'production.instance_feature_states',
+  'production.instance_feature_events',
+  'production.remedial_mastery_policies',
+  'production.remedial_student_evidence',
+  'production.remedial_learning_gaps',
+  'production.remedial_interventions',
+  'production.remedial_assignments',
+  'production.remedial_reassessments',
+  'production.remedial_mastery_overrides',
+  'production.school_ai_configurations',
+  'control_plane.ai_platform_provider_configs',
+  'production.cbt_exams',
+  'production.cbt_exam_approvals',
+  'production.cbt_exam_variants',
+  'production.cbt_exam_eligibility',
+  'production.cbt_candidate_sessions',
+  'production.cbt_candidate_answers',
+  'production.cbt_submissions',
+  'production.cbt_lockdown_incidents',
+  'production.cbt_invigilator_actions',
+  'production.cbt_marking_records',
+  'production.cbt_result_publications',
+  'school_finance.fee_schedules',
+  'school_finance.installment_plans',
+  'school_finance.student_invoices',
+  'school_finance.invoice_line_items',
+  'school_finance.fee_adjustments',
+  'school_finance.allocation_rules',
+  'school_finance.allocation_rule_approvals',
+  'school_finance.psp_transactions',
+  'school_finance.psp_split_distributions',
+  'school_finance.webhook_events',
+  'school_finance.webhook_dead_letters',
+  'school_finance.ledger_journals',
+  'school_finance.ledger_entries',
+  'school_finance.settlement_reconciliations',
+  'school_finance.refunds_and_reversals',
+  'school_finance.official_receipts',
+  'production.guardian_identity_bindings',
+  'production.guardian_ward_permissions',
+  'production.guardian_authorized_pickups',
+  'production.pickup_emergency_releases'
+];
+
+export const MIGRATION_060_REQUIRED_TABLES: readonly string[] = [
+  'control_plane.cs_tame_traffic_policies',
+  'control_plane.cs_tame_distributed_counters',
+  'control_plane.cs_tame_concurrency_leases',
+  'control_plane.cs_tame_traffic_consumption',
+  'control_plane.cs_tame_traffic_events',
+  'control_plane.cs_tame_capacity_intelligence',
+  'control_plane.cs_tame_background_jobs'
 ];
 
 export interface CapabilityReadiness {
@@ -147,18 +270,45 @@ function allUnverified(reason: string): SchoolAdministrationCapabilities {
   };
 }
 
+export interface MigrationReadinessDetails {
+  migrationFilesAvailable: boolean;
+  migrationCount: number;
+  highestVersion: number;
+  checksumValid: boolean;
+  checksumMismatches: MigrationChecksumMismatch[];
+  appliedCount: number;
+  pendingVersions: number[];
+  failedVersions: number[];
+  migration060Status: Migration060Status;
+  migration060TablesAvailable: boolean;
+  schemaReady: boolean;
+  dbConnectivity: boolean;
+  runtimePermissionsVerified: boolean;
+}
+
+export interface InspectPlatformReadinessOptions {
+  providerProfile?: DatabaseProviderProfile;
+  scmeHydrated?: boolean;
+}
+
 export interface PlatformReadiness {
   alive: true;
   database: {
     configured: boolean;
+    provider?: DatabaseProvider;
+    poolMode?: DatabasePoolMode;
     connectionVerified: boolean;
     migrationsCurrent: boolean;
+    extensionsAvailable: boolean;
     requiredTablesAvailable: boolean;
+    rolesAndPermissionsVerified: boolean;
     rlsPoliciesAvailable: boolean;
     trustedTenantContextAvailable: boolean;
     tenantSecurityAvailable: boolean;
+    scmeHydrated?: boolean;
     error?: string;
   };
+  migrationIntegrity: MigrationReadinessDetails;
   provisioning: {
     executionAvailable: boolean;
     invitationDeliveryAvailable: boolean;
@@ -171,21 +321,45 @@ export interface PlatformReadiness {
 export async function inspectPlatformReadiness(
   pool?: DatabasePool,
   configured = postgresRuntime.configured,
-  configurationError = postgresRuntime.configurationFailureKind
+  configurationError = postgresRuntime.configurationFailureKind,
+  options: InspectPlatformReadinessOptions = {}
 ): Promise<PlatformReadiness> {
+  const providerProfile = options.providerProfile ?? postgresRuntime.getProviderProfile();
+  const scmeHydrated = options.scmeHydrated;
+  const defaultMigrationIntegrity: MigrationReadinessDetails = {
+    migrationFilesAvailable: false,
+    migrationCount: 0,
+    highestVersion: 0,
+    checksumValid: false,
+    checksumMismatches: [],
+    appliedCount: 0,
+    pendingVersions: [],
+    failedVersions: [],
+    migration060Status: 'not_present',
+    migration060TablesAvailable: false,
+    schemaReady: false,
+    dbConnectivity: false,
+    runtimePermissionsVerified: false
+  };
+
   if (!configured || !pool) {
     return {
       alive: true,
       database: {
         configured: false,
+        ...(providerProfile ? { provider: providerProfile.provider, poolMode: providerProfile.poolMode } : {}),
         connectionVerified: false,
         migrationsCurrent: false,
+        extensionsAvailable: false,
         requiredTablesAvailable: false,
+        rolesAndPermissionsVerified: false,
         rlsPoliciesAvailable: false,
         trustedTenantContextAvailable: false,
         tenantSecurityAvailable: false,
+        ...(typeof scmeHydrated === 'boolean' ? { scmeHydrated } : {}),
         error: configurationError || 'configuration_missing'
       },
+      migrationIntegrity: defaultMigrationIntegrity,
       provisioning: {
         executionAvailable: false,
         invitationDeliveryAvailable: false,
@@ -198,11 +372,15 @@ export async function inspectPlatformReadiness(
 
   let connectionVerified = false;
   let migrationsCurrent = false;
+  let extensionsAvailable = false;
   let requiredTablesAvailable = false;
+  let rolesAndPermissionsVerified = false;
   let rlsPoliciesAvailable = false;
   let tenantSecurityAvailable = false;
   let authorizationContextKeyAvailable = false;
   let runtimeCanAccessAuthorizationContextKey = true;
+  let migration060TablesAvailable = false;
+  let migrationIntegrity: MigrationReadinessDetails = { ...defaultMigrationIntegrity };
   let error: string | undefined;
   let identity = unverified('Not verified.');
   let membership = unverified('Not verified.');
@@ -213,9 +391,23 @@ export async function inspectPlatformReadiness(
     await pool.query('SELECT 1');
     connectionVerified = true;
     const migrations = await discoverMigrations(`${process.cwd()}/src/db/migrations`);
-    const migrationStatus = await inspectMigrations(pool, migrations);
-    migrationsCurrent = migrationStatus.length > 0 &&
-      migrationStatus.every(migration => migration.status === 'applied');
+    const integrity = await inspectMigrationIntegrity(pool, migrations);
+    migrationsCurrent = integrity.migrationsCurrent;
+    migrationIntegrity = {
+      migrationFilesAvailable: integrity.migrationFilesAvailable,
+      migrationCount: integrity.migrationCount,
+      highestVersion: integrity.highestVersion,
+      checksumValid: integrity.checksumValid,
+      checksumMismatches: integrity.checksumMismatches,
+      appliedCount: integrity.appliedCount,
+      pendingVersions: integrity.pendingVersions,
+      failedVersions: integrity.failedVersions,
+      migration060Status: integrity.migration060Status,
+      migration060TablesAvailable: false,
+      schemaReady: false,
+      dbConnectivity: true,
+      runtimePermissionsVerified: false
+    };
 
     const relations = await pool.query<{
       relation_name: string;
@@ -237,6 +429,7 @@ export async function inspectPlatformReadiness(
       `SELECT rolsuper AS superuser, rolbypassrls AS bypass_rls
        FROM pg_roles WHERE rolname = current_user`
     );
+    const runtimeOwnsRequiredTable = relations.rows.some(row => row.owned_by_runtime);
     rlsPoliciesAvailable = requiredTablesAvailable &&
       REQUIRED_TABLES.every(name =>
         relations.rows.some(row =>
@@ -262,6 +455,28 @@ export async function inspectPlatformReadiness(
     );
     authorizationContextKeyAvailable = contextKey.rows[0]?.configured === true;
     runtimeCanAccessAuthorizationContextKey = contextKey.rows[0]?.runtime_can_access !== false;
+    rolesAndPermissionsVerified =
+      runtimeRole.rows.length === 1 &&
+      !runtimeRole.rows[0].superuser &&
+      !runtimeRole.rows[0].bypass_rls &&
+      !runtimeOwnsRequiredTable &&
+      !runtimeCanAccessAuthorizationContextKey;
+
+    const extensionCheck = await pool.query<{
+      pgcrypto_installed: boolean;
+      hmac_probe_available: boolean;
+    }>(
+      `SELECT
+         EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') AS pgcrypto_installed,
+         CASE
+           WHEN to_regprocedure('production.pgcrypto_hmac_available()') IS NOT NULL
+             THEN production.pgcrypto_hmac_available()
+           ELSE EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto')
+         END AS hmac_probe_available`
+    );
+    extensionsAvailable =
+      extensionCheck.rows[0]?.pgcrypto_installed === true &&
+      extensionCheck.rows[0]?.hmac_probe_available === true;
     if (requiredTablesAvailable) {
       const checks = await pool.query<{
         membership_columns: number;
@@ -302,12 +517,36 @@ export async function inspectPlatformReadiness(
       outboxSchema = row.outbox_dead_letter && row.invitation_token_version;
       lifecycleSchema = row.lifecycle_column;
     }
+    const m060Relations = await pool.query<{ relation_name: string }>(
+      `SELECT n.nspname || '.' || c.relname AS relation_name
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname || '.' || c.relname = ANY($1::text[])`,
+      [[...MIGRATION_060_REQUIRED_TABLES]]
+    );
+    migration060TablesAvailable = MIGRATION_060_REQUIRED_TABLES.every(name =>
+      m060Relations.rows.some(row => row.relation_name === name)
+    );
+
     const trustedTenantContextAvailable = rlsPoliciesAvailable &&
+      extensionsAvailable && rolesAndPermissionsVerified &&
       authorizationContextKeyAvailable && !runtimeCanAccessAuthorizationContextKey &&
       hasSecureControlPlaneSecret();
     tenantSecurityAvailable = trustedTenantContextAvailable;
-    if (!migrationsCurrent) error = 'migrations_not_current';
+    migrationIntegrity = {
+      ...migrationIntegrity,
+      migration060TablesAvailable,
+      schemaReady: requiredTablesAvailable && migration060TablesAvailable,
+      dbConnectivity: connectionVerified,
+      runtimePermissionsVerified: rlsPoliciesAvailable && rolesAndPermissionsVerified
+    };
+    if (!migrationIntegrity.checksumValid) error = 'migration_checksum_mismatch';
+    else if (migrationIntegrity.migration060Status !== 'applied_verified' || !migration060TablesAvailable) {
+      error = 'migration_060_not_applied';
+    }
+    else if (!migrationsCurrent) error = 'migrations_not_current';
+    else if (!extensionsAvailable) error = 'extensions_unavailable';
     else if (!requiredTablesAvailable) error = 'required_tables_unavailable';
+    else if (!rolesAndPermissionsVerified) error = 'runtime_permissions_unverified';
     else if (!rlsPoliciesAvailable) error = 'tenant_security_unavailable';
     else if (!trustedTenantContextAvailable) error = 'trusted_tenant_context_unavailable';
   } catch (failure) {
@@ -317,15 +556,16 @@ export async function inspectPlatformReadiness(
   }
 
   const trustedTenantContextAvailable = rlsPoliciesAvailable &&
+    extensionsAvailable && rolesAndPermissionsVerified &&
     authorizationContextKeyAvailable && !runtimeCanAccessAuthorizationContextKey &&
     hasSecureControlPlaneSecret();
-  const provisioningReady = connectionVerified && migrationsCurrent &&
-    requiredTablesAvailable && rlsPoliciesAvailable && trustedTenantContextAvailable &&
-    hasConfiguredPlatformAdminAccounts();
+  const provisioningReady = connectionVerified && migrationsCurrent && extensionsAvailable &&
+    requiredTablesAvailable && rolesAndPermissionsVerified && rlsPoliciesAvailable &&
+    trustedTenantContextAvailable && hasConfiguredPlatformAdminAccounts();
   const invitationDeliveryAvailable = hasInvitationEmailConfiguration();
-  const provisioningReason = !connectionVerified || !migrationsCurrent ||
-    !requiredTablesAvailable || !rlsPoliciesAvailable
-    ? 'PostgreSQL connection, current migrations, and tenant RLS policies are required.'
+  const provisioningReason = !connectionVerified || !migrationsCurrent || !extensionsAvailable ||
+    !requiredTablesAvailable || !rolesAndPermissionsVerified || !rlsPoliciesAvailable
+    ? 'PostgreSQL connection, current migrations, pgcrypto extension, restricted runtime permissions, and tenant RLS policies are required.'
     : !trustedTenantContextAvailable
       ? 'Secure server-side token signing is not configured.'
       : !hasConfiguredPlatformAdminAccounts()
@@ -364,8 +604,8 @@ export async function inspectPlatformReadiness(
     membership,
     authorization,
     tenantRls: rlsPoliciesAvailable && trustedTenantContextAvailable
-      ? { ready: true, evidence: 'Forced RLS, a restricted runtime role, an unreadable authorization key, and signed database contexts are verified.' }
-      : unverified('Forced RLS, a restricted runtime role, an unreadable authorization key, and signed database contexts are not all verified.'),
+      ? { ready: true, evidence: 'Forced RLS, pgcrypto HMAC verification, a restricted runtime role, an unreadable authorization key, and signed database contexts are verified.' }
+      : unverified('Forced RLS, pgcrypto HMAC verification, a restricted runtime role, an unreadable authorization key, and signed database contexts are not all verified.'),
     invitationDelivery: outboxSchema && invitationDeliveryAvailable
       ? { ready: true, evidence: 'Outbox schema (dead-letter, token versions) present and email configuration supplied; live provider delivery is not verified.' }
       : unverified(outboxSchema
@@ -381,32 +621,39 @@ export async function inspectPlatformReadiness(
       ? { ready: true, evidence: 'The school administration template and all mandatory provisioning prerequisites are verified.' }
       : unverified('The school administration template is not yet published and provisionable.'),
     runtimeDependencies: runtimeDependenciesReady
-      ? { ready: true, evidence: 'Database, migrations, authorization, platform credentials, and invitation delivery are configured.' }
-      : unverified('One or more database, authorization, platform, or invitation-delivery dependencies are unavailable.'),
+      ? { ready: true, evidence: 'Database, migrations, extensions, authorization, platform credentials, and invitation delivery are configured.' }
+      : unverified('One or more database, extensions, authorization, platform, or invitation-delivery dependencies are unavailable.'),
     applicationReadiness: unverified('Per-instance application health evidence is not available from platform readiness.'),
     provisioning: schoolIdentityReady
-      ? { ready: true, evidence: 'Connection, migrations, RLS, platform credentials, identity, membership and authorization verified.' }
+      ? { ready: true, evidence: 'Connection, migrations, extensions, RLS, platform credentials, identity, membership and authorization verified.' }
       : unverified('Provisioning prerequisites are not all verified.')
   };
+
+  const scmeReady = typeof scmeHydrated === 'boolean' ? scmeHydrated : true;
 
   return {
     alive: true,
     database: {
       configured: true,
+      ...(providerProfile ? { provider: providerProfile.provider, poolMode: providerProfile.poolMode } : {}),
       connectionVerified,
       migrationsCurrent,
+      extensionsAvailable,
       requiredTablesAvailable,
+      rolesAndPermissionsVerified,
       rlsPoliciesAvailable,
       trustedTenantContextAvailable,
       tenantSecurityAvailable,
+      ...(typeof scmeHydrated === 'boolean' ? { scmeHydrated } : {}),
       ...(error ? { error } : {})
     },
+    migrationIntegrity,
     provisioning: {
       executionAvailable: provisioningReady && capabilities.provisioning.ready,
       invitationDeliveryAvailable,
       reason: provisioningReason
     },
     capabilities,
-    ready: provisioningReady && capabilities.provisioning.ready
+    ready: provisioningReady && capabilities.provisioning.ready && scmeReady
   };
 }
