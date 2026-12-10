@@ -72,7 +72,7 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-            - name: Verify deployed Curriculum Server application
+      - name: Verify deployed Curriculum Server application
         shell: bash
         run: |
           set -euo pipefail
