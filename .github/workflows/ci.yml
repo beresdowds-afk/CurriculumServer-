@@ -1,18 +1,14 @@
 name: CI
   
+
 on:
-  # Validate pushes on every branch
   push:
     branches: ['**']
-
-  # Validate pull requests targeting every branch
   pull_request:
-
   workflow_dispatch:
 
 permissions:
   contents: read
-
 
 concurrency:
   group: ci-${{ github.ref }}
