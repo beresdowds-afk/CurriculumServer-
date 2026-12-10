@@ -55,15 +55,15 @@ jobs:
           set -e
           # Exit 0 = all verified; Exit 2 = zero FAIL/BLOCKED with live infra checks honestly NOT_VERIFIED.
           # Exit 1 = security or integrity FAIL/BLOCKED (must fail CI).
-          if [[ "$RC" -eq 1 ]]; then
-            echo "::error::P3 security/integrity readiness check reported FAIL or BLOCKED."
-            cat artifacts/ci/p3-readiness-static.json
-            exit 1
-          fi
-          echo "Static P3 readiness exited with code ${RC} (0 FAIL, 0 BLOCKED; live infra checks honestly classified)."
+          if [[ "$RC" -ne 0 && "$RC" -ne 2 ]]; then
+             echo "::error::P3 security/integrity readiness check failed or returned an unexpected exit code: ${RC}"
+             cat artifacts/ci/p3-readiness-static.json || true
+             exit 1
+              fi
 
-      - name: Build and verify all production application artifacts
-        run: |
+              echo "Static P3 readiness exited with code ${RC} (0 FAIL, 0 BLOCKED; live infrastructure checks honestly classified)."
+              - name: Build and verify all production application artifacts
+              run: |
           set -euo pipefail
           npm run build:all
           test -f dist/server.cjs
