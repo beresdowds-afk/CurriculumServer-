@@ -170,8 +170,7 @@ jobs:
 
 
 
-            - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
-        shell: bash
+      - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
         shell: bash
         run: |
           set -euo pipefail
@@ -346,7 +345,6 @@ jobs:
 
           echo "PASS: Curriculum Flow JavaScript bundle verified."
           echo "PASS: Cloud Run serves Curriculum Flow independently without affecting ${OTHER_SERVICE_NAME}."
-
             exit 1
           fi
 
