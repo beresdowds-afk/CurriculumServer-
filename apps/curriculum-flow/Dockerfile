@@ -26,4 +26,4 @@ COPY --from=builder /app/apps/curriculum-flow/server.ts ./apps/curriculum-flow/s
 
 EXPOSE 8080
 
-CMD ["npx", "tsx", "apps/curriculum-flow/server.ts"]
+CMD ["node", "apps/curriculum-flow/server.mjs"]
