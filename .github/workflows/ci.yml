@@ -10,10 +10,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 jobs:
   software-validation:
     name: Software Validation (Typecheck, Unit/Security Tests, Static Migrations & Production Builds)
