@@ -1,14 +1,18 @@
 name: CI
-
+  
 on:
-  pull_request:
-    branches: [main]
+  # Validate pushes on every branch
   push:
-    branches: [main, feature/school-administration-identity-stage2]
+    branches: ['**']
+
+  # Validate pull requests targeting every branch
+  pull_request:
+
   workflow_dispatch:
 
 permissions:
   contents: read
+
 
 concurrency:
   group: ci-${{ github.ref }}
