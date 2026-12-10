@@ -47,6 +47,7 @@ jobs:
           set -o pipefail
           npm test | tee artifacts/ci/unit-security-tests.log
 
+      
       - name: Run static P3 security readiness gate (must have zero FAIL or BLOCKED)
         run: |
           set +e
@@ -54,16 +55,17 @@ jobs:
           RC=$?
           set -e
           # Exit 0 = all verified; Exit 2 = zero FAIL/BLOCKED with live infra checks honestly NOT_VERIFIED.
-          # Exit 1 = security or integrity FAIL/BLOCKED (must fail CI).
+          # All other exit codes must fail CI.
           if [[ "$RC" -ne 0 && "$RC" -ne 2 ]]; then
-             echo "::error::P3 security/integrity readiness check failed or returned an unexpected exit code: ${RC}"
-             cat artifacts/ci/p3-readiness-static.json || true
-             exit 1
-              fi
+            echo "::error::P3 security/integrity readiness check failed or returned an unexpected exit code: ${RC}"
+            cat artifacts/ci/p3-readiness-static.json || true
+            exit 1
+          fi
 
-              echo "Static P3 readiness exited with code ${RC} (0 FAIL, 0 BLOCKED; live infrastructure checks honestly classified)."
-              - name: Build and verify all production application artifacts
-              run: |
+          echo "Static P3 readiness exited with code ${RC} (0 FAIL, 0 BLOCKED; live infrastructure checks honestly classified)."
+
+      - name: Build and verify all production application artifacts
+        run: |
           set -euo pipefail
           npm run build:all
           test -f dist/server.cjs
@@ -72,6 +74,7 @@ jobs:
           test -f dist/flow-app/index.html
           test -f dist/flow-runtime/index.cjs
           ls -lh dist/server.cjs dist/server-app/index.html dist/server-runtime/index.cjs dist/flow-app/index.html dist/flow-runtime/index.cjs > artifacts/ci/build-manifest.txt
+
 
       - name: Upload software validation reports and build manifest
         if: always()
