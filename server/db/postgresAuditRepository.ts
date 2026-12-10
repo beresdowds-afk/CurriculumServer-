@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from './postgres';
 import { inTransaction } from './postgres';
+import { applyControlPlaneContextIfConfigured } from './tenantContext';
 import {
   type AuditSigningAlgorithm,
   type AuditSigningCapability,
@@ -514,8 +515,17 @@ export class PostgresAuditRepository {
    * Idempotently ensures the genesis audit event (sequence 1) and its signed genesis
    * checkpoint exist in PostgreSQL under a concurrency-safe transaction lock.
    */
-  public async ensureGenesisEvent(): Promise<EnterpriseAuditEvent> {
+  private withControlPlaneTransaction<T>(
+    operation: (client: DatabaseClient) => Promise<T>
+  ): Promise<T> {
     return inTransaction(this.pool, async client => {
+      await applyControlPlaneContextIfConfigured(client, 'central-audit-ledger');
+      return operation(client);
+    });
+  }
+
+  public async ensureGenesisEvent(): Promise<EnterpriseAuditEvent> {
+    return this.withControlPlaneTransaction(async client => {
       const head = await this.lockChainHead(client);
       if (head.lastSequenceNumber >= 1) {
         const existing = await client.query<AuditEventRow>(
@@ -556,7 +566,7 @@ export class PostgresAuditRepository {
     // Sanitize BEFORE entering DB transaction so zero secret values ever cross the DB boundary
     const sanitized = sanitizeAuditInput(record, 'Node Express Server');
 
-    return inTransaction(this.pool, async client => {
+    return this.withControlPlaneTransaction(async client => {
       const head = await this.lockChainHead(client);
       let currentSeq = head.lastSequenceNumber;
       let prevHash = head.lastEntryHash;
@@ -692,7 +702,9 @@ export class PostgresAuditRepository {
                  WHERE ${conditions.join(' AND ')}
                  ORDER BY sequence_number DESC${limitClause}`;
 
-    const result = await this.pool.query<AuditEventRow>(sql, params);
+    const result = await this.withControlPlaneTransaction(client =>
+      client.query<AuditEventRow>(sql, params)
+    );
     return result.rows.map(row => sanitizeAuditEventForExport(mapEventRow(row)));
   }
 
@@ -701,12 +713,14 @@ export class PostgresAuditRepository {
   }
 
   public async getCheckpoints(): Promise<AuditCheckpoint[]> {
-    const result = await this.pool.query<AuditCheckpointRow>(
-      `SELECT *
-       FROM control_plane.central_audit_checkpoints
-       WHERE chain_id = $1
-       ORDER BY end_sequence DESC`,
-      [this.chainId]
+    const result = await this.withControlPlaneTransaction(client =>
+      client.query<AuditCheckpointRow>(
+        `SELECT *
+         FROM control_plane.central_audit_checkpoints
+         WHERE chain_id = $1
+         ORDER BY end_sequence DESC`,
+        [this.chainId]
+      )
     );
     return result.rows.map(mapCheckpointRow);
   }
@@ -749,28 +763,29 @@ export class PostgresAuditRepository {
    * consistency, and signed periodic checkpoints directly against PostgreSQL.
    */
   public async verifyLedgerIntegrity(): Promise<AuditLedgerIntegrityResult> {
-    const [eventsResult, checkpointsResult, headResult] = await Promise.all([
-      this.pool.query<AuditEventRow>(
+    const { eventsResult, checkpointsResult, headResult } = await this.withControlPlaneTransaction(async client => {
+      const eventsResult = await client.query<AuditEventRow>(
         `SELECT *
          FROM control_plane.central_audit_events
          WHERE chain_id = $1
          ORDER BY sequence_number ASC`,
         [this.chainId]
-      ),
-      this.pool.query<AuditCheckpointRow>(
+      );
+      const checkpointsResult = await client.query<AuditCheckpointRow>(
         `SELECT *
          FROM control_plane.central_audit_checkpoints
          WHERE chain_id = $1
          ORDER BY end_sequence ASC`,
         [this.chainId]
-      ),
-      this.pool.query<ChainHeadRow>(
+      );
+      const headResult = await client.query<ChainHeadRow>(
         `SELECT chain_id, last_sequence_number, last_entry_hash, last_checkpoint_sequence
          FROM control_plane.central_audit_chain_head
          WHERE chain_id = $1`,
         [this.chainId]
-      )
-    ]);
+      );
+      return { eventsResult, checkpointsResult, headResult };
+    });
 
     const events = eventsResult.rows.map(mapEventRow);
     const checkpoints = checkpointsResult.rows.map(mapCheckpointRow);

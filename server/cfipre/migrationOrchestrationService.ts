@@ -86,6 +86,27 @@ export function resolveMigrationDatabaseTarget(
 ): CfipreMigrationTargetResolution & { connectionString?: string } {
   const migrationUrl = env.MIGRATION_DATABASE_URL?.trim();
   const runtimeUrl = env.DATABASE_URL?.trim();
+  const isProduction = env.NODE_ENV === 'production';
+
+  if (isProduction && !migrationUrl) {
+    return {
+      resolved: false,
+      sourceEnvVar: 'none',
+      targetIdentifier: null,
+      contractTargetMatched: false,
+      error: 'MIGRATION_DATABASE_URL is required in production (falling back to runtime DATABASE_URL is prohibited).'
+    };
+  }
+
+  if (isProduction && migrationUrl && runtimeUrl && migrationUrl === runtimeUrl) {
+    return {
+      resolved: false,
+      sourceEnvVar: 'MIGRATION_DATABASE_URL',
+      targetIdentifier: sanitizeDatabaseTargetIdentifier(migrationUrl),
+      contractTargetMatched: false,
+      error: 'MIGRATION_DATABASE_URL must use distinct privileged migration credentials and must not match runtime DATABASE_URL in production.'
+    };
+  }
 
   if (!migrationUrl && !runtimeUrl) {
     return {
@@ -102,6 +123,30 @@ export function resolveMigrationDatabaseTarget(
     : 'DATABASE_URL';
   const connectionString = (migrationUrl || runtimeUrl)!;
   const targetIdentifier = sanitizeDatabaseTargetIdentifier(connectionString);
+
+  try {
+    const parsed = new URL(connectionString);
+    const port = parsed.port ? Number(parsed.port) : 5432;
+    const poolMode = (parsed.searchParams.get('pool_mode') || '').toLowerCase();
+    const pgbouncer = (parsed.searchParams.get('pgbouncer') || '').toLowerCase();
+    if (port === 6543 || poolMode === 'transaction' || pgbouncer === 'true') {
+      return {
+        resolved: false,
+        sourceEnvVar,
+        targetIdentifier,
+        contractTargetMatched: false,
+        error: 'Migration target cannot use Supavisor transaction pooling (port 6543 / pool_mode=transaction); use direct or Supavisor session pooling (port 5432).'
+      };
+    }
+  } catch {
+    return {
+      resolved: false,
+      sourceEnvVar,
+      targetIdentifier,
+      contractTargetMatched: false,
+      error: 'Resolved migration database URL is malformed.'
+    };
+  }
 
   if (approvedContractTargetIdentifier && approvedContractTargetIdentifier !== targetIdentifier) {
     return {

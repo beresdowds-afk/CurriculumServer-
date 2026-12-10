@@ -7,12 +7,16 @@
 # Central Textbook DB, Usage Metering, and Strictly Isolated Instance Question Bank 015).
 #
 # Modes:
-#   --mode=gcp-cloudsql    Reconcile GCP Cloud SQL PostgreSQL 16 instance, databases,
-#                          non-owner roles, Secret Manager containers/URLs, Cloud SQL IAM,
-#                          run migrations 001–015 via Cloud SQL Auth Proxy, and verify RLS.
-#   --mode=direct-postgres Provision/reconcile roles, schemas, migrations 001–015,
-#                          HMAC context key, and 80-table RLS verification against an
-#                          existing PostgreSQL 16 endpoint ($MIGRATION_DATABASE_URL).
+#   --mode=supabase-postgres (Default) Reconcile non-owner runtime role, schemas,
+#                            pgcrypto/extensions compatibility, migrations 001–081,
+#                            HMAC context key, anon/authenticated isolation, and
+#                            Forced RLS verification against Supabase PostgreSQL
+#                            ($MIGRATION_DATABASE_URL on port 5432).
+#   --mode=direct-postgres   Same direct/session-pooled PostgreSQL provisioning against
+#                            any standard PostgreSQL 16+ endpoint ($MIGRATION_DATABASE_URL).
+#   --mode=gcp-cloudsql      Optional alternative provider: reconcile GCP Cloud SQL
+#                            PostgreSQL 16 instance, databases, Secret Manager URLs, and
+#                            run migrations via Cloud SQL Auth Proxy.
 #
 # Safety:
 #   Default action is --dry-run unless --apply is passed.
@@ -21,16 +25,17 @@
 #
 # Usage:
 #   chmod +x deploy/provision-postgresql-databases.sh
+#   ./deploy/provision-postgresql-databases.sh --mode=supabase-postgres --dry-run
+#   ./deploy/provision-postgresql-databases.sh --mode=supabase-postgres --apply --yes
 #   ./deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
 #   ./deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql --dry-run
-#   ./deploy/provision-postgresql-databases.sh --mode=gcp-cloudsql --apply --yes
 
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-MODE="${PROVISION_MODE:-gcp-cloudsql}"
+MODE="${PROVISION_MODE:-supabase-postgres}"
 ACTION="dry-run"
 AUTO_APPROVE="false"
 VERIFY_ONLY="false"
@@ -63,11 +68,13 @@ SECRET_MIGRATION_URL="${SECRET_MIGRATION_URL:-curriculum-postgres-migration-url}
 SECRET_RUNTIME_URL="${SECRET_RUNTIME_URL:-curriculum-postgres-runtime-url}"
 SECRET_CONTROL_PLANE="${SECRET_CONTROL_PLANE:-curriculum-control-plane-secret}"
 
-# Cloud SQL & DB-secret service accounts (strict workload separation: ONLY backend-runtime
-# and curriculum-ci-deployer are permitted Cloud SQL / DB secret access; neither frontend
-# runtime cs-frontend-runtime / cf-frontend-runtime nor legacy vertex-express may access DBs)
+# Runtime DB-secret service accounts (strict workload separation: ONLY backend-runtime,
+# scme-runtime, and curriculum-ci-deployer are permitted runtime DB secret access; neither
+# frontend runtime cs-frontend-runtime / cf-frontend-runtime nor legacy vertex-express may
+# access DBs. curriculum-postgres-migration-url is bound STRICTLY to curriculum-ci-deployer.)
 RUNTIME_SERVICE_ACCOUNTS=(
   "backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
+  "scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
   "curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
 )
 
@@ -108,9 +115,9 @@ for arg in "$@"; do
 done
 
 case "$MODE" in
-  gcp-cloudsql|direct-postgres) ;;
+  supabase-postgres|direct-postgres|gcp-cloudsql) ;;
   *)
-    echo "ERROR: Invalid --mode='$MODE'. Expected 'gcp-cloudsql' or 'direct-postgres'." >&2
+    echo "ERROR: Invalid --mode='$MODE'. Expected 'supabase-postgres', 'direct-postgres', or 'gcp-cloudsql'." >&2
     exit 2
     ;;
 esac
@@ -295,8 +302,39 @@ END \$\$;
     echo "  [PLANNED] Grant schema USAGE + table DML + sequence USAGE to '${RUNTIME_ROLE}'"
     echo "  [PLANNED] Set ALTER DEFAULT PRIVILEGES for future migrations"
     echo "  [PLANNED] REVOKE ALL ON control_plane.authorization_context_keys FROM '${RUNTIME_ROLE}', PUBLIC"
+    echo "  [PLANNED] REVOKE ALL ON all 9 internal schemas from PUBLIC, anon, authenticated"
   else
     run_sql_file_or_stdin "$migration_url" "
+DO \$\$
+DECLARE
+  internal_schema TEXT;
+  api_role TEXT;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions') THEN
+    EXECUTE format('GRANT USAGE ON SCHEMA extensions TO %I', '${RUNTIME_ROLE}');
+  END IF;
+
+  FOREACH internal_schema IN ARRAY ARRAY[
+    'attendance', 'billing', 'central_curriculum', 'central_textbooks',
+    'cloud_billing', 'control_plane', 'curriculum_flow', 'production', 'school_finance'
+  ] LOOP
+    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = internal_schema) THEN
+      EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC', internal_schema);
+      EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC', internal_schema);
+      EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC', internal_schema);
+      EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC', internal_schema);
+      FOREACH api_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = api_role) THEN
+          EXECUTE format('REVOKE ALL ON SCHEMA %I FROM %I', internal_schema, api_role);
+          EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I', internal_schema, api_role);
+          EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM %I', internal_schema, api_role);
+          EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA %I FROM %I', internal_schema, api_role);
+        END IF;
+      END LOOP;
+    END IF;
+  END LOOP;
+END \$\$;
+
 GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO ${RUNTIME_ROLE};
@@ -309,7 +347,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum
 REVOKE ALL ON TABLE control_plane.authorization_context_keys FROM PUBLIC;
 REVOKE ALL ON TABLE control_plane.authorization_context_keys FROM ${RUNTIME_ROLE};
 "
-    echo "  [APPLIED] Privileges granted to '${RUNTIME_ROLE}'; control_plane.authorization_context_keys strictly revoked."
+    echo "  [APPLIED] Privileges granted to '${RUNTIME_ROLE}'; authorization_context_keys and internal schemas locked down from PUBLIC/anon/authenticated."
   fi
 
   if [[ "$SEED_NERDC_BASELINE" == "true" && "$ACTION" == "apply" && "$VERIFY_ONLY" != "true" ]]; then
@@ -476,19 +514,54 @@ SELECT
       AND c.relrowsecurity = true
       AND c.relforcerowsecurity = true
   ) ||
+  '|scme_rls=' || (
+    SELECT count(*) FROM pg_tables t
+    JOIN pg_class c ON c.relname = t.tablename
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.schemaname
+    WHERE t.schemaname = 'control_plane'
+      AND t.tablename LIKE 'scme_%'
+      AND c.relrowsecurity = true
+      AND c.relforcerowsecurity = true
+  ) ||
+  '|central_audit_rls=' || (
+    SELECT count(*) FROM pg_tables t
+    JOIN pg_class c ON c.relname = t.tablename
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.schemaname
+    WHERE t.schemaname = 'control_plane'
+      AND t.tablename LIKE 'central_audit_%'
+      AND c.relrowsecurity = true
+      AND c.relforcerowsecurity = true
+  ) ||
+  '|supabase_api_exposure=' || (
+    SELECT count(*)
+    FROM pg_roles r
+    CROSS JOIN unnest(ARRAY[
+      'attendance', 'billing', 'central_curriculum', 'central_textbooks',
+      'cloud_billing', 'control_plane', 'curriculum_flow', 'production', 'school_finance'
+    ]) AS s(schema_name)
+    WHERE r.rolname IN ('anon', 'authenticated')
+      AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = s.schema_name)
+      AND has_schema_privilege(r.rolname, s.schema_name, 'USAGE')
+  ) ||
   '|migrations_applied=' || (SELECT count(*) FROM control_plane.schema_migrations WHERE status = 'applied');
 ")"
 
   echo "  [VERIFIED] Runtime SQL check: ${verification_output}"
 
-  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
+  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|scme_rls=([0-9]+)\|central_audit_rls=([0-9]+)\|supabase_api_exposure=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
     die "Database verification failed security/schema invariants: ${verification_output}"
   local shared_perms_count="${BASH_REMATCH[1]}"
   local csiime_rls_count="${BASH_REMATCH[2]}"
-  local migrations_applied_count="${BASH_REMATCH[3]}"
+  local scme_rls_count="${BASH_REMATCH[3]}"
+  local central_audit_rls_count="${BASH_REMATCH[4]}"
+  local supabase_api_exposure_count="${BASH_REMATCH[5]}"
+  local migrations_applied_count="${BASH_REMATCH[6]}"
   (( shared_perms_count >= 12 )) || die "Expected >= 12 shared permissions, found ${shared_perms_count}"
   (( csiime_rls_count >= 8 )) || die "Expected >= 8 CS-IIME tables with Forced RLS, found ${csiime_rls_count}"
-  (( migrations_applied_count >= 60 )) || die "Expected >= 60 applied migrations, found ${migrations_applied_count}"
+  (( scme_rls_count >= 14 )) || die "Expected >= 14 CS-SCME tables with Forced RLS, found ${scme_rls_count}"
+  (( central_audit_rls_count >= 5 )) || die "Expected >= 5 Central Audit tables with Forced RLS, found ${central_audit_rls_count}"
+  (( supabase_api_exposure_count == 0 )) || die "Expected 0 Supabase anon/authenticated internal schema USAGE grants, found ${supabase_api_exposure_count}"
+  (( migrations_applied_count >= 81 )) || die "Expected >= 81 applied migrations, found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {
@@ -589,10 +662,26 @@ start_cloud_sql_proxy() {
 }
 
 run_direct_postgres_mode() {
-  log "Mode: direct-postgres | Action: ${ACTION} | VerifyOnly: ${VERIFY_ONLY}"
+  log "Mode: ${MODE} | Action: ${ACTION} | VerifyOnly: ${VERIFY_ONLY}"
 
   local migration_url="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
-  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (owner/admin PostgreSQL connection URL) is required in direct-postgres mode."
+  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (direct or Supavisor session-pooled PostgreSQL URL on port 5432) is required in ${MODE} mode."
+
+  CHECK_URL="$migration_url" node -e "
+    try {
+      const u = new URL(process.env.CHECK_URL || '');
+      const port = u.port ? Number(u.port) : 5432;
+      const poolMode = (u.searchParams.get('pool_mode') || '').toLowerCase();
+      const pgbouncer = (u.searchParams.get('pgbouncer') || '').toLowerCase();
+      if (port === 6543 || poolMode === 'transaction' || pgbouncer === 'true') {
+        console.error('FATAL: MIGRATION_DATABASE_URL cannot use Supavisor transaction pooling (port 6543 / pool_mode=transaction). Use direct or Supavisor session mode (port 5432).');
+        process.exit(1);
+      }
+    } catch {
+      console.error('FATAL: MIGRATION_DATABASE_URL is malformed.');
+      process.exit(1);
+    }
+  "
 
   local cp_secret="${CONTROL_PLANE_SECRET:-}"
   if ! validate_control_plane_secret "$cp_secret"; then
@@ -600,7 +689,7 @@ run_direct_postgres_mode() {
       die "CONTROL_PLANE_SECRET (32+ chars, non-default) must be supplied."
     fi
     cp_secret="$(generate_secret)"
-    echo "  [GENERATED] Ephemeral strong CONTROL_PLANE_SECRET generated for direct-postgres provisioning."
+    echo "  [GENERATED] Ephemeral strong CONTROL_PLANE_SECRET generated for ${MODE} provisioning."
   fi
 
   local runtime_pw="${RUNTIME_DB_PASSWORD:-}"
@@ -796,7 +885,7 @@ run_gcp_cloudsql_mode() {
   provision_postgresql_internals "$migration_proxy_url" "$runtime_proxy_url" "$runtime_pw" "$cp_secret"
 }
 
-if [[ "$MODE" == "direct-postgres" ]]; then
+if [[ "$MODE" == "supabase-postgres" || "$MODE" == "direct-postgres" ]]; then
   run_direct_postgres_mode
 else
   run_gcp_cloudsql_mode

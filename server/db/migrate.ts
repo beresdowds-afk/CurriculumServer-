@@ -1,18 +1,19 @@
 import { discoverMigrations, applyMigrations, inspectMigrations } from './migrations';
-import { PostgresRuntime } from './postgres';
+import {
+  PostgresRuntime,
+  buildMigrationEnvironment,
+  readMigrationPostgresConfig
+} from './postgres';
 
-const migrationEnvironment: NodeJS.ProcessEnv = { ...process.env };
-if (migrationEnvironment.MIGRATION_DATABASE_URL) {
-  migrationEnvironment.DATABASE_URL = migrationEnvironment.MIGRATION_DATABASE_URL;
-  for (const name of ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD', 'PGSSLMODE']) {
-    delete migrationEnvironment[name];
-  }
-}
-const migrationRuntime = new PostgresRuntime(migrationEnvironment);
+let migrationRuntime: PostgresRuntime | undefined;
 
 async function main(): Promise<void> {
   const command = process.argv[2] || 'status';
   const dryRun = process.argv.includes('--dry-run');
+  // Validate migration-specific credential separation and reject Supavisor transaction pooler (:6543)
+  readMigrationPostgresConfig(process.env);
+  const migrationEnvironment = buildMigrationEnvironment(process.env);
+  migrationRuntime = new PostgresRuntime(migrationEnvironment);
   const pool = migrationRuntime.getPool();
   const migrations = await discoverMigrations(
     process.env.MIGRATIONS_DIR || `${process.cwd()}/src/db/migrations`
@@ -53,4 +54,4 @@ main()
     console.error(error instanceof Error ? error.message : 'Database migration failed.');
     process.exitCode = 1;
   })
-  .finally(async () => migrationRuntime.close());
+  .finally(async () => migrationRuntime?.close());

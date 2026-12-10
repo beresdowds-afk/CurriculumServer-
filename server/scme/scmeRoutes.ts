@@ -167,26 +167,108 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     };
   };
 
-  // 1. Health & Readiness (non-secret operational probes)
+  // 1. Liveness Probe (minimal unauthenticated probe for Cloud Run; zero IAM/KMS/project metadata)
   router.get('/health', (_req: Request, res: Response) => {
     res.json({
       success: true,
       service: 'curriculum-scme',
       status: 'alive',
-      runtimeServiceAccount: service.config.runtimeServiceAccount,
-      gcpProjectId: service.config.gcpProjectId,
-      gcpRegion: service.config.gcpRegion,
       timestamp: new Date().toISOString()
     });
   });
 
-  router.get('/readiness', (_req: Request, res: Response) => {
-    const report = service.evaluateReadiness();
-    res.status(report.overallStatus === 'not_ready' ? 503 : 200).json({
-      success: true,
-      data: report
-    });
-  });
+  // Protected Readiness & Active IAM Compliance Probe (strictly platform-administrator authenticated)
+  router.get(
+    '/readiness',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeDashboardRead, PLATFORM_PERMISSIONS.scmeAuditRead],
+      'scme_readiness_read',
+      'scme_readiness'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        extractVerifiedPlatformActorContext(req);
+        const report = await service.evaluateReadinessAsync();
+        res.status(report.overallStatus === 'not_ready' ? 503 : 200).json({
+          success: report.overallStatus !== 'not_ready',
+          data: report
+        });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/persistence-health',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeAuditRead, 'scme_persistence_health_read', 'scme_audit'),
+    async (req: Request, res: Response) => {
+      try {
+        extractVerifiedPlatformActorContext(req);
+        const health = await service.getPersistenceHealthAsync();
+        res.json({
+          success: true,
+          data: health
+        });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.get(
+    '/persistence/outbox',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeAuditRead, 'scme_persistence_outbox_read', 'scme_audit'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+        const statuses = rawStatus
+          ? (rawStatus.split(',').map(s => s.trim()).filter(Boolean) as any[])
+          : undefined;
+        const rows = await service.listOutboxEvents(actor, {
+          tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : undefined,
+          status: statuses,
+          limit: req.query.limit ? Number(req.query.limit) : 100
+        });
+        res.json({ success: true, data: rows });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/persistence/recover',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsManage, 'scme_persistence_recover', 'scme_audit'),
+    async (req: Request, res: Response) => {
+      try {
+        extractVerifiedPlatformActorContext(req);
+        const includeQuarantined = req.body?.includeQuarantined !== false;
+        const result = await service.recoverPendingPersistence({ includeQuarantined });
+        res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/persistence/outbox/purge',
+    requireScmePermission(PLATFORM_PERMISSIONS.scmeCredentialsManage, 'scme_persistence_outbox_purge', 'scme_audit'),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const result = await service.purgeExpiredDeliveredOutbox(actor, {
+          archiveReference: typeof req.body?.archiveReference === 'string' ? req.body.archiveReference.trim() : null,
+          limit: req.body?.limit ? Number(req.body.limit) : 1000
+        });
+        res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
 
   // 1b. SCME Dashboard (granular scme.dashboard.read permission)
   router.get(
@@ -279,8 +361,31 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
-        const result = await service.validateCredential(req.params.id, actor);
+        const result = await service.validateCredential(req.params.id, actor, undefined, {
+          verifyIamPolicy: req.body?.verifyIamPolicy === true
+        });
         res.json({ success: true, data: result });
+      } catch (err) {
+        handleScmeError(res, err, req);
+      }
+    }
+  );
+
+  router.post(
+    '/credentials/:id/verify-iam',
+    requireScmePermission(
+      [PLATFORM_PERMISSIONS.scmeCredentialsRead, PLATFORM_PERMISSIONS.scmeAuditRead],
+      'scme_credential_verify_iam',
+      'scme_iam_verification'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const actor = extractVerifiedPlatformActorContext(req);
+        const report = await service.verifyCredentialIamCompliance(req.params.id, actor);
+        res.status(report.iamVerified && report.compliant ? 200 : 409).json({
+          success: report.iamVerified && report.compliant,
+          data: report
+        });
       } catch (err) {
         handleScmeError(res, err, req);
       }
@@ -632,7 +737,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
-        const approval = service.issueApproval(
+        const approval = await service.issueApprovalDurable(
           {
             requesterId: String(req.body?.requesterId || ''),
             operationType: String(req.body?.operationType || '') as
@@ -652,7 +757,6 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
           },
           actor
         );
-        await service.flushPersistence();
         res.status(201).json({ success: true, data: approval });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -697,8 +801,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
-        const record = service.registerIntegration(req.body, actor);
-        await service.flushPersistence();
+        const record = await service.registerIntegrationDurable(req.body, actor);
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -729,8 +832,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
-        const record = service.createAccessPolicy(req.body, actor, req.body?.piamApproval);
-        await service.flushPersistence();
+        const record = await service.createAccessPolicyDurable(req.body, actor, req.body?.piamApproval);
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);
@@ -761,8 +863,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
     async (req: Request, res: Response) => {
       try {
         const actor = extractVerifiedPlatformActorContext(req);
-        const record = service.createRotationPolicy(req.body, actor, req.body?.piamApproval);
-        await service.flushPersistence();
+        const record = await service.createRotationPolicyDurable(req.body, actor, req.body?.piamApproval);
         res.status(201).json({ success: true, data: record });
       } catch (err) {
         handleScmeError(res, err, req);

@@ -388,5 +388,35 @@
       "jobId": "job_123"
     },
     "callCount": 2
+  },
+  "idemp_audit_test_1796819881046": {
+    "createdAt": "2026-12-09T12:38:01.046Z",
+    "resultPayload": {
+      "job": "run_1"
+    },
+    "callCount": 2
+  },
+  "idemp_test_1796819881062": {
+    "createdAt": "2026-12-09T12:38:01.062Z",
+    "resultPayload": {
+      "jobStatus": "provisioning",
+      "jobId": "job_123"
+    },
+    "callCount": 2
+  },
+  "idemp_audit_test_1796820005038": {
+    "createdAt": "2026-12-09T12:40:05.039Z",
+    "resultPayload": {
+      "job": "run_1"
+    },
+    "callCount": 2
+  },
+  "idemp_test_1796820005059": {
+    "createdAt": "2026-12-09T12:40:05.059Z",
+    "resultPayload": {
+      "jobStatus": "provisioning",
+      "jobId": "job_123"
+    },
+    "callCount": 2
   }
 }

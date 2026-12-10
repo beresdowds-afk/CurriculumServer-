@@ -15,7 +15,7 @@ spec:
         autoscaling.knative.dev/maxScale: "20"
         run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/startup-cpu-boost: "true"
-        run.googleapis.com/cloudsql-instances: curious-subject-477114-e4:europe-west1:curriculum-postgres-prod
+        # Central production database is Supabase PostgreSQL over TLS (no Cloud SQL attachment required).
     spec:
       containerConcurrency: 80
       timeoutSeconds: 300
@@ -60,15 +60,22 @@ spec:
               value: "curious-subject-477114-e4"
             - name: GCP_REGION
               value: "europe-west1"
+            - name: DATABASE_PROVIDER
+              value: "supabase_postgres"
+            - name: DATABASE_POOL_MODE
+              value: "supavisor_transaction"
+            - name: PGSSLMODE
+              value: "verify-full"
             - name: PG_POOL_MAX
               value: "4"
             - name: CSTAME_COORDINATOR_BACKEND
               value: "postgresql"
             - name: CSTAME_REQUIRE_DISTRIBUTED_COORDINATOR
               value: "true"
-            - name: CSTAME_CLOUD_SQL_MAX_CONNECTIONS
+            # Confirm CSTAME_DB_MAX_CONNECTIONS against the selected Supabase plan / Supavisor pooler limits before launch.
+            - name: CSTAME_DB_MAX_CONNECTIONS
               value: "100"
-            - name: CSTAME_CLOUD_SQL_RESERVED_HEADROOM
+            - name: CSTAME_DB_RESERVED_HEADROOM
               value: "15"
             - name: CSTAME_UNIFIED_BACKEND_MAX_INSTANCES
               value: "20"

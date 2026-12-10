@@ -174,6 +174,42 @@ export async function withControlPlaneTransaction<T>(
   });
 }
 
+/**
+ * Applies a transaction-local HMAC-signed control-plane authorization context
+ * (`set_config(..., true)`) on an active transaction client so internal platform
+ * control-plane repositories (CS-SCME, central audit ledger, signing key governance)
+ * satisfy PostgreSQL FORCE ROW LEVEL SECURITY under the restricted non-owner
+ * `curriculum_runtime` role on Supabase PostgreSQL and Supavisor transaction pooling.
+ *
+ * Fails closed in production if `CONTROL_PLANE_SECRET` is missing or weak.
+ */
+export async function applyControlPlaneContextIfConfigured(
+  client: DatabaseClient,
+  actor = 'platform-control-plane-service'
+): Promise<boolean> {
+  const secret = process.env.CONTROL_PLANE_SECRET || '';
+  const hasSecureSecret =
+    secret.length >= 32 &&
+    secret !== 'default_insecure_secret' &&
+    secret !== 'dev_insecure_fallback_secret_curriculum_server_2026_secure';
+
+  if (!hasSecureSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Secure database authorization context signing is not configured.');
+    }
+    return false;
+  }
+
+  await setTenantContext(client, {
+    kind: 'control_plane',
+    tenantId: '',
+    actor,
+    sessionId: '',
+    role: 'super_admin'
+  });
+  return true;
+}
+
 export async function withTenantLoginTransaction<T>(
   pool: DatabasePool,
   tenantId: string,

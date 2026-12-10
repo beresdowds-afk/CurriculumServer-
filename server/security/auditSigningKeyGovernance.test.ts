@@ -114,7 +114,7 @@ class AuditGovernanceTestPool implements DatabasePool {
   private exec(sql: string, params: unknown[] = []): QueryResult<any> {
     const q = sql.replace(/\s+/g, ' ').trim();
 
-    if (/^BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock/i.test(q)) {
+    if (/^BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock/i.test(q) || q.includes('set_config(')) {
       return { rows: [], rowCount: 0, command: 'OK', oid: 0, fields: [] };
     }
     if (/^INSERT INTO control_plane\.central_audit_chain_head/i.test(q)) {

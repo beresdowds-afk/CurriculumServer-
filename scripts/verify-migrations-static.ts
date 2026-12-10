@@ -10,7 +10,7 @@ async function main() {
   }
 
   const migrations = await discoverMigrations(migrationsDir);
-  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64];
+  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
   if (missing.length > 0) {
@@ -32,6 +32,23 @@ async function main() {
       console.error(`Static migration validation failed: ${m.name} contains nested BEGIN; (runner already manages transactions)`);
       process.exit(1);
     }
+    if (m.version >= 75) {
+      const executableSql = m.sql
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/--[^\n]*/g, ' ');
+      if (/\b(?:cloudsql|ALTER\s+SYSTEM|CREATE\s+TABLESPACE|SUPERUSER)\b/i.test(executableSql)) {
+        console.error(
+          `Static migration validation failed: ${m.name} contains Cloud SQL or superuser-only syntax incompatible with Supabase PostgreSQL`
+        );
+        process.exit(1);
+      }
+      if (/\bpublic\.hmac\s*\(/i.test(executableSql)) {
+        console.error(
+          `Static migration validation failed: ${m.name} hardcodes public.hmac(); use unqualified hmac() with extensions in search_path for Supabase PostgreSQL compatibility`
+        );
+        process.exit(1);
+      }
+    }
   }
 
   console.log(
@@ -43,7 +60,8 @@ async function main() {
         highestVersion: local.highestVersion,
         migration060Present: local.migration060Present,
         migration060Checksum: local.migration060Checksum,
-        requiredVersionsVerified: requiredVersions
+        requiredVersionsVerified: requiredVersions,
+        supabaseCompatible: true
       },
       null,
       2

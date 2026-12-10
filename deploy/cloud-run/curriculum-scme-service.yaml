@@ -17,7 +17,7 @@ spec:
         autoscaling.knative.dev/maxScale: "6"
         run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/startup-cpu-boost: "true"
-        run.googleapis.com/cloudsql-instances: curious-subject-477114-e4:europe-west1:curriculum-postgres-prod
+        # Central production database is Supabase PostgreSQL over TLS (no Cloud SQL attachment required).
     spec:
       containerConcurrency: 40
       timeoutSeconds: 120
@@ -62,12 +62,22 @@ spec:
               value: "https://curriculum-scme-797788066041.europe-west1.run.app"
             - name: SCME_SECRET_MANAGER_ENABLED
               value: "true"
+            - name: SCME_ENFORCE_IAM_VERIFICATION
+              value: "true"
+            - name: SCME_HYDRATION_TIMEOUT_MS
+              value: "15000"
             - name: SCME_KMS_KEY_RESOURCE
               value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key"
             - name: SCME_DEFAULT_LEASE_SECONDS
               value: "300"
             - name: SCME_MAX_LEASE_SECONDS
               value: "900"
+            - name: DATABASE_PROVIDER
+              value: "supabase_postgres"
+            - name: DATABASE_POOL_MODE
+              value: "supavisor_transaction"
+            - name: PGSSLMODE
+              value: "verify-full"
             - name: PG_POOL_MAX
               value: "3"
             - name: DATABASE_URL

@@ -43,6 +43,105 @@ export interface SecretManagerIamBinding {
   members: string[];
 }
 
+export interface SecretManagerIamVerificationReport {
+  resourceName: string;
+  projectId: string;
+  reachable: boolean;
+  iamVerified: boolean;
+  compliant: boolean;
+  checkedMembers: string[];
+  unexpectedMembers: string[];
+  prohibitedRoleBindings: string[];
+  publicAccessDetected: boolean;
+  bindings: SecretManagerIamBinding[];
+  summary: string;
+  errorCode?: string;
+}
+
+export interface SecretManagerReachabilityReport {
+  reachable: boolean;
+  projectId: string | null;
+  statusCode?: number;
+  detail: string;
+}
+
+export const PROHIBITED_RUNTIME_SECRET_ROLES: ReadonlySet<string> = new Set([
+  'roles/owner',
+  'roles/editor',
+  'roles/secretmanager.admin',
+  'roles/iam.securityAdmin',
+  'roles/resourcemanager.projectIamAdmin'
+]);
+
+export const PUBLIC_IAM_PRINCIPALS: ReadonlySet<string> = new Set([
+  'allUsers',
+  'allAuthenticatedUsers'
+]);
+
+export function evaluateIamBindingsLeastPrivilege(
+  resourceName: string,
+  projectId: string,
+  bindings: SecretManagerIamBinding[],
+  allowedMembers: readonly string[]
+): SecretManagerIamVerificationReport {
+  const allowedSet = new Set(
+    allowedMembers
+      .map(m => m.trim())
+      .filter(Boolean)
+      .map(m => (m.includes(':') ? m : `serviceAccount:${m}`))
+  );
+  const unexpectedMembers: string[] = [];
+  const prohibitedRoleBindings: string[] = [];
+  let publicAccessDetected = false;
+
+  for (const binding of bindings) {
+    const isProhibitedRole = PROHIBITED_RUNTIME_SECRET_ROLES.has(binding.role);
+    for (const member of binding.members) {
+      if (PUBLIC_IAM_PRINCIPALS.has(member)) {
+        publicAccessDetected = true;
+        unexpectedMembers.push(`${binding.role}:${member}`);
+        continue;
+      }
+      if (isProhibitedRole) {
+        prohibitedRoleBindings.push(`${binding.role}:${member}`);
+      }
+      if (allowedSet.size > 0 && !allowedSet.has(member)) {
+        unexpectedMembers.push(`${binding.role}:${member}`);
+      }
+    }
+  }
+
+  const compliant =
+    !publicAccessDetected &&
+    prohibitedRoleBindings.length === 0 &&
+    unexpectedMembers.length === 0;
+
+  const issues: string[] = [];
+  if (publicAccessDetected) issues.push('public principal binding detected');
+  if (prohibitedRoleBindings.length > 0) {
+    issues.push(`${prohibitedRoleBindings.length} overly broad role binding(s)`);
+  }
+  if (unexpectedMembers.length > 0) {
+    issues.push(`${unexpectedMembers.length} unexpected IAM member binding(s)`);
+  }
+
+  return {
+    resourceName,
+    projectId,
+    reachable: true,
+    iamVerified: true,
+    compliant,
+    checkedMembers: Array.from(allowedSet),
+    unexpectedMembers,
+    prohibitedRoleBindings,
+    publicAccessDetected,
+    bindings,
+    summary: compliant
+      ? `Least-privilege IAM policy verified for '${resourceName}' (${bindings.length} binding(s)).`
+      : `Least-privilege IAM violation on '${resourceName}': ${issues.join('; ')}.`
+  };
+}
+
 export interface ScmeSecretManagerClient extends SecretManager {
   readonly projectId: string;
   registerSecret(secretId: string, labels?: Record<string, string>): Promise<SecretManagerSecretMetadata>;
@@ -59,6 +158,11 @@ export interface ScmeSecretManagerClient extends SecretManager {
     secretName: string,
     allowedMembers: readonly string[]
   ): Promise<{ compliant: boolean; unexpectedMembers: string[]; bindings: SecretManagerIamBinding[] }>;
+  verifySecretIamCompliance(
+    secretName: string,
+    allowedMembers: readonly string[]
+  ): Promise<SecretManagerIamVerificationReport>;
+  verifyServiceReachability(): Promise<SecretManagerReachabilityReport>;
 }
 
 const PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
@@ -410,21 +514,73 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
     secretName: string,
     allowedMembers: readonly string[]
   ): Promise<{ compliant: boolean; unexpectedMembers: string[]; bindings: SecretManagerIamBinding[] }> {
-    const bindings = await this.getIamPolicy(secretName);
-    const allowedSet = new Set(allowedMembers);
-    const unexpectedMembers: string[] = [];
-    for (const binding of bindings) {
-      for (const member of binding.members) {
-        if (!allowedSet.has(member)) {
-          unexpectedMembers.push(`${binding.role}:${member}`);
-        }
-      }
-    }
+    const report = await this.verifySecretIamCompliance(secretName, allowedMembers);
     return {
-      compliant: unexpectedMembers.length === 0,
-      unexpectedMembers,
-      bindings
+      compliant: report.compliant,
+      unexpectedMembers: [...report.unexpectedMembers, ...report.prohibitedRoleBindings],
+      bindings: report.bindings
     };
+  }
+
+  async verifySecretIamCompliance(
+    secretName: string,
+    allowedMembers: readonly string[]
+  ): Promise<SecretManagerIamVerificationReport> {
+    try {
+      this.assertProjectScopedName(secretName);
+      const bindings = await this.getIamPolicy(secretName);
+      return evaluateIamBindingsLeastPrivilege(secretName, this.projectId, bindings, allowedMembers);
+    } catch (err) {
+      const code = err instanceof ScmeError ? err.code : 'SCME_IAM_VERIFICATION_FAILED';
+      const status = err instanceof ScmeError ? err.statusCode : 503;
+      return {
+        resourceName: secretName,
+        projectId: this.projectId,
+        reachable: status !== 503,
+        iamVerified: false,
+        compliant: false,
+        checkedMembers: [...allowedMembers],
+        unexpectedMembers: [],
+        prohibitedRoleBindings: [],
+        publicAccessDetected: false,
+        bindings: [],
+        summary: `Secret Manager IAM verification failed closed (${code}, HTTP ${status}).`,
+        errorCode: code
+      };
+    }
+  }
+
+  async verifyServiceReachability(): Promise<SecretManagerReachabilityReport> {
+    try {
+      const token = await this.tokens.getAccessToken();
+      const response = await this.executeProviderFetch(
+        'verifyServiceReachability',
+        `https://secretmanager.googleapis.com/v1/projects/${this.projectId}/secrets?pageSize=1`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (response.ok) {
+        return {
+          reachable: true,
+          projectId: this.projectId,
+          statusCode: response.status,
+          detail: `Secret Manager API reachable for project '${this.projectId}'.`
+        };
+      }
+      return {
+        reachable: false,
+        projectId: this.projectId,
+        statusCode: response.status,
+        detail: `Secret Manager API returned HTTP ${response.status} during reachability verification.`
+      };
+    } catch (err) {
+      const statusCode = err instanceof ScmeError ? err.statusCode : 503;
+      return {
+        reachable: false,
+        projectId: this.projectId,
+        statusCode,
+        detail: 'Secret Manager API unreachable or runtime workload identity token unavailable.'
+      };
+    }
   }
 }
 
@@ -481,6 +637,33 @@ export class UnconfiguredScmeSecretManagerAdapter implements ScmeSecretManagerCl
   }> {
     return this.failClosed('verifyLeastPrivilegeIam');
   }
+  async verifySecretIamCompliance(
+    secretName: string,
+    allowedMembers: readonly string[]
+  ): Promise<SecretManagerIamVerificationReport> {
+    return {
+      resourceName: secretName,
+      projectId: '',
+      reachable: false,
+      iamVerified: false,
+      compliant: false,
+      checkedMembers: [...allowedMembers],
+      unexpectedMembers: [],
+      prohibitedRoleBindings: [],
+      publicAccessDetected: false,
+      bindings: [],
+      summary: 'Google Secret Manager is not configured (set SCME_GCP_PROJECT_ID and SCME_SECRET_MANAGER_ENABLED=true).',
+      errorCode: 'SCME_CONFIGURATION_INVALID'
+    };
+  }
+  async verifyServiceReachability(): Promise<SecretManagerReachabilityReport> {
+    return {
+      reachable: false,
+      projectId: null,
+      statusCode: 503,
+      detail: 'Google Secret Manager adapter is not configured in this runtime.'
+    };
+  }
 }
 
 /**
@@ -492,6 +675,8 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   private readonly secrets = new Map<string, SecretManagerSecretMetadata>();
   private readonly versions = new Map<string, Array<{ meta: SecretManagerVersionMetadata; payload: string | null }>>();
   private readonly iamPolicies = new Map<string, SecretManagerIamBinding[]>();
+  private reachabilityFailure: SecretManagerReachabilityReport | null = null;
+  private iamPolicyError: ScmeError | null = null;
 
   constructor(projectId: string) {
     if (!PROJECT_ID_RE.test(projectId)) {
@@ -502,6 +687,14 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
 
   setIamPolicyForTest(secretName: string, bindings: SecretManagerIamBinding[]): void {
     this.iamPolicies.set(secretName, bindings);
+  }
+
+  setReachabilityFailureForTest(failure: SecretManagerReachabilityReport | null): void {
+    this.reachabilityFailure = failure;
+  }
+
+  setIamPolicyErrorForTest(err: ScmeError | null): void {
+    this.iamPolicyError = err;
   }
 
   async registerSecret(
@@ -628,6 +821,12 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   }
 
   async getIamPolicy(secretName: string): Promise<SecretManagerIamBinding[]> {
+    if (!secretName.startsWith(`projects/${this.projectId}/secrets/`)) {
+      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cross-project IAM lookup rejected.', 403);
+    }
+    if (this.iamPolicyError) {
+      throw this.iamPolicyError;
+    }
     return (this.iamPolicies.get(secretName) || []).map(b => ({ role: b.role, members: [...b.members] }));
   }
 
@@ -635,20 +834,66 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
     secretName: string,
     allowedMembers: readonly string[]
   ): Promise<{ compliant: boolean; unexpectedMembers: string[]; bindings: SecretManagerIamBinding[] }> {
-    const bindings = await this.getIamPolicy(secretName);
-    const allowedSet = new Set(allowedMembers);
-    const unexpectedMembers: string[] = [];
-    for (const binding of bindings) {
-      for (const member of binding.members) {
-        if (!allowedSet.has(member)) {
-          unexpectedMembers.push(`${binding.role}:${member}`);
-        }
-      }
+    const report = await this.verifySecretIamCompliance(secretName, allowedMembers);
+    return {
+      compliant: report.compliant,
+      unexpectedMembers: [...report.unexpectedMembers, ...report.prohibitedRoleBindings],
+      bindings: report.bindings
+    };
+  }
+
+  async verifySecretIamCompliance(
+    secretName: string,
+    allowedMembers: readonly string[]
+  ): Promise<SecretManagerIamVerificationReport> {
+    if (this.reachabilityFailure && !this.reachabilityFailure.reachable) {
+      return {
+        resourceName: secretName,
+        projectId: this.projectId,
+        reachable: false,
+        iamVerified: false,
+        compliant: false,
+        checkedMembers: [...allowedMembers],
+        unexpectedMembers: [],
+        prohibitedRoleBindings: [],
+        publicAccessDetected: false,
+        bindings: [],
+        summary: this.reachabilityFailure.detail,
+        errorCode: 'SCME_SECRET_MANAGER_ERROR'
+      };
+    }
+    try {
+      const bindings = await this.getIamPolicy(secretName);
+      return evaluateIamBindingsLeastPrivilege(secretName, this.projectId, bindings, allowedMembers);
+    } catch (err) {
+      const code = err instanceof ScmeError ? err.code : 'SCME_IAM_VERIFICATION_FAILED';
+      const status = err instanceof ScmeError ? err.statusCode : 503;
+      return {
+        resourceName: secretName,
+        projectId: this.projectId,
+        reachable: status !== 503,
+        iamVerified: false,
+        compliant: false,
+        checkedMembers: [...allowedMembers],
+        unexpectedMembers: [],
+        prohibitedRoleBindings: [],
+        publicAccessDetected: false,
+        bindings: [],
+        summary: `Secret Manager IAM verification failed closed (${code}, HTTP ${status}).`,
+        errorCode: code
+      };
+    }
+  }
+
+  async verifyServiceReachability(): Promise<SecretManagerReachabilityReport> {
+    if (this.reachabilityFailure) {
+      return { ...this.reachabilityFailure };
     }
     return {
-      compliant: unexpectedMembers.length === 0,
-      unexpectedMembers,
-      bindings
+      reachable: true,
+      projectId: this.projectId,
+      statusCode: 200,
+      detail: `In-memory Secret Manager adapter reachable for project '${this.projectId}'.`
     };
   }
 }

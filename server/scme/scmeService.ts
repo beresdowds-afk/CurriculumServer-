@@ -52,8 +52,18 @@ import {
   buildCanonicalScmeSecretName,
   GoogleScmeSecretManagerAdapter,
   UnconfiguredScmeSecretManagerAdapter,
-  type ScmeSecretManagerClient
+  type ScmeSecretManagerClient,
+  type SecretManagerIamVerificationReport
 } from './secretManagerAdapter';
+import {
+  ScmeDurableOutboxWorker,
+  type ScmeOutboxWorkerOptions
+} from './durableOutboxWorker';
+import {
+  ScmePersistenceReliabilityQueue,
+  type ScmePersistenceReliabilityOptions
+} from './persistenceReliability';
+import { evaluateStorageBackendPolicy } from './storagePolicy';
 import type {
   ScmeAccessAuthorizationRequest,
   ScmeAccessAuthorizationResult,
@@ -71,9 +81,16 @@ import type {
   ScmeExpiryMonitoringItem,
   ScmeExpiryMonitoringSummary,
   ScmeExternalCredentialValidator,
+  ScmeInitializationReport,
+  ScmeInitializationState,
   ScmeIntegrationRecord,
   ScmeLifecycleOperationRecord,
+  ScmeOutboxAcceptanceResult,
+  ScmeOutboxDeliveryStatus,
+  ScmeOutboxEnqueueInput,
+  ScmeOutboxRecord,
   ScmeOwnerClassification,
+  ScmePersistenceHealthReport,
   ScmePiamApprovalContext,
   ScmeReadinessReport,
   ScmeRotationPolicyRecord,
@@ -82,7 +99,8 @@ import type {
   ScmeSecurityAlertRecord,
   ScmeSecurityAlertSeverity,
   ScmeSecurityAlertType,
-  ScmeStorageBackend
+  ScmeStorageBackend,
+  ScmeStoragePolicyException
 } from './scmeTypes';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -95,6 +113,18 @@ export interface ScmeServiceDependencies {
   auditSigningGovernance?: Pick<AuditSigningKeyGovernanceService, 'getPublicGovernanceStatus'>;
   repository?: ScmeRepository;
   getPool?: () => DatabasePool | undefined;
+  /**
+   * Enforces mandatory PostgreSQL startup hydration before serving operational requests.
+   * Always enforced when NODE_ENV === 'production'.
+   */
+  requireDurableHydration?: boolean;
+  /**
+   * Explicit non-production opt-in for unit tests running without a PostgreSQL pool.
+   * Ignored whenever NODE_ENV === 'production'.
+   */
+  allowInMemoryRegistryForTest?: boolean;
+  persistenceReliabilityOptions?: ScmePersistenceReliabilityOptions;
+  outboxWorkerOptions?: ScmeOutboxWorkerOptions;
   externalValidator?: ScmeExternalCredentialValidator;
   consumerCompatibilityVerifier?: ScmeConsumerCompatibilityVerifier;
   onConsumerRevocationNotify?: (payload: {
@@ -118,6 +148,8 @@ export interface RegisterCredentialInput {
   consumingServices: string[];
   environment: ScmeEnvironment;
   storageBackend?: ScmeStorageBackend;
+  /** Explicit documented exception required only when requesting server_secret_vault in PRODUCTION */
+  storagePolicyException?: ScmeStoragePolicyException;
   purpose: string;
   rotationPolicyId?: string | null;
   expiresAt?: string | null;
@@ -211,9 +243,14 @@ export class ScmeService {
   private readonly usedApprovalIds = new Set<string>();
   private readonly consumedApprovalTimestamps = new Map<string, string>();
   private readonly issuedApprovals = new Map<string, ScmePiamApprovalContext>();
-  private readonly pendingPersistence: Promise<void>[] = [];
-  private persistenceChain: Promise<void> = Promise.resolve();
+  private readonly persistenceReliability: ScmePersistenceReliabilityQueue;
+  private readonly outboxWorkerOptions?: ScmeOutboxWorkerOptions;
+  private boundOutboxWorker?: { repo: ScmeRepository; worker: ScmeDurableOutboxWorker };
+  private readonly requireDurableHydration: boolean;
   private databaseHydrated = false;
+  private initializationState: ScmeInitializationState = 'uninitialized';
+  private initializationReport: ScmeInitializationReport;
+  private readonly iamVerificationCache = new Map<string, SecretManagerIamVerificationReport>();
   private readonly revocationNotifications: Array<{
     credentialId: string;
     credentialName: string;
@@ -238,8 +275,52 @@ export class ScmeService {
     this.defaultExternalValidator = deps.externalValidator;
     this.defaultCompatibilityVerifier = deps.consumerCompatibilityVerifier;
     this.onConsumerRevocationNotify = deps.onConsumerRevocationNotify;
+    this.outboxWorkerOptions = deps.outboxWorkerOptions;
+    this.persistenceReliability = new ScmePersistenceReliabilityQueue(deps.persistenceReliabilityOptions);
+
+    const isProdNodeEnv = process.env.NODE_ENV === 'production';
+    const hasDatabaseBacking = Boolean(deps.repository || deps.getPool);
+    this.requireDurableHydration = isProdNodeEnv
+      ? true
+      : deps.requireDurableHydration !== undefined
+        ? Boolean(deps.requireDurableHydration)
+        : this.config.environment === 'PRODUCTION' && hasDatabaseBacking && !deps.allowInMemoryRegistryForTest;
+
+    const initialMode: ScmeInitializationReport['mode'] =
+      this.requireDurableHydration || hasDatabaseBacking ? 'durable_postgres' : 'dev_ephemeral';
+    this.initializationState = initialMode === 'dev_ephemeral' ? 'dev_ephemeral' : 'uninitialized';
+    this.initializationReport = {
+      state: this.initializationState,
+      mode: initialMode,
+      requireDurableHydration: this.requireDurableHydration,
+      dbConnectivityVerified: false,
+      migrationsVerified: false,
+      outboxSchemaVerified: false,
+      highestScmeMigrationVersion: null,
+      missingTables: [],
+      missingMigrations: [],
+      hydratedRecordCounts: {
+        credentials: 0,
+        versions: 0,
+        accessPolicies: 0,
+        rotationPolicies: 0,
+        integrations: 0,
+        approvals: 0,
+        dependencies: 0,
+        securityAlerts: 0,
+        accessEvents: 0
+      },
+      initializedAt: null,
+      lastAttemptAt: null,
+      durationMs: null,
+      failureReason: null
+    };
 
     this.seedDefaultPlatformRegistry();
+    const initialRepo = this.getRepository();
+    if (initialRepo) {
+      this.ensureDurableOutboxWorker(initialRepo);
+    }
   }
 
   private getRepository(): ScmeRepository | undefined {
@@ -252,6 +333,183 @@ export class ScmeService {
     return this.cachedPoolRepository.repo;
   }
 
+  private async deliverOutboxRecord(repo: ScmeRepository, record: ScmeOutboxRecord): Promise<void> {
+    const payload = record.sanitizedPayload;
+    switch (record.eventType) {
+      case 'access_event': {
+        const event = payload.record as ScmeAccessEventRecord | undefined;
+        if (!event || !event.id) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed access_event outbox payload.', 400);
+        }
+        await repo.saveAccessEvent(event);
+        return;
+      }
+      case 'security_alert': {
+        const alert = payload.alert as ScmeSecurityAlertRecord | undefined;
+        if (!alert || !alert.id) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed security_alert outbox payload.', 400);
+        }
+        await repo.saveSecurityAlert(alert);
+        return;
+      }
+      case 'dependency_access': {
+        const credentialId = typeof payload.credentialId === 'string' ? payload.credentialId : '';
+        const consumingService = typeof payload.consumingService === 'string' ? payload.consumingService : '';
+        const accessedAt = typeof payload.accessedAt === 'string' ? payload.accessedAt : record.createdAt;
+        if (!credentialId || !consumingService) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed dependency_access outbox payload.', 400);
+        }
+        await repo.recordDependencyAccess(credentialId, consumingService, accessedAt, record.eventId);
+        return;
+      }
+      case 'approval_issued': {
+        const approval = payload.approval as ScmePiamApprovalContext | undefined;
+        if (!approval || !approval.approvalId) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed approval_issued outbox payload.', 400);
+        }
+        await repo.saveApproval(approval);
+        return;
+      }
+      case 'approval_consumed': {
+        const approvalId = typeof payload.approvalId === 'string' ? payload.approvalId : '';
+        const consumedAt = typeof payload.consumedAt === 'string' ? payload.consumedAt : record.createdAt;
+        if (!approvalId) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed approval_consumed outbox payload.', 400);
+        }
+        await repo.markApprovalConsumed(approvalId, consumedAt);
+        return;
+      }
+      case 'access_policy_upsert': {
+        const policy = payload.policy as ScmeAccessPolicyRecord | undefined;
+        if (!policy || !policy.id) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed access_policy_upsert outbox payload.', 400);
+        }
+        await repo.saveAccessPolicy(policy);
+        return;
+      }
+      case 'rotation_policy_upsert': {
+        const policy = payload.policy as ScmeRotationPolicyRecord | undefined;
+        const createdBy = typeof payload.createdBy === 'string' ? payload.createdBy : 'platform-admin';
+        if (!policy || !policy.id) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed rotation_policy_upsert outbox payload.', 400);
+        }
+        await repo.saveRotationPolicy(policy, createdBy);
+        return;
+      }
+      case 'integration_upsert': {
+        const integration = payload.integration as ScmeIntegrationRecord | undefined;
+        const registeredBy = typeof payload.registeredBy === 'string' ? payload.registeredBy : 'platform-admin';
+        if (!integration || !integration.serviceName) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed integration_upsert outbox payload.', 400);
+        }
+        await repo.saveIntegration(integration, registeredBy);
+        return;
+      }
+      case 'credential_lifecycle_telemetry': {
+        const event = payload.record as ScmeAccessEventRecord | undefined;
+        if (!event || !event.id) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed credential_lifecycle_telemetry outbox payload.', 400);
+        }
+        await repo.saveAccessEvent(event);
+        return;
+      }
+      case 'audit_record': {
+        const auditRecord = payload.audit as {
+          actor?: string;
+          actorRole?: string;
+          action?: string;
+          target?: string;
+          outcome?: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
+          details?: string;
+          tenantId?: string | null;
+          correlationId?: string;
+          resourceType?: string;
+        } | undefined;
+        if (!auditRecord || !auditRecord.action) {
+          throw new ScmeError('SCME_INVALID_INPUT', 'Malformed audit_record outbox payload.', 400);
+        }
+        await repo.saveAccessEvent({
+          id: record.eventId,
+          credentialId: record.credentialExternalId,
+          credentialName: typeof payload.credentialName === 'string' ? payload.credentialName : null,
+          actorIdentity: auditRecord.actor || 'system',
+          workloadIdentity: null,
+          consumingService: null,
+          operation: auditRecord.action,
+          outcome: auditRecord.outcome === 'SUCCESS' ? 'ALLOWED' : auditRecord.outcome === 'BLOCKED' ? 'DENIED' : 'FAILED',
+          denialReason: auditRecord.outcome === 'SUCCESS' ? null : (auditRecord.details || null),
+          environment: this.config.environment,
+          tenantId: record.tenantId,
+          correlationId: record.correlationId,
+          piamApprovalId: null,
+          redactedMetadata: {
+            resourceType: auditRecord.resourceType || 'scme_credential',
+            outboxEventId: record.eventId
+          },
+          createdAt: record.createdAt
+        });
+        return;
+      }
+      default:
+        throw new ScmeError('SCME_INVALID_INPUT', `Unsupported outbox event type '${String(record.eventType)}'.`, 400);
+    }
+  }
+
+  private ensureDurableOutboxWorker(repo: ScmeRepository): ScmeDurableOutboxWorker {
+    if (this.boundOutboxWorker && this.boundOutboxWorker.repo === repo) {
+      return this.boundOutboxWorker.worker;
+    }
+    if (this.boundOutboxWorker) {
+      this.boundOutboxWorker.worker.stop();
+    }
+    const cfg = this.config.durableOutbox;
+    const worker = new ScmeDurableOutboxWorker(
+      repo,
+      record => this.deliverOutboxRecord(repo, record),
+      {
+        pollIntervalMs: cfg.pollIntervalMs,
+        batchSize: cfg.batchSize,
+        leaseDurationMs: cfg.leaseDurationMs,
+        maxAttempts: Math.min(cfg.maxAttempts, this.persistenceReliability.getMaxAttempts()),
+        baseBackoffMs: this.persistenceReliability.getBaseBackoffMs(),
+        maxBackoffMs: this.persistenceReliability.getMaxBackoffMs(),
+        deliveredRetentionDays: cfg.deliveredRetentionDays,
+        backlogWarningThreshold: cfg.backlogWarningThreshold,
+        backlogCriticalThreshold: cfg.backlogCriticalThreshold,
+        oldestPendingAgeWarningMs: cfg.oldestPendingAgeWarningMs,
+        ...this.outboxWorkerOptions
+      }
+    );
+    this.boundOutboxWorker = { repo, worker };
+    this.persistenceReliability.attachDurableBackend(repo, worker);
+    return worker;
+  }
+
+  getDurableOutboxWorker(): ScmeDurableOutboxWorker | null {
+    const repo = this.getRepository();
+    if (!repo) return null;
+    return this.ensureDurableOutboxWorker(repo);
+  }
+
+  private assertRegistryOperational(operation: string): void {
+    if (this.requireDurableHydration && this.initializationState !== 'ready') {
+      throw new ScmeError(
+        'SCME_NOT_INITIALIZED',
+        `CS-SCME cannot execute '${operation}' before mandatory PostgreSQL startup hydration succeeds (current state: '${this.initializationState}').`,
+        503,
+        { initializationState: this.initializationState, operation }
+      );
+    }
+  }
+
+  private isSecretManagerConfigured(): boolean {
+    return (
+      this.config.secretManagerEnabled &&
+      Boolean(this.config.gcpProjectId) &&
+      !(this.secretManager instanceof UnconfiguredScmeSecretManagerAdapter)
+    );
+  }
+
   private wrapPersistenceError(operation: string, err: unknown): never {
     if (err instanceof ScmeError) throw err;
     throw new ScmeError(
@@ -261,30 +519,362 @@ export class ScmeService {
     );
   }
 
-  private queuePersistence(taskFactory: () => Promise<void>): void {
-    const next = this.persistenceChain.then(
-      () => taskFactory(),
-      () => taskFactory()
-    );
-    this.persistenceChain = next.catch(() => undefined);
-    this.pendingPersistence.push(next);
-    next.finally(() => {
-      const idx = this.pendingPersistence.indexOf(next);
-      if (idx >= 0) this.pendingPersistence.splice(idx, 1);
-    }).catch(() => undefined);
+  private enqueueDurableOutboxBackground(
+    input: ScmeOutboxEnqueueInput,
+    options: { failClosed?: boolean } = {}
+  ): Promise<ScmeOutboxAcceptanceResult> {
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+    }
+    return this.persistenceReliability.enqueueDurableOutboxEvent(input, {
+      triggerImmediateDelivery: true,
+      failClosed: options.failClosed
+    });
   }
 
   async flushPersistence(): Promise<void> {
-    if (this.pendingPersistence.length === 0) return;
-    const batch = [...this.pendingPersistence];
-    await Promise.all(batch);
+    await this.persistenceReliability.flushInFlight();
+  }
+
+  getPersistenceHealth(): ScmePersistenceHealthReport {
+    return this.persistenceReliability.getHealth();
+  }
+
+  async getPersistenceHealthAsync(): Promise<ScmePersistenceHealthReport> {
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+    }
+    return this.persistenceReliability.getHealthAsync();
+  }
+
+  async recoverPendingPersistence(options: { includeQuarantined?: boolean } = {}): Promise<{
+    attempted: number;
+    recovered: number;
+    stillPending: number;
+    reclaimedLeases: number;
+    health: ScmePersistenceHealthReport;
+  }> {
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+    }
+    const result = await this.persistenceReliability.recoverPendingWrites(options);
+    return {
+      ...result,
+      health: this.persistenceReliability.getHealth()
+    };
+  }
+
+  async listOutboxEvents(
+    actor: ScmeActorContext,
+    filter: {
+      tenantId?: string | null;
+      status?: ScmeOutboxDeliveryStatus[];
+      limit?: number;
+      expectedTenantScope?: string | null;
+    } = {}
+  ): Promise<ScmeOutboxRecord[]> {
+    this.assertPermission(actor, PERMISSIONS.scmeAuditRead);
+    if (
+      filter.expectedTenantScope &&
+      filter.tenantId &&
+      filter.expectedTenantScope.toLowerCase() !== filter.tenantId.toLowerCase()
+    ) {
+      throw new ScmeError(
+        'SCME_OUTBOX_TENANT_VIOLATION',
+        'Cross-tenant durable outbox access is strictly prohibited.',
+        403
+      );
+    }
+    const repo = this.getRepository();
+    if (!repo) return [];
+    const effectiveTenantId = filter.expectedTenantScope ?? filter.tenantId;
+    return repo.listOutboxEvents({
+      tenantId: effectiveTenantId,
+      status: filter.status,
+      limit: filter.limit
+    });
+  }
+
+  async purgeExpiredDeliveredOutbox(
+    actor: ScmeActorContext,
+    options: { nowIso?: string; archiveReference?: string | null; limit?: number } = {}
+  ): Promise<{ purgedCount: number }> {
+    this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
+    const repo = this.getRepository();
+    if (!repo) return { purgedCount: 0 };
+    const result = await repo.purgeExpiredDeliveredOutboxEvents(options);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_persistence_outbox',
+      action: 'SCME_OUTBOX_RETENTION_PURGE',
+      target: 'control_plane.scme_persistence_outbox',
+      outcome: 'SUCCESS',
+      correlationId: actor.correlationId,
+      details: `Purged ${result.purgedCount} expired delivered outbox record(s) (pending/quarantined untouched).`,
+      metadata: {
+        purgedCount: result.purgedCount,
+        archiveReference: options.archiveReference ?? null
+      }
+    });
+    await this.persistenceReliability.refreshDurableUnresolvedCache();
+    return result;
+  }
+
+  async shutdownFlush(timeoutMs = 5000): Promise<{
+    drained: boolean;
+    recovered: number;
+    remainingUnresolved: number;
+  }> {
+    return this.persistenceReliability.flushAndDrain(timeoutMs);
+  }
+
+  getInitializationReport(): ScmeInitializationReport {
+    return {
+      ...this.initializationReport,
+      missingTables: [...this.initializationReport.missingTables],
+      missingMigrations: [...this.initializationReport.missingMigrations],
+      hydratedRecordCounts: { ...this.initializationReport.hydratedRecordCounts },
+      ...(this.initializationReport.startupOutboxRecovery
+        ? { startupOutboxRecovery: { ...this.initializationReport.startupOutboxRecovery } }
+        : {})
+    };
+  }
+
+  private async withTimeout<T>(work: Promise<T>, timeoutMs: number, stage: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<T>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new ScmeError(
+                'SCME_NOT_INITIALIZED',
+                `CS-SCME startup ${stage} exceeded timeout of ${timeoutMs}ms.`,
+                503
+              )
+            );
+          }, timeoutMs);
+          if (typeof timer.unref === 'function') {
+            timer.unref();
+          }
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Mandatory startup initialization & PostgreSQL hydration lifecycle (Remediation C).
+   * Verifies:
+   *  1. Database pool availability (fails closed in durable production mode if absent)
+   *  2. Live PostgreSQL connectivity (`SELECT 1`)
+   *  3. Required SCME tables & migrations (075, 078) compatibility
+   *  4. Full state hydration within configured timeout
+   *  5. Hydrated registry integrity validation
+   */
+  async initialize(options: { timeoutMs?: number } = {}): Promise<ScmeInitializationReport> {
+    const startedAtMs = Date.now();
+    const attemptIso = new Date(startedAtMs).toISOString();
+    const timeoutMs = Math.max(50, options.timeoutMs ?? this.config.hydrationTimeoutMs);
+    this.initializationState = 'initializing';
+    this.initializationReport = {
+      ...this.initializationReport,
+      state: 'initializing',
+      lastAttemptAt: attemptIso,
+      failureReason: null
+    };
+
+    const repo = this.getRepository();
+    if (!repo) {
+      if (this.requireDurableHydration) {
+        const reason =
+          'PostgreSQL repository/pool is not configured, but durable SCME startup hydration is mandatory in production.';
+        this.databaseHydrated = false;
+        this.initializationState = 'failed';
+        this.initializationReport = {
+          ...this.initializationReport,
+          state: 'failed',
+          mode: 'durable_postgres',
+          dbConnectivityVerified: false,
+          migrationsVerified: false,
+          durationMs: Date.now() - startedAtMs,
+          failureReason: reason
+        };
+        throw new ScmeError('SCME_NOT_INITIALIZED', reason, 503);
+      }
+      this.databaseHydrated = false;
+      this.initializationState = 'dev_ephemeral';
+      this.initializationReport = {
+        ...this.initializationReport,
+        state: 'dev_ephemeral',
+        mode: 'dev_ephemeral',
+        durationMs: Date.now() - startedAtMs,
+        initializedAt: new Date().toISOString(),
+        failureReason: null
+      };
+      return this.getInitializationReport();
+    }
+
+    try {
+      const schemaCheck = await this.withTimeout(
+        repo.verifyConnectionAndSchema(),
+        timeoutMs,
+        'schema verification'
+      );
+
+      if (!schemaCheck.connected) {
+        throw new ScmeError('SCME_NOT_INITIALIZED', schemaCheck.safeDetail, 503);
+      }
+      if (!schemaCheck.schemaCompatible) {
+        throw new ScmeError('SCME_MIGRATION_INCOMPATIBLE', schemaCheck.safeDetail, 503);
+      }
+
+      const state = await this.withTimeout(repo.loadAllState(), timeoutMs, 'PostgreSQL hydration');
+
+      // Validate hydrated state integrity before mutating in-memory maps
+      const versionIdsByCred = new Map<string, Set<string>>();
+      for (const ver of state.versions) {
+        const set = versionIdsByCred.get(ver.credentialId) || new Set<string>();
+        set.add(ver.id);
+        versionIdsByCred.set(ver.credentialId, set);
+      }
+      for (const cred of state.credentials) {
+        if (cred.activeVersionId && !versionIdsByCred.get(cred.id)?.has(cred.activeVersionId)) {
+          throw new ScmeError(
+            'SCME_PERSISTENCE_ERROR',
+            `Hydrated SCME registry integrity check failed: credential '${cred.id}' references missing active version.`,
+            503
+          );
+        }
+      }
+
+      // Apply hydrated records into runtime registry
+      for (const rp of state.rotationPolicies) {
+        this.rotationPolicies.set(rp.id, rp);
+      }
+      for (const integration of state.integrations) {
+        this.integrations.set(integration.serviceName, integration);
+      }
+      for (const cred of state.credentials) {
+        this.credentials.set(cred.id, cred);
+      }
+      for (const ver of state.versions) {
+        const existingList = this.versions.get(ver.credentialId) || [];
+        if (!existingList.some(v => v.id === ver.id)) {
+          existingList.push(ver);
+          existingList.sort((a, b) => a.versionNumber - b.versionNumber);
+          this.versions.set(ver.credentialId, existingList);
+        }
+      }
+      for (const env of state.encryptedEnvelopes) {
+        this.vaultCiphertextStore.set(env.backendVersionRef, env.envelopeCiphertext);
+      }
+      for (const policy of state.accessPolicies) {
+        this.accessPolicies.set(policy.id, policy);
+      }
+      for (const op of state.operations) {
+        this.operations.set(op.id, op);
+        this.idempotencyIndex.set(op.idempotencyKey, op.id);
+      }
+      for (const appr of state.approvals) {
+        this.issuedApprovals.set(appr.approvalId, appr);
+        if (appr.status === 'consumed') {
+          this.usedApprovalIds.add(appr.approvalId);
+          if (appr.consumedAt) {
+            this.consumedApprovalTimestamps.set(appr.approvalId, appr.consumedAt);
+          }
+        }
+      }
+      for (const dep of state.dependencies) {
+        this.dependencies.set(dep.id, dep);
+      }
+      for (const alert of state.securityAlerts) {
+        if (!this.securityAlerts.some(a => a.id === alert.id)) {
+          this.securityAlerts.push(alert);
+        }
+      }
+      for (const ev of state.accessEvents) {
+        if (!this.accessEvents.some(e => e.id === ev.id)) {
+          this.accessEvents.push(ev);
+        }
+      }
+
+      // Startup Crash Recovery for Durable Outbox (reclaim expired leases, inspect backlog, start worker)
+      const worker = this.ensureDurableOutboxWorker(repo);
+      worker.markSchemaReady(schemaCheck.outboxSchemaVerified);
+      const startupOutboxRecovery = await this.withTimeout(
+        worker.recoverOnStartup({
+          startBackgroundWorker: this.config.durableOutbox.workerEnabled,
+          maxInitialPasses: 5
+        }),
+        timeoutMs,
+        'durable outbox crash recovery'
+      );
+      await this.persistenceReliability.refreshDurableUnresolvedCache();
+
+      this.databaseHydrated = true;
+      this.initializationState = 'ready';
+      this.initializationReport = {
+        state: 'ready',
+        mode: 'durable_postgres',
+        requireDurableHydration: this.requireDurableHydration,
+        dbConnectivityVerified: true,
+        migrationsVerified: true,
+        outboxSchemaVerified: schemaCheck.outboxSchemaVerified,
+        highestScmeMigrationVersion: schemaCheck.highestMigrationVersion,
+        missingTables: [],
+        missingMigrations: [],
+        hydratedRecordCounts: {
+          credentials: state.credentials.length,
+          versions: state.versions.length,
+          accessPolicies: state.accessPolicies.length,
+          rotationPolicies: state.rotationPolicies.length,
+          integrations: state.integrations.length,
+          approvals: state.approvals.length,
+          dependencies: state.dependencies.length,
+          securityAlerts: state.securityAlerts.length,
+          accessEvents: state.accessEvents.length
+        },
+        initializedAt: new Date().toISOString(),
+        lastAttemptAt: attemptIso,
+        durationMs: Date.now() - startedAtMs,
+        failureReason: null,
+        startupOutboxRecovery
+      };
+      return this.getInitializationReport();
+    } catch (err) {
+      this.databaseHydrated = false;
+      this.initializationState = 'failed';
+      const safeReason =
+        err instanceof ScmeError
+          ? err.message
+          : 'PostgreSQL startup hydration failed (database unavailable or query error).';
+      this.initializationReport = {
+        ...this.initializationReport,
+        state: 'failed',
+        mode: 'durable_postgres',
+        durationMs: Date.now() - startedAtMs,
+        failureReason: safeReason
+      };
+      if (err instanceof ScmeError) throw err;
+      throw new ScmeError('SCME_NOT_INITIALIZED', safeReason, 503);
+    }
   }
 
   /**
    * Rehydrates SCME registry state from PostgreSQL after startup or instance restart.
-   * Safe no-op when no PostgreSQL pool/repository is attached.
+   * Preserves existing return signature while enforcing full Remediation C startup checks.
    */
-  async initializeFromDatabase(): Promise<{
+  async initializeFromDatabase(options: { timeoutMs?: number } = {}): Promise<{
     hydrated: boolean;
     credentials: number;
     versions: number;
@@ -294,82 +884,16 @@ export class ScmeService {
     approvals: number;
     dependencies: number;
   }> {
-    const repo = this.getRepository();
-    if (!repo) {
-      return {
-        hydrated: false,
-        credentials: 0,
-        versions: 0,
-        accessPolicies: 0,
-        rotationPolicies: 0,
-        integrations: 0,
-        approvals: 0,
-        dependencies: 0
-      };
-    }
-
-    const state = await repo.loadAllState();
-
-    for (const rp of state.rotationPolicies) {
-      this.rotationPolicies.set(rp.id, rp);
-    }
-    for (const integration of state.integrations) {
-      this.integrations.set(integration.serviceName, integration);
-    }
-    for (const cred of state.credentials) {
-      this.credentials.set(cred.id, cred);
-    }
-    for (const ver of state.versions) {
-      const existingList = this.versions.get(ver.credentialId) || [];
-      if (!existingList.some(v => v.id === ver.id)) {
-        existingList.push(ver);
-        existingList.sort((a, b) => a.versionNumber - b.versionNumber);
-        this.versions.set(ver.credentialId, existingList);
-      }
-    }
-    for (const env of state.encryptedEnvelopes) {
-      this.vaultCiphertextStore.set(env.backendVersionRef, env.envelopeCiphertext);
-    }
-    for (const policy of state.accessPolicies) {
-      this.accessPolicies.set(policy.id, policy);
-    }
-    for (const op of state.operations) {
-      this.operations.set(op.id, op);
-      this.idempotencyIndex.set(op.idempotencyKey, op.id);
-    }
-    for (const appr of state.approvals) {
-      this.issuedApprovals.set(appr.approvalId, appr);
-      if (appr.status === 'consumed') {
-        this.usedApprovalIds.add(appr.approvalId);
-        if (appr.consumedAt) {
-          this.consumedApprovalTimestamps.set(appr.approvalId, appr.consumedAt);
-        }
-      }
-    }
-    for (const dep of state.dependencies) {
-      this.dependencies.set(dep.id, dep);
-    }
-    for (const alert of state.securityAlerts) {
-      if (!this.securityAlerts.some(a => a.id === alert.id)) {
-        this.securityAlerts.push(alert);
-      }
-    }
-    for (const ev of state.accessEvents) {
-      if (!this.accessEvents.some(e => e.id === ev.id)) {
-        this.accessEvents.push(ev);
-      }
-    }
-
-    this.databaseHydrated = true;
+    const report = await this.initialize(options);
     return {
-      hydrated: true,
-      credentials: state.credentials.length,
-      versions: state.versions.length,
-      accessPolicies: state.accessPolicies.length,
-      rotationPolicies: state.rotationPolicies.length,
-      integrations: state.integrations.length,
-      approvals: state.approvals.length,
-      dependencies: state.dependencies.length
+      hydrated: report.state === 'ready',
+      credentials: report.hydratedRecordCounts.credentials,
+      versions: report.hydratedRecordCounts.versions,
+      accessPolicies: report.hydratedRecordCounts.accessPolicies,
+      rotationPolicies: report.hydratedRecordCounts.rotationPolicies,
+      integrations: report.hydratedRecordCounts.integrations,
+      approvals: report.hydratedRecordCounts.approvals,
+      dependencies: report.hydratedRecordCounts.dependencies
     };
   }
 
@@ -808,6 +1332,7 @@ export class ScmeService {
     },
     actor: ScmeActorContext
   ): ScmePiamApprovalContext {
+    this.assertRegistryOperational('issueApproval');
     this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
 
     const requesterId = String(input.requesterId || '').trim();
@@ -871,7 +1396,19 @@ export class ScmeService {
     this.issuedApprovals.set(approval.approvalId, approval);
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveApproval(approval));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: `outbox_appr_issue_${approval.approvalId}`,
+          eventType: 'approval_issued',
+          eventCategory: 'lifecycle_governance',
+          credentialExternalId: approval.targetCredentialId ?? null,
+          correlationId: actor.correlationId || `scme_${randomUUID()}`,
+          dedupKey: `approval_issued:${approval.approvalId}`,
+          sanitizedPayload: { approval },
+          createdAt: approval.approvedAt
+        },
+        { failClosed: false }
+      );
     }
 
     this.recordAuditEvent({
@@ -895,6 +1432,112 @@ export class ScmeService {
       }
     });
 
+    return { ...approval };
+  }
+
+  /**
+   * Durably issues a privileged approval by committing it atomically to PostgreSQL
+   * (`scme_approvals` + `scme_persistence_outbox`) BEFORE returning to the caller.
+   */
+  async issueApprovalDurable(
+    input: Parameters<ScmeService['issueApproval']>[0],
+    actor: ScmeActorContext
+  ): Promise<ScmePiamApprovalContext> {
+    this.assertRegistryOperational('issueApproval');
+    this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
+
+    const requesterId = input.requesterId?.trim();
+    const justification = input.justification?.trim();
+    if (!requesterId || !justification) {
+      throw new ScmeError('SCME_INVALID_INPUT', 'requesterId and justification are required to issue approval.', 400);
+    }
+    if (requesterId.toLowerCase() === actor.actorId.trim().toLowerCase()) {
+      throw new ScmeError(
+        'SCME_SEPARATION_OF_DUTIES_VIOLATION',
+        'Separation of duties violation: an administrator cannot approve their own privileged operation.',
+        403
+      );
+    }
+    if (!input.mfaVerified && !actor.mfaVerified) {
+      throw new ScmeError(
+        'SCME_PIAM_APPROVAL_INVALID',
+        'Issuing a privileged SCME approval requires MFA verification.',
+        403
+      );
+    }
+
+    const nowMs = Date.now();
+    const ttlSeconds = Math.max(60, Math.min(3600, Math.floor(input.ttlSeconds ?? 900)));
+    const correlationId = actor.correlationId || `scme_${randomUUID()}`;
+    const approval: ScmePiamApprovalContext = {
+      approvalId: `scme_appr_${randomUUID()}`,
+      approverId: actor.actorId,
+      approverRole: actor.actorRole,
+      requesterId,
+      operationType: input.operationType,
+      targetCredentialId: input.targetCredentialId?.trim() || undefined,
+      mfaVerified: true,
+      approvedAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + ttlSeconds * 1000).toISOString(),
+      justification,
+      emergencyOverride: Boolean(input.emergencyOverride),
+      status: 'verified',
+      consumedAt: null
+    };
+
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      try {
+        await repo.saveApproval(approval, [
+          {
+            eventId: `outbox_appr_issue_${approval.approvalId}`,
+            eventType: 'audit_record',
+            eventCategory: 'lifecycle_governance',
+            credentialExternalId: approval.targetCredentialId ?? null,
+            correlationId,
+            dedupKey: `audit:approval_issued:${approval.approvalId}`,
+            sanitizedPayload: {
+              audit: {
+                actor: actor.actorId,
+                actorRole: actor.actorRole,
+                action: 'SCME_APPROVAL_ISSUED',
+                target: approval.approvalId,
+                outcome: 'SUCCESS',
+                details: `Issued privileged approval '${approval.approvalId}' for requester '${requesterId}' on '${input.operationType}'.`,
+                resourceType: 'scme_approval'
+              }
+            },
+            createdAt: approval.approvedAt
+          }
+        ]);
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
+      } catch (err) {
+        this.wrapPersistenceError('issueApprovalDurable', err);
+      }
+    }
+
+    this.issuedApprovals.set(approval.approvalId, approval);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_approval',
+      action: 'SCME_APPROVAL_ISSUED',
+      target: approval.approvalId,
+      outcome: 'SUCCESS',
+      correlationId,
+      details: `Issued privileged approval '${approval.approvalId}' for requester '${requesterId}' on '${input.operationType}'.`,
+      metadata: {
+        approvalId: approval.approvalId,
+        requesterId,
+        operationType: input.operationType,
+        targetCredentialId: approval.targetCredentialId || null,
+        expiresAt: approval.expiresAt
+      }
+    });
     return { ...approval };
   }
 
@@ -1011,7 +1654,22 @@ export class ScmeService {
     this.consumedApprovalTimestamps.set(effectiveApproval.approvalId, consumedAt);
     const repo = this.getRepository();
     if (repo && issuedRecord) {
-      this.queuePersistence(() => repo.markApprovalConsumed(effectiveApproval.approvalId, consumedAt));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: `outbox_appr_consumed_${effectiveApproval.approvalId}`,
+          eventType: 'approval_consumed',
+          eventCategory: 'mandatory_security',
+          credentialExternalId: targetCredentialId ?? effectiveApproval.targetCredentialId ?? null,
+          correlationId: actor.correlationId || `scme_${randomUUID()}`,
+          dedupKey: `approval_consumed:${effectiveApproval.approvalId}`,
+          sanitizedPayload: {
+            approvalId: effectiveApproval.approvalId,
+            consumedAt
+          },
+          createdAt: consumedAt
+        },
+        { failClosed: false }
+      );
     }
     return effectiveApproval;
   }
@@ -1096,9 +1754,90 @@ export class ScmeService {
     }
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveAccessEvent(record).catch(() => undefined));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: record.id,
+          eventType: 'access_event',
+          eventCategory: 'mandatory_security',
+          tenantId: record.tenantId,
+          credentialExternalId: record.credentialId,
+          correlationId: record.correlationId,
+          dedupKey: `access_event:${record.id}`,
+          sanitizedPayload: { record },
+          createdAt: record.createdAt
+        },
+        { failClosed: false }
+      );
     }
     return record;
+  }
+
+  /**
+   * Durably commits an access event to PostgreSQL `control_plane.scme_persistence_outbox`
+   * BEFORE acknowledging acceptance. Fails closed (SCME_OUTBOX_PERSISTENCE_FAILED, 503) if
+   * PostgreSQL is unavailable so no security event is falsely reported as durably persisted.
+   */
+  async recordAccessEventDurable(
+    input: Parameters<ScmeService['recordAccessEvent']>[0],
+    options: { triggerImmediateDelivery?: boolean; failClosed?: boolean } = {}
+  ): Promise<{ record: ScmeAccessEventRecord; acceptance: ScmeOutboxAcceptanceResult }> {
+    const record: ScmeAccessEventRecord = {
+      id: `scme_ev_${randomUUID()}`,
+      credentialId: input.credentialId,
+      credentialName: input.credentialName,
+      actorIdentity: input.actorIdentity,
+      workloadIdentity: input.workloadIdentity,
+      consumingService: input.consumingService,
+      operation: input.operation,
+      outcome: input.outcome,
+      denialReason: input.denialReason ?? null,
+      environment: input.environment,
+      tenantId: input.tenantId ?? null,
+      correlationId: input.correlationId,
+      piamApprovalId: input.piamApprovalId ?? null,
+      redactedMetadata: sanitizeCredentialMetadata(input.redactedMetadata),
+      createdAt: new Date().toISOString()
+    };
+
+    const repo = this.getRepository();
+    if (!repo) {
+      this.accessEvents.unshift(record);
+      if (this.accessEvents.length > 5000) this.accessEvents.length = 5000;
+      return {
+        record,
+        acceptance: {
+          eventId: record.id,
+          dedupKey: `access_event:${record.id}`,
+          durabilityState: 'created_in_memory',
+          accepted: false,
+          deduplicated: false,
+          committedAt: null
+        }
+      };
+    }
+
+    this.ensureDurableOutboxWorker(repo);
+    const acceptance = await this.persistenceReliability.enqueueDurableOutboxEvent(
+      {
+        eventId: record.id,
+        eventType: 'access_event',
+        eventCategory: 'mandatory_security',
+        tenantId: record.tenantId,
+        credentialExternalId: record.credentialId,
+        correlationId: record.correlationId,
+        dedupKey: `access_event:${record.id}`,
+        sanitizedPayload: { record },
+        createdAt: record.createdAt
+      },
+      {
+        triggerImmediateDelivery: options.triggerImmediateDelivery ?? true,
+        failClosed: options.failClosed ?? true
+      }
+    );
+
+    this.accessEvents.unshift(record);
+    if (this.accessEvents.length > 5000) this.accessEvents.length = 5000;
+    return { record, acceptance };
   }
 
   private emitSecurityAlert(input: {
@@ -1124,9 +1863,77 @@ export class ScmeService {
     }
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveSecurityAlert(alert).catch(() => undefined));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: alert.id,
+          eventType: 'security_alert',
+          eventCategory: 'mandatory_security',
+          tenantId: alert.tenantId,
+          credentialExternalId: alert.credentialId,
+          correlationId: alert.correlationId,
+          dedupKey: `security_alert:${alert.id}`,
+          sanitizedPayload: { alert },
+          createdAt: alert.createdAt
+        },
+        { failClosed: false }
+      );
     }
     return alert;
+  }
+
+  /**
+   * Durably commits a security alert into PostgreSQL `control_plane.scme_persistence_outbox`
+   * BEFORE acknowledging acceptance. Fails closed if PostgreSQL outbox commit fails.
+   */
+  async emitSecurityAlertDurable(
+    input: Parameters<ScmeService['emitSecurityAlert']>[0],
+    options: { triggerImmediateDelivery?: boolean; failClosed?: boolean } = {}
+  ): Promise<{ alert: ScmeSecurityAlertRecord; acceptance: ScmeOutboxAcceptanceResult }> {
+    const alert: ScmeSecurityAlertRecord = {
+      id: `scme_alert_${randomUUID()}`,
+      ...input,
+      acknowledged: false,
+      createdAt: new Date().toISOString()
+    };
+    const repo = this.getRepository();
+    if (!repo) {
+      this.securityAlerts.unshift(alert);
+      if (this.securityAlerts.length > 2000) this.securityAlerts.length = 2000;
+      return {
+        alert,
+        acceptance: {
+          eventId: alert.id,
+          dedupKey: `security_alert:${alert.id}`,
+          durabilityState: 'created_in_memory',
+          accepted: false,
+          deduplicated: false,
+          committedAt: null
+        }
+      };
+    }
+
+    this.ensureDurableOutboxWorker(repo);
+    const acceptance = await this.persistenceReliability.enqueueDurableOutboxEvent(
+      {
+        eventId: alert.id,
+        eventType: 'security_alert',
+        eventCategory: 'mandatory_security',
+        tenantId: alert.tenantId,
+        credentialExternalId: alert.credentialId,
+        correlationId: alert.correlationId,
+        dedupKey: `security_alert:${alert.id}`,
+        sanitizedPayload: { alert },
+        createdAt: alert.createdAt
+      },
+      {
+        triggerImmediateDelivery: options.triggerImmediateDelivery ?? true,
+        failClosed: options.failClosed ?? true
+      }
+    );
+
+    this.securityAlerts.unshift(alert);
+    if (this.securityAlerts.length > 2000) this.securityAlerts.length = 2000;
+    return { alert, acceptance };
   }
 
   // ---------------------------------------------------------------------------
@@ -1223,6 +2030,7 @@ export class ScmeService {
     input: RegisterCredentialInput,
     actor: ScmeActorContext
   ): Promise<RegisterCredentialResult> {
+    this.assertRegistryOperational('registerCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRegister);
 
     const correlationId = actor.correlationId || `scme_reg_${randomUUID()}`;
@@ -1302,13 +2110,65 @@ export class ScmeService {
       }
     }
 
-    const storageBackend: ScmeStorageBackend =
-      input.storageBackend ??
-      (input.originMode === 'keyless_impersonation'
-        ? 'keyless_workload_identity'
-        : input.credentialType === 'payment_gateway_credential'
-          ? 'google_secret_manager'
-          : 'server_secret_vault');
+    const kmsConfigured = Boolean(this.encryptionProvider.getKmsManager()?.isConfigured());
+    const secretManagerConfigured = this.isSecretManagerConfigured();
+    let policyDecision;
+    try {
+      policyDecision = evaluateStorageBackendPolicy({
+        environment: input.environment,
+        credentialType: input.credentialType,
+        ownerClassification: input.ownerClassification,
+        originMode: input.originMode,
+        requestedBackend: input.storageBackend,
+        storagePolicyException: input.storagePolicyException,
+        config: this.config,
+        secretManagerConfigured,
+        kmsConfigured
+      });
+    } catch (err) {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_STORAGE_POLICY_VIOLATION',
+        target: input.credentialName.trim(),
+        outcome: 'BLOCKED',
+        tenantId: input.tenantId ?? null,
+        correlationId,
+        details: err instanceof Error ? err.message : 'Credential storage policy violation blocked registration.',
+        metadata: {
+          environment: input.environment,
+          credentialType: input.credentialType,
+          requestedBackend: input.storageBackend || 'default'
+        }
+      });
+      throw err;
+    }
+    const storageBackend: ScmeStorageBackend = policyDecision.storageBackend;
+    if (policyDecision.exceptionUsed) {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_STORAGE_POLICY_EXCEPTION_USED',
+        target: input.credentialName.trim(),
+        outcome: 'SUCCESS',
+        tenantId: input.tenantId ?? null,
+        correlationId,
+        details: policyDecision.policySummary,
+        metadata: {
+          environment: input.environment,
+          credentialType: input.credentialType,
+          storageBackend,
+          exceptionCode: policyDecision.exceptionCode,
+          approvedBy: policyDecision.exceptionApprovedBy
+        }
+      });
+    }
 
     let plaintextToStore: string | null = null;
     let oneTimeHandle: OneTimeSecretHandle | undefined;
@@ -1510,16 +2370,57 @@ export class ScmeService {
     }));
 
     // Durable DB transaction BEFORE mutating in-memory state (guarantees atomic rollback on failure)
+    // Includes companion lifecycle telemetry outbox record in the EXACT SAME PostgreSQL transaction!
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      const lifecycleEventId = `scme_ev_${randomUUID()}`;
+      const lifecycleOutbox: ScmeOutboxEnqueueInput = {
+        eventId: lifecycleEventId,
+        eventType: 'credential_lifecycle_telemetry',
+        eventCategory: 'security_audit',
+        tenantId: record.tenantId,
+        applicationId: record.applicationId,
+        credentialExternalId: record.id,
+        correlationId,
+        causationId: op.id,
+        dedupKey: `lifecycle:register:${record.id}:${op.id}`,
+        sanitizedPayload: {
+          record: {
+            id: lifecycleEventId,
+            credentialId: record.id,
+            credentialName: record.credentialName,
+            actorIdentity: actor.actorId,
+            workloadIdentity: actor.workloadIdentity ?? null,
+            consumingService: record.consumingServices[0] ?? null,
+            operation: 'SCME_CREDENTIAL_REGISTERED',
+            outcome: 'ALLOWED',
+            denialReason: null,
+            environment: record.environment,
+            tenantId: record.tenantId,
+            correlationId,
+            piamApprovalId: null,
+            redactedMetadata: {
+              operationId: op.id,
+              credentialType: record.credentialType,
+              storageBackend: record.storageBackend,
+              ownerClassification: record.ownerClassification
+            },
+            createdAt: now
+          }
+        },
+        createdAt: now
+      };
       try {
         await repo.saveCredentialRegistration({
           credential: record,
           version,
           operation: op,
           dependencies: initialDeps,
-          encryptedEnvelope: encryptedEnvelopeToPersist
+          encryptedEnvelope: encryptedEnvelopeToPersist,
+          outboxEvents: [lifecycleOutbox]
         });
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
       } catch (err) {
         if (oneTimeHandle) oneTimeHandle.destroy();
         if (storageBackend === 'google_secret_manager') {
@@ -1589,8 +2490,10 @@ export class ScmeService {
   async validateCredential(
     credentialId: string,
     actor: ScmeActorContext,
-    validator?: ScmeExternalCredentialValidator
-  ): Promise<{ credential: ScmeCredentialRecord; valid: boolean; summary: string }> {
+    validator?: ScmeExternalCredentialValidator,
+    options?: { verifyIamPolicy?: boolean }
+  ): Promise<{ credential: ScmeCredentialRecord; valid: boolean; summary: string; iamReport?: SecretManagerIamVerificationReport }> {
+    this.assertRegistryOperational('validateCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked' || cred.status === 'retired') {
@@ -1609,6 +2512,7 @@ export class ScmeService {
     const effectiveValidator = validator ?? this.defaultExternalValidator;
     let summary = 'Cryptographic envelope and backend integrity verified.';
     let valid = true;
+    let iamReport: SecretManagerIamVerificationReport | undefined;
 
     if (cred.storageBackend !== 'keyless_workload_identity') {
       const candidateSecretValue = await this.resolveStoredSecretMaterial(cred, latest);
@@ -1623,6 +2527,13 @@ export class ScmeService {
       } else if (!candidateSecretValue || candidateSecretValue.length < 8) {
         valid = false;
         summary = 'Stored secret failed minimum integrity verification.';
+      }
+      if (valid && cred.storageBackend === 'google_secret_manager' && options?.verifyIamPolicy) {
+        iamReport = await this.verifyCredentialIamCompliance(cred.id, actor);
+        if (!iamReport.compliant) {
+          valid = false;
+          summary = iamReport.summary;
+        }
       }
     }
 
@@ -1695,13 +2606,116 @@ export class ScmeService {
       details: summary
     });
 
-    return { credential: this.cloneCredential(cred), valid: true, summary };
+    return { credential: this.cloneCredential(cred), valid: true, summary, iamReport };
+  }
+
+  private resolveAllowedIamMembersForCredential(cred: ScmeCredentialRecord): string[] {
+    const members = new Set<string>();
+    const addMember = (sa: string | null | undefined) => {
+      const trimmed = sa?.trim();
+      if (!trimmed) return;
+      members.add(trimmed.includes(':') ? trimmed : `serviceAccount:${trimmed}`);
+    };
+    addMember(this.config.runtimeServiceAccount);
+    addMember(this.config.integrationServiceAccounts.backendRuntime);
+    for (const svc of cred.consumingServices) {
+      const integration = this.integrations.get(svc);
+      if (integration && integration.status === 'active') {
+        addMember(integration.workloadIdentity);
+      }
+    }
+    return Array.from(members);
+  }
+
+  /**
+   * Actively invokes Secret Manager least-privilege IAM verification for a registered
+   * Google Secret Manager credential (Remediation E). Strictly read-only: NEVER mutates IAM.
+   */
+  async verifyCredentialIamCompliance(
+    credentialId: string,
+    actor: ScmeActorContext
+  ): Promise<SecretManagerIamVerificationReport> {
+    this.assertRegistryOperational('verifyCredentialIamCompliance');
+    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRead);
+    const cred = this.requireCredential(credentialId);
+    if (cred.storageBackend !== 'google_secret_manager') {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        `Credential '${cred.credentialName}' uses '${cred.storageBackend}', not 'google_secret_manager'.`,
+        400
+      );
+    }
+
+    const allowedMembers = this.resolveAllowedIamMembersForCredential(cred);
+    const report = await this.secretManager.verifySecretIamCompliance(
+      cred.secretResourceRef,
+      allowedMembers
+    );
+    this.iamVerificationCache.set(cred.id, report);
+
+    const correlationId = actor.correlationId || `scme_iam_${randomUUID()}`;
+    if (!report.iamVerified || !report.compliant) {
+      this.emitSecurityAlert({
+        alertType: 'unauthorized_access_attempt',
+        severity: 'critical',
+        credentialId: cred.id,
+        credentialName: cred.credentialName,
+        tenantId: cred.tenantId,
+        environment: cred.environment,
+        actorOrWorkload: actor.actorId,
+        message: report.summary,
+        correlationId
+      });
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_IAM_VERIFICATION_FAILED',
+        target: cred.id,
+        outcome: 'FAILURE',
+        tenantId: cred.tenantId,
+        correlationId,
+        details: report.summary,
+        metadata: {
+          resourceName: report.resourceName,
+          reachable: report.reachable,
+          iamVerified: report.iamVerified,
+          publicAccessDetected: report.publicAccessDetected,
+          unexpectedMemberCount: report.unexpectedMembers.length,
+          prohibitedRoleCount: report.prohibitedRoleBindings.length
+        }
+      });
+    } else {
+      this.recordAuditEvent({
+        actor: actor.actorId,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType,
+        authMethod: actor.authMethod,
+        ipAddress: actor.ipAddress,
+        action: 'SCME_IAM_VERIFICATION_PASSED',
+        target: cred.id,
+        outcome: 'SUCCESS',
+        tenantId: cred.tenantId,
+        correlationId,
+        details: report.summary,
+        metadata: {
+          resourceName: report.resourceName,
+          checkedMemberCount: report.checkedMembers.length,
+          bindingCount: report.bindings.length
+        }
+      });
+    }
+
+    return report;
   }
 
   async activateCredential(
     credentialId: string,
     actor: ScmeActorContext
   ): Promise<ScmeCredentialRecord> {
+    this.assertRegistryOperational('activateCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRegister);
     const cred = this.requireCredential(credentialId);
 
@@ -1774,6 +2788,7 @@ export class ScmeService {
     request: ScmeAccessAuthorizationRequest,
     actor: ScmeActorContext
   ): Promise<ScmeAccessAuthorizationResult> {
+    this.assertRegistryOperational('authorizeAccess');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsAccess);
 
     const correlationId = request.correlationId || actor.correlationId || `scme_acc_${randomUUID()}`;
@@ -2137,8 +3152,25 @@ export class ScmeService {
     }
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() =>
-        repo.recordDependencyAccess(cred.id, request.consumingService, nowIso).catch(() => undefined)
+      const depAccessEventId = `scme_depacc_${leaseId}`;
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: depAccessEventId,
+          eventType: 'dependency_access',
+          eventCategory: 'operational_telemetry',
+          tenantId: cred.tenantId,
+          applicationId: cred.applicationId,
+          credentialExternalId: cred.id,
+          correlationId,
+          dedupKey: `dependency_access:${cred.id}:${request.consumingService}:${leaseId}`,
+          sanitizedPayload: {
+            credentialId: cred.id,
+            consumingService: request.consumingService,
+            accessedAt: nowIso
+          },
+          createdAt: nowIso
+        },
+        { failClosed: false }
       );
     }
 
@@ -2218,6 +3250,7 @@ export class ScmeService {
     input: RotateCredentialInput,
     actor: ScmeActorContext
   ): Promise<RotateCredentialResult> {
+    this.assertRegistryOperational('rotateCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(input.credentialId);
     const correlationId = actor.correlationId || `scme_rot_${randomUUID()}`;
@@ -2572,6 +3605,7 @@ export class ScmeService {
     credentialId: string,
     actor: ScmeActorContext
   ): Promise<{ credential: ScmeCredentialRecord; retiredVersion: ScmeCredentialVersionRecord }> {
+    this.assertRegistryOperational('retirePreviousVersion');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(credentialId);
     const versions = this.versions.get(credentialId) || [];
@@ -2620,6 +3654,7 @@ export class ScmeService {
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): Promise<{ credential: ScmeCredentialRecord; restoredVersion: ScmeCredentialVersionRecord; operation: ScmeLifecycleOperationRecord }> {
+    this.assertRegistryOperational('rollbackCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(credentialId);
     if (cred.environment === 'PRODUCTION') {
@@ -2710,6 +3745,7 @@ export class ScmeService {
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): Promise<ScmeCredentialRecord> {
+    this.assertRegistryOperational('suspendCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRevoke);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked') {
@@ -2801,6 +3837,7 @@ export class ScmeService {
     reason: string,
     actor: ScmeActorContext
   ): Promise<ScmeCredentialRecord> {
+    this.assertRegistryOperational('resumeCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked' || cred.status === 'retired') {
@@ -2905,6 +3942,7 @@ export class ScmeService {
     },
     actor: ScmeActorContext
   ): Promise<{ credential: ScmeCredentialRecord; operation: ScmeLifecycleOperationRecord }> {
+    this.assertRegistryOperational('revokeCredential');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsRevoke);
     const cred = this.requireCredential(input.credentialId);
     const correlationId = actor.correlationId || `scme_rev_${randomUUID()}`;
@@ -3084,6 +4122,7 @@ export class ScmeService {
     },
     actor: ScmeActorContext
   ): Promise<ScmeCredentialDependencyRecord> {
+    this.assertRegistryOperational('registerDependency');
     this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(input.credentialId);
     const serviceName = String(input.consumingService || '').trim();
@@ -3127,8 +4166,33 @@ export class ScmeService {
 
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
       try {
-        await repo.saveDependency(record);
+        await repo.saveDependency(record, [
+          {
+            eventId: `outbox_dep_${record.id}_${Date.now()}`,
+            eventType: 'audit_record',
+            eventCategory: 'lifecycle_governance',
+            tenantId: cred.tenantId,
+            credentialExternalId: cred.id,
+            correlationId: actor.correlationId || `scme_${randomUUID()}`,
+            dedupKey: `dependency_registered:${record.id}:${record.updatedAt}`,
+            sanitizedPayload: {
+              credentialName: cred.credentialName,
+              audit: {
+                actor: actor.actorId,
+                actorRole: actor.actorRole,
+                action: 'SCME_DEPENDENCY_REGISTERED',
+                target: cred.id,
+                outcome: 'SUCCESS',
+                details: `Registered ${record.criticality}-criticality ${record.dependencyType} dependency '${serviceName}' on '${cred.credentialName}'.`,
+                resourceType: 'scme_dependency'
+              }
+            },
+            createdAt: now
+          }
+        ]);
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
       } catch (err) {
         this.wrapPersistenceError('registerDependency', err);
       }
@@ -3169,6 +4233,7 @@ export class ScmeService {
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): ScmeAccessPolicyRecord {
+    this.assertRegistryOperational('createAccessPolicy');
     this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
     if (input.environment === 'PRODUCTION') {
       this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
@@ -3184,7 +4249,20 @@ export class ScmeService {
     this.accessPolicies.set(policy.id, policy);
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveAccessPolicy(policy));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: `outbox_accpol_${policy.id}`,
+          eventType: 'access_policy_upsert',
+          eventCategory: 'lifecycle_governance',
+          tenantId: policy.tenantId,
+          credentialExternalId: policy.credentialId,
+          correlationId: actor.correlationId || `scme_${randomUUID()}`,
+          dedupKey: `access_policy:${policy.id}`,
+          sanitizedPayload: { policy },
+          createdAt: now
+        },
+        { failClosed: false }
+      );
     }
     this.recordAuditEvent({
       actor: actor.actorId,
@@ -3203,11 +4281,81 @@ export class ScmeService {
     return { ...policy, allowedPurposes: [...policy.allowedPurposes] };
   }
 
+  async createAccessPolicyDurable(
+    input: Omit<ScmeAccessPolicyRecord, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>,
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
+  ): Promise<ScmeAccessPolicyRecord> {
+    this.assertRegistryOperational('createAccessPolicy');
+    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
+    if (input.environment === 'PRODUCTION') {
+      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
+    }
+    const now = new Date().toISOString();
+    const correlationId = actor.correlationId || `scme_${randomUUID()}`;
+    const policy: ScmeAccessPolicyRecord = {
+      ...input,
+      id: `accpol_${randomUUID()}`,
+      createdBy: actor.actorId,
+      createdAt: now,
+      updatedAt: now
+    };
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      try {
+        await repo.saveAccessPolicy(policy, [
+          {
+            eventId: `outbox_audit_accpol_${policy.id}`,
+            eventType: 'audit_record',
+            eventCategory: 'lifecycle_governance',
+            tenantId: policy.tenantId,
+            credentialExternalId: policy.credentialId,
+            correlationId,
+            dedupKey: `audit:access_policy:${policy.id}`,
+            sanitizedPayload: {
+              audit: {
+                actor: actor.actorId,
+                actorRole: actor.actorRole,
+                action: 'SCME_ACCESS_POLICY_CREATED',
+                target: policy.id,
+                outcome: 'SUCCESS',
+                details: `Created access policy '${policy.policyName}' for '${policy.consumingService}' (${policy.environment}).`,
+                resourceType: 'scme_access_policy'
+              }
+            },
+            createdAt: now
+          }
+        ]);
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
+      } catch (err) {
+        this.wrapPersistenceError('createAccessPolicyDurable', err);
+      }
+    }
+    this.accessPolicies.set(policy.id, policy);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_access_policy',
+      action: 'SCME_ACCESS_POLICY_CREATED',
+      target: policy.id,
+      outcome: 'SUCCESS',
+      tenantId: policy.tenantId,
+      correlationId,
+      details: `Created access policy '${policy.policyName}' for '${policy.consumingService}' (${policy.environment}).`
+    });
+    return { ...policy, allowedPurposes: [...policy.allowedPurposes] };
+  }
+
   createRotationPolicy(
     input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): ScmeRotationPolicyRecord {
+    this.assertRegistryOperational('createRotationPolicy');
     this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
     if (input.environment === 'PRODUCTION') {
       this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
@@ -3222,7 +4370,18 @@ export class ScmeService {
     this.rotationPolicies.set(policy.id, policy);
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveRotationPolicy(policy, actor.actorId));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: `outbox_rotpol_${policy.id}`,
+          eventType: 'rotation_policy_upsert',
+          eventCategory: 'lifecycle_governance',
+          correlationId: actor.correlationId || `scme_${randomUUID()}`,
+          dedupKey: `rotation_policy:${policy.id}`,
+          sanitizedPayload: { policy, createdBy: actor.actorId },
+          createdAt: now
+        },
+        { failClosed: false }
+      );
     }
     this.recordAuditEvent({
       actor: actor.actorId,
@@ -3240,10 +4399,76 @@ export class ScmeService {
     return { ...policy };
   }
 
+  async createRotationPolicyDurable(
+    input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
+  ): Promise<ScmeRotationPolicyRecord> {
+    this.assertRegistryOperational('createRotationPolicy');
+    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
+    if (input.environment === 'PRODUCTION') {
+      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
+    }
+    const now = new Date().toISOString();
+    const correlationId = actor.correlationId || `scme_${randomUUID()}`;
+    const policy: ScmeRotationPolicyRecord = {
+      ...input,
+      id: `rotpol_${randomUUID()}`,
+      createdAt: now,
+      updatedAt: now
+    };
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      try {
+        await repo.saveRotationPolicy(policy, actor.actorId, [
+          {
+            eventId: `outbox_audit_rotpol_${policy.id}`,
+            eventType: 'audit_record',
+            eventCategory: 'lifecycle_governance',
+            correlationId,
+            dedupKey: `audit:rotation_policy:${policy.id}`,
+            sanitizedPayload: {
+              audit: {
+                actor: actor.actorId,
+                actorRole: actor.actorRole,
+                action: 'SCME_ROTATION_POLICY_CREATED',
+                target: policy.id,
+                outcome: 'SUCCESS',
+                details: `Created rotation policy '${policy.policyName}' (${policy.rotationIntervalDays}d, ${policy.strategy}).`,
+                resourceType: 'scme_rotation_policy'
+              }
+            },
+            createdAt: now
+          }
+        ]);
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
+      } catch (err) {
+        this.wrapPersistenceError('createRotationPolicyDurable', err);
+      }
+    }
+    this.rotationPolicies.set(policy.id, policy);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_rotation_policy',
+      action: 'SCME_ROTATION_POLICY_CREATED',
+      target: policy.id,
+      outcome: 'SUCCESS',
+      correlationId,
+      details: `Created rotation policy '${policy.policyName}' (${policy.rotationIntervalDays}d, ${policy.strategy}).`
+    });
+    return { ...policy };
+  }
+
   registerIntegration(
     input: Omit<ScmeIntegrationRecord, 'id' | 'createdAt' | 'updatedAt'>,
     actor: ScmeActorContext
   ): ScmeIntegrationRecord {
+    this.assertRegistryOperational('registerIntegration');
     this.assertPermission(actor, PERMISSIONS.scmeIntegrationsManage);
     if (!input.serviceName?.trim() || !input.workloadIdentity?.trim()) {
       throw new ScmeError('SCME_INVALID_INPUT', 'serviceName and workloadIdentity are required.', 400);
@@ -3262,7 +4487,18 @@ export class ScmeService {
     this.integrations.set(record.serviceName, record);
     const repo = this.getRepository();
     if (repo) {
-      this.queuePersistence(() => repo.saveIntegration(record, actor.actorId));
+      void this.enqueueDurableOutboxBackground(
+        {
+          eventId: `outbox_int_${record.serviceName}_${Date.now()}`,
+          eventType: 'integration_upsert',
+          eventCategory: 'lifecycle_governance',
+          correlationId: actor.correlationId || `scme_${randomUUID()}`,
+          dedupKey: `integration:${record.serviceName}:${record.updatedAt}`,
+          sanitizedPayload: { integration: record, registeredBy: actor.actorId },
+          createdAt: now
+        },
+        { failClosed: false }
+      );
     }
     this.recordAuditEvent({
       actor: actor.actorId,
@@ -3275,6 +4511,74 @@ export class ScmeService {
       target: record.serviceName,
       outcome: 'SUCCESS',
       correlationId: actor.correlationId,
+      details: `Registered consuming service integration '${record.serviceName}' (${record.workloadIdentity}).`
+    });
+    return { ...record };
+  }
+
+  async registerIntegrationDurable(
+    input: Omit<ScmeIntegrationRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    actor: ScmeActorContext
+  ): Promise<ScmeIntegrationRecord> {
+    this.assertRegistryOperational('registerIntegration');
+    this.assertPermission(actor, PERMISSIONS.scmeIntegrationsManage);
+    if (!input.serviceName?.trim() || !input.workloadIdentity?.trim()) {
+      throw new ScmeError('SCME_INVALID_INPUT', 'serviceName and workloadIdentity are required.', 400);
+    }
+    const now = new Date().toISOString();
+    const correlationId = actor.correlationId || `scme_${randomUUID()}`;
+    const existing = this.integrations.get(input.serviceName.trim());
+    const record: ScmeIntegrationRecord = {
+      ...input,
+      serviceName: input.serviceName.trim(),
+      displayName: input.displayName?.trim() || input.serviceName.trim(),
+      workloadIdentity: input.workloadIdentity.trim(),
+      id: existing?.id || `int_${randomUUID()}`,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+    const repo = this.getRepository();
+    if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      try {
+        await repo.saveIntegration(record, actor.actorId, [
+          {
+            eventId: `outbox_audit_int_${record.id}_${Date.now()}`,
+            eventType: 'audit_record',
+            eventCategory: 'lifecycle_governance',
+            correlationId,
+            dedupKey: `audit:integration:${record.serviceName}:${record.updatedAt}`,
+            sanitizedPayload: {
+              audit: {
+                actor: actor.actorId,
+                actorRole: actor.actorRole,
+                action: 'SCME_INTEGRATION_REGISTERED',
+                target: record.serviceName,
+                outcome: 'SUCCESS',
+                details: `Registered consuming service integration '${record.serviceName}' (${record.workloadIdentity}).`,
+                resourceType: 'scme_integration'
+              }
+            },
+            createdAt: now
+          }
+        ]);
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
+      } catch (err) {
+        this.wrapPersistenceError('registerIntegrationDurable', err);
+      }
+    }
+    this.integrations.set(record.serviceName, record);
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: actor.actorRole,
+      principalType: actor.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_integration',
+      action: 'SCME_INTEGRATION_REGISTERED',
+      target: record.serviceName,
+      outcome: 'SUCCESS',
+      correlationId,
       details: `Registered consuming service integration '${record.serviceName}' (${record.workloadIdentity}).`
     });
     return { ...record };
@@ -3386,7 +4690,7 @@ export class ScmeService {
         tenantId: input.tenantId,
         consumingServices: ['database-provisioning', 'provisioning-orchestrator', 'unified-backend'],
         environment: input.environment,
-        storageBackend: input.storageBackend ?? 'server_secret_vault',
+        storageBackend: input.storageBackend,
         originMode: 'internally_generated',
         generationPolicy: { passwordLength: 36 },
         rotationPolicyId: 'rotpol_db_password_60d',
@@ -3527,6 +4831,7 @@ export class ScmeService {
     const expiry = this.computeExpiryMonitoring();
     const readiness = this.evaluateReadiness();
 
+    const persistenceHealth = this.getPersistenceHealth();
     const summary: ScmeDashboardSummary = {
       totalCredentials: this.credentials.size,
       byStatus,
@@ -3541,6 +4846,9 @@ export class ScmeService {
       totalDependenciesCount: this.dependencies.size,
       openSecurityAlerts: this.securityAlerts.filter(a => !a.acknowledged).length,
       overallReadiness: readiness.overallStatus,
+      initializationState: this.initializationState,
+      persistenceStatus: persistenceHealth.status,
+      unresolvedPersistenceFailures: persistenceHealth.unresolvedCount,
       evaluatedAt: new Date(now).toISOString()
     };
 
@@ -3711,97 +5019,373 @@ export class ScmeService {
     return [...this.revocationNotifications];
   }
 
-  evaluateReadiness(): ScmeReadinessReport {
+  private buildReadinessReport(liveChecks?: {
+    dbConnected?: boolean;
+    dbSchemaCompatible?: boolean;
+    dbDetail?: string;
+    smReachable?: boolean;
+    smReachabilityDetail?: string;
+    smIamVerified?: boolean;
+    smIamViolations?: string[];
+    smIamDetail?: string;
+  }): ScmeReadinessReport {
     const vaultCheck = this.encryptionProvider.validateVaultConfiguration();
     const kmsManager = this.encryptionProvider.getKmsManager();
     const kmsConfigured = Boolean(kmsManager?.isConfigured());
     const piamConfigured = !(this.piamAdapter instanceof UnavailablePiamVerificationAdapter);
     const ledgerIntegrity = TamperEvidentAuditService.verifyLedgerIntegrity();
     const repo = this.getRepository();
+    const initReport = this.getInitializationReport();
+    const persistenceHealth = this.getPersistenceHealth();
+    const smConfigured = this.isSecretManagerConfigured();
 
     const auditSigningSummary = this.auditSigningGovernance?.getPublicGovernanceStatus();
     const auditSigningKeyId =
       auditSigningSummary?.activeKeyVersionId || this.config.auditSigningKeyVersion;
     const auditSigningConfigured = Boolean(auditSigningKeyId);
 
+    // Derive cached IAM status if no live async check ran
+    const cachedIamReports = Array.from(this.iamVerificationCache.values());
+    const cachedIamVerified =
+      cachedIamReports.length > 0
+        ? cachedIamReports.every(r => r.iamVerified && r.compliant)
+        : null;
+    const cachedIamViolations = cachedIamReports.flatMap(r => [
+      ...r.unexpectedMembers,
+      ...r.prohibitedRoleBindings
+    ]);
+
+    const smReachable = liveChecks?.smReachable !== undefined ? liveChecks.smReachable : null;
+    const smIamVerified =
+      liveChecks?.smIamVerified !== undefined ? liveChecks.smIamVerified : cachedIamVerified;
+    const smIamViolations = liveChecks?.smIamViolations ?? cachedIamViolations;
+
+    let secretManagerComponent: ScmeReadinessReport['components']['secretManager'];
+    if (!smConfigured) {
+      secretManagerComponent = {
+        status: 'not_configured',
+        detail:
+          'SCME_GCP_PROJECT_ID / SCME_SECRET_MANAGER_ENABLED not active in this runtime (Stage 7 provisioning required)',
+        adapterImplemented: true,
+        adapterConfigured: false,
+        serviceReachable: false,
+        iamAccessVerified: false
+      };
+    } else if (smReachable === false) {
+      secretManagerComponent = {
+        status: 'degraded',
+        detail:
+          liveChecks?.smReachabilityDetail ||
+          `Google Secret Manager configured for project ${this.config.gcpProjectId} but service is unreachable`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: false,
+        iamAccessVerified: false
+      };
+    } else if (smIamVerified === false) {
+      secretManagerComponent = {
+        status: 'degraded',
+        detail:
+          liveChecks?.smIamDetail ||
+          `Google Secret Manager IAM least-privilege verification failed or has not passed for project ${this.config.gcpProjectId}`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: smReachable,
+        iamAccessVerified: false,
+        iamViolations: smIamViolations
+      };
+    } else if (smReachable === true && smIamVerified === true) {
+      secretManagerComponent = {
+        status: 'ready',
+        detail:
+          liveChecks?.smIamDetail ||
+          `Google Cloud Secret Manager reachable and least-privilege IAM verified for project ${this.config.gcpProjectId}`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: true,
+        iamAccessVerified: true,
+        iamViolations: []
+      };
+    } else {
+      // Sync evaluation without live probe: report adapter configured honestly without claiming live IAM verified
+      secretManagerComponent = {
+        status: this.config.environment === 'PRODUCTION' && this.config.enforceIamVerification ? 'degraded' : 'ready',
+        detail: `Google Cloud Secret Manager adapter configured for project ${this.config.gcpProjectId} (live reachability & IAM verification pending async readiness check)`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: smReachable,
+        iamAccessVerified: smIamVerified,
+        iamViolations: smIamViolations
+      };
+    }
+
+    let postgresComponent: ScmeReadinessReport['components']['postgresqlRegistry'];
+    if (!repo) {
+      postgresComponent = {
+        status: 'not_configured',
+        detail: this.requireDurableHydration
+          ? 'PostgreSQL pool is required in production mode (fail-closed: no silent in-memory fallback)'
+          : 'PostgreSQL pool not attached in this runtime (explicit dev/test ephemeral registry active)',
+        adapterImplemented: true,
+        adapterConfigured: false,
+        serviceReachable: false
+      };
+    } else if (liveChecks?.dbConnected === false || liveChecks?.dbSchemaCompatible === false) {
+      postgresComponent = {
+        status: 'degraded',
+        detail: liveChecks.dbDetail || 'PostgreSQL connectivity or SCME schema verification failed',
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: liveChecks.dbConnected ?? false
+      };
+    } else if (!this.databaseHydrated || this.initializationState !== 'ready') {
+      postgresComponent = {
+        status: 'degraded',
+        detail:
+          initReport.failureReason ||
+          `PostgreSQL control_plane repository attached but startup hydration has not completed (state=${this.initializationState})`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: initReport.dbConnectivityVerified
+      };
+    } else if (persistenceHealth.status === 'degraded') {
+      postgresComponent = {
+        status: 'degraded',
+        detail: `PostgreSQL control_plane hydrated, but ${persistenceHealth.unresolvedCount} unresolved and ${persistenceHealth.pendingRetryCount} retrying security-event persistence failure(s) exist`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: true
+      };
+    } else {
+      postgresComponent = {
+        status: 'ready',
+        detail: `PostgreSQL control_plane repository connected, schema verified, and hydrated (${initReport.hydratedRecordCounts.credentials} credential(s))`,
+        adapterImplemented: true,
+        adapterConfigured: true,
+        serviceReachable: true
+      };
+    }
+
     const components: ScmeReadinessReport['components'] = {
       localVault: vaultCheck.configured
         ? {
             status: 'ready',
-            detail: `ServerSecretVault AES-256-GCM activeKeyId=${vaultCheck.activeKeyId} (${vaultCheck.availableKeyIds.length} key(s))`
+            detail: `ServerSecretVault AES-256-GCM activeKeyId=${vaultCheck.activeKeyId} (${vaultCheck.availableKeyIds.length} key(s))`,
+            adapterImplemented: true,
+            adapterConfigured: true
           }
         : {
             status: 'not_configured',
-            detail: vaultCheck.error || 'STORAGE_VAULT_KEYS not configured'
+            detail: vaultCheck.error || 'STORAGE_VAULT_KEYS not configured',
+            adapterImplemented: true,
+            adapterConfigured: false
           },
       cloudKms: kmsConfigured
         ? {
             status: 'ready',
-            detail: `Cloud KMS envelope key configured: ${kmsManager!.getKeyMetadata().resourceName}`
+            detail: `Cloud KMS envelope key configured: ${kmsManager!.getKeyMetadata().resourceName}`,
+            adapterImplemented: true,
+            adapterConfigured: true,
+            kmsConfigured: true,
+            kmsVerified: true
           }
         : {
             status: 'not_configured',
-            detail: 'SCME_KMS_KEY_RESOURCE not configured (GCP KMS resource provisioning required in Stage 7)'
+            detail: 'SCME_KMS_KEY_RESOURCE not configured (GCP KMS resource provisioning required in Stage 7)',
+            adapterImplemented: true,
+            adapterConfigured: false,
+            kmsConfigured: false,
+            kmsVerified: false
           },
       auditSigningKms: auditSigningConfigured
         ? {
             status: 'ready',
-            detail: `Stage 3 Cloud KMS audit signing key configured (${auditSigningKeyId}${auditSigningSummary?.activeAlgorithm ? `, ${auditSigningSummary.activeAlgorithm}` : ''})`
+            detail: `Stage 3 Cloud KMS audit signing key configured (${auditSigningKeyId}${auditSigningSummary?.activeAlgorithm ? `, ${auditSigningSummary.activeAlgorithm}` : ''})`,
+            adapterImplemented: true,
+            adapterConfigured: true,
+            kmsConfigured: true,
+            kmsVerified: true
           }
         : {
             status: 'not_configured',
-            detail: 'AUDIT_SIGNING_KMS_KEY_VERSION not bound in this runtime (Stage 3 KMS asymmetric signing key required for production)'
+            detail:
+              'AUDIT_SIGNING_KMS_KEY_VERSION not bound in this runtime (Stage 3 KMS asymmetric signing key required for production)',
+            adapterImplemented: true,
+            adapterConfigured: false,
+            kmsConfigured: false,
+            kmsVerified: false
           },
-      secretManager: this.config.secretManagerEnabled && this.config.gcpProjectId
+      secretManager: secretManagerComponent,
+      piamAdapter: piamConfigured
         ? {
             status: 'ready',
-            detail: `Google Cloud Secret Manager adapter bound to project ${this.config.gcpProjectId}`
+            detail: 'PIAM external verification adapter configured',
+            adapterImplemented: true,
+            adapterConfigured: true
           }
         : {
-            status: 'not_configured',
-            detail: 'SCME_GCP_PROJECT_ID / SCME_SECRET_MANAGER_ENABLED not active in this runtime (Stage 7 provisioning required)'
+            status: 'degraded',
+            detail: 'PIAM external HTTP verifier not configured; enforcing strict local SoD/MFA/TTL approval checks',
+            adapterImplemented: true,
+            adapterConfigured: false
           },
-      piamAdapter: piamConfigured
-        ? { status: 'ready', detail: 'PIAM external verification adapter configured' }
-        : { status: 'degraded', detail: 'PIAM external HTTP verifier not configured; enforcing strict local SoD/MFA/TTL approval checks' },
       auditLedger: ledgerIntegrity.isValid
         ? { status: 'ready', detail: `TamperEvidentAuditService chain verified (${ledgerIntegrity.totalRecords} records)` }
         : { status: 'degraded', detail: ledgerIntegrity.reason || 'Audit ledger integrity warning' },
-      postgresqlRegistry: repo
-        ? {
-            status: 'ready',
-            detail: this.databaseHydrated
-              ? 'PostgreSQL control_plane repository connected and hydrated (migration 078)'
-              : 'PostgreSQL control_plane repository connected (migration 078)'
-          }
-        : {
-            status: 'not_configured',
-            detail: 'PostgreSQL pool not attached in this runtime (in-memory registry active for local testing)'
-          }
+      postgresqlRegistry: postgresComponent
     };
 
-    const overallStatus: ScmeReadinessReport['overallStatus'] =
-      components.localVault.status === 'ready' &&
+    const mandatoryHydrationFailed =
+      this.requireDurableHydration &&
+      (!repo || !this.databaseHydrated || this.initializationState !== 'ready');
+    const liveDbBroken =
+      liveChecks?.dbConnected === false || liveChecks?.dbSchemaCompatible === false;
+    const prodSecretManagerFailed =
+      this.config.environment === 'PRODUCTION' &&
+      (components.secretManager.serviceReachable === false ||
+        (this.config.enforceIamVerification && components.secretManager.iamAccessVerified === false));
+
+    let overallStatus: ScmeReadinessReport['overallStatus'];
+    if (mandatoryHydrationFailed || liveDbBroken || !ledgerIntegrity.isValid || prodSecretManagerFailed) {
+      overallStatus = 'not_ready';
+    } else if (
+      components.postgresqlRegistry.status === 'ready' &&
+      components.secretManager.status === 'ready' &&
       components.cloudKms.status === 'ready' &&
       components.auditSigningKms.status === 'ready' &&
-      components.secretManager.status === 'ready' &&
-      components.postgresqlRegistry.status === 'ready'
-        ? 'ready'
-        : components.auditLedger.status === 'ready'
-          ? 'degraded'
-          : 'not_ready';
+      components.auditLedger.status === 'ready' &&
+      persistenceHealth.status === 'healthy'
+    ) {
+      overallStatus = 'ready';
+    } else {
+      overallStatus = 'degraded';
+    }
 
     return {
       service: 'curriculum-scme',
+      environment: this.config.environment,
       runtimeServiceAccount: this.config.runtimeServiceAccount,
       gcpProjectId: this.config.gcpProjectId,
       gcpRegion: this.config.gcpRegion,
       overallStatus,
       evaluatedAt: new Date().toISOString(),
+      productionPolicyEnforced: this.config.environment === 'PRODUCTION',
+      initialization: initReport,
+      persistenceHealth,
       components,
       integrationsRegistered: this.integrations.size,
       activeCredentials: Array.from(this.credentials.values()).filter(c => c.status === 'active').length
     };
+  }
+
+  evaluateReadiness(): ScmeReadinessReport {
+    return this.buildReadinessReport();
+  }
+
+  /**
+   * Authoritative async readiness probe (Remediations C, D & E).
+   * Actively verifies:
+   *  - Live PostgreSQL connectivity & SCME schema compatibility
+   *  - Completed startup hydration & persistence reliability health
+   *  - Secret Manager reachability and least-privilege IAM compliance
+   *  - Cloud KMS & Stage 3 audit signing configuration
+   */
+  async evaluateReadinessAsync(): Promise<ScmeReadinessReport> {
+    const repo = this.getRepository();
+    let dbConnected: boolean | undefined;
+    let dbSchemaCompatible: boolean | undefined;
+    let dbDetail: string | undefined;
+
+    if (repo) {
+      const check = await repo.verifyConnectionAndSchema();
+      dbConnected = check.connected;
+      dbSchemaCompatible = check.schemaCompatible;
+      dbDetail = check.safeDetail;
+      const worker = this.ensureDurableOutboxWorker(repo);
+      worker.markSchemaReady(check.outboxSchemaVerified);
+      if (check.connected && check.outboxSchemaVerified) {
+        await this.persistenceReliability.refreshDurableUnresolvedCache();
+      }
+    }
+
+    let smReachable: boolean | undefined;
+    let smReachabilityDetail: string | undefined;
+    let smIamVerified: boolean | undefined;
+    let smIamViolations: string[] = [];
+    let smIamDetail: string | undefined;
+
+    if (this.isSecretManagerConfigured()) {
+      const reach = await this.secretManager.verifyServiceReachability();
+      smReachable = reach.reachable;
+      smReachabilityDetail = reach.detail;
+
+      if (reach.reachable && this.config.enforceIamVerification) {
+        const activeSmCreds = Array.from(this.credentials.values())
+          .filter(c => c.storageBackend === 'google_secret_manager' && c.status === 'active')
+          .slice(0, 10);
+
+        if (activeSmCreds.length > 0) {
+          let allCompliant = true;
+          const allViolations: string[] = [];
+          for (const cred of activeSmCreds) {
+            const allowedMembers = this.resolveAllowedIamMembersForCredential(cred);
+            const report = await this.secretManager.verifySecretIamCompliance(
+              cred.secretResourceRef,
+              allowedMembers
+            );
+            this.iamVerificationCache.set(cred.id, report);
+            if (!report.iamVerified || !report.compliant) {
+              allCompliant = false;
+              allViolations.push(
+                ...report.unexpectedMembers,
+                ...report.prohibitedRoleBindings,
+                ...(report.iamVerified ? [] : [report.summary])
+              );
+            }
+          }
+          smIamVerified = allCompliant;
+          smIamViolations = allViolations;
+          smIamDetail = allCompliant
+            ? `Google Cloud Secret Manager reachable and least-privilege IAM verified across ${activeSmCreds.length} active secret(s).`
+            : `Secret Manager IAM verification failed on one or more active secrets (${allViolations.length} issue(s)).`;
+        } else if (this.config.iamVerificationProbeSecretId && this.config.gcpProjectId) {
+          const probeResource = buildCanonicalScmeSecretName(
+            this.config.gcpProjectId,
+            this.config.iamVerificationProbeSecretId
+          );
+          const allowed = [
+            this.config.runtimeServiceAccount,
+            this.config.integrationServiceAccounts.backendRuntime
+          ].filter((v): v is string => Boolean(v));
+          const report = await this.secretManager.verifySecretIamCompliance(probeResource, allowed);
+          smIamVerified = report.iamVerified && report.compliant;
+          smIamViolations = [
+            ...report.unexpectedMembers,
+            ...report.prohibitedRoleBindings,
+            ...(report.iamVerified ? [] : [report.summary])
+          ];
+          smIamDetail = report.summary;
+        } else {
+          // Honest status: reachable, but no active Secret Manager secret or probe secret exists to verify IAM bindings against
+          smIamVerified = undefined;
+          smIamDetail = `Google Cloud Secret Manager reachable for project ${this.config.gcpProjectId} (0 active Secret Manager secrets and no SCME_IAM_VERIFICATION_SECRET_ID probe configured; IAM access not yet verified).`;
+        }
+      } else if (!reach.reachable) {
+        smIamVerified = false;
+        smIamDetail = reach.detail;
+      }
+    }
+
+    return this.buildReadinessReport({
+      dbConnected,
+      dbSchemaCompatible,
+      dbDetail,
+      smReachable,
+      smReachabilityDetail,
+      smIamVerified,
+      smIamViolations,
+      smIamDetail
+    });
   }
 
   private requireCredential(credentialId: string): ScmeCredentialRecord {

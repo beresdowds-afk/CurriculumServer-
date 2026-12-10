@@ -18,6 +18,7 @@ import type { RuntimeTokenProvider } from '../paymentProviderProvisioning';
 import { GoogleRuntimeTokenProvider } from '../paymentProviderProvisioning';
 import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
+import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';
 
 export type AuditSigningAlgorithm =
   | 'CLOUD_KMS_ECDSA_P256_SHA256'
@@ -1468,6 +1469,7 @@ export class AuditSigningKeyGovernanceService {
 
     try {
       await inTransaction(this.pool, async client => {
+        await applyControlPlaneContextIfConfigured(client, 'audit-signing-governance');
         if (record.lifecycleState === 'active') {
           await client.query(
             `UPDATE control_plane.central_audit_signing_keys

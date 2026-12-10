@@ -328,6 +328,226 @@ export interface ScmePiamApprovalContext {
   consumedAt?: string | null;
 }
 
+export type ScmeInitializationState =
+  | 'uninitialized'
+  | 'initializing'
+  | 'ready'
+  | 'failed'
+  | 'dev_ephemeral';
+
+export interface ScmeInitializationReport {
+  state: ScmeInitializationState;
+  mode: 'durable_postgres' | 'dev_ephemeral';
+  requireDurableHydration: boolean;
+  dbConnectivityVerified: boolean;
+  migrationsVerified: boolean;
+  highestScmeMigrationVersion: number | null;
+  missingTables: string[];
+  missingMigrations: number[];
+  hydratedRecordCounts: {
+    credentials: number;
+    versions: number;
+    accessPolicies: number;
+    rotationPolicies: number;
+    integrations: number;
+    approvals: number;
+    dependencies: number;
+    securityAlerts: number;
+    accessEvents: number;
+  };
+  initializedAt: string | null;
+  lastAttemptAt: string | null;
+  durationMs: number | null;
+  failureReason: string | null;
+  outboxSchemaVerified?: boolean;
+  startupOutboxRecovery?: {
+    expiredLeasesReclaimed: number;
+    pendingBacklogDiscovered: number;
+    deliveredDuringStartup: number;
+    remainingPending: number;
+    workerStarted: boolean;
+  };
+}
+
+export type ScmeOutboxEventType =
+  | 'access_event'
+  | 'security_alert'
+  | 'dependency_access'
+  | 'audit_record'
+  | 'approval_issued'
+  | 'approval_consumed'
+  | 'access_policy_upsert'
+  | 'rotation_policy_upsert'
+  | 'integration_upsert'
+  | 'credential_lifecycle_telemetry';
+
+export type ScmeOutboxEventCategory =
+  | 'mandatory_security'
+  | 'security_audit'
+  | 'lifecycle_governance'
+  | 'operational_telemetry';
+
+export type ScmeOutboxDeliveryStatus =
+  | 'pending'
+  | 'processing'
+  | 'retry_scheduled'
+  | 'delivered'
+  | 'failed_permanent'
+  | 'quarantined';
+
+export type ScmeOutboxFailureClassification =
+  | 'db_connection_transient'
+  | 'transaction_failure'
+  | 'schema_mismatch'
+  | 'permission_denied'
+  | 'invalid_payload'
+  | 'destination_failure'
+  | 'idempotency_conflict'
+  | 'lease_expired'
+  | 'permanent_validation';
+
+export type ScmeEventDurabilityState =
+  | 'created_in_memory'
+  | 'persisted_to_outbox'
+  | 'delivered'
+  | 'rejected_db_unavailable';
+
+export interface ScmeOutboxEnqueueInput {
+  eventId: string;
+  eventType: ScmeOutboxEventType;
+  eventCategory: ScmeOutboxEventCategory;
+  schemaVersion?: number;
+  tenantId?: string | null;
+  applicationId?: string | null;
+  credentialExternalId?: string | null;
+  correlationId: string;
+  causationId?: string | null;
+  dedupKey: string;
+  sanitizedPayload: Record<string, unknown>;
+  maxAttempts?: number;
+  createdAt?: string;
+}
+
+export interface ScmeOutboxRecord {
+  eventId: string;
+  eventType: ScmeOutboxEventType;
+  eventCategory: ScmeOutboxEventCategory;
+  schemaVersion: number;
+  tenantId: string | null;
+  applicationId: string | null;
+  credentialExternalId: string | null;
+  correlationId: string;
+  causationId: string | null;
+  dedupKey: string;
+  sanitizedPayload: Record<string, unknown>;
+  deliveryStatus: ScmeOutboxDeliveryStatus;
+  attemptCount: number;
+  maxAttempts: number;
+  lastAttemptAt: string | null;
+  nextRetryAt: string;
+  leaseOwner: string | null;
+  leaseExpiresAt: string | null;
+  lastFailureClassification: ScmeOutboxFailureClassification | null;
+  lastFailureSummary: string | null;
+  deliveredAt: string | null;
+  quarantinedAt: string | null;
+  retentionExpiresAt: string | null;
+  archivedAt: string | null;
+  archiveReference: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScmeOutboxAcceptanceResult {
+  eventId: string;
+  dedupKey: string;
+  durabilityState: ScmeEventDurabilityState;
+  accepted: boolean;
+  deduplicated: boolean;
+  committedAt: string | null;
+  failureClassification?: ScmeOutboxFailureClassification;
+  safeError?: string;
+}
+
+export interface ScmeOutboxMetrics {
+  durableBackendEnabled: boolean;
+  databaseReachable: boolean;
+  outboxSchemaReady: boolean;
+  pendingCount: number;
+  processingCount: number;
+  retryScheduledCount: number;
+  deliveredCount: number;
+  failedPermanentCount: number;
+  quarantinedCount: number;
+  oldestPendingAgeMs: number | null;
+  expiredLeaseReclaimedTotal: number;
+  outboxPersistenceErrors: number;
+  backlogGrowthRatePerMin: number;
+  backlogThresholdStatus: 'normal' | 'warning' | 'critical';
+  workerId: string | null;
+  workerRunning: boolean;
+  workerHealthy: boolean;
+  workerHeartbeatAt: string | null;
+  lastSuccessfulDeliveryAt: string | null;
+}
+
+export type ScmePersistenceFailureKind =
+  | 'unavailable'
+  | 'timeout'
+  | 'authentication'
+  | 'constraint'
+  | 'query'
+  | 'unknown';
+
+export type ScmePersistenceOperationType =
+  | 'access_event'
+  | 'security_alert'
+  | 'dependency_access'
+  | 'metadata_sync';
+
+export interface ScmePersistenceFailureEntry {
+  id: string;
+  operationType: ScmePersistenceOperationType;
+  entityId: string;
+  attempts: number;
+  maxAttempts: number;
+  failureKind: ScmePersistenceFailureKind;
+  failureClassification?: ScmeOutboxFailureClassification;
+  firstFailedAt: string;
+  lastFailedAt: string;
+  nextRetryAt: string | null;
+  status: 'retrying' | 'unresolved' | 'quarantined' | 'failed_permanent';
+  safeSummary: string;
+}
+
+export interface ScmePersistenceHealthReport {
+  status: 'healthy' | 'degraded';
+  durabilityMode?: 'durable_postgres_outbox' | 'dev_ephemeral_memory';
+  totalAttempted: number;
+  totalSucceeded: number;
+  totalRetried: number;
+  totalFailed: number;
+  pendingRetryCount: number;
+  unresolvedCount: number;
+  lastFailureAt: string | null;
+  lastFailureKind: ScmePersistenceFailureKind | null;
+  lastRecoveredAt: string | null;
+  unresolvedItems: ScmePersistenceFailureEntry[];
+  outboxMetrics?: ScmeOutboxMetrics;
+}
+
+export type ScmeStoragePolicyExceptionCode =
+  | 'LEGACY_VAULT_MIGRATION_BRIDGE'
+  | 'APPROVED_LOCAL_VAULT_EXCEPTION';
+
+export interface ScmeStoragePolicyException {
+  exceptionCode: ScmeStoragePolicyExceptionCode;
+  justification: string;
+  approvedBy: string;
+  ticketRef?: string;
+  expiresAt?: string;
+}
+
 export interface ScmeDashboardSummary {
   totalCredentials: number;
   byStatus: Record<ScmeCredentialStatus, number>;
@@ -342,6 +562,9 @@ export interface ScmeDashboardSummary {
   totalDependenciesCount: number;
   openSecurityAlerts: number;
   overallReadiness: 'ready' | 'degraded' | 'not_ready';
+  initializationState?: ScmeInitializationState;
+  persistenceStatus?: 'healthy' | 'degraded';
+  unresolvedPersistenceFailures?: number;
   evaluatedAt: string;
 }
 
@@ -395,15 +618,26 @@ export type ScmeConsumerCompatibilityVerifier = (input: {
 export interface ScmeReadinessComponent {
   status: 'ready' | 'degraded' | 'not_configured';
   detail: string;
+  adapterImplemented?: boolean;
+  adapterConfigured?: boolean;
+  serviceReachable?: boolean | null;
+  iamAccessVerified?: boolean | null;
+  kmsConfigured?: boolean;
+  kmsVerified?: boolean | null;
+  iamViolations?: string[];
 }
 
 export interface ScmeReadinessReport {
   service: 'curriculum-scme';
+  environment?: ScmeEnvironment;
   runtimeServiceAccount: string | null;
   gcpProjectId: string | null;
   gcpRegion: string | null;
   overallStatus: 'ready' | 'degraded' | 'not_ready';
   evaluatedAt: string;
+  productionPolicyEnforced?: boolean;
+  initialization?: ScmeInitializationReport;
+  persistenceHealth?: ScmePersistenceHealthReport;
   components: {
     localVault: ScmeReadinessComponent;
     cloudKms: ScmeReadinessComponent;

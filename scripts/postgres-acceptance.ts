@@ -81,7 +81,8 @@ async function main() {
     'server/db/schoolAdministration.integration.test.ts',
     'server/logistics/logisticsRepository.integration.test.ts',
     'server/logistics/hostelAllocation.integration.test.ts',
-    'server/db/migrations061to064.integration.test.ts'
+    'server/db/migrations061to064.integration.test.ts',
+    'server/db/supabaseStage7Acceptance.integration.test.ts'
   ];
 
   const result = run('npx', ['tsx', '--test', ...acceptanceFiles], {

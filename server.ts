@@ -322,7 +322,11 @@ app.get('/readyz', async (_req: Request, res: Response) => {
   const readiness = await inspectPlatformReadiness(
     postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
     postgresRuntime.configured,
-    postgresRuntime.configurationFailureKind
+    postgresRuntime.configurationFailureKind,
+    {
+      providerProfile: postgresRuntime.getProviderProfile(),
+      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+    }
   );
   const corsValid = corsCfg.invalidConfiguredOrigins.length === 0;
   const ready = readiness.ready && corsValid;
@@ -4445,7 +4449,11 @@ app.get('/api/v1/readyz', async (_req: Request, res: Response) => {
   const readiness = await inspectPlatformReadiness(
     postgresRuntime.configured ? postgresRuntime.getPool() : undefined,
     postgresRuntime.configured,
-    postgresRuntime.configurationFailureKind
+    postgresRuntime.configurationFailureKind,
+    {
+      providerProfile: postgresRuntime.getProviderProfile(),
+      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+    }
   );
   const ready = readiness.ready && corsCfg.invalidConfiguredOrigins.length === 0;
   res.status(ready ? 200 : 503).json({
@@ -8439,12 +8447,11 @@ const csTameRouters = createCsTameRouters({
 app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
-const scmeService = new ScmeService({ getPool: getOptionalPool });
-if (postgresRuntime.configured) {
-  void scmeService.initializeFromDatabase().catch(err => {
-    console.warn('[CS-SCME] Startup PostgreSQL hydration skipped:', err instanceof Error ? err.message : 'unavailable');
-  });
-}
+const scmeService = new ScmeService({
+  getPool: getOptionalPool,
+  auditSigningGovernance: auditSigningKeyGovernance,
+  requireDurableHydration: process.env.NODE_ENV === 'production'
+});
 app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
 
 // -------------------------------------------------------------
@@ -8698,6 +8705,21 @@ async function startServer() {
   // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing)
   await auditSigningKeyGovernance.initializeFromEnvironment();
 
+  // Mandatory CS-SCME startup hydration & durable outbox crash recovery before serving traffic
+  try {
+    const scmeInit = await scmeService.initialize();
+    const outboxRec = scmeInit.startupOutboxRecovery;
+    console.log(
+      `[CS-SCME] Startup initialization complete: state=${scmeInit.state} mode=${scmeInit.mode} credentials=${scmeInit.hydratedRecordCounts.credentials} outboxSchemaVerified=${Boolean(scmeInit.outboxSchemaVerified)} reclaimedLeases=${outboxRec?.expiredLeasesReclaimed ?? 0} recoveredOutbox=${outboxRec?.deliveredDuringStartup ?? 0} pendingOutbox=${outboxRec?.remainingPending ?? 0}`
+    );
+  } catch (err) {
+    const safeMsg = err instanceof Error ? err.message : 'SCME startup hydration failed';
+    console.error(`[CS-SCME] Startup hydration failed (fail-closed active): ${safeMsg}`);
+    if (process.env.NODE_ENV === 'production' && process.env.SCME_FAIL_FAST_ON_BOOT === 'true') {
+      throw err;
+    }
+  }
+
   if (postgresRuntime.configured) {
     textbookGenerationEngine.configurePool(postgresRuntime.getPool());
     if (process.env.CMAG_WORKER_DISABLED !== 'true') {
@@ -8742,16 +8764,24 @@ async function startServer() {
   const shutdown = () => {
     getCmagRouters().getDeliveryEngine().stopWorker();
     server.close(() => {
-      void serverAuditLedger
-        .flushPendingDurableWrites()
-        .catch(() => {
+      void Promise.allSettled([
+        serverAuditLedger.flushPendingDurableWrites().catch(() => {
           console.error('Pending durable audit write flush failed during shutdown.');
+        }),
+        scmeService.shutdownFlush(5000).then(drain => {
+          if (!drain.drained) {
+            console.error(
+              `[CS-SCME] Shutdown persistence drain finished with ${drain.remainingUnresolved} unresolved security event(s).`
+            );
+          }
+        }).catch(() => {
+          console.error('[CS-SCME] Pending persistence drain failed during shutdown.');
         })
-        .finally(() => {
-          void postgresRuntime.close().catch(() => {
-            console.error('PostgreSQL pool shutdown failed.');
-          });
+      ]).finally(() => {
+        void postgresRuntime.close().catch(() => {
+          console.error('PostgreSQL pool shutdown failed.');
         });
+      });
     });
   };
   process.once('SIGTERM', shutdown);

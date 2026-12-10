@@ -207,24 +207,26 @@ export function loadAndValidateCsTameConfig(
     }
   }
 
-  // Cloud SQL & Cloud Run capacity configuration
+  // PostgreSQL / Supabase (and legacy Cloud SQL) connection budget & Cloud Run capacity configuration
   const cloudSqlMaxConnections = parsePositiveInt(
-    env.CSTAME_CLOUD_SQL_MAX_CONNECTIONS || env.CSTAME_DB_POOL_MAX_CONNECTIONS,
+    env.CSTAME_DB_MAX_CONNECTIONS ||
+      env.CSTAME_CLOUD_SQL_MAX_CONNECTIONS ||
+      env.CSTAME_DB_POOL_MAX_CONNECTIONS,
     100,
-    'CSTAME_CLOUD_SQL_MAX_CONNECTIONS',
+    env.CSTAME_DB_MAX_CONNECTIONS ? 'CSTAME_DB_MAX_CONNECTIONS' : 'CSTAME_CLOUD_SQL_MAX_CONNECTIONS',
     errors,
     { min: 10, max: 10_000 }
   );
-  if (!env.CSTAME_CLOUD_SQL_MAX_CONNECTIONS && env.CSTAME_DB_POOL_MAX_CONNECTIONS) {
+  if (!env.CSTAME_DB_MAX_CONNECTIONS && !env.CSTAME_CLOUD_SQL_MAX_CONNECTIONS && env.CSTAME_DB_POOL_MAX_CONNECTIONS) {
     deprecationWarnings.push(
-      'CSTAME_DB_POOL_MAX_CONNECTIONS is deprecated; use CSTAME_CLOUD_SQL_MAX_CONNECTIONS to clearly distinguish Cloud SQL instance capacity from per-replica PG_POOL_MAX.'
+      'CSTAME_DB_POOL_MAX_CONNECTIONS is deprecated; use CSTAME_DB_MAX_CONNECTIONS (or legacy CSTAME_CLOUD_SQL_MAX_CONNECTIONS) to distinguish database instance/pooler capacity from per-replica PG_POOL_MAX.'
     );
   }
 
   const cloudSqlReservedHeadroom = parsePositiveInt(
-    env.CSTAME_CLOUD_SQL_RESERVED_HEADROOM,
+    env.CSTAME_DB_RESERVED_HEADROOM || env.CSTAME_CLOUD_SQL_RESERVED_HEADROOM,
     Math.max(10, Math.floor(cloudSqlMaxConnections * 0.2)),
-    'CSTAME_CLOUD_SQL_RESERVED_HEADROOM',
+    env.CSTAME_DB_RESERVED_HEADROOM ? 'CSTAME_DB_RESERVED_HEADROOM' : 'CSTAME_CLOUD_SQL_RESERVED_HEADROOM',
     errors,
     { min: 2, max: Math.max(2, cloudSqlMaxConnections - 5) }
   );

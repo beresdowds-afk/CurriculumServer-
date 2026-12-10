@@ -15,7 +15,8 @@
 
 import { createHash } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
-import { inTransaction } from '../db/postgres';
+import { classifyDatabaseError, inTransaction } from '../db/postgres';
+import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';
 import { ScmeError } from './scmeErrors';
 import type {
   ScmeAccessEventRecord,
@@ -29,6 +30,13 @@ import type {
   ScmeIntegrationRecord,
   ScmeLifecycleOperationRecord,
   ScmeLifecycleStage,
+  ScmeOutboxAcceptanceResult,
+  ScmeOutboxDeliveryStatus,
+  ScmeOutboxEnqueueInput,
+  ScmeOutboxEventCategory,
+  ScmeOutboxEventType,
+  ScmeOutboxFailureClassification,
+  ScmeOutboxRecord,
   ScmeOwnerClassification,
   ScmePiamApprovalContext,
   ScmeRotationPolicyRecord,
@@ -70,6 +78,8 @@ function toNullableUuid(value: string | null | undefined): string | null {
   return toDeterministicUuid(value);
 }
 
+const FORBIDDEN_SECRET_VALUE_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|Bearer\s+[A-Za-z0-9\-._~+/]+=*|postgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@/i;
+
 function assertNoPlaintextMetadata(metadata: Record<string, unknown> | undefined): void {
   if (!metadata) return;
   for (const [key, val] of Object.entries(metadata)) {
@@ -81,6 +91,57 @@ function assertNoPlaintextMetadata(metadata: Record<string, unknown> | undefined
       );
     }
   }
+}
+
+export function assertSanitizedOutboxPayload(payload: unknown, depth = 0): void {
+  if (depth > 8) {
+    throw new ScmeError('SCME_INVALID_INPUT', 'Outbox payload nesting depth exceeds allowed maximum.', 400);
+  }
+  if (payload === null || payload === undefined) return;
+  if (typeof payload === 'string') {
+    if (FORBIDDEN_SECRET_VALUE_RE.test(payload)) {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        'Refused to persist sensitive credential or private key material in durable outbox payload.',
+        400
+      );
+    }
+    return;
+  }
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      assertSanitizedOutboxPayload(item, depth + 1);
+    }
+    return;
+  }
+  if (typeof payload === 'object') {
+    for (const [key, val] of Object.entries(payload as Record<string, unknown>)) {
+      if (
+        (FORBIDDEN_METADATA_KEY_RE.test(key) || /secretValue|replacementSecretValue|clientSecret|dbPassword|privateKey/i.test(key)) &&
+        val !== '[REDACTED]' &&
+        val !== null &&
+        val !== undefined
+      ) {
+        throw new ScmeError(
+          'SCME_INVALID_INPUT',
+          `Refused to persist sensitive key '${key}' in durable outbox payload.`,
+          400
+        );
+      }
+      assertSanitizedOutboxPayload(val, depth + 1);
+    }
+  }
+}
+
+export function sanitizeFailureSummary(raw: string): string {
+  return raw
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[DB_URI_REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi, '[PRIVATE_KEY_REDACTED]')
+    .replace(/\b(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|whsec_|ghp_|gho_|github_pat_|AIza)[A-Za-z0-9_\-]{8,}/g, '[SECRET_TOKEN_REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/g, '[JWT_REDACTED]')
+    .replace(/\b(?:INSERT|UPDATE|DELETE|SELECT)\s+[\s\S]*/gi, '[SQL_REDACTED]')
+    .slice(0, 280);
 }
 
 function assertCiphertextEnvelopeOnly(envelope: string): void {
@@ -118,7 +179,52 @@ export interface ScmeHydratedState {
   encryptedEnvelopes: Array<{ backendVersionRef: string; envelopeCiphertext: string }>;
 }
 
+export const REQUIRED_SCME_OUTBOX_TABLES: readonly string[] = [
+  'control_plane.scme_persistence_outbox',
+  'control_plane.scme_dependency_access_dedup'
+];
+
+export const REQUIRED_SCME_TABLES: readonly string[] = [
+  'control_plane.scme_credentials',
+  'control_plane.scme_credential_versions',
+  'control_plane.scme_access_policies',
+  'control_plane.scme_rotation_policies',
+  'control_plane.scme_integrations',
+  'control_plane.scme_lifecycle_operations',
+  'control_plane.scme_approvals',
+  'control_plane.scme_credential_dependencies',
+  'control_plane.scme_security_alerts',
+  'control_plane.scme_access_events',
+  'control_plane.scme_encrypted_envelopes',
+  'control_plane.scme_persistence_outbox',
+  'control_plane.scme_dependency_access_dedup'
+];
+
+export const REQUIRED_SCME_MIGRATIONS: readonly number[] = [75, 78, 80, 81];
+
+export interface ScmeSchemaVerificationResult {
+  connected: boolean;
+  schemaCompatible: boolean;
+  outboxSchemaVerified: boolean;
+  highestMigrationVersion: number | null;
+  missingTables: string[];
+  missingMigrations: number[];
+  errorKind: string | null;
+  safeDetail: string;
+}
+
+export interface ScmeOutboxDbStats {
+  pendingCount: number;
+  processingCount: number;
+  retryScheduledCount: number;
+  deliveredCount: number;
+  failedPermanentCount: number;
+  quarantinedCount: number;
+  oldestPendingCreatedAt: string | null;
+}
+
 export interface ScmeRepository {
+  verifyConnectionAndSchema(requiredMigrations?: readonly number[]): Promise<ScmeSchemaVerificationResult>;
   loadAllState(): Promise<ScmeHydratedState>;
   saveCredentialRegistration(input: {
     credential: ScmeCredentialRecord;
@@ -126,6 +232,7 @@ export interface ScmeRepository {
     operation: ScmeLifecycleOperationRecord;
     dependencies: ScmeCredentialDependencyRecord[];
     encryptedEnvelope?: { backendVersionRef: string; storageBackend: 'server_secret_vault' | 'cloud_kms_envelope'; ciphertext: string };
+    outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void>;
   saveCredentialAndVersions(input: {
     credential: ScmeCredentialRecord;
@@ -133,23 +240,173 @@ export interface ScmeRepository {
     operation?: ScmeLifecycleOperationRecord;
     encryptedEnvelope?: { backendVersionRef: string; storageBackend: 'server_secret_vault' | 'cloud_kms_envelope'; ciphertext: string };
     deleteEnvelopeRefs?: string[];
+    outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void>;
-  saveAccessPolicy(policy: ScmeAccessPolicyRecord): Promise<void>;
-  saveRotationPolicy(policy: ScmeRotationPolicyRecord, createdBy: string): Promise<void>;
-  saveIntegration(integration: ScmeIntegrationRecord, registeredBy: string): Promise<void>;
-  saveApproval(approval: ScmePiamApprovalContext): Promise<void>;
-  markApprovalConsumed(approvalId: string, consumedAt: string): Promise<void>;
-  saveDependency(dependency: ScmeCredentialDependencyRecord): Promise<void>;
-  recordDependencyAccess(credentialId: string, consumingService: string, accessedAt: string): Promise<void>;
+  saveAccessPolicy(policy: ScmeAccessPolicyRecord, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  saveRotationPolicy(policy: ScmeRotationPolicyRecord, createdBy: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  saveIntegration(integration: ScmeIntegrationRecord, registeredBy: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  saveApproval(approval: ScmePiamApprovalContext, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  markApprovalConsumed(approvalId: string, consumedAt: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  saveDependency(dependency: ScmeCredentialDependencyRecord, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  recordDependencyAccess(
+    credentialId: string,
+    consumingService: string,
+    accessedAt: string,
+    eventId?: string
+  ): Promise<void>;
   saveAccessEvent(event: ScmeAccessEventRecord): Promise<void>;
   saveSecurityAlert(alert: ScmeSecurityAlertRecord): Promise<void>;
+  // Durable Transactional Outbox Operations (Migration 080)
+  enqueueOutboxEvent(event: ScmeOutboxEnqueueInput): Promise<ScmeOutboxAcceptanceResult>;
+  enqueueOutboxEventsBatch(events: ScmeOutboxEnqueueInput[]): Promise<ScmeOutboxAcceptanceResult[]>;
+  claimPendingOutboxBatch(input: {
+    workerId: string;
+    batchSize: number;
+    leaseDurationMs: number;
+    nowIso?: string;
+  }): Promise<ScmeOutboxRecord[]>;
+  reclaimExpiredOutboxLeases(nowIso?: string): Promise<{ reclaimedCount: number; reclaimedEventIds: string[] }>;
+  markOutboxDelivered(input: {
+    eventId: string;
+    workerId: string;
+    deliveredAt: string;
+    retentionDays: number;
+  }): Promise<boolean>;
+  markOutboxRetryScheduled(input: {
+    eventId: string;
+    workerId: string;
+    nextRetryAt: string;
+    failureClassification: ScmeOutboxFailureClassification;
+    failureSummary: string;
+    nowIso?: string;
+  }): Promise<void>;
+  markOutboxPermanentOrQuarantined(input: {
+    eventId: string;
+    workerId?: string;
+    status: 'failed_permanent' | 'quarantined';
+    failureClassification: ScmeOutboxFailureClassification;
+    failureSummary: string;
+    nowIso?: string;
+  }): Promise<void>;
+  releaseOutboxForImmediateRetry(input?: {
+    includeQuarantined?: boolean;
+    nowIso?: string;
+  }): Promise<number>;
+  getOutboxStats(nowIso?: string): Promise<ScmeOutboxDbStats>;
+  listOutboxEvents(filter?: {
+    tenantId?: string | null;
+    status?: ScmeOutboxDeliveryStatus[];
+    limit?: number;
+  }): Promise<ScmeOutboxRecord[]>;
+  purgeExpiredDeliveredOutboxEvents(input?: {
+    nowIso?: string;
+    archiveReference?: string | null;
+    limit?: number;
+  }): Promise<{ purgedCount: number }>;
 }
 
 export class PostgresScmeRepository implements ScmeRepository {
   constructor(private readonly pool: DatabasePool) {}
 
+  private withControlPlaneTransaction<T>(
+    operation: (client: DatabaseClient) => Promise<T>
+  ): Promise<T> {
+    return inTransaction(this.pool, async client => {
+      await applyControlPlaneContextIfConfigured(client, 'scme-service');
+      return operation(client);
+    });
+  }
+
+  /**
+   * Verifies live PostgreSQL (Supabase / standard PG) connectivity, presence of all
+   * required `control_plane.scme_*` tables, and required SCME migration versions (075, 078).
+   * Uses standard non-superuser `to_regclass` and `control_plane.schema_migrations` queries.
+   */
+  async verifyConnectionAndSchema(
+    requiredMigrations: readonly number[] = REQUIRED_SCME_MIGRATIONS
+  ): Promise<ScmeSchemaVerificationResult> {
+    try {
+      await this.pool.query('SELECT 1 AS ok');
+    } catch (err) {
+      const kind = classifyDatabaseError(err);
+      return {
+        connected: false,
+        schemaCompatible: false,
+        outboxSchemaVerified: false,
+        highestMigrationVersion: null,
+        missingTables: [...REQUIRED_SCME_TABLES],
+        missingMigrations: [...requiredMigrations],
+        errorKind: kind,
+        safeDetail: `PostgreSQL connectivity check failed (${kind}).`
+      };
+    }
+
+    try {
+      const tableCheckRes = await this.pool.query<{ table_name: string; oid_present: boolean }>(
+        `SELECT t.table_name, to_regclass(t.table_name) IS NOT NULL AS oid_present
+         FROM unnest($1::text[]) AS t(table_name)`,
+        [REQUIRED_SCME_TABLES]
+      );
+      const missingTables = tableCheckRes.rows
+        .filter(r => !r.oid_present)
+        .map(r => String(r.table_name));
+      const outboxSchemaVerified = REQUIRED_SCME_OUTBOX_TABLES.every(t => !missingTables.includes(t));
+
+      let missingMigrations: number[] = [];
+      let highestMigrationVersion: number | null = null;
+
+      const migTableRes = await this.pool.query<{ present: boolean }>(
+        `SELECT to_regclass('control_plane.schema_migrations') IS NOT NULL AS present`
+      );
+      if (migTableRes.rows[0]?.present) {
+        const appliedRes = await this.pool.query<{ version: number }>(
+          `SELECT version FROM control_plane.schema_migrations
+           WHERE version = ANY($1::int[])
+             AND (status IS NULL OR status = 'applied')`,
+          [requiredMigrations]
+        );
+        const appliedSet = new Set(appliedRes.rows.map(r => Number(r.version)));
+        missingMigrations = requiredMigrations.filter(v => !appliedSet.has(v));
+        const maxRes = await this.pool.query<{ max_version: number | null }>(
+          `SELECT MAX(version) AS max_version FROM control_plane.schema_migrations
+           WHERE status IS NULL OR status = 'applied'`
+        );
+        highestMigrationVersion =
+          maxRes.rows[0]?.max_version !== null && maxRes.rows[0]?.max_version !== undefined
+            ? Number(maxRes.rows[0].max_version)
+            : null;
+      }
+
+      const schemaCompatible = missingTables.length === 0 && missingMigrations.length === 0;
+      return {
+        connected: true,
+        schemaCompatible,
+        outboxSchemaVerified: outboxSchemaVerified && !missingMigrations.includes(80),
+        highestMigrationVersion,
+        missingTables,
+        missingMigrations,
+        errorKind: schemaCompatible ? null : 'schema_mismatch',
+        safeDetail: schemaCompatible
+          ? `PostgreSQL connected and SCME schema verified (${REQUIRED_SCME_TABLES.length} tables, migration ${highestMigrationVersion ?? 'verified'}).`
+          : `SCME schema verification failed (missingTables=${missingTables.length}, missingMigrations=${missingMigrations.join(',') || 'none'}).`
+      };
+    } catch (err) {
+      const kind = classifyDatabaseError(err);
+      return {
+        connected: true,
+        schemaCompatible: false,
+        outboxSchemaVerified: false,
+        highestMigrationVersion: null,
+        missingTables: [],
+        missingMigrations: [...requiredMigrations],
+        errorKind: kind,
+        safeDetail: `SCME schema verification query failed (${kind}).`
+      };
+    }
+  }
+
   async loadAllState(): Promise<ScmeHydratedState> {
-    const [
+    const {
       credRes,
       verRes,
       accPolRes,
@@ -161,8 +418,8 @@ export class PostgresScmeRepository implements ScmeRepository {
       alertRes,
       eventRes,
       envRes
-    ] = await Promise.all([
-      this.pool.query(
+    } = await this.withControlPlaneTransaction(async client => {
+      const credRes = await client.query(
         `SELECT external_id, credential_name, display_name, credential_type, owner_classification,
                 owner_identifier, owner_team, tenant_id, application_id, consuming_services,
                 consuming_service, environment, storage_backend, secret_resource_ref,
@@ -172,8 +429,8 @@ export class PostgresScmeRepository implements ScmeRepository {
                 last_accessed_at, expires_at, revoked_at, revocation_reason, metadata
          FROM control_plane.scme_credentials
          ORDER BY created_at ASC`
-      ),
-      this.pool.query(
+      );
+      const verRes = await client.query(
         `SELECT v.external_id, c.external_id AS credential_external_id, v.version_number,
                 v.secret_version_ref, v.storage_backend, v.kms_key_version_ref, v.vault_key_id,
                 v.value_sha256_fingerprint, v.state, v.created_by, v.created_at,
@@ -181,8 +438,8 @@ export class PostgresScmeRepository implements ScmeRepository {
          FROM control_plane.scme_credential_versions v
          JOIN control_plane.scme_credentials c ON c.id = v.credential_id
          ORDER BY v.version_number ASC`
-      ),
-      this.pool.query(
+      );
+      const accPolRes = await client.query(
         `SELECT external_id, policy_name, consuming_service, workload_identity,
                 allowed_credential_external_id, allowed_credential_type,
                 allowed_owner_classification, allowed_tenant_id, allowed_environment,
@@ -190,22 +447,22 @@ export class PostgresScmeRepository implements ScmeRepository {
                 created_by, created_at, updated_at
          FROM control_plane.scme_access_policies
          ORDER BY created_at ASC`
-      ),
-      this.pool.query(
+      );
+      const rotPolRes = await client.query(
         `SELECT external_id, policy_name, credential_type, environment, rotation_interval_days,
                 overlap_window_seconds, strategy, requires_piam_approval,
                 require_provider_validation, auto_retire_old_version, created_at, updated_at
          FROM control_plane.scme_rotation_policies
          ORDER BY created_at ASC`
-      ),
-      this.pool.query(
+      );
+      const intRes = await client.query(
         `SELECT external_id, service_id, service_name, display_name, runtime_service_account,
                 allowed_environments, allowed_classifications, credential_types, keyless_only,
                 readiness_status, adapter_mode, notes, created_at, updated_at
          FROM control_plane.scme_integrations
          ORDER BY created_at ASC`
-      ),
-      this.pool.query(
+      );
+      const opRes = await client.query(
         `SELECT o.external_id, c.external_id AS credential_external_id, o.operation_stage,
                 o.idempotency_key, o.status, o.actor_identity, o.actor_role,
                 o.piam_approval_id, o.correlation_id, o.started_at, o.completed_at,
@@ -213,42 +470,55 @@ export class PostgresScmeRepository implements ScmeRepository {
          FROM control_plane.scme_lifecycle_operations o
          JOIN control_plane.scme_credentials c ON c.id = o.credential_id
          ORDER BY o.started_at ASC`
-      ),
-      this.pool.query(
+      );
+      const apprRes = await client.query(
         `SELECT piam_approval_id, approver_identity, approver_role, requester_identity,
                 operation, target_credential_external_id, mfa_verified, approved_at,
                 expires_at, justification, emergency_override, status, consumed_at
          FROM control_plane.scme_approvals
          ORDER BY approved_at DESC`
-      ),
-      this.pool.query(
+      );
+      const depRes = await client.query(
         `SELECT external_id, credential_external_id, consuming_service, workload_identity,
                 dependency_type, criticality, environment, tenant_id, access_count,
                 last_accessed_at, notes, registered_by, created_at, updated_at
          FROM control_plane.scme_credential_dependencies
          ORDER BY created_at ASC`
-      ),
-      this.pool.query(
+      );
+      const alertRes = await client.query(
         `SELECT external_id, alert_type, severity, credential_external_id, credential_name,
                 tenant_id, environment, actor_or_workload, message, correlation_id,
                 acknowledged, created_at
          FROM control_plane.scme_security_alerts
          ORDER BY created_at DESC
          LIMIT 500`
-      ),
-      this.pool.query(
+      );
+      const eventRes = await client.query(
         `SELECT id, credential_external_id, credential_name, actor_identity, workload_identity,
                 consuming_service, operation, outcome, denial_reason, environment, tenant_id,
                 correlation_id, piam_approval_id, redacted_metadata, created_at
          FROM control_plane.scme_access_events
          ORDER BY created_at DESC
          LIMIT 1000`
-      ),
-      this.pool.query(
+      );
+      const envRes = await client.query(
         `SELECT backend_version_ref, envelope_ciphertext
          FROM control_plane.scme_encrypted_envelopes`
-      )
-    ]);
+      );
+      return {
+        credRes,
+        verRes,
+        accPolRes,
+        rotPolRes,
+        intRes,
+        opRes,
+        apprRes,
+        depRes,
+        alertRes,
+        eventRes,
+        envRes
+      };
+    });
 
     const rotationPolicies: ScmeRotationPolicyRecord[] = rotPolRes.rows.map(r => ({
       id: String(r.external_id),
@@ -715,11 +985,15 @@ export class PostgresScmeRepository implements ScmeRepository {
       storageBackend: 'server_secret_vault' | 'cloud_kms_envelope';
       ciphertext: string;
     };
+    outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void> {
     if (input.encryptedEnvelope) {
       assertCiphertextEnvelopeOnly(input.encryptedEnvelope.ciphertext);
     }
-    await inTransaction(this.pool, async client => {
+    for (const ev of input.outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await this.upsertCredentialRow(client, input.credential);
       await this.upsertVersionRow(client, input.version);
       if (input.encryptedEnvelope) {
@@ -740,6 +1014,9 @@ export class PostgresScmeRepository implements ScmeRepository {
       for (const dep of input.dependencies) {
         await this.upsertDependencyRow(client, dep);
       }
+      for (const outboxEv of input.outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
@@ -753,11 +1030,15 @@ export class PostgresScmeRepository implements ScmeRepository {
       ciphertext: string;
     };
     deleteEnvelopeRefs?: string[];
+    outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void> {
     if (input.encryptedEnvelope) {
       assertCiphertextEnvelopeOnly(input.encryptedEnvelope.ciphertext);
     }
-    await inTransaction(this.pool, async client => {
+    for (const ev of input.outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await this.upsertCredentialRow(client, input.credential);
       for (const version of input.versions || []) {
         await this.upsertVersionRow(client, version);
@@ -785,11 +1066,20 @@ export class PostgresScmeRepository implements ScmeRepository {
       if (input.operation) {
         await this.upsertOperationRow(client, input.operation);
       }
+      for (const outboxEv of input.outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async saveAccessPolicy(policy: ScmeAccessPolicyRecord): Promise<void> {
-    await inTransaction(this.pool, async client => {
+  async saveAccessPolicy(
+    policy: ScmeAccessPolicyRecord,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await client.query(
         `INSERT INTO control_plane.scme_access_policies (
            id, external_id, policy_name, workload_identity, consuming_service,
@@ -831,12 +1121,22 @@ export class PostgresScmeRepository implements ScmeRepository {
           policy.updatedAt
         ]
       );
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async saveRotationPolicy(policy: ScmeRotationPolicyRecord, createdBy: string): Promise<void> {
+  async saveRotationPolicy(
+    policy: ScmeRotationPolicyRecord,
+    createdBy: string,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
     const overlapHours = Math.max(0, Math.min(720, Math.round(policy.overlapWindowSeconds / 3600)));
-    await inTransaction(this.pool, async client => {
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await client.query(
         `INSERT INTO control_plane.scme_rotation_policies (
            id, external_id, policy_name, credential_type, environment,
@@ -880,11 +1180,21 @@ export class PostgresScmeRepository implements ScmeRepository {
           policy.updatedAt
         ]
       );
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async saveIntegration(integration: ScmeIntegrationRecord, registeredBy: string): Promise<void> {
-    await inTransaction(this.pool, async client => {
+  async saveIntegration(
+    integration: ScmeIntegrationRecord,
+    registeredBy: string,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await client.query(
         `INSERT INTO control_plane.scme_integrations (
            id, external_id, service_id, service_name, display_name,
@@ -931,15 +1241,24 @@ export class PostgresScmeRepository implements ScmeRepository {
           integration.updatedAt
         ]
       );
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async saveApproval(approval: ScmePiamApprovalContext): Promise<void> {
+  async saveApproval(
+    approval: ScmePiamApprovalContext,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
     const evidenceHash = createHash('sha256')
       .update(`${approval.approvalId}:${approval.approverId}:${approval.requesterId}:${approval.approvedAt}`, 'utf8')
       .digest('hex');
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
 
-    await inTransaction(this.pool, async client => {
+    await this.withControlPlaneTransaction(async client => {
       await client.query(
         `INSERT INTO control_plane.scme_approvals (
            id, piam_approval_id, credential_id, target_credential_external_id,
@@ -971,97 +1290,631 @@ export class PostgresScmeRepository implements ScmeRepository {
           approval.expiresAt
         ]
       );
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async markApprovalConsumed(approvalId: string, consumedAt: string): Promise<void> {
-    await inTransaction(this.pool, async client => {
+  async markApprovalConsumed(
+    approvalId: string,
+    consumedAt: string,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await client.query(
         `UPDATE control_plane.scme_approvals
          SET status = 'consumed', consumed_at = $2
          WHERE piam_approval_id = $1 AND status = 'verified'`,
         [approvalId, consumedAt]
       );
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async saveDependency(dependency: ScmeCredentialDependencyRecord): Promise<void> {
-    await inTransaction(this.pool, async client => {
+  async saveDependency(
+    dependency: ScmeCredentialDependencyRecord,
+    outboxEvents?: ScmeOutboxEnqueueInput[]
+  ): Promise<void> {
+    for (const ev of outboxEvents || []) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    await this.withControlPlaneTransaction(async client => {
       await this.upsertDependencyRow(client, dependency);
+      for (const outboxEv of outboxEvents || []) {
+        await this.insertOutboxRowWithClient(client, outboxEv);
+      }
     });
   }
 
-  async recordDependencyAccess(credentialId: string, consumingService: string, accessedAt: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE control_plane.scme_credential_dependencies
-       SET access_count = access_count + 1, last_accessed_at = $3, updated_at = $3
-       WHERE credential_id = $1 AND consuming_service = $2`,
-      [toDeterministicUuid(credentialId), consumingService, accessedAt]
-    );
+  async recordDependencyAccess(
+    credentialId: string,
+    consumingService: string,
+    accessedAt: string,
+    eventId?: string
+  ): Promise<void> {
+    const credUuid = toDeterministicUuid(credentialId);
+    if (!eventId) {
+      await this.withControlPlaneTransaction(async client => {
+        await client.query(
+          `UPDATE control_plane.scme_credential_dependencies
+           SET access_count = access_count + 1, last_accessed_at = $3, updated_at = $3
+           WHERE credential_id = $1 AND consuming_service = $2`,
+          [credUuid, consumingService, accessedAt]
+        );
+      });
+      return;
+    }
+
+    // Idempotent delivery guard: ensures re-delivery after crash or lease expiry never double-increments access_count
+    await this.withControlPlaneTransaction(async client => {
+      const dedupRes = await client.query<{ event_id: string }>(
+        `INSERT INTO control_plane.scme_dependency_access_dedup (
+           event_id, credential_id, consuming_service, accessed_at
+         ) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (event_id) DO NOTHING
+         RETURNING event_id`,
+        [eventId, credUuid, consumingService, accessedAt]
+      );
+      if (dedupRes.rows.length === 0) {
+        return;
+      }
+      await client.query(
+        `UPDATE control_plane.scme_credential_dependencies
+         SET access_count = access_count + 1, last_accessed_at = $3, updated_at = $3
+         WHERE credential_id = $1 AND consuming_service = $2`,
+        [credUuid, consumingService, accessedAt]
+      );
+    });
   }
 
   async saveAccessEvent(event: ScmeAccessEventRecord): Promise<void> {
     assertNoPlaintextMetadata(event.redactedMetadata);
-    await this.pool.query(
-      `INSERT INTO control_plane.scme_access_events (
-         id, credential_id, credential_external_id, credential_name,
-         actor_identity, workload_identity, consuming_service, operation,
-         outcome, denial_reason, environment, tenant_id, correlation_id,
-         piam_approval_id, redacted_metadata, created_at
-       ) VALUES (
-         $1, $2, $3, $4,
-         $5, $6, $7, $8,
-         $9, $10, $11, $12, $13,
-         $14, $15::jsonb, $16
-       )`,
-      [
-        toDeterministicUuid(event.id),
-        toNullableUuid(event.credentialId),
-        event.credentialId,
-        event.credentialName,
-        event.actorIdentity,
-        event.workloadIdentity,
-        event.consumingService,
-        event.operation,
-        event.outcome,
-        event.denialReason,
-        event.environment,
-        toNullableUuid(event.tenantId),
-        event.correlationId,
-        event.piamApprovalId,
-        JSON.stringify(event.redactedMetadata || {}),
-        event.createdAt
-      ]
-    );
+    await this.withControlPlaneTransaction(async client => {
+      await client.query(
+        `INSERT INTO control_plane.scme_access_events (
+           id, credential_id, credential_external_id, credential_name,
+           actor_identity, workload_identity, consuming_service, operation,
+           outcome, denial_reason, environment, tenant_id, correlation_id,
+           piam_approval_id, redacted_metadata, created_at
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8,
+           $9, $10, $11, $12, $13,
+           $14, $15::jsonb, $16
+         )
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          toDeterministicUuid(event.id),
+          toNullableUuid(event.credentialId),
+          event.credentialId,
+          event.credentialName,
+          event.actorIdentity,
+          event.workloadIdentity,
+          event.consumingService,
+          event.operation,
+          event.outcome,
+          event.denialReason,
+          event.environment,
+          toNullableUuid(event.tenantId),
+          event.correlationId,
+          event.piamApprovalId,
+          JSON.stringify(event.redactedMetadata || {}),
+          event.createdAt
+        ]
+      );
+    });
   }
 
   async saveSecurityAlert(alert: ScmeSecurityAlertRecord): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO control_plane.scme_security_alerts (
-         id, external_id, alert_type, severity, credential_external_id,
-         credential_name, tenant_id, environment, actor_or_workload,
-         message, correlation_id, acknowledged, created_at
+    await this.withControlPlaneTransaction(async client => {
+      await client.query(
+        `INSERT INTO control_plane.scme_security_alerts (
+           id, external_id, alert_type, severity, credential_external_id,
+           credential_name, tenant_id, environment, actor_or_workload,
+           message, correlation_id, acknowledged, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, $9,
+           $10, $11, $12, $13
+         )
+         ON CONFLICT (external_id) DO NOTHING`,
+        [
+          toDeterministicUuid(alert.id),
+          alert.id,
+          alert.alertType,
+          alert.severity,
+          alert.credentialId,
+          alert.credentialName,
+          toNullableUuid(alert.tenantId),
+          alert.environment,
+          alert.actorOrWorkload,
+          alert.message,
+          alert.correlationId,
+          alert.acknowledged,
+          alert.createdAt
+        ]
+      );
+    });
+  }
+
+  // =========================================================================
+  // Durable Transactional Outbox Persistence (Migration 080)
+  // =========================================================================
+
+  private mapOutboxRow(row: Record<string, unknown>): ScmeOutboxRecord {
+    const rawPayload = row.sanitized_payload;
+    const sanitizedPayload =
+      typeof rawPayload === 'string'
+        ? (JSON.parse(rawPayload) as Record<string, unknown>)
+        : rawPayload && typeof rawPayload === 'object'
+          ? (rawPayload as Record<string, unknown>)
+          : {};
+    return {
+      eventId: String(row.event_id),
+      eventType: String(row.event_type) as ScmeOutboxEventType,
+      eventCategory: String(row.event_category) as ScmeOutboxEventCategory,
+      schemaVersion: Number(row.schema_version ?? 1),
+      tenantId: row.tenant_id ? String(row.tenant_id) : null,
+      applicationId: row.application_id ? String(row.application_id) : null,
+      credentialExternalId: row.credential_external_id ? String(row.credential_external_id) : null,
+      correlationId: String(row.correlation_id),
+      causationId: row.causation_id ? String(row.causation_id) : null,
+      dedupKey: String(row.dedup_key),
+      sanitizedPayload,
+      deliveryStatus: String(row.delivery_status) as ScmeOutboxDeliveryStatus,
+      attemptCount: Number(row.attempt_count ?? 0),
+      maxAttempts: Number(row.max_attempts ?? 8),
+      lastAttemptAt: toNullableIso(row.last_attempt_at),
+      nextRetryAt: toIso(row.next_retry_at),
+      leaseOwner: row.lease_owner ? String(row.lease_owner) : null,
+      leaseExpiresAt: toNullableIso(row.lease_expires_at),
+      lastFailureClassification: row.last_failure_classification
+        ? (String(row.last_failure_classification) as ScmeOutboxFailureClassification)
+        : null,
+      lastFailureSummary: row.last_failure_summary ? String(row.last_failure_summary) : null,
+      deliveredAt: toNullableIso(row.delivered_at),
+      quarantinedAt: toNullableIso(row.quarantined_at),
+      retentionExpiresAt: toNullableIso(row.retention_expires_at),
+      archivedAt: toNullableIso(row.archived_at),
+      archiveReference: row.archive_reference ? String(row.archive_reference) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at)
+    };
+  }
+
+  private async insertOutboxRowWithClient(
+    client: DatabaseClient,
+    event: ScmeOutboxEnqueueInput
+  ): Promise<{ inserted: boolean; committedAt: string }> {
+    assertSanitizedOutboxPayload(event.sanitizedPayload);
+    const createdAt = event.createdAt ?? new Date().toISOString();
+    const res = await client.query<{ event_id: string; created_at: unknown }>(
+      `INSERT INTO control_plane.scme_persistence_outbox (
+         event_id, event_type, event_category, schema_version,
+         tenant_id, application_id, credential_external_id,
+         correlation_id, causation_id, dedup_key, sanitized_payload,
+         delivery_status, attempt_count, max_attempts, next_retry_at,
+         created_at, updated_at
        ) VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7, $8, $9,
-         $10, $11, $12, $13
+         $1, $2, $3, $4,
+         $5, $6, $7,
+         $8, $9, $10, $11::jsonb,
+         'pending', 0, $12, $13::timestamptz,
+         $13::timestamptz, $13::timestamptz
        )
-       ON CONFLICT (external_id) DO NOTHING`,
+       ON CONFLICT (dedup_key) DO NOTHING
+       RETURNING event_id, created_at`,
       [
-        toDeterministicUuid(alert.id),
-        alert.id,
-        alert.alertType,
-        alert.severity,
-        alert.credentialId,
-        alert.credentialName,
-        toNullableUuid(alert.tenantId),
-        alert.environment,
-        alert.actorOrWorkload,
-        alert.message,
-        alert.correlationId,
-        alert.acknowledged,
-        alert.createdAt
+        event.eventId,
+        event.eventType,
+        event.eventCategory,
+        event.schemaVersion ?? 1,
+        toNullableUuid(event.tenantId),
+        event.applicationId ?? null,
+        event.credentialExternalId ?? null,
+        event.correlationId,
+        event.causationId ?? null,
+        event.dedupKey,
+        JSON.stringify(event.sanitizedPayload),
+        Math.max(1, event.maxAttempts ?? 8),
+        createdAt
       ]
     );
+    return {
+      inserted: res.rows.length > 0,
+      committedAt: res.rows[0]?.created_at ? toIso(res.rows[0].created_at) : createdAt
+    };
+  }
+
+  async enqueueOutboxEvent(event: ScmeOutboxEnqueueInput): Promise<ScmeOutboxAcceptanceResult> {
+    assertSanitizedOutboxPayload(event.sanitizedPayload);
+    const result = await this.withControlPlaneTransaction(async client => {
+      return this.insertOutboxRowWithClient(client, event);
+    });
+    return {
+      eventId: event.eventId,
+      dedupKey: event.dedupKey,
+      durabilityState: 'persisted_to_outbox',
+      accepted: true,
+      deduplicated: !result.inserted,
+      committedAt: result.committedAt
+    };
+  }
+
+  async enqueueOutboxEventsBatch(events: ScmeOutboxEnqueueInput[]): Promise<ScmeOutboxAcceptanceResult[]> {
+    if (events.length === 0) return [];
+    for (const ev of events) {
+      assertSanitizedOutboxPayload(ev.sanitizedPayload);
+    }
+    return this.withControlPlaneTransaction(async client => {
+      const results: ScmeOutboxAcceptanceResult[] = [];
+      for (const ev of events) {
+        const res = await this.insertOutboxRowWithClient(client, ev);
+        results.push({
+          eventId: ev.eventId,
+          dedupKey: ev.dedupKey,
+          durabilityState: 'persisted_to_outbox',
+          accepted: true,
+          deduplicated: !res.inserted,
+          committedAt: res.committedAt
+        });
+      }
+      return results;
+    });
+  }
+
+  /**
+   * Concurrency-safe batch claim using a single short transaction with `FOR UPDATE SKIP LOCKED`.
+   * Fully compatible with Supabase PostgreSQL & Supavisor transaction pooling (port 6543).
+   */
+  async claimPendingOutboxBatch(input: {
+    workerId: string;
+    batchSize: number;
+    leaseDurationMs: number;
+    nowIso?: string;
+  }): Promise<ScmeOutboxRecord[]> {
+    const nowMs = input.nowIso ? Date.parse(input.nowIso) : Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const leaseExpiresIso = new Date(nowMs + Math.max(1000, input.leaseDurationMs)).toISOString();
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(input.batchSize)));
+
+    return this.withControlPlaneTransaction(async client => {
+      const res = await client.query<Record<string, unknown>>(
+        `WITH candidate AS (
+           SELECT event_id
+           FROM control_plane.scme_persistence_outbox
+           WHERE delivery_status IN ('pending', 'retry_scheduled')
+             AND next_retry_at <= $1::timestamptz
+           ORDER BY next_retry_at ASC, created_at ASC
+           LIMIT $2
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE control_plane.scme_persistence_outbox o
+         SET delivery_status = 'processing',
+             attempt_count = o.attempt_count + 1,
+             last_attempt_at = $1::timestamptz,
+             lease_owner = $3,
+             lease_expires_at = $4::timestamptz,
+             updated_at = $1::timestamptz
+         FROM candidate
+         WHERE o.event_id = candidate.event_id
+         RETURNING o.*`,
+        [nowIso, safeLimit, input.workerId, leaseExpiresIso]
+      );
+      return res.rows.map(r => this.mapOutboxRow(r));
+    });
+  }
+
+  /**
+   * Reclaims abandoned processing leases (e.g. after worker SIGKILL or container crash).
+   * Rows that exceeded max_attempts are quarantined rather than silently dropped.
+   */
+  async reclaimExpiredOutboxLeases(
+    nowIso = new Date().toISOString()
+  ): Promise<{ reclaimedCount: number; reclaimedEventIds: string[] }> {
+    return this.withControlPlaneTransaction(async client => {
+      const res = await client.query<{ event_id: string }>(
+        `UPDATE control_plane.scme_persistence_outbox
+         SET delivery_status = CASE
+               WHEN attempt_count >= max_attempts THEN 'quarantined'
+               ELSE 'retry_scheduled'
+             END,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             next_retry_at = $1::timestamptz,
+             last_failure_classification = 'lease_expired',
+             last_failure_summary = 'Worker lease expired prior to delivery acknowledgement; reclaimed for recovery.',
+             quarantined_at = CASE
+               WHEN attempt_count >= max_attempts THEN COALESCE(quarantined_at, $1::timestamptz)
+               ELSE quarantined_at
+             END,
+             updated_at = $1::timestamptz
+         WHERE delivery_status = 'processing'
+           AND lease_expires_at IS NOT NULL
+           AND lease_expires_at <= $1::timestamptz
+         RETURNING event_id`,
+        [nowIso]
+      );
+      const ids = res.rows.map(r => String(r.event_id));
+      return { reclaimedCount: ids.length, reclaimedEventIds: ids };
+    });
+  }
+
+  async markOutboxDelivered(input: {
+    eventId: string;
+    workerId: string;
+    deliveredAt: string;
+    retentionDays: number;
+  }): Promise<boolean> {
+    const deliveredMs = Date.parse(input.deliveredAt);
+    const retentionMs = Math.max(1, input.retentionDays) * 86_400_000;
+    const retentionExpiresIso = new Date(deliveredMs + retentionMs).toISOString();
+
+    const res = await this.withControlPlaneTransaction(client =>
+      client.query<{ event_id: string }>(
+        `UPDATE control_plane.scme_persistence_outbox
+         SET delivery_status = 'delivered',
+             delivered_at = $3::timestamptz,
+             retention_expires_at = $4::timestamptz,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             last_failure_classification = NULL,
+             last_failure_summary = NULL,
+             updated_at = $3::timestamptz
+         WHERE event_id = $1
+           AND delivery_status = 'processing'
+           AND (lease_owner = $2 OR lease_owner IS NULL)
+         RETURNING event_id`,
+        [input.eventId, input.workerId, input.deliveredAt, retentionExpiresIso]
+      )
+    );
+    return res.rows.length > 0;
+  }
+
+  async markOutboxRetryScheduled(input: {
+    eventId: string;
+    workerId: string;
+    nextRetryAt: string;
+    failureClassification: ScmeOutboxFailureClassification;
+    failureSummary: string;
+    nowIso?: string;
+  }): Promise<void> {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+    await this.withControlPlaneTransaction(client =>
+      client.query(
+        `UPDATE control_plane.scme_persistence_outbox
+         SET delivery_status = 'retry_scheduled',
+             next_retry_at = $3::timestamptz,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             last_failure_classification = $4,
+             last_failure_summary = $5,
+             updated_at = $6::timestamptz
+         WHERE event_id = $1
+           AND delivery_status = 'processing'
+           AND (lease_owner = $2 OR lease_owner IS NULL)`,
+        [
+          input.eventId,
+          input.workerId,
+          input.nextRetryAt,
+          input.failureClassification,
+          sanitizeFailureSummary(input.failureSummary),
+          nowIso
+        ]
+      )
+    );
+  }
+
+  async markOutboxPermanentOrQuarantined(input: {
+    eventId: string;
+    workerId?: string;
+    status: 'failed_permanent' | 'quarantined';
+    failureClassification: ScmeOutboxFailureClassification;
+    failureSummary: string;
+    nowIso?: string;
+  }): Promise<void> {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+    await this.withControlPlaneTransaction(client =>
+      client.query(
+        `UPDATE control_plane.scme_persistence_outbox
+         SET delivery_status = $2,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             last_failure_classification = $3,
+             last_failure_summary = $4,
+             quarantined_at = COALESCE(quarantined_at, $5::timestamptz),
+             updated_at = $5::timestamptz
+         WHERE event_id = $1
+           AND ($6::text IS NULL OR lease_owner = $6 OR lease_owner IS NULL)`,
+        [
+          input.eventId,
+          input.status,
+          input.failureClassification,
+          sanitizeFailureSummary(input.failureSummary),
+          nowIso,
+          input.workerId ?? null
+        ]
+      )
+    );
+  }
+
+  async releaseOutboxForImmediateRetry(input: {
+    includeQuarantined?: boolean;
+    nowIso?: string;
+  } = {}): Promise<number> {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+    const statuses = input.includeQuarantined
+      ? ['retry_scheduled', 'quarantined']
+      : ['retry_scheduled'];
+    const res = await this.withControlPlaneTransaction(client =>
+      client.query<{ event_id: string }>(
+        `UPDATE control_plane.scme_persistence_outbox
+         SET delivery_status = 'retry_scheduled',
+             next_retry_at = $1::timestamptz,
+             attempt_count = CASE
+               WHEN delivery_status = 'quarantined' THEN LEAST(attempt_count, GREATEST(0, max_attempts - 1))
+               ELSE attempt_count
+             END,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             updated_at = $1::timestamptz
+         WHERE delivery_status = ANY($2::text[])
+         RETURNING event_id`,
+        [nowIso, statuses]
+      )
+    );
+    return res.rows.length;
+  }
+
+  async getOutboxStats(_nowIso?: string): Promise<ScmeOutboxDbStats> {
+    const res = await this.withControlPlaneTransaction(client =>
+      client.query<{
+        delivery_status: string;
+        cnt: string | number;
+        oldest_created_at: unknown;
+      }>(
+        `SELECT delivery_status,
+                COUNT(*)::int AS cnt,
+                MIN(created_at) AS oldest_created_at
+         FROM control_plane.scme_persistence_outbox
+         GROUP BY delivery_status`
+      )
+    );
+
+    const stats: ScmeOutboxDbStats = {
+      pendingCount: 0,
+      processingCount: 0,
+      retryScheduledCount: 0,
+      deliveredCount: 0,
+      failedPermanentCount: 0,
+      quarantinedCount: 0,
+      oldestPendingCreatedAt: null
+    };
+
+    let oldestPendingMs: number | null = null;
+    for (const row of res.rows) {
+      const count = Number(row.cnt ?? 0);
+      const status = String(row.delivery_status) as ScmeOutboxDeliveryStatus;
+      switch (status) {
+        case 'pending':
+          stats.pendingCount = count;
+          break;
+        case 'processing':
+          stats.processingCount = count;
+          break;
+        case 'retry_scheduled':
+          stats.retryScheduledCount = count;
+          break;
+        case 'delivered':
+          stats.deliveredCount = count;
+          break;
+        case 'failed_permanent':
+          stats.failedPermanentCount = count;
+          break;
+        case 'quarantined':
+          stats.quarantinedCount = count;
+          break;
+      }
+      if (
+        (status === 'pending' || status === 'processing' || status === 'retry_scheduled') &&
+        count > 0 &&
+        row.oldest_created_at
+      ) {
+        const iso = toIso(row.oldest_created_at);
+        const ms = Date.parse(iso);
+        if (!Number.isNaN(ms) && (oldestPendingMs === null || ms < oldestPendingMs)) {
+          oldestPendingMs = ms;
+          stats.oldestPendingCreatedAt = iso;
+        }
+      }
+    }
+
+    return stats;
+  }
+
+  async listOutboxEvents(filter: {
+    tenantId?: string | null;
+    status?: ScmeOutboxDeliveryStatus[];
+    limit?: number;
+  } = {}): Promise<ScmeOutboxRecord[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(filter.limit ?? 100)));
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (filter.tenantId !== undefined && filter.tenantId !== null) {
+      params.push(toDeterministicUuid(filter.tenantId));
+      conditions.push(`tenant_id = $${params.length}::uuid`);
+    }
+    if (filter.status && filter.status.length > 0) {
+      params.push(filter.status);
+      conditions.push(`delivery_status = ANY($${params.length}::text[])`);
+    }
+
+    params.push(safeLimit);
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.withControlPlaneTransaction(client =>
+      client.query<Record<string, unknown>>(
+        `SELECT *
+         FROM control_plane.scme_persistence_outbox
+         ${whereClause}
+         ORDER BY created_at DESC
+         LIMIT $${params.length}`,
+        params
+      )
+    );
+    return res.rows.map(r => this.mapOutboxRow(r));
+  }
+
+  /**
+   * Controlled retention cleanup for DELIVERED outbox rows past retention_expires_at.
+   * Strict safety invariant: NEVER deletes pending, processing, retry_scheduled,
+   * failed_permanent, or quarantined security records.
+   */
+  async purgeExpiredDeliveredOutboxEvents(input: {
+    nowIso?: string;
+    archiveReference?: string | null;
+    limit?: number;
+  } = {}): Promise<{ purgedCount: number }> {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+    const safeLimit = Math.max(1, Math.min(5000, Math.floor(input.limit ?? 1000)));
+    return this.withControlPlaneTransaction(async client => {
+      if (input.archiveReference) {
+        await client.query(
+          `UPDATE control_plane.scme_persistence_outbox
+           SET archived_at = COALESCE(archived_at, $1::timestamptz),
+               archive_reference = COALESCE(archive_reference, $2)
+           WHERE event_id IN (
+             SELECT event_id
+             FROM control_plane.scme_persistence_outbox
+             WHERE delivery_status = 'delivered'
+               AND retention_expires_at IS NOT NULL
+               AND retention_expires_at <= $1::timestamptz
+             LIMIT $3
+           )`,
+          [nowIso, input.archiveReference, safeLimit]
+        );
+      }
+
+      const delRes = await client.query<{ event_id: string }>(
+        `DELETE FROM control_plane.scme_persistence_outbox
+         WHERE event_id IN (
+           SELECT event_id
+           FROM control_plane.scme_persistence_outbox
+           WHERE delivery_status = 'delivered'
+             AND retention_expires_at IS NOT NULL
+             AND retention_expires_at <= $1::timestamptz
+           LIMIT $2
+         )
+         RETURNING event_id`,
+        [nowIso, safeLimit]
+      );
+      return { purgedCount: delRes.rows.length };
+    });
   }
 }

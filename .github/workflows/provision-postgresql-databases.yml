@@ -26,13 +26,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Provisioning mode (gcp-cloudsql or direct-postgres)'
+        description: 'Provisioning mode (supabase-postgres, direct-postgres, or optional gcp-cloudsql)'
         required: false
-        default: 'gcp-cloudsql'
+        default: 'supabase-postgres'
         type: choice
         options:
-          - gcp-cloudsql
+          - supabase-postgres
           - direct-postgres
+          - gcp-cloudsql
       dry_run:
         description: 'Run in dry-run inspection mode without mutations'
         required: false
@@ -80,7 +81,7 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning, migrations (001-063) & acceptance tests (GCP-independent)
+    name: Verify PostgreSQL 16 provisioning, migrations (001-079) & acceptance tests (GCP-independent)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -163,7 +164,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      (inputs.mode == 'direct-postgres' || vars.ENABLE_GCP_DEPLOYMENTS == 'true' || inputs.confirm_gcp_infrastructure == true)
+      (inputs.mode == 'supabase-postgres' || inputs.mode == 'direct-postgres' || vars.ENABLE_GCP_DEPLOYMENTS == 'true' || inputs.confirm_gcp_infrastructure == true)
     environment: provisioning-production
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -199,16 +200,16 @@ jobs:
             HAS_DIRECT_URL="true"
           fi
 
-          if [[ "${REQUESTED_MODE}" == "direct-postgres" ]]; then
+          if [[ "${REQUESTED_MODE}" == "supabase-postgres" || "${REQUESTED_MODE}" == "direct-postgres" ]]; then
             if [[ "${HAS_DIRECT_URL}" != "true" ]]; then
-              echo "::error::Mode 'direct-postgres' requires the MIGRATION_DATABASE_URL secret in the 'provisioning-production' environment."
+              echo "::error::Mode '${REQUESTED_MODE}' requires the MIGRATION_DATABASE_URL secret in the 'provisioning-production' environment."
               exit 1
             fi
             if [[ "${DRY_RUN}" != "true" && -z "${CONTROL_PLANE_SECRET:-}" ]]; then
-              echo "::error::Live production apply in 'direct-postgres' mode requires CONTROL_PLANE_SECRET."
+              echo "::error::Live production apply in '${REQUESTED_MODE}' mode requires CONTROL_PLANE_SECRET."
               exit 1
             fi
-            RESOLVED_MODE="direct-postgres"
+            RESOLVED_MODE="${REQUESTED_MODE}"
           elif [[ "${REQUESTED_MODE}" == "gcp-cloudsql" ]]; then
             RESOLVED_MODE="gcp-cloudsql"
           else
@@ -228,10 +229,11 @@ jobs:
       - name: Install dependencies reproducibly
         run: npm ci
 
-      - name: Provision managed PostgreSQL via MIGRATION_DATABASE_URL secret
-        if: steps.resolve_connection_mode.outputs.resolved_mode == 'direct-postgres'
+      - name: Provision Supabase / managed PostgreSQL via MIGRATION_DATABASE_URL secret
+        if: steps.resolve_connection_mode.outputs.resolved_mode == 'supabase-postgres' || steps.resolve_connection_mode.outputs.resolved_mode == 'direct-postgres'
         shell: bash
         env:
+          RESOLVED_MODE: ${{ steps.resolve_connection_mode.outputs.resolved_mode }}
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           CONTROL_PLANE_SECRET: ${{ secrets.CONTROL_PLANE_SECRET }}
           RUNTIME_DB_PASSWORD: ${{ secrets.RUNTIME_DB_PASSWORD }}
@@ -249,7 +251,7 @@ jobs:
           if [[ "${SEED_NERDC_BASELINE}" == "true" ]]; then
             EXTRA_ARGS+=(--seed-nerdc-baseline)
           fi
-          bash deploy/provision-postgresql-databases.sh --mode=direct-postgres "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
+          bash deploy/provision-postgresql-databases.sh --mode="${RESOLVED_MODE}" "${ACTION_FLAG}" --yes "${EXTRA_ARGS[@]}"
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
         if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
