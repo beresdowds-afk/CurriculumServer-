@@ -51,4 +51,4 @@ USER node
 
 EXPOSE 8080
 
-CMD ["node", "dist/flow-runtime/index.cjs"]
+CMD ["node", "apps/curriculum-flow/server.mjs"]

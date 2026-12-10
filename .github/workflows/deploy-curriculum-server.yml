@@ -195,27 +195,8 @@ jobs:
       - name: Set up Google Cloud SDK
         uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
         with:
-          project_id: ${{ env.PROJECT_ID }}
-
-      - name: Verify active keyless GCP WIF identity
+                - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
         shell: bash
-        run: |
-          set -euo pipefail
-          ACTIVE_ACCOUNT="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
-          if [[ "${ACTIVE_ACCOUNT}" != "${CI_SERVICE_ACCOUNT}" ]]; then
-            echo "::error::Unexpected active WIF identity '${ACTIVE_ACCOUNT}' (expected '${CI_SERVICE_ACCOUNT}')."
-            exit 1
-          fi
-          echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
-
-      - name: Configure Docker auth for Artifact Registry
-        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-
-      - name: Snapshot target runtime identity and Curriculum Flow revision before deployment
-        id: snapshot_pre
-        shell: bash
-        run: |
-          set -euo pipefail
           if [[ "$RUNTIME_SERVICE_ACCOUNT" == "$CI_SERVICE_ACCOUNT" || "$RUNTIME_SERVICE_ACCOUNT" == "$LEGACY_RUNTIME_SERVICE_ACCOUNT" ]]; then
             echo "::error::Target runtime SA '${RUNTIME_SERVICE_ACCOUNT}' violates canonical identity separation."
             exit 1

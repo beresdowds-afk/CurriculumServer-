@@ -90,7 +90,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-          cache: npm
 
       - name: Install dependencies reproducibly
         run: npm ci
@@ -169,7 +168,10 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-      - name: Verify active keyless GCP WIF identity
+
+
+            - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
+        shell: bash
         shell: bash
         run: |
           set -euo pipefail
@@ -315,11 +317,23 @@ jobs:
             exit 1
           fi
 
+
+          # Verify the Curriculum Flow JavaScript bundle reference
+          JS_SRC="$(grep -Eo '<script[^>]+src="[^"]+\.js[^"]*"' \
+            /tmp/curriculum-flow-index.html | head -n 1 | \
+            sed -E 's/.*src="([^"]*)".*/\1/')"
+
+          if [[ -z "$JS_SRC" ]]; then
+            echo "ERROR: Curriculum Flow JavaScript bundle reference is missing."
+            exit 1
+          fi
+
           # 4. Verify Curriculum Server Cloud Run service was NOT replaced
           AFTER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
             --project="$PROJECT_ID" \
             --region="$REGION" \
             --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+
           AFTER_IMG="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
             --project="$PROJECT_ID" \
             --region="$REGION" \
@@ -327,6 +341,12 @@ jobs:
 
           if [[ "$AFTER_REV" != "${{ steps.snapshot_pre.outputs.before_revision }}" || "$AFTER_IMG" != "${{ steps.snapshot_pre.outputs.before_image }}" ]]; then
             echo "ERROR: Independence violation — ${OTHER_SERVICE_NAME} changed during ${SERVICE_NAME} deployment."
+            exit 1
+          fi
+
+          echo "PASS: Curriculum Flow JavaScript bundle verified."
+          echo "PASS: Cloud Run serves Curriculum Flow independently without affecting ${OTHER_SERVICE_NAME}."
+
             exit 1
           fi
 
