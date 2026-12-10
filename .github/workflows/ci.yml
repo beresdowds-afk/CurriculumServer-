@@ -48,6 +48,10 @@ jobs:
           npm test | tee artifacts/ci/unit-security-tests.log
 
       
+      
+      
+      
+      
       - name: Run static P3 security readiness gate (must have zero FAIL or BLOCKED)
         run: |
           set +e
