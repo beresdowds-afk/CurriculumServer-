@@ -1,8 +1,10 @@
 # Cloud SQL PostgreSQL Design (`curriculum_platform`)
 
+> **Governing Provider Scope:** Under Curriculum Server's authoritative database-provider policy (`docs/postgresql-foundation.md`), **Supabase PostgreSQL** is the primary and default database provider for shared platform data and shared school deployments (distinguishing shared-schema isolation, separate databases, and separate Supabase projects). **Google Cloud SQL** provisioning capability is retained as an alternative provider strictly for **standalone or dedicated database deployments** (such as customer-owned GCP projects, independent deployments, or other approved standalone arrangements) and must **not** be provisioned automatically for any school or deployment assigned to Supabase.
+
 ## 1. Database Specifications
 - **Database Name**: `curriculum_platform`
-- **Database Engine**: PostgreSQL 15+ (Cloud SQL for PostgreSQL)
+- **Database Engine**: PostgreSQL 16+ (Standard PostgreSQL logical schema; Google Cloud SQL for PostgreSQL applies only when Cloud SQL is selected for an approved standalone or dedicated deployment)
 - **Schemas**:
   - `control_plane`: Stores SaaS platform metadata, customers, organisations, instances, application registry, feature registry, IIAPE profiles, provisioning jobs, domain records, and PIAM audit trails.
   - `curriculum_flow`: Stores institutional operational data (students, teachers, classes, subjects, assessment records, attendance logs, bursary invoices).

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -488,3 +489,246 @@ test('School provisioning contract verification preserves both shared-database a
     assert.equal(verified.databaseStrategy, strategy);
   }
 });
+
+// ============================================================================
+// PHASE C: Unconditional Migration Credential Separation (TypeScript + Shell)
+// ============================================================================
+
+test('Phase C [1-5]: Migration credential separation fails closed without MIGRATION_DATABASE_URL across all environments, rejects shell fallback, and keeps runtime manifests isolated', () => {
+  const runtimeUrl =
+    'postgresql://curriculum_runtime.projref:RuntimePass123!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full';
+  const sessionMigrationUrl =
+    'postgresql://postgres.projref:MigratorPass123!@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
+  const directMigrationUrl =
+    'postgresql://postgres:MigratorPass123!@db.projref.supabase.co:5432/postgres?sslmode=verify-full';
+
+  // 1 & 2. Missing MIGRATION_DATABASE_URL (and DATABASE_URL-only) fails immediately in BOTH production and non-production
+  for (const nodeEnv of ['production', 'staging', 'development', 'test']) {
+    assert.throws(
+      () => readMigrationPostgresConfig({ NODE_ENV: nodeEnv }),
+      (err: unknown) => err instanceof DatabaseFailure && err.kind === 'configuration_missing'
+    );
+    assert.throws(
+      () => readMigrationPostgresConfig({ NODE_ENV: nodeEnv, DATABASE_URL: runtimeUrl }),
+      (err: unknown) => err instanceof DatabaseFailure && err.kind === 'configuration_missing'
+    );
+    const cfipreOnlyRuntime = resolveMigrationDatabaseTarget({ NODE_ENV: nodeEnv, DATABASE_URL: runtimeUrl });
+    assert.equal(cfipreOnlyRuntime.resolved, false);
+    assert.equal(cfipreOnlyRuntime.sourceEnvVar, 'none');
+    assert.match(cfipreOnlyRuntime.error || '', /prohibited/i);
+
+    // 3. Identical MIGRATION_DATABASE_URL === DATABASE_URL fails immediately in ALL environments
+    assert.throws(
+      () =>
+        readMigrationPostgresConfig({
+          NODE_ENV: nodeEnv,
+          DATABASE_URL: sessionMigrationUrl,
+          MIGRATION_DATABASE_URL: sessionMigrationUrl
+        }),
+      (err: unknown) => err instanceof DatabaseFailure && err.kind === 'configuration_malformed'
+    );
+    const cfipreIdentical = resolveMigrationDatabaseTarget({
+      NODE_ENV: nodeEnv,
+      DATABASE_URL: sessionMigrationUrl,
+      MIGRATION_DATABASE_URL: sessionMigrationUrl
+    });
+    assert.equal(cfipreIdentical.resolved, false);
+    assert.match(cfipreIdentical.error || '', /must not match runtime DATABASE_URL/i);
+  }
+
+  // 4. Distinct valid MIGRATION_DATABASE_URL on direct or Supavisor session (:5432) succeeds
+  const directResult = readMigrationPostgresConfig({
+    NODE_ENV: 'production',
+    DATABASE_URL: runtimeUrl,
+    MIGRATION_DATABASE_URL: directMigrationUrl
+  });
+  assert.equal(directResult.profile.poolMode, 'direct');
+  assert.equal(directResult.config.port, 5432);
+  assert.equal(directResult.profile.supportsAdvisoryLocks, true);
+
+  // 2b. Shell scripts MUST fail immediately with non-zero exit when only DATABASE_URL is provided
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: runtimeUrl, NODE_ENV: 'development' };
+  delete baseEnv.MIGRATION_DATABASE_URL;
+
+  const runMigShell = spawnSync('bash', ['scripts/run-migrations.sh', '--dry-run'], {
+    cwd: process.cwd(),
+    env: baseEnv,
+    encoding: 'utf8'
+  });
+  assert.notEqual(runMigShell.status, 0, 'scripts/run-migrations.sh must exit non-zero when only DATABASE_URL is set');
+  assert.match(runMigShell.stderr, /MIGRATION_DATABASE_URL must be explicitly set/i);
+
+  const provisionShell = spawnSync(
+    'bash',
+    ['deploy/provision-postgresql-databases.sh', '--mode=supabase', '--action=dry-run'],
+    {
+      cwd: process.cwd(),
+      env: baseEnv,
+      encoding: 'utf8'
+    }
+  );
+  assert.notEqual(
+    provisionShell.status,
+    0,
+    'deploy/provision-postgresql-databases.sh must exit non-zero when only DATABASE_URL is set'
+  );
+  assert.match(provisionShell.stderr, /MIGRATION_DATABASE_URL/i);
+
+  const tenantShell = spawnSync(
+    'bash',
+    ['scripts/provision-tenant-db.sh', '11111111-1111-4111-8111-111111111111', '--dry-run'],
+    {
+      cwd: process.cwd(),
+      env: baseEnv,
+      encoding: 'utf8'
+    }
+  );
+  assert.notEqual(tenantShell.status, 0, 'scripts/provision-tenant-db.sh must exit non-zero when only DATABASE_URL is set');
+  assert.match(tenantShell.stderr, /MIGRATION_DATABASE_URL must be explicitly set/i);
+
+  // 5. Runtime Cloud Run manifests MUST NEVER mount MIGRATION_DATABASE_URL
+  for (const manifestFile of ['unified-backend-service.yaml', 'curriculum-scme-service.yaml']) {
+    const content = readFileSync(path.join(process.cwd(), 'deploy', 'cloud-run', manifestFile), 'utf8');
+    assert.equal(
+      content.includes('MIGRATION_DATABASE_URL'),
+      false,
+      `Runtime Cloud Run manifest ${manifestFile} must never mount MIGRATION_DATABASE_URL`
+    );
+  }
+});
+
+// ============================================================================
+// PHASE D: Supavisor Pool Mode, Port, Hostname & .env.example Consistency
+// ============================================================================
+
+test('Phase D: Supavisor connection validation rejects every inconsistent mode/port/host/query combination and preserves DATABASE_URL port over ambient PGPORT', () => {
+  // 1. .env.example MUST keep DATABASE_POOL_MODE and PGPORT mutually consistent
+  const envExample = readFileSync(path.join(process.cwd(), '.env.example'), 'utf8');
+  const poolModeMatch = envExample.match(/^DATABASE_POOL_MODE=(.+)$/m);
+  const pgPortMatch = envExample.match(/^PGPORT=(.+)$/m);
+  assert.ok(poolModeMatch && pgPortMatch, '.env.example must define DATABASE_POOL_MODE and PGPORT');
+  if (poolModeMatch[1].trim() === 'supavisor_transaction') {
+    assert.equal(pgPortMatch[1].trim(), '6543', '.env.example with DATABASE_POOL_MODE=supavisor_transaction MUST set PGPORT=6543');
+  }
+
+  // 2. Valid profiles succeed
+  const validDirect = resolveDatabaseProviderProfile({
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'supabase_postgres',
+    DATABASE_POOL_MODE: 'direct',
+    DATABASE_URL: 'postgresql://app:SecretPass123!@db.projref.supabase.co:5432/postgres?sslmode=verify-full'
+  });
+  assert.equal(validDirect.poolMode, 'direct');
+  assert.equal(validDirect.port, 5432);
+
+  const validSession = resolveDatabaseProviderProfile({
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'supabase_postgres',
+    DATABASE_POOL_MODE: 'supavisor_session',
+    DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full'
+  });
+  assert.equal(validSession.poolMode, 'supavisor_session');
+  assert.equal(validSession.port, 5432);
+
+  const validTransaction = resolveDatabaseProviderProfile({
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'supabase_postgres',
+    DATABASE_POOL_MODE: 'supavisor_transaction',
+    DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full'
+  });
+  assert.equal(validTransaction.poolMode, 'supavisor_transaction');
+  assert.equal(validTransaction.port, 6543);
+
+  // 3. Ambient PGPORT=5432 MUST NOT override port 6543 in DATABASE_URL
+  const urlWithAmbientPgPort = readPostgresConfig({
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'supabase_postgres',
+    DATABASE_POOL_MODE: 'supavisor_transaction',
+    PGPORT: '5432',
+    DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full'
+  });
+  assert.equal(urlWithAmbientPgPort.port, 6543);
+
+  // 4. Every inconsistent mode / port / host / query combination MUST fail closed with configuration_malformed
+  const invalidEnvs: Array<{ label: string; env: NodeJS.ProcessEnv }> = [
+    {
+      label: 'supavisor_transaction + PGPORT=5432 (explicit PG*)',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_PROVIDER: 'supabase_postgres',
+        DATABASE_POOL_MODE: 'supavisor_transaction',
+        PGHOST: 'aws-0-eu-west-1.pooler.supabase.com',
+        PGPORT: '5432',
+        PGDATABASE: 'postgres',
+        PGUSER: 'curriculum_runtime.projref',
+        PGPASSWORD: 'SecretPass123!',
+        PGSSLMODE: 'verify-full'
+      }
+    },
+    {
+      label: 'supavisor_transaction + URL :5432',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_transaction',
+        DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full'
+      }
+    },
+    {
+      label: 'supavisor_transaction + direct Supabase host db.<ref>.supabase.co',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_transaction',
+        DATABASE_URL: 'postgresql://app:SecretPass123!@db.projref.supabase.co:6543/postgres?sslmode=verify-full'
+      }
+    },
+    {
+      label: 'supavisor_session + port 6543',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_session',
+        DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full'
+      }
+    },
+    {
+      label: 'supavisor_session + direct Supabase host db.<ref>.supabase.co',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_session',
+        DATABASE_URL: 'postgresql://app:SecretPass123!@db.projref.supabase.co:5432/postgres?sslmode=verify-full'
+      }
+    },
+    {
+      label: 'direct + pooler host *.pooler.supabase.com',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'direct',
+        DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full'
+      }
+    },
+    {
+      label: 'supavisor_session + ?pgbouncer=true conflict',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_session',
+        DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&pgbouncer=true'
+      }
+    },
+    {
+      label: 'supavisor_transaction + ?pool_mode=session conflict',
+      env: {
+        NODE_ENV: 'production',
+        DATABASE_POOL_MODE: 'supavisor_transaction',
+        DATABASE_URL: 'postgresql://app.projref:SecretPass123!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full&pool_mode=session'
+      }
+    }
+  ];
+
+  for (const tc of invalidEnvs) {
+    assert.throws(
+      () => readPostgresConfig(tc.env),
+      (err: unknown) => err instanceof DatabaseFailure && err.kind === 'configuration_malformed',
+      `Expected configuration_malformed for invalid profile: ${tc.label}`
+    );
+  }
+});
+

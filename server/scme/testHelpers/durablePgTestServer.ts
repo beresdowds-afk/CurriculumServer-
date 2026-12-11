@@ -1,18 +1,18 @@
 /**
- * Shared File-Backed Transactional PostgreSQL Test Server & Remote Pool Client
+ * Shared File-Backed Simulated Transactional PostgreSQL Test Server & Remote Pool Client
  *
- * Used by CS-SCME Durable Outbox Failure-Injection Tests (Scenarios A–J) so that
- * genuinely spawned child processes (terminated with real `SIGKILL` / `SIGTERM`)
- * and concurrent worker instances share a single durable transactional database
- * state across OS process boundaries.
+ * IMPORTANT: This is a SIMULATED in-process/file-backed test harness for deterministic
+ * cross-process crash-recovery and fault-injection unit tests — NOT a real PostgreSQL engine.
+ * Genuine PostgreSQL / Supabase / Supavisor acceptance verification lives in
+ * `server/db/scmeDurableOutbox.postgres.integration.test.ts`.
  *
  * Capabilities:
  *  - Atomic file persistence (write temp + fsync + rename) surviving process crashes.
  *  - Multi-connection transactions (`BEGIN`, `COMMIT`, `ROLLBACK`, `SET LOCAL`).
- *  - True row-level `FOR UPDATE SKIP LOCKED` exclusion across concurrent transactions.
+ *  - Simulated row-level `FOR UPDATE SKIP LOCKED` exclusion across concurrent transactions.
  *  - Fault injection: full PostgreSQL outage (`ECONNREFUSED`), SQL regex failures,
- *    one-shot failures, query latency injection, and Supavisor `:6543` transaction-
- *    pooling compliance verification (rejects session advisory locks, LISTEN/NOTIFY,
+ *    one-shot failures, commit/outbox latency injection (`commitDelayMs`), and Supavisor `:6543`
+ *    transaction-pooling SQL linting (rejects session advisory locks, LISTEN/NOTIFY,
  *    PREPARE, and SET SESSION).
  */
 
@@ -74,6 +74,7 @@ export interface DurablePgFaultConfig {
   failNextPattern: string | null;
   failNextCode: string;
   supavisorStrictMode: boolean;
+  commitDelayMs: number;
 }
 
 export interface DurablePgInspection {
@@ -132,7 +133,8 @@ export class DurablePgTestServer {
     failAllCode: '08006',
     failNextPattern: null,
     failNextCode: '08006',
-    supavisorStrictMode: true
+    supavisorStrictMode: true,
+    commitDelayMs: 0
   };
 
   private queryCount = 0;
@@ -232,6 +234,12 @@ export class DurablePgTestServer {
         const txId = typeof body.txId === 'string' ? body.txId : null;
         const text = String(body.text ?? '');
         const values = Array.isArray(body.values) ? body.values : [];
+        if (
+          this.faults.commitDelayMs > 0 &&
+          (/\bCOMMIT\b/i.test(text) || /INSERT INTO control_plane\.scme_persistence_outbox/i.test(text))
+        ) {
+          await new Promise(resolve => setTimeout(resolve, this.faults.commitDelayMs));
+        }
         const result = this.executeQuery(txId, text, values);
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, result }));

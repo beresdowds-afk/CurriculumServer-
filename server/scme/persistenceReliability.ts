@@ -179,6 +179,15 @@ export class ScmePersistenceReliabilityQueue {
   ): Promise<ScmeOutboxAcceptanceResult> {
     this.totalAttempted += 1;
 
+    const isOperationalTelemetry = input.eventCategory === 'operational_telemetry';
+    if (options.failClosed === false && !isOperationalTelemetry) {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        `Mandatory event category '${input.eventCategory}' ('${input.eventType}') cannot disable fail-closed durable persistence.`,
+        400
+      );
+    }
+
     if (!this.repository || !this.worker) {
       return {
         eventId: input.eventId,
@@ -210,10 +219,12 @@ export class ScmePersistenceReliabilityQueue {
         this.lastFailureKind = mapFailureKind(err);
         this.worker!.recordOutboxPersistenceError();
 
-        const shouldFailClosed =
-          options.failClosed !== undefined
-            ? options.failClosed
-            : this.failClosedOnOutboxUnavailable && input.eventCategory !== 'operational_telemetry';
+        // Mandatory categories (mandatory_security, security_audit, lifecycle_governance) ALWAYS fail closed
+        // when a durable PostgreSQL repository is attached. Only explicitly classified operational_telemetry
+        // may degrade non-fatally.
+        const shouldFailClosed = isOperationalTelemetry
+          ? options.failClosed === true
+          : true;
 
         if (shouldFailClosed) {
           throw new ScmeError(

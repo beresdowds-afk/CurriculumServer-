@@ -46,7 +46,7 @@
 
 - **Staged canary option**: Dispatch `.github/workflows/deploy-curriculum-server.yml` with `deploy_no_traffic=true` first to create an unrouted revision running as `cs-frontend-runtime` without disrupting live traffic, inspect logs/revision SA, then shift traffic or run the standard deployment.
 - **Pre-migration transition guard**: `snapshot_pre` records `before_cs_revision` and permits the controlled one-way transition from legacy `vertex-express` to canonical `cs-frontend-runtime` while blocking any unexpected service account.
-- **Instant rollback**: Because `vertex-express` is NOT deleted or disabled during cutover, an operator can route 100% traffic back to the recorded `before_cs_revision` via `gcloud run services update-traffic curriculum-server --region=europe-west1 --to-revisions=<before_cs_revision>=100` if any unexpected regression occurs.
+- **Instant rollback & controlled eventual deprecation**: `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` is designated for controlled eventual deprecation (not a permanent general-purpose runtime identity), and **at least one impersonation service is already known to depend on it**. It must **not** be disabled, deleted, detached from remaining dependent workloads, or stripped of required permissions prematurely — preserving both instant rollback (`gcloud run services update-traffic curriculum-server --region=europe-west1 --to-revisions=<before_cs_revision>=100`) during cutover and operational continuity of known dependencies until separately approved migrations and final retirement approval complete.
 
 ---
 

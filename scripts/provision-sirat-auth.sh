@@ -45,9 +45,13 @@ if [[ ! -f "${MIGRATION_FILE}" ]]; then
 fi
 
 if [[ "${TESTS_ONLY}" == "false" ]]; then
-  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-}"
   if [[ -z "${TARGET_DB_URL}" ]]; then
-    echo "[SIRAT] ERROR: MIGRATION_DATABASE_URL (or DATABASE_URL) is required to apply migrations. Pass --tests-only to run unit/security acceptance tests without live PostgreSQL." >&2
+    echo "[SIRAT] ERROR: MIGRATION_DATABASE_URL must be explicitly set to apply migrations (fallback to runtime DATABASE_URL is prohibited). Pass --tests-only to run unit/security acceptance tests without live PostgreSQL." >&2
+    exit 1
+  fi
+  if [[ -n "${DATABASE_URL:-}" && "${TARGET_DB_URL}" == "${DATABASE_URL}" ]]; then
+    echo "[SIRAT] ERROR: MIGRATION_DATABASE_URL must not match runtime DATABASE_URL." >&2
     exit 1
   fi
 

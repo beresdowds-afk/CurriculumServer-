@@ -90,6 +90,9 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
   if (request.architecture !== 'shared_database') {
     throw new Error('Only the shared PostgreSQL architecture is currently provisionable.');
   }
+  if (request.applicationConfiguration?.databaseStrategy?.provider === 'cloud_sql_postgres') {
+    throw new Error('Shared school deployments must use Supabase PostgreSQL and cannot be assigned to Google Cloud SQL.');
+  }
   if (!Array.isArray(request.enabledFeatures) || request.enabledFeatures.length === 0) {
     throw new Error('Select at least one production-approved application feature.');
   }

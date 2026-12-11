@@ -7,7 +7,7 @@ import type {
   SchoolProvisioningRequest
 } from '../../packages/shared-types/src/apiContracts';
 import type { DatabaseClient, DatabasePool } from './postgres';
-import { inTransaction } from './postgres';
+import { inTransaction, selectDatabaseProviderForDeployment } from './postgres';
 import {
   withControlPlaneTransaction,
   setInvitationTenantContext,
@@ -406,13 +406,20 @@ export class SchoolProvisioningRepository {
             enabledCapabilities: input.enabledFeatures,
             deploymentArchitecture: input.architecture
           });
+        const databaseProviderSelection = selectDatabaseProviderForDeployment({
+          deploymentType:
+            input.architecture === 'shared_database'
+              ? 'shared_school_tenant'
+              : 'dedicated_school_database',
+          configuredProvider: applicationConfiguration.databaseStrategy?.provider
+        });
         const instanceResult = await client.query<{ id: string }>(
           `INSERT INTO production.application_instances
              (tenant_id, school_id, application_id, application_version, configuration_version,
               status, provisioning_status, enabled_features, deployment_architecture,
               architecture, template_id, template_version)
            VALUES ($1, $2, $3, $4, $5, 'provisioning', 'running',
-                   $6::text[], 'shared_database', $7, $8, $9)
+                   $6::text[], $7, $7, $8, $9)
            RETURNING id`,
           [
             tenant.id, schoolId, input.applicationId, application.version,
@@ -423,6 +430,13 @@ export class SchoolProvisioningRepository {
         const instanceId = instanceResult.rows[0].id;
         const configuration = {
           ...applicationConfiguration,
+          databaseStrategy: {
+            ...applicationConfiguration.databaseStrategy,
+            provider: databaseProviderSelection.provider
+          },
+          databaseProvider: databaseProviderSelection.provider,
+          databaseIsolationModel: databaseProviderSelection.isolationModel,
+          databaseOwnership: databaseProviderSelection.ownership,
           tenantId: tenant.id,
           architecture: input.architecture,
           template: { id: input.templateId, version: input.templateVersion },

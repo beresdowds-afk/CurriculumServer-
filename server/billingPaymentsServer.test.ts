@@ -24,7 +24,7 @@ test('service remains live but unavailable when the database is not configured',
     assert.equal((await get('/healthz')).status, 200);
     const readiness = await get('/readyz');
     assert.equal(readiness.status, 503);
-    assert.equal(readiness.body.financialReadiness, 'unverified');
+    assert.equal(readiness.body.financialReadiness, 'fail_closed_unverified');
     const request = await get('/api/v1/server/payments/transactions');
     assert.equal(request.status, 503);
     assert.equal(request.body.code, 'BILLING_PAYMENTS_UNAVAILABLE');

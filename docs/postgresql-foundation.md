@@ -2,15 +2,65 @@
 
 ## Status and scope
 
-**Supabase PostgreSQL** is the intended central production database provider for Curriculum Server, replacing Cloud SQL as the assumed central production database target while preserving full standard PostgreSQL 16+ portability through the existing Node.js `pg` (`PostgresRuntime`) driver.
+### Governing Database Provider Policy
 
-Mandatory architectural boundaries preserved across this adaptation:
+1. **Supabase — Primary Shared Database Provider:**
+   - **Supabase PostgreSQL** is the central and default PostgreSQL provider for Curriculum Server shared database deployments.
+   - Shared platform data and shared school database arrangements must use Supabase.
+   - School-level data isolation may be implemented through the approved Supabase database-isolation architecture, explicitly distinguishing three separate isolation models:
+     - **Shared-schema isolation:** Multiple schools share schemas within a central Supabase database with enforced tenant boundaries (PostgreSQL Forced Row-Level Security and verified tenant context).
+     - **Separate databases:** A school is allocated a dedicated logical PostgreSQL database within a Supabase deployment arrangement rather than sharing tables/schemas with other schools.
+     - **Separate Supabase projects:** A school or school group is allocated its own dedicated Supabase project with independent project boundaries, compute, and credentials.
+2. **Google Cloud SQL — Standalone Database Provider:**
+   - Existing **Google Cloud SQL** provisioning capability is **retained** and must not be removed merely because Supabase is the default shared provider.
+   - Cloud SQL is an approved alternative provider for **standalone or dedicated database deployments**, including customer-owned GCP projects, independent deployments, or other approved deployment arrangements requiring standalone database infrastructure.
+   - Cloud SQL must **not** be provisioned automatically for a school or deployment assigned to Supabase.
+3. **Provisioning Governance:**
+   - Database-provider selection must follow the approved school or deployment architecture.
+   - The provisioning orchestrator must distinguish both the selected database provider (`Supabase` vs `Google Cloud SQL`) and its isolation model (shared-schema isolation, separate database, separate Supabase project, or standalone Cloud SQL instance).
+   - Each school deployment must have an identifiable database provider, isolation arrangement, and ownership record.
+
+### Implementation Status & Preserved Architectural Boundaries
+
+This policy statement defines the governing architecture; updating policy documentation does **not** by itself mean that every isolation model or provider orchestration path is operationally deployed in live infrastructure. Current code preserves full standard PostgreSQL 16+ portability through the existing Node.js `pg` (`PostgresRuntime`) driver and maintains the following mandatory boundaries:
 
 1. **Standard PostgreSQL portability:** All database access uses standard `pg.Pool` (`server/db/postgres.ts`). The Supabase JavaScript client SDK (`@supabase/supabase-js`) is intentionally **not** used for server-side database access.
 2. **Central IAM remains authoritative:** Supabase Auth is **not** enabled or used to replace Curriculum Server Central IAM, platform administrator authorization, or tenant RBAC.
 3. **CS-SCME remains authoritative:** All credential lifecycle management, Secret Manager storage, Cloud KMS envelope encryption, audit logging, and startup hydration remain governed by CS-SCME (`server/scme/*`), persisting durable metadata in Supabase PostgreSQL `control_plane.scme_*` tables.
-4. **School provisioning flexibility preserved:** Both **shared-database tenant isolation** (`shared_schema_isolated` on the central Supabase PostgreSQL cluster) and **standalone/dedicated school database provisioning** (`dedicated_database`, `dedicated_customer_gcp_project`) remain intact in `server/tenantDatabaseProvisioner.ts`, `server/db/schoolProvisioningRepository.ts`, and `server/csiime/*`.
+4. **School provisioning flexibility preserved:** Existing shared-database tenant isolation (`shared_schema_isolated`) and standalone/dedicated school database provisioning contracts (`dedicated_database`, `dedicated_customer_gcp_project`, including Cloud SQL provisioning capability) remain intact in `server/tenantDatabaseProvisioner.ts`, `server/db/schoolProvisioningRepository.ts`, and `server/csiime/*`.
 5. **No live infrastructure provisioned by code:** This repository configures and validates database compatibility; it does not automatically create Supabase projects, Cloud SQL instances, Cloud Run services, Secret Manager secrets, or live schema mutations.
+
+## Provider-neutral database adapter architecture
+
+All application services (Unified Backend, CS-SCME, migration runner, and tenant provisioning orchestrators) access PostgreSQL exclusively through the provider-neutral `DatabasePool` / `PostgresRuntime` (`server/db/postgres.ts`) and `DatabaseProviderAdapter` (`server/db/adapters/`) contracts backed by Node.js `pg`.
+
+| Module | Role |
+| --- | --- |
+| `server/db/adapters/databaseAdapter.ts` | Provider-neutral `DatabaseProviderAdapter` contract, shared `SharedPostgresAdapterBase` (pool creation, acquisition instrumentation, safe error classification, transaction management, tenant/control-plane RLS context helpers, readiness verification, graceful shutdown), and deterministic `selectDatabaseProviderForDeployment()`. |
+| `server/db/adapters/supabasePostgresAdapter.ts` | `SupabasePostgresAdapter`: validates direct (`:5432`), Supavisor session (`:5432`), and Supavisor transaction (`:6543`, shared default) modes; enforces TLS verification + optional Root CA; rejects `/cloudsql/` sockets and Supabase management API tokens (`sbp_*` / `SUPABASE_SERVICE_ROLE_KEY`); validates restricted `curriculum_runtime` identity; rejects migrations over transaction pooling. |
+| `server/db/adapters/cloudSqlPostgresAdapter.ts` | `CloudSqlPostgresAdapter`: supports Cloud SQL Unix sockets (`/cloudsql/<project>:<region>:<instance>` via `PGHOST`, `DATABASE_URL ?host=/cloudsql/...`, or `CLOUD_SQL_CONNECTION_NAME`) and verified TLS TCP + optional server CA cert; enforces configurable pool & connection budgets (`CLOUD_SQL_MAX_INSTANCES`, `CLOUD_SQL_INSTANCE_MAX_CONNECTIONS`); supports controlled migrations (`MIGRATION_DATABASE_URL`); rejects Supabase hostnames, `supavisor_*` pool modes, and shared-platform assignments. |
+| `server/db/adapters/standardPostgresAdapter.ts` | `StandardPostgresAdapter`: local development and approved external standard PostgreSQL deployments; rejects `/cloudsql/` sockets and `supavisor_*` pool modes. |
+| `server/db/adapters/index.ts` | Deterministic adapter factory (`createDatabaseProviderAdapter`) and conflict-checking resolver (`resolveActiveDatabaseProvider`). |
+
+### Deterministic provider selection matrix
+
+`selectDatabaseProviderForDeployment()` and `resolveActiveDatabaseProvider()` enforce deterministic selection from deployment architecture:
+
+| Deployment Type (`DATABASE_DEPLOYMENT_TYPE`) | Selected Provider | Isolation Model | Default Pool Mode | Notes |
+| --- | --- | --- | --- | --- |
+| `shared_platform` | `supabase_postgres` | `shared_schema_isolated` | `supavisor_transaction` | Rejects `cloud_sql_postgres` and `/cloudsql/` sockets fail-closed. |
+| `shared_school_tenant` | `supabase_postgres` | `shared_schema_isolated` | `supavisor_transaction` | Never creates a separate database or Cloud SQL instance. |
+| `standalone_school` | Architecture-selected (`supabase_postgres` or `cloud_sql_postgres`) | `separate_database`, `separate_supabase_project`, or `standalone_cloud_sql` | Provider-appropriate | Follows explicit approved architecture. |
+| `dedicated_school_database` | Architecture-selected (`supabase_postgres` or `cloud_sql_postgres`) | `separate_database`, `separate_supabase_project`, or `standalone_cloud_sql` | Provider-appropriate | Carried through `TenantProvisioningContract` & resource evidence. |
+| `customer_owned_gcp_project` | `cloud_sql_postgres` | `standalone_cloud_sql` | `direct` | Requires valid `customerProjectId`; rejects `supabase_postgres`. |
+| `local_development` | `standard_postgres` | `standard_external` | `direct` | Non-production local development. |
+
+Provider selection **never** picks Cloud SQL merely because `GCP_PROJECT_ID` / `GOOGLE_CLOUD_PROJECT` is present, and **never** overrides an explicit Cloud SQL configuration merely because a Supabase metadata env var is set. Missing or conflicting configurations fail closed (`configuration_missing` / `configuration_malformed`).
+
+### CS-SCME and Unified Backend runtime relationship
+
+- Both **Unified Backend** (`unified-backend`) and **CS-SCME** (`curriculum-scme`) consume the same provider-neutral `PostgresRuntime` / `DatabasePool` abstraction, so CS-SCME startup hydration, durable metadata persistence, and the transactional outbox operate identically across Supabase PostgreSQL and Google Cloud SQL without provider-specific queries.
+- Both services maintain separate GCP runtime service accounts (`backend-runtime` vs `scme-runtime`), use the restricted `curriculum_runtime` PostgreSQL credential (`curriculum-postgres-runtime-url`), store zero plaintext secret material in PostgreSQL, and never have access to `MIGRATION_DATABASE_URL`.
 
 ## Database provider, TLS, and pooling settings
 
@@ -20,12 +70,15 @@ PostgreSQL 16 or later is required for production. The `pgcrypto` extension is r
 
 | Variable | Allowed Values | Default / Purpose |
 | --- | --- | --- |
-| `DATABASE_PROVIDER` | `supabase_postgres`, `standard_postgres`, `cloud_sql_postgres` | Defaults to `supabase_postgres` in production (or when targeting `*.supabase.co` / `*.pooler.supabase.com`), `standard_postgres` locally, or `cloud_sql_postgres` when using `/cloudsql/` sockets. Rejects `/cloudsql/` sockets when `DATABASE_PROVIDER=supabase_postgres`. |
-| `DATABASE_POOL_MODE` | `supavisor_transaction`, `supavisor_session`, `direct` | Production Cloud Run services default to `supavisor_transaction` (`:6543`). Auto-inferred from port `6543`, `?pgbouncer=true`, `?pool_mode=transaction`, or `*.pooler.supabase.com`. |
-| `DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Restricted non-owner application runtime credentials (`curriculum_runtime`). Injected via Secret Manager (`curriculum-postgres-runtime-url`). |
-| `MIGRATION_DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Separate privileged migration/owner role used **exclusively** by controlled migration jobs (`npm run db:migrate`, `scripts/run-migrations.sh`). **Must** use Direct or Supavisor Session pooling (`:5432`) and **must not** match `DATABASE_URL` in production. |
-| `PGSSLMODE` | `verify-full`, `verify-ca`, `require`, `disable` | Defaults to `verify-full`. Production TCP connections strictly reject `disable`. |
-| `PGSSLROOTCERT` / `DATABASE_SSL_CA_CERT` | File path or PEM string | Optional Supabase Root CA certificate bundle for `verify-full` certificate validation (`rejectUnauthorized: true`). |
+| `DATABASE_PROVIDER` | `supabase_postgres`, `standard_postgres`, `cloud_sql_postgres` | Defaults to `supabase_postgres` in production (or when targeting `*.supabase.co` / `*.pooler.supabase.com`), `standard_postgres` locally, or `cloud_sql_postgres` when using `/cloudsql/` sockets. Rejects cross-provider conflicts fail-closed. |
+| `DATABASE_DEPLOYMENT_TYPE` | `shared_platform`, `shared_school_tenant`, `standalone_school`, `dedicated_school_database`, `customer_owned_gcp_project`, `local_development` | Optional explicit deployment architecture selector enforcing governing provider policy. |
+| `DATABASE_POOL_MODE` | `supavisor_transaction`, `supavisor_session`, `direct` | Production shared Cloud Run services default to `supavisor_transaction` (`:6543`). Cloud SQL and standard PostgreSQL require `direct`. |
+| `CLOUD_SQL_CONNECTION_NAME` | `<project>:<region>:<instance>` | Standalone Cloud SQL only (requires `DATABASE_PROVIDER=cloud_sql_postgres`). Rejected on Supabase and shared deployments. |
+| `CLOUD_SQL_MAX_INSTANCES` / `CLOUD_SQL_INSTANCE_MAX_CONNECTIONS` / `CLOUD_SQL_RESERVED_CONNECTIONS` | Positive integers | Optional standalone Cloud SQL connection budget guard (`maxInstances * PG_POOL_MAX <= maxConnections - reserved`). |
+| `DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Restricted non-owner application runtime credentials (`curriculum_runtime`). Injected via Secret Manager (`curriculum-postgres-runtime-url`). Supports Cloud SQL Unix socket URLs (`postgresql://user:pass@/db?host=/cloudsql/<project>:<region>:<instance>`). |
+| `MIGRATION_DATABASE_URL` | PostgreSQL URI (`postgresql://...`) | Separate privileged migration/owner role used **exclusively** by controlled migration jobs (`npm run db:migrate`, `scripts/run-migrations.sh`). **Must** use Direct or Supavisor Session pooling (`:5432`) on Supabase or direct TCP / Unix socket on Cloud SQL, and **must not** match `DATABASE_URL`. |
+| `PGSSLMODE` | `verify-full`, `verify-ca`, `require`, `disable` | Defaults to `verify-full`. Production TCP connections strictly reject `disable` (both Supabase and Cloud SQL TCP). |
+| `PGSSLROOTCERT` / `DATABASE_SSL_CA_CERT` | File path or PEM string | Optional Root CA / Cloud SQL server CA certificate bundle for `verify-full` certificate validation (`rejectUnauthorized: true`). |
 | `PG_POOL_MAX` | `1`–`100` | Bounded per-replica pool size (`4` for `unified-backend`, `3` for `curriculum-scme`, `10` default local). |
 | `PG_CONNECTION_TIMEOUT_MS` | `1000`–`60000` | Defaults to `5000` ms. |
 | `PG_IDLE_TIMEOUT_MS` | `1000`–`300000` | Defaults to `30000` ms. |
@@ -37,12 +90,18 @@ PostgreSQL 16 or later is required for production. The `pgcrypto` extension is r
 Curriculum Server runtime queries are safe for Supavisor transaction pooling (`:6543`):
 - Tenant and control-plane RLS scopes use transaction-local `set_config('app.tenant_id', $1, true)` and `set_config('app.authorization_context', $2, true)` strictly inside explicit `BEGIN ... COMMIT/ROLLBACK` transactions (`server/db/tenantContext.ts`).
 - Application queries do **not** use named prepared statements, session-level `SET`, `LISTEN`/`NOTIFY`, or temporary tables across requests.
-- Migrations (`server/db/migrations.ts`) acquire a session-level `pg_advisory_lock` and therefore **cannot** run over Supavisor transaction pooling (`:6543`). Both `server/db/postgres.ts` (`readMigrationPostgresConfig`), `server/db/migrate.ts`, `scripts/run-migrations.sh`, `server/cfipre/migrationOrchestrationService.ts`, and `deploy/provision-postgresql-databases.sh` fail closed if a migration URL targets port `6543`, `?pool_mode=transaction`, or `?pgbouncer=true`.
+- Migrations (`server/db/migrations.ts`) acquire a session-level `pg_advisory_lock` and therefore **cannot** run over Supavisor transaction pooling (`:6543`). Both `server/db/postgres.ts` (`readMigrationPostgresConfig`), `SupabasePostgresAdapter.validateMigrationEnvironment`, `server/db/migrate.ts`, `scripts/run-migrations.sh`, `server/cfipre/migrationOrchestrationService.ts`, and `deploy/provision-postgresql-databases.sh` fail closed if a migration URL targets port `6543`, `?pool_mode=transaction`, or `?pgbouncer=true`.
 
 ### Strict frontend & secret boundary
 
-- `DATABASE_URL`, `MIGRATION_DATABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` must **never** appear in browser/PWA code (`src/`), client bundles, logs, error messages, or health endpoints.
+- `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `SUPABASE_ACCESS_TOKEN`, and `SUPABASE_SERVICE_ROLE_KEY` must **never** appear in browser/PWA code (`src/`), client bundles, logs, error messages, or health endpoints. The adapter layer actively rejects Supabase management/service-role tokens if mistakenly supplied as database credentials.
 - Supabase PostgREST (`anon` / `authenticated` Data API) should be disabled or restricted in the Supabase project configuration so all application access flows exclusively through the authenticated Curriculum Server backend (`unified-backend` and internal `curriculum-scme`).
+
+### Troubleshooting common provider configuration errors
+
+- **`configuration_malformed` on Cloud Run shared service**: Verify `DATABASE_PROVIDER=supabase_postgres`, `DATABASE_POOL_MODE=supavisor_transaction`, `PGSSLMODE=verify-full`, port `6543` on `*.pooler.supabase.com`, and that `CLOUD_SQL_CONNECTION_NAME` is unset.
+- **`configuration_malformed` on migrations**: Ensure `MIGRATION_DATABASE_URL` is set separately from `DATABASE_URL` and targets port `5432` (direct or Supavisor session pooling on Supabase, or direct TCP / `/cloudsql/` socket on Cloud SQL).
+- **`DATABASE_PROVIDER_MISMATCH` during tenant provisioning**: A shared school (`shared_schema_isolated`) cannot be assigned `cloud_sql_postgres` or provisioned with a `/cloudsql/` socket; a `dedicated_customer_gcp_project` school cannot be assigned `supabase_postgres` or a Supabase hostname.
 
 ## Controlled migrations (001–081)
 

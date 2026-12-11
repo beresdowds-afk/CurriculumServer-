@@ -954,12 +954,12 @@ test('CFIPRE #52–#65: Given repository SQL migrations and CFIPRE Migration Ser
   assert.equal(bothEnv.targetIdentifier, 'postgres://mig-host.internal:5432/curriculum_prod');
   assert.equal(bothEnv.targetIdentifier?.includes('secret1'), false);
 
-  const fallbackEnv = resolveMigrationDatabaseTarget({
+  const runtimeOnlyEnv = resolveMigrationDatabaseTarget({
     DATABASE_URL: 'postgres://runtime:secret2@run-host.internal:5432/curriculum_prod'
   });
-  assert.equal(fallbackEnv.resolved, true);
-  assert.equal(fallbackEnv.sourceEnvVar, 'DATABASE_URL');
-  assert.equal(fallbackEnv.targetIdentifier, 'postgres://run-host.internal:5432/curriculum_prod');
+  assert.equal(runtimeOnlyEnv.resolved, false);
+  assert.equal(runtimeOnlyEnv.sourceEnvVar, 'none');
+  assert.match(runtimeOnlyEnv.error || '', /falling back to runtime DATABASE_URL is prohibited/i);
 
   // #61: Execution rejects target mismatch vs approved contract target
   const pool = new CfipreMemoryMigrationPool();

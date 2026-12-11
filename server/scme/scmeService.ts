@@ -519,18 +519,39 @@ export class ScmeService {
     );
   }
 
-  private enqueueDurableOutboxBackground(
-    input: ScmeOutboxEnqueueInput,
-    options: { failClosed?: boolean } = {}
-  ): Promise<ScmeOutboxAcceptanceResult> {
-    const repo = this.getRepository();
-    if (repo) {
-      this.ensureDurableOutboxWorker(repo);
+  /**
+   * Explicitly isolated helper for NON-MANDATORY operational telemetry only
+   * (currently `dependency_access` usage-count increments).
+   *
+   * Mandatory security, audit, approval, credential lifecycle, and governance events
+   * are strictly prohibited from calling this method and MUST fail closed via
+   * transactional outbox writes or `recordAccessEventDurable` / `emitSecurityAlertDurable`.
+   */
+  private async enqueueOperationalTelemetryEvent(
+    input: ScmeOutboxEnqueueInput
+  ): Promise<ScmeOutboxAcceptanceResult | null> {
+    if (input.eventCategory !== 'operational_telemetry') {
+      throw new ScmeError(
+        'SCME_INVALID_INPUT',
+        `Only non-mandatory 'operational_telemetry' events may use enqueueOperationalTelemetryEvent (got '${input.eventCategory}').`,
+        400
+      );
     }
-    return this.persistenceReliability.enqueueDurableOutboxEvent(input, {
-      triggerImmediateDelivery: true,
-      failClosed: options.failClosed
-    });
+    const repo = this.getRepository();
+    if (!repo) {
+      return null;
+    }
+    this.ensureDurableOutboxWorker(repo);
+    try {
+      return await this.persistenceReliability.enqueueDurableOutboxEvent(input, {
+        triggerImmediateDelivery: true,
+        failClosed: false
+      });
+    } catch {
+      // Non-mandatory operational usage counter degradation never suppresses mandatory security events
+      // (which are persisted fail-closed independently).
+      return null;
+    }
   }
 
   async flushPersistence(): Promise<void> {
@@ -576,7 +597,7 @@ export class ScmeService {
       expectedTenantScope?: string | null;
     } = {}
   ): Promise<ScmeOutboxRecord[]> {
-    this.assertPermission(actor, PERMISSIONS.scmeAuditRead);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeAuditRead);
     if (
       filter.expectedTenantScope &&
       filter.tenantId &&
@@ -602,7 +623,7 @@ export class ScmeService {
     actor: ScmeActorContext,
     options: { nowIso?: string; archiveReference?: string | null; limit?: number } = {}
   ): Promise<{ purgedCount: number }> {
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsManage);
     const repo = this.getRepository();
     if (!repo) return { purgedCount: 0 };
     const result = await repo.purgeExpiredDeliveredOutboxEvents(options);
@@ -1233,43 +1254,33 @@ export class ScmeService {
   // CENTRAL IAM & PIAM GOVERNANCE HELPERS
   // ---------------------------------------------------------------------------
 
-  assertPermission(actor: ScmeActorContext, requiredPermission: PermissionCode): void {
+  private evaluatePermissionViolation(
+    actor: ScmeActorContext,
+    requiredPermission: PermissionCode
+  ): {
+    action: string;
+    details: string;
+    alertSeverity: ScmeSecurityAlertSeverity;
+    alertMessage: string;
+    errorMessage: string;
+    actorRole: string;
+    principalType?: 'platform_admin' | 'internal_service';
+  } | null {
     const isInternalService =
       actor.principalType === 'internal_service' ||
       actor.actorRole === 'internal_service' ||
       actor.actorRole === 'SERVICE_WORKLOAD';
 
     if (isInternalService && requiredPermission !== PERMISSIONS.scmeCredentialsAccess) {
-      this.recordAuditEvent({
-        actor: actor.actorId,
-        actorRole: 'internal_service',
-        principalType: 'internal_service',
-        authMethod: actor.authMethod,
-        ipAddress: actor.ipAddress,
-        resourceType: 'scme_permission',
+      return {
         action: 'SCME_INTERNAL_SERVICE_ADMIN_DENIED',
-        target: requiredPermission,
-        outcome: 'BLOCKED',
         details: `Internal service workload '${actor.actorId}' attempted human administrative SCME permission '${requiredPermission}'.`,
-        correlationId: actor.correlationId
-      });
-      this.emitSecurityAlert({
-        alertType: 'unauthorized_access_attempt',
-        severity: 'critical',
-        credentialId: null,
-        credentialName: null,
-        tenantId: null,
-        environment: null,
-        actorOrWorkload: actor.actorId,
-        message: `Internal service attempted human SCME administrative operation '${requiredPermission}'.`,
-        correlationId: actor.correlationId || randomUUID()
-      });
-      throw new ScmeError(
-        'SCME_PERMISSION_DENIED',
-        `Internal service identities cannot perform human SCME operation: ${requiredPermission}`,
-        403,
-        { requiredPermission }
-      );
+        alertSeverity: 'critical',
+        alertMessage: `Internal service attempted human SCME administrative operation '${requiredPermission}'.`,
+        errorMessage: `Internal service identities cannot perform human SCME operation: ${requiredPermission}`,
+        actorRole: 'internal_service',
+        principalType: 'internal_service'
+      };
     }
 
     const isSuperAdmin =
@@ -1287,40 +1298,104 @@ export class ScmeService {
         actor.permissions.includes(PERMISSIONS.scmeApprovalsManage));
 
     if (!isSuperAdmin && !hasExplicitPermission) {
-      this.recordAuditEvent({
-        actor: actor.actorId,
-        actorRole: actor.actorRole,
-        principalType: actor.principalType,
-        authMethod: actor.authMethod,
-        ipAddress: actor.ipAddress,
-        resourceType: 'scme_permission',
+      return {
         action: 'SCME_PERMISSION_DENIED',
-        target: requiredPermission,
-        outcome: 'BLOCKED',
         details: `Actor '${actor.actorId}' denied missing Central IAM permission '${requiredPermission}'.`,
-        correlationId: actor.correlationId
-      });
-      this.emitSecurityAlert({
-        alertType: 'unauthorized_access_attempt',
-        severity: 'high',
-        credentialId: null,
-        credentialName: null,
-        tenantId: null,
-        environment: null,
-        actorOrWorkload: actor.actorId,
-        message: `Central IAM denied operation requiring permission '${requiredPermission}'.`,
-        correlationId: actor.correlationId || randomUUID()
-      });
-      throw new ScmeError(
-        'SCME_PERMISSION_DENIED',
-        `Missing required Central IAM permission: ${requiredPermission}`,
-        403,
-        { requiredPermission }
-      );
+        alertSeverity: 'high',
+        alertMessage: `Central IAM denied operation requiring permission '${requiredPermission}'.`,
+        errorMessage: `Missing required Central IAM permission: ${requiredPermission}`,
+        actorRole: actor.actorRole,
+        principalType: actor.principalType
+      };
     }
+
+    return null;
   }
 
-  issueApproval(
+  /**
+   * Synchronous permission check for read-only metadata getters.
+   * All async mutation, governance, and credential-access operations MUST call
+   * `await this.assertPermissionDurable(...)` so security alerts commit durably before throwing.
+   */
+  assertPermission(actor: ScmeActorContext, requiredPermission: PermissionCode): void {
+    const violation = this.evaluatePermissionViolation(actor, requiredPermission);
+    if (!violation) return;
+
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: violation.actorRole,
+      principalType: violation.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_permission',
+      action: violation.action,
+      target: requiredPermission,
+      outcome: 'BLOCKED',
+      details: violation.details,
+      correlationId: actor.correlationId
+    });
+    const alert: ScmeSecurityAlertRecord = {
+      id: `scme_alert_${randomUUID()}`,
+      alertType: 'unauthorized_access_attempt',
+      severity: violation.alertSeverity,
+      credentialId: null,
+      credentialName: null,
+      tenantId: null,
+      environment: null,
+      actorOrWorkload: actor.actorId,
+      message: violation.alertMessage,
+      correlationId: actor.correlationId || randomUUID(),
+      acknowledged: false,
+      createdAt: new Date().toISOString()
+    };
+    this.securityAlerts.unshift(alert);
+    if (this.securityAlerts.length > 2000) {
+      this.securityAlerts.length = 2000;
+    }
+    throw new ScmeError('SCME_PERMISSION_DENIED', violation.errorMessage, 403, { requiredPermission });
+  }
+
+  /**
+   * Durable permission check for all async credential, access, approval, and governance operations.
+   * Commits the unauthorized-access security alert to PostgreSQL outbox fail-closed before throwing.
+   */
+  async assertPermissionDurable(actor: ScmeActorContext, requiredPermission: PermissionCode): Promise<void> {
+    const violation = this.evaluatePermissionViolation(actor, requiredPermission);
+    if (!violation) return;
+
+    const correlationId = actor.correlationId || randomUUID();
+    this.recordAuditEvent({
+      actor: actor.actorId,
+      actorRole: violation.actorRole,
+      principalType: violation.principalType,
+      authMethod: actor.authMethod,
+      ipAddress: actor.ipAddress,
+      resourceType: 'scme_permission',
+      action: violation.action,
+      target: requiredPermission,
+      outcome: 'BLOCKED',
+      details: violation.details,
+      correlationId
+    });
+    await this.emitSecurityAlertDurable({
+      alertType: 'unauthorized_access_attempt',
+      severity: violation.alertSeverity,
+      credentialId: null,
+      credentialName: null,
+      tenantId: null,
+      environment: null,
+      actorOrWorkload: actor.actorId,
+      message: violation.alertMessage,
+      correlationId
+    });
+    throw new ScmeError('SCME_PERMISSION_DENIED', violation.errorMessage, 403, { requiredPermission });
+  }
+
+  /**
+   * Durably issues a privileged PIAM approval by committing it atomically to PostgreSQL
+   * (`scme_approvals` + `scme_persistence_outbox`) BEFORE updating in-memory state or returning.
+   */
+  async issueApproval(
     input: {
       requesterId: string;
       operationType: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation';
@@ -1331,9 +1406,9 @@ export class ScmeService {
       emergencyOverride?: boolean;
     },
     actor: ScmeActorContext
-  ): ScmePiamApprovalContext {
+  ): Promise<ScmePiamApprovalContext> {
     this.assertRegistryOperational('issueApproval');
-    this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeApprovalsManage);
 
     const requesterId = String(input.requesterId || '').trim();
     const justification = String(input.justification || '').trim();
@@ -1368,97 +1443,6 @@ export class ScmeService {
 
     const mfaVerified = Boolean(actor.mfaVerified || input.mfaVerified);
     if (!mfaVerified) {
-      throw new ScmeError(
-        'SCME_PIAM_APPROVAL_INVALID',
-        'Issuing a privileged SCME approval requires MFA verification.',
-        403
-      );
-    }
-
-    const nowMs = Date.now();
-    const ttlSeconds = Math.max(60, Math.min(3600, Math.floor(input.ttlSeconds ?? 900)));
-    const approval: ScmePiamApprovalContext = {
-      approvalId: `scme_appr_${randomUUID()}`,
-      approverId: actor.actorId,
-      approverRole: actor.actorRole,
-      requesterId,
-      operationType: input.operationType,
-      targetCredentialId: input.targetCredentialId?.trim() || undefined,
-      mfaVerified: true,
-      approvedAt: new Date(nowMs).toISOString(),
-      expiresAt: new Date(nowMs + ttlSeconds * 1000).toISOString(),
-      justification,
-      emergencyOverride: Boolean(input.emergencyOverride),
-      status: 'verified',
-      consumedAt: null
-    };
-
-    this.issuedApprovals.set(approval.approvalId, approval);
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: `outbox_appr_issue_${approval.approvalId}`,
-          eventType: 'approval_issued',
-          eventCategory: 'lifecycle_governance',
-          credentialExternalId: approval.targetCredentialId ?? null,
-          correlationId: actor.correlationId || `scme_${randomUUID()}`,
-          dedupKey: `approval_issued:${approval.approvalId}`,
-          sanitizedPayload: { approval },
-          createdAt: approval.approvedAt
-        },
-        { failClosed: false }
-      );
-    }
-
-    this.recordAuditEvent({
-      actor: actor.actorId,
-      actorRole: actor.actorRole,
-      principalType: actor.principalType,
-      authMethod: actor.authMethod,
-      ipAddress: actor.ipAddress,
-      resourceType: 'scme_approval',
-      action: 'SCME_APPROVAL_ISSUED',
-      target: approval.approvalId,
-      outcome: 'SUCCESS',
-      correlationId: actor.correlationId,
-      details: `Issued privileged approval '${approval.approvalId}' for requester '${requesterId}' on '${input.operationType}'.`,
-      metadata: {
-        approvalId: approval.approvalId,
-        requesterId,
-        operationType: input.operationType,
-        targetCredentialId: approval.targetCredentialId || null,
-        expiresAt: approval.expiresAt
-      }
-    });
-
-    return { ...approval };
-  }
-
-  /**
-   * Durably issues a privileged approval by committing it atomically to PostgreSQL
-   * (`scme_approvals` + `scme_persistence_outbox`) BEFORE returning to the caller.
-   */
-  async issueApprovalDurable(
-    input: Parameters<ScmeService['issueApproval']>[0],
-    actor: ScmeActorContext
-  ): Promise<ScmePiamApprovalContext> {
-    this.assertRegistryOperational('issueApproval');
-    this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
-
-    const requesterId = input.requesterId?.trim();
-    const justification = input.justification?.trim();
-    if (!requesterId || !justification) {
-      throw new ScmeError('SCME_INVALID_INPUT', 'requesterId and justification are required to issue approval.', 400);
-    }
-    if (requesterId.toLowerCase() === actor.actorId.trim().toLowerCase()) {
-      throw new ScmeError(
-        'SCME_SEPARATION_OF_DUTIES_VIOLATION',
-        'Separation of duties violation: an administrator cannot approve their own privileged operation.',
-        403
-      );
-    }
-    if (!input.mfaVerified && !actor.mfaVerified) {
       throw new ScmeError(
         'SCME_PIAM_APPROVAL_INVALID',
         'Issuing a privileged SCME approval requires MFA verification.',
@@ -1513,7 +1497,7 @@ export class ScmeService {
         ]);
         this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
       } catch (err) {
-        this.wrapPersistenceError('issueApprovalDurable', err);
+        this.wrapPersistenceError('issueApproval', err);
       }
     }
 
@@ -1541,6 +1525,17 @@ export class ScmeService {
     return { ...approval };
   }
 
+  /**
+   * Alias preserved for callers explicitly invoking `issueApprovalDurable`.
+   * Both `issueApproval` and `issueApprovalDurable` execute identical atomic durable persistence.
+   */
+  async issueApprovalDurable(
+    input: Parameters<ScmeService['issueApproval']>[0],
+    actor: ScmeActorContext
+  ): Promise<ScmePiamApprovalContext> {
+    return this.issueApproval(input, actor);
+  }
+
   listApprovals(actor: ScmeActorContext): ScmePiamApprovalContext[] {
     this.assertPermission(actor, PERMISSIONS.scmeApprovalsManage);
     const now = Date.now();
@@ -1555,12 +1550,24 @@ export class ScmeService {
     });
   }
 
-  private assertPiamApproval(
+  /**
+   * Validates a PIAM approval WITHOUT mutating in-memory consumed sets or emitting background
+   * outbox events. The caller commits approval consumption atomically inside its PostgreSQL
+   * transaction (or via `consumePiamApprovalDurable`) and calls `commitInMemoryApprovalConsumption`
+   * ONLY AFTER PostgreSQL commits.
+   */
+  private validatePiamApproval(
     actor: ScmeActorContext,
     operationType: 'secret_rotation_privileged' | 'scme_secret_revocation_emergency' | 'scme_policy_mutation',
     approval?: ScmePiamApprovalContext,
     targetCredentialId?: string
-  ): ScmePiamApprovalContext {
+  ): {
+    approval: ScmePiamApprovalContext;
+    consumedAt: string;
+    issuedInRegistry: boolean;
+    consumeApproval: { approvalId: string; consumedAt: string };
+    outboxEvent: ScmeOutboxEnqueueInput;
+  } {
     const rejectApproval = (
       code: 'SCME_PIAM_APPROVAL_REQUIRED' | 'SCME_PIAM_APPROVAL_INVALID' | 'SCME_SEPARATION_OF_DUTIES_VIOLATION',
       message: string
@@ -1650,28 +1657,59 @@ export class ScmeService {
     }
 
     const consumedAt = new Date(now).toISOString();
-    this.usedApprovalIds.add(effectiveApproval.approvalId);
-    this.consumedApprovalTimestamps.set(effectiveApproval.approvalId, consumedAt);
+    const outboxEvent: ScmeOutboxEnqueueInput = {
+      eventId: `outbox_appr_consumed_${effectiveApproval.approvalId}`,
+      eventType: 'approval_consumed',
+      eventCategory: 'mandatory_security',
+      credentialExternalId: targetCredentialId ?? effectiveApproval.targetCredentialId ?? null,
+      correlationId: actor.correlationId || `scme_${randomUUID()}`,
+      dedupKey: `approval_consumed:${effectiveApproval.approvalId}`,
+      sanitizedPayload: {
+        approvalId: effectiveApproval.approvalId,
+        consumedAt
+      },
+      createdAt: consumedAt
+    };
+
+    return {
+      approval: effectiveApproval,
+      consumedAt,
+      issuedInRegistry: Boolean(issuedRecord),
+      consumeApproval: { approvalId: effectiveApproval.approvalId, consumedAt },
+      outboxEvent
+    };
+  }
+
+  private commitInMemoryApprovalConsumption(validated: {
+    approval: ScmePiamApprovalContext;
+    consumedAt: string;
+  }): void {
+    this.usedApprovalIds.add(validated.approval.approvalId);
+    this.consumedApprovalTimestamps.set(validated.approval.approvalId, validated.consumedAt);
+  }
+
+  private async consumePiamApprovalDurable(validated: {
+    approval: ScmePiamApprovalContext;
+    consumedAt: string;
+    issuedInRegistry: boolean;
+    consumeApproval: { approvalId: string; consumedAt: string };
+    outboxEvent: ScmeOutboxEnqueueInput;
+  }): Promise<void> {
     const repo = this.getRepository();
-    if (repo && issuedRecord) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: `outbox_appr_consumed_${effectiveApproval.approvalId}`,
-          eventType: 'approval_consumed',
-          eventCategory: 'mandatory_security',
-          credentialExternalId: targetCredentialId ?? effectiveApproval.targetCredentialId ?? null,
-          correlationId: actor.correlationId || `scme_${randomUUID()}`,
-          dedupKey: `approval_consumed:${effectiveApproval.approvalId}`,
-          sanitizedPayload: {
-            approvalId: effectiveApproval.approvalId,
-            consumedAt
-          },
-          createdAt: consumedAt
-        },
-        { failClosed: false }
-      );
+    if (repo && validated.issuedInRegistry) {
+      this.ensureDurableOutboxWorker(repo);
+      try {
+        await repo.markApprovalConsumed(
+          validated.consumeApproval.approvalId,
+          validated.consumeApproval.consumedAt,
+          [validated.outboxEvent]
+        );
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
+      } catch (err) {
+        this.wrapPersistenceError('consumePiamApprovalDurable', err);
+      }
     }
-    return effectiveApproval;
+    this.commitInMemoryApprovalConsumption(validated);
   }
 
   private recordAuditEvent(input: {
@@ -1716,70 +1754,28 @@ export class ScmeService {
     return event;
   }
 
-  private recordAccessEvent(input: {
-    credentialId: string | null;
-    credentialName: string | null;
-    actorIdentity: string;
-    workloadIdentity: string | null;
-    consumingService: string | null;
-    operation: string;
-    outcome: 'ALLOWED' | 'DENIED' | 'FAILED' | 'ALERT';
-    denialReason?: string | null;
-    environment: ScmeEnvironment;
-    tenantId?: string | null;
-    correlationId: string;
-    piamApprovalId?: string | null;
-    redactedMetadata?: Record<string, string | number | boolean | null>;
-  }): ScmeAccessEventRecord {
-    const record: ScmeAccessEventRecord = {
-      id: `scme_ev_${randomUUID()}`,
-      credentialId: input.credentialId,
-      credentialName: input.credentialName,
-      actorIdentity: input.actorIdentity,
-      workloadIdentity: input.workloadIdentity,
-      consumingService: input.consumingService,
-      operation: input.operation,
-      outcome: input.outcome,
-      denialReason: input.denialReason ?? null,
-      environment: input.environment,
-      tenantId: input.tenantId ?? null,
-      correlationId: input.correlationId,
-      piamApprovalId: input.piamApprovalId ?? null,
-      redactedMetadata: sanitizeCredentialMetadata(input.redactedMetadata),
-      createdAt: new Date().toISOString()
-    };
-    this.accessEvents.unshift(record);
-    if (this.accessEvents.length > 5000) {
-      this.accessEvents.length = 5000;
-    }
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: record.id,
-          eventType: 'access_event',
-          eventCategory: 'mandatory_security',
-          tenantId: record.tenantId,
-          credentialExternalId: record.credentialId,
-          correlationId: record.correlationId,
-          dedupKey: `access_event:${record.id}`,
-          sanitizedPayload: { record },
-          createdAt: record.createdAt
-        },
-        { failClosed: false }
-      );
-    }
-    return record;
-  }
-
   /**
    * Durably commits an access event to PostgreSQL `control_plane.scme_persistence_outbox`
-   * BEFORE acknowledging acceptance. Fails closed (SCME_OUTBOX_PERSISTENCE_FAILED, 503) if
+   * BEFORE acknowledging acceptance. Always fails closed (SCME_OUTBOX_PERSISTENCE_FAILED, 503) if
    * PostgreSQL is unavailable so no security event is falsely reported as durably persisted.
    */
   async recordAccessEventDurable(
-    input: Parameters<ScmeService['recordAccessEvent']>[0],
-    options: { triggerImmediateDelivery?: boolean; failClosed?: boolean } = {}
+    input: {
+      credentialId: string | null;
+      credentialName: string | null;
+      actorIdentity: string;
+      workloadIdentity: string | null;
+      consumingService: string | null;
+      operation: string;
+      outcome: 'ALLOWED' | 'DENIED' | 'FAILED' | 'ALERT';
+      denialReason?: string | null;
+      environment: ScmeEnvironment;
+      tenantId?: string | null;
+      correlationId: string;
+      piamApprovalId?: string | null;
+      redactedMetadata?: Record<string, string | number | boolean | null>;
+    },
+    options: { triggerImmediateDelivery?: boolean } = {}
   ): Promise<{ record: ScmeAccessEventRecord; acceptance: ScmeOutboxAcceptanceResult }> {
     const record: ScmeAccessEventRecord = {
       id: `scme_ev_${randomUUID()}`,
@@ -1831,7 +1827,7 @@ export class ScmeService {
       },
       {
         triggerImmediateDelivery: options.triggerImmediateDelivery ?? true,
-        failClosed: options.failClosed ?? true
+        failClosed: true
       }
     );
 
@@ -1840,54 +1836,23 @@ export class ScmeService {
     return { record, acceptance };
   }
 
-  private emitSecurityAlert(input: {
-    alertType: ScmeSecurityAlertType;
-    severity: ScmeSecurityAlertSeverity;
-    credentialId: string | null;
-    credentialName: string | null;
-    tenantId: string | null;
-    environment: ScmeEnvironment | null;
-    actorOrWorkload: string;
-    message: string;
-    correlationId: string;
-  }): ScmeSecurityAlertRecord {
-    const alert: ScmeSecurityAlertRecord = {
-      id: `scme_alert_${randomUUID()}`,
-      ...input,
-      acknowledged: false,
-      createdAt: new Date().toISOString()
-    };
-    this.securityAlerts.unshift(alert);
-    if (this.securityAlerts.length > 2000) {
-      this.securityAlerts.length = 2000;
-    }
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: alert.id,
-          eventType: 'security_alert',
-          eventCategory: 'mandatory_security',
-          tenantId: alert.tenantId,
-          credentialExternalId: alert.credentialId,
-          correlationId: alert.correlationId,
-          dedupKey: `security_alert:${alert.id}`,
-          sanitizedPayload: { alert },
-          createdAt: alert.createdAt
-        },
-        { failClosed: false }
-      );
-    }
-    return alert;
-  }
-
   /**
    * Durably commits a security alert into PostgreSQL `control_plane.scme_persistence_outbox`
-   * BEFORE acknowledging acceptance. Fails closed if PostgreSQL outbox commit fails.
+   * BEFORE acknowledging acceptance. Always fails closed if PostgreSQL outbox commit fails.
    */
   async emitSecurityAlertDurable(
-    input: Parameters<ScmeService['emitSecurityAlert']>[0],
-    options: { triggerImmediateDelivery?: boolean; failClosed?: boolean } = {}
+    input: {
+      alertType: ScmeSecurityAlertType;
+      severity: ScmeSecurityAlertSeverity;
+      credentialId: string | null;
+      credentialName: string | null;
+      tenantId: string | null;
+      environment: ScmeEnvironment | null;
+      actorOrWorkload: string;
+      message: string;
+      correlationId: string;
+    },
+    options: { triggerImmediateDelivery?: boolean } = {}
   ): Promise<{ alert: ScmeSecurityAlertRecord; acceptance: ScmeOutboxAcceptanceResult }> {
     const alert: ScmeSecurityAlertRecord = {
       id: `scme_alert_${randomUUID()}`,
@@ -1927,7 +1892,7 @@ export class ScmeService {
       },
       {
         triggerImmediateDelivery: options.triggerImmediateDelivery ?? true,
-        failClosed: options.failClosed ?? true
+        failClosed: true
       }
     );
 
@@ -2031,7 +1996,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<RegisterCredentialResult> {
     this.assertRegistryOperational('registerCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRegister);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRegister);
 
     const correlationId = actor.correlationId || `scme_reg_${randomUUID()}`;
     const idempotencyKey = input.idempotencyKey?.trim() || `reg_${randomUUID()}`;
@@ -2494,7 +2459,7 @@ export class ScmeService {
     options?: { verifyIamPolicy?: boolean }
   ): Promise<{ credential: ScmeCredentialRecord; valid: boolean; summary: string; iamReport?: SecretManagerIamVerificationReport }> {
     this.assertRegistryOperational('validateCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked' || cred.status === 'retired') {
       throw new ScmeError(
@@ -2539,7 +2504,7 @@ export class ScmeService {
 
     const now = new Date().toISOString();
     if (!valid) {
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'validation_failure',
         severity: 'high',
         credentialId: cred.id,
@@ -2636,7 +2601,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<SecretManagerIamVerificationReport> {
     this.assertRegistryOperational('verifyCredentialIamCompliance');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRead);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRead);
     const cred = this.requireCredential(credentialId);
     if (cred.storageBackend !== 'google_secret_manager') {
       throw new ScmeError(
@@ -2655,7 +2620,7 @@ export class ScmeService {
 
     const correlationId = actor.correlationId || `scme_iam_${randomUUID()}`;
     if (!report.iamVerified || !report.compliant) {
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'unauthorized_access_attempt',
         severity: 'critical',
         credentialId: cred.id,
@@ -2716,7 +2681,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<ScmeCredentialRecord> {
     this.assertRegistryOperational('activateCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRegister);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRegister);
     const cred = this.requireCredential(credentialId);
 
     if (cred.status === 'revoked') {
@@ -2789,7 +2754,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<ScmeAccessAuthorizationResult> {
     this.assertRegistryOperational('authorizeAccess');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsAccess);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsAccess);
 
     const correlationId = request.correlationId || actor.correlationId || `scme_acc_${randomUUID()}`;
 
@@ -2798,7 +2763,7 @@ export class ScmeService {
       request.credentialId.includes('/secrets/') ||
       request.credentialId.includes('/versions/')
     ) {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: null,
         credentialName: null,
         actorIdentity: actor.actorId,
@@ -2811,7 +2776,7 @@ export class ScmeService {
         tenantId: request.tenantId ?? null,
         correlationId
       });
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'unauthorized_access_attempt',
         severity: 'critical',
         credentialId: null,
@@ -2835,7 +2800,7 @@ export class ScmeService {
       integration.status !== 'active' ||
       integration.workloadIdentity.toLowerCase() !== request.workloadIdentity.trim().toLowerCase()
     ) {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: request.credentialId,
         credentialName: null,
         actorIdentity: actor.actorId,
@@ -2848,7 +2813,7 @@ export class ScmeService {
         tenantId: request.tenantId ?? null,
         correlationId
       });
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'unregistered_workload_attempt',
         severity: 'high',
         credentialId: request.credentialId,
@@ -2880,7 +2845,7 @@ export class ScmeService {
     }
 
     if (integration.adapterMode === 'zero_secret_frontend_boundary') {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: request.credentialId,
         credentialName: null,
         actorIdentity: actor.actorId,
@@ -2903,7 +2868,7 @@ export class ScmeService {
     const cred = this.requireCredential(request.credentialId);
 
     if (cred.environment !== request.environment) {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: cred.id,
         credentialName: cred.credentialName,
         actorIdentity: actor.actorId,
@@ -2916,7 +2881,7 @@ export class ScmeService {
         tenantId: cred.tenantId,
         correlationId
       });
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'wrong_environment_attempt',
         severity: 'high',
         credentialId: cred.id,
@@ -2949,7 +2914,7 @@ export class ScmeService {
 
     if (cred.ownerClassification === 'TENANT' || cred.tenantId) {
       if (!request.tenantId || request.tenantId.toLowerCase() !== (cred.tenantId || '').toLowerCase()) {
-        this.recordAccessEvent({
+        await this.recordAccessEventDurable({
           credentialId: cred.id,
           credentialName: cred.credentialName,
           actorIdentity: actor.actorId,
@@ -2962,7 +2927,7 @@ export class ScmeService {
           tenantId: request.tenantId ?? null,
           correlationId
         });
-        this.emitSecurityAlert({
+        await this.emitSecurityAlertDurable({
           alertType: 'cross_tenant_access_violation',
           severity: 'critical',
           credentialId: cred.id,
@@ -2991,7 +2956,7 @@ export class ScmeService {
     }
 
     if (!cred.consumingServices.includes(request.consumingService)) {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: cred.id,
         credentialName: cred.credentialName,
         actorIdentity: actor.actorId,
@@ -3004,7 +2969,7 @@ export class ScmeService {
         tenantId: cred.tenantId,
         correlationId
       });
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'unauthorized_access_attempt',
         severity: 'high',
         credentialId: cred.id,
@@ -3023,7 +2988,7 @@ export class ScmeService {
     }
 
     if (cred.status === 'suspended') {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: cred.id,
         credentialName: cred.credentialName,
         actorIdentity: actor.actorId,
@@ -3039,7 +3004,7 @@ export class ScmeService {
       throw new ScmeError('SCME_CREDENTIAL_SUSPENDED', `Credential '${cred.credentialName}' is suspended.`, 403);
     }
     if (cred.status === 'revoked') {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: cred.id,
         credentialName: cred.credentialName,
         actorIdentity: actor.actorId,
@@ -3062,7 +3027,7 @@ export class ScmeService {
       );
     }
     if (cred.expiresAt && Date.parse(cred.expiresAt) <= Date.now()) {
-      this.recordAccessEvent({
+      await this.recordAccessEventDurable({
         credentialId: cred.id,
         credentialName: cred.credentialName,
         actorIdentity: actor.actorId,
@@ -3075,7 +3040,7 @@ export class ScmeService {
         tenantId: cred.tenantId,
         correlationId
       });
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'credential_expired',
         severity: 'high',
         credentialId: cred.id,
@@ -3099,12 +3064,13 @@ export class ScmeService {
         (p.tenantId === null || p.tenantId === cred.tenantId)
     );
     let leaseSeconds = this.config.defaultLeaseSeconds;
+    let validatedPolicyApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (matchingPolicies.length > 0) {
       const policy = matchingPolicies.find(
         p => p.allowedPurposes.length === 0 || p.allowedPurposes.includes(request.purpose)
       );
       if (!policy) {
-        this.recordAccessEvent({
+        await this.recordAccessEventDurable({
           credentialId: cred.id,
           credentialName: cred.credentialName,
           actorIdentity: actor.actorId,
@@ -3124,7 +3090,7 @@ export class ScmeService {
         );
       }
       if (policy.requirePiam) {
-        this.assertPiamApproval(actor, 'scme_policy_mutation', request.piamApproval, cred.id);
+        validatedPolicyApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', request.piamApproval, cred.id);
       }
       leaseSeconds = Math.min(this.config.maxLeaseSeconds, Math.max(30, policy.maxLeaseSeconds));
     }
@@ -3139,42 +3105,15 @@ export class ScmeService {
     const nowIso = now.toISOString();
     const leaseId = `lease_${randomUUID()}`;
     const leaseExpiresAt = new Date(now.getTime() + leaseSeconds * 1000).toISOString();
-    cred.lastAccessedAt = nowIso;
-    cred.updatedAt = nowIso;
 
-    // Update dependency usage metrics
-    for (const dep of this.dependencies.values()) {
-      if (dep.credentialId === cred.id && dep.consumingService === request.consumingService) {
-        dep.accessCount += 1;
-        dep.lastAccessedAt = nowIso;
-        dep.updatedAt = nowIso;
-      }
-    }
-    const repo = this.getRepository();
-    if (repo) {
-      const depAccessEventId = `scme_depacc_${leaseId}`;
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: depAccessEventId,
-          eventType: 'dependency_access',
-          eventCategory: 'operational_telemetry',
-          tenantId: cred.tenantId,
-          applicationId: cred.applicationId,
-          credentialExternalId: cred.id,
-          correlationId,
-          dedupKey: `dependency_access:${cred.id}:${request.consumingService}:${leaseId}`,
-          sanitizedPayload: {
-            credentialId: cred.id,
-            consumingService: request.consumingService,
-            accessedAt: nowIso
-          },
-          createdAt: nowIso
-        },
-        { failClosed: false }
-      );
+    // 1. Durably consume PIAM approval (if policy required it) BEFORE issuing the credential lease
+    if (validatedPolicyApproval) {
+      await this.consumePiamApprovalDurable(validatedPolicyApproval);
     }
 
-    this.recordAccessEvent({
+    // 2. Durably commit the MANDATORY ALLOWED access event to PostgreSQL outbox fail-closed
+    //    BEFORE mutating in-memory pointers or releasing the secret lease to the caller.
+    await this.recordAccessEventDurable({
       credentialId: cred.id,
       credentialName: cred.credentialName,
       actorIdentity: actor.actorId,
@@ -3192,6 +3131,36 @@ export class ScmeService {
         purpose: request.purpose
       }
     });
+
+    // 3. Non-mandatory operational telemetry: dependency usage counter update (explicitly isolated
+    //    from mandatory security events; awaited cleanly with no unawaited floating promise).
+    const depAccessEventId = `scme_depacc_${leaseId}`;
+    await this.enqueueOperationalTelemetryEvent({
+      eventId: depAccessEventId,
+      eventType: 'dependency_access',
+      eventCategory: 'operational_telemetry',
+      tenantId: cred.tenantId,
+      applicationId: cred.applicationId,
+      credentialExternalId: cred.id,
+      correlationId,
+      dedupKey: `dependency_access:${cred.id}:${request.consumingService}:${leaseId}`,
+      sanitizedPayload: {
+        credentialId: cred.id,
+        consumingService: request.consumingService,
+        accessedAt: nowIso
+      },
+      createdAt: nowIso
+    });
+
+    cred.lastAccessedAt = nowIso;
+    cred.updatedAt = nowIso;
+    for (const dep of this.dependencies.values()) {
+      if (dep.credentialId === cred.id && dep.consumingService === request.consumingService) {
+        dep.accessCount += 1;
+        dep.lastAccessedAt = nowIso;
+        dep.updatedAt = nowIso;
+      }
+    }
 
     this.recordAuditEvent({
       actor: request.workloadIdentity,
@@ -3251,7 +3220,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<RotateCredentialResult> {
     this.assertRegistryOperational('rotateCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(input.credentialId);
     const correlationId = actor.correlationId || `scme_rot_${randomUUID()}`;
     const idempotencyKey = input.idempotencyKey?.trim() || `rot_${randomUUID()}`;
@@ -3299,15 +3268,16 @@ export class ScmeService {
       input.trigger === 'emergency' ||
       Boolean(policy?.requirePiamApproval);
 
-    let verifiedApproval: ScmePiamApprovalContext | undefined;
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (requirePiam) {
-      verifiedApproval = this.assertPiamApproval(
+      validatedApproval = this.validatePiamApproval(
         actor,
         input.trigger === 'emergency' ? 'scme_secret_revocation_emergency' : 'secret_rotation_privileged',
         input.piamApproval,
         cred.id
       );
     }
+    const verifiedApproval = validatedApproval?.approval;
 
     const versions = this.versions.get(cred.id) || [];
     const currentActive = versions.find(v => v.id === cred.activeVersionId) || null;
@@ -3449,7 +3419,7 @@ export class ScmeService {
         }
       }
 
-      this.emitSecurityAlert({
+      await this.emitSecurityAlertDurable({
         alertType: 'rotation_failure',
         severity: 'high',
         credentialId: cred.id,
@@ -3525,16 +3495,26 @@ export class ScmeService {
       summary: `Rotated '${cred.credentialName}' from v${currentActive?.versionNumber ?? 0} to v${newVersion.versionNumber} (${strategy}, trigger=${input.trigger}).`
     };
 
-    // Transactional DB commit BEFORE mutating in-memory active pointers
+    // Transactional DB commit BEFORE mutating in-memory active pointers or consuming approval
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
+      }
       try {
         await repo.saveCredentialAndVersions({
           credential: nextCred,
           versions: nextCurrentActive ? [nextCurrentActive, newVersion] : [newVersion],
           operation: completedOp,
-          encryptedEnvelope: persisted.encryptedEnvelope
+          encryptedEnvelope: persisted.encryptedEnvelope,
+          consumeApproval: validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined,
+          outboxEvents
         });
+        if (outboxEvents.length > 0) {
+          this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+        }
       } catch (err) {
         if (oneTimeHandle) oneTimeHandle.destroy();
         if (cred.storageBackend === 'google_secret_manager') {
@@ -3546,6 +3526,10 @@ export class ScmeService {
         }
         this.wrapPersistenceError('rotateCredential', err);
       }
+    }
+
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
     }
 
     if (retiredPreviousVersion && nextCurrentActive && cred.storageBackend === 'google_secret_manager') {
@@ -3606,7 +3590,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<{ credential: ScmeCredentialRecord; retiredVersion: ScmeCredentialVersionRecord }> {
     this.assertRegistryOperational('retirePreviousVersion');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(credentialId);
     const versions = this.versions.get(credentialId) || [];
     const prev = versions.find(v => v.id === cred.previousVersionId && v.status === 'previous');
@@ -3655,10 +3639,11 @@ export class ScmeService {
     piamApproval?: ScmePiamApprovalContext
   ): Promise<{ credential: ScmeCredentialRecord; restoredVersion: ScmeCredentialVersionRecord; operation: ScmeLifecycleOperationRecord }> {
     this.assertRegistryOperational('rollbackCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRotate);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRotate);
     const cred = this.requireCredential(credentialId);
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (cred.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'secret_rotation_privileged', piamApproval, cred.id);
+      validatedApproval = this.validatePiamApproval(actor, 'secret_rotation_privileged', piamApproval, cred.id);
     }
     const versions = this.versions.get(credentialId) || [];
     const prev = versions.find(v => v.id === cred.previousVersionId && (v.status === 'previous' || v.status === 'validated'));
@@ -3698,17 +3683,30 @@ export class ScmeService {
 
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
+      }
       try {
         await repo.saveCredentialAndVersions({
           credential: nextCred,
           versions: [nextCurr, nextPrev],
-          operation: op
+          operation: op,
+          consumeApproval: validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined,
+          outboxEvents
         });
+        if (outboxEvents.length > 0) {
+          this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+        }
       } catch (err) {
         this.wrapPersistenceError('rollbackCredential', err);
       }
     }
 
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
+    }
     Object.assign(curr, nextCurr);
     Object.assign(prev, nextPrev);
     Object.assign(cred, nextCred);
@@ -3746,13 +3744,14 @@ export class ScmeService {
     piamApproval?: ScmePiamApprovalContext
   ): Promise<ScmeCredentialRecord> {
     this.assertRegistryOperational('suspendCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRevoke);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRevoke);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked') {
       throw new ScmeError('SCME_CREDENTIAL_REVOKED', 'Credential is already permanently revoked.', 409);
     }
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (cred.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'scme_secret_revocation_emergency', piamApproval, cred.id);
+      validatedApproval = this.validatePiamApproval(actor, 'scme_secret_revocation_emergency', piamApproval, cred.id);
     }
     const now = new Date().toISOString();
     const versions = this.versions.get(cred.id) || [];
@@ -3789,12 +3788,22 @@ export class ScmeService {
 
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
+      }
       try {
         await repo.saveCredentialAndVersions({
           credential: nextCred,
           versions: nextVersion ? [nextVersion] : undefined,
-          operation: op
+          operation: op,
+          consumeApproval: validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined,
+          outboxEvents
         });
+        if (outboxEvents.length > 0) {
+          this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+        }
       } catch (err) {
         if (activeVersion && cred.storageBackend === 'google_secret_manager') {
           try {
@@ -3807,6 +3816,9 @@ export class ScmeService {
       }
     }
 
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
+    }
     if (activeVersion && nextVersion) Object.assign(activeVersion, nextVersion);
     Object.assign(cred, nextCred);
     this.operations.set(op.id, op);
@@ -3838,7 +3850,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<ScmeCredentialRecord> {
     this.assertRegistryOperational('resumeCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(credentialId);
     if (cred.status === 'revoked' || cred.status === 'retired') {
       throw new ScmeError(
@@ -3943,7 +3955,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<{ credential: ScmeCredentialRecord; operation: ScmeLifecycleOperationRecord }> {
     this.assertRegistryOperational('revokeCredential');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsRevoke);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsRevoke);
     const cred = this.requireCredential(input.credentialId);
     const correlationId = actor.correlationId || `scme_rev_${randomUUID()}`;
 
@@ -3951,15 +3963,16 @@ export class ScmeService {
       throw new ScmeError('SCME_INVALID_INPUT', 'Revocation reason is required for audit compliance.', 400);
     }
 
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     let approvalId: string | null = null;
     if (cred.environment === 'PRODUCTION' || input.emergency) {
-      const verified = this.assertPiamApproval(
+      validatedApproval = this.validatePiamApproval(
         actor,
         'scme_secret_revocation_emergency',
         input.piamApproval,
         cred.id
       );
-      approvalId = verified.approvalId;
+      approvalId = validatedApproval.approval.approvalId;
     }
 
     const now = new Date().toISOString();
@@ -4027,20 +4040,63 @@ export class ScmeService {
       summary: `${input.emergency ? 'EMERGENCY ' : ''}Revoked credential '${cred.credentialName}': ${input.reason.trim()}`
     };
 
+    const emergencyAlert: ScmeSecurityAlertRecord | null = input.emergency
+      ? {
+          id: `scme_alert_${randomUUID()}`,
+          alertType: 'compromise_emergency_revocation',
+          severity: 'critical',
+          credentialId: cred.id,
+          credentialName: cred.credentialName,
+          tenantId: cred.tenantId,
+          environment: cred.environment,
+          actorOrWorkload: actor.actorId,
+          message: op.summary,
+          correlationId,
+          acknowledged: false,
+          createdAt: now
+        }
+      : null;
+
     const repo = this.getRepository();
     if (repo) {
+      this.ensureDurableOutboxWorker(repo);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
+      }
+      if (emergencyAlert) {
+        outboxEvents.push({
+          eventId: emergencyAlert.id,
+          eventType: 'security_alert',
+          eventCategory: 'mandatory_security',
+          tenantId: emergencyAlert.tenantId,
+          credentialExternalId: emergencyAlert.credentialId,
+          correlationId: emergencyAlert.correlationId,
+          dedupKey: `security_alert:${emergencyAlert.id}`,
+          sanitizedPayload: { alert: emergencyAlert },
+          createdAt: emergencyAlert.createdAt
+        });
+      }
       try {
         await repo.saveCredentialAndVersions({
           credential: nextCred,
           versions: updatedVersions,
           operation: op,
-          deleteEnvelopeRefs: envelopesToDelete
+          deleteEnvelopeRefs: envelopesToDelete,
+          consumeApproval: validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined,
+          outboxEvents
         });
+        if (outboxEvents.length > 0) {
+          this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+        }
       } catch (err) {
         this.wrapPersistenceError('revokeCredential', err);
       }
     }
 
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
+    }
     for (const ref of envelopesToDelete) {
       this.vaultCiphertextStore.delete(ref);
     }
@@ -4050,19 +4106,9 @@ export class ScmeService {
     }
     Object.assign(cred, nextCred);
     this.operations.set(op.id, op);
-
-    if (input.emergency) {
-      this.emitSecurityAlert({
-        alertType: 'compromise_emergency_revocation',
-        severity: 'critical',
-        credentialId: cred.id,
-        credentialName: cred.credentialName,
-        tenantId: cred.tenantId,
-        environment: cred.environment,
-        actorOrWorkload: actor.actorId,
-        message: op.summary,
-        correlationId
-      });
+    if (emergencyAlert) {
+      this.securityAlerts.unshift(emergencyAlert);
+      if (this.securityAlerts.length > 2000) this.securityAlerts.length = 2000;
     }
 
     await this.notifyConsumers(cred, 'revoked', input.reason.trim());
@@ -4123,7 +4169,7 @@ export class ScmeService {
     actor: ScmeActorContext
   ): Promise<ScmeCredentialDependencyRecord> {
     this.assertRegistryOperational('registerDependency');
-    this.assertPermission(actor, PERMISSIONS.scmeCredentialsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeCredentialsManage);
     const cred = this.requireCredential(input.credentialId);
     const serviceName = String(input.consumingService || '').trim();
     if (!serviceName) {
@@ -4228,68 +4274,21 @@ export class ScmeService {
     return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  createAccessPolicy(
-    input: Omit<ScmeAccessPolicyRecord, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>,
-    actor: ScmeActorContext,
-    piamApproval?: ScmePiamApprovalContext
-  ): ScmeAccessPolicyRecord {
-    this.assertRegistryOperational('createAccessPolicy');
-    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
-    if (input.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
-    }
-    const now = new Date().toISOString();
-    const policy: ScmeAccessPolicyRecord = {
-      ...input,
-      id: `accpol_${randomUUID()}`,
-      createdBy: actor.actorId,
-      createdAt: now,
-      updatedAt: now
-    };
-    this.accessPolicies.set(policy.id, policy);
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: `outbox_accpol_${policy.id}`,
-          eventType: 'access_policy_upsert',
-          eventCategory: 'lifecycle_governance',
-          tenantId: policy.tenantId,
-          credentialExternalId: policy.credentialId,
-          correlationId: actor.correlationId || `scme_${randomUUID()}`,
-          dedupKey: `access_policy:${policy.id}`,
-          sanitizedPayload: { policy },
-          createdAt: now
-        },
-        { failClosed: false }
-      );
-    }
-    this.recordAuditEvent({
-      actor: actor.actorId,
-      actorRole: actor.actorRole,
-      principalType: actor.principalType,
-      authMethod: actor.authMethod,
-      ipAddress: actor.ipAddress,
-      resourceType: 'scme_access_policy',
-      action: 'SCME_ACCESS_POLICY_CREATED',
-      target: policy.id,
-      outcome: 'SUCCESS',
-      tenantId: policy.tenantId,
-      correlationId: actor.correlationId,
-      details: `Created access policy '${policy.policyName}' for '${policy.consumingService}' (${policy.environment}).`
-    });
-    return { ...policy, allowedPurposes: [...policy.allowedPurposes] };
-  }
-
-  async createAccessPolicyDurable(
+  /**
+   * Durably creates an access policy by committing the policy row, optional PIAM approval
+   * consumption, and companion governance outbox event(s) in a SINGLE PostgreSQL transaction
+   * BEFORE mutating in-memory state or returning.
+   */
+  async createAccessPolicy(
     input: Omit<ScmeAccessPolicyRecord, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>,
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): Promise<ScmeAccessPolicyRecord> {
     this.assertRegistryOperational('createAccessPolicy');
-    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmePoliciesManage);
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (input.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
+      validatedApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', piamApproval, input.credentialId || undefined);
     }
     const now = new Date().toISOString();
     const correlationId = actor.correlationId || `scme_${randomUUID()}`;
@@ -4303,34 +4302,45 @@ export class ScmeService {
     const repo = this.getRepository();
     if (repo) {
       this.ensureDurableOutboxWorker(repo);
-      try {
-        await repo.saveAccessPolicy(policy, [
-          {
-            eventId: `outbox_audit_accpol_${policy.id}`,
-            eventType: 'audit_record',
-            eventCategory: 'lifecycle_governance',
-            tenantId: policy.tenantId,
-            credentialExternalId: policy.credentialId,
-            correlationId,
-            dedupKey: `audit:access_policy:${policy.id}`,
-            sanitizedPayload: {
-              audit: {
-                actor: actor.actorId,
-                actorRole: actor.actorRole,
-                action: 'SCME_ACCESS_POLICY_CREATED',
-                target: policy.id,
-                outcome: 'SUCCESS',
-                details: `Created access policy '${policy.policyName}' for '${policy.consumingService}' (${policy.environment}).`,
-                resourceType: 'scme_access_policy'
-              }
-            },
-            createdAt: now
-          }
-        ]);
-        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
-      } catch (err) {
-        this.wrapPersistenceError('createAccessPolicyDurable', err);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [
+        {
+          eventId: `outbox_audit_accpol_${policy.id}`,
+          eventType: 'audit_record',
+          eventCategory: 'lifecycle_governance',
+          tenantId: policy.tenantId,
+          credentialExternalId: policy.credentialId,
+          correlationId,
+          dedupKey: `audit:access_policy:${policy.id}`,
+          sanitizedPayload: {
+            audit: {
+              actor: actor.actorId,
+              actorRole: actor.actorRole,
+              action: 'SCME_ACCESS_POLICY_CREATED',
+              target: policy.id,
+              outcome: 'SUCCESS',
+              details: `Created access policy '${policy.policyName}' for '${policy.consumingService}' (${policy.environment}).`,
+              resourceType: 'scme_access_policy'
+            }
+          },
+          createdAt: now
+        }
+      ];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
       }
+      try {
+        await repo.saveAccessPolicy(
+          policy,
+          outboxEvents,
+          validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined
+        );
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+      } catch (err) {
+        this.wrapPersistenceError('createAccessPolicy', err);
+      }
+    }
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
     }
     this.accessPolicies.set(policy.id, policy);
     this.recordAuditEvent({
@@ -4350,64 +4360,32 @@ export class ScmeService {
     return { ...policy, allowedPurposes: [...policy.allowedPurposes] };
   }
 
-  createRotationPolicy(
-    input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  /**
+   * Alias preserved for callers explicitly invoking `createAccessPolicyDurable`.
+   */
+  async createAccessPolicyDurable(
+    input: Omit<ScmeAccessPolicyRecord, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>,
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
-  ): ScmeRotationPolicyRecord {
-    this.assertRegistryOperational('createRotationPolicy');
-    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
-    if (input.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
-    }
-    const now = new Date().toISOString();
-    const policy: ScmeRotationPolicyRecord = {
-      ...input,
-      id: `rotpol_${randomUUID()}`,
-      createdAt: now,
-      updatedAt: now
-    };
-    this.rotationPolicies.set(policy.id, policy);
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: `outbox_rotpol_${policy.id}`,
-          eventType: 'rotation_policy_upsert',
-          eventCategory: 'lifecycle_governance',
-          correlationId: actor.correlationId || `scme_${randomUUID()}`,
-          dedupKey: `rotation_policy:${policy.id}`,
-          sanitizedPayload: { policy, createdBy: actor.actorId },
-          createdAt: now
-        },
-        { failClosed: false }
-      );
-    }
-    this.recordAuditEvent({
-      actor: actor.actorId,
-      actorRole: actor.actorRole,
-      principalType: actor.principalType,
-      authMethod: actor.authMethod,
-      ipAddress: actor.ipAddress,
-      resourceType: 'scme_rotation_policy',
-      action: 'SCME_ROTATION_POLICY_CREATED',
-      target: policy.id,
-      outcome: 'SUCCESS',
-      correlationId: actor.correlationId,
-      details: `Created rotation policy '${policy.policyName}' (${policy.rotationIntervalDays}d, ${policy.strategy}).`
-    });
-    return { ...policy };
+  ): Promise<ScmeAccessPolicyRecord> {
+    return this.createAccessPolicy(input, actor, piamApproval);
   }
 
-  async createRotationPolicyDurable(
+  /**
+   * Durably creates a rotation policy by committing the policy row, optional PIAM approval
+   * consumption, and companion governance outbox event(s) in a SINGLE PostgreSQL transaction
+   * BEFORE mutating in-memory state or returning.
+   */
+  async createRotationPolicy(
     input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
     actor: ScmeActorContext,
     piamApproval?: ScmePiamApprovalContext
   ): Promise<ScmeRotationPolicyRecord> {
     this.assertRegistryOperational('createRotationPolicy');
-    this.assertPermission(actor, PERMISSIONS.scmePoliciesManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmePoliciesManage);
+    let validatedApproval: ReturnType<ScmeService['validatePiamApproval']> | null = null;
     if (input.environment === 'PRODUCTION') {
-      this.assertPiamApproval(actor, 'scme_policy_mutation', piamApproval);
+      validatedApproval = this.validatePiamApproval(actor, 'scme_policy_mutation', piamApproval);
     }
     const now = new Date().toISOString();
     const correlationId = actor.correlationId || `scme_${randomUUID()}`;
@@ -4420,32 +4398,44 @@ export class ScmeService {
     const repo = this.getRepository();
     if (repo) {
       this.ensureDurableOutboxWorker(repo);
-      try {
-        await repo.saveRotationPolicy(policy, actor.actorId, [
-          {
-            eventId: `outbox_audit_rotpol_${policy.id}`,
-            eventType: 'audit_record',
-            eventCategory: 'lifecycle_governance',
-            correlationId,
-            dedupKey: `audit:rotation_policy:${policy.id}`,
-            sanitizedPayload: {
-              audit: {
-                actor: actor.actorId,
-                actorRole: actor.actorRole,
-                action: 'SCME_ROTATION_POLICY_CREATED',
-                target: policy.id,
-                outcome: 'SUCCESS',
-                details: `Created rotation policy '${policy.policyName}' (${policy.rotationIntervalDays}d, ${policy.strategy}).`,
-                resourceType: 'scme_rotation_policy'
-              }
-            },
-            createdAt: now
-          }
-        ]);
-        this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
-      } catch (err) {
-        this.wrapPersistenceError('createRotationPolicyDurable', err);
+      const outboxEvents: ScmeOutboxEnqueueInput[] = [
+        {
+          eventId: `outbox_audit_rotpol_${policy.id}`,
+          eventType: 'audit_record',
+          eventCategory: 'lifecycle_governance',
+          correlationId,
+          dedupKey: `audit:rotation_policy:${policy.id}`,
+          sanitizedPayload: {
+            audit: {
+              actor: actor.actorId,
+              actorRole: actor.actorRole,
+              action: 'SCME_ROTATION_POLICY_CREATED',
+              target: policy.id,
+              outcome: 'SUCCESS',
+              details: `Created rotation policy '${policy.policyName}' (${policy.rotationIntervalDays}d, ${policy.strategy}).`,
+              resourceType: 'scme_rotation_policy'
+            }
+          },
+          createdAt: now
+        }
+      ];
+      if (validatedApproval?.issuedInRegistry) {
+        outboxEvents.push(validatedApproval.outboxEvent);
       }
+      try {
+        await repo.saveRotationPolicy(
+          policy,
+          actor.actorId,
+          outboxEvents,
+          validatedApproval?.issuedInRegistry ? validatedApproval.consumeApproval : undefined
+        );
+        this.persistenceReliability.notifyTransactionalOutboxCommitted(outboxEvents.length);
+      } catch (err) {
+        this.wrapPersistenceError('createRotationPolicy', err);
+      }
+    }
+    if (validatedApproval) {
+      this.commitInMemoryApprovalConsumption(validatedApproval);
     }
     this.rotationPolicies.set(policy.id, policy);
     this.recordAuditEvent({
@@ -4464,64 +4454,27 @@ export class ScmeService {
     return { ...policy };
   }
 
-  registerIntegration(
-    input: Omit<ScmeIntegrationRecord, 'id' | 'createdAt' | 'updatedAt'>,
-    actor: ScmeActorContext
-  ): ScmeIntegrationRecord {
-    this.assertRegistryOperational('registerIntegration');
-    this.assertPermission(actor, PERMISSIONS.scmeIntegrationsManage);
-    if (!input.serviceName?.trim() || !input.workloadIdentity?.trim()) {
-      throw new ScmeError('SCME_INVALID_INPUT', 'serviceName and workloadIdentity are required.', 400);
-    }
-    const now = new Date().toISOString();
-    const existing = this.integrations.get(input.serviceName.trim());
-    const record: ScmeIntegrationRecord = {
-      ...input,
-      serviceName: input.serviceName.trim(),
-      displayName: input.displayName?.trim() || input.serviceName.trim(),
-      workloadIdentity: input.workloadIdentity.trim(),
-      id: existing?.id || `int_${randomUUID()}`,
-      createdAt: existing?.createdAt || now,
-      updatedAt: now
-    };
-    this.integrations.set(record.serviceName, record);
-    const repo = this.getRepository();
-    if (repo) {
-      void this.enqueueDurableOutboxBackground(
-        {
-          eventId: `outbox_int_${record.serviceName}_${Date.now()}`,
-          eventType: 'integration_upsert',
-          eventCategory: 'lifecycle_governance',
-          correlationId: actor.correlationId || `scme_${randomUUID()}`,
-          dedupKey: `integration:${record.serviceName}:${record.updatedAt}`,
-          sanitizedPayload: { integration: record, registeredBy: actor.actorId },
-          createdAt: now
-        },
-        { failClosed: false }
-      );
-    }
-    this.recordAuditEvent({
-      actor: actor.actorId,
-      actorRole: actor.actorRole,
-      principalType: actor.principalType,
-      authMethod: actor.authMethod,
-      ipAddress: actor.ipAddress,
-      resourceType: 'scme_integration',
-      action: 'SCME_INTEGRATION_REGISTERED',
-      target: record.serviceName,
-      outcome: 'SUCCESS',
-      correlationId: actor.correlationId,
-      details: `Registered consuming service integration '${record.serviceName}' (${record.workloadIdentity}).`
-    });
-    return { ...record };
+  /**
+   * Alias preserved for callers explicitly invoking `createRotationPolicyDurable`.
+   */
+  async createRotationPolicyDurable(
+    input: Omit<ScmeRotationPolicyRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    actor: ScmeActorContext,
+    piamApproval?: ScmePiamApprovalContext
+  ): Promise<ScmeRotationPolicyRecord> {
+    return this.createRotationPolicy(input, actor, piamApproval);
   }
 
-  async registerIntegrationDurable(
+  /**
+   * Durably registers a service integration by committing the integration row and companion
+   * governance outbox event in a SINGLE PostgreSQL transaction BEFORE mutating in-memory state.
+   */
+  async registerIntegration(
     input: Omit<ScmeIntegrationRecord, 'id' | 'createdAt' | 'updatedAt'>,
     actor: ScmeActorContext
   ): Promise<ScmeIntegrationRecord> {
     this.assertRegistryOperational('registerIntegration');
-    this.assertPermission(actor, PERMISSIONS.scmeIntegrationsManage);
+    await this.assertPermissionDurable(actor, PERMISSIONS.scmeIntegrationsManage);
     if (!input.serviceName?.trim() || !input.workloadIdentity?.trim()) {
       throw new ScmeError('SCME_INVALID_INPUT', 'serviceName and workloadIdentity are required.', 400);
     }
@@ -4564,7 +4517,7 @@ export class ScmeService {
         ]);
         this.persistenceReliability.notifyTransactionalOutboxCommitted(1);
       } catch (err) {
-        this.wrapPersistenceError('registerIntegrationDurable', err);
+        this.wrapPersistenceError('registerIntegration', err);
       }
     }
     this.integrations.set(record.serviceName, record);
@@ -4582,6 +4535,16 @@ export class ScmeService {
       details: `Registered consuming service integration '${record.serviceName}' (${record.workloadIdentity}).`
     });
     return { ...record };
+  }
+
+  /**
+   * Alias preserved for callers explicitly invoking `registerIntegrationDurable`.
+   */
+  async registerIntegrationDurable(
+    input: Omit<ScmeIntegrationRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    actor: ScmeActorContext
+  ): Promise<ScmeIntegrationRecord> {
+    return this.registerIntegration(input, actor);
   }
 
   async mapExistingCmagCredentialReference(

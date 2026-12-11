@@ -21,10 +21,14 @@ echo "==> Curriculum Flow Human Resource Management Suite (CF-HR) Provisioning &
 echo "    Template: curriculum-flow-hr-management@1.0.0 | Feature: feat_hr_management"
 
 if [[ "$TESTS_ONLY" == "false" ]]; then
-  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+  TARGET_DB_URL="${MIGRATION_DATABASE_URL:-}"
   if [[ -z "${TARGET_DB_URL}" ]]; then
-    echo "ERROR: MIGRATION_DATABASE_URL (or DATABASE_URL) is required to apply migrations and verify PostgreSQL Forced RLS." >&2
+    echo "ERROR: MIGRATION_DATABASE_URL must be explicitly set to apply migrations and verify PostgreSQL Forced RLS (fallback to runtime DATABASE_URL is prohibited)." >&2
     echo "       Pass --tests-only to run the automated CF-HR test suite without a live database." >&2
+    exit 1
+  fi
+  if [[ -n "${DATABASE_URL:-}" && "${TARGET_DB_URL}" == "${DATABASE_URL}" ]]; then
+    echo "ERROR: MIGRATION_DATABASE_URL must not match runtime DATABASE_URL." >&2
     exit 1
   fi
 

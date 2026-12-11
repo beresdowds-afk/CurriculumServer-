@@ -6,8 +6,8 @@ Curriculum Server is a multi-architecture SaaS provisioning and control-plane pl
 ### Key Architectural Principles
 - **Separation of Control Plane and Workloads**: Curriculum Server manages customer lifecycle, tenant provisioning, application registries, feature entitlements, domain routing, and infrastructure governance. Curriculum Flow provides the operational school ERP features (admissions, attendance, CBT, bursary, report cards).
 - **Unified Backend**: A single securely governed backend service (`server.ts` / API endpoints) serves both frontends with strict server-side tenant isolation and RBAC.
-- **PostgreSQL Control & Operational Plane**: Authoritative relational storage (`curriculum_platform` database) utilizing separate schemas for `control_plane` and `curriculum_flow`.
-- **Intelligent Instance Architecture & Provisioning Engine (IIAPE)**: Recommends appropriate deployment topologies (shared multi-tenant, dedicated Cloud Run services, dedicated GCP projects) based on scale and security requirements.
+- **PostgreSQL Control & Operational Plane (Governing Database Provider Policy)**: Authoritative relational storage (`curriculum_platform` database) utilizing separate schemas for `control_plane` and `curriculum_flow`. **Supabase PostgreSQL** is the primary and default provider for shared platform data and shared school database arrangements (supporting distinct **shared-schema isolation**, **separate databases**, and **separate Supabase projects** under the approved isolation architecture). **Google Cloud SQL** provisioning capability is retained as an alternative provider for standalone or dedicated database deployments (such as customer-owned GCP projects or other approved independent deployments) and must never be provisioned automatically for deployments assigned to Supabase. See `docs/postgresql-foundation.md`.
+- **Intelligent Instance Architecture & Provisioning Engine (IIAPE)**: Recommends appropriate deployment topologies (shared multi-tenant, dedicated Cloud Run services, dedicated GCP projects) and database-provider/isolation selections based on scale, ownership, and security requirements.
 - **Privileged Infrastructure Authorisation Manager (PIAM)**: Enforces human-in-the-loop approvals for sensitive infrastructure operations (project creation, billing association, custom domain assignment).
 
 ---
@@ -19,7 +19,7 @@ Curriculum Server is a multi-architecture SaaS provisioning and control-plane pl
 | **Curriculum Server Control Plane Frontend** | Implemented | Operational (Dashboard, Portals, IIAPE, Billing) |
 | **Curriculum Flow Education App Frontend** | Implemented | Operational (23 modular school ERP tabs & CBT) |
 | **Unified Backend API (`server.ts`)** | Implemented | Operational (Express middleware, mock DB fallback, health checks) |
-| **PostgreSQL Database Integration** | Designed / Migrations Prepared | Ready for Cloud SQL Connection |
+| **PostgreSQL Database Integration** | Designed / Migrations Prepared (Live Acceptance Pending) | Standard PostgreSQL driver targeting Supabase PostgreSQL (primary shared) with retained Cloud SQL capability (standalone/dedicated) |
 | **Instance Architecture Profiles & IIAPE** | Implemented | Operational (Interactive simulator & recommender) |
 | **Domain Management & Routing** | Implemented | Operational (Registrar simulation & DNS checks) |
 | **Provisioning & PIAM Authorisation** | Implemented | Operational (Approval workflows & audit logs) |

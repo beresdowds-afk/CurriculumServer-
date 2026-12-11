@@ -34,6 +34,7 @@
 - **Remediation Implemented**:
   - Reconciled all Cloud Run manifests to match established live runtime identities (`vertex-express` for `curriculum-server`, `cf-frontend-runtime` for `curriculum-flow`, `backend-runtime` for `unified-backend`, `payment-provider-provisioner-runtime` for the provisioner job) and replaced `:IMAGE_TAG` with `@sha256:REPLACE_WITH_IMMUTABLE_DIGEST`.
   - Documented `vertex-express` vs `cs-frontend-runtime` explicitly in `docs/security/P3_IDENTITY_RECONCILIATION.md` without deleting or modifying `vertex-express`.
+  - **Governing Policy Note**: That historical P3.3 manifest reconciliation does **not** establish `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` as a permanent runtime identity. Under the governing policy (`docs/security/P3_IDENTITY_RECONCILIATION.md`, `docs/infrastructure/IAM_PERMISSION_MATRIX.md`), Vertex Express is designated for controlled eventual deprecation via progressive migration to purpose-specific service accounts while keeping existing known dependencies — including at least one known impersonation service — operational until separately approved migrations and retirement approval complete.
 
 ### P3.4 — Database Migration Checksum Integrity & Migration 060 Verification
 - **Root Causes Identified**:

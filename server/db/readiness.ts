@@ -297,6 +297,8 @@ export interface PlatformReadiness {
     configured: boolean;
     provider?: DatabaseProvider;
     poolMode?: DatabasePoolMode;
+    hostKind?: DatabaseProviderProfile['hostKind'];
+    sslMode?: DatabaseProviderProfile['sslMode'];
     connectionVerified: boolean;
     migrationsCurrent: boolean;
     extensionsAvailable: boolean;
@@ -347,7 +349,14 @@ export async function inspectPlatformReadiness(
       alive: true,
       database: {
         configured: false,
-        ...(providerProfile ? { provider: providerProfile.provider, poolMode: providerProfile.poolMode } : {}),
+        ...(providerProfile
+          ? {
+              provider: providerProfile.provider,
+              poolMode: providerProfile.poolMode,
+              hostKind: providerProfile.hostKind,
+              sslMode: providerProfile.sslMode
+            }
+          : {}),
         connectionVerified: false,
         migrationsCurrent: false,
         extensionsAvailable: false,
@@ -635,7 +644,14 @@ export async function inspectPlatformReadiness(
     alive: true,
     database: {
       configured: true,
-      ...(providerProfile ? { provider: providerProfile.provider, poolMode: providerProfile.poolMode } : {}),
+      ...(providerProfile
+        ? {
+            provider: providerProfile.provider,
+            poolMode: providerProfile.poolMode,
+            hostKind: providerProfile.hostKind,
+            sslMode: providerProfile.sslMode
+          }
+        : {}),
       connectionVerified,
       migrationsCurrent,
       extensionsAvailable,

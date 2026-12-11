@@ -240,10 +240,20 @@ export interface ScmeRepository {
     operation?: ScmeLifecycleOperationRecord;
     encryptedEnvelope?: { backendVersionRef: string; storageBackend: 'server_secret_vault' | 'cloud_kms_envelope'; ciphertext: string };
     deleteEnvelopeRefs?: string[];
+    consumeApproval?: { approvalId: string; consumedAt: string };
     outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void>;
-  saveAccessPolicy(policy: ScmeAccessPolicyRecord, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
-  saveRotationPolicy(policy: ScmeRotationPolicyRecord, createdBy: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
+  saveAccessPolicy(
+    policy: ScmeAccessPolicyRecord,
+    outboxEvents?: ScmeOutboxEnqueueInput[],
+    consumeApproval?: { approvalId: string; consumedAt: string }
+  ): Promise<void>;
+  saveRotationPolicy(
+    policy: ScmeRotationPolicyRecord,
+    createdBy: string,
+    outboxEvents?: ScmeOutboxEnqueueInput[],
+    consumeApproval?: { approvalId: string; consumedAt: string }
+  ): Promise<void>;
   saveIntegration(integration: ScmeIntegrationRecord, registeredBy: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
   saveApproval(approval: ScmePiamApprovalContext, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
   markApprovalConsumed(approvalId: string, consumedAt: string, outboxEvents?: ScmeOutboxEnqueueInput[]): Promise<void>;
@@ -1030,6 +1040,7 @@ export class PostgresScmeRepository implements ScmeRepository {
       ciphertext: string;
     };
     deleteEnvelopeRefs?: string[];
+    consumeApproval?: { approvalId: string; consumedAt: string };
     outboxEvents?: ScmeOutboxEnqueueInput[];
   }): Promise<void> {
     if (input.encryptedEnvelope) {
@@ -1066,6 +1077,14 @@ export class PostgresScmeRepository implements ScmeRepository {
       if (input.operation) {
         await this.upsertOperationRow(client, input.operation);
       }
+      if (input.consumeApproval) {
+        await client.query(
+          `UPDATE control_plane.scme_approvals
+           SET status = 'consumed', consumed_at = $2
+           WHERE piam_approval_id = $1 AND status = 'verified'`,
+          [input.consumeApproval.approvalId, input.consumeApproval.consumedAt]
+        );
+      }
       for (const outboxEv of input.outboxEvents || []) {
         await this.insertOutboxRowWithClient(client, outboxEv);
       }
@@ -1074,7 +1093,8 @@ export class PostgresScmeRepository implements ScmeRepository {
 
   async saveAccessPolicy(
     policy: ScmeAccessPolicyRecord,
-    outboxEvents?: ScmeOutboxEnqueueInput[]
+    outboxEvents?: ScmeOutboxEnqueueInput[],
+    consumeApproval?: { approvalId: string; consumedAt: string }
   ): Promise<void> {
     for (const ev of outboxEvents || []) {
       assertSanitizedOutboxPayload(ev.sanitizedPayload);
@@ -1121,6 +1141,14 @@ export class PostgresScmeRepository implements ScmeRepository {
           policy.updatedAt
         ]
       );
+      if (consumeApproval) {
+        await client.query(
+          `UPDATE control_plane.scme_approvals
+           SET status = 'consumed', consumed_at = $2
+           WHERE piam_approval_id = $1 AND status = 'verified'`,
+          [consumeApproval.approvalId, consumeApproval.consumedAt]
+        );
+      }
       for (const outboxEv of outboxEvents || []) {
         await this.insertOutboxRowWithClient(client, outboxEv);
       }
@@ -1130,7 +1158,8 @@ export class PostgresScmeRepository implements ScmeRepository {
   async saveRotationPolicy(
     policy: ScmeRotationPolicyRecord,
     createdBy: string,
-    outboxEvents?: ScmeOutboxEnqueueInput[]
+    outboxEvents?: ScmeOutboxEnqueueInput[],
+    consumeApproval?: { approvalId: string; consumedAt: string }
   ): Promise<void> {
     const overlapHours = Math.max(0, Math.min(720, Math.round(policy.overlapWindowSeconds / 3600)));
     for (const ev of outboxEvents || []) {
@@ -1180,6 +1209,14 @@ export class PostgresScmeRepository implements ScmeRepository {
           policy.updatedAt
         ]
       );
+      if (consumeApproval) {
+        await client.query(
+          `UPDATE control_plane.scme_approvals
+           SET status = 'consumed', consumed_at = $2
+           WHERE piam_approval_id = $1 AND status = 'verified'`,
+          [consumeApproval.approvalId, consumeApproval.consumedAt]
+        );
+      }
       for (const outboxEv of outboxEvents || []) {
         await this.insertOutboxRowWithClient(client, outboxEv);
       }

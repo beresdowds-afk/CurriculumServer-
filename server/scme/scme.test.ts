@@ -854,7 +854,7 @@ test('18. Central IAM enforces granular scme.* permissions per operation', async
     (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERMISSION_DENIED'
   );
 
-  assert.throws(
+  await assert.rejects(
     () =>
       service.createRotationPolicy(
         {

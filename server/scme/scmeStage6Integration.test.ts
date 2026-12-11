@@ -1569,7 +1569,7 @@ test('Stage 6 [06, 07, 08]: Dual-control approvals (SoD + single-use), overlap-s
   );
 
   // Self-approval MUST be blocked (Separation of Duties)
-  assert.throws(
+  await assert.rejects(
     () =>
       service.issueApproval(
         {
@@ -1584,7 +1584,7 @@ test('Stage 6 [06, 07, 08]: Dual-control approvals (SoD + single-use), overlap-s
   );
 
   // Separate approver issues dual-control approval
-  const rotApproval: ScmePiamApprovalContext = service.issueApproval(
+  const rotApproval: ScmePiamApprovalContext = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'secret_rotation_privileged',
@@ -1629,7 +1629,7 @@ test('Stage 6 [06, 07, 08]: Dual-control approvals (SoD + single-use), overlap-s
   );
 
   // Rollback back to version 1
-  const rollbackApproval = service.issueApproval(
+  const rollbackApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'secret_rotation_privileged',
@@ -1647,7 +1647,7 @@ test('Stage 6 [06, 07, 08]: Dual-control approvals (SoD + single-use), overlap-s
   assert.equal(rolledBack.credential.activeVersionNumber, 1);
 
   // Suspend -> disables active Secret Manager version
-  const suspendApproval = service.issueApproval(
+  const suspendApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'scme_secret_revocation_emergency',
@@ -1677,7 +1677,7 @@ test('Stage 6 [06, 07, 08]: Dual-control approvals (SoD + single-use), overlap-s
   assert.equal(smStateAfterResume.state, 'ENABLED');
 
   // Permanent Revocation -> destroys/disables versions and CANNOT be resumed or re-activated
-  const revokeApproval = service.issueApproval(
+  const revokeApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'scme_secret_revocation_emergency',
@@ -1750,7 +1750,7 @@ test('Stage 6 [09, 11]: Expiry monitoring detects expired/expiring-soon credenti
     PLATFORM_OPERATOR
   );
 
-  const policyApproval = service.issueApproval(
+  const policyApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'scme_policy_mutation',
@@ -1759,7 +1759,7 @@ test('Stage 6 [09, 11]: Expiry monitoring detects expired/expiring-soon credenti
     SECURITY_APPROVER
   );
 
-  service.createAccessPolicy(
+  await service.createAccessPolicy(
     {
       policyName: 'domain-service-access',
       consumingService: 'unified-backend',
@@ -1887,7 +1887,7 @@ test('Stage 6 [12]: Database transaction failure mid-write rolls back PostgreSQL
   assert.equal(orphanVersions[0].state, 'DISABLED');
 
   // 2. Inject DB failure during rotation of baseline credential
-  const rotApproval = service.issueApproval(
+  const rotApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'secret_rotation_privileged',
@@ -1981,7 +1981,7 @@ test('Stage 6 [14]: Idempotent retries of registration and rotation return exist
     1
   );
 
-  const rotApproval = service.issueApproval(
+  const rotApproval = await service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'secret_rotation_privileged',
@@ -2070,7 +2070,7 @@ test('Stage 6 [15]: Application restart hydrates credentials, versions, dependen
     PLATFORM_OPERATOR
   );
 
-  const polApproval = instance1.service.issueApproval(
+  const polApproval = await instance1.service.issueApproval(
     {
       requesterId: PLATFORM_OPERATOR.actorId,
       operationType: 'scme_policy_mutation',
@@ -2079,7 +2079,7 @@ test('Stage 6 [15]: Application restart hydrates credentials, versions, dependen
     SECURITY_APPROVER
   );
 
-  const createdPolicy = instance1.service.createAccessPolicy(
+  const createdPolicy = await instance1.service.createAccessPolicy(
     {
       policyName: 'restart-recovery-policy',
       consumingService: 'unified-backend',
@@ -2120,7 +2120,7 @@ test('Stage 6 [15]: Application restart hydrates credentials, versions, dependen
   assert.ok(instance2.service.listAccessPolicies(PLATFORM_OPERATOR).some(p => p.id === createdPolicy.id));
 
   // Verify consumed approval CANNOT be replayed even after restart!
-  assert.throws(
+  await assert.rejects(
     () =>
       instance2.service.createAccessPolicy(
         {

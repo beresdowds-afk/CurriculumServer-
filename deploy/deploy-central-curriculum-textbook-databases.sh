@@ -287,12 +287,14 @@ END \$\$;
 if [[ "$SEED_NERDC_BASELINE" == "true" ]]; then
   log "Step 6 — Running idempotent TypeScript NERDC dataset import (marked is_official_verified = false)"
   MIGRATION_DATABASE_URL="$TARGET_URL" \
-  DATABASE_URL="$TARGET_URL" \
   CONTROL_PLANE_SECRET="$CONTROL_PLANE_SECRET_VAL" \
     npx --prefix "$REPO_ROOT" tsx --input-type=module -e "
 import { PostgresRuntime } from './server/db/postgres';
 import { migrateNerdcDatasetsToPostgres } from './server/curriculum/nerdcMigrationLoader';
-const runtime = new PostgresRuntime({ ...process.env, DATABASE_URL: process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL });
+if (!process.env.MIGRATION_DATABASE_URL) {
+  throw new Error('MIGRATION_DATABASE_URL must be explicitly set (fallback to runtime DATABASE_URL is prohibited).');
+}
+const runtime = new PostgresRuntime({ ...process.env, DATABASE_URL: process.env.MIGRATION_DATABASE_URL });
 try {
   const report = await migrateNerdcDatasetsToPostgres(runtime.getPool(), {
     userId: 'platform-provisioner',

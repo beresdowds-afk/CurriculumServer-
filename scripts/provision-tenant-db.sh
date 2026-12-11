@@ -7,7 +7,7 @@ set -euo pipefail
 #   This script does NOT create a new physical PostgreSQL database.
 #   Instead, for a given tenant UUID on the shared PostgreSQL boundary, it:
 #     1. Verifies/applies repository versioned migrations via scripts/run-migrations.sh
-#        using MIGRATION_DATABASE_URL (fallback DATABASE_URL).
+#        using explicit MIGRATION_DATABASE_URL (fallback to runtime DATABASE_URL is prohibited).
 #     2. Verifies that PostgreSQL Row-Level Security (RLS) AND FORCE ROW LEVEL SECURITY
 #        are enforced across tenant-scoped schemas (production, school_finance, billing).
 #
@@ -34,9 +34,13 @@ if [[ ! "${TENANT_ID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
   exit 1
 fi
 
-RESOLVED_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+RESOLVED_DB_URL="${MIGRATION_DATABASE_URL:-}"
 if [[ -z "${RESOLVED_DB_URL}" ]]; then
-  echo "ERROR: MIGRATION_DATABASE_URL (or fallback DATABASE_URL) must be set." >&2
+  echo "ERROR: MIGRATION_DATABASE_URL must be explicitly set (fallback to runtime DATABASE_URL is prohibited)." >&2
+  exit 1
+fi
+if [[ -n "${DATABASE_URL:-}" && "${RESOLVED_DB_URL}" == "${DATABASE_URL}" ]]; then
+  echo "ERROR: MIGRATION_DATABASE_URL must not match runtime DATABASE_URL." >&2
   exit 1
 fi
 export MIGRATION_DATABASE_URL="${RESOLVED_DB_URL}"

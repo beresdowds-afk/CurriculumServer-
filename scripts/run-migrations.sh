@@ -19,23 +19,15 @@ for arg in "$@"; do
   esac
 done
 
-if [[ "${NODE_ENV:-}" == "production" ]]; then
-  if [[ -z "${MIGRATION_DATABASE_URL:-}" ]]; then
-    echo "ERROR: MIGRATION_DATABASE_URL must be explicitly set in production (fallback to runtime DATABASE_URL is prohibited)." >&2
-    exit 1
-  fi
-  if [[ -n "${DATABASE_URL:-}" && "${MIGRATION_DATABASE_URL}" == "${DATABASE_URL}" ]]; then
-    echo "ERROR: MIGRATION_DATABASE_URL must not match runtime DATABASE_URL in production." >&2
-    exit 1
-  fi
-  RESOLVED_DB_URL="${MIGRATION_DATABASE_URL}"
-else
-  RESOLVED_DB_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
-  if [[ -z "${RESOLVED_DB_URL}" ]]; then
-    echo "ERROR: MIGRATION_DATABASE_URL (or local fallback DATABASE_URL) must be set before running migrations." >&2
-    exit 1
-  fi
+if [[ -z "${MIGRATION_DATABASE_URL:-}" ]]; then
+  echo "ERROR: MIGRATION_DATABASE_URL must be explicitly set before running migrations (fallback to runtime DATABASE_URL is prohibited)." >&2
+  exit 1
 fi
+if [[ -n "${DATABASE_URL:-}" && "${MIGRATION_DATABASE_URL}" == "${DATABASE_URL}" ]]; then
+  echo "ERROR: MIGRATION_DATABASE_URL must use distinct privileged migration credentials and must not match runtime DATABASE_URL." >&2
+  exit 1
+fi
+RESOLVED_DB_URL="${MIGRATION_DATABASE_URL}"
 
 # Reject Supavisor transaction pooling (port 6543 / pool_mode=transaction) because
 # migrations require session-level pg_advisory_lock.

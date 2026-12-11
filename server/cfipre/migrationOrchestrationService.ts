@@ -78,7 +78,7 @@ export function sanitizeDatabaseTargetIdentifier(connectionString: string): stri
 
 /**
  * Unified target resolution matching server/db/migrate.ts:
- * MIGRATION_DATABASE_URL takes strict precedence over DATABASE_URL.
+ * Explicit MIGRATION_DATABASE_URL is ALWAYS required; falling back to runtime DATABASE_URL is prohibited.
  */
 export function resolveMigrationDatabaseTarget(
   env: NodeJS.ProcessEnv = process.env,
@@ -86,42 +86,31 @@ export function resolveMigrationDatabaseTarget(
 ): CfipreMigrationTargetResolution & { connectionString?: string } {
   const migrationUrl = env.MIGRATION_DATABASE_URL?.trim();
   const runtimeUrl = env.DATABASE_URL?.trim();
-  const isProduction = env.NODE_ENV === 'production';
 
-  if (isProduction && !migrationUrl) {
+  if (!migrationUrl) {
     return {
       resolved: false,
       sourceEnvVar: 'none',
       targetIdentifier: null,
       contractTargetMatched: false,
-      error: 'MIGRATION_DATABASE_URL is required in production (falling back to runtime DATABASE_URL is prohibited).'
+      error: runtimeUrl
+        ? 'MIGRATION_DATABASE_URL must be explicitly set for migrations; falling back to runtime DATABASE_URL is prohibited.'
+        : 'MIGRATION_DATABASE_URL is not configured.'
     };
   }
 
-  if (isProduction && migrationUrl && runtimeUrl && migrationUrl === runtimeUrl) {
+  if (runtimeUrl && migrationUrl === runtimeUrl) {
     return {
       resolved: false,
       sourceEnvVar: 'MIGRATION_DATABASE_URL',
       targetIdentifier: sanitizeDatabaseTargetIdentifier(migrationUrl),
       contractTargetMatched: false,
-      error: 'MIGRATION_DATABASE_URL must use distinct privileged migration credentials and must not match runtime DATABASE_URL in production.'
+      error: 'MIGRATION_DATABASE_URL must use distinct privileged migration credentials and must not match runtime DATABASE_URL.'
     };
   }
 
-  if (!migrationUrl && !runtimeUrl) {
-    return {
-      resolved: false,
-      sourceEnvVar: 'none',
-      targetIdentifier: null,
-      contractTargetMatched: false,
-      error: 'Neither MIGRATION_DATABASE_URL nor DATABASE_URL is configured.'
-    };
-  }
-
-  const sourceEnvVar: 'MIGRATION_DATABASE_URL' | 'DATABASE_URL' = migrationUrl
-    ? 'MIGRATION_DATABASE_URL'
-    : 'DATABASE_URL';
-  const connectionString = (migrationUrl || runtimeUrl)!;
+  const sourceEnvVar: 'MIGRATION_DATABASE_URL' = 'MIGRATION_DATABASE_URL';
+  const connectionString = migrationUrl;
   const targetIdentifier = sanitizeDatabaseTargetIdentifier(connectionString);
 
   try {

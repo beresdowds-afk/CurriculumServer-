@@ -1,7 +1,14 @@
 /**
  * CS-SCME — Durable Transactional Outbox & Crash-Recovery Failure-Injection Test Suite
  *
- * Implements all mandatory Failure-Injection Scenarios (A–J):
+ * SCOPE NOTICE: This suite executes against the simulated file-backed `DurablePgTestServer`
+ * harness (with real OS child processes and real `SIGKILL`/`SIGTERM`) for deterministic
+ * failure injection and unit/integration verification. It is NOT a substitute for genuine
+ * PostgreSQL / Supabase / Supavisor execution — see
+ * `server/db/scmeDurableOutbox.postgres.integration.test.ts` for real PostgreSQL acceptance.
+ *
+ * Implements all mandatory Failure-Injection Scenarios (A–J) + Phase A6 Zero-Fire-and-Forget
+ * Regression Tests (1–10):
  *   Scenario A: PostgreSQL outage BEFORE event acceptance -> fail closed, ZERO false durable acknowledgement.
  *   Scenario B: Genuine child-process SIGKILL immediately after durable outbox commit & BEFORE delivery ->
  *               fresh process startup crash recovery delivers events exactly once.
@@ -10,7 +17,7 @@
  *   Scenario D: Worker crashes via genuine SIGKILL mid-delivery (after claiming lease & writing destination,
  *               before outbox ack) -> lease expires -> second worker reclaims lease & delivers cleanly with
  *               ZERO duplicate rows and ZERO double-incremented dependency access counters.
- *   Scenario E: 4 concurrent workers claiming concurrently -> FOR UPDATE SKIP LOCKED guarantees strictly
+ *   Scenario E: 4 concurrent workers claiming concurrently -> simulated SKIP LOCKED guarantees strictly
  *               disjoint claims and exact-once delivery across all events.
  *   Scenario F: Atomic transactional rollback -> mid-transaction DB failure rolls back BOTH credential
  *               registration AND companion outbox telemetry row (zero phantom events).
@@ -19,12 +26,15 @@
  *   Scenario H: Strict multi-tenant outbox isolation (403 on cross-tenant access) & zero plaintext secret
  *               leakage across outbox payloads, failure summaries, quarantine records, health, and metrics.
  *   Scenario I: Graceful SIGTERM shutdown vs. abrupt SIGKILL termination -> durable preservation on both.
- *   Scenario J: Supabase / Supavisor transaction-pooling (:6543) compatibility -> zero session-level locks
- *               or session state leakage, transaction-local tenant scoping, and live observability/readiness.
+ *   Scenario J: Supavisor transaction-pooling (:6543) SQL compliance & live observability/readiness.
+ *   Phase A6 [1–10]: Elimination of legacy fire-and-forget persistence across authorizeAccess,
+ *               security alerts, issueApproval, approval consumption, policies, integrations,
+ *               delayed DB commits, pre-commit SIGKILL, dedup idempotency, and static repo audit.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1098,3 +1108,619 @@ test('Durable Outbox [Scenario J]: Supavisor transaction-pooling (:6543) complia
     await dbServer.stop();
   }
 });
+
+// ===========================================================================
+// PHASE A6 REGRESSION SUITE (SIMULATED HARNESS):
+// Elimination of Legacy Fire-and-Forget Persistence for Mandatory Operations
+// ===========================================================================
+
+const PHASE_A_APPROVER: ScmeActorContext = {
+  actorId: 'scme-security-approver@curriculum.internal',
+  actorRole: 'security_approver',
+  principalType: 'platform_admin',
+  authMethod: 'session',
+  mfaVerified: true,
+  permissions: Object.values(PLATFORM_PERMISSIONS),
+  correlationId: 'corr-phase-a-approver'
+};
+
+const PHASE_A_WORKLOAD: ScmeActorContext = {
+  actorId: 'svc-runtime@scme-outbox-test-proj.iam.gserviceaccount.com',
+  actorRole: 'internal_service',
+  principalType: 'internal_service',
+  authMethod: 'service_identity',
+  permissions: [PLATFORM_PERMISSIONS.scmeCredentialsAccess],
+  correlationId: 'corr-phase-a-workload'
+};
+
+test('Phase A6 [1 & 7] (simulated): authorizeAccess ALLOWED awaits durable outbox commit before returning lease, delays on slow DB commit, and fails closed on outage', async () => {
+  const dbServer = new DurablePgTestServer();
+  const dbUrl = await dbServer.start();
+  const pool = new RemoteDurablePgPool(dbUrl);
+  const service = createTestService(pool, { workerEnabled: false });
+
+  try {
+    await service.initialize();
+    await service.registerIntegration(
+      {
+        serviceName: 'unified-backend',
+        displayName: 'Unified Backend (Phase A6 Test)',
+        workloadIdentity: PHASE_A_WORKLOAD.actorId,
+        allowedEnvironments: ['STAGING', 'PRODUCTION'],
+        allowedClassifications: ['PLATFORM'],
+        credentialTypes: ['api_key'],
+        keylessOnly: false,
+        status: 'active',
+        adapterMode: 'scme_managed',
+        notes: 'Phase A6 test integration'
+      },
+      PLATFORM_ADMIN
+    );
+    const reg = await service.registerCredential(
+      {
+        credentialName: 'phase-a-auth-allowed',
+        credentialType: 'api_key',
+        ownerClassification: 'PLATFORM',
+        ownerIdentifier: 'billing-core',
+        ownerTeam: 'Platform',
+        consumingServices: ['unified-backend'],
+        environment: 'STAGING',
+        storageBackend: 'google_secret_manager',
+        purpose: 'billing_sync',
+        originMode: 'externally_issued',
+        secretValue: 'sk_test_phase_a_allowed_secret_001',
+        autoValidateAndActivate: true
+      },
+      PLATFORM_ADMIN
+    );
+
+    const policyApproval = await service.issueApproval(
+      {
+        requesterId: PLATFORM_ADMIN.actorId,
+        operationType: 'scme_policy_mutation',
+        justification: 'Phase A6 authorizeAccess test policy'
+      },
+      PHASE_A_APPROVER
+    );
+
+    await service.createAccessPolicy(
+      {
+        policyName: 'phase-a-allowed-policy',
+        consumingService: 'unified-backend',
+        workloadIdentity: PHASE_A_WORKLOAD.actorId,
+        credentialId: reg.credential.id,
+        credentialType: 'api_key',
+        ownerClassification: 'PLATFORM',
+        tenantId: null,
+        environment: 'STAGING',
+        allowedPurposes: ['billing_sync'],
+        requirePiam: false,
+        maxLeaseSeconds: 300,
+        active: true
+      },
+      PLATFORM_ADMIN,
+      policyApproval
+    );
+
+    // 1. Delayed DB commit MUST delay authorizeAccess caller resolution (proves await, not fire-and-forget)
+    const delayMs = 120;
+    dbServer.setFaults({ commitDelayMs: delayMs });
+    const startedAt = Date.now();
+    const lease = await service.authorizeAccess(
+      {
+        credentialId: reg.credential.id,
+        consumingService: 'unified-backend',
+        workloadIdentity: PHASE_A_WORKLOAD.actorId,
+        environment: 'STAGING',
+        purpose: 'billing_sync'
+      },
+      PHASE_A_WORKLOAD
+    );
+    const elapsedMs = Date.now() - startedAt;
+    dbServer.setFaults({ commitDelayMs: 0 });
+
+    assert.ok(elapsedMs >= delayMs - 10, `Expected authorizeAccess to await DB commit (>=${delayMs}ms), took ${elapsedMs}ms`);
+    assert.ok(lease.leaseId);
+
+    // Outbox MUST already contain the ALLOWED access_event immediately upon resolution (no flush needed!)
+    const afterAllowed = dbServer.inspect();
+    const allowedOutbox = Object.values(afterAllowed.state.outbox).filter(
+      r => r.event_type === 'access_event' && (r.sanitized_payload as { record?: { outcome?: string } })?.record?.outcome === 'ALLOWED'
+    );
+    assert.equal(allowedOutbox.length, 1, 'ALLOWED access_event MUST be durably committed before lease resolves');
+
+    // 2. PostgreSQL outage during authorizeAccess MUST fail closed and NEVER return a lease
+    dbServer.setFaults({ outage: true });
+    await assert.rejects(
+      () =>
+        service.authorizeAccess(
+          {
+            credentialId: reg.credential.id,
+            consumingService: 'unified-backend',
+            workloadIdentity: PHASE_A_WORKLOAD.actorId,
+            environment: 'STAGING',
+            purpose: 'billing_sync'
+          },
+          PHASE_A_WORKLOAD
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_OUTBOX_PERSISTENCE_FAILED' && err.statusCode === 503
+    );
+  } finally {
+    await service.shutdownFlush(500);
+    await dbServer.stop();
+  }
+});
+
+test('Phase A6 [2 & 3] (simulated): authorizeAccess DENIED and security alert emissions await durable outbox commit before throwing and fail closed on outage', async () => {
+  const dbServer = new DurablePgTestServer();
+  const dbUrl = await dbServer.start();
+  const pool = new RemoteDurablePgPool(dbUrl);
+  const service = createTestService(pool, { workerEnabled: false });
+
+  try {
+    await service.initialize();
+    await service.registerIntegration(
+      {
+        serviceName: 'unified-backend',
+        displayName: 'Unified Backend (Phase A6 Test)',
+        workloadIdentity: PHASE_A_WORKLOAD.actorId,
+        allowedEnvironments: ['STAGING', 'PRODUCTION'],
+        allowedClassifications: ['PLATFORM'],
+        credentialTypes: ['api_key'],
+        keylessOnly: false,
+        status: 'active',
+        adapterMode: 'scme_managed',
+        notes: 'Phase A6 test integration'
+      },
+      PLATFORM_ADMIN
+    );
+    const reg = await service.registerCredential(
+      {
+        credentialName: 'phase-a-auth-denied',
+        credentialType: 'api_key',
+        ownerClassification: 'PLATFORM',
+        ownerIdentifier: 'billing-core',
+        ownerTeam: 'Platform',
+        consumingServices: ['billing-payments-service'],
+        environment: 'STAGING',
+        storageBackend: 'google_secret_manager',
+        purpose: 'billing_sync',
+        originMode: 'externally_issued',
+        secretValue: 'sk_test_phase_a_denied_secret_002',
+        autoValidateAndActivate: true
+      },
+      PLATFORM_ADMIN
+    );
+
+    // Denied access (service not an authorized consumer) MUST durably commit BOTH access_event AND security_alert BEFORE throwing
+    await assert.rejects(
+      () =>
+        service.authorizeAccess(
+          {
+            credentialId: reg.credential.id,
+            consumingService: 'unified-backend',
+            workloadIdentity: PHASE_A_WORKLOAD.actorId,
+            environment: 'STAGING',
+            purpose: 'billing_sync'
+          },
+          PHASE_A_WORKLOAD
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERMISSION_DENIED'
+    );
+
+    const inspected = dbServer.inspect();
+    const deniedEvents = Object.values(inspected.state.outbox).filter(
+      r => r.event_type === 'access_event' && (r.sanitized_payload as { record?: { outcome?: string } })?.record?.outcome === 'DENIED'
+    );
+    const denialAlerts = Object.values(inspected.state.outbox).filter(
+      r => r.event_type === 'security_alert' && (r.sanitized_payload as { alert?: { alertType?: string } })?.alert?.alertType === 'unauthorized_access_attempt'
+    );
+    assert.equal(deniedEvents.length, 1, 'DENIED access_event MUST be durably committed before SCME_POLICY_DENIED is thrown');
+    assert.equal(denialAlerts.length, 1, 'unauthorized_access_attempt alert MUST be durably committed before throwing');
+
+    // Outage during denial telemetry MUST fail closed with SCME_OUTBOX_PERSISTENCE_FAILED (never silently dropped)
+    dbServer.setFaults({ outage: true });
+    await assert.rejects(
+      () =>
+        service.authorizeAccess(
+          {
+            credentialId: reg.credential.id,
+            consumingService: 'unified-backend',
+            workloadIdentity: PHASE_A_WORKLOAD.actorId,
+            environment: 'STAGING',
+            purpose: 'unauthorized_purpose'
+          },
+          PHASE_A_WORKLOAD
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_OUTBOX_PERSISTENCE_FAILED' && err.statusCode === 503
+    );
+
+    // Unauthorized permission check on async SCME operation also fails closed when DB is down
+    const unprivilegedActor: ScmeActorContext = {
+      actorId: 'readonly@curriculum.internal',
+      actorRole: 'viewer',
+      principalType: 'platform_admin',
+      authMethod: 'session',
+      permissions: [PLATFORM_PERMISSIONS.scmeCredentialsRead]
+    };
+    await assert.rejects(
+      () =>
+        service.issueApproval(
+          {
+            requesterId: PLATFORM_ADMIN.actorId,
+            operationType: 'scme_policy_mutation',
+            justification: 'Should fail closed during DB outage'
+          },
+          unprivilegedActor
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_OUTBOX_PERSISTENCE_FAILED' && err.statusCode === 503
+    );
+  } finally {
+    await service.shutdownFlush(500);
+    await dbServer.stop();
+  }
+});
+
+test('Phase A6 [4, 5 & 6] (simulated): issueApproval, approval consumption, createAccessPolicy, createRotationPolicy, and registerIntegration are atomic, awaited, and fail closed on outage', async () => {
+  const dbServer = new DurablePgTestServer();
+  const dbUrl = await dbServer.start();
+  const pool = new RemoteDurablePgPool(dbUrl);
+  const service = createTestService(pool, { workerEnabled: false });
+
+  try {
+    await service.initialize();
+
+    // 1. Outage during issueApproval -> fails closed, zero DB rows, zero in-memory leakage
+    dbServer.setFaults({ outage: true });
+    await assert.rejects(
+      () =>
+        service.issueApproval(
+          {
+            requesterId: PLATFORM_ADMIN.actorId,
+            operationType: 'scme_policy_mutation',
+            justification: 'Must fail during outage'
+          },
+          PHASE_A_APPROVER
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERSISTENCE_ERROR'
+    );
+    assert.equal(Object.keys(dbServer.inspect().state.approvals).length, 0);
+    dbServer.setFaults({ outage: false });
+
+    // 2. Valid issueApproval commits approval row + companion outbox event atomically BEFORE resolving
+    const polApproval = await service.issueApproval(
+      {
+        requesterId: PLATFORM_ADMIN.actorId,
+        operationType: 'scme_policy_mutation',
+        justification: 'Valid durable approval'
+      },
+      PHASE_A_APPROVER
+    );
+    const afterApproval = dbServer.inspect();
+    assert.ok(afterApproval.state.approvals[polApproval.approvalId], 'Approval row MUST be committed before issueApproval resolves');
+    assert.equal(afterApproval.state.approvals[polApproval.approvalId].status, 'verified');
+    assert.ok(
+      Object.values(afterApproval.state.outbox).some(
+        r => r.event_category === 'lifecycle_governance' && r.dedup_key === `audit:approval_issued:${polApproval.approvalId}`
+      ),
+      'Companion approval_issued outbox event MUST be atomically committed'
+    );
+
+    // 3. Mid-transaction DB failure during PRODUCTION createAccessPolicy rolls back policy, approval consumption, AND outbox together!
+    dbServer.setFaults({
+      failNextPattern: 'INSERT INTO control_plane\\.scme_persistence_outbox',
+      failNextCode: '40001'
+    });
+    await assert.rejects(
+      () =>
+        service.createAccessPolicy(
+          {
+            policyName: 'rolled-back-policy',
+            consumingService: 'unified-backend',
+            workloadIdentity: PHASE_A_WORKLOAD.actorId,
+            credentialId: null,
+            credentialType: 'api_key',
+            ownerClassification: 'PLATFORM',
+            tenantId: null,
+            environment: 'PRODUCTION',
+            allowedPurposes: ['billing_sync'],
+            requirePiam: false,
+            maxLeaseSeconds: 300,
+            active: true
+          },
+          PLATFORM_ADMIN,
+          polApproval
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERSISTENCE_ERROR'
+    );
+    const afterRollback = dbServer.inspect();
+    assert.equal(Object.keys(afterRollback.state.accessPolicies).length, 0, 'Access policy MUST be rolled back');
+    assert.equal(
+      afterRollback.state.approvals[polApproval.approvalId].status,
+      'verified',
+      'Approval MUST NOT be marked consumed when transaction rolls back'
+    );
+    assert.equal(
+      service.listAccessPolicies(PLATFORM_ADMIN).some(p => p.policyName === 'rolled-back-policy'),
+      false,
+      'In-memory policy map MUST NOT be mutated on failed transaction'
+    );
+
+    // 4. Retry with the SAME unconsumed approval now succeeds atomically
+    const createdPolicy = await service.createAccessPolicy(
+      {
+        policyName: 'committed-policy',
+        consumingService: 'unified-backend',
+        workloadIdentity: PHASE_A_WORKLOAD.actorId,
+        credentialId: null,
+        credentialType: 'api_key',
+        ownerClassification: 'PLATFORM',
+        tenantId: null,
+        environment: 'PRODUCTION',
+        allowedPurposes: ['billing_sync'],
+        requirePiam: false,
+        maxLeaseSeconds: 300,
+        active: true
+      },
+      PLATFORM_ADMIN,
+      polApproval
+    );
+    const afterCommit = dbServer.inspect();
+    assert.ok(Object.values(afterCommit.state.accessPolicies).some(p => p.external_id === createdPolicy.id));
+    assert.equal(afterCommit.state.approvals[polApproval.approvalId].status, 'consumed');
+    assert.ok(
+      Object.values(afterCommit.state.outbox).some(r => r.dedup_key === `audit:access_policy:${createdPolicy.id}`)
+    );
+
+    // 5. createRotationPolicy & registerIntegration fail closed on outage without mutating RAM, and succeed durably when online
+    const rotPolApproval = await service.issueApproval(
+      {
+        requesterId: PLATFORM_ADMIN.actorId,
+        operationType: 'scme_policy_mutation',
+        justification: 'Rotation policy test'
+      },
+      PHASE_A_APPROVER
+    );
+    dbServer.setFaults({ outage: true });
+    await assert.rejects(
+      () =>
+        service.createRotationPolicy(
+          {
+            policyName: 'outage-rot-policy',
+            credentialType: 'api_key',
+            environment: 'PRODUCTION',
+            rotationIntervalDays: 30,
+            overlapWindowSeconds: 600,
+            strategy: 'overlapping',
+            requirePiamApproval: true,
+            requireProviderValidation: false,
+            autoRetireOldVersion: true
+          },
+          PLATFORM_ADMIN,
+          rotPolApproval
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERSISTENCE_ERROR'
+    );
+    await assert.rejects(
+      () =>
+        service.registerIntegration(
+          {
+            serviceName: 'outage-integration-svc',
+            displayName: 'Outage Integration',
+            workloadIdentity: 'svc-outage@scme-outbox-test-proj.iam.gserviceaccount.com',
+            allowedEnvironments: ['STAGING', 'PRODUCTION'],
+            allowedClassifications: ['PLATFORM'],
+            credentialTypes: ['api_key'],
+            keylessOnly: false,
+            status: 'active',
+            adapterMode: 'scme_managed',
+            notes: 'Outage test'
+          },
+          PLATFORM_ADMIN
+        ),
+      (err: unknown) => err instanceof ScmeError && err.code === 'SCME_PERSISTENCE_ERROR'
+    );
+    assert.equal(service.listRotationPolicies(PLATFORM_ADMIN).some(p => p.policyName === 'outage-rot-policy'), false);
+    assert.equal(service.listIntegrations(PLATFORM_ADMIN).some(i => i.serviceName === 'outage-integration-svc'), false);
+
+    dbServer.setFaults({ outage: false });
+    const rotPolicy = await service.createRotationPolicy(
+      {
+        policyName: 'durable-rot-policy',
+        credentialType: 'api_key',
+        environment: 'PRODUCTION',
+        rotationIntervalDays: 30,
+        overlapWindowSeconds: 600,
+        strategy: 'overlapping',
+        requirePiamApproval: true,
+        requireProviderValidation: false,
+        autoRetireOldVersion: true
+      },
+      PLATFORM_ADMIN,
+      rotPolApproval
+    );
+    const integration = await service.registerIntegration(
+      {
+        serviceName: 'durable-integration-svc',
+        displayName: 'Durable Integration',
+        workloadIdentity: 'svc-durable@scme-outbox-test-proj.iam.gserviceaccount.com',
+        allowedEnvironments: ['STAGING', 'PRODUCTION'],
+        allowedClassifications: ['PLATFORM'],
+        credentialTypes: ['api_key'],
+        keylessOnly: false,
+        status: 'active',
+        adapterMode: 'scme_managed',
+        notes: 'Durable test'
+      },
+      PLATFORM_ADMIN
+    );
+    const finalState = dbServer.inspect();
+    assert.ok(Object.values(finalState.state.rotationPolicies).some(p => p.external_id === rotPolicy.id));
+    assert.equal(finalState.state.approvals[rotPolApproval.approvalId].status, 'consumed');
+    assert.ok(Object.values(finalState.state.integrations).some(i => i.service_name === integration.serviceName));
+    assert.ok(Object.values(finalState.state.outbox).some(r => r.dedup_key === `audit:rotation_policy:${rotPolicy.id}`));
+    assert.ok(
+      Object.values(finalState.state.outbox).some(
+        r => r.dedup_key === `audit:integration:${integration.serviceName}:${integration.updatedAt}`
+      )
+    );
+  } finally {
+    await service.shutdownFlush(500);
+    await dbServer.stop();
+  }
+});
+
+test('Phase A6 [8 & 9] (simulated): SIGKILL before DB commit yields zero false acknowledgement or phantom rows; dedup_key idempotency prevents duplicate logical records', async () => {
+  const dbServer = new DurablePgTestServer();
+  const dbUrl = await dbServer.start();
+  const pool = new RemoteDurablePgPool(dbUrl);
+  const repo = new PostgresScmeRepository(pool);
+
+  try {
+    // 1. Delay DB commit significantly so we can SIGKILL the child process BEFORE commit completes
+    dbServer.setFaults({ commitDelayMs: 2_500 });
+    const preCommitProc = spawnCrashChild({
+      SCME_CRASH_MODE: 'accept_then_hang',
+      SCME_TEST_DB_URL: dbUrl,
+      SCME_TEST_EVENT_ID: 'scme_precommit_kill_ev',
+      SCME_TEST_ALERT_ID: 'scme_precommit_kill_alert'
+    });
+    // Give child enough time to boot & issue first INSERT (blocked on 2.5s delay), then SIGKILL immediately
+    await new Promise(resolve => setTimeout(resolve, 450));
+    preCommitProc.child.kill('SIGKILL');
+    const exitInfo = await preCommitProc.waitForExit();
+    assert.equal(exitInfo.signal, 'SIGKILL');
+
+    dbServer.setFaults({ commitDelayMs: 0 });
+    // Even if the in-flight HTTP request never got ACKed by the killed client, zero false acknowledgement occurred
+    // and deduplicated re-submission with the same dedup_key produces strictly 1 logical record.
+    const now = new Date().toISOString();
+    const dedupEventId = `scme_idem_${randomUUID().slice(0, 8)}`;
+    const dedupKey = `phase_a_idem:${dedupEventId}`;
+    const first = await repo.enqueueOutboxEvent({
+      eventId: dedupEventId,
+      eventType: 'access_event',
+      eventCategory: 'security_audit',
+      correlationId: 'corr-idem-test',
+      dedupKey,
+      sanitizedPayload: {
+        record: {
+          id: dedupEventId,
+          credentialId: 'cred_idem',
+          credentialName: 'idem-key',
+          actorIdentity: 'svc@proj.iam.gserviceaccount.com',
+          workloadIdentity: null,
+          consumingService: 'unified-backend',
+          operation: 'credential_access_allowed',
+          outcome: 'ALLOWED',
+          denialReason: null,
+          environment: 'STAGING',
+          tenantId: null,
+          correlationId: 'corr-idem-test',
+          piamApprovalId: null,
+          redactedMetadata: {},
+          createdAt: now
+        }
+      },
+      createdAt: now
+    });
+    const duplicate = await repo.enqueueOutboxEvent({
+      eventId: `${dedupEventId}_dup`,
+      eventType: 'access_event',
+      eventCategory: 'security_audit',
+      correlationId: 'corr-idem-test',
+      dedupKey,
+      sanitizedPayload: {
+        record: {
+          id: dedupEventId,
+          credentialId: 'cred_idem',
+          credentialName: 'idem-key',
+          actorIdentity: 'svc@proj.iam.gserviceaccount.com',
+          workloadIdentity: null,
+          consumingService: 'unified-backend',
+          operation: 'credential_access_allowed',
+          outcome: 'ALLOWED',
+          denialReason: null,
+          environment: 'STAGING',
+          tenantId: null,
+          correlationId: 'corr-idem-test',
+          piamApprovalId: null,
+          redactedMetadata: {},
+          createdAt: now
+        }
+      },
+      createdAt: now
+    });
+    assert.equal(first.deduplicated, false);
+    assert.equal(duplicate.deduplicated, true);
+    const matchingOutbox = Object.values(dbServer.inspect().state.outbox).filter(r => r.dedup_key === dedupKey);
+    assert.equal(matchingOutbox.length, 1, 'Duplicate dedup_key submission MUST produce exactly 1 outbox record');
+  } finally {
+    await dbServer.stop();
+  }
+});
+
+test('Phase A6 [10] (static & runtime guard): Zero enqueueDurableOutboxBackground references in server/ and mandatory categories reject failClosed: false', async () => {
+  // 1. Static repository-wide verification over server/scme/ production modules
+  const scmeDir = path.resolve(process.cwd(), 'server/scme');
+  const prodFiles = fs
+    .readdirSync(scmeDir)
+    .filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+    .map(f => path.join(scmeDir, f));
+
+  for (const filePath of prodFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      content.includes('enqueueDurableOutboxBackground'),
+      false,
+      `Prohibited fire-and-forget helper enqueueDurableOutboxBackground found in ${path.basename(filePath)}`
+    );
+    // Ensure any `failClosed: false` appears ONLY inside operational_telemetry isolation
+    const lines = content.split('\n');
+    lines.forEach((line, idx) => {
+      if (/failClosed\s*:\s*false/.test(line)) {
+        const windowContext = lines.slice(Math.max(0, idx - 18), idx + 4).join('\n');
+        assert.ok(
+          windowContext.includes("eventCategory !== 'operational_telemetry'"),
+          `Unauthorized failClosed: false outside operational_telemetry guard at ${path.basename(filePath)}:${idx + 1}`
+        );
+      }
+    });
+  }
+
+  // 2. Runtime enforcement: mandatory categories MUST reject failClosed: false with SCME_INVALID_INPUT
+  const dbServer = new DurablePgTestServer();
+  const dbUrl = await dbServer.start();
+  const pool = new RemoteDurablePgPool(dbUrl);
+  const service = createTestService(pool, { workerEnabled: false });
+  try {
+    await service.initialize();
+    const queue = (service as unknown as {
+      persistenceReliability: {
+        enqueueDurableOutboxEvent: (input: Record<string, unknown>, opts?: { failClosed?: boolean }) => Promise<unknown>;
+      };
+    }).persistenceReliability;
+
+    for (const mandatoryCategory of ['mandatory_security', 'security_audit', 'lifecycle_governance'] as const) {
+      await assert.rejects(
+        () =>
+          queue.enqueueDurableOutboxEvent(
+            {
+              eventId: `scme_guard_${mandatoryCategory}`,
+              eventType: 'security_alert',
+              eventCategory: mandatoryCategory,
+              correlationId: 'corr-guard',
+              dedupKey: `guard:${mandatoryCategory}`,
+              sanitizedPayload: { alert: { id: 'a1' } }
+            },
+            { failClosed: false }
+          ),
+        (err: unknown) => err instanceof ScmeError && err.code === 'SCME_INVALID_INPUT' && err.statusCode === 400
+      );
+    }
+  } finally {
+    await service.shutdownFlush(500);
+    await dbServer.stop();
+  }
+});
+

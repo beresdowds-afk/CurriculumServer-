@@ -358,7 +358,13 @@ REVOKE ALL ON TABLE control_plane.authorization_context_keys FROM ${RUNTIME_ROLE
       npx --prefix "$REPO_ROOT" tsx --input-type=module -e "
 import { PostgresRuntime } from './server/db/postgres';
 import { migrateNerdcDatasetsToPostgres } from './server/curriculum/nerdcMigrationLoader';
-const runtime = new PostgresRuntime({ ...process.env, DATABASE_URL: process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL });
+if (!process.env.MIGRATION_DATABASE_URL) {
+  throw new Error('MIGRATION_DATABASE_URL must be explicitly set (fallback to runtime DATABASE_URL is prohibited).');
+}
+if (process.env.DATABASE_URL && process.env.MIGRATION_DATABASE_URL === process.env.DATABASE_URL) {
+  throw new Error('MIGRATION_DATABASE_URL must not match runtime DATABASE_URL.');
+}
+const runtime = new PostgresRuntime({ ...process.env, DATABASE_URL: process.env.MIGRATION_DATABASE_URL });
 try {
   const report = await migrateNerdcDatasetsToPostgres(runtime.getPool(), {
     userId: 'platform-provisioner',
@@ -664,8 +670,11 @@ start_cloud_sql_proxy() {
 run_direct_postgres_mode() {
   log "Mode: ${MODE} | Action: ${ACTION} | VerifyOnly: ${VERIFY_ONLY}"
 
-  local migration_url="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
-  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (direct or Supavisor session-pooled PostgreSQL URL on port 5432) is required in ${MODE} mode."
+  local migration_url="${MIGRATION_DATABASE_URL:-}"
+  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (direct or Supavisor session-pooled PostgreSQL URL on port 5432) must be explicitly set in ${MODE} mode; falling back to runtime DATABASE_URL is prohibited."
+  if [[ -n "${DATABASE_URL:-}" && "$migration_url" == "${DATABASE_URL}" ]]; then
+    die "MIGRATION_DATABASE_URL must use separate privileged migration credentials and must not match runtime DATABASE_URL."
+  fi
 
   CHECK_URL="$migration_url" node -e "
     try {

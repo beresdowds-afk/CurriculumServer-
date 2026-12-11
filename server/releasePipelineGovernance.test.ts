@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -144,7 +146,7 @@ test('Blocker 1 & 2: CI and PostgreSQL provisioning workflows enforce npm ci, 10
   assert.match(pgWf, /server\/csiime\/\*\.test\.ts/);
   assert.doesNotMatch(pgWf, /echo[^\n]*\$\{?MIGRATION_DATABASE_URL\b/);
   assert.doesNotMatch(pgWf, /echo[^\n]*\$\{?CONTROL_PLANE_SECRET\b/);
-  assert.match(pgScript, /migrations_applied_count >= 60/);
+  assert.match(pgScript, /migrations_applied_count >= 81/);
 });
 
 test('Blocker 3 & 5: Cross-workflow consistency across Curriculum Server, Curriculum Flow, and Unified Backend pipelines', () => {
@@ -249,7 +251,51 @@ test('Blocker 5: Compiled unified-backend bundle (dist/server.cjs) boots cleanly
 
   const port = await getFreePort();
   const commitSha = 'smoke-test-commit-sha-p0';
-  const child = spawn(process.execPath, [bundlePath], {
+  const kmsKeyVersion =
+    'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer/cryptoKeyVersions/1';
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const shimPath = path.join(os.tmpdir(), `curriculum-kms-smoke-shim-${process.pid}-${Date.now()}.cjs`);
+  fs.writeFileSync(
+    shimPath,
+    [
+      `'use strict';`,
+      `const crypto = require('node:crypto');`,
+      `const origFetch = globalThis.fetch;`,
+      `const KMS_KEY_VERSION = ${JSON.stringify(kmsKeyVersion)};`,
+      `const PUBLIC_KEY_PEM = ${JSON.stringify(publicKeyPem)};`,
+      `const PRIVATE_KEY_PEM = ${JSON.stringify(privateKeyPem)};`,
+      `globalThis.fetch = async function patchedFetch(input, init) {`,
+      `  const url = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : input.url);`,
+      `  if (url.startsWith('http://metadata.google.internal/')) {`,
+      `    return new Response(JSON.stringify({ access_token: 'smoke-test-kms-token', expires_in: 3600 }), {`,
+      `      status: 200,`,
+      `      headers: { 'Content-Type': 'application/json' }`,
+      `    });`,
+      `  }`,
+      `  if (url === 'https://cloudkms.googleapis.com/v1/' + KMS_KEY_VERSION + '/publicKey') {`,
+      `    return new Response(JSON.stringify({ pem: PUBLIC_KEY_PEM, algorithm: 'EC_SIGN_P256_SHA256', name: KMS_KEY_VERSION }), {`,
+      `      status: 200,`,
+      `      headers: { 'Content-Type': 'application/json' }`,
+      `    });`,
+      `  }`,
+      `  if (url === 'https://cloudkms.googleapis.com/v1/' + KMS_KEY_VERSION + ':asymmetricSign') {`,
+      `    const parsed = JSON.parse(String(init && init.body ? init.body : '{}'));`,
+      `    const digest = Buffer.from(parsed.digest.sha256, 'base64');`,
+      `    const sig = crypto.sign('sha256', digest, { key: PRIVATE_KEY_PEM, dsaEncoding: 'der' });`,
+      `    return new Response(JSON.stringify({ signature: sig.toString('base64'), name: KMS_KEY_VERSION }), {`,
+      `      status: 200,`,
+      `      headers: { 'Content-Type': 'application/json' }`,
+      `    });`,
+      `  }`,
+      `  return origFetch(input, init);`,
+      `};`
+    ].join('\n'),
+    'utf8'
+  );
+
+  const child = spawn(process.execPath, ['--require', shimPath, bundlePath], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
@@ -259,7 +305,8 @@ test('Blocker 5: Compiled unified-backend bundle (dist/server.cjs) boots cleanly
       BUILD_COMMIT_SHA: commitSha,
       K_SERVICE: 'unified-backend',
       CMAG_WORKER_DISABLED: 'true',
-      DATABASE_URL: ''
+      DATABASE_URL: '',
+      AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION: kmsKeyVersion
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -318,6 +365,7 @@ test('Blocker 5: Compiled unified-backend bundle (dist/server.cjs) boots cleanly
         resolve();
       });
     });
+    fs.rmSync(shimPath, { force: true });
   }
 });
 

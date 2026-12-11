@@ -70,9 +70,15 @@ or removal. Determine named owners and verify operations before choosing roles.
 
 | Service account | Intended responsibility | Resource scope | Candidate role or permission | Existing status | Proposed action and reason |
 | --- | --- | --- | --- | --- | --- |
-| Frontend runtimes, including legacy `vertex-express` if attached | Serve frontend workloads | Only verified dependencies | To be determined | Unknown | Inspect actual calls and grants. Investigate AI, backend secret, database, IAM and impersonation access; do not remove anything before dependency review. |
-| `backend-runtime` | Backend execution and central AI gateway | Actual Vertex project/location; individually referenced secrets and other verified resources | To be determined from actual operations; Secret Manager accessor is a candidate only for a secret actually consumed through Secret Manager | Unknown | Verify attachment, ADC mode, APIs, model operations, resource scopes and effective access. Preserve configured Supabase/database connectivity and credentials. |
+| Purpose-specific frontend runtimes (`cs-frontend-runtime`, `cf-frontend-runtime`) | Serve frontend workloads | Only verified frontend dependencies | To be determined | Unknown | Inspect actual calls and grants; frontends require no direct database, backend secret, or AI administrative access. |
+| `backend-runtime` | Backend execution and central AI gateway | Actual Vertex project/location; individually referenced secrets and other verified resources | To be determined from actual operations; Secret Manager accessor is a candidate only for a secret actually consumed through Secret Manager | Unknown | Verify attachment, ADC mode, APIs, model operations, resource scopes and effective access. Preserve configured Supabase (primary shared DB) and any approved standalone database connectivity and credentials. |
 | `provisioning-agent-runtime` | Current agent execution only | Verified current dependencies | To be determined | Unknown | Separate current use from future provisioning; do not grant project creation, owner or IAM administration by assumption. |
+
+### Controlled eventual deprecation (legacy identity — not permanent)
+
+| Service account | Governing policy status | Known dependency protection | Live status | Permitted action boundary |
+| --- | --- | --- | --- | --- |
+| `vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com` | **Designated for controlled eventual deprecation** — **not** intended to remain a permanent or indefinitely retained general-purpose runtime identity; remaining responsibilities are to be migrated progressively to purpose-specific service accounts. | **At least one impersonation service is already known to depend on Vertex Express** and must remain operational until its separately approved migration. Do not assume Vertex Express can presently be retired. | Unknown (live GCP state not inspected in repository review) | **Must not** be disabled, deleted, detached from dependent workloads, or stripped of required permissions prematurely. Final retirement is permitted **only** after all relevant migration and operational approval stages have been completed. |
 
 ### Deployment-only candidates
 

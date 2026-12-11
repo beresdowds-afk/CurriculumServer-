@@ -1,5 +1,12 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { DatabasePool } from './db/postgres';
+import {
+  isCloudSqlSocketPath,
+  isSupabaseHostname,
+  selectDatabaseProviderForDeployment,
+  type DatabaseIsolationModel,
+  type DatabasePool,
+  type DatabaseProviderSelectionResult
+} from './db/postgres';
 import { withControlPlaneTransaction, createVerifiedTenantPrincipal } from './db/tenantContext';
 import {
   assertPiamApprovalMatchesContract,
@@ -15,6 +22,10 @@ export type ApprovedDatabaseIsolationStrategy =
   | 'dedicated_database'
   | 'dedicated_customer_gcp_project';
 
+export type ApprovedTenantDatabaseProvider =
+  | 'supabase_postgres'
+  | 'cloud_sql_postgres';
+
 export type ApprovedStorageStrategy = 'platform_storage' | 'private_drive' | 'hybrid';
 
 export interface TenantProvisioningContract {
@@ -28,6 +39,8 @@ export interface TenantProvisioningContract {
   issuedAt: string;
   expiresAt: string;
   databaseStrategy: ApprovedDatabaseIsolationStrategy;
+  databaseProvider?: ApprovedTenantDatabaseProvider;
+  isolationModel?: DatabaseIsolationModel;
   storageStrategy: ApprovedStorageStrategy;
   region: string;
   customerProjectId?: string;
@@ -50,6 +63,7 @@ export interface ApprovedProvisioningDecision {
   approvalSubject: string;
   decision: 'approved' | 'rejected';
   databaseStrategy: ApprovedDatabaseIsolationStrategy;
+  databaseProvider?: ApprovedTenantDatabaseProvider;
   storageStrategy: ApprovedStorageStrategy;
   region: string;
   customerProjectId: string | null;
@@ -57,6 +71,7 @@ export interface ApprovedProvisioningDecision {
 
 export interface ProvisioningResource {
   providerResourceId: string;
+  databaseProvider?: ApprovedTenantDatabaseProvider;
   host: string;
   port: number;
   databaseName: string;
@@ -176,11 +191,41 @@ const PLATFORM_STORAGE_CHECKS = [
 ] as const;
 const DELEGATED_STORAGE_CHECKS = ['delegatedAuthorization', 'providerAccessible'] as const;
 
+const TENANT_DATABASE_PROVIDERS = new Set<ApprovedTenantDatabaseProvider>([
+  'supabase_postgres',
+  'cloud_sql_postgres'
+]);
+
+export function resolveContractDatabaseProvider(
+  contract: Pick<TenantProvisioningContract, 'databaseStrategy' | 'databaseProvider' | 'isolationModel' | 'customerProjectId'>
+): DatabaseProviderSelectionResult {
+  const deploymentType =
+    contract.databaseStrategy === 'shared_schema_isolated'
+      ? 'shared_school_tenant'
+      : contract.databaseStrategy === 'dedicated_customer_gcp_project'
+        ? 'customer_owned_gcp_project'
+        : 'dedicated_school_database';
+  try {
+    return selectDatabaseProviderForDeployment({
+      deploymentType,
+      configuredProvider: contract.databaseProvider,
+      requestedIsolationModel: contract.isolationModel,
+      customerProjectId: contract.customerProjectId ?? null
+    });
+  } catch (error) {
+    throw new TenantProvisioningError(
+      'INVALID_DATABASE_PROVIDER',
+      error instanceof Error ? error.message : 'Database provider conflicts with approved tenant deployment architecture.'
+    );
+  }
+}
+
 function serializedPayload(payload: TenantProvisioningContract): string {
   return JSON.stringify(payload);
 }
 
 function operationRequestHash(contract: TenantProvisioningContract): string {
+  const resolvedProvider = resolveContractDatabaseProvider(contract);
   return createHash('sha256').update(JSON.stringify({
     version: contract.version,
     contractId: contract.contractId,
@@ -190,6 +235,8 @@ function operationRequestHash(contract: TenantProvisioningContract): string {
     issuer: contract.issuer,
     audience: contract.audience,
     databaseStrategy: contract.databaseStrategy,
+    databaseProvider: resolvedProvider.provider,
+    isolationModel: resolvedProvider.isolationModel,
     storageStrategy: contract.storageStrategy,
     region: contract.region,
     customerProjectId: contract.customerProjectId ?? null
@@ -241,6 +288,14 @@ export function verifyTenantProvisioningContract(
   if (payload.databaseStrategy === 'dedicated_customer_gcp_project' && !payload.customerProjectId) {
     throw new TenantProvisioningError('INVALID_CONTRACT', 'Dedicated-project provisioning requires an approved project ID.');
   }
+  if (
+    payload.databaseProvider !== undefined &&
+    !TENANT_DATABASE_PROVIDERS.has(payload.databaseProvider)
+  ) {
+    throw new TenantProvisioningError('INVALID_CONTRACT', 'Unsupported database provider in provisioning contract.');
+  }
+  // Enforce governing provider policy deterministically (e.g. shared schools must use Supabase, never Cloud SQL).
+  resolveContractDatabaseProvider(payload);
   const verified = { ...payload };
   Object.defineProperty(verified, verifiedContractMarker, { value: true });
   return Object.freeze(verified) as VerifiedTenantProvisioningContract;
@@ -261,12 +316,14 @@ export class TenantDatabaseProvisioningService {
   }> {
     const contract = verifyTenantProvisioningContract(envelope, this.contractOptions);
     const decision = await this.repository.findApprovedDecision(contract);
+    const resolvedContractProvider = resolveContractDatabaseProvider(contract);
     if (!decision || decision.decision !== 'approved' ||
         decision.approvalId !== contract.approvalId ||
         decision.tenantId !== contract.tenantId ||
         decision.applicationInstanceId !== contract.applicationInstanceId ||
         decision.approvalSubject !== contract.issuer ||
         decision.databaseStrategy !== contract.databaseStrategy ||
+        (decision.databaseProvider && decision.databaseProvider !== resolvedContractProvider.provider) ||
         decision.storageStrategy !== contract.storageStrategy ||
         decision.region !== contract.region ||
         decision.customerProjectId !== (contract.customerProjectId ?? null)) {
@@ -351,7 +408,7 @@ export class TenantDatabaseProvisioningService {
         attemptNumber: operation.attemptNumber, stage: activeStage, status: 'running'
       });
       const database = await this.providers.provisionDatabase({ contract, idempotencyKey });
-      validateDatabaseResource(database);
+      validateDatabaseResource(database, contract);
       await this.repository.recordDatabaseResource(contract, operation.operationId, database);
       await this.repository.recordAttempt({
         contract, operationId: operation.operationId,
@@ -583,6 +640,7 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
   }
 
   async recordDatabaseResource(contract: VerifiedTenantProvisioningContract, operationId: string, resource: ProvisioningResource): Promise<void> {
+    const providerSelection = resolveContractDatabaseProvider(contract);
     await withControlPlaneTransaction(this.pool, createProvisioningControlPlanePrincipal(contract), async client => {
       await client.query(
         `INSERT INTO production.tenant_database_resources
@@ -600,7 +658,13 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
         [contract.tenantId, contract.applicationInstanceId, operationId, contract.databaseStrategy,
           resource.host, resource.port, resource.databaseName, resource.schemaName,
           resource.runtimeRoleName, resource.secretManagerReference,
-          JSON.stringify({ ...resource.evidence, providerResourceId: resource.providerResourceId })]
+          JSON.stringify({
+            ...resource.evidence,
+            providerResourceId: resource.providerResourceId,
+            databaseProvider: providerSelection.provider,
+            isolationModel: providerSelection.isolationModel,
+            databaseOwnership: providerSelection.ownership
+          })]
       );
     });
   }
@@ -712,7 +776,10 @@ function allChecksPassed(checks: unknown, required: readonly string[]): boolean 
     Object.values(checks).every(value => value === true);
 }
 
-function validateDatabaseResource(resource: ProvisioningResource): void {
+function validateDatabaseResource(
+  resource: ProvisioningResource,
+  contract?: TenantProvisioningContract
+): void {
   if (!resource || typeof resource.providerResourceId !== 'string' || !resource.providerResourceId.trim() ||
       typeof resource.host !== 'string' || !resource.host.trim() ||
       !Number.isInteger(resource.port) || resource.port < 1 || resource.port > 65535 ||
@@ -724,6 +791,28 @@ function validateDatabaseResource(resource: ProvisioningResource): void {
       !resource.evidence || Object.keys(resource.evidence).length === 0 ||
       containsCredential(resource.evidence)) {
     throw new TenantProvisioningError('RESOURCE_UNVERIFIED', 'Database provider returned an invalid resource record.');
+  }
+
+  if (contract) {
+    const expected = resolveContractDatabaseProvider(contract);
+    if (resource.databaseProvider && resource.databaseProvider !== expected.provider) {
+      throw new TenantProvisioningError(
+        'DATABASE_PROVIDER_MISMATCH',
+        `Provisioned database resource provider '${resource.databaseProvider}' does not match approved provider '${expected.provider}'.`
+      );
+    }
+    if (expected.provider === 'supabase_postgres' && isCloudSqlSocketPath(resource.host)) {
+      throw new TenantProvisioningError(
+        'DATABASE_PROVIDER_MISMATCH',
+        'A tenant assigned to Supabase PostgreSQL cannot be provisioned with a Google Cloud SQL Unix socket resource.'
+      );
+    }
+    if (expected.provider === 'cloud_sql_postgres' && isSupabaseHostname(resource.host)) {
+      throw new TenantProvisioningError(
+        'DATABASE_PROVIDER_MISMATCH',
+        'A tenant assigned to Google Cloud SQL cannot be provisioned with a Supabase PostgreSQL host.'
+      );
+    }
   }
 }
 

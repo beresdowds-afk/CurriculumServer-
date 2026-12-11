@@ -95,6 +95,7 @@ export interface ProvisionInstanceApiRequest {
   enabledModules: string[];
   storageStrategy?: 'private_drive' | 'platform_storage' | 'hybrid';
   databaseStrategy?: 'shared_schema_isolated' | 'dedicated_database' | 'dedicated_customer_gcp_project';
+  databaseProvider?: 'supabase_postgres' | 'cloud_sql_postgres';
 }
 
 export type ApplicationDeploymentArchitecture =
@@ -116,6 +117,7 @@ export interface ApplicationBuilderConfigurationV1 {
   databaseStrategy: {
     engine: 'postgresql';
     isolation: ApplicationDeploymentArchitecture;
+    provider?: 'supabase_postgres' | 'cloud_sql_postgres';
   };
   validationEvidence: {
     validatedAt: string;
