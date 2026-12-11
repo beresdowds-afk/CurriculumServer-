@@ -1,3 +1,4 @@
+
 name: Deploy Curriculum Flow
 
 on:
@@ -168,8 +169,6 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
-
-
       - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
         shell: bash
         run: |
@@ -316,7 +315,6 @@ jobs:
             exit 1
           fi
 
-
           # Verify the Curriculum Flow JavaScript bundle reference
           JS_SRC="$(grep -Eo '<script[^>]+src="[^"]+\.js[^"]*"' \
             /tmp/curriculum-flow-index.html | head -n 1 | \
@@ -344,10 +342,6 @@ jobs:
           fi
 
           echo "PASS: Curriculum Flow JavaScript bundle verified."
-          echo "PASS: Cloud Run serves Curriculum Flow independently without affecting ${OTHER_SERVICE_NAME}."
-            exit 1
-          fi
-
           echo "PASS: Cloud Run serves Curriculum Flow independently without affecting ${OTHER_SERVICE_NAME}."
 
       - name: Verify Curriculum Flow public canonical domains
