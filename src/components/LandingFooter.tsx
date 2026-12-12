@@ -1,5 +1,6 @@
 import React from 'react';
 import { Server, GraduationCap, MapPin, Mail, Phone, Pencil } from 'lucide-react';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
 import type { LandingFooterAppKey, FooterEditableFields } from '../types/homepageEngine';
 
 export interface LandingFooterProps {
@@ -93,11 +94,21 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <ul className="space-y-2">
                 <li>
                   {onExploreFlow ? (
-                    <button type="button" onClick={onExploreFlow} className="hover:text-white transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={onExploreFlow}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                      title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
+                      className="hover:text-white transition-colors cursor-pointer"
+                    >
                       Curriculum Flow ERP
                     </button>
                   ) : (
-                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
+                    <a
+                      href={CANONICAL_LANDING_URLS.FLOW}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                      className="hover:text-white transition-colors"
+                    >
                       Curriculum Flow ERP
                     </a>
                   )}
@@ -313,11 +324,21 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <ul className="space-y-2">
                 <li>
                   {onSwitchToServer ? (
-                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={onSwitchToServer}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
+                      className="hover:text-white transition-colors cursor-pointer"
+                    >
                       Curriculum Server SaaS
                     </button>
                   ) : (
-                    <a href="#about" onClick={(e) => scrollToAnchor(e, 'about')} className="hover:text-white transition-colors">
+                    <a
+                      href={CANONICAL_LANDING_URLS.SERVER}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      className="hover:text-white transition-colors"
+                    >
                       Curriculum Server SaaS
                     </a>
                   )}
@@ -328,22 +349,42 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                       Sovereign Instance Deployment
                     </button>
                   ) : onSwitchToServer ? (
-                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={onSwitchToServer}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
+                      className="hover:text-white transition-colors cursor-pointer"
+                    >
                       Sovereign Instance Deployment
                     </button>
                   ) : (
-                    <a href="#portal-login" onClick={(e) => scrollToAnchor(e, 'portal-login')} className="hover:text-white transition-colors">
+                    <a
+                      href={CANONICAL_LANDING_URLS.SERVER}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      className="hover:text-white transition-colors"
+                    >
                       Sovereign Instance Deployment
                     </a>
                   )}
                 </li>
                 <li>
                   {onSwitchToServer ? (
-                    <button type="button" onClick={onSwitchToServer} className="hover:text-white transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={onSwitchToServer}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
+                      className="hover:text-white transition-colors cursor-pointer"
+                    >
                       Customer-Selectable Cloud
                     </button>
                   ) : (
-                    <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-white transition-colors">
+                    <a
+                      href={CANONICAL_LANDING_URLS.SERVER}
+                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                      className="hover:text-white transition-colors"
+                    >
                       Customer-Selectable Cloud
                     </a>
                   )}
@@ -376,9 +417,27 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               <span>Edit Footer</span>
             </button>
           )}
-          <span className="text-slate-500">
-            {isServer ? 'Unified Architecture v1.4.0' : 'Powered by Curriculum Server'}
-          </span>
+          {isServer ? (
+            <span className="text-slate-500">Unified Architecture v1.4.0</span>
+          ) : onSwitchToServer ? (
+            <button
+              type="button"
+              onClick={onSwitchToServer}
+              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+              title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
+              className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+            >
+              Powered by Curriculum Server
+            </button>
+          ) : (
+            <a
+              href={CANONICAL_LANDING_URLS.SERVER}
+              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+              className="text-slate-400 hover:text-white transition-colors"
+            >
+              Powered by Curriculum Server
+            </a>
+          )}
         </div>
       </div>
     </footer>

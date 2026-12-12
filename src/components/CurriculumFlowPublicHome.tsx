@@ -28,6 +28,7 @@ import { UserRole } from '../types';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { LandingFooter } from './LandingFooter';
 import { homepageClient } from '../services/homepageClient';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
 import type { LandingFooterConfig } from '../types/homepageEngine';
 
 interface CurriculumFlowPublicHomeProps {
@@ -180,9 +181,11 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
             <button
               type="button"
               onClick={onSwitchToServer}
-              className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
+              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+              title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
-              <span>Platform SaaS</span>
+              <span>Curriculum Server</span>
               <ExternalLink className="w-3.5 h-3.5 text-purple-400" />
             </button>
             {onOpenFlowAdminConsole && (

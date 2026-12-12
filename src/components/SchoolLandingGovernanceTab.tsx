@@ -11,7 +11,8 @@ import {
   Mail,
   Phone,
   Copyright,
-  UserCheck
+  UserCheck,
+  ExternalLink
 } from 'lucide-react';
 import type { UserProfile } from '../types';
 import type { HomepageConfiguration, HomepagePendingApproval } from '../types/homepageEngine';
@@ -29,13 +30,15 @@ export interface SchoolLandingGovernanceTabProps {
   schoolName: string;
   currentUser: UserProfile;
   onEnterWorkspace?: () => void;
+  onPreviewInstance?: (instanceId: string) => void;
 }
 
 export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProps> = ({
   instanceId,
   schoolName,
   currentUser,
-  onEnterWorkspace = () => {}
+  onEnterWorkspace = () => {},
+  onPreviewInstance
 }) => {
   const effectiveInstanceId = instanceId || 'tenant-apex-01';
   const [publishedConfig, setPublishedConfig] = useState<HomepageConfiguration | null>(null);
@@ -160,6 +163,17 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onPreviewInstance && (
+            <button
+              type="button"
+              onClick={() => onPreviewInstance(effectiveInstanceId)}
+              data-preview-instance-id={effectiveInstanceId}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Preview School Homepage</span>
+            </button>
+          )}
           {access.canEditInstanceFooter && (
             <button
               type="button"

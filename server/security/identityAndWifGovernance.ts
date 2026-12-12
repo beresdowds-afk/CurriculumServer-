@@ -540,33 +540,62 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     };
   });
 
-  const workflowTargets = [
+  const workflowTargets: Array<{
+    file: string;
+    expectedRuntimeSa: string | null;
+    expectedEnvPattern: RegExp;
+    mode: 'validation_only_frontend' | 'wif_deploy';
+  }> = [
     {
       file: '.github/workflows/deploy-curriculum-server.yml',
       expectedRuntimeSa: CANONICAL_CS_FRONTEND_SA,
-      expectedEnvPattern: /environment:\s*production/
+      expectedEnvPattern: /Cloud Build/,
+      mode: 'validation_only_frontend'
     },
     {
       file: '.github/workflows/deploy-curriculum-flow.yml',
       expectedRuntimeSa: CANONICAL_CF_FRONTEND_SA,
-      expectedEnvPattern: /environment:\s*production/
+      expectedEnvPattern: /Cloud Build/,
+      mode: 'validation_only_frontend'
     },
     {
       file: '.github/workflows/deploy-unified-backend.yml',
       expectedRuntimeSa: CANONICAL_BACKEND_SA,
-      expectedEnvPattern: /environment:\s*production/
+      expectedEnvPattern: /environment:\s*production/,
+      mode: 'wif_deploy'
     },
     {
       file: '.github/workflows/csiime-governed-execution.yml',
       expectedRuntimeSa: null,
-      expectedEnvPattern: /name:\s*csiime-privileged-\$\{\{\s*inputs\.target_environment\s*\}\}/
+      expectedEnvPattern: /name:\s*csiime-privileged-\$\{\{\s*inputs\.target_environment\s*\}\}/,
+      mode: 'wif_deploy'
     }
   ];
+
+  // Audit cloudbuild.yaml as the authoritative frontend production deployment mechanism
+  const cloudBuildAbs = path.join(repoRoot, 'cloudbuild.yaml');
+  if (!fs.existsSync(cloudBuildAbs)) {
+    violations.push('Missing authoritative frontend Cloud Build configuration: cloudbuild.yaml');
+  } else {
+    const cb = fs.readFileSync(cloudBuildAbs, 'utf8');
+    if (!cb.includes(CANONICAL_CS_FRONTEND_SA)) {
+      violations.push(`cloudbuild.yaml: missing canonical Curriculum Server runtime SA '${CANONICAL_CS_FRONTEND_SA}'.`);
+    }
+    if (!cb.includes(CANONICAL_CF_FRONTEND_SA)) {
+      violations.push(`cloudbuild.yaml: missing canonical Curriculum Flow runtime SA '${CANONICAL_CF_FRONTEND_SA}'.`);
+    }
+    if (!/@sha256:/.test(cb) || /:latest\b/.test(cb)) {
+      violations.push('cloudbuild.yaml: must enforce immutable @sha256: digest deployment and ban :latest.');
+    }
+    if (!/_DEPLOY_TARGET:\s*UNSET/.test(cb)) {
+      violations.push('cloudbuild.yaml: must keep fail-closed _DEPLOY_TARGET: UNSET default.');
+    }
+  }
 
   const checkedWorkflows = workflowTargets.map(target => {
     const absPath = path.join(repoRoot, target.file);
     if (!fs.existsSync(absPath)) {
-      violations.push(`Missing deployment workflow: ${target.file}`);
+      violations.push(`Missing workflow: ${target.file}`);
       return {
         file: target.file,
         wifProviderAligned: false,
@@ -578,8 +607,6 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       };
     }
     const content = fs.readFileSync(absPath, 'utf8');
-    const wifProviderAligned = content.includes(CANONICAL_WIF_PROVIDER_RESOURCE);
-    const deployerSaAligned = content.includes(CANONICAL_DEPLOYER_SA);
     const runtimeSaMatch = content.match(/^\s*RUNTIME_SERVICE_ACCOUNT:\s*([^\s#]+)/m);
     const declaredRuntimeSa = runtimeSaMatch ? runtimeSaMatch[1].trim() : null;
     const runtimeSaAligned = target.expectedRuntimeSa
@@ -587,12 +614,46 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
         declaredRuntimeSa !== LEGACY_VERTEX_EXPRESS_SA &&
         declaredRuntimeSa !== CANONICAL_DEPLOYER_SA
       : true;
-    const usesProtectedEnvironment = target.expectedEnvPattern.test(content);
     const zeroStaticKeys = !/credentials_json|GCP_SA_KEY|GOOGLE_APPLICATION_CREDENTIALS_JSON/i.test(content);
-
     const usesMatches = [...content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
     const unpinned = usesMatches.filter(m => !/@[0-9a-f]{40}$/.test(m[1]));
     const allActionsShaPinned = usesMatches.length > 0 && unpinned.length === 0;
+
+    if (target.mode === 'validation_only_frontend') {
+      const noGcpDeployBypass =
+        !/\bgcloud\s+run\s+deploy\b/.test(content) &&
+        !/\bdocker\s+push\b/.test(content) &&
+        !/google-github-actions\/auth/.test(content) &&
+        !/id-token:\s*write/.test(content);
+      const usesProtectedEnvironment = noGcpDeployBypass && target.expectedEnvPattern.test(content);
+
+      if (!noGcpDeployBypass) {
+        violations.push(
+          `${target.file}: frontend GitHub Actions workflow must remain validation-only and must not deploy or push images outside GCP Cloud Build.`
+        );
+      }
+      if (!runtimeSaAligned) {
+        violations.push(
+          `${target.file}: RUNTIME_SERVICE_ACCOUNT '${declaredRuntimeSa || '<missing>'}' does not match canonical '${target.expectedRuntimeSa}'.`
+        );
+      }
+      if (!zeroStaticKeys) violations.push(`${target.file}: references forbidden static service-account JSON key.`);
+      if (!allActionsShaPinned) violations.push(`${target.file}: contains unpinned GitHub Action(s).`);
+
+      return {
+        file: target.file,
+        wifProviderAligned: noGcpDeployBypass,
+        deployerSaAligned: noGcpDeployBypass,
+        runtimeSaAligned,
+        usesProtectedEnvironment,
+        zeroStaticKeys,
+        allActionsShaPinned
+      };
+    }
+
+    const wifProviderAligned = content.includes(CANONICAL_WIF_PROVIDER_RESOURCE);
+    const deployerSaAligned = content.includes(CANONICAL_DEPLOYER_SA);
+    const usesProtectedEnvironment = target.expectedEnvPattern.test(content);
 
     if (!wifProviderAligned) violations.push(`${target.file}: missing canonical WIF provider '${CANONICAL_WIF_PROVIDER_RESOURCE}'.`);
     if (!deployerSaAligned) violations.push(`${target.file}: missing canonical deployer SA '${CANONICAL_DEPLOYER_SA}'.`);

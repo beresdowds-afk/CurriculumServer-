@@ -187,7 +187,48 @@ test('HTML entry points are well-formed and declare distinct immutable identitie
   assert.doesNotMatch(flowHtml, /Curriculum Server/);
 });
 
-test('GitHub Actions workflows and cloudbuild.yaml enforce independent deploys, immutable digests, and no :latest tags', () => {
+test('Legacy combined frontend entrypoints, root vite config, and backend frontend fallback are retired', () => {
+  for (const retiredPath of [
+    'index.html',
+    'src/main.tsx',
+    'src/App.tsx',
+    'vite.config.ts',
+    'public/manifest.json',
+    'public/sw.js'
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, retiredPath)),
+      false,
+      `Retired legacy combined frontend artifact must not remain active: ${retiredPath}`
+    );
+  }
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+  assert.doesNotMatch(
+    pkg.scripts.build || '',
+    /\bvite build\b(?!\s+--config\s+vite\.(?:server|flow)\.config\.ts)/,
+    'package.json build script must not invoke legacy root vite build'
+  );
+  assert.equal(pkg.scripts.preview, undefined, 'Legacy root vite preview script must be retired');
+
+  const rootServerTs = fs.readFileSync(path.join(REPO_ROOT, 'server.ts'), 'utf8');
+  assert.doesNotMatch(rootServerTs, /express\.static\(distPath\)/, 'server.ts must not serve legacy root dist/ fallback');
+  assert.doesNotMatch(rootServerTs, /vite\.config\.ts/, 'server.ts must never reference retired root vite.config.ts');
+  assert.match(
+    rootServerTs,
+    /process\.env\.NODE_ENV !== 'production' && process\.env\.UNIFIED_BACKEND_API_ONLY !== 'true'/,
+    'Sandbox preview middleware must remain disabled in production and API-only mode'
+  );
+  assert.match(
+    rootServerTs,
+    /configFile:\s*path\.resolve\(process\.cwd\(\),\s*'vite\.server\.config\.ts'\)/,
+    'Sandbox dev preview must serve standalone Curriculum Server via vite.server.config.ts'
+  );
+});
+
+test('Cloud Build holds exclusive frontend production deployment authority while GitHub Actions frontend workflows remain validation-only', () => {
   const serverWf = fs.readFileSync(
     path.join(REPO_ROOT, '.github/workflows/deploy-curriculum-server.yml'),
     'utf8'
@@ -206,11 +247,12 @@ test('GitHub Actions workflows and cloudbuild.yaml enforce independent deploys, 
     assert.match(wf, /npm run lint/, `${name} must run type check`);
     assert.match(wf, /npm run test:separation/, `${name} must run separation tests`);
     assert.match(wf, /concurrency:/, `${name} must define a concurrency guard`);
-    assert.match(wf, /curriculum-ci-deployer@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
-    assert.match(wf, /github-actions-pool\/providers\/github-actions-provider/);
-    assert.match(wf, /@sha256:/, `${name} must resolve and deploy immutable SHA-256 digest`);
     assert.doesNotMatch(wf, /:latest\b/, `${name} must never reference :latest`);
-    assert.match(wf, /GITHUB_STEP_SUMMARY/, `${name} must record commit SHA and image digest summary`);
+    assert.doesNotMatch(wf, /\bgcloud\s+run\s+deploy\b/, `${name} must not deploy outside Cloud Build`);
+    assert.doesNotMatch(wf, /\bdocker\s+push\b/, `${name} must not push images outside Cloud Build`);
+    assert.doesNotMatch(wf, /google-github-actions\/auth/, `${name} must not authenticate to GCP`);
+    assert.doesNotMatch(wf, /id-token:\s*write/, `${name} must not request OIDC write tokens`);
+    assert.match(wf, /GITHUB_STEP_SUMMARY/, `${name} must publish validation status summary`);
   }
 
   assert.match(serverWf, /SERVICE_NAME:\s*curriculum-server/);
@@ -224,7 +266,86 @@ test('GitHub Actions workflows and cloudbuild.yaml enforce independent deploys, 
   assert.match(cloudbuild, /_DEPLOY_TARGET:\s*UNSET/);
   assert.match(cloudbuild, /_COORDINATED_BOTH_APPROVAL:\s*REQUIRED_FOR_BOTH/);
   assert.match(cloudbuild, /CONFIRMED_COORDINATED_DEPLOY/);
-  assert.match(cloudbuild, /curriculum-server\|curriculum-flow/);
+  assert.match(cloudbuild, /curriculum-server\)/);
+  assert.match(cloudbuild, /curriculum-flow\)/);
+  assert.match(cloudbuild, /cs-frontend-runtime@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
+  assert.match(cloudbuild, /cf-frontend-runtime@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
+  assert.match(cloudbuild, /--service-account="\$\{expected_runtime_sa\}"/);
+  assert.match(cloudbuild, /IMMUTABLE_COMMIT_TAG_CONFLICT/);
+  assert.match(cloudbuild, /DEPLOYMENT_AUDIT_RECORD/);
   assert.match(cloudbuild, /@sha256:/);
   assert.doesNotMatch(cloudbuild, /:latest\b/, 'cloudbuild.yaml must never build, push, or deploy :latest');
+});
+
+test('Authoritative production architecture contract is enforced end-to-end for Curriculum Server and Curriculum Flow', () => {
+  const serverApp = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-server/src/App.tsx'), 'utf8');
+  const flowApp = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-flow/src/App.tsx'), 'utf8');
+  const serverMain = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-server/src/main.tsx'), 'utf8');
+  const flowMain = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-flow/src/main.tsx'), 'utf8');
+  const serverVite = fs.readFileSync(path.join(REPO_ROOT, 'vite.server.config.ts'), 'utf8');
+  const flowVite = fs.readFileSync(path.join(REPO_ROOT, 'vite.flow.config.ts'), 'utf8');
+  const serverRuntime = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-server/server.ts'), 'utf8');
+  const flowRuntime = fs.readFileSync(path.join(REPO_ROOT, 'apps/curriculum-flow/server.ts'), 'utf8');
+  const serverServiceYaml = fs.readFileSync(
+    path.join(REPO_ROOT, 'deploy/cloud-run/curriculum-server-service.yaml'),
+    'utf8'
+  );
+  const flowServiceYaml = fs.readFileSync(
+    path.join(REPO_ROOT, 'deploy/cloud-run/curriculum-flow-service.yaml'),
+    'utf8'
+  );
+  const cloudbuild = fs.readFileSync(path.join(REPO_ROOT, 'cloudbuild.yaml'), 'utf8');
+
+  // Authoritative landing-page sources exist
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'src/components/CurriculumServerPublicHome.tsx')));
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'src/components/CurriculumFlowPublicHome.tsx')));
+
+  // Curriculum Server authoritative landing page & entry point (zero cross-import)
+  assert.match(serverMain, /import CurriculumServerApp from '\.\/App'/);
+  assert.match(serverMain, /lockProductionApplicationIdentity\('curriculum_server'\)/);
+  assert.match(
+    serverApp,
+    /import\s*\{\s*CurriculumServerPublicHome\s*\}\s*from\s*'\.\.\/\.\.\/\.\.\/src\/components\/CurriculumServerPublicHome'/
+  );
+  assert.match(serverApp, /<CurriculumServerPublicHome\b/);
+  assert.doesNotMatch(serverApp, /CurriculumFlowPublicHome/);
+
+  // Curriculum Flow authoritative landing page & entry point (zero cross-import)
+  assert.match(flowMain, /import CurriculumFlowApp from '\.\/App'/);
+  assert.match(flowMain, /lockProductionApplicationIdentity\('curriculum_flow'\)/);
+  assert.match(
+    flowApp,
+    /import\s*\{\s*CurriculumFlowPublicHome\s*\}\s*from\s*'\.\.\/\.\.\/\.\.\/src\/components\/CurriculumFlowPublicHome'/
+  );
+  assert.match(flowApp, /<CurriculumFlowPublicHome\b/);
+  assert.doesNotMatch(flowApp, /CurriculumServerPublicHome/);
+
+  // Vite configs target independent roots, outputs, and build-time identities
+  assert.match(serverVite, /path\.resolve\(__dirname,\s*'apps\/curriculum-server'\)/);
+  assert.match(serverVite, /path\.resolve\(__dirname,\s*'dist\/server-app'\)/);
+  assert.match(serverVite, /__CURRICULUM_APP_IDENTITY__:\s*JSON\.stringify\('curriculum_server'\)/);
+
+  assert.match(flowVite, /path\.resolve\(__dirname,\s*'apps\/curriculum-flow'\)/);
+  assert.match(flowVite, /path\.resolve\(__dirname,\s*'dist\/flow-app'\)/);
+  assert.match(flowVite, /__CURRICULUM_APP_IDENTITY__:\s*JSON\.stringify\('curriculum_flow'\)/);
+
+  // Runtime servers bind to exact static output and application identity
+  assert.match(serverRuntime, /appIdentity:\s*'curriculum_server'/);
+  assert.match(serverRuntime, /path\.resolve\(process\.cwd\(\),\s*'dist\/server-app'\)/);
+  assert.match(flowRuntime, /appIdentity:\s*'curriculum_flow'/);
+  assert.match(flowRuntime, /path\.resolve\(process\.cwd\(\),\s*'dist\/flow-app'\)/);
+
+  // Cloud Run service manifests & Cloud Build enforce image-to-service mapping
+  assert.match(serverServiceYaml, /name:\s*curriculum-server/);
+  assert.match(serverServiceYaml, /curriculum-registry\/curriculum-server@sha256:/);
+  assert.match(serverServiceYaml, /name:\s*APP_IDENTITY\s*\n\s*value:\s*"curriculum_server"/);
+
+  assert.match(flowServiceYaml, /name:\s*curriculum-flow/);
+  assert.match(flowServiceYaml, /curriculum-registry\/curriculum-flow@sha256:/);
+  assert.match(flowServiceYaml, /name:\s*APP_IDENTITY\s*\n\s*value:\s*"curriculum_flow"/);
+
+  assert.match(cloudbuild, /_SERVER_SERVICE:\s*curriculum-server/);
+  assert.match(cloudbuild, /_FLOW_SERVICE:\s*curriculum-flow/);
+  assert.match(cloudbuild, /build_and_push "\$\{_SERVER_SERVICE\}" "apps\/curriculum-server\/Dockerfile"/);
+  assert.match(cloudbuild, /build_and_push "\$\{_FLOW_SERVICE\}" "apps\/curriculum-flow\/Dockerfile"/);
 });

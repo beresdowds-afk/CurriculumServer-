@@ -1,0 +1,810 @@
+SURGICAL SIAMESE SEPARATION OF CURRICULUM SERVER AND CURRICULUM FLOW FROM THE LEGACY COMBINED FRONTEND
+
+Preserve Existing Functionality, Maintain Backend Relationships, Retire the Legacy Landing Page, and Transfer Deployment Responsibility to the Two Existing Applications
+
+1. MISSION
+
+Perform a carefully controlled, frontend-focused architectural separation of the existing Curriculum Server and Curriculum Flow applications from the legacy combined landing-page architecture in the repository.
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+GCP project: "curious-subject-477114-e4"
+
+Region: "europe-west1"
+
+The repository already contains two independently functioning frontend applications:
+
+1. Curriculum Server
+   
+   - Existing application: "apps/curriculum-server/"
+   - Existing Cloud Run service: "curriculum-server"
+   - Existing public domain: "curriculumserver.com.ng"
+   - Purpose: Platform control plane, SaaS administration, institutional onboarding, provisioning and related platform capabilities.
+
+2. Curriculum Flow
+   
+   - Existing application: "apps/curriculum-flow/"
+   - Existing Cloud Run service: "curriculum-flow"
+   - Existing public domain: "curriculumflow.com.ng"
+   - Purpose: School-facing academic management ERP and associated school operations.
+
+Both individual applications have been examined in the AI Studio sandbox environment. Their existing features and functions are working satisfactorily.
+
+Their existing functional state is to be preserved, not redesigned or reconstructed.
+
+The required operation is a surgical Siamese separation:
+
+- Establish the independence of the two existing frontend applications from the legacy combined frontend.
+- Remove any remaining structural, routing, build or deployment dependency on the old combined landing page.
+- Preserve the existing relationship between each frontend and the shared backend.
+- Preserve all existing application functionality, routes, integrations and user journeys.
+- Retire and safely archive the old combined landing page and its obsolete build path.
+- Transfer production frontend build and deployment responsibility to the two existing individual applications through the existing GCP deployment infrastructure and documented triggers.
+
+The result must be two independently deployable applications that retain their current satisfactory functional state.
+
+This is not a feature migration, feature redistribution, application redesign or backend restructuring exercise.
+
+---
+
+2. FUNDAMENTAL PRESERVATION PRINCIPLE
+
+Treat the existing Curriculum Server and Curriculum Flow applications as functioning systems that must be protected.
+
+The AI Studio sandbox examination establishes the intended functional baseline for this work.
+
+Your first responsibility is to establish that baseline from the actual repository code and available tests.
+
+Do not use the separation exercise as an opportunity to:
+
+- Rebuild either landing page.
+- Redesign either landing page.
+- Reorganize their feature architecture.
+- Redistribute features between them.
+- Reimplement existing functions.
+- Replace existing working components.
+- Rewrite existing routes.
+- Change their user journeys.
+- Introduce alternative frontend frameworks.
+- Change their authentication flows.
+- Replace their existing backend integrations.
+- Duplicate functions or components.
+- Introduce new features.
+- Remove features that are currently working.
+
+Only change application code where a specific dependency on the legacy combined architecture makes that change necessary.
+
+Any such change must be minimal, justified and tested against the existing functional baseline.
+
+2.1 Functional preservation takes precedence over cleanup
+
+If a proposed cleanup could affect a functioning feature, preserve the feature and investigate the dependency before proceeding.
+
+Do not simplify code by deleting components merely because they appear to be associated with the old application.
+
+A component may be shared by the legacy application and an individual application.
+
+The existence of that relationship is not sufficient reason to delete or rewrite it.
+
+Do not remove a shared component until you have established that the individual applications no longer require it.
+
+---
+
+3. STRICT INFRASTRUCTURE PRESERVATION
+
+This assignment must use the existing deployment infrastructure.
+
+It does not authorize infrastructure creation or replacement.
+
+Do not create:
+
+- New Cloud Build triggers.
+- Replacement Cloud Build triggers.
+- New GitHub Actions deployment workflows.
+- New GitHub-to-GCP authentication infrastructure.
+- New Workload Identity Federation pools or providers.
+- New service accounts.
+- Replacement service accounts.
+- New IAM roles or permissions.
+- New Artifact Registry repositories.
+- New Cloud Run services.
+- New GCP projects.
+- New networking infrastructure.
+- New database infrastructure.
+- New domain mappings.
+- New DNS arrangements.
+- New secrets or secret-management infrastructure.
+- Alternative production deployment platforms.
+
+Do not redesign the deployment architecture.
+
+3.1 Existing GCP triggers
+
+Use the existing documented GCP Cloud Build triggers.
+
+Inspect the repository deployment documentation and the existing build configurations to identify the current trigger-to-application relationships.
+
+For each existing trigger, establish:
+
+- Existing trigger identity, where documented or verifiable.
+- Existing repository connection.
+- Existing branch selection.
+- Existing configuration path.
+- Existing application responsibility.
+- Existing image publication destination.
+- Existing Cloud Run deployment target.
+
+Do not invent missing trigger details.
+
+Do not create replacement triggers because an existing configuration needs correction.
+
+If an existing trigger references an obsolete configuration path, identify the exact correction required to that existing trigger and document it for a separate controlled GCP operation.
+
+Do not perform the GCP operation.
+
+The goal is to make the existing trigger arrangements serve the two independent applications correctly.
+
+3.2 Preserve existing production services and identities
+
+Preserve:
+
+- Cloud Run service "curriculum-server".
+- Cloud Run service "curriculum-flow".
+- Their existing runtime service accounts.
+- Their existing Artifact Registry repositories.
+- Their existing domain mappings.
+- Their existing backend integrations.
+- Their existing deployment permissions.
+
+Do not change Cloud Run traffic or deployed production revisions.
+
+Do not change DNS, certificates or the existing "www" domain mappings.
+
+---
+
+4. STRICT SCOPE: SIAMESE FRONTEND SEPARATION
+
+The work is limited to the structural separation and deployment independence of the existing frontend applications.
+
+Relevant areas include:
+
+- Frontend entrypoints.
+- Root application shell.
+- Frontend routing.
+- Domain-selection logic.
+- Vite configuration.
+- Frontend build scripts.
+- Docker build contexts.
+- Frontend runtime configuration.
+- Legacy frontend-serving behaviour.
+- Existing Cloud Build configuration files.
+- Frontend deployment workflow references.
+- Frontend-specific documentation.
+- Relevant tests.
+
+The existing backend must remain operational and connected.
+
+Do not refactor:
+
+- Backend APIs.
+- Database architecture.
+- Authentication infrastructure.
+- Tenant provisioning.
+- School provisioning.
+- Payment infrastructure.
+- Shared business logic.
+- Backend service identities.
+- Backend deployment architecture.
+
+Where the existing frontends consume backend services, preserve the current interfaces and integrations.
+
+---
+
+5. PHASE ONE — ESTABLISH THE FUNCTIONAL BASELINE
+
+Before editing, perform a read-only investigation.
+
+Confirm:
+
+- Repository identity.
+- Current branch and commit.
+- Working-tree status.
+- Existing application directories.
+- Existing frontend entrypoints.
+- Existing backend entrypoints.
+- Existing build scripts.
+- Existing Dockerfiles.
+- Existing Cloud Build configurations.
+- Existing GitHub workflows.
+- Existing deployment documentation.
+
+Do not commit directly to "main".
+
+Use a dedicated branch:
+
+"fix/siamese-frontend-separation"
+
+Inspect it before reuse if it already exists.
+
+Preserve unrelated changes.
+
+5.1 Curriculum Server baseline
+
+Inspect the entire existing application under:
+
+"apps/curriculum-server/"
+
+Record:
+
+- Application entrypoint.
+- Main application component.
+- Existing page and component hierarchy.
+- Existing routes.
+- Existing navigation.
+- Existing features.
+- Existing authentication interactions.
+- Existing API integrations.
+- Existing runtime configuration.
+- Existing assets.
+- Existing metadata.
+- Existing build output.
+- Existing health and readiness behaviour.
+
+5.2 Curriculum Flow baseline
+
+Perform the equivalent inspection under:
+
+"apps/curriculum-flow/"
+
+Record all existing functionality and integration points.
+
+5.3 Establish testable baseline
+
+Use the available existing tests and appropriate browser or sandbox validation to establish the current behaviour.
+
+Where possible, record:
+
+- Routes and pages that load.
+- Functional controls.
+- Forms and submissions.
+- Navigation behaviour.
+- Backend requests.
+- Authentication entry points.
+- Responsive behaviour.
+- Application identity and metadata.
+
+Do not claim that a behaviour has been verified unless it was actually tested.
+
+If the AI Studio sandbox is available, use the existing application versions as the reference baseline.
+
+Do not replace a satisfactory sandbox implementation with a newly generated one.
+
+---
+
+6. PHASE TWO — TRACE THE SIAMESE COUPLING
+
+Investigate exactly how the two existing individual applications relate to the old combined frontend.
+
+The purpose is to distinguish genuine application dependencies from obsolete structural coupling.
+
+Inspect, where they exist:
+
+- Root "index.html".
+- Root "src/main.tsx".
+- Root "src/App.tsx".
+- Root "src/services/domainRouter.ts".
+- Root Vite configuration.
+- "vite.server.config.ts".
+- "vite.flow.config.ts".
+- Root "package.json".
+- Application-specific package and build scripts.
+- Shared frontend libraries.
+- Shared TypeScript configuration.
+- Both application Dockerfiles.
+- Root "server.ts".
+- Existing frontend runtime servers.
+- Existing manifests and PWA files.
+- Existing Cloud Build configurations.
+
+Identify all dependencies between:
+
+1. The legacy combined frontend and Curriculum Server.
+2. The legacy combined frontend and Curriculum Flow.
+3. Curriculum Server and shared frontend libraries.
+4. Curriculum Flow and shared frontend libraries.
+5. Each frontend and the shared backend.
+6. Each frontend and its existing deployment configuration.
+
+Produce a dependency map.
+
+Classify each dependency as:
+
+- "LEGACY_ONLY"
+- "SERVER_REQUIRED"
+- "FLOW_REQUIRED"
+- "SHARED_REQUIRED"
+- "BACKEND_REQUIRED"
+- "DEPLOYMENT_REQUIRED"
+- "UNRESOLVED"
+
+Do not delete or alter a dependency until its classification is established.
+
+6.1 Separation objective
+
+The two individual applications must not require the legacy combined frontend to:
+
+- Start.
+- Render.
+- Resolve their application identity.
+- Load their routes.
+- Load their assets.
+- Communicate with the backend.
+- Build.
+- Package.
+- Run in production.
+
+If either individual application still depends on a root-level combined frontend entrypoint or routing mechanism, remove only that dependency.
+
+Do not replace functioning application components merely to achieve structural independence.
+
+---
+
+7. PHASE THREE — PRESERVE THE BACKEND RELATIONSHIP
+
+The two individual frontends must retain their existing working relationship with the backend.
+
+This is a preservation requirement.
+
+Inspect and record the current frontend-to-backend integration for both applications.
+
+Preserve:
+
+- Existing API base URLs and resolution rules.
+- Existing authentication mechanisms.
+- Existing request and response contracts.
+- Existing authorization handling.
+- Existing session handling.
+- Existing error handling.
+- Existing tenant and institution context.
+- Existing data-loading behaviour.
+- Existing backend integrations.
+
+Do not change backend API contracts to make the frontend separation easier.
+
+Do not duplicate backend business logic into either frontend.
+
+Do not create replacement API services.
+
+Do not change backend runtime identities or deployment configuration.
+
+7.1 Root server behaviour
+
+Inspect "server.ts" carefully.
+
+If the root server currently serves the legacy frontend through a root "dist/" directory or a catch-all route, retire that frontend-serving behaviour.
+
+However, preserve legitimate backend responsibilities.
+
+If the root server is the shared backend, it must continue to serve its existing APIs and required health/readiness endpoints.
+
+Do not break backend startup or its existing API routes.
+
+Do not introduce another frontend fallback.
+
+The removal of the legacy frontend must not disconnect either individual application from the backend.
+
+---
+
+8. PHASE FOUR — SURGICALLY RETIRE THE OLD COMBINED LANDING PAGE
+
+Once the two individual applications have been proven independent, retire the legacy combined frontend.
+
+Investigate:
+
+- Root "index.html".
+- Root "src/main.tsx".
+- Root "src/App.tsx".
+- Root domain router.
+- Root-only frontend components.
+- Root-only frontend assets.
+- Legacy navigation.
+- Legacy application shell.
+- Obsolete root manifests.
+- Obsolete root service workers.
+- Legacy frontend build scripts.
+- Legacy frontend deployment instructions.
+
+For every candidate, inspect imports, references, tests and active build dependencies.
+
+Classify each file:
+
+- "DELETE_SAFE"
+- "ARCHIVE"
+- "RETAIN_SHARED"
+- "RETAIN_ACTIVE"
+- "INVESTIGATE"
+
+8.1 Delete only what is genuinely obsolete
+
+Delete files only when they are:
+
+- Exclusively part of the retired combined frontend.
+- No longer imported or referenced by either individual application.
+- Not needed by the backend.
+- Not required by the existing build paths.
+- Not required by active tooling.
+
+Retain shared libraries and configuration.
+
+Archive historical material only when there is a genuine audit or rollback purpose.
+
+Do not archive executable deployment configurations inside active workflow directories.
+
+Git history should remain the primary record of source-code changes.
+
+8.2 Retire the combined application identity
+
+The old combined landing page must no longer be an active application entrypoint.
+
+It must not remain available as an accidental fallback when a domain or routing decision fails.
+
+Remove obsolete root-level domain-selection behaviour that selects between the two individual applications if that behaviour is no longer part of the independent architecture.
+
+However, do not remove domain configuration or backend routing that remains necessary to the two production applications.
+
+---
+
+9. PHASE FIVE — RETIRE THE OLD BUILD PATH AND TRANSFER DEPLOYMENT RESPONSIBILITY
+
+This is the deployment-mechanism migration.
+
+It does not involve creating a new deployment system.
+
+The old combined frontend build path must be retired.
+
+The two existing individual applications must become the exclusive frontend production build targets through their existing build configurations and documented GCP triggers.
+
+9.1 Trace the old deployment mechanism
+
+Identify the complete legacy path:
+
+Source entrypoint → build script → build configuration → Docker/buildpack mechanism → image publication → Cloud Run target.
+
+Determine exactly which parts of this path belong exclusively to the old combined frontend.
+
+Do not assume that all root-level tooling is obsolete.
+
+Preserve root-level dependency management and shared tooling where the individual applications still need them.
+
+9.2 Curriculum Server deployment path
+
+Verify the existing path:
+
+"apps/curriculum-server/" → existing Server Dockerfile → existing Server build configuration → existing Server image repository → existing "curriculum-server" Cloud Run service.
+
+Correct only the existing path's frontend dependencies where necessary.
+
+Preserve:
+
+- Existing build configuration.
+- Existing trigger arrangement.
+- Existing image repository.
+- Existing Cloud Run service.
+- Existing runtime identity.
+- Existing domain mapping.
+
+Do not create a replacement pipeline.
+
+9.3 Curriculum Flow deployment path
+
+Verify the existing path:
+
+"apps/curriculum-flow/" → existing Flow Dockerfile → existing Flow build configuration → existing Flow image repository → existing "curriculum-flow" Cloud Run service.
+
+Correct only the existing path's frontend dependencies where necessary.
+
+Preserve the same categories of existing infrastructure.
+
+Do not create a replacement pipeline.
+
+9.4 Independent deployment verification
+
+Prove that:
+
+- The Server application builds without using the legacy combined frontend.
+- The Flow application builds without using the legacy combined frontend.
+- A Server build cannot accidentally deploy the Flow frontend.
+- A Flow build cannot accidentally deploy the Server frontend.
+- Each existing trigger remains associated with its intended application.
+- Neither frontend depends on the legacy root build output.
+- The backend remains separate from both frontend builds.
+
+If the existing trigger's configuration path requires a GCP-side adjustment, document the exact adjustment without executing it.
+
+---
+
+10. PHASE SIX — PRESERVE IMMUTABLE RELEASE IDENTITY
+
+Inspect the existing release and image publication mechanism.
+
+Retain and strengthen its existing immutability guarantees where necessary.
+
+Do not create new registry infrastructure.
+
+Where supported by the existing deployment path:
+
+- Identify builds using the full source commit SHA.
+- Preserve the existing image repositories.
+- Resolve the published image digest.
+- Deploy using the verified digest.
+- Reject conflicting immutable commit tags.
+- Record source commit, build ID, application identity, image digest and deployed revision.
+
+Do not use mutable "latest" references as production release identities.
+
+Do not introduce a new deployment system to implement these checks.
+
+If an immutability requirement needs a GCP-side configuration change, document it separately. Do not modify live registry policies during this repository task.
+
+---
+
+11. PHASE SEVEN — REMOVE THE LEGACY FRONTEND'S DEPLOYMENT AUTHORITY
+
+Inspect all existing GitHub Actions workflows.
+
+Determine whether any workflow still builds or deploys the old combined frontend or independently deploys either frontend outside the existing GCP Cloud Build arrangement.
+
+Remove only obsolete frontend deployment capability.
+
+Do not create replacement workflows.
+
+Do not create new WIF infrastructure or credentials.
+
+Preserve useful validation and testing workflows.
+
+Do not disturb unrelated backend workflows.
+
+Cloud Build, using the existing documented triggers, remains the frontend production deployment authority.
+
+---
+
+12. PHASE EIGHT — PROVE THAT THE TWO APPLICATIONS STILL FUNCTION
+
+The most important acceptance requirement is preservation of the existing satisfactory functional state.
+
+Run independent verification for both applications.
+
+12.1 Curriculum Server
+
+Compare its behaviour before and after separation.
+
+Verify:
+
+- Existing landing page renders.
+- Existing application identity is correct.
+- Existing navigation works.
+- Existing routes load.
+- Existing feature components render.
+- Existing buttons and forms work.
+- Existing authentication entry points work.
+- Existing backend requests continue to function.
+- Existing metadata and assets load.
+- Existing responsive behaviour is preserved.
+- Existing runtime and health checks work.
+
+12.2 Curriculum Flow
+
+Run the same verification independently.
+
+12.3 Regression protection
+
+Do not accept a successful compilation as proof of functional preservation.
+
+Where browser automation or sandbox access is available, test the actual pages and key interactions.
+
+Compare the pre-separation and post-separation behaviour.
+
+Investigate every regression.
+
+Do not remove failing tests or weaken assertions to obtain a successful result.
+
+12.4 No unnecessary feature changes
+
+The expected feature-level diff should be zero unless a change is required to remove a legacy structural dependency.
+
+If a feature-level change is necessary:
+
+1. Identify the exact legacy dependency.
+2. Explain why the change is necessary.
+3. Keep the modification minimal.
+4. Demonstrate that the original behaviour remains intact.
+5. Include the change in the final report.
+
+---
+
+13. PHASE NINE — TEST THE FINAL SEPARATION
+
+Run the following checks:
+
+Structural independence
+
+- Both application entrypoints are independent.
+- Neither application imports the legacy combined application shell.
+- Neither application relies on root-level combined domain selection.
+- Neither application relies on the legacy root frontend output.
+
+Build independence
+
+- Server builds independently.
+- Flow builds independently.
+- Both use their existing build configurations.
+- Neither build produces the other application's frontend.
+
+Backend continuity
+
+- Existing API contracts remain intact.
+- Existing authentication and authorization integrations remain intact.
+- Backend startup and health checks remain intact.
+
+Legacy retirement
+
+- Old combined entrypoints are no longer active.
+- Old root frontend build behaviour is retired.
+- Old frontend fallback behaviour is removed.
+- Obsolete deployment instructions are updated.
+- No active frontend deployment path targets the old combined application.
+
+Deployment preservation
+
+- Existing build configurations are retained.
+- Existing trigger arrangements are reused.
+- Existing image destinations are retained.
+- Existing Cloud Run service targets are retained.
+- No new GCP infrastructure has been introduced.
+
+Report exact commands and results.
+
+If a test cannot be executed, state that explicitly.
+
+---
+
+14. PHASE TEN — DOCUMENT THE FINAL ARCHITECTURE
+
+Update the existing deployment documentation.
+
+Document:
+
+1. The former combined frontend architecture.
+2. The two existing individual frontend applications.
+3. Their independent entrypoints.
+4. Their retained shared dependencies.
+5. Their existing backend relationships.
+6. The retired legacy root frontend path.
+7. The existing independent Server build path.
+8. The existing independent Flow build path.
+9. The existing GCP trigger arrangements, to the extent verified.
+10. Any required GCP-side adjustment to an existing trigger.
+11. The verification evidence establishing functional preservation.
+
+Make clear that the separation did not involve feature redistribution or backend redesign.
+
+---
+
+15. STRICT IMPLEMENTATION ORDER
+
+Follow this order:
+
+1. Read-only repository inspection.
+2. Establish the existing functional baseline.
+3. Map legacy and standalone application dependencies.
+4. Map existing backend integrations.
+5. Trace the existing deployment paths and trigger documentation.
+6. Identify only the dependencies that prevent independent operation.
+7. Create or safely reuse the remediation branch.
+8. Remove the minimum necessary legacy structural coupling.
+9. Verify both individual applications independently.
+10. Retire the old combined landing-page entrypoints.
+11. Retire the obsolete root frontend build and serving path.
+12. Preserve and correct the two existing build configurations.
+13. Remove obsolete frontend deployment authority.
+14. Run regression, integration and independent build tests.
+15. Update documentation.
+16. Review the complete diff for unintended feature or backend changes.
+17. Provide the final evidence report.
+
+Do not reverse this order.
+
+Do not delete the old frontend before proving that both individual applications are independent.
+
+---
+
+16. FINAL REPORT
+
+Provide the following sections.
+
+A. Existing functional baseline
+
+Describe the existing Server and Flow applications and the evidence used to establish their satisfactory functional state.
+
+B. Siamese coupling discovered
+
+List the exact files and dependencies that connected the two applications to the legacy combined frontend.
+
+C. Separation performed
+
+Show the specific structural changes made to establish independent operation.
+
+D. Curriculum Server preservation
+
+Identify the existing features, functions, routes and backend integrations preserved and the tests performed.
+
+E. Curriculum Flow preservation
+
+Provide the equivalent evidence.
+
+F. Backend continuity
+
+Demonstrate that existing frontend-to-backend relationships were preserved.
+
+G. Legacy retirement
+
+List the exact legacy files deleted, archived or retained, with reasons.
+
+H. Deployment-mechanism migration
+
+Show the old deployment path and the two existing individual deployment paths.
+
+Identify the existing Cloud Build configurations and triggers where verified.
+
+Confirm that no new triggers or replacement infrastructure were created.
+
+I. Regression and build results
+
+List exact commands, pass/fail outcomes and limitations.
+
+J. Remaining GCP work
+
+Identify any necessary adjustments to existing triggers or deployment configurations that require separate live GCP approval.
+
+Do not execute these changes.
+
+K. Final verdict
+
+Choose one:
+
+- READY FOR CONTROLLED CUTOVER: Both existing applications are structurally independent, functionally preserved, and use their established deployment paths. Remaining work is limited to any documented live GCP adjustments and verification.
+- PARTIALLY READY: Separation is substantially complete, but specified tests or dependencies remain unresolved.
+- NOT READY: A functional regression, unresolved coupling, backend disruption or deployment-path ambiguity remains.
+
+---
+
+17. FINAL ACCEPTANCE CONDITIONS
+
+- [ ] Curriculum Server remains the same existing application and landing page.
+- [ ] Curriculum Flow remains the same existing application and landing page.
+- [ ] No new landing page has been created.
+- [ ] No feature redistribution has been performed.
+- [ ] No unnecessary feature or function has been rewritten.
+- [ ] Both applications retain their existing satisfactory functionality.
+- [ ] Both applications operate independently of the legacy combined frontend.
+- [ ] Both applications retain their existing backend relationships.
+- [ ] The legacy combined frontend is retired.
+- [ ] The old root frontend build path is retired.
+- [ ] Shared dependencies remain intact.
+- [ ] The two existing frontend build paths are independently usable.
+- [ ] Existing GCP Cloud Build triggers are reused.
+- [ ] No new triggers or replacement infrastructure have been created.
+- [ ] Existing image repositories, services, identities and domains are preserved.
+- [ ] GitHub Actions cannot bypass the existing Cloud Build frontend deployment authority.
+- [ ] Both applications pass independent regression and build validation.
+- [ ] No unauthorized live GCP changes have occurred.
+
+FINAL DIRECTIVE
+
+Treat this as a surgical Siamese separation, not an application redevelopment exercise.
+
+The two individual landing pages already exist and their functions are working satisfactorily. Protect that working state.
+
+Separate their structural and deployment dependencies from the old combined landing page. Preserve their backend relationships. Retire and archive the legacy combined frontend and its obsolete build path. Transfer production deployment responsibility to the two existing individual applications using the existing documented GCP infrastructure and triggers.
+
+Change only what is necessary to achieve independence. Preserve everything that is already working.

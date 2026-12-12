@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildSchoolInstanceUrl,
+  CANONICAL_LANDING_URLS,
   detectActiveApplication,
+  getCanonicalApplicationUrl,
+  getResolvedInstanceParam,
+  getValidatedInstanceReturnOrigin,
   isTenantSubdomainHostname,
-  PRODUCTION_DOMAINS
+  lockProductionApplicationIdentity,
+  parseValidatedOriginApp,
+  PRODUCTION_DOMAINS,
+  setActiveApplication
 } from './domainRouter';
 
 test('Standalone Curriculum Server build identity is immutable and never falls back to Curriculum Flow', () => {
@@ -95,7 +103,7 @@ test('Tenant subdomain helper distinguishes school subdomains from canonical Flo
   assert.equal(isTenantSubdomainHostname('curriculumserver.com.ng'), false);
 });
 
-test('Unified development mode preserves canonical domain precedence and local switching', () => {
+test('Canonical domain precedence and tenant previews work while legacy combined-shell switching is retired', () => {
   for (const host of PRODUCTION_DOMAINS.SERVER) {
     assert.equal(
       detectActiveApplication({
@@ -123,32 +131,124 @@ test('Unified development mode preserves canonical domain precedence and local s
     detectActiveApplication({
       buildIdentity: null,
       hostname: 'localhost',
-      search: '?app=server'
+      search: '?instance=greenfield'
     }),
-    'curriculum_server'
+    'instance_homepage'
   );
+  // Legacy combined-shell query, hash, and savedApp switching no longer switch localhost to Curriculum Server
   assert.equal(
     detectActiveApplication({
       buildIdentity: null,
       hostname: 'localhost',
-      search: '?app=flow'
+      search: '?app=server',
+      hash: '#/control-plane',
+      savedApp: 'curriculum_server'
     }),
     'curriculum_flow'
   );
+});
+
+test('Bidirectional cross-application setActiveApplication always navigates to canonical HTTPS landing URLs', () => {
+  assert.equal(getCanonicalApplicationUrl('curriculum_server'), 'https://curriculumserver.com.ng/');
+  assert.equal(getCanonicalApplicationUrl('curriculum_flow'), 'https://curriculumflow.com.ng/');
+
+  const previousWindow = (globalThis as any).window;
+  const previousIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
+
+  const runWithMockWindow = (hostname: string, href: string, fn: () => void) => {
+    const assigned: string[] = [];
+    (globalThis as any).window = {
+      location: {
+        hostname,
+        href,
+        assign: (url: string) => assigned.push(url)
+      },
+      history: { pushState: () => {} },
+      dispatchEvent: () => {},
+      scrollTo: () => {}
+    };
+    fn();
+    return assigned;
+  };
+
+  try {
+    // Direction 1: Curriculum Server -> Curriculum Flow (canonical domain, www, Cloud Run URL, localhost)
+    lockProductionApplicationIdentity('curriculum_server');
+    for (const [host, href] of [
+      ['curriculumserver.com.ng', 'https://curriculumserver.com.ng/'],
+      ['www.curriculumserver.com.ng', 'https://www.curriculumserver.com.ng/'],
+      ['curriculum-server-abc123-ew.a.run.app', 'https://curriculum-server-abc123-ew.a.run.app/'],
+      ['localhost', 'http://localhost:3000/']
+    ]) {
+      const assigned = runWithMockWindow(host, href, () => {
+        setActiveApplication('curriculum_flow');
+      });
+      assert.deepEqual(
+        assigned,
+        [CANONICAL_LANDING_URLS.FLOW],
+        `Expected Curriculum Server on ${host} to navigate to ${CANONICAL_LANDING_URLS.FLOW}`
+      );
+    }
+
+    // Direction 2: Curriculum Flow -> Curriculum Server (canonical domain, www, tenant subdomain, Cloud Run URL, localhost)
+    lockProductionApplicationIdentity('curriculum_flow');
+    for (const [host, href] of [
+      ['curriculumflow.com.ng', 'https://curriculumflow.com.ng/'],
+      ['www.curriculumflow.com.ng', 'https://www.curriculumflow.com.ng/'],
+      ['greenfield.curriculumflow.com.ng', 'https://greenfield.curriculumflow.com.ng/'],
+      ['curriculum-flow-xyz789-ew.a.run.app', 'https://curriculum-flow-xyz789-ew.a.run.app/'],
+      ['localhost', 'http://localhost:3002/']
+    ]) {
+      const assigned = runWithMockWindow(host, href, () => {
+        setActiveApplication('curriculum_server');
+      });
+      assert.deepEqual(
+        assigned,
+        [CANONICAL_LANDING_URLS.SERVER],
+        `Expected Curriculum Flow on ${host} to navigate to ${CANONICAL_LANDING_URLS.SERVER}`
+      );
+    }
+  } finally {
+    (globalThis as any).window = previousWindow;
+    globalThis.__CURRICULUM_APP_IDENTITY__ = previousIdentity;
+  }
+});
+
+test('Canonical Curriculum Flow hosts resolve explicit shared school-instance queries and validate return origins strictly', () => {
   assert.equal(
     detectActiveApplication({
-      buildIdentity: null,
-      hostname: 'localhost',
-      search: '?instance=greenfield'
+      buildIdentity: 'curriculum_flow',
+      hostname: 'curriculumflow.com.ng',
+      search: '?app=instance&instance=tenant-greenfield-01&from=curriculum_server'
     }),
     'instance_homepage'
   );
   assert.equal(
     detectActiveApplication({
       buildIdentity: null,
-      hostname: 'localhost',
-      savedApp: 'curriculum_server'
+      hostname: 'curriculumflow.com.ng',
+      search: '?app=instance&instance=tenant-apex-01&from=curriculum_flow'
     }),
+    'instance_homepage'
+  );
+  assert.equal(
+    buildSchoolInstanceUrl('tenant-greenfield-01', 'curriculum_server'),
+    'https://curriculumflow.com.ng/?app=instance&instance=tenant-greenfield-01&from=curriculum_server'
+  );
+  assert.equal(
+    getResolvedInstanceParam('?app=instance&instance=tenant-greenfield-01&from=curriculum_server', 'curriculumflow.com.ng'),
+    'tenant-greenfield-01'
+  );
+  assert.equal(parseValidatedOriginApp('curriculum_server'), 'curriculum_server');
+  assert.equal(parseValidatedOriginApp('curriculum_flow'), 'curriculum_flow');
+  assert.equal(parseValidatedOriginApp('https://evil.example'), null);
+  assert.equal(
+    getValidatedInstanceReturnOrigin('?app=instance&instance=tenant-greenfield-01&from=curriculum_server'),
     'curriculum_server'
   );
+  assert.equal(
+    getValidatedInstanceReturnOrigin('?app=instance&instance=tenant-greenfield-01&from=https://evil.example'),
+    null
+  );
 });
+

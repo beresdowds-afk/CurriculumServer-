@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { LandingFooter } from './LandingFooter';
 import { homepageClient } from '../services/homepageClient';
+import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
 import type { LandingFooterConfig } from '../types/homepageEngine';
 
 interface CurriculumServerPublicHomeProps {
@@ -219,6 +220,8 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                 <button
                   type="button"
                   onClick={onExploreFlow}
+                  data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                  title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
                   className="px-6 py-3.5 text-base font-semibold bg-indigo-950/60 hover:bg-indigo-900/80 border border-indigo-700/70 text-indigo-300 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <GraduationCap className="w-4 h-4" />
@@ -348,8 +351,11 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </p>
             </div>
             <button
+              type="button"
               onClick={onExploreFlow}
-              className="self-start md:self-auto px-4 py-2.5 text-sm font-semibold bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/80 text-indigo-300 rounded-xl transition-all flex items-center gap-2"
+              data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+              title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
+              className="self-start md:self-auto px-4 py-2.5 text-sm font-semibold bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/80 text-indigo-300 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
             >
               <span>Explore Curriculum Flow</span>
               <ExternalLink className="w-4 h-4" />
@@ -374,7 +380,13 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </p>
               <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
                 <span>Docker Image: v1.4.0-stable</span>
-                <button onClick={onExploreFlow} className="text-indigo-400 font-bold hover:underline flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onExploreFlow}
+                  data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+                  title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
+                  className="text-indigo-400 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                >
                   <span>View Details</span>
                   <ArrowRight className="w-3 h-3" />
                 </button>
@@ -810,8 +822,11 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={onExploreFlow}
-              className="px-8 py-3.5 text-base font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl transition-all"
+              data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
+              title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
+              className="px-8 py-3.5 text-base font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl transition-all cursor-pointer"
             >
               Experience Curriculum Flow
             </button>

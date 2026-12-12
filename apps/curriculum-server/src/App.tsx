@@ -566,6 +566,10 @@ export const CurriculumServerApp: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleExploreFlowPublicHome = () => {
+    setActiveApplication('curriculum_flow');
+  };
+
   const handleSwitchToFlow = async () => {
     if (adminSession?.authenticated && adminSession.administrator?.canAccessCurriculumFlow) {
       const isProdServerHost =
@@ -643,7 +647,7 @@ export const CurriculumServerApp: React.FC = () => {
       <div className="relative w-full min-h-screen bg-[#070A0F]">
         <CurriculumServerPublicHome
           onGetStarted={() => setIsUniversalWizardOpen(true)}
-          onExploreFlow={handleSwitchToFlow}
+          onExploreFlow={handleExploreFlowPublicHome}
           onOpenControlPlaneLogin={() => handleOpenControlPlaneTab('platform_overview')}
           onOpenCustomerPortalLogin={() => handleOpenControlPlaneTab('customer_portal')}
           onNavigateToConsole={() => handleOpenControlPlaneTab('platform_overview')}
@@ -872,7 +876,9 @@ export const CurriculumServerApp: React.FC = () => {
                 actorRole="super_admin"
                 actorEmail={authenticatedAdminEmail}
                 onEnterWorkspace={handleSwitchToFlow}
-                onPreviewInstance={(instanceId) => setActiveApplication('instance_homepage', instanceId)}
+                onPreviewInstance={(instanceId) =>
+                  setActiveApplication('instance_homepage', instanceId, { originApp: 'curriculum_server' })
+                }
               />
             )}
 

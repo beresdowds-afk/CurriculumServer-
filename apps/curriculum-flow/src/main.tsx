@@ -2,8 +2,12 @@ import React, { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   detectActiveApplication,
+  getResolvedInstanceParam,
+  getValidatedInstanceReturnOrigin,
   lockProductionApplicationIdentity,
-  setActiveApplication
+  parseValidatedOriginApp,
+  setActiveApplication,
+  type SchoolInstanceOriginApp
 } from '../../../src/services/domainRouter';
 import { InstanceHomepageContainer } from '../../../src/components/InstanceHomepageContainer';
 import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
@@ -25,17 +29,29 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
   const [mode, setMode] = useState<'curriculum_flow' | 'instance_homepage'>(() =>
     detectActiveApplication() === 'instance_homepage' ? 'instance_homepage' : 'curriculum_flow'
   );
+  const [activeInstanceId, setActiveInstanceId] = useState<string>(() => getResolvedInstanceParam());
+  const [instanceOriginApp, setInstanceOriginApp] = useState<SchoolInstanceOriginApp | null>(() =>
+    getValidatedInstanceReturnOrigin()
+  );
 
   useEffect(() => {
     const syncMode = () => {
       const detected = detectActiveApplication();
       setMode(detected === 'instance_homepage' ? 'instance_homepage' : 'curriculum_flow');
+      if (detected === 'instance_homepage') {
+        setActiveInstanceId(getResolvedInstanceParam());
+        setInstanceOriginApp(getValidatedInstanceReturnOrigin());
+      }
     };
 
     const handleSwitch = (event: Event) => {
-      const detail = (event as CustomEvent<{ app?: string }>).detail;
+      const detail = (event as CustomEvent<{ app?: string; instanceId?: string; originApp?: string | null }>).detail;
       if (detail?.app === 'instance_homepage') {
         setMode('instance_homepage');
+        setActiveInstanceId(detail.instanceId || getResolvedInstanceParam());
+        setInstanceOriginApp(
+          parseValidatedOriginApp(detail.originApp) ?? getValidatedInstanceReturnOrigin()
+        );
       } else if (detail?.app === 'curriculum_flow') {
         setMode('curriculum_flow');
       }
@@ -62,6 +78,8 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
   if (mode === 'instance_homepage') {
     return (
       <InstanceHomepageContainer
+        initialInstanceId={activeInstanceId}
+        originApp={instanceOriginApp}
         onNavigateToFlowWorkspace={() => {
           setMode('curriculum_flow');
           setActiveApplication('curriculum_flow');

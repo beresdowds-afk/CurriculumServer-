@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CurriculumFlowSidebar, FlowNavTab } from './components/CurriculumFlowSidebar';
 import { CurriculumFlowHeader } from './components/CurriculumFlowHeader';
-import { setActiveApplication } from '../../../src/services/domainRouter';
+import { getResolvedInstanceParam, setActiveApplication } from '../../../src/services/domainRouter';
 
 // School ERP Modular Tab Components
 import { CommandCenterTab } from '../../../src/components/CommandCenterTab';
@@ -370,6 +370,11 @@ const handleHash = () => {
     setActiveApplication('curriculum_server');
   };
 
+  const handlePreviewSchoolInstance = (targetInstanceId?: string) => {
+    const resolvedId = (targetInstanceId || instanceId || getResolvedInstanceParam()).trim();
+    setActiveApplication('instance_homepage', resolvedId, { originApp: 'curriculum_flow' });
+  };
+
   const handleOpenFlowAdminConsole = () => {
     setViewMode('flow_admin');
     window.location.hash = '#/flow_admin';
@@ -514,6 +519,7 @@ const handleHash = () => {
           onSwitchToServerApp={handleSwitchToServer}
           onOpenFlowAdminConsole={handleOpenFlowAdminConsole}
           onViewPublicHomepage={handleViewPublicHomepage}
+          onPreviewSchoolInstance={() => handlePreviewSchoolInstance()}
           schoolName={schoolBrand.schoolName}
           onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           isSidebarCollapsed={isSidebarCollapsed}
@@ -758,10 +764,11 @@ const handleHash = () => {
 
             {activeTab === 'landing_page_manager' && (
               <SchoolLandingGovernanceTab
-                instanceId={instanceId || 'tenant-apex-01'}
+                instanceId={instanceId || getResolvedInstanceParam()}
                 schoolName={schoolBrand.schoolName}
                 currentUser={currentUser}
                 onEnterWorkspace={() => setActiveTab('command_center')}
+                onPreviewInstance={handlePreviewSchoolInstance}
               />
             )}
 

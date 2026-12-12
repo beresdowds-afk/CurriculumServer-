@@ -171,6 +171,29 @@ export function createCurriculumServerApp(options: StandaloneServerOptions = {})
     });
   }
 
+  // Conservative retirement handler for the retired legacy combined-app service worker (/sw.js).
+  // Runs only if no app-specific /sw.js exists in staticDir (express.static takes precedence).
+  // Returns valid JavaScript (never text/html SPA fallback) so browsers that previously registered
+  // the monolithic /sw.js cleanly evict ONLY the retired legacy caches and unregister it.
+  app.get('/sw.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.status(200).send(
+      [
+        "const LEGACY_COMBINED_CACHES = ['curriculumflow-cache-v1', 'curriculum-platform-cache-v2'];",
+        "self.addEventListener('install', () => { self.skipWaiting(); });",
+        "self.addEventListener('activate', (event) => {",
+        '  event.waitUntil(',
+        '    Promise.all([',
+        '      caches.keys().then((keys) => Promise.all(keys.filter((k) => LEGACY_COMBINED_CACHES.includes(k)).map((k) => caches.delete(k)))),',
+        '      self.registration.unregister()',
+        '    ])',
+        '  );',
+        '});'
+      ].join('\n')
+    );
+  });
+
   // SPA fallback for client-side routing (serves ONLY dist/server-app/index.html)
   app.get('*', (_req, res) => {
     if (!fs.existsSync(indexHtmlPath)) {

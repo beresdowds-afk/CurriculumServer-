@@ -8,7 +8,8 @@ import {
   Server,
   BookOpen,
   Calendar,
-  Menu
+  Menu,
+  ExternalLink
 } from 'lucide-react';
 import { UserProfile, UserRole } from '@/src/types';
 import { MOCK_USERS } from '@/src/data/curriculumFlowData';
@@ -19,6 +20,7 @@ interface CurriculumFlowHeaderProps {
   onSwitchToServerApp: () => void;
   onOpenFlowAdminConsole?: () => void;
   onViewPublicHomepage?: () => void;
+  onPreviewSchoolInstance?: () => void;
   schoolName: string;
   onToggleSidebar?: () => void;
   isSidebarCollapsed?: boolean;
@@ -30,6 +32,7 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
   onSwitchToServerApp,
   onOpenFlowAdminConsole,
   onViewPublicHomepage,
+  onPreviewSchoolInstance,
   schoolName,
   onToggleSidebar,
   isSidebarCollapsed
@@ -58,6 +61,18 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
 
       {/* Right Controls: Role Switcher, Notifications, App Switcher */}
       <div className="flex items-center gap-3">
+        {onPreviewSchoolInstance && (
+          <button
+            type="button"
+            onClick={onPreviewSchoolInstance}
+            className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800/70 text-xs font-bold text-indigo-700 dark:text-indigo-300 hidden md:inline-flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+            title="View School-Instance Branded Homepage"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>School Homepage</span>
+          </button>
+        )}
+
         {onViewPublicHomepage && (
           <button
             onClick={onViewPublicHomepage}

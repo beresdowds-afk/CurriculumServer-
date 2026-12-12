@@ -9,12 +9,12 @@
     "deploymentTier": "dedicated_cloud_run_service",
     "versionManifest": {
       "applicationVersion": "v3.2.0",
-      "deploymentVersion": "dep_rollback_1796982894403",
+      "deploymentVersion": "dep_rollback_1797062666018",
       "databaseSchemaVersion": "pg_schema_v14_2",
       "architectureProfileVersion": 2,
       "featureVersion": "feat_v2.4",
-      "releaseDate": "2026-12-11T09:54:54.403Z",
-      "changelogNotes": "Rolled back to snapshot snap_rollback_inst_greenwood_002_1796982894402 (v3.2.0) by Automated Test Runner"
+      "releaseDate": "2026-12-12T08:04:26.018Z",
+      "changelogNotes": "Rolled back to snapshot snap_rollback_inst_greenwood_002_1797062666016 (v3.2.0) by Automated Test Runner"
     },
     "resources": {
       "cpuCores": 2,
@@ -68,9 +68,93 @@
     "monthlyPriceNGN": 180000,
     "activeStudents": 1200,
     "createdAt": "2025-03-01T09:00:00Z",
-    "updatedAt": "2026-12-11T09:54:54.416Z",
-    "lastStateTransitionAt": "2026-12-11T09:54:54.416Z",
+    "updatedAt": "2026-12-12T08:04:26.021Z",
+    "lastStateTransitionAt": "2026-12-12T08:04:26.021Z",
     "history": [
+      {
+        "timestamp": "2026-12-12T08:04:26.021Z",
+        "fromState": "migration_pending",
+        "toState": "active",
+        "actor": "Test Runner",
+        "reason": "Cleaned up migration test state"
+      },
+      {
+        "timestamp": "2026-12-12T08:04:26.020Z",
+        "fromState": "active",
+        "toState": "migration_pending",
+        "actor": "Solutions Architect Test Runner",
+        "reason": "Architecture migration scheduled to dedicated_gcp_project"
+      },
+      {
+        "timestamp": "2026-12-12T08:04:26.011Z",
+        "fromState": "degraded",
+        "toState": "active",
+        "actor": "Automated Test Runner",
+        "reason": "Reverted after test"
+      },
+      {
+        "timestamp": "2026-12-12T08:04:26.005Z",
+        "fromState": "active",
+        "toState": "degraded",
+        "actor": "Automated Test Runner",
+        "reason": "Test degradation"
+      },
+      {
+        "timestamp": "2026-12-12T08:01:45.500Z",
+        "fromState": "migration_pending",
+        "toState": "active",
+        "actor": "Test Runner",
+        "reason": "Cleaned up migration test state"
+      },
+      {
+        "timestamp": "2026-12-12T08:01:45.499Z",
+        "fromState": "active",
+        "toState": "migration_pending",
+        "actor": "Solutions Architect Test Runner",
+        "reason": "Architecture migration scheduled to dedicated_gcp_project"
+      },
+      {
+        "timestamp": "2026-12-12T08:01:45.493Z",
+        "fromState": "degraded",
+        "toState": "active",
+        "actor": "Automated Test Runner",
+        "reason": "Reverted after test"
+      },
+      {
+        "timestamp": "2026-12-12T08:01:45.488Z",
+        "fromState": "active",
+        "toState": "degraded",
+        "actor": "Automated Test Runner",
+        "reason": "Test degradation"
+      },
+      {
+        "timestamp": "2026-12-12T07:59:09.951Z",
+        "fromState": "migration_pending",
+        "toState": "active",
+        "actor": "Test Runner",
+        "reason": "Cleaned up migration test state"
+      },
+      {
+        "timestamp": "2026-12-12T07:59:09.949Z",
+        "fromState": "active",
+        "toState": "migration_pending",
+        "actor": "Solutions Architect Test Runner",
+        "reason": "Architecture migration scheduled to dedicated_gcp_project"
+      },
+      {
+        "timestamp": "2026-12-12T07:59:09.942Z",
+        "fromState": "degraded",
+        "toState": "active",
+        "actor": "Automated Test Runner",
+        "reason": "Reverted after test"
+      },
+      {
+        "timestamp": "2026-12-12T07:59:09.936Z",
+        "fromState": "active",
+        "toState": "degraded",
+        "actor": "Automated Test Runner",
+        "reason": "Test degradation"
+      },
       {
         "timestamp": "2026-12-11T09:54:54.416Z",
         "fromState": "migration_pending",
@@ -1012,7 +1096,7 @@
     ],
     "previousLifecycleState": "migration_pending",
     "stateTransitionReason": "Cleaned up migration test state",
-    "activeMigrationId": "mig_inst_greenwood_002_1796982894414"
+    "activeMigrationId": "mig_inst_greenwood_002_1797062666019"
   },
   {
     "instanceId": "inst_leadway_enterprise_001",

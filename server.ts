@@ -8726,35 +8726,40 @@ async function startServer() {
       getCmagRouters().getDeliveryEngine().startWorker(buildCmagSystemWorkerPrincipal());
     }
   }
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { 
+  // Production unified-backend operates strictly as an API service (legacy combined root frontend retired).
+  // In non-production local/sandbox preview, mount ONLY the standalone Curriculum Server application
+  // (apps/curriculum-server via vite.server.config.ts) as the default preview while preserving /api/*.
+  if (process.env.NODE_ENV !== 'production' && process.env.UNIFIED_BACKEND_API_ONLY !== 'true') {
+    const { createServer: createStandaloneServerPreview } = await import('vite');
+    const vite = await createStandaloneServerPreview({
+      configFile: path.resolve(process.cwd(), 'vite.server.config.ts'),
+      server: {
         middlewareMode: true,
-        hmr: false
+        hmr: false,
+        fs: {
+          allow: [process.cwd()]
+        }
       },
-      appType: 'spa',
+      appType: 'spa'
+    });
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (!req.path.startsWith('/api') && req.path !== '/healthz' && req.path !== '/livez' && req.path !== '/readyz') {
+        res.setHeader('X-Curriculum-App', 'curriculum_server');
+      }
+      next();
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    const indexHtmlPath = path.join(distPath, 'index.html');
-    if (process.env.UNIFIED_BACKEND_API_ONLY !== 'true' && fs.existsSync(indexHtmlPath)) {
-      app.use(express.static(distPath));
-      app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(indexHtmlPath);
+    app.get('/', (_req: Request, res: Response) => {
+      res.status(200).json({
+        status: 'alive',
+        service: process.env.K_SERVICE || 'unified-backend',
+        runtime: 'unified-backend',
+        mode: 'api_only',
+        commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
+        timestamp: new Date().toISOString()
       });
-    } else {
-      app.get('/', (_req: Request, res: Response) => {
-        res.status(200).json({
-          status: 'alive',
-          service: process.env.K_SERVICE || 'unified-backend',
-          runtime: 'unified-backend',
-          commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
-          timestamp: new Date().toISOString()
-        });
-      });
-    }
+    });
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

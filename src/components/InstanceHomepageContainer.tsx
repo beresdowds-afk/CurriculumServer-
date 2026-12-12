@@ -1,18 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { HomepageConfiguration, ProvisionedInstanceSummary } from '../types/homepageEngine';
 import { InstanceBrandedHomepage } from './InstanceBrandedHomepage';
 import { HomepageVisualEditor } from './HomepageVisualEditor';
 import { LandingPageGeneratorPanel } from './LandingPageGeneratorPanel';
 import { homepageClient, getLocalProprietorDoublesAsPrincipal } from '../services/homepageClient';
-import { getResolvedInstanceParam, setActiveApplication } from '../services/domainRouter';
+import {
+  CANONICAL_LANDING_URLS,
+  getResolvedInstanceParam,
+  getValidatedInstanceReturnOrigin,
+  parseValidatedOriginApp,
+  setActiveApplication,
+  type SchoolInstanceOriginApp
+} from '../services/domainRouter';
 import { INITIAL_PROVISIONED_TENANTS, INITIAL_CLONED_TENANTS } from '../mockCurriculumServerData';
-import { School, Sparkles, ChevronDown, Layout, X } from 'lucide-react';
+import { School, Sparkles, ChevronDown, Layout, X, ArrowLeft } from 'lucide-react';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { evaluateSchoolHomepageAccess, isSuperAdminRole } from '../utils/homepageAccessPolicy';
 
 interface InstanceHomepageContainerProps {
   initialInstanceId?: string;
+  originApp?: SchoolInstanceOriginApp | null;
   onNavigateToFlowWorkspace?: () => void;
+  onReturnToServer?: () => void;
   initialGeneratorOpen?: boolean;
   actorRole?: string;
   actorEmail?: string;
@@ -22,7 +31,9 @@ interface InstanceHomepageContainerProps {
 
 export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps> = ({
   initialInstanceId,
+  originApp,
   onNavigateToFlowWorkspace,
+  onReturnToServer,
   initialGeneratorOpen = false,
   actorRole: propActorRole,
   actorEmail: propActorEmail,
@@ -32,6 +43,11 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
   const [currentInstanceId, setCurrentInstanceId] = useState<string>(
     initialInstanceId || getResolvedInstanceParam()
   );
+  const resolvedOriginApp: SchoolInstanceOriginApp =
+    parseValidatedOriginApp(originApp) ??
+    getValidatedInstanceReturnOrigin() ??
+    'curriculum_flow';
+  const loadRequestSeqRef = useRef(0);
   const schoolSession = unifiedApiClient.getSchoolFlowSession();
   const controlSession = unifiedApiClient.getControlPlaneSession();
   const effectiveActorRole = propActorRole || schoolSession?.role || controlSession?.role || 'guest';
@@ -81,38 +97,53 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
   });
 
   useEffect(() => {
+    if (initialInstanceId && initialInstanceId !== currentInstanceId) {
+      setCurrentInstanceId(initialInstanceId);
+    }
+  }, [initialInstanceId]);
+
+  useEffect(() => {
+    if (!canOpenGenerator) return;
     void homepageClient.getProvisionedInstances().then(list => {
       if (list.length > 0) {
         setAvailableInstances(list);
       }
     });
-  }, []);
+  }, [canOpenGenerator]);
 
   useEffect(() => {
-    loadHomepage(currentInstanceId);
+    void loadHomepage(currentInstanceId);
   }, [currentInstanceId]);
 
   const loadHomepage = async (id: string) => {
+    const requestSeq = ++loadRequestSeqRef.current;
     setLoading(true);
     setError(null);
+    // Clear previous instance branding immediately so stale tenant data never leaks across switches
+    setConfig(null);
     try {
       const data = await homepageClient.getPublicHomepage(id);
+      if (requestSeq !== loadRequestSeqRef.current) return;
       if (data) {
         setConfig(data);
       } else {
-        setError(`No published homepage found for '${id}'. Please verify domain configuration.`);
+        setError(`No published homepage found for '${id}'. Please verify domain configuration or instance access.`);
       }
     } catch (err: any) {
+      if (requestSeq !== loadRequestSeqRef.current) return;
       setError(err.message || 'Failed to load instance homepage');
     } finally {
-      setLoading(false);
+      if (requestSeq === loadRequestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleSwitchInstance = (newInstanceId: string) => {
+    if (!canOpenGenerator) return;
     setCurrentInstanceId(newInstanceId);
     setInstanceMenuOpen(false);
-    setActiveApplication('instance_homepage', newInstanceId);
+    setActiveApplication('instance_homepage', newInstanceId, { originApp: resolvedOriginApp });
   };
 
   const handleEnterWorkspace = () => {
@@ -120,6 +151,22 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
       onNavigateToFlowWorkspace();
     } else {
       setActiveApplication('curriculum_flow');
+    }
+  };
+
+  const handleReturnToServer = () => {
+    if (onReturnToServer) {
+      onReturnToServer();
+    } else {
+      setActiveApplication('curriculum_server');
+    }
+  };
+
+  const handleReturnToOrigin = () => {
+    if (resolvedOriginApp === 'curriculum_server') {
+      handleReturnToServer();
+    } else {
+      handleEnterWorkspace();
     }
   };
 
@@ -143,19 +190,43 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
           </div>
           <h2 className="text-lg font-bold text-white">Instance Domain Resolution Error</h2>
           <p className="text-xs text-slate-400">{error || 'Configuration could not be loaded.'}</p>
-          <div className="pt-2 flex items-center justify-center gap-3">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <button
-              onClick={() => handleSwitchInstance('tenant-apex-01')}
-              className="px-4 py-2 bg-emerald-600 text-white font-bold text-xs rounded-xl"
+              type="button"
+              onClick={handleReturnToOrigin}
+              data-return-destination={
+                resolvedOriginApp === 'curriculum_server'
+                  ? CANONICAL_LANDING_URLS.SERVER
+                  : CANONICAL_LANDING_URLS.FLOW
+              }
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer inline-flex items-center gap-1.5"
             >
-              Load Apex College Default
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>
+                {resolvedOriginApp === 'curriculum_server'
+                  ? 'Return to Curriculum Server'
+                  : 'Return to Curriculum Flow'}
+              </span>
             </button>
-            <button
-              onClick={() => setActiveApplication('curriculum_server')}
-              className="px-4 py-2 bg-slate-800 text-slate-300 text-xs rounded-xl"
-            >
-              Back to SaaS Control Plane
-            </button>
+            {resolvedOriginApp === 'curriculum_server' ? (
+              <button
+                type="button"
+                onClick={handleEnterWorkspace}
+                data-return-destination={CANONICAL_LANDING_URLS.FLOW}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl cursor-pointer"
+              >
+                Open Curriculum Flow
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleReturnToServer}
+                data-return-destination={CANONICAL_LANDING_URLS.SERVER}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl cursor-pointer"
+              >
+                Curriculum Server
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -164,40 +235,72 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
 
   return (
     <div className="relative min-h-screen">
-      {/* Instance Switcher & Landing Page Generator Bar */}
+      {/* Instance Context, Return Navigation & Authorized Governance Bar */}
       <div className="bg-[#0B0F17] border-b border-slate-800 px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase font-bold text-slate-500">Resolved Instance:</span>
-          <div className="relative">
-            <button
-              onClick={() => setInstanceMenuOpen(!instanceMenuOpen)}
-              className="flex items-center gap-1.5 font-bold text-white hover:text-emerald-400 transition-colors"
-            >
-              <span>{config.branding.institutionName}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-            </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleReturnToOrigin}
+            data-return-origin={resolvedOriginApp}
+            data-return-destination={
+              resolvedOriginApp === 'curriculum_server'
+                ? CANONICAL_LANDING_URLS.SERVER
+                : CANONICAL_LANDING_URLS.FLOW
+            }
+            title={
+              resolvedOriginApp === 'curriculum_server'
+                ? `Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`
+                : `Return to Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white font-semibold transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-emerald-400" />
+            <span>
+              {resolvedOriginApp === 'curriculum_server'
+                ? 'Return to Curriculum Server'
+                : 'Return to Curriculum Flow'}
+            </span>
+          </button>
 
-            {instanceMenuOpen && (
-              <div className="absolute top-full left-0 mt-1 w-80 max-h-96 overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 p-1.5 space-y-1">
-                {availableInstances.map(inst => (
-                  <button
-                    key={inst.instanceId}
-                    onClick={() => handleSwitchInstance(inst.instanceId)}
-                    className={`w-full text-left p-2 rounded-lg text-xs transition-all flex items-center justify-between ${
-                      currentInstanceId === inst.instanceId 
-                        ? 'bg-emerald-950 text-emerald-300 font-bold' 
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{inst.institutionName}</p>
-                      <p className="text-[10px] text-slate-400 truncate">
-                        {inst.domain || inst.schoolSlug} · {inst.templateId.replace(/_/g, ' ')}
-                      </p>
-                    </div>
-                  </button>
-                ))}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] uppercase font-bold text-slate-500">Resolved Instance:</span>
+            {canOpenGenerator ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setInstanceMenuOpen(!instanceMenuOpen)}
+                  className="flex items-center gap-1.5 font-bold text-white hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  <span>{config.branding.institutionName}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+
+                {instanceMenuOpen && (
+                  <div className="absolute top-full left-0 mt-1 w-80 max-h-96 overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 p-1.5 space-y-1">
+                    {availableInstances.map(inst => (
+                      <button
+                        type="button"
+                        key={inst.instanceId}
+                        onClick={() => handleSwitchInstance(inst.instanceId)}
+                        className={`w-full text-left p-2 rounded-lg text-xs transition-all flex items-center justify-between cursor-pointer ${
+                          currentInstanceId === inst.instanceId
+                            ? 'bg-emerald-950 text-emerald-300 font-bold'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">{inst.institutionName}</p>
+                          <p className="text-[10px] text-slate-400 truncate">
+                            {inst.domain || inst.schoolSlug} · {inst.templateId.replace(/_/g, ' ')}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
+            ) : (
+              <span className="font-bold text-white">{config.branding.institutionName}</span>
             )}
           </div>
         </div>

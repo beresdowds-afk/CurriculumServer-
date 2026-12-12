@@ -149,69 +149,88 @@ test('Blocker 1 & 2: CI and PostgreSQL provisioning workflows enforce npm ci, 10
   assert.match(pgScript, /migrations_applied_count >= 81/);
 });
 
-test('Blocker 3 & 5: Cross-workflow consistency across Curriculum Server, Curriculum Flow, and Unified Backend pipelines', () => {
-  const pipelines = [
+test('Blocker 3 & 5: Cross-pipeline consistency across Cloud Build frontends and Unified Backend WIF pipeline', () => {
+  const frontendValidationWorkflows = [
     {
       file: '.github/workflows/deploy-curriculum-server.yml',
       service: 'curriculum-server',
       runtimeSa: `cs-frontend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`,
       dockerfile: 'apps/curriculum-server/Dockerfile',
-      imageUri: `${EXPECTED_AR_PREFIX}curriculum-server`,
-      concurrencyGroup: 'deploy-curriculum-server-${{ github.ref }}'
+      concurrencyGroup: 'validate-curriculum-server-${{ github.ref }}'
     },
     {
       file: '.github/workflows/deploy-curriculum-flow.yml',
       service: 'curriculum-flow',
       runtimeSa: `cf-frontend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`,
       dockerfile: 'apps/curriculum-flow/Dockerfile',
-      imageUri: `${EXPECTED_AR_PREFIX}curriculum-flow`,
-      concurrencyGroup: 'deploy-curriculum-flow-${{ github.ref }}'
-    },
-    {
-      file: '.github/workflows/deploy-unified-backend.yml',
-      service: 'unified-backend',
-      runtimeSa: `backend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`,
-      dockerfile: 'apps/unified-backend/Dockerfile',
-      imageUri: `${EXPECTED_AR_PREFIX}unified-backend`,
-      concurrencyGroup: 'deploy-unified-backend-${{ github.ref }}'
+      concurrencyGroup: 'validate-curriculum-flow-${{ github.ref }}'
     }
   ];
 
   const seenRuntimeSas = new Set<string>();
 
-  for (const p of pipelines) {
+  for (const p of frontendValidationWorkflows) {
     const wf = readRepoFile(p.file);
     seenRuntimeSas.add(p.runtimeSa);
 
     assert.match(wf, new RegExp(`PROJECT_ID:\\s*${EXPECTED_PROJECT_ID}`), `${p.file} project ID`);
     assert.match(wf, new RegExp(`REGION:\\s*${EXPECTED_REGION}`), `${p.file} region`);
     assert.match(wf, new RegExp(`SERVICE_NAME:\\s*${p.service}`), `${p.file} service name`);
-    assert.match(wf, new RegExp(`IMAGE_URI:\\s*${p.imageUri.replace(/\./g, '\\.')}`), `${p.file} AR image URI`);
-    assert.match(wf, new RegExp(`WIF_PROVIDER:\\s*${EXPECTED_WIF_PROVIDER}`), `${p.file} WIF provider`);
-    assert.match(wf, new RegExp(`CI_SERVICE_ACCOUNT:\\s*${EXPECTED_CI_SA.replace(/\./g, '\\.')}`), `${p.file} CI SA`);
     assert.match(wf, new RegExp(`RUNTIME_SERVICE_ACCOUNT:\\s*${p.runtimeSa.replace(/\./g, '\\.')}`), `${p.file} runtime SA`);
     assert.ok(wf.includes(p.concurrencyGroup), `${p.file} concurrency group`);
-    assert.match(wf, /cancel-in-progress:\s*false/, `${p.file} must not cancel in-progress deploys`);
-    assert.match(wf, /environment:\s*production/, `${p.file} must target production environment`);
-    assert.match(wf, /if:\s*github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/, `${p.file} must gate deploy job to non-PR main`);
-    assert.match(wf, new RegExp(`-f\\s+${p.dockerfile.replace(/\./g, '\\.')}`), `${p.file} must build its dedicated Dockerfile`);
-    assert.match(wf, /--service-account="\$RUNTIME_SERVICE_ACCOUNT"/, `${p.file} must preserve runtime SA`);
-    assert.match(wf, /DEPLOYED_SA" == "\$CI_SERVICE_ACCOUNT"/, `${p.file} must reject CI SA as runtime SA`);
-    assert.match(wf, /@sha256:/, `${p.file} must deploy immutable SHA-256 digest`);
+    assert.match(wf, /cancel-in-progress:\s*false/, `${p.file} must not cancel in-progress runs`);
+    assert.match(wf, new RegExp(`-f\\s+${p.dockerfile.replace(/\./g, '\\.')}`), `${p.file} must dry-run its dedicated Dockerfile`);
     assert.doesNotMatch(wf, /:latest\b/, `${p.file} must never reference :latest`);
-    assert.match(wf, /Verified keyless WIF identity/, `${p.file} must verify active WIF identity`);
-    assert.match(wf, /GITHUB_STEP_SUMMARY/, `${p.file} must publish audit summary`);
+    assert.doesNotMatch(wf, /\bgcloud\s+run\s+deploy\b/, `${p.file} must not bypass Cloud Build frontend deploy authority`);
+    assert.doesNotMatch(wf, /\bdocker\s+push\b/, `${p.file} must not push images outside Cloud Build`);
+    assert.doesNotMatch(wf, /google-github-actions\/auth/, `${p.file} must remain GCP-independent validation only`);
+    assert.match(wf, /GITHUB_STEP_SUMMARY/, `${p.file} must publish validation summary`);
   }
+
+  // Cloud Build holds exclusive frontend production deployment authority with canonical runtime SAs & immutable digests
+  const cloudbuild = readRepoFile('cloudbuild.yaml');
+  assert.match(cloudbuild, new RegExp(`_PROJECT_ID:\\s*${EXPECTED_PROJECT_ID}`));
+  assert.match(cloudbuild, new RegExp(`_REGION:\\s*${EXPECTED_REGION}`));
+  assert.match(cloudbuild, /_REPOSITORY:\s*curriculum-registry/);
+  assert.match(cloudbuild, new RegExp(`_SERVER_RUNTIME_SA:\\s*cs-frontend-runtime@${EXPECTED_PROJECT_ID}\\.iam\\.gserviceaccount\\.com`));
+  assert.match(cloudbuild, new RegExp(`_FLOW_RUNTIME_SA:\\s*cf-frontend-runtime@${EXPECTED_PROJECT_ID}\\.iam\\.gserviceaccount\\.com`));
+  assert.match(cloudbuild, /_LEGACY_FORBIDDEN_SA:\s*vertex-express@/);
+  assert.match(cloudbuild, /_CI_FORBIDDEN_RUNTIME_SA:\s*curriculum-ci-deployer@/);
+  assert.match(cloudbuild, /--service-account="\$\{expected_runtime_sa\}"/);
+  assert.match(cloudbuild, /IMMUTABLE_COMMIT_TAG_CONFLICT/);
+  assert.match(cloudbuild, /@sha256:/);
+  assert.doesNotMatch(cloudbuild, /:latest\b/);
+
+  // Unified Backend retains its dedicated keyless WIF GitHub Actions deployment pipeline
+  const backendRuntimeSa = `backend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`;
+  seenRuntimeSas.add(backendRuntimeSa);
+  const backendWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
+  assert.match(backendWf, new RegExp(`PROJECT_ID:\\s*${EXPECTED_PROJECT_ID}`));
+  assert.match(backendWf, new RegExp(`REGION:\\s*${EXPECTED_REGION}`));
+  assert.match(backendWf, /SERVICE_NAME:\s*unified-backend/);
+  assert.match(backendWf, new RegExp(`IMAGE_URI:\\s*${(`${EXPECTED_AR_PREFIX}unified-backend`).replace(/\./g, '\\.')}`));
+  assert.match(backendWf, new RegExp(`WIF_PROVIDER:\\s*${EXPECTED_WIF_PROVIDER}`));
+  assert.match(backendWf, new RegExp(`CI_SERVICE_ACCOUNT:\\s*${EXPECTED_CI_SA.replace(/\./g, '\\.')}`));
+  assert.match(backendWf, new RegExp(`RUNTIME_SERVICE_ACCOUNT:\\s*${backendRuntimeSa.replace(/\./g, '\\.')}`));
+  assert.ok(backendWf.includes('deploy-unified-backend-${{ github.ref }}'));
+  assert.match(backendWf, /cancel-in-progress:\s*false/);
+  assert.match(backendWf, /environment:\s*production/);
+  assert.match(backendWf, /if:\s*github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(backendWf, /-f\s+apps\/unified-backend\/Dockerfile/);
+  assert.match(backendWf, /--service-account="\$RUNTIME_SERVICE_ACCOUNT"/);
+  assert.match(backendWf, /DEPLOYED_SA" == "\$CI_SERVICE_ACCOUNT"/);
+  assert.match(backendWf, /@sha256:/);
+  assert.doesNotMatch(backendWf, /:latest\b/);
+  assert.match(backendWf, /Verified keyless WIF identity/);
+  assert.match(backendWf, /GITHUB_STEP_SUMMARY/);
 
   assert.equal(seenRuntimeSas.size, 3, 'All three services must maintain distinct runtime service accounts');
 
-  // Verify curriculum-server workflow explicitly prevents deploying with legacy vertex-express
+  // Verify curriculum-server workflow explicitly prevents canonical SA drift to legacy vertex-express
   const csWf = readRepoFile('.github/workflows/deploy-curriculum-server.yml');
-  assert.match(csWf, /DEPLOYED_SA" == "\$LEGACY_RUNTIME_SERVICE_ACCOUNT"/);
   assert.doesNotMatch(csWf, /^\s*RUNTIME_SERVICE_ACCOUNT:\s*vertex-express@/m);
 
   // Verify unified-backend workflow does NOT trigger on frontend-only app paths
-  const backendWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
   assert.doesNotMatch(backendWf, /apps\/curriculum-server/);
   assert.doesNotMatch(backendWf, /apps\/curriculum-flow/);
   assert.doesNotMatch(backendWf, /src\/components/);
@@ -378,42 +397,23 @@ test('P0 Remediation: Software validation is decoupled from GCP deployment/billi
   assert.match(ciWf, /actions\/upload-artifact@[0-9a-f]{40}/, 'ci.yml must upload validation artifacts with SHA-pinned action');
   assert.doesNotMatch(ciWf, /google-github-actions\/auth/, 'ci.yml must remain completely GCP-independent');
 
-  const deployWorkflows = [
-    '.github/workflows/deploy-curriculum-server.yml',
-    '.github/workflows/deploy-curriculum-flow.yml',
-    '.github/workflows/deploy-unified-backend.yml'
-  ];
+  // Unified backend deployment workflow remains explicitly gated behind ENABLE_GCP_DEPLOYMENTS / confirm_gcp_deploy
+  const backendDeployWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
+  assert.match(
+    backendDeployWf,
+    /confirm_gcp_deploy:/,
+    'deploy-unified-backend.yml must declare confirm_gcp_deploy workflow_dispatch boolean input'
+  );
+  assert.match(
+    backendDeployWf,
+    /vars\.ENABLE_GCP_DEPLOYMENTS == 'true' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.confirm_gcp_deploy == true\)/,
+    'deploy-unified-backend.yml deploy job must require explicit GCP deployment authorization'
+  );
+  assert.match(backendDeployWf, /^\s*deployment-status:/m);
+  assert.match(backendDeployWf, /NOT_EXECUTED \/ GATED/);
+  assert.match(backendDeployWf, /actions\/upload-artifact@[0-9a-f]{40}/);
 
-  for (const wfPath of deployWorkflows) {
-    const wf = readRepoFile(wfPath);
-    assert.match(
-      wf,
-      /confirm_gcp_deploy:/,
-      `${wfPath} must declare confirm_gcp_deploy workflow_dispatch boolean input`
-    );
-    assert.match(
-      wf,
-      /vars\.ENABLE_GCP_DEPLOYMENTS == 'true' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.confirm_gcp_deploy == true\)/,
-      `${wfPath} deploy job must require explicit GCP deployment authorization (ENABLE_GCP_DEPLOYMENTS or confirm_gcp_deploy)`
-    );
-    assert.match(
-      wf,
-      /^\s*deployment-status:/m,
-      `${wfPath} must include an honest deployment-status summary job`
-    );
-    assert.match(
-      wf,
-      /NOT_EXECUTED \/ GATED/,
-      `${wfPath} must explicitly classify skipped GCP deploys as NOT_EXECUTED / GATED`
-    );
-    assert.match(
-      wf,
-      /actions\/upload-artifact@[0-9a-f]{40}/,
-      `${wfPath} must upload validation artifacts with SHA-pinned action`
-    );
-  }
-
-  // Both frontend workflows must also trigger when shared frontend-backend proxy changes
+  // Frontend workflows are validation-only (Cloud Build holds deploy authority) and watch frontendBackendProxy.ts
   for (const feWfPath of [
     '.github/workflows/deploy-curriculum-server.yml',
     '.github/workflows/deploy-curriculum-flow.yml'
@@ -424,6 +424,9 @@ test('P0 Remediation: Software validation is decoupled from GCP deployment/billi
       /server\/security\/frontendBackendProxy\.ts/,
       `${feWfPath} must watch server/security/frontendBackendProxy.ts`
     );
+    assert.match(feWf, /^\s*deployment-status:/m, `${feWfPath} must publish honest validation status`);
+    assert.match(feWf, /NOT_EXECUTED \(Cloud Build authority only/, `${feWfPath} must document Cloud Build deploy authority`);
+    assert.match(feWf, /actions\/upload-artifact@[0-9a-f]{40}/, `${feWfPath} must upload validation artifacts with SHA-pinned action`);
   }
 
   // Unified backend validate job must verify static migrations and P3 security integrity
@@ -487,18 +490,12 @@ test('P0 Remediation: Frontend Dockerfiles copy shared frontendBackendProxy.ts a
   assert.doesNotMatch(pgWf, /test -x deploy\/provision-postgresql-databases\.sh/);
   assert.match(pgWf, /NOT_EXECUTED \(blocked by ephemeral PostgreSQL validation:/);
 
-  for (const wfPath of [
-    '.github/workflows/deploy-curriculum-server.yml',
-    '.github/workflows/deploy-curriculum-flow.yml',
-    '.github/workflows/deploy-unified-backend.yml'
-  ]) {
-    const wf = readRepoFile(wfPath);
-    assert.match(
-      wf,
-      /NOT_EXECUTED \(blocked by software validation:/,
-      `${wfPath} must distinguish validation-blocked skips from gated skips`
-    );
-  }
+  const backendStatusWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
+  assert.match(
+    backendStatusWf,
+    /NOT_EXECUTED \(blocked by software validation:/,
+    'deploy-unified-backend.yml must distinguish validation-blocked skips from gated skips'
+  );
 });
 
 

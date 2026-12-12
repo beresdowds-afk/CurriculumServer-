@@ -1,0 +1,10 @@
+{
+  "checkpointId": "chk_seq_000010_1797062557301_8f4c65",
+  "startSequence": 1,
+  "endSequence": 10,
+  "eventCount": 10,
+  "chainedRootHash": "7d19cf89a7ed1e6eb9fe8b2af8261a607c0af2db9c1ac5d3c32f9f263169f50e",
+  "timestamp": "2026-12-12T08:02:37.301Z",
+  "signedBy": "CurriculumServer Audit Authority (HMAC-SHA256)",
+  "signature": "cac6d5867064a078721a4d415abbd0e4f489062e300cb43b3fd67147b75ad8c2"
+}

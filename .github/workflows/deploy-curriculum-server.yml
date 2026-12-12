@@ -1,4 +1,11 @@
-name: Deploy Curriculum Server
+name: Validate Curriculum Server
+
+# VALIDATION-ONLY WORKFLOW (Siamese Frontend Separation):
+# Production deployment authority for `curriculum-server` rests exclusively with
+# GCP Cloud Build (`cloudbuild.yaml` with `_DEPLOY_TARGET=curriculum-server`) via
+# the existing documented GCP Cloud Build trigger arrangement.
+# This GitHub Actions workflow performs software, separation, manifest, and Docker
+# build validation only and holds zero GCP deployment credentials or authority.
 
 on:
   pull_request:
@@ -17,6 +24,7 @@ on:
       - 'tailwind.config.*'
       - 'postcss.config.*'
       - '.dockerignore'
+      - 'cloudbuild.yaml'
       - 'deploy/cloud-run/curriculum-server-service.yaml'
       - '.github/workflows/deploy-curriculum-server.yml'
 
@@ -24,12 +32,9 @@ on:
     branches:
       - main
     paths:
-      # Curriculum Server-specific source and configuration
       - 'apps/curriculum-server/**'
       - 'server/security/frontendBackendProxy.ts'
       - 'vite.server.config.ts'
-
-      # Shared application dependencies
       - 'src/**'
       - 'packages/**'
       - 'public/**'
@@ -39,32 +44,14 @@ on:
       - 'tailwind.config.*'
       - 'postcss.config.*'
       - '.dockerignore'
-
-      # Curriculum Server deployment manifest & workflow
+      - 'cloudbuild.yaml'
       - 'deploy/cloud-run/curriculum-server-service.yaml'
       - '.github/workflows/deploy-curriculum-server.yml'
 
   workflow_dispatch:
-    inputs:
-      confirm_gcp_deploy:
-        description: 'Explicitly authorize GCP Artifact Registry push and Cloud Run deployment (false = software validation only)'
-        required: false
-        default: false
-        type: boolean
-      deploy_no_traffic:
-        description: 'Deploy new revision with --no-traffic to preserve 100% live traffic on previous revision until verified'
-        required: false
-        default: false
-        type: boolean
-      verify_public_domains:
-        description: 'Verify custom public domains after Cloud Run deployment'
-        required: false
-        default: true
-        type: boolean
 
-# Serialize deployments to curriculum-server so concurrent runs cannot race
 concurrency:
-  group: deploy-curriculum-server-${{ github.ref }}
+  group: validate-curriculum-server-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -74,11 +61,7 @@ env:
   PROJECT_ID: curious-subject-477114-e4
   REGION: europe-west1
   SERVICE_NAME: curriculum-server
-  OTHER_SERVICE_NAME: curriculum-flow
   APP_IDENTITY: curriculum_server
-  IMAGE_URI: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server
-  WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
-  CI_SERVICE_ACCOUNT: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   RUNTIME_SERVICE_ACCOUNT: cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   LEGACY_RUNTIME_SERVICE_ACCOUNT: vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
 
@@ -115,8 +98,8 @@ jobs:
             echo "::error::RUNTIME_SERVICE_ACCOUNT '${RUNTIME_SERVICE_ACCOUNT}' does not match canonical '${EXPECTED_RUNTIME_SA}'."
             exit 1
           fi
-          if [[ "${RUNTIME_SERVICE_ACCOUNT}" == "${CI_SERVICE_ACCOUNT}" || "${RUNTIME_SERVICE_ACCOUNT}" == "${LEGACY_RUNTIME_SERVICE_ACCOUNT}" ]]; then
-            echo "::error::RUNTIME_SERVICE_ACCOUNT must not be the CI deployer or legacy vertex-express identity."
+          if [[ "${RUNTIME_SERVICE_ACCOUNT}" == "${LEGACY_RUNTIME_SERVICE_ACCOUNT}" ]]; then
+            echo "::error::RUNTIME_SERVICE_ACCOUNT must not be legacy vertex-express."
             exit 1
           fi
           MANIFEST_SA="$(awk '/^[[:space:]]*serviceAccountName:[[:space:]]*/ { print $2; exit }' deploy/cloud-run/curriculum-server-service.yaml)"
@@ -134,15 +117,20 @@ jobs:
       - name: Build only Curriculum Server frontend and runtime
         run: |
           set -euo pipefail
-          rm -rf dist/server-app dist/server-runtime dist/flow-app dist/flow-runtime
+          rm -rf dist
           npm run build:server
           npm run build:server:runtime
           test -f dist/server-app/index.html
           test -f dist/server-runtime/index.cjs
           test ! -e dist/flow-app
           test ! -e dist/flow-runtime
+          test ! -e dist/index.html
           grep -q 'data-app-identity="curriculum_server"' dist/server-app/index.html
           grep -Eq 'assets/curriculum-server-[^"]+\.js' dist/server-app/index.html
+          if grep -qi '<title>Curriculum Flow' dist/server-app/index.html; then
+            echo "::error::Cross-application contamination detected in dist/server-app/index.html."
+            exit 1
+          fi
 
       - name: Verify Curriculum Server Dockerfile builds cleanly (dry-run, no push)
         shell: bash
@@ -167,288 +155,24 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  deploy:
-    name: Build, deploy and verify Curriculum Server (GCP-dependent, explicitly gated)
-    needs: [validate]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (vars.ENABLE_GCP_DEPLOYMENTS == 'true' || (github.event_name == 'workflow_dispatch' && inputs.confirm_gcp_deploy == true))
-    environment: production
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      commit_sha: ${{ steps.record.outputs.commit_sha }}
-      image_digest: ${{ steps.build_push.outputs.image_digest }}
-      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Authenticate to Google Cloud via Workload Identity Federation
-        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
-        with:
-          workload_identity_provider: ${{ env.WIF_PROVIDER }}
-          service_account: ${{ env.CI_SERVICE_ACCOUNT }}
-
-      - name: Set up Google Cloud SDK
-        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
-        with:
-                - name: Verify active keyless GCP WIF identity and deployed Curriculum Flow application
-        shell: bash
-          if [[ "$RUNTIME_SERVICE_ACCOUNT" == "$CI_SERVICE_ACCOUNT" || "$RUNTIME_SERVICE_ACCOUNT" == "$LEGACY_RUNTIME_SERVICE_ACCOUNT" ]]; then
-            echo "::error::Target runtime SA '${RUNTIME_SERVICE_ACCOUNT}' violates canonical identity separation."
-            exit 1
-          fi
-
-          CURRENT_RUNTIME_SA="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(spec.template.spec.serviceAccountName)' 2>/dev/null || echo 'UNAVAILABLE')"
-          CURRENT_CS_REV="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
-
-          if [[ "$CURRENT_RUNTIME_SA" != "UNAVAILABLE" && -n "$CURRENT_RUNTIME_SA" && "$CURRENT_RUNTIME_SA" != "$RUNTIME_SERVICE_ACCOUNT" ]]; then
-            if [[ "$CURRENT_RUNTIME_SA" == "$LEGACY_RUNTIME_SERVICE_ACCOUNT" ]]; then
-              echo "Controlled one-way runtime identity migration detected: ${CURRENT_RUNTIME_SA} -> ${RUNTIME_SERVICE_ACCOUNT} (previous rollback revision: ${CURRENT_CS_REV})."
-            else
-              echo "::error::Existing ${SERVICE_NAME} runtime SA '${CURRENT_RUNTIME_SA}' is neither canonical '${RUNTIME_SERVICE_ACCOUNT}' nor expected legacy '${LEGACY_RUNTIME_SERVICE_ACCOUNT}'. Refusing unexpected identity change."
-              exit 1
-            fi
-          fi
-
-          OTHER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
-          OTHER_IMG="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
-          echo "before_runtime_sa=${CURRENT_RUNTIME_SA}" >> "$GITHUB_OUTPUT"
-          echo "before_cs_revision=${CURRENT_CS_REV}" >> "$GITHUB_OUTPUT"
-          echo "before_revision=${OTHER_REV}" >> "$GITHUB_OUTPUT"
-          echo "before_image=${OTHER_IMG}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push immutable commit-addressed container image
-        id: build_push
-        shell: bash
-        run: |
-          set -euo pipefail
-          IMAGE_TAG="${IMAGE_URI}:${GITHUB_SHA}"
-          docker build \
-            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
-            -f apps/curriculum-server/Dockerfile \
-            -t "$IMAGE_TAG" \
-            .
-          docker push "$IMAGE_TAG"
-          IMAGE_DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")"
-          if [[ -z "$IMAGE_DIGEST_REF" || "$IMAGE_DIGEST_REF" != *"@sha256:"* ]]; then
-            echo "ERROR: Failed to resolve immutable SHA-256 digest for ${IMAGE_TAG}."
-            exit 1
-          fi
-          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "image_digest=${IMAGE_DIGEST_REF}" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy only Curriculum Server to Cloud Run by immutable digest
-        shell: bash
-        env:
-          IMAGE_DIGEST: ${{ steps.build_push.outputs.image_digest }}
-          DEPLOY_NO_TRAFFIC: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_no_traffic == true }}
-        run: |
-          set -euo pipefail
-          DEPLOY_ARGS=(
-            run deploy "$SERVICE_NAME"
-            --project="$PROJECT_ID"
-            --region="$REGION"
-            --image="$IMAGE_DIGEST"
-            --service-account="$RUNTIME_SERVICE_ACCOUNT"
-            --platform=managed
-            --quiet
-          )
-          if [[ "$DEPLOY_NO_TRAFFIC" == "true" ]]; then
-            DEPLOY_ARGS+=(--no-traffic)
-          fi
-          gcloud "${DEPLOY_ARGS[@]}"
-
-      - name: Verify deployed Curriculum Server identity, runtime SA, health, and independence
-        id: verify_service
-        shell: bash
-        env:
-          EXPECTED_DIGEST: ${{ steps.build_push.outputs.image_digest }}
-          DEPLOY_NO_TRAFFIC: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_no_traffic == true }}
-        run: |
-          set -euo pipefail
-
-          SERVICE_URL="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.url)')"
-          DEPLOYED_REV="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.latestReadyRevisionName)')"
-          DEPLOYED_IMG="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(spec.template.spec.containers[0].image)')"
-          DEPLOYED_SA="$(gcloud run services describe "$SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(spec.template.spec.serviceAccountName)')"
-          echo "deployed_revision=${DEPLOYED_REV}" >> "$GITHUB_OUTPUT"
-
-          if [[ "$DEPLOYED_IMG" != "$EXPECTED_DIGEST" ]]; then
-            echo "ERROR: Deployed image '${DEPLOYED_IMG}' does not match pushed digest '${EXPECTED_DIGEST}'."
-            exit 1
-          fi
-          if [[ "$DEPLOYED_SA" != "$RUNTIME_SERVICE_ACCOUNT" || "$DEPLOYED_SA" == "$CI_SERVICE_ACCOUNT" || "$DEPLOYED_SA" == "$LEGACY_RUNTIME_SERVICE_ACCOUNT" ]]; then
-            echo "ERROR: Deployed runtime SA '${DEPLOYED_SA}' violates canonical '${RUNTIME_SERVICE_ACCOUNT}' boundary."
-            exit 1
-          fi
-
-          if [[ "$DEPLOY_NO_TRAFFIC" == "true" ]]; then
-            echo "Staged --no-traffic revision ${DEPLOYED_REV} verified with canonical runtime_sa=${DEPLOYED_SA}; live traffic remains on prior revision until explicitly shifted."
-          else
-            echo "Checking Cloud Run service: $SERVICE_URL (revision=${DEPLOYED_REV}, runtime_sa=${DEPLOYED_SA}, run_id=${GITHUB_RUN_ID})"
-
-            # 1. Verify /healthz and /readyz JSON and identity headers
-            curl --fail --show-error --silent --dump-header /tmp/server-health-headers.txt \
-              --retry 5 --retry-delay 5 \
-              "$SERVICE_URL/healthz" \
-              -o /tmp/server-health.json
-
-            grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' /tmp/server-health-headers.txt
-            grep -qi '^x-curriculum-service:[[:space:]]*curriculum-server' /tmp/server-health-headers.txt
-            grep -q '"status":"healthy"' /tmp/server-health.json
-            grep -q '"service":"curriculum-server"' /tmp/server-health.json
-            grep -q '"appIdentity":"curriculum_server"' /tmp/server-health.json
-            grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/server-health.json
-
-            curl --fail --show-error --silent \
-              --retry 5 --retry-delay 5 \
-              "$SERVICE_URL/readyz" \
-              -o /tmp/server-ready.json
-            grep -q '"status":"ready"' /tmp/server-ready.json
-            grep -q '"backendProxyConfigured":true' /tmp/server-ready.json
-
-            # 2. Verify /api/v1/identity
-            curl --fail --show-error --silent \
-              --retry 5 --retry-delay 5 \
-              "$SERVICE_URL/api/v1/identity" \
-              -o /tmp/server-identity.json
-            grep -q '"appIdentity":"curriculum_server"' /tmp/server-identity.json
-
-            # 3. Verify root HTML title, identity attribute, JS bundle prefix, and non-contamination
-            curl --fail --show-error --silent --dump-header /tmp/server-root-headers.txt \
-              --retry 5 --retry-delay 5 \
-              "$SERVICE_URL/" \
-              -o /tmp/curriculum-server-index.html
-
-            grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' /tmp/server-root-headers.txt
-            grep -qi '<title>Curriculum Server' /tmp/curriculum-server-index.html
-            grep -q 'data-app-identity="curriculum_server"' /tmp/curriculum-server-index.html
-            grep -Eq 'src="/assets/curriculum-server-[^"]+\.js"' /tmp/curriculum-server-index.html
-            if grep -qi '<title>Curriculum Flow' /tmp/curriculum-server-index.html; then
-              echo "ERROR: Curriculum Server HTML is contaminated with Curriculum Flow title."
-              exit 1
-            fi
-          fi
-
-          # 4. Verify Curriculum Flow Cloud Run service was NOT replaced
-          AFTER_REV="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
-          AFTER_IMG="$(gcloud run services describe "$OTHER_SERVICE_NAME" \
-            --project="$PROJECT_ID" \
-            --region="$REGION" \
-            --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || echo 'UNAVAILABLE')"
-
-          if [[ "$AFTER_REV" != "${{ steps.snapshot_pre.outputs.before_revision }}" || "$AFTER_IMG" != "${{ steps.snapshot_pre.outputs.before_image }}" ]]; then
-            echo "ERROR: Independence violation — ${OTHER_SERVICE_NAME} changed during ${SERVICE_NAME} deployment."
-            exit 1
-          fi
-
-          echo "PASS: Cloud Run serves Curriculum Server independently without affecting ${OTHER_SERVICE_NAME}."
-
-      - name: Verify Curriculum Server public canonical domains
-        if: ${{ (github.event_name == 'push' || inputs.verify_public_domains != false) && !(github.event_name == 'workflow_dispatch' && inputs.deploy_no_traffic == true) }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          for DOMAIN in \
-            curriculumserver.com.ng \
-            www.curriculumserver.com.ng
-          do
-            echo "Checking https://$DOMAIN/"
-
-            curl --fail --show-error --silent --dump-header "/tmp/${DOMAIN}-headers.txt" \
-              --retry 5 --retry-delay 10 \
-              "https://$DOMAIN/" \
-              -o "/tmp/${DOMAIN}.html"
-
-            grep -qi '^x-curriculum-app:[[:space:]]*curriculum_server' "/tmp/${DOMAIN}-headers.txt"
-            grep -qi '<title>Curriculum Server' "/tmp/${DOMAIN}.html"
-            grep -q 'data-app-identity="curriculum_server"' "/tmp/${DOMAIN}.html"
-            grep -Eq 'src="/assets/curriculum-server-[^"]+\.js"' "/tmp/${DOMAIN}.html"
-            if grep -qi '<title>Curriculum Flow' "/tmp/${DOMAIN}.html"; then
-              echo "ERROR: $DOMAIN is serving Curriculum Flow instead of Curriculum Server."
-              exit 1
-            fi
-
-            curl --fail --show-error --silent \
-              --retry 5 --retry-delay 10 \
-              "https://$DOMAIN/healthz" \
-              -o "/tmp/${DOMAIN}-health.json"
-            grep -q '"appIdentity":"curriculum_server"' "/tmp/${DOMAIN}-health.json"
-
-            echo "PASS: https://$DOMAIN serves Curriculum Server."
-          done
-
-      - name: Record deployment audit metadata
-        id: record
-        shell: bash
-        run: |
-          echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Curriculum Server Deployment Summary"
-            echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`)"
-            echo "- **Deployer Identity**: \`${CI_SERVICE_ACCOUNT}\` (WIF)"
-            echo "- **Canonical Runtime Identity**: \`${RUNTIME_SERVICE_ACCOUNT}\`"
-            echo "- **Prior Live Runtime Identity**: \`${{ steps.snapshot_pre.outputs.before_runtime_sa }}\` (rollback revision: \`${{ steps.snapshot_pre.outputs.before_cs_revision }}\`)"
-            echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
-            echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
-            echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
-            echo "- **Independence Check**: \`${OTHER_SERVICE_NAME}\` unchanged at revision \`${{ steps.snapshot_pre.outputs.before_revision }}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   deployment-status:
-    name: Publish honest software validation vs GCP deployment status
-    needs: [validate, deploy]
+    name: Publish Curriculum Server validation status (Cloud Build holds deploy authority)
+    needs: [validate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Summarize software validation and GCP deployment gate status
+      - name: Summarize software validation and Cloud Build deployment authority
         env:
           VALIDATE_RESULT: ${{ needs.validate.result }}
-          DEPLOY_RESULT: ${{ needs.deploy.result }}
         run: |
           {
-            echo "### Curriculum Server Pipeline Status"
+            echo "### Curriculum Server Validation Summary"
+            echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`)"
+            echo "- **Canonical Domains**: \`curriculumserver.com.ng\`, \`www.curriculumserver.com.ng\`"
+            echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
             echo "- **Software Validation (typecheck, tests, isolated build, Docker dry-run)**: \`${VALIDATE_RESULT}\`"
-            if [[ "${VALIDATE_RESULT}" != "success" ]]; then
-              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by software validation: ${VALIDATE_RESULT})\`"
-            elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then
-              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED / GATED\` (not deployed — requires \`main\` branch and \`vars.ENABLE_GCP_DEPLOYMENTS=true\` or manual \`confirm_gcp_deploy=true\`)"
-            else
-              echo "- **GCP Cloud Run Deployment**: \`${DEPLOY_RESULT}\`"
-            fi
+            echo "- **GCP Cloud Run Deployment (GitHub Actions)**: \`NOT_EXECUTED (Cloud Build authority only — cloudbuild.yaml _DEPLOY_TARGET=curriculum-server)\`"
           } >> "$GITHUB_STEP_SUMMARY"

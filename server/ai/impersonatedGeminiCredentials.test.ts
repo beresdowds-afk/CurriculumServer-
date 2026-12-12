@@ -596,7 +596,7 @@ test('10. Zero frontend credential exposure and intact Cloud Run backend-runtime
   }
 
   // Verify Vite build configs do not expose Gemini secrets or impersonation env vars to browser bundles
-  for (const viteConfigName of ['vite.config.ts', 'vite.server.config.ts', 'vite.flow.config.ts']) {
+  for (const viteConfigName of ['vite.server.config.ts', 'vite.flow.config.ts']) {
     const vitePath = path.join(WORKSPACE_ROOT, viteConfigName);
     if (!fs.existsSync(vitePath)) continue;
     const content = fs.readFileSync(vitePath, 'utf8');
