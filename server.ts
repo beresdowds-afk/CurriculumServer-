@@ -149,6 +149,7 @@ import {
   parseCookies
 } from './server/authorization/platformAdminGoogleSsoRoutes';
 import { createCentralOwnershipRouter } from './server/authorization/centralOwnershipRoutes';
+import { createInstitutionalVerificationRouter } from './server/verification/institutionalVerificationRoutes';
 import { createHrManagementRouter } from './server/hr/routes';
 import { CmagEventHooks } from './server/messaging/eventHooks';
 import { createFeaturesRouter } from './server/features/routes';
@@ -280,7 +281,7 @@ function productionPersistenceUnavailable(req: Request, res: Response, capabilit
     error: 'This operation is unavailable until its production persistence and authorization adapters are configured.',
     code: 'PRODUCTION_PERSISTENCE_UNAVAILABLE',
     ...(capabilityId ? { capabilityId } : {}),
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -352,7 +353,7 @@ app.use((req: Request, res: Response, next: express.NextFunction) => {
     /^[A-Za-z0-9_-]{1,128}$/.test(requestedCorrelationId)
     ? requestedCorrelationId
     : `req_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  (req as any).correlationId = correlationId;
+  req.correlationId = correlationId;
   res.setHeader('X-Correlation-ID', correlationId);
   next();
 });
@@ -427,7 +428,7 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       success: false,
       error: 'HTTP 403 Forbidden: Cryptographic Bearer token authentication required for Control Plane operations. Client-controlled headers (x-user-role, x-role) are not trusted.',
       code: 'SUPER_ADMIN_REQUIRED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       platform: 'Curriculum Server Control Plane',
       timestamp: new Date().toISOString()
     });
@@ -467,14 +468,14 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
       success: false,
       error: `HTTP 403 Forbidden: Super-admin authorization required. ${verification.error || 'Token lacks super_admin role.'}`,
       code: 'SUPER_ADMIN_REQUIRED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       platform: 'Curriculum Server Control Plane',
       timestamp: new Date().toISOString()
     });
     return;
   }
 
-  (req as any).tenantContext = verification.context;
+  req.tenantContext = verification.context;
   return productionPersistenceUnavailable(req, res);
 }
 
@@ -484,7 +485,7 @@ function requireStorageTenantAuth(req: Request, res: Response, next: express.Nex
       success: false,
       error: 'Storage and database authentication is unavailable.',
       code: 'AUTH_CONFIGURATION_UNAVAILABLE',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -496,7 +497,7 @@ function requireStorageTenantAuth(req: Request, res: Response, next: express.Nex
       success: false,
       error: 'Authentication is required.',
       code: 'UNAUTHENTICATED',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -509,21 +510,21 @@ function requireStorageTenantAuth(req: Request, res: Response, next: express.Nex
       success: false,
       error: 'Storage and database access is not authorized.',
       code: 'FORBIDDEN',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
-  (req as any).tenantContext = context;
+  req.tenantContext = context;
   productionPersistenceUnavailable(req, res);
 }
 
 function requireTrustedDatabaseIdentity(req: Request, res: Response, next: express.NextFunction) {
-  if (!(req as any).trustedTenantContext) {
+  if (!req.trustedTenantContext) {
     res.status(503).json({
       success: false,
       error: 'Tenant-scoped database operations are unavailable until a trusted tenant identity verifier is configured.',
       code: 'TENANT_IDENTITY_UNAVAILABLE',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -538,7 +539,7 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
       success: false,
       error: 'Platform administrator authentication is required.',
       code: 'UNAUTHENTICATED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -551,7 +552,7 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
       success: false,
       error: 'Platform administrator authorization is required.',
       code: 'FORBIDDEN',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -567,20 +568,20 @@ async function requireProvisioningPlatformAdmin(req: Request, res: Response, nex
         success: false,
         error: 'School provisioning is unavailable until PostgreSQL migrations, RLS, and platform credentials are ready.',
         code: 'PROVISIONING_NOT_READY',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
-    (req as any).tenantContext = context;
-    (req as any).trustedTenantContext = createVerifiedTenantPrincipal(verification);
+    req.tenantContext = context;
+    req.trustedTenantContext = createVerifiedTenantPrincipal(verification);
     next();
   } catch {
     res.status(503).json({
       success: false,
       error: 'School provisioning readiness could not be verified.',
       code: 'PROVISIONING_NOT_READY',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -763,9 +764,9 @@ function requireSharedServiceAccess(
     authenticateSharedServiceCaller(req, res, () => {
       void (async () => {
         const applicationInstanceId = resolveApplicationInstanceId(req);
-        const tenant = (req as any).trustedTenantContext;
-        const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
-        const callerKind = (req as any).internalServiceIdentity
+        const tenant = req.trustedTenantContext;
+        const principal = req.authorizedPrincipal as AuthorizedPrincipal;
+        const callerKind = req.internalServiceIdentity
           ? 'internal_service'
           : 'tenant_user';
         const effectiveRequestedOp = operation === 'authorize' && typeof req.body?.operation === 'string'
@@ -781,20 +782,20 @@ function requireSharedServiceAccess(
             applicationInstanceId,
             requestedOperation: effectiveRequestedOp,
             callerKind,
-            correlationId: (req as any).correlationId
+            correlationId: req.correlationId
           });
           if (operation === 'authorize' && req.body?.contractVersion !== 1) {
             res.status(400).json({
               success: false,
               error: 'Authorization contract version 1 is required.',
               code: 'INVALID_CONTRACT_VERSION',
-              correlationId: (req as any).correlationId,
+              correlationId: req.correlationId,
               timestamp: new Date().toISOString()
             });
             return;
           }
-          (req as any).sharedServiceDecision = decision;
-          (req as any).applicationInstanceId = applicationInstanceId;
+          req.sharedServiceDecision = decision;
+          req.applicationInstanceId = applicationInstanceId;
           if (decision.allowed ||
               (operation === 'authorize' && decision.reason === 'SERVICE_NOT_READY')) {
             if (decision.allowed && operation === 'consume') {
@@ -809,7 +810,7 @@ function requireSharedServiceAccess(
                   endpoint: req.path,
                   callerKind,
                   httpStatus: res.statusCode,
-                  correlationId: (req as any).correlationId
+                  correlationId: req.correlationId
                 }).catch(() => {});
               });
             }
@@ -824,7 +825,7 @@ function requireSharedServiceAccess(
               ? 'The shared service is not provisioned.'
               : 'Shared service access is not authorized.',
             code: decision.reason || 'SERVICE_ACCESS_DENIED',
-            correlationId: (req as any).correlationId,
+            correlationId: req.correlationId,
             timestamp: new Date().toISOString()
           });
         } catch {
@@ -832,7 +833,7 @@ function requireSharedServiceAccess(
             success: false,
             error: 'Shared service authorization is temporarily unavailable.',
             code: 'SHARED_SERVICE_AUTHORIZATION_UNAVAILABLE',
-            correlationId: (req as any).correlationId,
+            correlationId: req.correlationId,
             timestamp: new Date().toISOString()
           });
         }
@@ -850,7 +851,7 @@ function requireStorageSuperAdmin(req: Request, res: Response, next: express.Nex
       success: false,
       error: 'Storage and database authentication is unavailable.',
       code: 'AUTH_CONFIGURATION_UNAVAILABLE',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -885,7 +886,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
       success: false,
       error: 'HTTP 401 Unauthorized: Valid Bearer token required for school application access.',
       code: 'UNAUTHENTICATED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -897,7 +898,7 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
       success: false,
       error: `HTTP 403 Forbidden: ${verification.error || 'Invalid tenant security token'}`,
       code: 'FORBIDDEN',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -937,14 +938,14 @@ function requireSchoolAuth(req: Request, res: Response, next: express.NextFuncti
         success: false,
         error: `HTTP 403 Forbidden: Cross-tenant access violation. Token does not authorize access to ${requestedTenantId}.`,
         code: 'CROSS_TENANT_VIOLATION',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
   }
 
-  (req as any).tenantContext = verification.context;
+  req.tenantContext = verification.context;
   return productionPersistenceUnavailable(req, res);
 }
 
@@ -976,8 +977,8 @@ app.use(
 );
 
 function buildGatewayCallerFromTenantReq(req: Request): AuthenticatedAiCaller {
-  const tenant = (req as any).trustedTenantContext;
-  const authPrincipal = (req as any).authorizedPrincipal as AuthorizedPrincipal | undefined;
+  const tenant = req.trustedTenantContext;
+  const authPrincipal = req.authorizedPrincipal as AuthorizedPrincipal | undefined;
   const permissions = authPrincipal
     ? [...new Set(authPrincipal.grants.flatMap(g => g.permissions))]
     : [PERMISSIONS.questionBankManage, PERMISSIONS.aiAssessmentsGenerate];
@@ -1003,7 +1004,7 @@ async function delegateLegacyAiRoute(
     taskType: AiTaskType;
   }
 ): Promise<void> {
-  const correlationId = (req as any).correlationId as string | undefined;
+  const correlationId = req.correlationId as string | undefined;
   try {
     const caller = await authenticateAiRequest(req, getAiAuthDeps());
     const headerTenantId = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'] : undefined;
@@ -1188,7 +1189,7 @@ app.post('/api/nerdc/worker/config', requireSuperAdmin, (req: Request, res: Resp
   const updated = worker.updateConfig(req.body);
 
   TamperEvidentAuditService.logPlatformAction({
-    actor: (req as any).tenantContext?.email || 'super_admin',
+    actor: req.tenantContext?.email || 'super_admin',
     actorRole: 'super_admin',
     tenantId: 'platform_control_plane',
     action: 'nerdc_worker_config_updated',
@@ -1210,7 +1211,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
     const report = await worker.triggerManualSync('SUPER_ADMIN_MANUAL_DISPATCH');
 
     TamperEvidentAuditService.logPlatformAction({
-      actor: (req as any).tenantContext?.email || 'super_admin',
+      actor: req.tenantContext?.email || 'super_admin',
       actorRole: 'super_admin',
       tenantId: 'platform_control_plane',
       action: 'nerdc_curriculum_sync_triggered',
@@ -1226,7 +1227,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
     res.json({ message: 'NERDC Curriculum baseline synchronization executed successfully', report });
   } catch (err: any) {
     TamperEvidentAuditService.logPlatformAction({
-      actor: (req as any).tenantContext?.email || 'super_admin',
+      actor: req.tenantContext?.email || 'super_admin',
       actorRole: 'super_admin',
       tenantId: 'platform_control_plane',
       action: 'nerdc_curriculum_sync_triggered',
@@ -1322,11 +1323,11 @@ app.post('/api/v1/curriculum/sources/:id/upload', requireSuperAdmin, (req: Reque
       sourceId: id,
       buffer,
       originalFileName,
-      sourceUrlOrOrigin: `manual_upload:${(req as any).tenantContext?.email || 'admin'}`,
+      sourceUrlOrOrigin: `manual_upload:${req.tenantContext?.email || 'admin'}`,
       publicationMetadata,
       fileType,
       sourceVersion,
-      actor: (req as any).tenantContext?.email || 'admin'
+      actor: req.tenantContext?.email || 'admin'
     });
 
     res.json({
@@ -1372,8 +1373,8 @@ app.post('/api/v1/curriculum/changes/:id/review', requireSuperAdmin, (req: Reque
     const reviewed = serverNerdcUpdateManager.reviewCurriculumChange({
       changeId: id,
       decision,
-      reviewerId: (req as any).tenantContext?.tenantId || 'admin',
-      reviewerName: reviewerName || (req as any).tenantContext?.email || 'Dr. Folashade Adeyemi',
+      reviewerId: req.tenantContext?.tenantId || 'admin',
+      reviewerName: reviewerName || req.tenantContext?.email || 'Dr. Folashade Adeyemi',
       reviewerRole: reviewerRole || 'editorial_director',
       notes
     });
@@ -1400,8 +1401,8 @@ app.post('/api/v1/curriculum/versions/publish', requireSuperAdmin, (req: Request
       sourceDocumentId,
       effectiveAcademicYear,
       approver: {
-        userId: (req as any).tenantContext?.tenantId || 'usr-director',
-        name: (req as any).tenantContext?.email || 'Prof. Ismail Junaidu (Executive Secretary NERDC)',
+        userId: req.tenantContext?.tenantId || 'usr-director',
+        name: req.tenantContext?.email || 'Prof. Ismail Junaidu (Executive Secretary NERDC)',
         role: 'editorial_director'
       }
     });
@@ -1446,7 +1447,7 @@ app.post('/api/v1/curriculum/jobs/trigger', requireSuperAdmin, async (req: Reque
     const job = serverNerdcUpdateManager.createJob({
       sourceId: sourceId || 'src-nerdc-math-sss',
       jobType: jobType || 'MANUAL_SYNC',
-      actor: (req as any).tenantContext?.email || 'super_admin'
+      actor: req.tenantContext?.email || 'super_admin'
     });
 
     const completed = await serverNerdcUpdateManager.executeJob(job.jobId);
@@ -1511,8 +1512,8 @@ app.post('/api/v1/academic/reviews', requireSuperAdmin, (req: Request, res: Resp
     const review = serverAcademicEngine.addReviewRecord({
       targetType: targetType || 'textbook',
       targetId,
-      reviewerId: (req as any).tenantContext?.userId || 'usr-admin-01',
-      reviewerName: (req as any).tenantContext?.name || 'Dr. Folashade Adeyemi',
+      reviewerId: req.tenantContext?.userId || 'usr-admin-01',
+      reviewerName: req.tenantContext?.email || 'Dr. Folashade Adeyemi',
       reviewerRole: 'editorial_director',
       status: status || 'approved',
       notes: notes || 'Verified against NERDC curriculum objectives.'
@@ -1640,7 +1641,7 @@ async function handleLegacySchoolAssessmentRoute(
   res: Response,
   mode: 'variable_questions' | 'secure_exam' | 'exam_builder'
 ): Promise<void> {
-  const correlationId = (req as any).correlationId as string | undefined;
+  const correlationId = req.correlationId as string | undefined;
   try {
     const runtime = getSchoolAssessmentRuntime();
     if (!runtime) {
@@ -1655,11 +1656,11 @@ async function handleLegacySchoolAssessmentRoute(
       return;
     }
 
-    const tenant = (req as any).trustedTenantContext;
-    const authorized = (req as any).authorizedPrincipal;
+    const tenant = req.trustedTenantContext;
+    const authorized = req.authorizedPrincipal;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const instanceId =
-      (req as any).applicationInstanceId ||
+      req.applicationInstanceId ||
       (typeof req.headers['x-application-instance-id'] === 'string'
         ? req.headers['x-application-instance-id']
         : '') ||
@@ -1914,10 +1915,10 @@ app.get('/api/v1/questions', (req: Request, res: Response) => {
 app.get('/api/v1/students', requireSchoolAuth, requireTrustedDatabaseIdentity, async (req: Request, res: Response) => {
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
-    const data = await repository.listFlowStudents((req as any).trustedTenantContext);
+    const data = await repository.listFlowStudents(req.trustedTenantContext);
     res.json({
       version: 'v1',
-      tenantId: (req as any).trustedTenantContext.tenantId,
+      tenantId: req.trustedTenantContext.tenantId,
       totalStudents: data.length,
       data
     });
@@ -1928,7 +1929,7 @@ app.get('/api/v1/students', requireSchoolAuth, requireTrustedDatabaseIdentity, a
       code: 'DATABASE_UNAVAILABLE',
       error: 'Curriculum Flow student records are unavailable.',
       reason,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 });
@@ -1954,7 +1955,7 @@ const logisticsLibraryStorageService = () => new LogisticsLibraryStorageService(
   postgresRuntime.getPool(),
   { platformTokens: new GooglePlatformAccessTokenProvider() }
 );
-const logisticsActor = (req: Request) => (req as any).authorizedPrincipal as AuthorizedPrincipal;
+const logisticsActor = (req: Request) => req.authorizedPrincipal as AuthorizedPrincipal;
 const respondLogisticsFailure = (req: Request, res: Response, error: unknown) => {
   const known = error instanceof LogisticsError;
   const code = known ? error.code : error instanceof DatabaseFailure ? 'DATABASE_UNAVAILABLE' : 'LOGISTICS_OPERATION_FAILED';
@@ -1969,7 +1970,7 @@ const respondLogisticsFailure = (req: Request, res: Response, error: unknown) =>
     success: false,
     code,
     error: known ? error.message : 'The logistics operation could not be completed.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 };
@@ -1987,7 +1988,7 @@ const respondLogisticsGpsFailure = (req: Request, res: Response, error: unknown)
     error: known && error.code === 'INVALID_INPUT'
       ? 'GPS operation fields are invalid.'
       : 'The configured Traccar provider or verified device is unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 };
@@ -2009,7 +2010,7 @@ const respondLogisticsLibraryFailure = (req: Request, res: Response, error: unkn
         : known && error.code === 'FORBIDDEN'
           ? 'The authenticated account cannot access this library resource.'
           : 'Library storage is unavailable or has not been verified.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 };
@@ -2020,7 +2021,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().getConfiguration(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2038,7 +2039,7 @@ app.patch(
         code: 'VALIDATION_FAILED',
         error: 'Logistics configuration is invalid.',
         details: validated.errors,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2052,7 +2053,7 @@ app.patch(
         capabilities: configuration.capabilities,
         settings: { ...configuration }
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       if (error instanceof LogisticsGpsRepositoryError) respondLogisticsGpsFailure(req, res, error);
       else respondLogisticsFailure(req, res, error);
@@ -2066,7 +2067,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().listOccupancy(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2086,7 +2087,7 @@ const logisticsHostelRoute = (
   app[method](path, permissionMiddleware, async (req: Request, res: Response) => {
     try {
       const data = await handler(req);
-      res.status(status).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(status).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2095,7 +2096,7 @@ const logisticsHostelRoute = (
 const requireAnyLogisticsPermission = (...permissions: string[]) =>
   (req: Request, res: Response, next: NextFunction) => {
     authorizationMiddleware.activeMembership(req, res, () => {
-      const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       if (permissions.some(permission => actor.hasPermission(permission))) {
         next();
         return;
@@ -2104,14 +2105,14 @@ const requireAnyLogisticsPermission = (...permissions: string[]) =>
         success: false,
         code: 'FORBIDDEN',
         error: 'The required logistics permission is not granted.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     });
   };
 const requireLibraryReadPermission = (req: Request, res: Response, next: NextFunction) =>
   authorizationMiddleware.activeMembership(req, res, () => {
-    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+    const actor = req.authorizedPrincipal as AuthorizedPrincipal;
     const allowed = actor.roles.includes('student')
       ? actor.grants.some(grant => grant.permissions.includes('logistics.library.read') &&
           grant.scopes.some(scope => scope.resourceType === 'student'))
@@ -2121,7 +2122,7 @@ const requireLibraryReadPermission = (req: Request, res: Response, next: NextFun
         success: false,
         code: 'FORBIDDEN',
         error: 'The required library permission is not granted.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2171,7 +2172,7 @@ app.get(
         kind: bodyText(req.query.kind) as 'evening' | 'curfew',
         serviceDate: bodyText(req.query.serviceDate)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2215,7 +2216,7 @@ app.get(
       const data = await logisticsRepository().listDietaryRestrictions(
         logisticsActor(req), bodyText(req.query.studentId)
       );
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2241,7 +2242,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().listTransportRoutes(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2257,7 +2258,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().listTransportDrivers(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2267,7 +2268,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().listTransportVehicles(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2329,7 +2330,7 @@ app.get(
       const data = await logisticsRepository().listStudentRoutes(
         logisticsActor(req), bodyText(req.query.studentId)
       );
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2357,7 +2358,7 @@ app.get(
       const data = await logisticsRepository().listTransportTrips(
         logisticsActor(req), { tripDate: bodyText(req.query.tripDate) }
       );
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2380,7 +2381,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().listTransportIncidents(logisticsActor(req), req.params.tripId);
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) { respondLogisticsFailure(req, res, error); }
   }
 );
@@ -2404,7 +2405,7 @@ app.get(
         status: typeof req.query.status === 'string' ? req.query.status : undefined,
         studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2417,7 +2418,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().getExeat(logisticsActor(req), req.params.exeatId);
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2436,7 +2437,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Exeat request fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2446,7 +2447,7 @@ app.post(
         studentId, destination, reason, departureDueAt, returnDueAt,
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
-      res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2464,7 +2465,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Exeat decision fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2476,7 +2477,7 @@ app.post(
         ...(rationale ? { rationale } : {}),
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2508,7 +2509,7 @@ app.post(
           }).catch(() => {});
         }
       }
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2526,7 +2527,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Exeat gate-movement fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2538,7 +2539,7 @@ app.post(
         direction,
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2555,7 +2556,7 @@ app.get(
         page: req.query.page === undefined ? undefined : Number(req.query.page),
         pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2575,7 +2576,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Dining attendance fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2590,7 +2591,7 @@ app.post(
         ...(dietaryExceptionReason ? { dietaryExceptionReason } : {})
       });
       res.status(data.replayed ? 200 : 201).json({
-        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
@@ -2609,7 +2610,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Trip passenger event fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2622,7 +2623,7 @@ app.post(
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
       res.status(data.replayed ? 200 : 201).json({
-        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
@@ -2640,7 +2641,7 @@ app.patch(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Trip assignment requires a driver and vehicle identifier.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2649,7 +2650,7 @@ app.patch(
       const data = await logisticsRepository().assignTrip(logisticsActor(req), {
         tripId: req.params.tripId, driverId, vehicleId
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2662,7 +2663,7 @@ app.post(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsRepository().startTrip(logisticsActor(req), req.params.tripId);
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2679,7 +2680,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'GPS device binding fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2689,7 +2690,7 @@ app.post(
         vehicleId: req.params.vehicleId, providerDeviceId, providerUniqueId
       });
       res.status(201).json({
-        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsGpsFailure(req, res, error);
@@ -2706,7 +2707,7 @@ app.post(
         logisticsActor(req), req.params.vehicleId
       );
       res.json({
-        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsGpsFailure(req, res, error);
@@ -2723,7 +2724,7 @@ app.post(
         logisticsActor(req), req.params.bindingId
       );
       res.json({
-        success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsGpsFailure(req, res, error);
@@ -2741,7 +2742,7 @@ app.get(
         pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize),
         search: typeof req.query.search === 'string' ? req.query.search : undefined
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsLibraryFailure(req, res, error);
     }
@@ -2761,7 +2762,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Library resource metadata fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2774,7 +2775,7 @@ app.post(
         ...(description ? { description } : {}),
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
-      res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2787,7 +2788,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsLibraryStorageService().getConfiguration(logisticsActor(req));
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsLibraryFailure(req, res, error);
     }
@@ -2799,7 +2800,7 @@ app.put(
   async (req: Request, res: Response) => {
     try {
       const data = await logisticsLibraryStorageService().configure(logisticsActor(req), req.body);
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsLibraryFailure(req, res, error);
     }
@@ -2817,7 +2818,7 @@ app.post(
       });
       res.json({
         success: true, data: { resourceId: req.params.resourceId },
-        correlationId: (req as any).correlationId, timestamp: new Date().toISOString()
+        correlationId: req.correlationId, timestamp: new Date().toISOString()
       });
     } catch (error) {
       respondLogisticsLibraryFailure(req, res, error);
@@ -2838,7 +2839,7 @@ app.put(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'A valid file Content-Length and Content-Type are required.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2850,7 +2851,7 @@ app.put(
         contentLength,
         content: req
       });
-      res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsLibraryFailure(req, res, error);
     }
@@ -2897,7 +2898,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Pickup-pass fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2911,7 +2912,7 @@ app.post(
         ...(reusable !== undefined ? { reusable } : {}),
         ...(maxUses !== undefined ? { maxUses } : {})
       });
-      res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2936,7 +2937,7 @@ app.get(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Gate-event filters are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2949,7 +2950,7 @@ app.get(
         ...(outcome ? { outcome } : {}),
         ...(typeof gateLocationId === 'string' ? { gateLocationId } : {})
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -2968,7 +2969,7 @@ app.post(
         success: false,
         code: 'VALIDATION_FAILED',
         error: 'Gate scan fields are invalid.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -2981,7 +2982,7 @@ app.post(
         direction,
         idempotencyKey: String(req.headers['idempotency-key'] || '')
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       respondLogisticsFailure(req, res, error);
     }
@@ -3097,7 +3098,7 @@ app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, async (r
     const exported = await serverAuditLedger.exportAuditReportAsync(tenantId as string, exportFormat);
 
     await TamperEvidentAuditService.logPlatformActionAsync({
-      actor: (req as any).tenantContext?.email || 'super_admin',
+      actor: req.tenantContext?.email || 'super_admin',
       actorRole: 'super_admin',
       action: 'audit_ledger_exported',
       target: tenantId ? `tenant:${tenantId}` : 'system:all_tenants',
@@ -3160,7 +3161,7 @@ app.post('/api/v1/control-plane/audit-ledger/signing-keys/rotate', requireSuperA
       res.status(400).json({ error: 'newKeyVersionResource is required.' });
       return;
     }
-    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const actorIdentity = req.tenantContext?.email || 'super_admin';
     const rotated = await auditSigningKeyGovernance.rotateToKmsKeyVersion(
       newKeyVersionResource.trim(),
       { actorIdentity, actorRole: 'super_admin' },
@@ -3203,7 +3204,7 @@ app.post('/api/v1/control-plane/audit-ledger/signing-keys/retire', requireSuperA
       res.status(400).json({ error: 'keyVersionId is required.' });
       return;
     }
-    const actorIdentity = (req as any).tenantContext?.email || 'super_admin';
+    const actorIdentity = req.tenantContext?.email || 'super_admin';
     const retired = await auditSigningKeyGovernance.retireKeyVersion(
       keyVersionId.trim(),
       { actorIdentity, actorRole: 'super_admin' },
@@ -3472,7 +3473,7 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
       success: false,
       error: err.message,
       code: err.code,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -3481,7 +3482,7 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
     success: false,
     error: err instanceof Error ? err.message : fallbackMessage,
     code: 'INSTANCE_QUESTION_BANK_UNAVAILABLE',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -3593,11 +3594,11 @@ app.use(
 // -------------------------------------------------------------
 function buildTeachingActorContext(req: Request) {
   return {
-    tenant: (req as any).trustedTenantContext,
+    tenant: req.trustedTenantContext,
     applicationInstanceId: resolveApplicationInstanceId(req),
-    authorizedPrincipal: (req as any).authorizedPrincipal as AuthorizedPrincipal | undefined,
-    userId: (req as any).trustedTenantContext?.userId,
-    role: (req as any).trustedTenantContext?.role
+    authorizedPrincipal: req.authorizedPrincipal as AuthorizedPrincipal | undefined,
+    userId: req.trustedTenantContext?.userId,
+    role: req.trustedTenantContext?.role
   };
 }
 
@@ -3608,13 +3609,13 @@ function handleTeachingEvidenceError(req: Request, res: Response, err: unknown, 
       error: err.message,
       code: err.code,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
   }
   if (err instanceof AiGatewayError) {
-    sendAiGatewayError(res, err, (req as any).correlationId);
+    sendAiGatewayError(res, err, req.correlationId);
     return;
   }
   if (err instanceof InstanceQuestionBankError) {
@@ -3625,7 +3626,7 @@ function handleTeachingEvidenceError(req: Request, res: Response, err: unknown, 
     success: false,
     error: err instanceof Error ? err.message : fallbackMessage,
     code: 'TEACHING_EVIDENCE_UNAVAILABLE',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -3635,7 +3636,7 @@ async function executeTaughtAssessmentGeneration(
   res: Response,
   options: { legacyShape?: boolean } = {}
 ) {
-  const correlationId = (req as any).correlationId as string | undefined;
+  const correlationId = req.correlationId as string | undefined;
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
   const scopeAuthorizationId =
     typeof body.scopeAuthorizationId === 'string' ? body.scopeAuthorizationId.trim() : '';
@@ -4313,7 +4314,7 @@ app.get('/api/v1/server/status', requireSuperAdmin, (req: Request, res: Response
     status: 'ok',
     platform: 'Curriculum Server Control Plane',
     apiVersion: 'v1.3.0',
-    securityContext: (req as any).tenantContext,
+    securityContext: req.tenantContext,
     timestamp: new Date().toISOString()
   });
 });
@@ -4343,7 +4344,7 @@ app.get(
   '/api/v1/flow/admin/overview',
   authorizationMiddleware.curriculumFlowAdministrator(['flow.admin.access']),
   async (req: Request, res: Response) => {
-    const adminSession = (req as any).platformAdminSession as
+    const adminSession = req.platformAdminSession as
       | { adminId: string; email: string; roles: readonly string[]; permissions: readonly string[]; surface?: string }
       | undefined;
     const readiness = await inspectPlatformReadiness(
@@ -4357,8 +4358,8 @@ app.get(
         surface: 'curriculum_flow',
         authority: 'central_iam',
         operator: {
-          adminId: adminSession?.adminId ?? (req as any).trustedTenantContext?.userId ?? 'verified',
-          email: adminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+          adminId: adminSession?.adminId ?? req.trustedTenantContext?.userId ?? 'verified',
+          email: adminSession?.email ?? req.trustedTenantContext?.email ?? 'verified',
           roles: adminSession?.roles ?? ['super_admin'],
           permissions: adminSession?.permissions ?? ['platform.control_plane.all']
         },
@@ -4413,7 +4414,7 @@ app.post(
         surface: 'curriculum_flow',
         featureKey,
         tenantId: targetTenantId || null,
-        evaluatedBy: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email ?? 'verified',
+        evaluatedBy: req.platformAdminSession?.email ?? req.trustedTenantContext?.email ?? 'verified',
         policySource: 'central_iam_flow_governance',
         timestamp: new Date().toISOString()
       }
@@ -4561,7 +4562,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
       success: false,
       error: 'Platform administrator authentication is not configured.',
       code: 'AUTH_CONFIGURATION_UNAVAILABLE',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -4571,7 +4572,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
       success: false,
       error: 'Email or security key is invalid.',
       code: 'INVALID_CREDENTIALS',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -4600,7 +4601,7 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
         permissions: ['read', 'write', 'super_admin', 'control_plane', 'provision_instances']
       }
     },
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4610,7 +4611,7 @@ app.get('/api/v1/server/metrics', requireSuperAdmin, (req: Request, res: Respons
   res.json({
     success: true,
     data: metrics,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4620,7 +4621,7 @@ app.get('/api/v1/server/tenants', requireSuperAdmin, (req: Request, res: Respons
   res.json({
     success: true,
     data: tenants,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4632,7 +4633,7 @@ app.post('/api/v1/server/tenants/provision', requireSuperAdmin, (req: Request, r
       success: false,
       error: 'Missing required fields for tenant provisioning: schoolName, subdomain, state, principalName, principalEmail',
       code: 'VALIDATION_FAILED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -4656,7 +4657,7 @@ app.post('/api/v1/server/tenants/provision', requireSuperAdmin, (req: Request, r
   res.json({
     success: true,
     data: tenant,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4668,7 +4669,7 @@ app.post('/api/v1/server/tenants/:id/toggle-status', requireSuperAdmin, (req: Re
       success: false,
       error: `Tenant instance '${req.params.id}' not found`,
       code: 'TENANT_NOT_FOUND',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -4676,7 +4677,7 @@ app.post('/api/v1/server/tenants/:id/toggle-status', requireSuperAdmin, (req: Re
   res.json({
     success: true,
     data: tenant,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4685,7 +4686,7 @@ app.get('/api/v1/server/applications', requireSuperAdmin, (req: Request, res: Re
   res.json({
     success: true,
     data: INITIAL_REGISTERED_APPLICATIONS,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4694,7 +4695,7 @@ app.get('/api/v1/server/features', requireSuperAdmin, (req: Request, res: Respon
   res.json({
     success: true,
     data: INITIAL_REGISTERED_FEATURES,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4703,7 +4704,7 @@ app.get('/api/v1/server/architecture/profiles', requireSuperAdmin, (req: Request
   res.json({
     success: true,
     data: IIAPEngineService.getProfiles(),
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4713,7 +4714,7 @@ app.post('/api/v1/server/architecture/evaluate', requireSuperAdmin, (req: Reques
   res.json({
     success: true,
     data: profile,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -4723,7 +4724,7 @@ app.get('/api/v1/server/infrastructure/jobs', requireSuperAdmin, (req: Request, 
     res.json({
       success: true,
       data: GCPProvisioningOrchestrationEngine.getJobs(),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -4731,7 +4732,7 @@ app.get('/api/v1/server/infrastructure/jobs', requireSuperAdmin, (req: Request, 
       success: false,
       code: 'PROVISIONING_PERSISTENCE_UNAVAILABLE',
       error: error instanceof Error ? error.message : 'Provisioning inventory is unavailable.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 });
@@ -4743,21 +4744,21 @@ app.get('/api/v1/server/audit-logs', requireSuperAdmin, async (req: Request, res
       success: true,
       storageMode: serverAuditLedger.getStorageMode(),
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (err: any) {
     res.status(503).json({
       success: false,
       error: err instanceof Error ? err.message : 'Durable audit log retrieval failed.',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
 });
 
 app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
-  const correlationId = (req as any).correlationId;
+  const correlationId = req.correlationId;
   const rawIdempotencyKey = req.headers['idempotency-key'];
   const idempotencyKey = typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey.trim() : '';
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
@@ -4786,8 +4787,8 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
   }
 
   try {
-    const initiatedBy = (req as any).tenantContext.email as string;
-    const principal = (req as any).trustedTenantContext;
+    const initiatedBy = req.tenantContext.email as string;
+    const principal = req.trustedTenantContext;
     const repository = getSchoolProvisioningRepository();
     let record = await repository.provision(
       request,
@@ -4848,7 +4849,7 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
       try {
         const operation = await getSchoolProvisioningRepository().getProvisioningOperation(
           error.operationId,
-          (req as any).trustedTenantContext
+          req.trustedTenantContext
         );
         res.status(503).json({
           success: false,
@@ -4888,7 +4889,7 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
 
 app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const principal = (req as any).trustedTenantContext;
+    const principal = req.trustedTenantContext;
     const operation = await getSchoolProvisioningRepository().getProvisioningOperation(req.params.instanceId, principal);
     if (!operation) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
@@ -4897,7 +4898,7 @@ app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmi
     res.json({
       success: true,
       data: toPublicProvisioningOperation(operation),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -4906,7 +4907,7 @@ app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmi
 });
 
 app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
-  const principal = (req as any).trustedTenantContext;
+  const principal = req.trustedTenantContext;
   const repository = getSchoolProvisioningRepository();
   try {
     let operation = await repository.getProvisioningOperation(req.params.operationId, principal);
@@ -4948,7 +4949,7 @@ app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlat
               : 'School configuration is persisted, but application runtime health has not been verified.',
             code: applicationReady ? 'PROVISIONING_RETRY_PENDING' : 'APPLICATION_READINESS_PENDING'
           }),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -4957,7 +4958,7 @@ app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlat
       error: 'School provisioning retry is unavailable.',
       code: 'PROVISIONING_RETRY_UNAVAILABLE',
       operationId: req.params.operationId,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -4999,7 +5000,7 @@ app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
         status: 'ready_for_activation',
         administratorActivationStatus: 'activated'
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -5013,7 +5014,7 @@ app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
       error: invalid ? 'Invitation is invalid, expired, or already used.' :
         'Administrator activation is temporarily unavailable.',
       code: invalid ? 'INVITATION_INVALID' : 'DATABASE_UNAVAILABLE',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -5048,7 +5049,7 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
           tenantId: account.tenantId,
           schoolName: account.schoolName
         },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -5078,7 +5079,7 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
         user: { id: account.userId, name: account.fullName, email: account.email, role: account.role },
         expiresIn: 12 * 60 * 60
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -5120,7 +5121,7 @@ app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Re
         user: { id: verified.userId, name: verified.fullName, email: verified.email, role: verified.role },
         expiresIn: 12 * 60 * 60
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -5130,11 +5131,11 @@ app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Re
 
 app.post('/api/v1/schools/auth/logout', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
   try {
-    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+    const actor = req.authorizedPrincipal as AuthorizedPrincipal;
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
       actor, actor.sessionId, 'User signed out'
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -5157,7 +5158,7 @@ app.get('/api/v1/schools/auth/oidc/google/start', async (req: Request, res: Resp
         authorizationUrl: result.authorizationUrl,
         expiresAt: result.expiresAt.toISOString()
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -5200,7 +5201,7 @@ app.post('/api/v1/schools/auth/oidc/google/callback', authLoginRateLimiter, asyn
         user: { id: signedIn.userId, name: signedIn.fullName, email: signedIn.email, role: signedIn.role },
         expiresIn: 12 * 60 * 60
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -5228,7 +5229,7 @@ app.get('/api/v1/schools/invitations/preview', async (req: Request, res: Respons
         ...invitation,
         expiresAt: invitation.expiresAt.toISOString()
       },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -5251,7 +5252,7 @@ app.post('/api/v1/schools/invitations/accept', async (req: Request, res: Respons
     res.json({
       success: true,
       data: accepted,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -5263,12 +5264,12 @@ app.get('/api/v1/schools/provision/:operationId/steps', requireProvisioningPlatf
   try {
     const steps = await getSchoolProvisioningRepository().getProvisioningWorkflowSteps(
       req.params.operationId,
-      (req as any).trustedTenantContext
+      req.trustedTenantContext
     );
     res.json({
       success: true,
       data: steps,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -5283,12 +5284,12 @@ app.get('/api/v1/application-templates', requireProvisioningPlatformAdmin, async
         provisionableOnly: req.query.provisionable === 'true',
         category: typeof req.query.category === 'string' ? req.query.category : undefined
       },
-      (req as any).trustedTenantContext
+      req.trustedTenantContext
     );
     res.json({
       success: true,
       data: templates,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch {
@@ -5320,7 +5321,7 @@ for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServi
       res.json({
         success: true,
         data,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -5330,11 +5331,11 @@ for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServi
     requireSharedServiceAccess(serviceId, 'authorize'),
     (req: Request, res: Response) => {
       const operation = typeof req.body?.operation === 'string' ? req.body.operation : '';
-      const decision = (req as any).sharedServiceDecision;
+      const decision = req.sharedServiceDecision;
       res.json({
         success: true,
         data: sharedServiceResponseDecision(serviceId, operation, decision),
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -5352,7 +5353,7 @@ for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServi
       res.status(ready ? 200 : 503).json({
         success: ready,
         ...(ready ? { data: health } : { error: 'Shared service is not ready.', code: 'SERVICE_NOT_READY', health }),
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -5363,7 +5364,7 @@ for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServi
 const rejectTenantCentralModification = (serviceName: 'curriculum' | 'textbooks') => [
   authorizationMiddleware.activeMembership,
   (req: Request, res: Response) => {
-    const principal = (req as any).trustedTenantContext;
+    const principal = req.trustedTenantContext;
     TamperEvidentAuditService.logPlatformAction({
       actor: principal?.email || principal?.userId || 'unknown_tenant_actor',
       actorRole: principal?.role || 'unknown',
@@ -5380,7 +5381,7 @@ const rejectTenantCentralModification = (serviceName: 'curriculum' | 'textbooks'
       success: false,
       error: `School applications cannot modify central authoritative ${serviceName} content.`,
       code: 'AUTHORITATIVE_CONTENT_READ_ONLY',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -5418,12 +5419,12 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listCountries((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listCountries(req.trustedTenantContext, {
         search: req.query.search as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5435,13 +5436,13 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listAuthorities((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listAuthorities(req.trustedTenantContext, {
         countryId: req.query.countryId as string | undefined,
         search: req.query.search as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5453,7 +5454,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.frameworks.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listFrameworks((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listFrameworks(req.trustedTenantContext, {
         countryId: req.query.countryId as string | undefined,
         authorityId: req.query.authorityId as string | undefined,
         status: req.query.status as string | undefined,
@@ -5461,7 +5462,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5473,13 +5474,13 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listGrades((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listGrades(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         levelCode: req.query.levelCode as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5491,14 +5492,14 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.versions.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listVersions((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listVersions(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         status: req.query.status as string | undefined,
         includeChangeHistory: req.query.includeHistory === 'true',
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5510,7 +5511,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.subjects.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listSubjects((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listSubjects(req.trustedTenantContext, {
         countryId: req.query.countryId as string | undefined,
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
@@ -5522,7 +5523,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5534,7 +5535,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const subject = await getCentralCurriculumService().retrieval.getSubjectDetail((req as any).trustedTenantContext, req.params.id, {
+      const subject = await getCentralCurriculumService().retrieval.getSubjectDetail(req.trustedTenantContext, req.params.id, {
         versionId: req.query.versionId as string | undefined,
         classGrade: req.query.classGrade as string | undefined
       });
@@ -5542,7 +5543,7 @@ app.get(
         res.status(404).json({ success: false, error: 'Curriculum subject not found', code: 'SUBJECT_NOT_FOUND' });
         return;
       }
-      res.json({ success: true, data: subject, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: subject, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5554,7 +5555,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.topics.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listTopics((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listTopics(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
@@ -5564,7 +5565,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5576,7 +5577,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.objectives.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listObjectives((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listObjectives(req.trustedTenantContext, {
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         topicId: req.query.topicId as string | undefined,
@@ -5585,7 +5586,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5602,7 +5603,7 @@ app.get(
       const competencyType = rawType && (allowedTypes as readonly string[]).includes(rawType)
         ? (rawType as typeof allowedTypes[number])
         : undefined;
-      const data = await getCentralCurriculumService().retrieval.listCompetencies((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listCompetencies(req.trustedTenantContext, {
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         topicId: req.query.topicId as string | undefined,
@@ -5610,7 +5611,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5622,13 +5623,13 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listSourceDocuments((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listSourceDocuments(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5640,14 +5641,14 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.coverage.read'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().coverageValidation.getCoverage((req as any).trustedTenantContext, {
+      const data = await getCentralCurriculumService().coverageValidation.getCoverage(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
@@ -5663,7 +5664,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralTextbookService().listTextbooks((req as any).trustedTenantContext, {
+      const data = await getCentralTextbookService().listTextbooks(req.trustedTenantContext, {
         frameworkId: req.query.frameworkId as string | undefined,
         curriculumVersionId: req.query.curriculumVersionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
@@ -5672,7 +5673,7 @@ app.get(
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
       });
-      res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
@@ -5684,12 +5685,12 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const book = await getCentralTextbookService().getTextbook((req as any).trustedTenantContext, req.params.id);
+      const book = await getCentralTextbookService().getTextbook(req.trustedTenantContext, req.params.id);
       if (!book) {
         res.status(404).json({ success: false, error: 'Published textbook not found', code: 'TEXTBOOK_NOT_FOUND' });
         return;
       }
-      res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
@@ -5701,12 +5702,12 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.coverage.read'),
   async (req: Request, res: Response) => {
     try {
-      const manifest = await getCentralTextbookService().getCoverageManifest((req as any).trustedTenantContext, req.params.id);
+      const manifest = await getCentralTextbookService().getCoverageManifest(req.trustedTenantContext, req.params.id);
       if (!manifest) {
         res.status(404).json({ success: false, error: 'Coverage manifest not found for published textbook', code: 'COVERAGE_NOT_FOUND' });
         return;
       }
-      res.json({ success: true, data: manifest, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: manifest, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
@@ -5718,8 +5719,8 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.versions.read'),
   async (req: Request, res: Response) => {
     try {
-      const versions = await getCentralTextbookService().listVersions((req as any).trustedTenantContext, req.params.id);
-      res.json({ success: true, data: versions, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      const versions = await getCentralTextbookService().listVersions(req.trustedTenantContext, req.params.id);
+      res.json({ success: true, data: versions, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
@@ -5731,7 +5732,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const book = await getCentralTextbookService().getTextbook((req as any).trustedTenantContext, req.params.id);
+      const book = await getCentralTextbookService().getTextbook(req.trustedTenantContext, req.params.id);
       if (!book) {
         res.status(404).json({ success: false, error: 'Published textbook not found', code: 'TEXTBOOK_NOT_FOUND' });
         return;
@@ -5741,7 +5742,7 @@ app.get(
         res.status(404).json({ success: false, error: 'Textbook chapter not found', code: 'CHAPTER_NOT_FOUND' });
         return;
       }
-      res.json({ success: true, data: chapter, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: chapter, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
@@ -5754,7 +5755,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const { asset, buffer } = await getCentralTextbookService().readEntitledMedia(
-        (req as any).trustedTenantContext,
+        req.trustedTenantContext,
         req.params.id,
         req.params.assetId
       );
@@ -5780,9 +5781,9 @@ app.get(
 app.post('/api/v1/platform/shared/curriculum/migrate-nerdc', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const report = await getCentralCurriculumService().importNerdcDataset(
-      (req as any).trustedTenantContext
+      req.trustedTenantContext
     );
-    res.status(200).json({ success: true, data: report, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(200).json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(503).json({ success: false, error: err?.message || 'Migration failed', code: 'CURRICULUM_MIGRATION_FAILED' });
   }
@@ -5790,8 +5791,8 @@ app.post('/api/v1/platform/shared/curriculum/migrate-nerdc', requireProvisioning
 
 app.post('/api/v1/platform/shared/curriculum/frameworks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const result = await getCentralCurriculumService().registerFrameworkHierarchy((req as any).trustedTenantContext, req.body);
-    res.status(201).json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const result = await getCentralCurriculumService().registerFrameworkHierarchy(req.trustedTenantContext, req.body);
+    res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message || 'Failed to register framework', code: 'VALIDATION_FAILED' });
   }
@@ -5799,8 +5800,8 @@ app.post('/api/v1/platform/shared/curriculum/frameworks', requireProvisioningPla
 
 app.post('/api/v1/platform/shared/curriculum/versions', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().createVersion((req as any).trustedTenantContext, req.body);
-    res.status(201).json({ success: true, data: version, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const version = await getCentralCurriculumService().createVersion(req.trustedTenantContext, req.body);
+    res.status(201).json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message || 'Failed to create curriculum version', code: 'VALIDATION_FAILED' });
   }
@@ -5808,8 +5809,8 @@ app.post('/api/v1/platform/shared/curriculum/versions', requireProvisioningPlatf
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/submit-review', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().submitVersionForReview((req as any).trustedTenantContext, req.params.id, req.body?.notes);
-    res.json({ success: true, data: version, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const version = await getCentralCurriculumService().submitVersionForReview(req.trustedTenantContext, req.params.id, req.body?.notes);
+    res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Submit review failed', code: err?.code || 'REVIEW_FAILED' });
@@ -5818,8 +5819,8 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/submit-review', requir
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/approve', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().approveVersion((req as any).trustedTenantContext, req.params.id, req.body?.notes);
-    res.json({ success: true, data: version, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const version = await getCentralCurriculumService().approveVersion(req.trustedTenantContext, req.params.id, req.body?.notes);
+    res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Approval failed', code: err?.code || 'APPROVAL_FAILED' });
@@ -5828,8 +5829,8 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/approve', requireProvi
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/publish', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().publishVersion((req as any).trustedTenantContext, req.params.id);
-    res.json({ success: true, data: version, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const version = await getCentralCurriculumService().publishVersion(req.trustedTenantContext, req.params.id);
+    res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Publish failed', code: err?.code || 'PUBLISH_FAILED' });
@@ -5839,12 +5840,12 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/publish', requireProvi
 app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const version = await getCentralCurriculumService().supersedeVersion(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       req.body?.supersededByVersionId,
       req.body?.notes
     );
-    res.json({ success: true, data: version, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Supersession failed', code: err?.code || 'SUPERSESSION_FAILED' });
@@ -5853,7 +5854,7 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requirePro
 
 app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const data = await getCentralTextbookService().listTextbooks((req as any).trustedTenantContext, {
+    const data = await getCentralTextbookService().listTextbooks(req.trustedTenantContext, {
       frameworkId: req.query.frameworkId as string | undefined,
       subjectId: req.query.subjectId as string | undefined,
       classGrade: req.query.classGrade as string | undefined,
@@ -5861,7 +5862,7 @@ app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, a
       page: parsePositiveInt(req.query.page),
       limit: parsePositiveInt(req.query.limit)
     });
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
   }
@@ -5869,11 +5870,11 @@ app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, a
 
 app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const jobs = await getCentralTextbookService().listGenerationJobs((req as any).trustedTenantContext, {
+    const jobs = await getCentralTextbookService().listGenerationJobs(req.trustedTenantContext, {
       status: req.query.status as any,
       textbookId: req.query.textbookId as string | undefined
     });
-    res.json({ success: true, data: jobs, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: jobs, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(503).json({ success: false, error: err?.message || 'Failed to list generation jobs', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
   }
@@ -5881,8 +5882,8 @@ app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioning
 
 app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs((req as any).trustedTenantContext);
-    res.json({ success: true, data: recovered, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs(req.trustedTenantContext);
+    res.json({ success: true, data: recovered, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(503).json({ success: false, error: err?.message || 'Job recovery failed', code: 'RECOVERY_FAILED' });
   }
@@ -5890,8 +5891,8 @@ app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requirePro
 
 app.post('/api/v1/platform/shared/textbooks/generation-jobs/:id/retry', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const retried = await getCentralTextbookService().generation.retryJob((req as any).trustedTenantContext, req.params.id);
-    res.json({ success: true, data: retried, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const retried = await getCentralTextbookService().generation.retryJob(req.trustedTenantContext, req.params.id);
+    res.json({ success: true, data: retried, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Retry failed', code: err?.code || 'RETRY_FAILED' });
@@ -5906,10 +5907,10 @@ app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioni
       return;
     }
     const result = await getCentralTextbookService().generation.generateTextbookOutline(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
-    res.status(201).json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' ? 400 : 500;
     res.status(status).json({ success: false, error: err?.message || 'Outline generation failed', code: err?.code || 'GENERATION_FAILED' });
@@ -5924,10 +5925,10 @@ app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningP
       return;
     }
     const result = await getCentralTextbookService().generation.generateFullTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
-    res.status(201).json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' ? 400 : 500;
     res.status(status).json({ success: false, error: err?.message || 'Full textbook generation failed', code: err?.code || 'GENERATION_FAILED' });
@@ -5937,10 +5938,10 @@ app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningP
 app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const result = await getCentralTextbookService().generation.generateChapterContent(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       { textbookId: req.params.id, chapterId: req.params.chapterId, idempotencyKey: req.body?.idempotencyKey }
     );
-    res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Chapter generation failed', code: err?.code || 'GENERATION_FAILED' });
@@ -5950,10 +5951,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', r
 app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const report = await getCentralTextbookService().editorial.validateTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id
     );
-    res.json({ success: true, data: report, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Textbook validation failed', code: err?.code || 'VALIDATION_FAILED' });
@@ -5963,11 +5964,11 @@ app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPl
 app.post('/api/v1/platform/shared/textbooks/:id/submit-review', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.submitForReview(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       req.body?.notes
     );
-    res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Submit review failed', code: err?.code || 'REVIEW_FAILED' });
@@ -5977,11 +5978,11 @@ app.post('/api/v1/platform/shared/textbooks/:id/submit-review', requireProvision
 app.post('/api/v1/platform/shared/textbooks/:id/approve', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.approveTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       req.body?.notes
     );
-    res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Approval failed', code: err?.code || 'APPROVAL_FAILED' });
@@ -5991,12 +5992,12 @@ app.post('/api/v1/platform/shared/textbooks/:id/approve', requireProvisioningPla
 app.post('/api/v1/platform/shared/textbooks/:id/reject', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.rejectTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       req.body?.reason || 'Editorial revision requested',
       Boolean(req.body?.requestChangesOnly)
     );
-    res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Rejection failed', code: err?.code || 'REJECTION_FAILED' });
@@ -6006,11 +6007,11 @@ app.post('/api/v1/platform/shared/textbooks/:id/reject', requireProvisioningPlat
 app.post('/api/v1/platform/shared/textbooks/:id/publish', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().publishing.publishTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       { versionNumber: req.body?.versionNumber, changelog: req.body?.changelog }
     );
-    res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND'
       ? 404
@@ -6024,12 +6025,12 @@ app.post('/api/v1/platform/shared/textbooks/:id/publish', requireProvisioningPla
 app.post('/api/v1/platform/shared/textbooks/:id/supersede', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().publishing.supersedeTextbook(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       req.params.id,
       req.body?.supersededByTextbookId,
       req.body?.reason
     );
-    res.json({ success: true, data: book, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Supersession failed', code: err?.code || 'SUPERSESSION_FAILED' });
@@ -6043,7 +6044,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
       res.status(400).json({ success: false, error: 'title, mimeType, fileName, and base64Content are required', code: 'VALIDATION_FAILED' });
       return;
     }
-    const asset = await getCentralTextbookService().uploadPrivateMedia((req as any).trustedTenantContext, {
+    const asset = await getCentralTextbookService().uploadPrivateMedia(req.trustedTenantContext, {
       textbookId: req.params.id,
       chapterId,
       sectionId,
@@ -6055,7 +6056,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
       content: Buffer.from(String(base64Content), 'base64'),
       accessScope: accessScope || 'entitled_private'
     });
-    res.status(201).json({ success: true, data: asset, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data: asset, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
     res.status(status).json({ success: false, error: err?.message || 'Media upload failed', code: err?.code || 'MEDIA_UPLOAD_FAILED' });
@@ -6079,14 +6080,14 @@ app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPla
       success: false,
       error: 'Tenant, application instance, service and expiry are required.',
       code: 'VALIDATION_FAILED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
   }
   try {
     const entitlement = await new SharedServiceAuthorizationRepository(postgresRuntime.getPool()).grantEntitlement({
-      actor: (req as any).trustedTenantContext,
+      actor: req.trustedTenantContext,
       tenantId,
       applicationInstanceId,
       serviceId,
@@ -6095,7 +6096,7 @@ app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPla
     res.status(201).json({
       success: true,
       data: { id: entitlement.id, expiresAt: entitlement.expiresAt.toISOString() },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6107,7 +6108,7 @@ app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPla
       success: false,
       error: status === 503 ? 'Shared service entitlement management is unavailable.' : message,
       code: status === 503 ? 'DATABASE_UNAVAILABLE' : message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -6120,14 +6121,14 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
       success: false,
       error: 'A revocation reason of at most 500 characters is required.',
       code: 'VALIDATION_FAILED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
   }
   try {
     const revoked = await new SharedServiceAuthorizationRepository(postgresRuntime.getPool()).revokeEntitlement({
-      actor: (req as any).trustedTenantContext,
+      actor: req.trustedTenantContext,
       entitlementId: req.params.entitlementId,
       reason
     });
@@ -6136,7 +6137,7 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
         success: false,
         error: 'Active service entitlement was not found.',
         code: 'ENTITLEMENT_NOT_FOUND',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -6144,7 +6145,7 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
     res.json({
       success: true,
       data: { entitlementId: req.params.entitlementId, status: 'revoked' },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6154,7 +6155,7 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
       success: false,
       error: status === 503 ? 'Shared service entitlement revocation is unavailable.' : message,
       code: status === 503 ? 'DATABASE_UNAVAILABLE' : message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -6162,8 +6163,8 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
 
 app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSIONS.schoolProfileRead), async (req: Request, res: Response) => {
   try {
-    const principal = (req as any).trustedTenantContext;
-    const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+    const principal = req.trustedTenantContext;
+    const actor = req.authorizedPrincipal as AuthorizedPrincipal;
     const school = await getSchoolProvisioningRepository().getSchool(principal);
     if (!school) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
@@ -6218,7 +6219,7 @@ app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSI
         activatedAt: school.activated_at?.toISOString() || null
       }
     };
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch {
     res.status(503).json({ success: false, error: 'School details are unavailable.', code: 'DATABASE_UNAVAILABLE' });
   }
@@ -6229,9 +6230,9 @@ const handleUpdateSchoolProfile = async (req: Request, res: Response) => {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const updated = await getSchoolAdministrationRepository().updateSchoolProfile(
-      (req as any).authorizedPrincipal, schoolId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.body || {}
     );
-    res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6249,9 +6250,9 @@ app.post('/api/v1/schools/me/status', authorizationMiddleware.requirePermission(
       return;
     }
     const updated = await getSchoolAdministrationRepository().transitionSchoolStatus(
-      (req as any).authorizedPrincipal, schoolId, toStatus as any, reason, evidence || {}
+      req.authorizedPrincipal, schoolId, toStatus as any, reason, evidence || {}
     );
-    res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6261,8 +6262,8 @@ app.get('/api/v1/schools/me/status-history', schoolAdministrationGuards.schoolSt
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().getSchoolStatusHistory((req as any).authorizedPrincipal, schoolId);
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().getSchoolStatusHistory(req.authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6272,8 +6273,8 @@ app.get('/api/v1/schools/me/departments', schoolAdministrationGuards.departments
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listDepartments((req as any).authorizedPrincipal, schoolId);
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().listDepartments(req.authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6283,8 +6284,8 @@ app.post('/api/v1/schools/me/departments', schoolAdministrationGuards.department
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createDepartment((req as any).authorizedPrincipal, schoolId, req.body || {});
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().createDepartment(req.authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6295,9 +6296,9 @@ app.patch('/api/v1/schools/me/departments/:departmentId', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().updateDepartment(
-      (req as any).authorizedPrincipal, schoolId, req.params.departmentId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.departmentId, req.body || {}
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6307,8 +6308,8 @@ app.get('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sessi
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listAcademicSessions((req as any).authorizedPrincipal, schoolId);
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().listAcademicSessions(req.authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6318,8 +6319,8 @@ app.post('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sess
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createAcademicSession((req as any).authorizedPrincipal, schoolId, req.body || {});
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().createAcademicSession(req.authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6330,9 +6331,9 @@ app.post('/api/v1/schools/me/academic-sessions/:sessionId/activate', schoolAdmin
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().activateAcademicSession(
-      (req as any).authorizedPrincipal, schoolId, req.params.sessionId
+      req.authorizedPrincipal, schoolId, req.params.sessionId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6343,9 +6344,9 @@ app.post('/api/v1/schools/me/academic-sessions/:sessionId/terms', schoolAdminist
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().createAcademicTerm(
-      (req as any).authorizedPrincipal, schoolId, req.params.sessionId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.sessionId, req.body || {}
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6356,9 +6357,9 @@ app.post('/api/v1/schools/me/academic-terms/:termId/activate', schoolAdministrat
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().activateAcademicTerm(
-      (req as any).authorizedPrincipal, schoolId, req.params.termId
+      req.authorizedPrincipal, schoolId, req.params.termId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6367,28 +6368,28 @@ app.post('/api/v1/schools/me/academic-terms/:termId/activate', schoolAdministrat
 app.get('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(PERMISSIONS.schoolConfigurationRead), async (req: Request, res: Response) => {
   try {
     const configuration = await getSchoolProvisioningRepository().getConfiguration(
-      (req as any).trustedTenantContext
+      req.trustedTenantContext
     );
-    res.json({ success: true, data: configuration, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: configuration, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch {
     res.status(503).json({ success: false, error: 'School configuration is unavailable.', code: 'DATABASE_UNAVAILABLE' });
   }
 });
 
 app.get('/api/v1/schools/me/membership', authorizationMiddleware.requirePermission(PERMISSIONS.membershipRead), (req: Request, res: Response) => {
-  const context = (req as any).tenantContext;
-  const principal = (req as any).trustedTenantContext;
+  const context = req.tenantContext;
+  const principal = req.trustedTenantContext;
   res.json({
     success: true,
     data: {
       tenantId: principal.tenantId,
       userId: context.userId,
       email: context.email,
-      roles: (req as any).authorizedPrincipal.roles,
-      permissions: [...new Set((req as any).authorizedPrincipal.grants.flatMap((grant: any) => grant.permissions))],
+      roles: req.authorizedPrincipal.roles,
+      permissions: [...new Set(req.authorizedPrincipal.grants.flatMap((grant: any) => grant.permissions))],
       status: 'active'
     },
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -6396,15 +6397,15 @@ app.get('/api/v1/schools/me/membership', authorizationMiddleware.requirePermissi
 app.put('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(PERMISSIONS.schoolConfigurationManage), async (req: Request, res: Response) => {
   try {
     const repository = getSchoolProvisioningRepository();
-    const principal = (req as any).trustedTenantContext;
+    const principal = req.trustedTenantContext;
     const school = await repository.getSchool(principal);
     if (!school) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
       return;
     }
     const configuration = validateSchoolConfiguration(req.body);
-    await repository.updateConfiguration(principal, configuration, (req as any).authorizedPrincipal);
-    res.json({ success: true, data: configuration, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    await repository.updateConfiguration(principal, configuration, req.authorizedPrincipal);
+    res.json({ success: true, data: configuration, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     const databaseFailure = error instanceof DatabaseFailure ||
@@ -6414,7 +6415,7 @@ app.put('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(P
       error: databaseFailure ? 'School configuration is temporarily unavailable.' :
         message || 'School configuration update failed.',
       code: databaseFailure ? 'DATABASE_UNAVAILABLE' : 'VALIDATION_FAILED',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }
@@ -6436,7 +6437,7 @@ function iamAuthorizationFailure(req: Request, res: Response, error: unknown): v
     success: false,
     error: userMessage,
     code: status === 503 && code !== 'OIDC_NOT_CONFIGURED' ? 'DATABASE_UNAVAILABLE' : code,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -6474,19 +6475,19 @@ function schoolAdministrationFailure(req: Request, res: Response, error: unknown
     success: false,
     error: message,
     code,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
 
 async function getCurrentSchoolId(req: Request, res: Response): Promise<string | undefined> {
-  const school = await getSchoolProvisioningRepository().getSchool((req as any).trustedTenantContext);
+  const school = await getSchoolProvisioningRepository().getSchool(req.trustedTenantContext);
   if (!school) {
     res.status(404).json({
       success: false,
       error: 'School instance was not found.',
       code: 'RESOURCE_NOT_FOUND',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return undefined;
@@ -6566,7 +6567,7 @@ app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, a
         success: false,
         error: 'Student status filter is invalid.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -6579,13 +6580,13 @@ app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, a
         success: false,
         error: 'Pagination values must be positive integers.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
     const data = await getSchoolAdministrationRepository().listStudents(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       {
         page,
@@ -6598,7 +6599,7 @@ app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, a
     res.json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6612,7 +6613,7 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     const data = await getSchoolAdministrationRepository().createStudent(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       {
         schoolId,
         admissionNumber: typeof body?.admissionNumber === 'string' ? body.admissionNumber : '',
@@ -6634,7 +6635,7 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
     res.status(201).json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6648,7 +6649,7 @@ app.post('/api/v1/schools/me/students/admission-number/next', schoolAdministrati
     if (!schoolId) return;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const data = await getStudentRegistrationExtensionsService().generateSchoolAdmissionNumber(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`,
       typeof body.prefix === 'string' ? body.prefix : 'ADM'
@@ -6656,7 +6657,7 @@ app.post('/api/v1/schools/me/students/admission-number/next', schoolAdministrati
     res.status(201).json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6675,7 +6676,7 @@ app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.s
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const data = await getStudentRegistrationExtensionsService().bulkImportStudents(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       rows as any[],
       typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`
@@ -6683,7 +6684,7 @@ app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.s
     res.status(201).json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -6700,9 +6701,9 @@ app.get('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.stu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudent(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+      req.authorizedPrincipal, schoolId, req.params.studentId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6721,7 +6722,7 @@ app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.s
             success: false,
             error: 'Student update data is invalid.',
             code: 'VALIDATION_FAILED',
-            correlationId: (req as any).correlationId,
+            correlationId: req.correlationId,
             timestamp: new Date().toISOString()
           });
           return;
@@ -6760,9 +6761,9 @@ app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.s
       data.emergencyContacts = body.emergencyContacts as any;
     }
     const result = await getSchoolAdministrationRepository().updateStudent(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId, data
+      req.authorizedPrincipal, schoolId, req.params.studentId, data
     );
-    res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6787,15 +6788,15 @@ app.post('/api/v1/schools/me/students/:studentId/lifecycle', schoolAdministratio
         success: false,
         error: 'A supported lifecycle action and its required details are required.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
     const data = await getSchoolAdministrationRepository().transitionStudent(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId, transition
+      req.authorizedPrincipal, schoolId, req.params.studentId, transition
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6812,7 +6813,7 @@ app.post('/api/v1/schools/me/students/:studentId/class', schoolAdministrationGua
         success: false,
         error: 'The class assignment operation is invalid.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -6821,13 +6822,13 @@ app.post('/api/v1/schools/me/students/:studentId/class', schoolAdministrationGua
       ? body.operation
       : 'assign';
     const data = await getSchoolAdministrationRepository().assignStudentToClass(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       req.params.studentId,
       typeof body?.classId === 'string' ? body.classId : '',
       operation
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6838,9 +6839,9 @@ app.get('/api/v1/schools/me/students/:studentId/history', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentHistory(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+      req.authorizedPrincipal, schoolId, req.params.studentId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6851,9 +6852,9 @@ app.get('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentMedicalProfile(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+      req.authorizedPrincipal, schoolId, req.params.studentId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6864,9 +6865,9 @@ app.put('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().upsertStudentMedicalProfile(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.studentId, req.body || {}
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6877,9 +6878,9 @@ app.get('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministratio
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentDigitalIdCard(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId
+      req.authorizedPrincipal, schoolId, req.params.studentId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6891,9 +6892,9 @@ app.post('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministrati
     if (!schoolId) return;
     const expiresInDays = typeof req.body?.expiresInDays === 'number' ? req.body.expiresInDays : 365;
     const data = await getSchoolAdministrationRepository().issueStudentDigitalIdCard(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId, expiresInDays
+      req.authorizedPrincipal, schoolId, req.params.studentId, expiresInDays
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6904,9 +6905,9 @@ app.post('/api/v1/schools/me/students/:studentId/digital-id/revoke', schoolAdmin
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().revokeStudentDigitalIdCard(
-      (req as any).authorizedPrincipal, schoolId, req.params.studentId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, schoolId, req.params.studentId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6922,9 +6923,9 @@ app.get('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsRe
       return;
     }
     const data = await getSchoolAdministrationRepository().listAdmissions(
-      (req as any).authorizedPrincipal, schoolId, status as any
+      req.authorizedPrincipal, schoolId, status as any
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6935,9 +6936,9 @@ app.post('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsM
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().createAdmissionApplication(
-      (req as any).authorizedPrincipal, schoolId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.body || {}
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6948,10 +6949,10 @@ app.post('/api/v1/schools/me/admissions/:admissionId/review', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().reviewAdmission(
-      (req as any).authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
     );
     if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
-      const principal = (req as any).authorizedPrincipal;
+      const principal = req.authorizedPrincipal;
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
@@ -6962,7 +6963,7 @@ app.post('/api/v1/schools/me/admissions/:admissionId/review', schoolAdministrati
         actorSubject: principal.userId
       }).catch(() => {});
     }
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6973,10 +6974,10 @@ app.post('/api/v1/schools/me/admissions/:admissionId/enroll', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().enrollAdmission(
-      (req as any).authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
     );
     if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
-      const principal = (req as any).authorizedPrincipal;
+      const principal = req.authorizedPrincipal;
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
@@ -6987,7 +6988,7 @@ app.post('/api/v1/schools/me/admissions/:admissionId/enroll', schoolAdministrati
         actorSubject: principal.userId
       }).catch(() => {});
     }
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -6997,8 +6998,8 @@ app.get('/api/v1/schools/me/guardians/my-wards', schoolAdministrationGuards.guar
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listMyWards((req as any).authorizedPrincipal, schoolId);
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().listMyWards(req.authorizedPrincipal, schoolId);
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7009,9 +7010,9 @@ app.get('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansRead
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().listGuardians(
-      (req as any).authorizedPrincipal, schoolId, typeof req.query.search === 'string' ? req.query.search : undefined
+      req.authorizedPrincipal, schoolId, typeof req.query.search === 'string' ? req.query.search : undefined
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7021,8 +7022,8 @@ app.post('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansMan
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createGuardian((req as any).authorizedPrincipal, schoolId, req.body || {});
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    const data = await getSchoolAdministrationRepository().createGuardian(req.authorizedPrincipal, schoolId, req.body || {});
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7033,9 +7034,9 @@ app.patch('/api/v1/schools/me/guardians/:guardianId', schoolAdministrationGuards
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().updateGuardian(
-      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7046,9 +7047,9 @@ app.post('/api/v1/schools/me/guardians/:guardianId/verify', schoolAdministration
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().verifyGuardian(
-      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body?.status
+      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body?.status
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7059,9 +7060,9 @@ app.post('/api/v1/schools/me/guardians/:guardianId/students', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().linkStudentGuardian(
-      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7073,7 +7074,7 @@ app.patch('/api/v1/schools/me/guardians/:guardianId/students/:studentId/consent'
     if (!schoolId) return;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const data = await getStudentRegistrationExtensionsService().updateGuardianConsent(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       req.params.guardianId,
       req.params.studentId,
@@ -7082,7 +7083,7 @@ app.patch('/api/v1/schools/me/guardians/:guardianId/students/:studentId/consent'
         ...(typeof body.consentNotes === 'string' ? { consentNotes: body.consentNotes } : {})
       }
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     if (error instanceof StudentRegistrationExtensionError) {
       res.status(error.httpStatus).json({ success: false, error: error.message, code: error.code });
@@ -7097,9 +7098,9 @@ app.delete('/api/v1/schools/me/guardians/:guardianId/students/:studentId', schoo
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     await getSchoolAdministrationRepository().unlinkStudentGuardian(
-      (req as any).authorizedPrincipal, schoolId, req.params.guardianId, req.params.studentId
+      req.authorizedPrincipal, schoolId, req.params.guardianId, req.params.studentId
     );
-    res.json({ success: true, data: { unlinked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { unlinked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7111,7 +7112,7 @@ app.post('/api/v1/schools/me/classes', schoolAdministrationGuards.classCreate, a
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     const data = await getSchoolAdministrationRepository().createClass(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       {
         schoolId,
         name: typeof body?.name === 'string' ? body.name : '',
@@ -7126,7 +7127,7 @@ app.post('/api/v1/schools/me/classes', schoolAdministrationGuards.classCreate, a
         ...(typeof body?.classTeacherStaffId === 'string' || body?.classTeacherStaffId === null ? { classTeacherStaffId: body.classTeacherStaffId as string | null } : {})
       }
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7146,13 +7147,13 @@ app.get('/api/v1/schools/me/classes', schoolAdministrationGuards.classRead, asyn
         success: false,
         error: 'Class filters are invalid.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
     const data = await getSchoolAdministrationRepository().listClasses(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       {
         page,
@@ -7161,7 +7162,7 @@ app.get('/api/v1/schools/me/classes', schoolAdministrationGuards.classRead, asyn
         status: status as 'active' | 'archived' | undefined
       }
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7180,7 +7181,7 @@ app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.clas
             success: false,
             error: 'Class update data is invalid.',
             code: 'VALIDATION_FAILED',
-            correlationId: (req as any).correlationId,
+            correlationId: req.correlationId,
             timestamp: new Date().toISOString()
           });
           return;
@@ -7205,9 +7206,9 @@ app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.clas
       data.capacity = body.capacity;
     }
     const result = await getSchoolAdministrationRepository().updateClass(
-      (req as any).authorizedPrincipal, schoolId, req.params.classId, data
+      req.authorizedPrincipal, schoolId, req.params.classId, data
     );
-    res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7227,13 +7228,13 @@ app.get('/api/v1/schools/me/staff', schoolAdministrationGuards.staffRead, async 
         success: false,
         error: 'Staff filters are invalid.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
     const data = await getSchoolAdministrationRepository().listStaff(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       schoolId,
       {
         page,
@@ -7245,7 +7246,7 @@ app.get('/api/v1/schools/me/staff', schoolAdministrationGuards.staffRead, async 
     res.json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -7264,13 +7265,13 @@ app.post('/api/v1/schools/me/staff', schoolAdministrationGuards.staffCreate, asy
         success: false,
         error: 'Staff contact or department data is invalid.',
         code: 'VALIDATION_FAILED',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
     const data = await getSchoolAdministrationRepository().createStaff(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       {
         schoolId,
         staffNumber: typeof body?.staffNumber === 'string' ? body.staffNumber : '',
@@ -7296,7 +7297,7 @@ app.post('/api/v1/schools/me/staff', schoolAdministrationGuards.staffCreate, asy
     res.status(201).json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -7309,9 +7310,9 @@ app.get('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffRec
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStaff(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId
+      req.authorizedPrincipal, schoolId, req.params.staffId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7349,7 +7350,7 @@ app.patch('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffU
             success: false,
             error: 'Staff update data is invalid.',
             code: 'VALIDATION_FAILED',
-            correlationId: (req as any).correlationId,
+            correlationId: req.correlationId,
             timestamp: new Date().toISOString()
           });
           return;
@@ -7358,9 +7359,9 @@ app.patch('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffU
       }
     }
     const result = await getSchoolAdministrationRepository().updateStaff(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, data
+      req.authorizedPrincipal, schoolId, req.params.staffId, data
     );
-    res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7371,9 +7372,9 @@ app.post('/api/v1/schools/me/staff/:staffId/link-user', schoolAdministrationGuar
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().linkStaffUserAccount(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body?.userId
+      req.authorizedPrincipal, schoolId, req.params.staffId, req.body?.userId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7384,9 +7385,9 @@ app.post('/api/v1/schools/me/staff/:staffId/unlink-user', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().unlinkStaffUserAccount(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7397,9 +7398,9 @@ app.post('/api/v1/schools/me/staff/:staffId/appointments', schoolAdministrationG
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().appointStaffRole(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
+      req.authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7410,9 +7411,9 @@ app.get('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdministr
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().listStaffSubjectAllocations(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId
+      req.authorizedPrincipal, schoolId, req.params.staffId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7423,9 +7424,9 @@ app.post('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdminist
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().allocateStaffSubject(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body || {}
+      req.authorizedPrincipal, schoolId, req.params.staffId, req.body || {}
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7436,9 +7437,9 @@ app.delete('/api/v1/schools/me/staff/:staffId/subject-allocations/:allocationId'
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     await getSchoolAdministrationRepository().revokeStaffSubjectAllocation(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.params.allocationId
+      req.authorizedPrincipal, schoolId, req.params.staffId, req.params.allocationId
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7449,9 +7450,9 @@ app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().transitionStaffStatus(
-      (req as any).authorizedPrincipal, schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
   }
@@ -7461,9 +7462,9 @@ app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.
 app.get('/api/v1/schools/me/roles', schoolAdministrationGuards.rolesRead, async (req: Request, res: Response) => {
   try {
     const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
-      (req as any).authorizedPrincipal
+      req.authorizedPrincipal
     );
-    res.json({ success: true, data: result.roles, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result.roles, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7472,9 +7473,9 @@ app.get('/api/v1/schools/me/roles', schoolAdministrationGuards.rolesRead, async 
 app.get('/api/v1/schools/me/permissions', schoolAdministrationGuards.permissionsRead, async (req: Request, res: Response) => {
   try {
     const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
-      (req as any).authorizedPrincipal
+      req.authorizedPrincipal
     );
-    res.json({ success: true, data: result.permissions, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: result.permissions, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7483,9 +7484,9 @@ app.get('/api/v1/schools/me/permissions', schoolAdministrationGuards.permissions
 app.get('/api/v1/schools/me/memberships', schoolAdministrationGuards.membershipRead, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMemberships(
-      (req as any).authorizedPrincipal
+      req.authorizedPrincipal
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7494,11 +7495,11 @@ app.get('/api/v1/schools/me/memberships', schoolAdministrationGuards.membershipR
 app.post('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).assignRole(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       typeof req.body?.userId === 'string' ? req.body.userId : '',
       typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
     );
-    res.json({ success: true, data: { assigned: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { assigned: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7507,12 +7508,12 @@ app.post('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.memb
 app.delete('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeRole(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       typeof req.body?.userId === 'string' ? req.body.userId : '',
       typeof req.body?.roleCode === 'string' ? req.body.roleCode : '',
       typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7521,9 +7522,9 @@ app.delete('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.me
 app.post('/api/v1/schools/me/memberships/:userId/suspend', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).suspendMembership(
-      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data: { suspended: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { suspended: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7532,9 +7533,9 @@ app.post('/api/v1/schools/me/memberships/:userId/suspend', schoolAdministrationG
 app.post('/api/v1/schools/me/memberships/:userId/reactivate', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).reactivateMembership(
-      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data: { reactivated: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { reactivated: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7543,9 +7544,9 @@ app.post('/api/v1/schools/me/memberships/:userId/reactivate', schoolAdministrati
 app.post('/api/v1/schools/me/memberships/:userId/revoke', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeMembership(
-      (req as any).authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7556,9 +7557,9 @@ app.get('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityInv
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listInvitations(
-      (req as any).authorizedPrincipal, schoolId
+      req.authorizedPrincipal, schoolId
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7569,10 +7570,10 @@ app.post('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityIn
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMemberInvitation(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       { schoolId, ...(req.body || {}) }
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7581,9 +7582,9 @@ app.post('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityIn
 app.post('/api/v1/schools/me/invitations/:invitationId/revoke', schoolAdministrationGuards.identityInvite, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeMemberInvitation(
-      (req as any).authorizedPrincipal, req.params.invitationId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      req.authorizedPrincipal, req.params.invitationId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7593,9 +7594,9 @@ app.get('/api/v1/schools/me/sessions', authorizationMiddleware.activeMembership,
   try {
     const userIdFilter = typeof req.query.userId === 'string' ? req.query.userId : undefined;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listSessions(
-      (req as any).authorizedPrincipal, userIdFilter
+      req.authorizedPrincipal, userIdFilter
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7604,11 +7605,11 @@ app.get('/api/v1/schools/me/sessions', authorizationMiddleware.activeMembership,
 app.post('/api/v1/schools/me/sessions/:sessionId/revoke', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       req.params.sessionId,
       typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason : 'Revoked by user or administrator'
     );
-    res.json({ success: true, data: { revoked: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7618,13 +7619,13 @@ app.get('/api/v1/schools/me/audit-events', schoolAdministrationGuards.auditRead,
   try {
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).queryAuditEvents(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       {
         action: typeof req.query.action === 'string' ? req.query.action : undefined,
         limit: Number.isFinite(limit) ? limit : undefined
       }
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7633,9 +7634,9 @@ app.get('/api/v1/schools/me/audit-events', schoolAdministrationGuards.auditRead,
 app.get('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMfaFactors(
-      (req as any).authorizedPrincipal
+      req.authorizedPrincipal
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7644,10 +7645,10 @@ app.get('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, asy
 app.post('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMfaTotpEnrollment(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       typeof req.body?.friendlyName === 'string' ? req.body.friendlyName : undefined
     );
-    res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7656,11 +7657,11 @@ app.post('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, as
 app.post('/api/v1/schools/me/mfa/totp/:factorId/verify', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).verifyMfaTotpEnrollment(
-      (req as any).authorizedPrincipal,
+      req.authorizedPrincipal,
       req.params.factorId,
       typeof req.body?.code === 'string' ? req.body.code : ''
     );
-    res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7669,9 +7670,9 @@ app.post('/api/v1/schools/me/mfa/totp/:factorId/verify', schoolAdministrationGua
 app.delete('/api/v1/schools/me/mfa/totp/:factorId', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).disableMfaFactor(
-      (req as any).authorizedPrincipal, req.params.factorId
+      req.authorizedPrincipal, req.params.factorId
     );
-    res.json({ success: true, data: { disabled: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+    res.json({ success: true, data: { disabled: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
   }
@@ -7683,7 +7684,7 @@ app.post('/api/v1/flow/auth/login', (req: Request, res: Response) => {
     success: false,
     error: 'Demo school login is retired. Use the PostgreSQL-backed school administrator login.',
     code: 'SCHOOL_LOGIN_RETIRED',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -7695,7 +7696,7 @@ app.get('/api/v1/flow/school/:tenantId/profile', requireSchoolAuth, (req: Reques
       success: false,
       error: `School instance '${req.params.tenantId}' not found`,
       code: 'RESOURCE_NOT_FOUND',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -7703,7 +7704,7 @@ app.get('/api/v1/flow/school/:tenantId/profile', requireSchoolAuth, (req: Reques
   res.json({
     success: true,
     data: profile,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -7711,11 +7712,11 @@ app.get('/api/v1/flow/school/:tenantId/profile', requireSchoolAuth, (req: Reques
 app.get('/api/v1/flow/school/:tenantId/students', requireSchoolAuth, requireTrustedDatabaseIdentity, async (req: Request, res: Response) => {
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
-    const data = await repository.listFlowStudents((req as any).trustedTenantContext);
+    const data = await repository.listFlowStudents(req.trustedTenantContext);
     res.json({
       success: true,
       data,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -7725,7 +7726,7 @@ app.get('/api/v1/flow/school/:tenantId/students', requireSchoolAuth, requireTrus
       error: 'Curriculum Flow student records are unavailable.',
       code: 'DATABASE_UNAVAILABLE',
       reason,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 });
@@ -7737,7 +7738,7 @@ app.get('/api/v1/server/databases', requireStorageTenantAuth, requireTrustedData
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
     const resourceConfigurations = await repository.listResourceConfigurations(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       'database'
     );
     res.json({
@@ -7746,7 +7747,7 @@ app.get('/api/v1/server/databases', requireStorageTenantAuth, requireTrustedData
       persistence: 'available',
       databases: [],
       resourceConfigurations,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   } catch (error) {
     const kind = error instanceof DatabaseFailure ? error.kind : 'unavailable';
@@ -7757,7 +7758,7 @@ app.get('/api/v1/server/databases', requireStorageTenantAuth, requireTrustedData
       databases: [],
       code: 'DATABASE_UNAVAILABLE',
       reason: kind,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 });
@@ -7774,19 +7775,19 @@ app.post('/api/v1/server/databases/configure', requireStorageSuperAdmin, (req: R
       success: false,
       error: 'Invalid database configuration.',
       code: 'INVALID_INPUT',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
   const result = StorageAndDatabaseManager.configureDatabaseIsolation(instanceId, tenantId, schoolName, strategy);
-  res.status(503).json({ ...result, correlationId: (req as any).correlationId });
+  res.status(503).json({ ...result, correlationId: req.correlationId });
 });
 
 app.get('/api/v1/server/storage', requireStorageTenantAuth, requireTrustedDatabaseIdentity, async (req: Request, res: Response) => {
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
     const resourceConfigurations = await repository.listResourceConfigurations(
-      (req as any).trustedTenantContext,
+      req.trustedTenantContext,
       'storage'
     );
     res.json({
@@ -7796,7 +7797,7 @@ app.get('/api/v1/server/storage', requireStorageTenantAuth, requireTrustedDataba
       storageConfigs: [],
       migrationJobs: [],
       resourceConfigurations,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   } catch (error) {
     const kind = error instanceof DatabaseFailure ? error.kind : 'unavailable';
@@ -7808,7 +7809,7 @@ app.get('/api/v1/server/storage', requireStorageTenantAuth, requireTrustedDataba
       migrationJobs: [],
       code: 'DATABASE_UNAVAILABLE',
       reason: kind,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 });
@@ -7846,7 +7847,7 @@ app.post('/api/v1/server/storage/configure', requireStorageSuperAdmin, (req: Req
       success: false,
       error: 'Invalid storage configuration.',
       code: 'INVALID_INPUT',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -7863,7 +7864,7 @@ app.post('/api/v1/server/storage/configure', requireStorageSuperAdmin, (req: Req
     oauthConnectedEmail,
     placementRules
   );
-  res.status(503).json({ ...result, correlationId: (req as any).correlationId });
+  res.status(503).json({ ...result, correlationId: req.correlationId });
 });
 
 app.post('/api/v1/server/storage/migrate', requireStorageSuperAdmin, (req: Request, res: Response) => {
@@ -7878,17 +7879,17 @@ app.post('/api/v1/server/storage/migrate', requireStorageSuperAdmin, (req: Reque
       success: false,
       error: 'Invalid migration request.',
       code: 'INVALID_INPUT',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
   const result = StorageAndDatabaseManager.startStorageMigration(instanceId, tenantId, sourceProvider, targetProvider, totalFiles);
-  res.status(503).json({ ...result, correlationId: (req as any).correlationId });
+  res.status(503).json({ ...result, correlationId: req.correlationId });
 });
 
 app.get('/api/v1/server/storage/verify', requireStorageSuperAdmin, (req: Request, res: Response) => {
   const testResults = StorageAndDatabaseManager.runPhase7VerificationSuite();
-  res.json({ ...testResults, correlationId: (req as any).correlationId });
+  res.json({ ...testResults, correlationId: req.correlationId });
 });
 
 // -------------------------------------------------------------
@@ -7935,7 +7936,7 @@ app.get('/api/v1/server/onboarding/requests', requireSuperAdmin, (_req: Request,
 // Technical review gate for custom architecture instances
 app.post('/api/v1/server/onboarding/requests/:id/review', requireSuperAdmin, (req: Request, res: Response) => {
   const { approved, adminNotes } = req.body;
-  const reviewerEmail = (req as any).tenantContext?.email;
+  const reviewerEmail = req.tenantContext?.email;
   if (!reviewerEmail) {
     res.status(401).json({ success: false, error: 'Authenticated reviewer identity is missing.' });
     return;
@@ -8050,7 +8051,7 @@ app.get('/api/v1/server/payments/readiness-report', async (req: Request, res: Re
     success: false,
     code: 'PAYMENT_READINESS_UNAVAILABLE',
     error: 'Payment readiness cannot be certified without live provider verification and an integration test environment.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 });
 
@@ -8060,7 +8061,7 @@ app.post('/api/v1/server/payments/run-tests', async (req: Request, res: Response
     success: false,
     code: 'PAYMENT_TESTS_UNAVAILABLE',
     error: 'Payment tests cannot run as production readiness checks without configured providers and an integration environment.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 });
 
@@ -8097,7 +8098,7 @@ app.post('/api/v1/server/onboarding/requests/:id/provision', requireSuperAdmin, 
       success: false,
       code: record?.provisioningFailure?.code || 'PROVISIONING_FAILED',
       error: err.message || 'Provisioning execution failed',
-      correlationId: record?.provisioningFailure?.correlationId || (req as any).correlationId,
+      correlationId: record?.provisioningFailure?.correlationId || req.correlationId,
       data: record
     });
   }
@@ -8168,7 +8169,7 @@ app.post('/api/v1/server/instances/:id/lifecycle/transition', requireSuperAdmin,
     return;
   }
   try {
-    const actor = (req as any).tenantContext?.email || 'Super Administrator';
+    const actor = req.tenantContext?.email || 'Super Administrator';
     const updated = instanceLifecycleManager.transitionState(req.params.id, toState, reason, actor);
     res.json({ success: true, data: updated });
   } catch (err: any) {
@@ -8184,7 +8185,7 @@ app.post('/api/v1/server/instances/:id/versions/upgrade', requireSuperAdmin, (re
     return;
   }
   try {
-    const actor = (req as any).tenantContext?.email || 'Super Administrator';
+    const actor = req.tenantContext?.email || 'Super Administrator';
     const updated = instanceLifecycleManager.upgradeVersion(req.params.id, {
       applicationVersion,
       databaseSchemaVersion,
@@ -8201,7 +8202,7 @@ app.post('/api/v1/server/instances/:id/versions/upgrade', requireSuperAdmin, (re
 // Controlled Version Rollback to Snapshot
 app.post('/api/v1/server/instances/:id/versions/rollback', requireSuperAdmin, (req: Request, res: Response) => {
   try {
-    const actor = (req as any).tenantContext?.email || 'Super Administrator';
+    const actor = req.tenantContext?.email || 'Super Administrator';
     const updated = instanceLifecycleManager.rollbackVersion(req.params.id, actor);
     res.json({ success: true, data: updated });
   } catch (err: any) {
@@ -8217,7 +8218,7 @@ app.post('/api/v1/server/instances/:id/migration/plan', requireSuperAdmin, (req:
     return;
   }
   try {
-    const actor = (req as any).tenantContext?.email || 'Cloud Solutions Architect';
+    const actor = req.tenantContext?.email || 'Cloud Solutions Architect';
     const job = instanceLifecycleManager.planMigration(req.params.id, targetTier, actor);
     res.json({ success: true, data: job });
   } catch (err: any) {
@@ -8228,7 +8229,7 @@ app.post('/api/v1/server/instances/:id/migration/plan', requireSuperAdmin, (req:
 // Architecture Migration: Step 2 - Execute Cutover
 app.post('/api/v1/server/instances/:id/migration/execute', requireSuperAdmin, async (req: Request, res: Response) => {
   try {
-    const actor = (req as any).tenantContext?.email || 'Migration Orchestrator';
+    const actor = req.tenantContext?.email || 'Migration Orchestrator';
     const job = await instanceLifecycleManager.executeMigration(req.params.id, actor);
     res.json({ success: true, data: job });
   } catch (err: any) {
@@ -8240,7 +8241,7 @@ app.post('/api/v1/server/instances/:id/migration/execute', requireSuperAdmin, as
 app.post('/api/v1/server/instances/:id/migration/rollback', requireSuperAdmin, (req: Request, res: Response) => {
   const { reason } = req.body;
   try {
-    const actor = (req as any).tenantContext?.email || 'Solutions Architect';
+    const actor = req.tenantContext?.email || 'Solutions Architect';
     const job = instanceLifecycleManager.rollbackMigration(req.params.id, reason || 'Emergency rollback requested', actor);
     res.json({ success: true, data: job });
   } catch (err: any) {
@@ -8266,7 +8267,7 @@ app.post('/api/v1/flow/customer/self-service/request', requireSchoolAuth, (req: 
     return;
   }
   try {
-    const submittedBy = (req as any).tenantContext?.email || (req as any).tenantContext?.tenantId || 'School Principal';
+    const submittedBy = req.tenantContext?.email || req.tenantContext?.tenantId || 'School Principal';
     const request = instanceLifecycleManager.submitCustomerRequest({
       instanceId,
       requestType,
@@ -8292,7 +8293,7 @@ app.get('/api/v1/flow/customer/self-service/requests', requireSchoolAuth, (req: 
 app.post('/api/v1/server/customer/self-service/requests/:id/resolve', requireSuperAdmin, (req: Request, res: Response) => {
   const { approved, reviewerNotes } = req.body;
   try {
-    const actor = (req as any).tenantContext?.email || 'Platform Administrator';
+    const actor = req.tenantContext?.email || 'Platform Administrator';
     const request = instanceLifecycleManager.resolveCustomerRequest(
       req.params.id, 
       !!approved, 
@@ -8453,6 +8454,14 @@ const scmeService = new ScmeService({
   requireDurableHydration: process.env.NODE_ENV === 'production'
 });
 app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
+app.use(
+  '/api/v1',
+  createInstitutionalVerificationRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    scmeService
+  })
+);
 
 // -------------------------------------------------------------
 // CURRICULUM INFRASTRUCTURE PROVISIONING AGENT (CIPA) APIS
@@ -8478,14 +8487,14 @@ app.get('/api/v1/agent/ready', (req: Request, res: Response) => {
         orchestrator: 'not_configured'
       },
       provisioning: readiness.provisioning,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   }).catch(() => {
     res.status(503).json({
       status: 'not_ready',
       dependencies: { database: { configured: postgresRuntime.configured, error: 'database_unavailable' } },
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   });
@@ -8498,7 +8507,7 @@ const respondProvisioningUnavailable = (req: Request, res: Response) => {
     success: false,
     code: 'PROVISIONING_CONTROL_PLANE_UNAVAILABLE',
     error: 'Provisioning requests are disabled until durable PostgreSQL persistence, trusted MFA verification, PIAM, and execution adapters are configured.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 };
@@ -8516,7 +8525,7 @@ function requireAuthenticatedSyncPrincipal(req: Request, res: Response): Verifie
       success: false,
       code: 'AUTH_CONFIGURATION_UNAVAILABLE',
       error: 'Sync authentication is unavailable until secure token signing is configured.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return null;
   }
@@ -8528,7 +8537,7 @@ function requireAuthenticatedSyncPrincipal(req: Request, res: Response): Verifie
       success: false,
       code: 'SYNC_AUTHENTICATION_REQUIRED',
       error: 'Valid Bearer token authentication is required for persistent sync operations.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return null;
   }
@@ -8540,7 +8549,7 @@ function requireAuthenticatedSyncPrincipal(req: Request, res: Response): Verifie
       success: false,
       code: 'SYNC_TOKEN_INVALID',
       error: verification.error || 'Bearer token is invalid or expired.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return null;
   }
@@ -8554,7 +8563,7 @@ function requireAuthenticatedSyncPrincipal(req: Request, res: Response): Verifie
       success: false,
       code: 'SYNC_CROSS_TENANT_FORBIDDEN',
       error: 'Header X-Tenant-ID does not match the cryptographically verified session tenant.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return null;
   }
@@ -8568,7 +8577,7 @@ function getPersistentSyncService(req: Request, res: Response): PersistentSyncSe
       success: false,
       code: 'SYNC_PERSISTENCE_UNAVAILABLE',
       error: 'Durable PostgreSQL sync persistence is unavailable; refusing to accept unpersisted mutations.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return null;
   }

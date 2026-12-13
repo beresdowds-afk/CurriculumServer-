@@ -616,6 +616,26 @@ export interface CfipreActivationEvidenceBundle {
   readonly ownershipAssertionToken: string | null;
   readonly ownershipRecordRevoked?: boolean;
   readonly proprietorActivationCompleted: boolean;
+  /**
+   * Institutional verification activation flag: when true alongside legalEntityVerified,
+   * educationalAuthorizationVerified, and representativeAuthorityVerified, school activation
+   * succeeds for corporate, board, trustee, foundation, and government schools without
+   * requiring an individual proprietor or completed individual Prembly KYC.
+   */
+  readonly institutionalVerificationCompleted?: boolean;
+  readonly legalEntityVerified?: boolean;
+  readonly educationalAuthorizationVerified?: boolean;
+  readonly representativeAuthorityVerified?: boolean;
+  /** Deferred individual KYC status — informational only; MUST NEVER block CFIPRE provisioning/activation. */
+  readonly representativeKycStatus?:
+    | 'not_started'
+    | 'pending'
+    | 'in_progress'
+    | 'verified'
+    | 'manual_review'
+    | 'failed'
+    | 'overdue'
+    | 'waived_by_authorized_policy';
   readonly principalAuthorityVerified: boolean;
   readonly ictAuthorityVerified: boolean;
   readonly databaseVerified: boolean;

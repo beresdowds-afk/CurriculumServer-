@@ -71,10 +71,11 @@ export function validateNormalizedAttendanceEvent(value: unknown): NormalizedAtt
         (typeof event.firmwareVersion !== 'string' || !token.test(event.firmwareVersion)))) {
     throw new Error('INVALID_ATTENDANCE_EVENT');
   }
-  const timestamp = typeof event.occurredAt === 'string'
-    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(event.occurredAt)
+  const rawOccurredAt = event.occurredAt;
+  const timestamp = typeof rawOccurredAt === 'string'
+    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(rawOccurredAt)
     : null;
-  if (!timestamp) {
+  if (!timestamp || typeof rawOccurredAt !== 'string') {
     throw new Error('INVALID_ATTENDANCE_EVENT');
   }
   const [, year, month, day, hour, minute, second] = timestamp.map(Number);
@@ -84,7 +85,7 @@ export function validateNormalizedAttendanceEvent(value: unknown): NormalizedAtt
       calendar.getUTCMinutes() !== minute || calendar.getUTCSeconds() !== second) {
     throw new Error('INVALID_ATTENDANCE_EVENT');
   }
-  const occurredAt = Date.parse(event.occurredAt);
+  const occurredAt = Date.parse(rawOccurredAt);
   if (!Number.isFinite(occurredAt)) throw new Error('INVALID_ATTENDANCE_EVENT');
   return { ...event, occurredAt: new Date(occurredAt).toISOString() } as NormalizedAttendanceEvent;
 }

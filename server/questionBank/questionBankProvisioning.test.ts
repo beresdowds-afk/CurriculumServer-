@@ -116,7 +116,6 @@ class MockPostgresStore {
   }
 
   createPool(): DatabasePool {
-    const store = this;
 
     const executeQuery = async (
       sql: string,
@@ -127,8 +126,8 @@ class MockPostgresStore {
 
       if (/^BEGIN$/i.test(normalized)) {
         txState.snapshot = {
-          questions: new Map([...store.questions.entries()].map(([k, v]) => [k, { ...v }])),
-          importBatches: store.importBatches.map(b => ({ ...b }))
+          questions: new Map([...this.questions.entries()].map(([k, v]) => [k, { ...v }])),
+          importBatches: this.importBatches.map(b => ({ ...b }))
         };
         return { rows: [], rowCount: 0 };
       }
@@ -138,8 +137,8 @@ class MockPostgresStore {
       }
       if (/^ROLLBACK$/i.test(normalized)) {
         if (txState.snapshot) {
-          store.questions = txState.snapshot.questions;
-          store.importBatches = txState.snapshot.importBatches;
+          this.questions = txState.snapshot.questions;
+          this.importBatches = txState.snapshot.importBatches;
           txState.snapshot = undefined;
         }
         return { rows: [], rowCount: 0 };
@@ -156,13 +155,13 @@ class MockPostgresStore {
       if (/FROM production\.application_instances/i.test(normalized)) {
         const tenantId = String(params[0]);
         const instId = String(params[1]);
-        const found = store.instances.get(`${tenantId}:${instId}`);
+        const found = this.instances.get(`${tenantId}:${instId}`);
         return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
       }
 
       // 2. audit_events insert
       if (/INSERT INTO production\.audit_events/i.test(normalized)) {
-        store.auditEvents.push({
+        this.auditEvents.push({
           tenant_id: params[0],
           actor_user_id: params[1],
           action: params[2],
@@ -173,12 +172,12 @@ class MockPostgresStore {
 
       // 3. instance_qb_provisioning_configs
       if (/SELECT .* FROM production\.instance_qb_provisioning_configs/i.test(normalized)) {
-        const row = store.configs.get(`${params[0]}:${params[1]}`);
+        const row = this.configs.get(`${params[0]}:${params[1]}`);
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
       if (/INSERT INTO production\.instance_qb_provisioning_configs/i.test(normalized)) {
         const key = `${params[0]}:${params[1]}`;
-        const prev = store.configs.get(key);
+        const prev = this.configs.get(key);
         const now = new Date().toISOString();
         const row = {
           tenant_id: params[0],
@@ -209,11 +208,11 @@ class MockPostgresStore {
           created_at: prev?.created_at || now,
           updated_at: now
         };
-        store.configs.set(key, row);
+        this.configs.set(key, row);
         return { rows: [row], rowCount: 1 };
       }
       if (/UPDATE production\.instance_qb_provisioning_configs SET initialization_status/i.test(normalized)) {
-        const row = store.configs.get(`${params[0]}:${params[1]}`);
+        const row = this.configs.get(`${params[0]}:${params[1]}`);
         if (row) {
           row.initialization_status = params[2];
           row.updated_at = new Date().toISOString();
@@ -223,13 +222,13 @@ class MockPostgresStore {
 
       // 4. instance_school_textbooks & versions
       if (/SELECT COALESCE\(SUM\(file_size_bytes\), 0\)::text AS used_bytes FROM production\.instance_school_textbooks/i.test(normalized)) {
-        const sum = [...store.textbooks.values()]
+        const sum = [...this.textbooks.values()]
           .filter(t => t.tenant_id === params[0] && t.application_instance_id === params[1] && t.approval_status !== 'archived')
           .reduce((acc, t) => acc + Number(t.file_size_bytes || 0), 0);
         return { rows: [{ used_bytes: String(sum) }], rowCount: 1 };
       }
       if (/SELECT COUNT\(\*\)::text AS total, COUNT\(\*\) FILTER .* FROM production\.instance_school_textbooks/i.test(normalized)) {
-        const list = [...store.textbooks.values()].filter(
+        const list = [...this.textbooks.values()].filter(
           t => t.tenant_id === params[0] && t.application_instance_id === params[1] && t.approval_status !== 'archived'
         );
         return {
@@ -273,7 +272,7 @@ class MockPostgresStore {
           created_at: now,
           updated_at: now
         };
-        store.textbooks.set(`${row.tenant_id}:${row.id}`, row);
+        this.textbooks.set(`${row.tenant_id}:${row.id}`, row);
         return { rows: [row], rowCount: 1 };
       }
       if (/INSERT INTO production\.instance_school_textbook_versions/i.test(normalized)) {
@@ -314,24 +313,24 @@ class MockPostgresStore {
               updated_by: params[12],
               created_at: now
             };
-        store.textbookVersions.push(row);
+        this.textbookVersions.push(row);
         return { rows: [row], rowCount: 1 };
       }
       if (/SELECT \* FROM production\.instance_school_textbooks/i.test(normalized)) {
         const tenantId = params[0];
         const instId = params[1];
         if (normalized.includes('AND id = $3')) {
-          const row = store.textbooks.get(`${tenantId}:${params[2]}`);
+          const row = this.textbooks.get(`${tenantId}:${params[2]}`);
           const match = row && row.application_instance_id === instId ? [row] : [];
           return { rows: match, rowCount: match.length };
         }
-        const rows = [...store.textbooks.values()].filter(
+        const rows = [...this.textbooks.values()].filter(
           t => t.tenant_id === tenantId && t.application_instance_id === instId
         );
         return { rows, rowCount: rows.length };
       }
       if (/UPDATE production\.instance_school_textbooks SET approval_status/i.test(normalized)) {
-        const row = store.textbooks.get(`${params[0]}:${params[2]}`);
+        const row = this.textbooks.get(`${params[0]}:${params[2]}`);
         if (!row || row.application_instance_id !== params[1]) return { rows: [], rowCount: 0 };
         row.approval_status = params[3];
         row.approved_by = params[4];
@@ -341,7 +340,7 @@ class MockPostgresStore {
         return { rows: [row], rowCount: 1 };
       }
       if (/UPDATE production\.instance_school_textbooks SET title/i.test(normalized)) {
-        const row = store.textbooks.get(`${params[0]}:${params[2]}`);
+        const row = this.textbooks.get(`${params[0]}:${params[2]}`);
         if (!row || row.application_instance_id !== params[1]) return { rows: [], rowCount: 0 };
         row.title = params[3];
         row.author_or_publisher = params[4];
@@ -359,7 +358,7 @@ class MockPostgresStore {
         return { rows: [row], rowCount: 1 };
       }
       if (/SELECT \* FROM production\.instance_school_textbook_versions/i.test(normalized)) {
-        const rows = store.textbookVersions
+        const rows = this.textbookVersions
           .filter(v => v.tenant_id === params[0] && v.application_instance_id === params[1] && v.textbook_id === params[2])
           .sort((a, b) => b.version_number - a.version_number);
         return { rows, rowCount: rows.length };
@@ -368,17 +367,17 @@ class MockPostgresStore {
       // 5. instance_qb_initialization_jobs
       if (/SELECT \* FROM production\.instance_qb_initialization_jobs/i.test(normalized)) {
         if (normalized.includes('idempotency_key = $3')) {
-          const found = [...store.initJobs.values()].find(
+          const found = [...this.initJobs.values()].find(
             j => j.tenant_id === params[0] && j.application_instance_id === params[1] && j.idempotency_key === params[2]
           );
           return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
         }
         if (normalized.includes('AND id = $3')) {
-          const found = store.initJobs.get(`${params[0]}:${params[2]}`);
+          const found = this.initJobs.get(`${params[0]}:${params[2]}`);
           const match = found && found.application_instance_id === params[1] ? [found] : [];
           return { rows: match, rowCount: match.length };
         }
-        const rows = [...store.initJobs.values()].filter(
+        const rows = [...this.initJobs.values()].filter(
           j => j.tenant_id === params[0] && j.application_instance_id === params[1]
         );
         return { rows, rowCount: rows.length };
@@ -412,12 +411,12 @@ class MockPostgresStore {
           created_at: now,
           updated_at: now
         };
-        store.initJobs.set(`${row.tenant_id}:${row.id}`, row);
+        this.initJobs.set(`${row.tenant_id}:${row.id}`, row);
         return { rows: [row], rowCount: 1 };
       }
       if (/UPDATE production\.instance_qb_initialization_jobs/i.test(normalized)) {
         if (normalized.includes("status = 'cancelled'") && normalized.includes("FEATURE_DISABLED")) {
-          for (const j of store.initJobs.values()) {
+          for (const j of this.initJobs.values()) {
             if (j.tenant_id === params[0] && j.application_instance_id === params[1] && ['queued', 'paused'].includes(j.status)) {
               j.status = 'cancelled';
               j.error_code = 'FEATURE_DISABLED';
@@ -425,7 +424,7 @@ class MockPostgresStore {
           }
           return { rows: [], rowCount: 0 };
         }
-        const row = store.initJobs.get(`${params[0]}:${params[2]}`);
+        const row = this.initJobs.get(`${params[0]}:${params[2]}`);
         if (!row || row.application_instance_id !== params[1]) return { rows: [], rowCount: 0 };
         if (normalized.includes('retry_count = retry_count + 1')) {
           row.retry_count += 1;
@@ -462,7 +461,7 @@ class MockPostgresStore {
 
       // 6. school_ai_usage_ledger
       if (/FROM production\.school_ai_usage_ledger/i.test(normalized)) {
-        const list = store.aiUsageLedger.filter(
+        const list = this.aiUsageLedger.filter(
           u => u.tenant_id === params[0] && u.application_instance_id === params[1]
         );
         const qSum = list.reduce((acc, r) => acc + Number(r.questions_generated || 0), 0);
@@ -486,7 +485,7 @@ class MockPostgresStore {
       // 7. instance_question_bank_items
       if (/SELECT review_status, source_type, content_source_mode, COUNT/i.test(normalized)) {
         const groups = new Map<string, any>();
-        for (const q of store.questions.values()) {
+        for (const q of this.questions.values()) {
           if (q.tenant_id !== params[0] || q.application_instance_id !== params[1] || q.archived_at) continue;
           const gk = `${q.review_status}|${q.source_type}|${q.content_source_mode || ''}`;
           const prev = groups.get(gk);
@@ -502,7 +501,7 @@ class MockPostgresStore {
         return { rows: [...groups.values()], rowCount: groups.size };
       }
       if (/SELECT COUNT\(\*\)::text AS cnt FROM production\.instance_question_bank_items/i.test(normalized)) {
-        const cnt = [...store.questions.values()].filter(
+        const cnt = [...this.questions.values()].filter(
           q => q.tenant_id === params[0] && q.application_instance_id === params[1]
         ).length;
         return { rows: [{ cnt: String(cnt) }], rowCount: 1 };
@@ -536,11 +535,11 @@ class MockPostgresStore {
           }
         });
         if (!row.id) row.id = crypto.randomUUID();
-        store.questions.set(`${row.tenant_id}:${row.id}`, row);
+        this.questions.set(`${row.tenant_id}:${row.id}`, row);
         return { rows: [row], rowCount: 1 };
       }
       if (/UPDATE production\.instance_question_bank_items SET review_status = \$4/i.test(normalized)) {
-        const row = store.questions.get(`${params[0]}:${params[2]}`);
+        const row = this.questions.get(`${params[0]}:${params[2]}`);
         if (!row || row.application_instance_id !== params[1]) return { rows: [], rowCount: 0 };
         row.review_status = params[3];
         row.reviewer_id = params[4];
@@ -554,18 +553,18 @@ class MockPostgresStore {
         const tenantId = params[0];
         const instId = params[1];
         if (normalized.includes('AND id = $3')) {
-          const row = store.questions.get(`${tenantId}:${params[2]}`);
+          const row = this.questions.get(`${tenantId}:${params[2]}`);
           const match = row && row.application_instance_id === instId ? [row] : [];
           return { rows: match, rowCount: match.length };
         }
         if (normalized.includes('id = ANY($3::uuid[])')) {
           const ids = new Set((params[2] as string[]) || []);
-          const rows = [...store.questions.values()].filter(
+          const rows = [...this.questions.values()].filter(
             q => q.tenant_id === tenantId && q.application_instance_id === instId && ids.has(q.id)
           );
           return { rows, rowCount: rows.length };
         }
-        let rows = [...store.questions.values()].filter(
+        let rows = [...this.questions.values()].filter(
           q => q.tenant_id === tenantId && q.application_instance_id === instId
         );
         if (normalized.includes("review_status = 'approved'")) {
@@ -579,19 +578,19 @@ class MockPostgresStore {
 
       // 8. instance_seed_dataset_installations
       if (/SELECT COUNT\(\*\)::text AS cnt FROM production\.instance_seed_dataset_installations/i.test(normalized)) {
-        const cnt = store.seedInstallations.filter(
+        const cnt = this.seedInstallations.filter(
           s => s.tenant_id === params[0] && s.application_instance_id === params[1]
         ).length;
         return { rows: [{ cnt: String(cnt) }], rowCount: 1 };
       }
       if (/SELECT .* FROM production\.instance_seed_dataset_installations/i.test(normalized)) {
         if (normalized.includes('idempotency_key = $3')) {
-          const found = store.seedInstallations.find(
+          const found = this.seedInstallations.find(
             s => s.tenant_id === params[0] && s.application_instance_id === params[1] && s.idempotency_key === params[2]
           );
           return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
         }
-        const rows = store.seedInstallations.filter(
+        const rows = this.seedInstallations.filter(
           s => s.tenant_id === params[0] && s.application_instance_id === params[1]
         );
         return { rows, rowCount: rows.length };
@@ -615,25 +614,25 @@ class MockPostgresStore {
           installed_by: params[14],
           installed_at: new Date().toISOString()
         };
-        store.seedInstallations.push(row);
+        this.seedInstallations.push(row);
         return { rows: [row], rowCount: 1 };
       }
 
       // 9. instance_question_import_batches
       if (/SELECT COUNT\(\*\)::text AS cnt FROM production\.instance_question_import_batches/i.test(normalized)) {
-        const cnt = store.importBatches.filter(
+        const cnt = this.importBatches.filter(
           b => b.tenant_id === params[0] && b.application_instance_id === params[1]
         ).length;
         return { rows: [{ cnt: String(cnt) }], rowCount: 1 };
       }
       if (/SELECT .* FROM production\.instance_question_import_batches/i.test(normalized)) {
         if (normalized.includes('idempotency_key = $3')) {
-          const found = store.importBatches.find(
+          const found = this.importBatches.find(
             b => b.tenant_id === params[0] && b.application_instance_id === params[1] && b.idempotency_key === params[2]
           );
           return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
         }
-        return { rows: store.importBatches, rowCount: store.importBatches.length };
+        return { rows: this.importBatches, rowCount: this.importBatches.length };
       }
       if (/INSERT INTO production\.instance_question_import_batches/i.test(normalized)) {
         const row = {
@@ -657,13 +656,13 @@ class MockPostgresStore {
           committed_by: params[17],
           committed_at: new Date().toISOString()
         };
-        store.importBatches.push(row);
+        this.importBatches.push(row);
         return { rows: [row], rowCount: 1 };
       }
 
       // 10. instance_assessment_blueprints
       if (/SELECT COUNT\(\*\)::text AS cnt FROM production\.instance_assessment_blueprints/i.test(normalized)) {
-        const cnt = [...store.blueprints.values()].filter(
+        const cnt = [...this.blueprints.values()].filter(
           b => b.tenant_id === params[0] && b.application_instance_id === params[1]
         ).length;
         return { rows: [{ cnt: String(cnt) }], rowCount: 1 };
@@ -694,16 +693,16 @@ class MockPostgresStore {
           created_at: now,
           updated_at: now
         };
-        store.blueprints.set(`${row.tenant_id}:${row.id}`, row);
+        this.blueprints.set(`${row.tenant_id}:${row.id}`, row);
         return { rows: [row], rowCount: 1 };
       }
       if (/SELECT .* FROM production\.instance_assessment_blueprints/i.test(normalized)) {
         if (normalized.includes('AND id = $3')) {
-          const row = store.blueprints.get(`${params[0]}:${params[2]}`);
+          const row = this.blueprints.get(`${params[0]}:${params[2]}`);
           const match = row && row.application_instance_id === params[1] ? [row] : [];
           return { rows: match, rowCount: match.length };
         }
-        const rows = [...store.blueprints.values()].filter(
+        const rows = [...this.blueprints.values()].filter(
           b => b.tenant_id === params[0] && b.application_instance_id === params[1]
         );
         return { rows, rowCount: rows.length };
@@ -711,7 +710,7 @@ class MockPostgresStore {
 
       // 11. instance_exam_configurations
       if (/SELECT COUNT\(\*\)::text AS cnt FROM production\.instance_exam_configurations/i.test(normalized)) {
-        const cnt = [...store.exams.values()].filter(
+        const cnt = [...this.exams.values()].filter(
           e => e.tenant_id === params[0] && e.application_instance_id === params[1]
         ).length;
         return { rows: [{ cnt: String(cnt) }], rowCount: 1 };
@@ -743,7 +742,7 @@ class MockPostgresStore {
           created_at: now,
           updated_at: now
         };
-        store.exams.set(`${row.tenant_id}:${row.id}`, row);
+        this.exams.set(`${row.tenant_id}:${row.id}`, row);
         return { rows: [row], rowCount: 1 };
       }
 

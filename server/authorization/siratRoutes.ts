@@ -21,7 +21,7 @@ export interface SiratRouterDependencies {
 }
 
 function sendError(req: Request, res: Response, err: unknown): void {
-  const correlationId = (req as any).correlationId;
+  const correlationId = req.correlationId;
   if (err instanceof SiratAuthError) {
     res.status(err.statusCode).json({
       success: false,
@@ -55,7 +55,7 @@ function sendOk(req: Request, res: Response, data: unknown, status = 200): void 
   res.status(status).json({
     success: true,
     data,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -92,7 +92,7 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         success: false,
         error: 'Authentication persistence is temporarily unavailable.',
         code: 'DATABASE_UNAVAILABLE',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -230,8 +230,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.authConfigRead),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const applicationInstanceId =
           typeof req.query.applicationInstanceId === 'string'
             ? req.query.applicationInstanceId.trim()
@@ -250,8 +250,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.authConfigManage),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, ...patch } = req.body || {};
         const instanceId = String(applicationInstanceId || tenant.applicationInstanceId || '');
         const data = await getService().updateSchoolAuthConfig(tenant, actor, instanceId, patch);
@@ -268,8 +268,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.authGoogleLink),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, idToken, expectedNonce } = req.body || {};
         const data = await getService().linkGoogleIdentity(tenant, actor, {
           applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
@@ -289,8 +289,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.activeMembership,
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId } = req.body || {};
         const data = await getService().validateInstanceSessionBinding(
           tenant,
@@ -310,8 +310,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.activeMembership,
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, password } = req.body || {};
         const data = await getService().reauthenticateSession(tenant, actor, {
           applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
@@ -330,8 +330,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.activeMembership,
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, currentPassword, newPassword } = req.body || {};
         const data = await getService().changePassword(tenant, actor, {
           applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
@@ -351,8 +351,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.authConfigRead),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const applicationInstanceId =
           typeof req.query.applicationInstanceId === 'string'
             ? req.query.applicationInstanceId.trim()
@@ -371,8 +371,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.authRolesCustomManage),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, roleCode, displayName, description, baseRoleCode, grantedPermissions } =
           req.body || {};
         const data = await getService().createCustomRole(tenant, actor, {
@@ -396,8 +396,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.requirePermission(PERMISSIONS.guardiansRead),
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const applicationInstanceId =
           typeof req.query.applicationInstanceId === 'string'
             ? req.query.applicationInstanceId.trim()
@@ -421,7 +421,7 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const platformPrincipal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const platformPrincipal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const { tenantId, applicationInstanceId, targetEmail, privilegedRole } = req.body || {};
         const data = await getService().verifyCentralIamPrivilegedIdentity({
           platformPrincipal,

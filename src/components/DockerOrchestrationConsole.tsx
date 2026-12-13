@@ -247,9 +247,9 @@ export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProp
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {containers.map(c => {
-            const memoryPercent = Math.round((c.memoryUsageMb / c.cgroupLimits.memoryLimitMb) * 100);
+            const memoryPercent = Math.round((c.currentMemoryUsageMb / c.cgroupLimits.memoryLimitMb) * 100);
             const isSelected = c.tenantId === selectedTenantId;
-            const isRunning = c.lifecycleState === 'running';
+            const isRunning = c.lifecycleState === 'ACTIVE_RUNNING';
 
             return (
               <div
@@ -273,16 +273,16 @@ export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProp
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] font-mono">
                     <span className="text-slate-400">CPU Usage</span>
-                    <span className={`font-bold ${c.cpuUsagePercent > 70 ? 'text-rose-400' : c.cpuUsagePercent > 35 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                      {isRunning ? `${c.cpuUsagePercent.toFixed(1)}%` : '0.0%'}
+                    <span className={`font-bold ${c.currentCpuUsagePercent > 70 ? 'text-rose-400' : c.currentCpuUsagePercent > 35 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {isRunning ? `${c.currentCpuUsagePercent.toFixed(1)}%` : '0.0%'}
                     </span>
                   </div>
                   <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
                     <div
                       className={`h-full transition-all duration-500 ${
-                        c.cpuUsagePercent > 70 ? 'bg-rose-500' : c.cpuUsagePercent > 35 ? 'bg-amber-500' : 'bg-emerald-500'
+                        c.currentCpuUsagePercent > 70 ? 'bg-rose-500' : c.currentCpuUsagePercent > 35 ? 'bg-amber-500' : 'bg-emerald-500'
                       }`}
-                      style={{ width: isRunning ? `${Math.min(100, c.cpuUsagePercent)}%` : '0%' }}
+                      style={{ width: isRunning ? `${Math.min(100, c.currentCpuUsagePercent)}%` : '0%' }}
                     />
                   </div>
                 </div>
@@ -292,7 +292,7 @@ export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProp
                   <div className="flex justify-between text-[11px] font-mono">
                     <span className="text-slate-400">Memory (cgroup)</span>
                     <span className={`font-bold ${memoryPercent > 80 ? 'text-rose-400' : 'text-sky-400'}`}>
-                      {isRunning ? `${c.memoryUsageMb}MB / ${c.cgroupLimits.memoryLimitMb}MB (${memoryPercent}%)` : '0MB (Cold)'}
+                      {isRunning ? `${c.currentMemoryUsageMb}MB / ${c.cgroupLimits.memoryLimitMb}MB (${memoryPercent}%)` : '0MB (Cold)'}
                     </span>
                   </div>
                   <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">

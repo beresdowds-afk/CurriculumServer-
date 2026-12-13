@@ -299,8 +299,8 @@ test('C & T: Forged x-tenant-id header, query tenantId, and body tenantId are bl
       verifyBearerToken: token => ServerTenantTokenService.verifyTenantToken(token)
     })
   );
-  app.post('/api/v1/students', (req, res) => res.json({ ok: true, tenant: (req as any).csTameVerifiedTenantId }));
-  app.get('/api/v1/attendance/today', (req, res) => res.json({ ok: true, tenant: (req as any).csTameVerifiedTenantId }));
+  app.post('/api/v1/students', (req, res) => res.json({ ok: true, tenant: req.csTameVerifiedTenantId }));
+  app.get('/api/v1/attendance/today', (req, res) => res.json({ ok: true, tenant: req.csTameVerifiedTenantId }));
 
   const server = await new Promise<http.Server>(resolve => {
     const srv = app.listen(0, '127.0.0.1', () => resolve(srv));

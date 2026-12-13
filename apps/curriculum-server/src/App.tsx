@@ -884,15 +884,24 @@ export const CurriculumServerApp: React.FC = () => {
 
             {activeTab === 'tenant_control_center' && (
               <TenantControlCenter
-                tenants={tenants}
-                clonedTenants={clonedTenants}
-                onOpenProvisionModal={() => setIsProvisionModalOpen(true)}
-                onOpenCloneModal={() => setIsCloneModalOpen(true)}
-                onViewCredentials={(t) => setSelectedTenantForCreds(t)}
-                onConfigureFeatures={(t) => setSelectedTenantForFeatures(t)}
-                onViewLeaseTracker={(t) => setSelectedTenantForLease(t)}
-                onConnectTenant={(t) => setSelectedTenantForConnect(t)}
-                onOpenTerminalModal={() => setIsTerminalModalOpen(true)}
+                tenants={[...tenants, ...clonedTenants].filter((item, idx, arr) => arr.findIndex(x => x.id === item.id) === idx)}
+                metrics={saasMetrics}
+                invoices={INITIAL_SAAS_INVOICES}
+                onUpdateTenant={(updated) => setTenants(prev => prev.map(t => (t.id === updated.id ? updated : t)))}
+                onLaunchTenant={() => handleSwitchToFlow()}
+                onOpenProvisionTerminal={() => setIsTerminalModalOpen(true)}
+                onOpenVersionRolloutModal={() => setIsRolloutModalOpen(true)}
+                onOpenDomainPortal={() => handleSelectTab('domain_management')}
+                onOpenApiWebhooks={() => handleSelectTab('api_webhooks')}
+                onOpenPricingPortal={() => handleSelectTab('pricing_management')}
+                onToggleTenantStatus={(tenantId) =>
+                  setTenants(prev =>
+                    prev.map(t => (t.id === tenantId ? { ...t, status: t.status === 'active' ? 'suspended' : 'active' } : t))
+                  )
+                }
+                onUpdateTenantFeatures={(tenantId, features) =>
+                  setTenants(prev => prev.map(t => (t.id === tenantId ? { ...t, enabledFeatures: features } : t)))
+                }
               />
             )}
 
@@ -936,10 +945,9 @@ export const CurriculumServerApp: React.FC = () => {
 
             {activeTab === 'domain_management' && (
               <DomainManagementPortal
-                tldCatalog={TLD_PRICING_CATALOG}
                 tenants={tenants}
                 onUpdateTenantDomain={(tenantId, newDomain) => {
-                  setTenants(prev => prev.map(t => t.id === tenantId ? { ...t, domain: newDomain } : t));
+                  setTenants(prev => prev.map(t => (t.id === tenantId ? { ...t, customDomain: newDomain } : t)));
                 }}
               />
             )}
@@ -1110,7 +1118,7 @@ export const CurriculumServerApp: React.FC = () => {
         <ProvisionSchoolModal
           isOpen={isProvisionModalOpen}
           onClose={() => setIsProvisionModalOpen(false)}
-          onSchoolProvisioned={(newSchool) => {
+          onProvisionSuccess={(newSchool) => {
             setTenants(prev => [newSchool, ...prev]);
             setIsProvisionModalOpen(false);
           }}
@@ -1128,7 +1136,12 @@ export const CurriculumServerApp: React.FC = () => {
         <CloneSchoolModal
           isOpen={isCloneModalOpen}
           onClose={() => setIsCloneModalOpen(false)}
-          onSchoolCloned={(clonedSchool) => {
+          onProvisionSuccess={(clonedSchool) => {
+            setClonedTenants(prev => [clonedSchool, ...prev]);
+            setTenants(prev => [clonedSchool, ...prev]);
+            setIsCloneModalOpen(false);
+          }}
+          onCloneSuccess={(clonedSchool) => {
             setClonedTenants(prev => [clonedSchool, ...prev]);
             setTenants(prev => [clonedSchool, ...prev]);
             setIsCloneModalOpen(false);
@@ -1140,7 +1153,11 @@ export const CurriculumServerApp: React.FC = () => {
         <ProvisioningTerminalModal
           isOpen={isTerminalModalOpen}
           onClose={() => setIsTerminalModalOpen(false)}
-          activeTenant={tenants[0]}
+          tenantDraft={tenants[0] ?? null}
+          onProvisioningComplete={(newTenant) => {
+            setTenants(prev => [newTenant, ...prev.filter(t => t.id !== newTenant.id)]);
+            setIsTerminalModalOpen(false);
+          }}
         />
       )}
 
@@ -1148,6 +1165,14 @@ export const CurriculumServerApp: React.FC = () => {
         <VersionRolloutModal
           isOpen={isRolloutModalOpen}
           onClose={() => setIsRolloutModalOpen(false)}
+          tenants={tenants}
+          onUpgradeTenants={(version, tenantIds) => {
+            setTenants(prev =>
+              prev.map(t =>
+                tenantIds.includes(t.id) ? { ...t, provisionedFromTemplateVersion: version } : t
+              )
+            );
+          }}
         />
       )}
 
@@ -1164,8 +1189,19 @@ export const CurriculumServerApp: React.FC = () => {
           isOpen={Boolean(selectedTenantForFeatures)}
           onClose={() => setSelectedTenantForFeatures(null)}
           tenant={selectedTenantForFeatures}
-          onSaveFeatures={(updatedFeatures) => {
-            setTenants(prev => prev.map(t => t.id === selectedTenantForFeatures.id ? { ...t, enabledFeatures: updatedFeatures } : t));
+          onSaveFeatures={(tenantId, updatedFeatures, updatedBundles, updatedOverrides) => {
+            setTenants(prev =>
+              prev.map(t =>
+                t.id === tenantId
+                  ? {
+                      ...t,
+                      enabledFeatures: updatedFeatures,
+                      ...(updatedBundles ? { licensedBundles: updatedBundles } : {}),
+                      ...(updatedOverrides ? { inAppFeatureOverrides: updatedOverrides } : {})
+                    }
+                  : t
+              )
+            );
             setSelectedTenantForFeatures(null);
           }}
         />
@@ -1181,9 +1217,13 @@ export const CurriculumServerApp: React.FC = () => {
 
       {selectedTenantForConnect && (
         <TenantConnectModal
+          allTenants={tenants}
           isOpen={Boolean(selectedTenantForConnect)}
           onClose={() => setSelectedTenantForConnect(null)}
-          tenant={selectedTenantForConnect}
+          onConnectTenant={() => {
+            setSelectedTenantForConnect(null);
+            handleSwitchToFlow();
+          }}
         />
       )}
 

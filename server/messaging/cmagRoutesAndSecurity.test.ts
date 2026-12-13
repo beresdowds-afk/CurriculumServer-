@@ -109,7 +109,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
   const app = express();
   app.use(express.json({
     verify: (req, _res, buf) => {
-      (req as any).rawBody = buf;
+      (req as express.Request).rawBody = buf;
     }
   }));
   app.use('/api', createApiCapabilityGateMiddleware());

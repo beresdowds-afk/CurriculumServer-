@@ -185,10 +185,19 @@ export const DEFAULT_LOCALIZED_TEMPLATES: ReadonlyArray<{
   }
 ];
 
+function sanitizeTemplateVariable(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    out += code <= 0x1f || code === 0x7f ? ' ' : value[i];
+  }
+  return out;
+}
+
 function renderTemplateText(template: string, variables: Record<string, string> = {}): string {
   return template.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (_match, key: string) => {
     const val = variables[key];
-    return typeof val === 'string' ? val.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').slice(0, 500) : '';
+    return typeof val === 'string' ? sanitizeTemplateVariable(val).slice(0, 500) : '';
   }).trim();
 }
 

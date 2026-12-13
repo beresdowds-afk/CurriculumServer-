@@ -15,7 +15,7 @@ function sendOk(req: Request, res: Response, data: unknown, status = 200): void 
   res.status(status).json({
     success: true,
     data,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -26,7 +26,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -36,7 +36,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'CENTRAL_OWNERSHIP_INTERNAL_ERROR',
     error: message,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -68,7 +68,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().listOwnershipRecords(actor);
         sendOk(req, res, data);
       } catch (err) {
@@ -82,7 +82,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().registerSchoolOwnership(actor, req.body || {});
         sendOk(req, res, data, 201);
       } catch (err) {
@@ -96,7 +96,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().getOwnershipRecordDetail(actor, String(req.params.recordId || ''));
         sendOk(req, res, data);
       } catch (err) {
@@ -110,7 +110,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().attachOwnershipEvidence(
           actor,
           String(req.params.recordId || ''),
@@ -128,7 +128,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().addAuthorisedRepresentative(
           actor,
           String(req.params.recordId || ''),
@@ -146,7 +146,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().verifyAndAuthoriseOwnership(
           actor,
           String(req.params.recordId || ''),
@@ -164,7 +164,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().issueOwnershipAssertion(
           actor,
           String(req.params.recordId || ''),
@@ -182,7 +182,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().suspendOrRevokeOwnership(
           actor,
           String(req.params.recordId || ''),
@@ -200,7 +200,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().recordPrivilegedAppointment(
           actor,
           String(req.params.recordId || ''),
@@ -218,7 +218,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().initiateOwnershipTransfer(
           actor,
           String(req.params.recordId || ''),
@@ -236,7 +236,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().verifyTransferStep(
           actor,
           String(req.params.transferId || ''),
@@ -254,7 +254,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().completeOwnershipTransfer(
           actor,
           String(req.params.transferId || ''),
@@ -272,7 +272,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.platformAdministrator,
     async (req, res) => {
       try {
-        const actor = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.trustedTenantContext as VerifiedTenantPrincipal;
         const data = await getService().evaluateSchoolActivationEligibility(
           actor,
           String(req.params.schoolInstanceId || '')
@@ -294,8 +294,8 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.activeMembership,
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const data = await getService().getSchoolLocalOwnershipStatus(tenant, actor);
         sendOk(req, res, data);
       } catch (err) {
@@ -309,8 +309,8 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
     deps.authorizationMiddleware.activeMembership,
     async (req, res) => {
       try {
-        const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { assertionToken, schoolInstanceId, applicationInstanceId } = req.body || {};
         // Construct internal verified control-plane verification principal strictly for assertion validation
         const systemVerifier = createVerifiedTenantPrincipal({
@@ -357,7 +357,7 @@ export function createCentralOwnershipRouter(deps: CentralOwnershipRoutesDepende
       code: 'CENTRAL_IAM_OWNERSHIP_AUTHORITY_REQUIRED',
       error:
         'School instances cannot independently declare, modify, transfer, or override authoritative school ownership. All ownership changes must be verified and authorised by Curriculum Server Central IAM.',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
   };

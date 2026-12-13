@@ -208,7 +208,9 @@ class UnifiedApiClient {
         if (savedCP) this.controlPlaneToken = savedCP;
         const savedSF = window.sessionStorage?.getItem('cf_school_flow_jwt');
         if (savedSF) this.schoolFlowToken = savedSF;
-      } catch {}
+      } catch {
+        // sessionStorage unavailable in restricted browser contexts
+      }
     } else {
       this.baseUrl = process.env.API_BASE_URL || 'http://localhost:3000';
     }
@@ -226,7 +228,9 @@ class UnifiedApiClient {
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage?.setItem('cf_control_plane_jwt', token);
-      } catch {}
+      } catch {
+        // sessionStorage unavailable; token remains stored in memory for current page lifecycle
+      }
     }
   }
 
@@ -235,7 +239,9 @@ class UnifiedApiClient {
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage?.setItem('cf_school_flow_jwt', token);
-      } catch {}
+      } catch {
+        // sessionStorage unavailable; token remains stored in memory for current page lifecycle
+      }
     }
   }
 
@@ -244,7 +250,9 @@ class UnifiedApiClient {
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage?.removeItem('cf_control_plane_jwt');
-      } catch {}
+      } catch {
+        // sessionStorage unavailable; in-memory token already cleared
+      }
     }
   }
 
@@ -255,7 +263,9 @@ class UnifiedApiClient {
       try {
         window.sessionStorage?.removeItem('cf_control_plane_jwt');
         window.sessionStorage?.removeItem('cf_school_flow_jwt');
-      } catch {}
+      } catch {
+        // sessionStorage unavailable; in-memory tokens already cleared
+      }
     }
   }
 

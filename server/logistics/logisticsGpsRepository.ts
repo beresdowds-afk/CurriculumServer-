@@ -324,10 +324,14 @@ export class LogisticsGpsRepository {
          ORDER BY started_at DESC NULLS LAST LIMIT 1`,
         [actor.tenantId, schoolId, vehicleId, position.fixTime]
       );
-      const routeStops = tripResult.rows[0]
-        ? await client.query<{
-            id: string; latitude: number | null; longitude: number | null; geofence_radius_meters: number;
-          }>(
+      type RouteStopRow = {
+        id: string;
+        latitude: number | null;
+        longitude: number | null;
+        geofence_radius_meters: number;
+      };
+      const routeStops: { rows: RouteStopRow[] } = tripResult.rows[0]
+        ? await client.query<RouteStopRow>(
             `SELECT id, latitude, longitude, geofence_radius_meters
              FROM production.logistics_route_stops
              WHERE tenant_id = $1 AND school_id = $2 AND route_id = $3
@@ -350,15 +354,17 @@ export class LogisticsGpsRepository {
         events.push({ id: event.rows[0].id, type });
       };
 
-      const locatedStops = routeStops.rows.filter(stop =>
-        stop.latitude !== null && stop.longitude !== null);
+      const locatedStops = routeStops.rows.filter(
+        (stop): stop is RouteStopRow & { latitude: number; longitude: number } =>
+          stop.latitude !== null && stop.longitude !== null
+      );
       for (const stop of locatedStops) {
         const distance = distanceMeters(
-          position.latitude, position.longitude, stop.latitude!, stop.longitude!
+          position.latitude, position.longitude, stop.latitude, stop.longitude
         );
         const wasInside = previous.rows[0]
           ? distanceMeters(previous.rows[0].latitude, previous.rows[0].longitude,
-              stop.latitude!, stop.longitude!) <= stop.geofence_radius_meters
+              stop.latitude, stop.longitude) <= stop.geofence_radius_meters
           : false;
         const isInside = distance <= stop.geofence_radius_meters;
         if (isInside !== wasInside) {

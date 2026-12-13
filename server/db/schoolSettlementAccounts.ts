@@ -33,12 +33,20 @@ function invalid(message: string): never {
   throw new SchoolFinancePolicyError('INVALID_INPUT', message);
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function requiredText(value: unknown, label: string, max: number): string {
   if (
     typeof value !== 'string' ||
     value.trim().length < 1 ||
     value.trim().length > max ||
-    /[\u0000-\u001f\u007f]/.test(value)
+    hasControlChar(value)
   ) {
     invalid(`${label} is invalid.`);
   }

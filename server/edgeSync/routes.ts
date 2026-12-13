@@ -17,7 +17,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -25,7 +25,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'EDGE_SYNC_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Hybrid edge sync service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -48,7 +48,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const nodes = await service.listNodes(
           principal,
           typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
@@ -67,7 +67,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const registered = await service.registerNode(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           nodeLabel: String(req.body?.nodeLabel || ''),
@@ -87,7 +87,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const rotated = await service.rotateNodeCredentials(principal, req.params.nodeId);
         res.json({ success: true, ...rotated });
       } catch (err) {
@@ -103,7 +103,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const node = await service.revokeNode(principal, req.params.nodeId, String(req.body?.reason || ''));
         res.json({ success: true, node });
       } catch (err) {
@@ -119,7 +119,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const nodeSecret = String(req.headers['x-edge-node-secret'] || req.body?.nodeSecret || '');
         const signatureHex = typeof req.headers['x-edge-signature'] === 'string'
           ? req.headers['x-edge-signature']
@@ -146,7 +146,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const pulled = await service.pullIncrementalDeltas(principal, {
           edgeNodeId: String(req.query.edgeNodeId || ''),
           applicationInstanceId: String(req.query.applicationInstanceId || ''),
@@ -167,7 +167,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const conflicts = await service.listConflicts(
           principal,
           typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
@@ -186,7 +186,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const conflict = await service.resolveConflict(principal, req.params.conflictId, {
           resolution: req.body?.resolution,
           mergedPayload: req.body?.mergedPayload,
@@ -206,7 +206,7 @@ export function createHybridEdgeSyncRouter(options: CreateHybridEdgeSyncRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const health = await service.getSyncHealth(principal, String(req.query.applicationInstanceId || ''));
         res.json({ success: true, health });
       } catch (err) {

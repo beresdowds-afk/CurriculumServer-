@@ -378,7 +378,7 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
     try {
       const updated = await teachingEvidenceApiClient.correctDeliveryRecord(activeDelivery.id, {
         correctionReason: correctionReason.trim(),
-        coverageMode,
+        coverageMode: coverageMode === 'full' || coverageMode === 'partial' ? coverageMode : undefined,
         coveredObjectiveIds,
         uncoveredObjectiveIds: uncoveredIds,
         understandingLevel: understanding,

@@ -144,6 +144,16 @@ class CheckpointTestAuditPool implements DatabasePool {
       return { rows: [{ pg_advisory_xact_lock: '' }], rowCount: 1, command: 'SELECT', oid: 0, fields: [] };
     }
 
+    if (/^SELECT set_config\('app\.tenant_id',\s*\$1,\s*true\)/i.test(normalized)) {
+      return {
+        rows: [{ set_config: String(params[0] ?? '') }],
+        rowCount: 1,
+        command: 'SELECT',
+        oid: 0,
+        fields: []
+      };
+    }
+
     if (/^INSERT INTO control_plane\.central_audit_chain_head/i.test(normalized)) {
       const chainId = String(params[0]);
       if (!state.heads.has(chainId)) {
@@ -269,21 +279,20 @@ class CheckpointTestAuditPool implements DatabasePool {
 
   public async connect(): Promise<DatabaseClient> {
     let txState: SnapshotState | null = null;
-    const pool = this;
 
     return {
-      async query<T extends QueryResultRow = QueryResultRow>(
+      query: async <T extends QueryResultRow = QueryResultRow>(
         text: string,
         params?: unknown[]
-      ): Promise<QueryResult<T>> {
+      ): Promise<QueryResult<T>> => {
         const normalized = text.replace(/\s+/g, ' ').trim().toUpperCase();
         if (normalized === 'BEGIN') {
-          txState = cloneSnapshot(pool.committed);
+          txState = cloneSnapshot(this.committed);
           return { rows: [], rowCount: 0, command: 'BEGIN', oid: 0, fields: [] } as QueryResult<T>;
         }
         if (normalized === 'COMMIT') {
           if (txState) {
-            pool.committed = txState;
+            this.committed = txState;
             txState = null;
           }
           return { rows: [], rowCount: 0, command: 'COMMIT', oid: 0, fields: [] } as QueryResult<T>;
@@ -292,7 +301,7 @@ class CheckpointTestAuditPool implements DatabasePool {
           txState = null;
           return { rows: [], rowCount: 0, command: 'ROLLBACK', oid: 0, fields: [] } as QueryResult<T>;
         }
-        return pool.executeAgainst(txState ?? pool.committed, text, params) as Promise<QueryResult<T>>;
+        return this.executeAgainst(txState ?? this.committed, text, params) as Promise<QueryResult<T>>;
       },
       release(): void {
         txState = null;

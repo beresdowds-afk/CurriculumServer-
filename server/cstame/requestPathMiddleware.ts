@@ -293,7 +293,7 @@ export function createAuthoritativeCsTameGatewayMiddleware(
     }
 
     // Prevent double-gating if a nested router also invokes CS-TAME on the same request
-    if ((req as any).csTameGoverned === true) {
+    if (req.csTameGoverned === true) {
       next();
       return;
     }
@@ -303,15 +303,15 @@ export function createAuthoritativeCsTameGatewayMiddleware(
     res.setHeader('X-CS-TAME-Service', serviceName);
 
     if (classification.exemptFromTenantQuotas) {
-      (req as any).csTameGoverned = true;
-      (req as any).csTameWorkloadClass = classification.workloadClass;
+      req.csTameGoverned = true;
+      req.csTameWorkloadClass = classification.workloadClass;
       next();
       return;
     }
 
     void (async () => {
       const correlationId =
-        (req as any).correlationId ||
+        req.correlationId ||
         (typeof req.headers['x-correlation-id'] === 'string' && req.headers['x-correlation-id'].trim()) ||
         `tame_${randomUUID()}`;
 
@@ -321,7 +321,7 @@ export function createAuthoritativeCsTameGatewayMiddleware(
       let verifiedUserId: string | undefined;
       let verifiedInstanceId: string | undefined;
 
-      const trusted = (req as any).trustedTenantContext as VerifiedTenantPrincipal | undefined;
+      const trusted = req.trustedTenantContext as VerifiedTenantPrincipal | undefined;
       if (trusted?.tenantId) {
         verifiedTenantId = trusted.role === 'super_admin' ? 'platform-control-plane' : trusted.tenantId;
         verifiedRole = trusted.role;
@@ -439,23 +439,24 @@ export function createAuthoritativeCsTameGatewayMiddleware(
         return;
       }
 
-      (req as any).csTameGoverned = true;
-      (req as any).csTameWorkloadClass = classification.workloadClass;
-      (req as any).csTameLeaseId = lease.decision.leaseId;
-      (req as any).csTameVerifiedTenantId = verifiedTenantId;
+      req.csTameGoverned = true;
+      req.csTameWorkloadClass = classification.workloadClass;
+      req.csTameLeaseId = lease.decision.leaseId;
+      req.csTameVerifiedTenantId = verifiedTenantId ?? undefined;
 
       // Optional safe lease heartbeat renewal for long-running AI/provisioning operations
       let renewTimer: ReturnType<typeof setInterval> | null = null;
+      const leaseId = lease.decision.leaseId;
       if (
         options.enableLeaseHeartbeat !== false &&
-        lease.decision.leaseId &&
+        leaseId &&
         classification.maxExecutionTimeMs >= 30_000
       ) {
         renewTimer = setInterval(() => {
           void options.manager.coordinator
             .renewConcurrencyLease(
               lease.decision.enforcementKey,
-              lease.decision.leaseId!,
+              leaseId,
               30_000
             )
             .catch(() => undefined);

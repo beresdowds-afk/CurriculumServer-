@@ -108,7 +108,6 @@ export const TenantControlCenter: React.FC<TenantControlCenterProps> = ({
   onUpdateTenantFeatures
 }) => {
   const [selectedTenant, setSelectedTenant] = useState<TenantSchoolApp | null>(initialTenant || null);
-  const [activeTab, setActiveTab] = useState<TenantInspectorTab>('overview');
 
   // If no specific tenant is selected, render the fleet Control Plane Cockpit
   if (!selectedTenant) {
@@ -133,7 +132,43 @@ export const TenantControlCenter: React.FC<TenantControlCenterProps> = ({
     );
   }
 
-  const tenant = selectedTenant;
+  return (
+    <TenantInspectorView
+      key={selectedTenant.id}
+      tenant={selectedTenant}
+      tenants={tenants}
+      invoices={invoices}
+      onBack={onBack}
+      onUpdateTenant={onUpdateTenant}
+      onLaunchTenant={onLaunchTenant}
+      onSelectTenantToLaunch={onSelectTenantToLaunch}
+      setSelectedTenant={setSelectedTenant}
+    />
+  );
+};
+
+interface TenantInspectorViewProps {
+  tenant: TenantSchoolApp;
+  tenants: TenantSchoolApp[];
+  invoices: TenantBillingInvoice[];
+  onBack?: () => void;
+  onUpdateTenant?: (updated: TenantSchoolApp) => void;
+  onLaunchTenant?: (tenant: TenantSchoolApp) => void;
+  onSelectTenantToLaunch?: (tenant: TenantSchoolApp) => void;
+  setSelectedTenant: React.Dispatch<React.SetStateAction<TenantSchoolApp | null>>;
+}
+
+const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
+  tenant,
+  tenants,
+  invoices,
+  onBack,
+  onUpdateTenant,
+  onLaunchTenant,
+  onSelectTenantToLaunch,
+  setSelectedTenant
+}) => {
+  const [activeTab, setActiveTab] = useState<TenantInspectorTab>('overview');
   const [snapshots, setSnapshots] = useState(globalBackupService.getSnapshots(tenant.id));
   const [isTakingBackup, setIsTakingBackup] = useState(false);
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
@@ -145,9 +180,11 @@ export const TenantControlCenter: React.FC<TenantControlCenterProps> = ({
   const [auditTestResults, setAuditTestResults] = useState<any[] | null>(null);
   const [isRunningAuditTests, setIsRunningAuditTests] = useState(false);
   const [exportingAuditFormat, setExportingAuditFormat] = useState<'json' | 'csv' | null>(null);
+  const [gatewayToast, setGatewayToast] = useState<{ message: string; type: 'success' | 'failed' | 'info' } | null>(null);
+  const [drDrillResults, setDrDrillResults] = useState<{ suite: string; status: string; totalTests: number; passedCount: number; results: any[] } | null>(null);
+  const [isRunningDrill, setIsRunningDrill] = useState(false);
 
   const tenantInvoices = invoices.filter(inv => inv.tenantAppId === tenant.id || inv.tenantAppId === tenant.appId || inv.tenantSchoolName === tenant.schoolName);
-  const [gatewayToast, setGatewayToast] = useState<{ message: string; type: 'success' | 'failed' | 'info' } | null>(null);
 
   const tenantAuditLogs = globalAuditLogService.getLogs({ tenantId: tenant.id });
   const usageTracker = EntitlementEnforcementService.getUsageTracker(tenant.id);
@@ -187,16 +224,16 @@ export const TenantControlCenter: React.FC<TenantControlCenterProps> = ({
       `"${tenant.schoolName.replace(/"/g, '""')}"`,
       `"${inv.billingPeriod}"`,
       `"${inv.businessModel || 'subscription'}"`,
-      inv.subtotalNgn || inv.totalAmount,
-      inv.taxVatNgn || 0,
+      inv.amount || inv.totalAmount,
+      inv.taxVat || 0,
       inv.totalAmount,
       `"${inv.status.toUpperCase()}"`,
       `"${inv.gatewayResponseCode || (inv.status === 'paid' ? '200_OK' : '01_PROCESSING')}"`,
       `"${inv.pspChannel || ''}"`,
       `"${inv.dueDate || ''}"`,
-      `"${inv.paidAt || (inv.status === 'paid' ? inv.dueDate : '')}"`,
-      `"${inv.transactionReference || inv.invoiceNumber}"`,
-      inv.leaseInstallmentNumber ? `"${inv.leaseInstallmentNumber}/${inv.totalLeaseInstallments || 24}"` : '"N/A"'
+      `"${inv.paidDate || (inv.status === 'paid' ? inv.dueDate : '')}"`,
+      `"${inv.paymentGatewayRef || inv.invoiceNumber}"`,
+      tenant.leaseToOwnContract ? `"${tenant.leaseToOwnContract.monthsPaid}/${tenant.leaseToOwnContract.amortizationPeriodMonths}"` : '"N/A"'
     ]);
 
     const csvContent = [
@@ -335,9 +372,6 @@ export const TenantControlCenter: React.FC<TenantControlCenterProps> = ({
       setIsSavingFeatures(false);
     }, 600);
   };
-
-  const [drDrillResults, setDrDrillResults] = useState<{ suite: string; status: string; totalTests: number; passedCount: number; results: any[] } | null>(null);
-  const [isRunningDrill, setIsRunningDrill] = useState(false);
 
   const handleCreateBackup = async () => {
     setIsTakingBackup(true);

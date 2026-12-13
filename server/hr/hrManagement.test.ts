@@ -167,17 +167,16 @@ class HrFakeRlsPool {
   }
 
   asPool(): DatabasePool {
-    const self = this;
     return {
       query: (async () => ({ rows: [], rowCount: 0 })) as unknown as DatabaseClient['query'],
       on() {
         return this;
       },
-      async connect(): Promise<DatabaseClient> {
+      connect: async (): Promise<DatabaseClient> => {
         let currentTenantId: string | null = null;
         return {
           query: (async (sqlText: string, params: any[] = []): Promise<{ rows: any[]; rowCount: number }> => {
-            const sql = self.normalize(sqlText);
+            const sql = this.normalize(sqlText);
             if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
               return { rows: [], rowCount: 0 };
             }
@@ -194,16 +193,16 @@ class HrFakeRlsPool {
 
             // Application instances + schools join
             if (sql.includes('FROM production.application_instances ai')) {
-              const inst = rls(self.instances).find(i => i.tenant_id === params[0] && i.id === params[1]);
+              const inst = rls(this.instances).find(i => i.tenant_id === params[0] && i.id === params[1]);
               if (!inst) return { rows: [], rowCount: 0 };
-              const sch = rls(self.schools).find(s => s.id === inst.school_id);
+              const sch = rls(this.schools).find(s => s.id === inst.school_id);
               if (!sch) return { rows: [], rowCount: 0 };
               return { rows: [{ school_id: inst.school_id, school_name: sch.name } as any], rowCount: 1 };
             }
 
             // hr_school_configurations
             if (sql.startsWith('INSERT INTO production.hr_school_configurations')) {
-              const existing = rls(self.configs).find(
+              const existing = rls(this.configs).find(
                 c => c.tenant_id === params[0] && c.school_id === params[1] && c.application_instance_id === params[2]
               );
               const row = existing ?? {
@@ -235,17 +234,17 @@ class HrFakeRlsPool {
                 role_mappings_json: JSON.parse(params[16]),
                 updated_at: new Date().toISOString()
               });
-              if (!existing) self.configs.push(row);
+              if (!existing) this.configs.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_school_configurations')) {
-              const rows = rls(self.configs).filter(
+              const rows = rls(this.configs).filter(
                 c => c.tenant_id === params[0] && c.school_id === params[1] && c.application_instance_id === params[2]
               );
               return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
             }
             if (sql.startsWith('UPDATE production.hr_school_configurations')) {
-              const row = rls(self.configs).find(
+              const row = rls(this.configs).find(
                 c => c.tenant_id === params[0] && c.school_id === params[1] && c.application_instance_id === params[2]
               );
               if (!row) return { rows: [], rowCount: 0 };
@@ -265,11 +264,11 @@ class HrFakeRlsPool {
 
             // school_departments
             if (sql.startsWith('INSERT INTO production.school_departments')) {
-              const dup = rls(self.departments).find(
+              const dup = rls(this.departments).find(
                 d => d.tenant_id === params[0] && d.school_id === params[1] && d.name === params[3]
               );
               if (!dup) {
-                self.departments.push({
+                this.departments.push({
                   id: randomUUID(),
                   tenant_id: params[0],
                   school_id: params[1],
@@ -284,7 +283,7 @@ class HrFakeRlsPool {
 
             // hr_communication_templates
             if (sql.startsWith('INSERT INTO production.hr_communication_templates')) {
-              const dup = rls(self.templates).find(
+              const dup = rls(this.templates).find(
                 t =>
                   t.tenant_id === params[0] &&
                   t.school_id === params[1] &&
@@ -293,7 +292,7 @@ class HrFakeRlsPool {
                   t.channel === params[4]
               );
               if (!dup) {
-                self.templates.push({
+                this.templates.push({
                   id: randomUUID(),
                   tenant_id: params[0],
                   school_id: params[1],
@@ -308,7 +307,7 @@ class HrFakeRlsPool {
               return { rows: [], rowCount: dup ? 0 : 1 };
             }
             if (sql.includes('FROM production.hr_communication_templates')) {
-              const rows = rls(self.templates).filter(
+              const rows = rls(this.templates).filter(
                 t =>
                   t.tenant_id === params[0] &&
                   t.school_id === params[1] &&
@@ -322,7 +321,7 @@ class HrFakeRlsPool {
 
             // hr_communication_channels
             if (sql.startsWith('INSERT INTO production.hr_communication_channels')) {
-              const existing = rls(self.channels).find(
+              const existing = rls(this.channels).find(
                 c =>
                   c.tenant_id === params[0] &&
                   c.school_id === params[1] &&
@@ -348,11 +347,11 @@ class HrFakeRlsPool {
                 updated_by: params[10],
                 updated_at: new Date().toISOString()
               });
-              if (!existing) self.channels.push(row);
+              if (!existing) this.channels.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_communication_channels')) {
-              const rows = rls(self.channels).filter(
+              const rows = rls(this.channels).filter(
                 c =>
                   c.tenant_id === params[0] &&
                   c.school_id === params[1] &&
@@ -394,11 +393,11 @@ class HrFakeRlsPool {
                 row.next_retry_at = params[14];
                 row.sent_at = params[15];
               }
-              self.commLogs.push(row);
+              this.commLogs.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_communication_logs')) {
-              const rows = rls(self.commLogs).filter(
+              const rows = rls(this.commLogs).filter(
                 l => l.tenant_id === params[0] && l.school_id === params[1] && l.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -420,11 +419,11 @@ class HrFakeRlsPool {
                 created_by: params[9],
                 created_at: new Date().toISOString()
               };
-              self.campaigns.push(row);
+              this.campaigns.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_recruitment_campaigns')) {
-              const rows = rls(self.campaigns).filter(
+              const rows = rls(this.campaigns).filter(
                 c => c.tenant_id === params[0] && c.school_id === params[1] && c.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -457,11 +456,11 @@ class HrFakeRlsPool {
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
               };
-              self.vacancies.push(row);
+              this.vacancies.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('UPDATE production.hr_vacancies')) {
-              const row = rls(self.vacancies).find(
+              const row = rls(this.vacancies).find(
                 v => v.tenant_id === params[0] && v.school_id === params[1] && v.application_instance_id === params[2] && v.id === params[3]
               );
               if (!row) return { rows: [], rowCount: 0 };
@@ -470,7 +469,7 @@ class HrFakeRlsPool {
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_vacancies')) {
-              let rows = rls(self.vacancies).filter(
+              let rows = rls(this.vacancies).filter(
                 v => v.tenant_id === params[0] && v.school_id === params[1] && v.application_instance_id === params[2]
               );
               if (sql.includes("v.status = 'published'")) {
@@ -484,7 +483,7 @@ class HrFakeRlsPool {
 
             // hr_applicants
             if (sql.includes('SELECT id FROM production.hr_applicants')) {
-              const rows = rls(self.applicants).filter(
+              const rows = rls(this.applicants).filter(
                 a =>
                   a.tenant_id === params[0] &&
                   a.school_id === params[1] &&
@@ -494,11 +493,11 @@ class HrFakeRlsPool {
               return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
             }
             if (sql.includes('SELECT full_name, email FROM production.hr_applicants')) {
-              const rows = rls(self.applicants).filter(a => a.tenant_id === params[0] && a.id === params[1]);
+              const rows = rls(this.applicants).filter(a => a.tenant_id === params[0] && a.id === params[1]);
               return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
             }
             if (sql.startsWith('UPDATE production.hr_applicants')) {
-              const row = rls(self.applicants).find(a => a.tenant_id === params[0] && a.id === params[1]);
+              const row = rls(this.applicants).find(a => a.tenant_id === params[0] && a.id === params[1]);
               if (row) {
                 row.full_name = params[2];
                 row.phone = params[3];
@@ -524,13 +523,13 @@ class HrFakeRlsPool {
                 communication_consent: params[9],
                 created_at: new Date().toISOString()
               };
-              self.applicants.push(row);
+              this.applicants.push(row);
               return { rows: [row], rowCount: 1 };
             }
 
             // hr_applications
             if (sql.includes('SELECT id FROM production.hr_applications') && sql.includes('vacancy_id = $4')) {
-              const rows = rls(self.applications).filter(
+              const rows = rls(this.applications).filter(
                 a =>
                   a.tenant_id === params[0] &&
                   a.school_id === params[1] &&
@@ -559,11 +558,11 @@ class HrFakeRlsPool {
                 submitted_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
               };
-              self.applications.push(row);
+              this.applications.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('SELECT id, tracking_secret_hash FROM production.hr_applications')) {
-              const rows = rls(self.applications).filter(
+              const rows = rls(this.applications).filter(
                 a =>
                   a.tenant_id === params[0] &&
                   a.school_id === params[1] &&
@@ -573,7 +572,7 @@ class HrFakeRlsPool {
               return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
             }
             if (sql.includes('SELECT id, vacancy_id FROM production.hr_applications')) {
-              const rows = rls(self.applications).filter(
+              const rows = rls(this.applications).filter(
                 a =>
                   a.tenant_id === params[0] &&
                   a.school_id === params[1] &&
@@ -583,7 +582,7 @@ class HrFakeRlsPool {
               return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
             }
             if (sql.includes('FROM production.hr_applications a') && sql.includes('reference_number = $4')) {
-              const app = rls(self.applications).find(
+              const app = rls(this.applications).find(
                 a =>
                   a.tenant_id === params[0] &&
                   a.school_id === params[1] &&
@@ -591,21 +590,21 @@ class HrFakeRlsPool {
                   a.reference_number === params[3]
               );
               if (!app) return { rows: [], rowCount: 0 };
-              const vac = rls(self.vacancies).find(v => v.id === app.vacancy_id);
+              const vac = rls(this.vacancies).find(v => v.id === app.vacancy_id);
               return {
                 rows: [{ ...app, vacancy_title: vac?.title || '' }],
                 rowCount: 1
               };
             }
             if (sql.includes('FROM production.hr_applications a')) {
-              let rows = rls(self.applications).filter(
+              let rows = rls(this.applications).filter(
                 a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2]
               );
               if (params[3]) rows = rows.filter(a => a.vacancy_id === params[3]);
               return {
                 rows: rows.map(a => {
-                  const ap = rls(self.applicants).find(x => x.id === a.applicant_id);
-                  const vac = rls(self.vacancies).find(x => x.id === a.vacancy_id);
+                  const ap = rls(this.applicants).find(x => x.id === a.applicant_id);
+                  const vac = rls(this.vacancies).find(x => x.id === a.vacancy_id);
                   return {
                     ...a,
                     applicant_full_name: ap?.full_name,
@@ -618,14 +617,14 @@ class HrFakeRlsPool {
               };
             }
             if (sql.includes('SELECT stage FROM production.hr_applications')) {
-              const rows = rls(self.applications).filter(
+              const rows = rls(this.applications).filter(
                 a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
             }
             if (sql.startsWith('UPDATE production.hr_applications')) {
               if (sql.includes("stage = 'withdrawn'")) {
-                const row = rls(self.applications).find(a => a.tenant_id === params[0] && a.id === params[1]);
+                const row = rls(this.applications).find(a => a.tenant_id === params[0] && a.id === params[1]);
                 if (row) {
                   row.stage = 'withdrawn';
                   row.withdrawn_at = new Date().toISOString();
@@ -634,7 +633,7 @@ class HrFakeRlsPool {
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               if (sql.includes("stage = 'onboarded'")) {
-                const row = rls(self.applications).find(
+                const row = rls(this.applications).find(
                   a => a.tenant_id === params[0] && a.id === params[1] && a.application_instance_id === params[2]
                 );
                 if (row) {
@@ -645,7 +644,7 @@ class HrFakeRlsPool {
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               if (sql.includes("stage = 'interview_scheduled'")) {
-                const row = rls(self.applications).find(
+                const row = rls(this.applications).find(
                   a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2] && a.id === params[4]
                 );
                 if (row) {
@@ -656,7 +655,7 @@ class HrFakeRlsPool {
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               if (sql.includes("stage = 'interview_assessed'")) {
-                const row = rls(self.applications).find(
+                const row = rls(this.applications).find(
                   a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2] && a.id === params[3]
                 );
                 if (row) {
@@ -666,7 +665,7 @@ class HrFakeRlsPool {
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               if (sql.includes("stage = 'offer_issued'")) {
-                const row = rls(self.applications).find(
+                const row = rls(this.applications).find(
                   a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2] && a.id === params[4]
                 );
                 if (row) {
@@ -677,12 +676,12 @@ class HrFakeRlsPool {
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               if (sql.includes("stage = 'offer_declined'")) {
-                const row = rls(self.applications).find(a => a.tenant_id === params[0] && a.id === params[1]);
+                const row = rls(this.applications).find(a => a.tenant_id === params[0] && a.id === params[1]);
                 if (row) row.stage = 'offer_declined';
                 return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
               }
               // advanceApplicationStage
-              const row = rls(self.applications).find(
+              const row = rls(this.applications).find(
                 a => a.tenant_id === params[0] && a.school_id === params[1] && a.application_instance_id === params[2] && a.id === params[6]
               );
               if (!row) return { rows: [], rowCount: 0 };
@@ -717,7 +716,7 @@ class HrFakeRlsPool {
                 verification_status: 'unverified',
                 uploaded_at: new Date().toISOString()
               };
-              self.appDocuments.push(row);
+              this.appDocuments.push(row);
               return { rows: [row], rowCount: 1 };
             }
 
@@ -738,7 +737,7 @@ class HrFakeRlsPool {
                 created_by: params[9],
                 created_at: new Date().toISOString()
               };
-              self.interviews.push(row);
+              this.interviews.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('INSERT INTO production.hr_interview_assessments')) {
@@ -756,7 +755,7 @@ class HrFakeRlsPool {
                 notes: params[9],
                 submitted_at: new Date().toISOString()
               };
-              self.assessments.push(row);
+              this.assessments.push(row);
               return { rows: [row], rowCount: 1 };
             }
 
@@ -781,16 +780,16 @@ class HrFakeRlsPool {
                 status: 'issued',
                 created_at: new Date().toISOString()
               };
-              self.offers.push(row);
+              this.offers.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_employment_offers o')) {
-              const offer = rls(self.offers).find(
+              const offer = rls(this.offers).find(
                 o => o.tenant_id === params[0] && o.school_id === params[1] && o.application_instance_id === params[2] && o.id === params[3]
               );
               if (!offer) return { rows: [], rowCount: 0 };
-              const app = rls(self.applications).find(a => a.id === offer.application_id);
-              const ap = rls(self.applicants).find(x => x.id === app?.applicant_id);
+              const app = rls(this.applications).find(a => a.id === offer.application_id);
+              const ap = rls(this.applicants).find(x => x.id === app?.applicant_id);
               return {
                 rows: [{
                   ...offer,
@@ -804,7 +803,7 @@ class HrFakeRlsPool {
               };
             }
             if (sql.startsWith('UPDATE production.hr_employment_offers')) {
-              const row = rls(self.offers).find(o => o.tenant_id === params[0] && o.school_id === params[1] && o.id === params[2]);
+              const row = rls(this.offers).find(o => o.tenant_id === params[0] && o.school_id === params[1] && o.id === params[2]);
               if (row) {
                 row.status = params[3];
                 row.responded_at = new Date().toISOString();
@@ -840,11 +839,11 @@ class HrFakeRlsPool {
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
               };
-              self.staff.push(row);
+              this.staff.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.staff')) {
-              let rows = rls(self.staff).filter(s => s.tenant_id === params[0] && s.school_id === params[1]);
+              let rows = rls(this.staff).filter(s => s.tenant_id === params[0] && s.school_id === params[1]);
               if (sql.includes('AND id = $3')) {
                 rows = rows.filter(s => s.id === params[2]);
               } else if (params[2]) {
@@ -852,14 +851,14 @@ class HrFakeRlsPool {
               }
               return {
                 rows: rows.map(s => {
-                  const dept = rls(self.departments).find(d => d.id === s.department_id);
+                  const dept = rls(this.departments).find(d => d.id === s.department_id);
                   return { ...s, department_name: dept?.name || null };
                 }),
                 rowCount: rows.length
               };
             }
             if (sql.startsWith('UPDATE production.staff')) {
-              const row = rls(self.staff).find(s => s.tenant_id === params[0] && s.school_id === params[1] && s.id === params[2]);
+              const row = rls(this.staff).find(s => s.tenant_id === params[0] && s.school_id === params[1] && s.id === params[2]);
               if (!row) return { rows: [], rowCount: 0 };
               if (sql.includes("status = 'departed'")) {
                 row.status = 'departed';
@@ -879,12 +878,12 @@ class HrFakeRlsPool {
             // hr_onboarding_records, hr_probation_records, hr_employment_history
             if (sql.startsWith('INSERT INTO production.hr_onboarding_records')) {
               const row = { id: randomUUID(), tenant_id: params[0], school_id: params[1], application_instance_id: params[2], staff_id: params[3] };
-              self.onboarding.push(row);
+              this.onboarding.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('INSERT INTO production.hr_probation_records')) {
               const row = { id: randomUUID(), tenant_id: params[0], school_id: params[1], application_instance_id: params[2], staff_id: params[3] };
-              self.probation.push(row);
+              this.probation.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('INSERT INTO production.hr_employment_history')) {
@@ -902,13 +901,13 @@ class HrFakeRlsPool {
                 recorded_by: params[9],
                 recorded_at: new Date().toISOString()
               };
-              self.employmentHistory.push(row);
+              this.employmentHistory.push(row);
               return { rows: [row], rowCount: 1 };
             }
 
             // hr_employee_documents
             if (sql.includes('MAX(version_number)') && sql.includes('FROM production.hr_employee_documents')) {
-              const matching = rls(self.employeeDocuments).filter(
+              const matching = rls(this.employeeDocuments).filter(
                 d =>
                   d.tenant_id === params[0] &&
                   d.school_id === params[1] &&
@@ -944,11 +943,11 @@ class HrFakeRlsPool {
                 uploaded_at: new Date().toISOString(),
                 deleted_at: null
               };
-              self.employeeDocuments.push(row);
+              this.employeeDocuments.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_employee_documents')) {
-              const rows = rls(self.employeeDocuments).filter(
+              const rows = rls(this.employeeDocuments).filter(
                 d =>
                   d.tenant_id === params[0] &&
                   d.school_id === params[1] &&
@@ -961,14 +960,14 @@ class HrFakeRlsPool {
 
             // user_sessions & memberships (separation revocation scoped ONLY to that tenant!)
             if (sql.startsWith('UPDATE production.user_sessions')) {
-              const matching = rls(self.userSessions).filter(
+              const matching = rls(this.userSessions).filter(
                 s => s.tenant_id === params[0] && s.user_id === params[1] && !s.revoked_at
               );
               for (const s of matching) s.revoked_at = new Date().toISOString();
               return { rows: [], rowCount: matching.length };
             }
             if (sql.startsWith('UPDATE production.memberships')) {
-              const matching = rls(self.memberships).filter(
+              const matching = rls(this.memberships).filter(
                 m => m.tenant_id === params[0] && m.user_id === params[1] && !m.revoked_at
               );
               for (const m of matching) {
@@ -993,11 +992,11 @@ class HrFakeRlsPool {
                 retention_until: params[7],
                 approved_by: params[8]
               };
-              self.separations.push(row);
+              this.separations.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_separation_records')) {
-              const rows = rls(self.separations).filter(
+              const rows = rls(this.separations).filter(
                 r => r.tenant_id === params[0] && r.school_id === params[1] && r.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -1018,11 +1017,11 @@ class HrFakeRlsPool {
                 created_by: params[10],
                 status: 'active'
               };
-              self.contracts.push(row);
+              this.contracts.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_employment_contracts')) {
-              const rows = rls(self.contracts).filter(
+              const rows = rls(this.contracts).filter(
                 r => r.tenant_id === params[0] && r.school_id === params[1] && r.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -1042,11 +1041,11 @@ class HrFakeRlsPool {
                 status: params[9],
                 approved_by: params[10]
               };
-              self.leaveRecords.push(row);
+              this.leaveRecords.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_leave_records')) {
-              const rows = rls(self.leaveRecords).filter(
+              const rows = rls(this.leaveRecords).filter(
                 r => r.tenant_id === params[0] && r.school_id === params[1] && r.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -1065,11 +1064,11 @@ class HrFakeRlsPool {
                 development_plan: params[8],
                 status: params[9] ?? 'completed'
               };
-              self.appraisals.push(row);
+              this.appraisals.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_performance_appraisals')) {
-              const rows = rls(self.appraisals).filter(
+              const rows = rls(this.appraisals).filter(
                 r => r.tenant_id === params[0] && r.school_id === params[1] && r.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -1088,7 +1087,7 @@ class HrFakeRlsPool {
                 action_taken: params[8],
                 recorded_by: params[9]
               };
-              self.disciplinary.push(row);
+              this.disciplinary.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('INSERT INTO production.hr_staff_assignments')) {
@@ -1111,7 +1110,7 @@ class HrFakeRlsPool {
                 effective_from: new Date().toISOString().slice(0, 10),
                 created_at: new Date().toISOString()
               };
-              self.assignments.push(row);
+              this.assignments.push(row);
               return { rows: [row], rowCount: 1 };
             }
 
@@ -1130,11 +1129,11 @@ class HrFakeRlsPool {
                 details_json: JSON.parse(params[8]),
                 created_at: new Date().toISOString()
               };
-              self.auditLogs.push(row);
+              this.auditLogs.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.includes('FROM production.hr_audit_logs')) {
-              const rows = rls(self.auditLogs).filter(
+              const rows = rls(this.auditLogs).filter(
                 l => l.tenant_id === params[0] && l.school_id === params[1] && l.application_instance_id === params[2]
               );
               return { rows, rowCount: rows.length };
@@ -1143,16 +1142,16 @@ class HrFakeRlsPool {
             // feature_provisioning_runs (for FeatureProvisioningOrchestrator test)
             if (sql.includes('FROM production.feature_provisioning_runs')) {
               if (sql.includes('idempotency_key = $3')) {
-                const rows = rls(self.provisioningRuns).filter(
+                const rows = rls(this.provisioningRuns).filter(
                   r => r.tenant_id === params[0] && r.application_instance_id === params[1] && r.idempotency_key === params[2]
                 );
                 return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
               }
               if (sql.includes('AND id = $2')) {
-                const rows = rls(self.provisioningRuns).filter(r => r.tenant_id === params[0] && r.id === params[1]);
+                const rows = rls(this.provisioningRuns).filter(r => r.tenant_id === params[0] && r.id === params[1]);
                 return { rows: rows.slice(0, 1), rowCount: rows.length ? 1 : 0 };
               }
-              const rows = rls(self.provisioningRuns).filter(r => r.tenant_id === params[0]);
+              const rows = rls(this.provisioningRuns).filter(r => r.tenant_id === params[0]);
               return { rows, rowCount: rows.length };
             }
             if (sql.startsWith('INSERT INTO production.feature_provisioning_runs')) {
@@ -1174,11 +1173,11 @@ class HrFakeRlsPool {
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
               };
-              self.provisioningRuns.push(row);
+              this.provisioningRuns.push(row);
               return { rows: [row], rowCount: 1 };
             }
             if (sql.startsWith('UPDATE production.feature_provisioning_runs')) {
-              const row = rls(self.provisioningRuns).find(r => r.tenant_id === params[0] && r.id === params[1]);
+              const row = rls(this.provisioningRuns).find(r => r.tenant_id === params[0] && r.id === params[1]);
               if (!row) return { rows: [], rowCount: 0 };
               if (sql.includes("lifecycle_state = 'ROLLBACK_PENDING'")) {
                 row.lifecycle_state = 'ROLLBACK_PENDING';

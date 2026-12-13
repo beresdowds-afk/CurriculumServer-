@@ -83,7 +83,7 @@ export function createApplicationInstancePermissionGuard(
     auth.activeMembership(req, res, () => {
       const scope = resolveApplicationInstanceScope(req);
       const principal = (req as Request & { authorizedPrincipal?: AuthorizedPrincipal }).authorizedPrincipal;
-      const correlationId = (req as any).correlationId;
+      const correlationId = req.correlationId;
 
       if ('code' in scope) {
         TamperEvidentAuditService.logPlatformAction({
@@ -133,7 +133,7 @@ export function createApplicationInstancePermissionGuard(
         return;
       }
 
-      (req as any).applicationInstanceId = resourceId;
+      req.applicationInstanceId = resourceId;
       next();
     });
   };

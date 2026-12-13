@@ -2220,6 +2220,134 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'resumable_checkpointed_initialization_jobs_and_ai_caps'
     ],
     state: 'ready'
+  },
+  {
+    id: 'institutional_verification_control_plane',
+    description: 'Central IAM institutional legal verification (CAC via Prembly or controlled manual verification), separate educational operating authorization, multi-governance representative authority, deferred 6-month individual KYC compliance management, and compliance policy governance.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/platform/central-iam/verification/jurisdictions',
+          '/platform/central-iam/verification/provider-health',
+          '/platform/central-iam/verification/overview'
+        )
+      },
+      {
+        method: 'GET',
+        path: new RegExp(`^/platform/central-iam/verification/schools/${uuid}/dossier$`, 'i')
+      },
+      {
+        method: 'POST',
+        path: exact('/platform/central-iam/verification/process-deadlines')
+      },
+      {
+        method: 'PUT',
+        path: exact('/platform/central-iam/verification/policy')
+      },
+      {
+        method: 'POST',
+        path: new RegExp(
+          `^/platform/central-iam/verification/schools/${uuid}/(?:legal-entity|legal-entity-link/verify|educational-authorization|representatives|governance|approve-onboarding)$`,
+          'i'
+        )
+      },
+      {
+        method: 'POST',
+        path: new RegExp(
+          `^/platform/central-iam/verification/schools/${uuid}/legal-entity/${uuid}/(?:verify-cac|manual-review)$`,
+          'i'
+        )
+      },
+      {
+        method: 'POST',
+        path: new RegExp(
+          `^/platform/central-iam/verification/educational-authorizations/${uuid}/review$`,
+          'i'
+        )
+      },
+      {
+        method: 'POST',
+        path: new RegExp(
+          `^/platform/central-iam/verification/representatives/${uuid}/(?:review-authority|extend-kyc)$`,
+          'i'
+        )
+      }
+    ],
+    requiredRepositories: [
+      'PostgresInstitutionalVerificationRepository',
+      'InstitutionVerificationOrchestrator',
+      'PremblyVerificationAdapter',
+      'ScmeService'
+    ],
+    requiredMigrations: [56, 82],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'central_iam_platform_admin_compliance',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/verification/institutionalVerification.test.ts'],
+    readinessEvidence: [
+      'migration_082_forced_rls_and_immutable_verification_audit_triggers',
+      'scme_backed_prembly_credentials_and_fail_closed_adapter',
+      'separate_institutional_legal_and_educational_authorization_gates',
+      'deferred_6_calendar_month_individual_kyc_without_school_shutdown'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'institutional_verification_school_self_service',
+    description: 'School-scoped representative verification status, deferred Prembly individual KYC initiation, and sensitive operation compliance evaluation.',
+    routes: [
+      { method: 'GET', path: exact('/schools/me/verification/status') },
+      {
+        method: 'POST',
+        path: new RegExp(
+          `^/schools/me/verification/representatives/${uuid}/(?:verify-kyc|evaluate-sensitive-operation)$`,
+          'i'
+        )
+      }
+    ],
+    requiredRepositories: [
+      'PostgresInstitutionalVerificationRepository',
+      'RepresentativeIdentityVerificationService'
+    ],
+    requiredMigrations: [56, 82],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'active_school_membership_scoped_verification',
+      permissions: ['school.verification.read', 'school.verification.kyc.submit']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/verification/institutionalVerification.test.ts'],
+    readinessEvidence: [
+      'strict_cross_school_representative_isolation',
+      'client_spoofed_verification_status_rejection'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'prembly_verification_webhook',
+    description: 'Cryptographically signed (X-Prembly-Signature HMAC-SHA256), replay-protected, idempotent Prembly asynchronous verification reconciliation webhook.',
+    routes: [
+      { method: 'POST', path: exact('/webhooks/prembly/verification') }
+    ],
+    requiredRepositories: ['PostgresInstitutionalVerificationRepository', 'VerificationWebhookHandler'],
+    requiredMigrations: [82],
+    authentication: 'none',
+    authorization: {
+      rule: 'public',
+      permissions: []
+    },
+    tenantContext: 'none',
+    acceptanceTests: ['server/verification/institutionalVerification.test.ts'],
+    readinessEvidence: [
+      'hmac_sha256_timing_safe_webhook_signature_verification',
+      'replay_window_and_idempotency_ledger_enforcement',
+      'monotonic_timestamp_stale_callback_protection'
+    ],
+    state: 'ready'
   }
 ];
 

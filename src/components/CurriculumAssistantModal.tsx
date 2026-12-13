@@ -37,8 +37,6 @@ export const CurriculumAssistantModal: React.FC<CurriculumAssistantModalProps> =
   isOpen,
   onClose,
 }) => {
-  if (!isOpen) return null;
-
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -103,6 +101,8 @@ How can I assist your teaching, lesson preparation, or curriculum planning today
       setIsLoading(false);
     }
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">

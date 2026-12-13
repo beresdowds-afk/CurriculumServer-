@@ -329,7 +329,7 @@ export class CentralCurriculumRepository {
       );
       const versions = rows.rows.map(mapVersionRow);
 
-      let historyMap = new Map<string, CurriculumChangeHistoryRecord[]>();
+      const historyMap = new Map<string, CurriculumChangeHistoryRecord[]>();
       if (params.includeChangeHistory && versions.length > 0) {
         const versionIds = versions.map(v => v.id);
         const histRows = await client.query(

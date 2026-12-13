@@ -1043,7 +1043,10 @@ export class HrManagementService {
 
       // Scan every uploaded applicant document BEFORE persisting anything
       const maxSizeBytes = cfg.maxDocumentSizeMb * 1024 * 1024;
-      const scannedDocs = [];
+      const scannedDocs: Array<{
+        category: NonNullable<typeof input.documents>[number]['category'];
+        scan: Awaited<ReturnType<typeof validateAndScanHrDocument>>;
+      }> = [];
       for (const doc of input.documents || []) {
         let scan;
         try {

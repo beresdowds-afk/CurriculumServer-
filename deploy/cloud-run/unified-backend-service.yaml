@@ -87,6 +87,43 @@ spec:
               value: "curious-subject-477114-e4"
             - name: GCP_BILLING_EXPORT_LOCATION
               value: "EU"
+            # Dedicated Cloud KMS Asymmetric EC_SIGN_P256_SHA256 audit signing governance (fail-closed in production)
+            - name: AUDIT_SIGNING_GCP_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: AUDIT_SIGNING_KMS_KEY_RESOURCE
+              value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer"
+            - name: AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION
+              value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer/cryptoKeyVersions/1"
+            - name: AUDIT_SIGNING_SERVICE_IDENTITY
+              value: "audit-ledger-signer@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: AUDIT_SIGNING_ALLOWED_CALLERS
+              value: "curriculum-server-audit-ledger,unified-backend-audit-ledger"
+            # Embedded CS-SCME runtime configuration (currently served at /api/v1/scme on unified-backend)
+            - name: SCME_ENVIRONMENT
+              value: "PRODUCTION"
+            - name: SCME_GCP_PROJECT_ID
+              value: "curious-subject-477114-e4"
+            - name: SCME_GCP_REGION
+              value: "europe-west1"
+            - name: SCME_RUNTIME_SERVICE_ACCOUNT
+              value: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: SCME_SECRET_MANAGER_ENABLED
+              value: "true"
+            - name: SCME_KMS_KEY_RESOURCE
+              value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key"
+            - name: SCME_DEFAULT_LEASE_SECONDS
+              value: "300"
+            - name: SCME_MAX_LEASE_SECONDS
+              value: "900"
+            # Non-secret Prembly external verification config (API key & webhook secret live exclusively in CS-SCME)
+            - name: PREMBLY_API_BASE_URL
+              value: "https://api.prembly.com"
+            - name: PREMBLY_API_TIMEOUT_MS
+              value: "15000"
+            - name: PREMBLY_WEBHOOK_REPLAY_WINDOW_SECONDS
+              value: "300"
+            - name: PREMBLY_LIVE_VERIFIED
+              value: "false"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -96,4 +133,34 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: curriculum-control-plane-secret
+                  key: latest
+            - name: STORAGE_VAULT_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-scme-storage-vault-keys
+                  key: latest
+            - name: STORAGE_VAULT_ACTIVE_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-scme-storage-vault-active-key-id
+                  key: latest
+            - name: CSIIME_PIAM_VERIFY_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-csiime-piam-verify-endpoint
+                  key: latest
+            - name: CSIIME_PIAM_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-csiime-piam-api-token
+                  key: latest
+            - name: CSIIME_PIAM_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-csiime-piam-signing-secret
+                  key: latest
+            - name: CSIIME_WORKER_AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-csiime-worker-auth-secret
                   key: latest

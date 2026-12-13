@@ -68,7 +68,7 @@ function extractVerifiedPlatformActorContext(req: Request): ScmeActorContext {
   const correlationId = resolveRequestCorrelationId(req);
   const ipAddress = resolveRequestClientIp(req);
 
-  if ((req as any).internalServiceIdentity) {
+  if (req.internalServiceIdentity) {
     throw new ScmeError(
       'SCME_PERMISSION_DENIED',
       'Internal service credentials cannot execute human platform administrator SCME operations.',

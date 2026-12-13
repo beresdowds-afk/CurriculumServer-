@@ -812,7 +812,6 @@ export class LogisticsLibraryStorageService {
     schoolId: string,
     configuration: ConfigurationRow
   ): GoogleAccessTokenProvider {
-    const thisService = this;
     const driveToken = async (): Promise<string> => {
       const clientId = this.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
       const clientSecret = this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
@@ -850,12 +849,12 @@ export class LogisticsLibraryStorageService {
       return tokenData.access_token;
     };
     return {
-      async getAccessToken(input) {
+      getAccessToken: async input => {
         if (input.tenantId !== tenantId || input.schoolId !== schoolId) {
           throw new LogisticsLibraryStorageError('PROVIDER_NOT_CONFIGURED');
         }
         if (input.provider === 'google_drive') return driveToken();
-        const platform = thisService.dependencies.platformTokens;
+        const platform = this.dependencies.platformTokens;
         if (!platform) throw new LogisticsLibraryStorageError('PROVIDER_NOT_CONFIGURED');
         try {
           const token = await platform.getAccessToken(input);

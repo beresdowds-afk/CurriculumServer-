@@ -20,6 +20,11 @@ function result<R extends QueryResultRow>(rows: R[] = []): QueryResult<R> {
 class MigrationMemoryPool implements DatabasePool {
   history = new Map<number, { name: string; checksum: string; status: string }>();
   executionCount = 0;
+  executedSql: string[] = [];
+  lockAcquisitions = 0;
+  lockReleases = 0;
+  activeLocks = 0;
+  clientReleases = 0;
   historyExists = false;
   private lockTail: Promise<void> = Promise.resolve();
 
@@ -62,9 +67,13 @@ class MigrationMemoryPool implements DatabasePool {
           const previous = this.lockTail;
           this.lockTail = new Promise<void>(resolve => { unlock = resolve; });
           await previous;
+          this.lockAcquisitions += 1;
+          this.activeLocks += 1;
           return result<R>();
         }
         if (sql.startsWith('SELECT pg_advisory_unlock')) {
+          this.lockReleases += 1;
+          this.activeLocks -= 1;
           unlock?.();
           return result<R>();
         }
@@ -84,12 +93,16 @@ class MigrationMemoryPool implements DatabasePool {
         if (sql === 'FAIL') throw new Error('driver message must not escape');
         if (sql.startsWith('SELECT') && sql.includes('MIGRATION_MARKER')) {
           this.executionCount += 1;
+          this.executedSql.push(sql);
           return result<R>();
         }
         this.executionCount += 1;
+        this.executedSql.push(sql);
         return this.query<R>(sql, values);
       },
-      release: () => {}
+      release: () => {
+        this.clientReleases += 1;
+      }
     };
   }
 
@@ -261,4 +274,136 @@ test('WP-C CS-PROD-05: migrations 061-064 are discovered cleanly, avoid nested t
   const recovered = await applyMigrations(pool, [m1, m2Fixed]);
   assert.equal(recovered.find(r => r.version === 2)?.status, 'applied');
   assert.equal(pool.history.get(2)?.status, 'applied');
+});
+
+test('WP3-A: engine-level preflight permits clean execution and blocks first or later checksum mismatches before running any SQL', async () => {
+  // 1. Clean migration history permits execution and releases advisory lock cleanly.
+  const cleanPool = new MigrationMemoryPool();
+  const m1 = migration(1, '001_first.sql', 'SELECT MIGRATION_MARKER_1;');
+  const m2 = migration(2, '002_second.sql', 'SELECT MIGRATION_MARKER_2;');
+  const m3 = migration(3, '003_third.sql', 'SELECT MIGRATION_MARKER_3;');
+
+  const applied = await applyMigrations(cleanPool, [m1, m2]);
+  assert.deepEqual(applied.map(s => s.status), ['applied', 'applied']);
+  assert.equal(cleanPool.executionCount, 2);
+  assert.equal(cleanPool.activeLocks, 0);
+  assert.equal(cleanPool.lockAcquisitions, 1);
+  assert.equal(cleanPool.lockReleases, 1);
+
+  // 2. Mismatch in the first applied migration blocks execution of pending m3 and releases advisory lock.
+  const m1Tampered = migration(1, '001_first.sql', 'SELECT MIGRATION_MARKER_1_TAMPERED;');
+  await assert.rejects(
+    () => applyMigrations(cleanPool, [m1Tampered, m2, m3]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /Checksum mismatch for applied migration 001_first\.sql/.test(err.message)
+  );
+  assert.equal(cleanPool.executionCount, 2);
+  assert.equal(cleanPool.history.has(3), false);
+  assert.equal(cleanPool.activeLocks, 0);
+  assert.equal(cleanPool.lockAcquisitions, 2);
+  assert.equal(cleanPool.lockReleases, 2);
+
+  // 3. Mismatch in a later applied migration (m2) blocks execution of pending m3 and releases advisory lock.
+  const m2Tampered = migration(2, '002_second.sql', 'SELECT MIGRATION_MARKER_2_TAMPERED;');
+  await assert.rejects(
+    () => applyMigrations(cleanPool, [m1, m2Tampered, m3]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /Checksum mismatch for applied migration 002_second\.sql/.test(err.message)
+  );
+  assert.equal(cleanPool.executionCount, 2);
+  assert.equal(cleanPool.history.has(3), false);
+  assert.equal(cleanPool.activeLocks, 0);
+  assert.equal(cleanPool.lockAcquisitions, 3);
+  assert.equal(cleanPool.lockReleases, 3);
+
+  // 4. Dry-run and default inspectMigrations still reject checksum mismatch without executing SQL.
+  await assert.rejects(
+    () => applyMigrations(cleanPool, [m1, m2Tampered, m3], { dryRun: true }),
+    (err: unknown) =>
+      err instanceof DatabaseFailure && /Checksum mismatch for applied migration 002_second\.sql/.test(err.message)
+  );
+  await assert.rejects(
+    () => inspectMigrations(cleanPool, [m1, m2Tampered, m3]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure && /Checksum mismatch for applied migration 002_second\.sql/.test(err.message)
+  );
+  assert.equal(cleanPool.executionCount, 2);
+});
+
+test('WP3-A critical regression: earlier pending migration is NOT executed when a later applied migration has a checksum mismatch or unsupported history status', async () => {
+  const pool = new MigrationMemoryPool();
+  const m1Pending = migration(1, '001_earlier_pending.sql', 'SELECT MIGRATION_MARKER_EARLIER_PENDING;');
+  const m2AppliedOriginal = migration(2, '002_later_applied.sql', 'SELECT MIGRATION_MARKER_LATER_ORIGINAL;');
+  const m2AppliedTampered = migration(2, '002_later_applied.sql', 'SELECT MIGRATION_MARKER_LATER_TAMPERED;');
+  const m3Pending = migration(3, '003_later_pending.sql', 'SELECT MIGRATION_MARKER_LATER_PENDING;');
+
+  // Seed history where migration 2 is already applied, while migration 1 is still pending.
+  pool.historyExists = true;
+  pool.history.set(2, {
+    name: m2AppliedOriginal.name,
+    checksum: m2AppliedOriginal.checksum,
+    status: 'applied'
+  });
+
+  // Preflight must detect m2's checksum mismatch BEFORE executing pending m1 or m3.
+  await assert.rejects(
+    () => applyMigrations(pool, [m1Pending, m2AppliedTampered, m3Pending]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /Checksum mismatch for applied migration 002_later_applied\.sql/.test(err.message)
+  );
+
+  // Zero migration SQL executed, earlier pending m1 was NOT applied or recorded, advisory lock released.
+  assert.equal(pool.executionCount, 0);
+  assert.deepEqual(pool.executedSql, []);
+  assert.equal(pool.history.has(1), false);
+  assert.equal(pool.history.has(3), false);
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.lockAcquisitions, 1);
+  assert.equal(pool.lockReleases, 1);
+  assert.equal(pool.clientReleases, 1);
+
+  // Unsupported history status on a later migration also blocks earlier pending m1 before any SQL runs.
+  pool.history.set(2, {
+    name: m2AppliedOriginal.name,
+    checksum: m2AppliedOriginal.checksum,
+    status: 'corrupted_unknown_status'
+  });
+  await assert.rejects(
+    () => applyMigrations(pool, [m1Pending, m2AppliedOriginal, m3Pending]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /Unsupported migration history status 'corrupted_unknown_status'/.test(err.message)
+  );
+  assert.equal(pool.executionCount, 0);
+  assert.deepEqual(pool.executedSql, []);
+  assert.equal(pool.history.has(1), false);
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.lockAcquisitions, 2);
+  assert.equal(pool.lockReleases, 2);
+  assert.equal(pool.clientReleases, 2);
+
+  // Restore valid applied status on m2 and verify subsequent execution acquires the released lock and runs m1 and m3.
+  pool.history.set(2, {
+    name: m2AppliedOriginal.name,
+    checksum: m2AppliedOriginal.checksum,
+    status: 'applied'
+  });
+  const recovered = await applyMigrations(pool, [m1Pending, m2AppliedOriginal, m3Pending]);
+  assert.deepEqual(recovered.map(s => [s.version, s.status]), [
+    [1, 'applied'],
+    [2, 'applied'],
+    [3, 'applied']
+  ]);
+  assert.equal(pool.executionCount, 2);
+  assert.deepEqual(pool.executedSql, [m1Pending.sql, m3Pending.sql]);
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.lockAcquisitions, 3);
+  assert.equal(pool.lockReleases, 3);
 });

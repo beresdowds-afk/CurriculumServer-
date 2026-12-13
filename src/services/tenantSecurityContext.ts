@@ -97,7 +97,7 @@ export class TenantSecurityContextManager {
     }
     return {
       safe: true,
-      fullPath: `${context.storageNamespace}/${relativePath.replace(/^[\/\\]+/, '')}`
+      fullPath: `${context.storageNamespace}/${relativePath.replace(/^[/\\]+/, '')}`
     };
   }
 

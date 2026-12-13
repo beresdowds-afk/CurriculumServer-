@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SubjectCurriculum, CurriculumTopic, CurriculumTheme } from '../types';
 import { 
   X, 
@@ -33,13 +33,19 @@ export const SubjectDetailModal: React.FC<SubjectDetailModalProps> = ({
   onLaunchScheme,
   onLaunchExam,
 }) => {
-  if (!subject) return null;
-
   const [activeTab, setActiveTab] = useState<'syllabus' | 'scheme' | 'objectives' | 'textbooks'>('syllabus');
-  const [expandedThemeId, setExpandedThemeId] = useState<string | null>(subject.themes[0]?.id || null);
+  const [expandedThemeId, setExpandedThemeId] = useState<string | null>(subject?.themes[0]?.id || null);
   const [selectedTopic, setSelectedTopic] = useState<CurriculumTopic | null>(
-    subject.themes[0]?.topics[0] || null
+    subject?.themes[0]?.topics[0] || null
   );
+
+  useEffect(() => {
+    setActiveTab('syllabus');
+    setExpandedThemeId(subject?.themes[0]?.id || null);
+    setSelectedTopic(subject?.themes[0]?.topics[0] || null);
+  }, [subject?.id]);
+
+  if (!subject) return null;
 
   const toggleTheme = (themeId: string) => {
     setExpandedThemeId(expandedThemeId === themeId ? null : themeId);

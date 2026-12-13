@@ -219,7 +219,7 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
     if (formData.brandTheme.primaryColor !== brandProfile.brandTheme.primaryColor) changesList.push(`Refreshed Primary Brand Color to ${formData.brandTheme.primaryColor}`);
     if (formData.contact.primaryEmail !== brandProfile.contact.primaryEmail) changesList.push(`Updated Primary Email Desk to ${formData.contact.primaryEmail}`);
     if (formData.address.streetAddress !== brandProfile.address.streetAddress) changesList.push(`Updated Campus Physical Address`);
-    if (formData.socialMedia.whatsappSupport !== brandProfile.socialMedia.whatsappSupport) changesList.push(`Configured Official WhatsApp channel`);
+    if (formData.contact.whatsappSupport !== brandProfile.contact.whatsappSupport) changesList.push(`Configured Official WhatsApp channel`);
     if (changesList.length === 0) changesList.push('Published full brand profile verification and live sync');
 
     const newHistoryEntry: BrandRevisionEntry = {

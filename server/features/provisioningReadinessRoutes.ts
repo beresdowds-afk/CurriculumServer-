@@ -28,7 +28,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -36,7 +36,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'PROVISIONING_ORCHESTRATOR_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Provisioning readiness service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -100,7 +100,7 @@ export function createProvisioningReadinessRouter(
           return;
         }
         const orchestrator = buildOrchestrator(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const appInstanceId = typeof req.query.applicationInstanceId === 'string'
           ? req.query.applicationInstanceId.trim() || undefined
           : undefined;
@@ -123,7 +123,7 @@ export function createProvisioningReadinessRouter(
           return;
         }
         const orchestrator = buildOrchestrator(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
         const run = await orchestrator.createProvisioningRun(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
@@ -152,7 +152,7 @@ export function createProvisioningReadinessRouter(
           return;
         }
         const orchestrator = buildOrchestrator(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const decision = req.body?.decision === 'rejected' ? 'rejected' : 'approved';
         const approver = String(req.body?.approverIdentity || principal.email || principal.userId || '');
         const run = await orchestrator.approveRun(principal, req.params.runId, decision, approver, {
@@ -177,7 +177,7 @@ export function createProvisioningReadinessRouter(
           return;
         }
         const orchestrator = buildOrchestrator(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const run = await orchestrator.executeRun(principal, req.params.runId, {
           targetProjectId: typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId : undefined,
           region: typeof req.body?.region === 'string' ? req.body.region : undefined,
@@ -203,7 +203,7 @@ export function createProvisioningReadinessRouter(
           return;
         }
         const orchestrator = buildOrchestrator(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const run = await orchestrator.rollbackRun(
           principal,
           req.params.runId,

@@ -119,7 +119,7 @@ function buildTestHarness(options: {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).correlationId = `test_corr_${Date.now()}`;
+    req.correlationId = `test_corr_${Date.now()}`;
     next();
   });
   app.use(

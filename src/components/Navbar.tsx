@@ -317,11 +317,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   if (onSwitchPlatformMode) onSwitchPlatformMode('saas_master_console');
                   onSelectTab('curriculum_server_landing');
                 }}
-                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all ${
-                  activeTab === 'curriculum_server_landing' && !isTenantSchoolInstance
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className="px-2.5 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition-all text-slate-400 hover:text-slate-200"
               >
                 <Globe className="w-3 h-3" />
                 <span>Showcase Landing</span>
@@ -375,7 +371,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 onClick={() => {
                   if (onSwitchPlatformMode) onSwitchPlatformMode('tenant_school_instance');
-                  if (activeTab === 'curriculum_server' || activeTab === 'curriculum_server_landing' || activeTab === 'domain_management' || activeTab === 'tenant_control_center' || activeTab === 'customer_self_service' || activeTab === 'api_webhooks') {
+                  if (activeTab === 'curriculum_server' || activeTab === 'domain_management' || activeTab === 'tenant_control_center' || activeTab === 'customer_self_service' || activeTab === 'api_webhooks') {
                     onSelectTab('command_center');
                   }
                 }}
@@ -456,7 +452,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     if (target) {
                       onSelectTenant(target);
                       if (onSwitchPlatformMode) onSwitchPlatformMode('tenant_school_instance');
-                      if (activeTab === 'curriculum_server' || activeTab === 'curriculum_server_landing' || activeTab === 'domain_management') {
+                      if (activeTab === 'curriculum_server' || activeTab === 'domain_management') {
                         onSelectTab('command_center');
                       }
                     }

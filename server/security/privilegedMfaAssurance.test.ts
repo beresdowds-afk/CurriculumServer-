@@ -286,7 +286,7 @@ test('WP-B CS-PROD-04: Express step-up middleware separates ordinary platform se
     const app = express();
     app.use(express.json());
     app.post('/privileged-op', authMw.requirePrivilegedMfa('iam_governance'), (req, res) => {
-      res.json({ success: true, mfa: (req as any).privilegedMfaEvidence });
+      res.json({ success: true, mfa: req.privilegedMfaEvidence });
     });
 
     const server = await new Promise<import('node:http').Server>(resolve => {

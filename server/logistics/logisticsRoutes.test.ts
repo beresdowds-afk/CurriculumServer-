@@ -712,16 +712,16 @@ test('Prompt 4 HTTP routes pass production capability gate and execute guardian,
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      (req as any).authorizedPrincipal = currentActor;
-      (req as any).correlationId = 'corr-prompt4-test';
+      req.authorizedPrincipal = currentActor;
+      req.correlationId = 'corr-prompt4-test';
       next();
     });
     app.use('/api', createApiCapabilityGateMiddleware());
     const authMiddleware = {
       activeMembership: ((_req, _res, next) => next()) as RequestHandler,
       requirePermission: (permission: string): RequestHandler => (req, res, next) => {
-        const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
-        if (!actor.hasPermission(permission)) {
+        const actor = req.authorizedPrincipal;
+        if (!actor || !actor.hasPermission(permission)) {
           res.status(403).json({ success: false, code: 'FORBIDDEN' });
           return;
         }

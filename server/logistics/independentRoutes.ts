@@ -20,7 +20,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -28,7 +28,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'INDEPENDENT_LOGISTICS_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Independent logistics service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -53,7 +53,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const readiness = await service.getGateSecurityReadiness(principal, String(req.query.schoolId || ''));
         res.json({ success: true, readiness });
       } catch (err) {
@@ -69,7 +69,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const handoff = await service.recordParentHubGateHandoff(principal, {
           schoolId: String(req.body?.schoolId || ''),
           studentId: String(req.body?.studentId || ''),
@@ -91,7 +91,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const quota = await service.getLibraryStorageQuota(principal, String(req.query.applicationInstanceId || ''));
         res.json({ success: true, quota });
       } catch (err) {
@@ -107,7 +107,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const rollCalls = await service.listCurfewRollCalls(
           principal,
           String(req.query.schoolId || ''),
@@ -127,7 +127,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const rollCall = await service.recordCurfewRollCall(principal, {
           schoolId: String(req.body?.schoolId || ''),
           buildingId: String(req.body?.buildingId || ''),
@@ -152,7 +152,7 @@ export function createIndependentLogisticsRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const signatureHex = String(req.headers['x-telemetry-signature'] || req.body?.signatureHex || '').trim();
         const canonicalPayload = JSON.stringify({
           vehicleId: req.body?.vehicleId,

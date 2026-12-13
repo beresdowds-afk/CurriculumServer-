@@ -279,12 +279,14 @@ export class CentralAiGatewayService {
         });
         if (subjects.items.length > 0) {
           const detail = await curriculumRepo.getSubjectDetail(caller.verifiedPrincipal, subjects.items[0].id);
-          const matchingThemes = detail.themes
-            .slice(0, 3)
-            .map(th => `${th.title}: ${th.topics.slice(0, 4).map(tp => tp.title).join(', ')}`)
-            .join(' | ');
-          if (matchingThemes) {
-            context.curriculumTopicsSummary = `${detail.name} (${detail.version.versionTag}): ${matchingThemes}`;
+          if (detail) {
+            const matchingThemes = detail.themes
+              .slice(0, 3)
+              .map(th => `${th.title}: ${th.topics.slice(0, 4).map(tp => tp.title).join(', ')}`)
+              .join(' | ');
+            if (matchingThemes) {
+              context.curriculumTopicsSummary = `${detail.name} (${detail.version.versionTag}): ${matchingThemes}`;
+            }
           }
         }
       } catch {

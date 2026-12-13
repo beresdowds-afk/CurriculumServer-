@@ -36,7 +36,7 @@ function handleProvisioningError(req: Request, res: Response, err: unknown, fall
       error: err.message,
       code: err.code,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -45,7 +45,7 @@ function handleProvisioningError(req: Request, res: Response, err: unknown, fall
     success: false,
     error: err instanceof Error ? err.message : fallbackMessage,
     code: 'QUESTION_BANK_PROVISIONING_UNAVAILABLE',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }

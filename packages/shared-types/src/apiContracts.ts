@@ -220,6 +220,25 @@ export interface SchoolProvisioningRequest {
     requestedCustomDomain?: string;
     applicationUrl?: string;
   };
+  institutionalVerification?: {
+    jurisdictionCode: string;
+    entityClassification: string;
+    governanceClassification: string;
+    legalEntityName: string;
+    registryAuthority: string;
+    registrationNumber?: string;
+    cacCompanyType?: 'RC' | 'BN' | 'IT';
+    legalEvidenceDocumentRef?: string;
+    educationalIssuingAuthority: string;
+    educationalCertificateType: string;
+    educationalCertificateNumber: string;
+    schoolNameOnEducationalCertificate: string;
+    educationalEvidenceDocumentRef?: string;
+    representativeRole: string;
+    authorityEvidenceType: string;
+    authorityEvidenceRef?: string;
+    initialKycChoice: 'verify_now' | 'verify_later';
+  };
 }
 
 export interface ApplicationInstanceConfigurationV1 extends ApplicationBuilderConfigurationV1 {

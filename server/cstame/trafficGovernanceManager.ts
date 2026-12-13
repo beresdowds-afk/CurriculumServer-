@@ -805,11 +805,11 @@ export class CsTameGovernanceManager {
 
       void (async () => {
         const correlationId =
-          (req as any).correlationId ||
+          req.correlationId ||
           (typeof req.headers['x-correlation-id'] === 'string' && req.headers['x-correlation-id'].trim()) ||
           `tame_${randomUUID()}`;
 
-        const trustedTenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal | undefined;
+        const trustedTenant = req.trustedTenantContext as VerifiedTenantPrincipal | undefined;
         const headerTenant =
           typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
 
@@ -853,7 +853,7 @@ export class CsTameGovernanceManager {
           trustedTenant?.tenantId ||
           `unauthenticated-ip-${(req.ip || 'unknown').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
         const applicationInstanceId =
-          (req as any).applicationInstanceId ||
+          req.applicationInstanceId ||
           trustedTenant?.applicationInstanceId ||
           'global';
         const contentLength = Number(req.headers['content-length'] || 0);

@@ -99,7 +99,9 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       pendingRedirect = window.sessionStorage?.getItem(OIDC_REDIRECT_STORAGE_KEY) || pendingRedirect;
       window.sessionStorage?.removeItem(OIDC_TENANT_STORAGE_KEY);
       window.sessionStorage?.removeItem(OIDC_REDIRECT_STORAGE_KEY);
-    } catch {}
+    } catch {
+      // sessionStorage may be unavailable in restricted browser contexts; fall back to query params
+    }
 
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete('code');
@@ -232,7 +234,9 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       try {
         window.sessionStorage?.setItem(OIDC_TENANT_STORAGE_KEY, tenantId.trim());
         window.sessionStorage?.setItem(OIDC_REDIRECT_STORAGE_KEY, redirectUri);
-      } catch {}
+      } catch {
+        // sessionStorage may be unavailable in restricted browser contexts; proceed with OIDC redirect
+      }
       const oidc = await unifiedApiClient.startGoogleOidcSignIn(tenantId.trim(), redirectUri);
       window.location.assign(oidc.authorizationUrl);
     } catch (requestError) {

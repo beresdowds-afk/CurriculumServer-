@@ -78,10 +78,13 @@ test('database configuration distinguishes missing and malformed settings', asyn
 
 test('valid PostgreSQL URLs configure bounded secure pools and graceful shutdown', async () => {
   let created: FakePool | undefined;
+  const capture = (instance: FakePool) => {
+    created = instance;
+  };
   const constructor = class extends FakePool {
     constructor(config: PoolConfig) {
       super(config);
-      created = this;
+      capture(this);
     }
   } as PoolConstructor;
   const runtime = new PostgresRuntime({
@@ -104,10 +107,13 @@ test('PostgreSQL connection errors are classified without returning secret-beari
   assert.equal(classifyDatabaseError({ code: 'ECONNREFUSED' }), 'unavailable');
 
   let created: FakePool | undefined;
+  const capture = (instance: FakePool) => {
+    created = instance;
+  };
   const constructor = class extends FakePool {
     constructor(config: PoolConfig) {
       super(config);
-      created = this;
+      capture(this);
       this.queryError = Object.assign(new Error('secret must not escape'), { code: '28P01' });
     }
   } as PoolConstructor;

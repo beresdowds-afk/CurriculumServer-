@@ -34,8 +34,6 @@ export const CurriculumAdvisorModal: React.FC<CurriculumAdvisorModalProps> = ({
   onClose,
   currentUser
 }) => {
-  if (!isOpen) return null;
-
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -141,6 +139,8 @@ export const CurriculumAdvisorModal: React.FC<CurriculumAdvisorModalProps> = ({
       setIsLoading(false);
     }
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">

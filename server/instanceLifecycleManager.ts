@@ -425,7 +425,9 @@ export class InstanceLifecycleManager {
     if (toState === 'active' || toState === 'suspended') {
       try {
         serverSchoolManager.setTenantStatus(record.tenantId, toState);
-      } catch {}
+      } catch {
+        // Best-effort mirror to in-memory tenant status registry
+      }
     }
 
     this.saveInstances();

@@ -75,7 +75,7 @@ export const ReportCardCanvas: React.FC<ReportCardCanvasProps> = ({
   printPaperSize = 'A4',
   previewZoom = 100
 }) => {
-  const schoolName = brandProfile?.schoolName || activeTenant?.name || "KING'S COLLEGE LAGOS";
+  const schoolName = brandProfile?.schoolName || activeTenant?.schoolName || "KING'S COLLEGE LAGOS";
 
   return (
     <div 
@@ -104,7 +104,7 @@ export const ReportCardCanvas: React.FC<ReportCardCanvasProps> = ({
               {schoolName}
             </h1>
             <p className="text-xs text-slate-600 font-semibold">
-              {brandProfile?.tagline || "Excellence, Character & National Service • Founded 1909"}
+              {brandProfile?.motto || "Excellence, Character & National Service • Founded 1909"}
             </p>
             <p className="text-[11px] text-slate-500">
               3 Catholic Mission Street, Lagos Island, Lagos State, Nigeria • accredited by WAEC & NECO

@@ -29,8 +29,6 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
   initialSubject,
   initialTopic,
 }) => {
-  if (!isOpen) return null;
-
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     initialSubject?.id || NERDC_SUBJECTS_DATABASE[0].id
   );
@@ -126,16 +124,29 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
 
       const mapped: ExamQuestion[] = res.questions.map((q, idx) => ({
         questionNumber: idx + 1,
-        questionType: q.questionType === 'objective' ? 'multiple_choice' : 'theory',
+        section: q.questionType === 'objective' ? 'Section A (Objective/MCQ)' : 'Section B (Theory & Structured)',
+        questionType: q.questionType === 'objective' ? 'multiple_choice' : 'structured_theory',
         difficulty: q.difficulty,
         questionText: q.stem,
-        options: q.options || undefined,
+        options: q.options
+          ? q.options.map((opt) => ({
+              key: (['A', 'B', 'C', 'D'].includes(opt.key) ? opt.key : 'A') as 'A' | 'B' | 'C' | 'D',
+              text: opt.text,
+            }))
+          : undefined,
+        marks: q.markingRubric
+          ? q.markingRubric.reduce((sum, s) => sum + (s.marksAwarded || 0), 0) || (q.questionType === 'objective' ? 1 : 10)
+          : q.questionType === 'objective'
+          ? 1
+          : 10,
+        topic: topicTitle,
+        cognitiveLevel: 'Applying',
         correctAnswer: q.correctAnswer,
-        explanation: q.explanation,
-        markingScheme: q.markingRubric
+        modelAnswer: q.explanation,
+        markingGuide: q.markingRubric
           ? q.markingRubric.map(s => `${s.stepDescription} (${s.marksAwarded} mk)`).join(' | ')
           : q.explanation
-      } as unknown as ExamQuestion));
+      }));
 
       setQuestions(mapped);
       setGenerationMeta({
@@ -213,7 +224,7 @@ ${
 
 ANSWER / MARKING SCHEME:
 Correct: ${q.correctAnswer}
-Explanation / Scheme: ${q.markingScheme || q.explanation}
+Explanation / Scheme: ${q.markingGuide || q.modelAnswer || ''}
 ------------------------------------------------------------`
   )
   .join('\n')}
@@ -222,6 +233,8 @@ Explanation / Scheme: ${q.markingScheme || q.explanation}
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
@@ -531,15 +544,15 @@ Explanation / Scheme: ${q.markingScheme || q.explanation}
                           <CheckCircle2 className="w-4 h-4" />
                           <span>Correct Answer / Solution: {q.correctAnswer}</span>
                         </div>
-                        {q.markingScheme && (
+                        {q.markingGuide && (
                           <div className="text-slate-300">
                             <strong className="text-slate-400">Examiner's Marking Scheme:</strong>{' '}
-                            {q.markingScheme}
+                            {q.markingGuide}
                           </div>
                         )}
-                        {q.explanation && (
+                        {q.modelAnswer && (
                           <div className="text-slate-400">
-                            <strong className="text-slate-300">Explanation:</strong> {q.explanation}
+                            <strong className="text-slate-300">Explanation:</strong> {q.modelAnswer}
                           </div>
                         )}
                       </div>

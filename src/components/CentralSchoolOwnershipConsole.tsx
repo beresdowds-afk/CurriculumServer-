@@ -23,8 +23,20 @@ import type {
   SignedCentralOwnershipAssertion
 } from '../../packages/shared-types/src/centralOwnership';
 import { centralOwnershipApiClient } from '../services/centralOwnershipApiClient';
+import {
+  institutionalVerificationApiClient,
+  type InstitutionalVerificationOverview
+} from '../services/institutionalVerificationApiClient';
+import type { IndividualKycStatus } from '../../packages/shared-types/src/institutionalVerification';
 
-type ConsoleTab = 'registry' | 'verify_assert' | 'appointments' | 'transfers' | 'audit';
+type ConsoleTab =
+  | 'registry'
+  | 'institutional_verification'
+  | 'individual_kyc_webhooks'
+  | 'verify_assert'
+  | 'appointments'
+  | 'transfers'
+  | 'audit';
 
 const OWNERSHIP_TYPES: Array<{ value: OwnershipEntityType; label: string }> = [
   { value: 'individual', label: 'Individual Proprietor' },
@@ -79,6 +91,13 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
   const [xfrOwnerName, setXfrOwnerName] = useState('');
   const [xfrOwnerEmail, setXfrOwnerEmail] = useState('');
 
+  // Institutional Legal Verification, Educational Authorization & Deferred Individual KYC state
+  const [verificationOverview, setVerificationOverview] = useState<InstitutionalVerificationOverview | null>(null);
+  const [kycStatusFilter, setKycStatusFilter] = useState<'all' | IndividualKycStatus>('all');
+  const [extRepId, setExtRepId] = useState('');
+  const [extMonths, setExtMonths] = useState(3);
+  const [extReason, setExtReason] = useState('');
+
   const loadRegistry = async () => {
     setLoading(true);
     setErrorMessage(null);
@@ -109,8 +128,18 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
     }
   };
 
+  const loadVerificationOverview = async () => {
+    try {
+      const ov = await institutionalVerificationApiClient.getOverview();
+      setVerificationOverview(ov);
+    } catch {
+      // Keep console operational even when institutional verification overview has no records yet
+    }
+  };
+
   useEffect(() => {
     void loadRegistry();
+    void loadVerificationOverview();
   }, []);
 
   useEffect(() => {
@@ -250,6 +279,38 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
     }
   };
 
+  const handleGrantKycExtension = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extRepId) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updated = await institutionalVerificationApiClient.extendRepresentativeKyc(extRepId, {
+        extensionMonths: extMonths,
+        reason: extReason.trim()
+      });
+      setStatusMessage(
+        `Approved ${extMonths}-month individual KYC compliance extension for ${updated.fullName} (extended until ${updated.extensionUntil?.slice(0, 10) || 'updated'}).`
+      );
+      setExtReason('');
+      await loadVerificationOverview();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to approve KYC extension.');
+    }
+  };
+
+  const handleRunComplianceSweep = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await institutionalVerificationApiClient.processComplianceDeadlines();
+      setStatusMessage('Processed deferred individual KYC deadlines and reminder schedules (zero schools shut down).');
+      await loadVerificationOverview();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to process compliance deadlines.');
+    }
+  };
+
   const verifiedCount = records.filter(r => r.verificationStatus === 'verified' && r.authorisationStatus === 'authorised').length;
   const activeOperationalCount = records.filter(r => r.activationState === 'active_operational').length;
   const pendingCount = records.filter(r => r.activationState === 'provisioned_pending_ownership' || r.activationState === 'ownership_verified_pending_proprietor').length;
@@ -322,6 +383,8 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
       <nav className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
         {[
           { id: 'registry' as ConsoleTab, label: 'Ownership Registry', icon: Building2 },
+          { id: 'institutional_verification' as ConsoleTab, label: 'Institutional Legal & Edu Verification', icon: ShieldCheck },
+          { id: 'individual_kyc_webhooks' as ConsoleTab, label: 'Deferred Individual KYC & Webhooks', icon: Users },
           { id: 'verify_assert' as ConsoleTab, label: 'Verification, Assertions & Revocation', icon: KeyRound },
           { id: 'appointments' as ConsoleTab, label: 'Principal & ICT Authority Chain', icon: UserCheck },
           { id: 'transfers' as ConsoleTab, label: 'Formal Ownership Transfers', icon: FileCheck2 },
@@ -761,6 +824,213 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
               ))}
               {(!detail || detail.auditLogs.length === 0) && (
                 <div className="text-xs text-slate-400">No ownership audit entries loaded yet.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {activeTab === 'institutional_verification' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Institutional Legal Verification (CAC / Non-CAC) &amp; Separate Educational Authorization
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Institutional legal identity (CAC via Prembly or controlled manual review for government/foreign entities) and Ministry of Education operating approval are tracked independently from deferred individual representative KYC.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs">
+                <div className="text-slate-400">External Provider (Prembly via CS-SCME)</div>
+                <div className="mt-0.5 font-mono text-slate-200">
+                  {verificationOverview?.providerHealth.configured
+                    ? verificationOverview.providerHealth.liveVerified
+                      ? 'Configured · Live Verified'
+                      : 'Configured in SCME · Live Check Pending'
+                    : 'Not Configured in CS-SCME (Manual Review Mode)'}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-purple-300">
+                  Registered Legal Entities ({verificationOverview?.legalEntities.length || 0})
+                </h3>
+                <div className="mt-3 space-y-2">
+                  {(verificationOverview?.legalEntities || []).map(entity => (
+                    <div key={entity.legalEntityId} className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">{entity.legalName}</span>
+                        <span className="font-mono text-[11px] text-amber-300">{entity.verificationStatus}</span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {entity.jurisdictionCode} · {entity.entityClassification} · {entity.registryAuthority}
+                        {entity.registrationNumber ? ` · ${entity.registrationNumber}` : ' · Non-CAC entity'}
+                      </div>
+                    </div>
+                  ))}
+                  {(!verificationOverview || verificationOverview.legalEntities.length === 0) && (
+                    <p className="text-xs text-slate-400">No institutional legal entities recorded yet.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  Legal Entity ↔ School Links ({verificationOverview?.schoolLinks.length || 0})
+                </h3>
+                <div className="mt-3 space-y-2">
+                  {(verificationOverview?.schoolLinks || []).map(link => (
+                    <div key={link.linkId} className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">{link.schoolRegisteredName}</span>
+                        <span className="font-mono text-[11px] text-emerald-300">
+                          {link.relationshipVerified ? 'link_verified' : 'link_pending_review'}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        Type: {link.relationshipType} {link.campusOrBranchLabel ? `· ${link.campusOrBranchLabel}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                  {(!verificationOverview || verificationOverview.schoolLinks.length === 0) && (
+                    <p className="text-xs text-slate-400">No school-to-legal-entity links recorded yet.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'individual_kyc_webhooks' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Deferred Individual Representative KYC (6-Month Grace Period)
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Individual KYC is tracked independently per representative and NEVER blocks school onboarding or shuts down active schools. Overdue status restricts high-risk administrative actions only.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={kycStatusFilter}
+                  onChange={e => setKycStatusFilter(e.target.value as 'all' | IndividualKycStatus)}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                  aria-label="Filter individual KYC status"
+                >
+                  <option value="all">All KYC Statuses</option>
+                  <option value="not_started">not_started</option>
+                  <option value="pending">pending</option>
+                  <option value="in_progress">in_progress</option>
+                  <option value="verified">verified</option>
+                  <option value="manual_review">manual_review</option>
+                  <option value="failed">failed</option>
+                  <option value="overdue">overdue</option>
+                  <option value="waived_by_authorized_policy">waived_by_authorized_policy</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleRunComplianceSweep}
+                  className="rounded-lg border border-indigo-600/60 bg-indigo-950/60 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-900/60"
+                >
+                  Run Deadline &amp; Reminder Sweep
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <div className="lg:col-span-2 space-y-2">
+                {(verificationOverview?.representatives || [])
+                  .filter(r => kycStatusFilter === 'all' || r.identityVerificationStatus === kycStatusFilter)
+                  .map(rep => (
+                    <div key={rep.representativeId} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-white">
+                          {rep.fullName} ({rep.representativeRole})
+                        </span>
+                        <span className="font-mono text-[11px] text-amber-300">
+                          KYC: {rep.identityVerificationStatus} · Authority: {rep.authorityVerificationStatus}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        {rep.email} · Due: {rep.identityVerificationDueAt ? rep.identityVerificationDueAt.slice(0, 10) : 'Starts on onboarding approval'}
+                        {rep.extensionUntil ? ` · Extended to: ${rep.extensionUntil.slice(0, 10)}` : ''}
+                        {' · '}Restriction: {rep.complianceRestrictionStatus}
+                      </div>
+                    </div>
+                  ))}
+                {(!verificationOverview || verificationOverview.representatives.length === 0) && (
+                  <p className="text-xs text-slate-400">No representative KYC compliance records loaded yet.</p>
+                )}
+              </div>
+
+              <form onSubmit={handleGrantKycExtension} className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                  Approve Audited KYC Extension
+                </h3>
+                <select
+                  value={extRepId}
+                  onChange={e => setExtRepId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  required
+                >
+                  <option value="">Select representative…</option>
+                  {(verificationOverview?.representatives || []).map(rep => (
+                    <option key={rep.representativeId} value={rep.representativeId}>
+                      {rep.fullName} ({rep.identityVerificationStatus})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={verificationOverview?.policy.maxExtensionMonths || 6}
+                  value={extMonths}
+                  onChange={e => setExtMonths(Number(e.target.value || 1))}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+                <textarea
+                  value={extReason}
+                  onChange={e => setExtReason(e.target.value)}
+                  placeholder="Documented compliance reason for extension (min 8 chars)"
+                  rows={3}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="w-full rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-500"
+                >
+                  Grant Audited Extension
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+            <h2 className="text-sm font-bold text-white">
+              Prembly Webhook Reconciliation Ledger ({verificationOverview?.webhookEvents.length || 0})
+            </h2>
+            <div className="mt-3 space-y-2">
+              {(verificationOverview?.webhookEvents || []).map(ev => (
+                <div key={ev.webhookEventId} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-slate-200">{ev.providerEventId} ({ev.eventType})</span>
+                    <span className="font-mono text-[11px] text-emerald-300">{ev.processingStatus}</span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    Sig Verified: {String(ev.signatureVerified)} · Ref: {ev.providerReference || '—'} · Received: {ev.receivedAt}
+                  </div>
+                </div>
+              ))}
+              {(!verificationOverview || verificationOverview.webhookEvents.length === 0) && (
+                <p className="text-xs text-slate-400">No Prembly webhook events recorded yet.</p>
               )}
             </div>
           </div>

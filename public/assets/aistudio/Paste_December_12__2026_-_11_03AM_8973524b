@@ -1,0 +1,1135 @@
+IMPLEMENTATION DIRECTIVE: CURRICULUM SERVER INSTITUTIONAL LEGAL VERIFICATION, SCHOOL REGISTRATION GOVERNANCE AND DEFERRED INDIVIDUAL IDENTITY VERIFICATION USING PREMBLY
+
+1. PROJECT CONTEXT
+
+Repository: "beresdowds-afk/CurriculumServer-"
+
+Target product: Curriculum Server and its associated Curriculum Flow provisioning architecture.
+
+Primary objective:
+
+Implement a comprehensive Institutional Legal Identity, Educational Registration and Authorization Verification system using Prembly as an external verification provider, while retaining the existing authentication, authorization, institutional governance, PostgreSQL persistence, and provisioning architecture.
+
+This is an implementation task within the existing repository.
+
+Do not create a new application, duplicate an existing service, or replace established architectural components.
+
+The implementation must accommodate different school ownership and governance structures, including:
+
+1. Individually owned schools.
+2. Corporate-owned schools.
+3. Schools operated by incorporated trustees, foundations, religious organizations or charitable institutions.
+4. Schools governed by Boards of Governors.
+5. Government-owned and government-operated schools.
+6. Other legally recognized educational institutions.
+
+A school does not need to have an individual proprietor to register on Curriculum Server.
+
+A school principal, headteacher, chairman of the Board of Governors, secretary of the Board of Governors, director, trustee or another formally authorized representative must be able to initiate school registration.
+
+2. MANDATORY FIRST ACTION: INSPECT THE CURRENT REPOSITORY
+
+Before modifying code, inspect the current repository and establish the actual implementation state.
+
+Inspect at least the following files and their dependencies:
+
+Central institutional ownership and authority
+
+- "server/authorization/centralOwnershipService.ts"
+- "server/authorization/centralOwnershipRoutes.ts"
+- "server/authorization/centralOwnershipAssertionService.ts"
+- "server/authorization/centralOwnership.test.ts"
+- "packages/shared-types/src/centralOwnership.ts"
+- "src/services/centralOwnershipApiClient.ts"
+- "src/components/CentralSchoolOwnershipConsole.tsx"
+
+School registration and provisioning
+
+- "server/schoolProvisioning.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- "server/db/applicationLifecycle.ts"
+- "server/cfipre/provisioningEngine.ts"
+- "server/cfipre/"
+- "server/features/provisioningOrchestrator.ts"
+- "server/features/provisioningReadinessRoutes.ts"
+- "docs/school-instance-provisioning.md"
+- "docs/architecture/CFIPRE_SCHOOL_IAM_AND_OWNERSHIP.md"
+
+Locate the actual active Stage 1 school registration interface and its PostgreSQL-backed API client. Do not treat the legacy "UniversalCustomerOnboardingWizard.tsx" or JSON-backed managers as the authoritative production registration workflow.
+
+Authentication and authorization
+
+- "server/authorization/"
+- "server/authorization/siratAuthService.ts"
+- "server/security/centralFirebaseArchitecture.ts"
+- "server/tenantTokenService.ts"
+- "docs/architecture/UNIFIED_BACKEND_CONNECTIVITY_CONTRACT.md"
+- "docs/architecture/identity-and-authorization.md"
+
+Confirm the live authentication implementation and distinguish:
+
+- Central platform authentication.
+- School-instance SIRAT authentication.
+- User identity verification.
+- Institutional authorization.
+- Tenant membership and role authorization.
+
+Firebase authentication must remain separate from Prembly identity verification.
+
+Central secrets management
+
+Inspect:
+
+- "server/scme/scmeService.ts"
+- "server/scme/scmeTypes.ts"
+- "server/scme/secretManagerAdapter.ts"
+- "server/scme/postgresScmeRepository.ts"
+- "src/db/migrations/075_cs_scme_central_secrets_management.sql"
+- "src/db/migrations/078_cs_scme_core_persistence_and_hardening.sql"
+
+Use the existing SCME/Central Secrets Management infrastructure for Prembly credentials. Do not build a second secrets-management system.
+
+Database and capability governance
+
+Inspect:
+
+- "src/db/migrations/056_central_iam_school_ownership_authority.sql"
+- All migrations after 056, including the current latest migration.
+- The PostgreSQL migration runner.
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "server.ts"
+- Relevant API authorization and route registration matrices.
+- Existing tests for Central IAM, provisioning, tenant isolation and school governance.
+
+IMPORTANT: Migration 056 is historical and must not be edited. Add a new forward-only migration after the actual latest migration.
+
+Inspection deliverable
+
+Before implementation, document:
+
+1. Existing registration and provisioning flow.
+2. Existing institutional ownership data model.
+3. Existing representative and appointment authority model.
+4. Existing institutional evidence storage model.
+5. Existing Central IAM signed assertion flow.
+6. Existing CFIPRE activation gates.
+7. Existing authentication and authorization boundaries.
+8. Existing SCME credential retrieval mechanism.
+9. Existing frontend registration and administration interfaces.
+10. The exact locations where changes are required.
+
+Do not stop after producing an inspection report. Continue with implementation once the existing architecture has been established.
+
+3. CORE ARCHITECTURAL PRINCIPLE
+
+Implement the following separation of responsibilities.
+
+A. Authentication
+
+Firebase remains the designated central authentication provider for the platform, subject to verification of the actual runtime implementation.
+
+Authentication establishes that the user has authenticated into Curriculum Server.
+
+Do not make Prembly responsible for:
+
+- Login.
+- Password management.
+- Google SSO.
+- Session management.
+- User authentication.
+- School membership.
+- Role assignment.
+
+Preserve existing SIRAT authentication for provisioned school instances.
+
+B. Individual identity verification
+
+Prembly verifies the personal identity of the school representative.
+
+Examples:
+
+- Principal.
+- Headteacher.
+- Proprietor, where applicable.
+- Chairman of the Board of Governors.
+- Board secretary.
+- Director.
+- Trustee.
+- Other authorized representative.
+
+Individual identity verification is not a mandatory prerequisite for initial school onboarding approval.
+
+C. Institutional legal verification
+
+Prembly should be used for supported company and institutional registry checks.
+
+Curriculum Server must independently establish the legal identity and legitimacy of the educational institution.
+
+D. Educational registration and authorization verification
+
+The institution must provide evidence of its educational registration, approval or authorization to operate.
+
+This is distinct from CAC registration.
+
+E. Curriculum Server authorization
+
+Curriculum Server remains the authority that determines:
+
+- Whether institutional registration is approved.
+- Whether a representative is authorized to administer the institution.
+- Whether the school is eligible for provisioning.
+- Which administrative operations require completed individual identity verification.
+
+Prembly provides verification evidence, not platform authorization.
+
+4. INSTITUTIONAL LEGAL IDENTITY VERIFICATION
+
+This is a mandatory registration approval requirement.
+
+A school must establish its legal existence before Curriculum Server approves its institutional registration.
+
+Support appropriate legal entity classifications:
+
+- Individual proprietor.
+- Incorporated company.
+- Incorporated trustees.
+- Registered foundation or other applicable legal organization.
+- Partnership, where legally applicable.
+- Government institution.
+- Public educational authority.
+- Other recognized legal entity.
+
+Do not assume that every school must have an individual proprietor.
+
+Nigerian institutional verification
+
+For Nigerian schools, support the following evidence and verification channels:
+
+1. CAC Certificate of Incorporation, where applicable.
+2. CAC registration number.
+3. CAC company or entity records.
+4. Certificate of Incorporation of Trustees, where applicable.
+5. Other legally recognized establishment records for public institutions.
+6. Relevant institutional registration documents.
+
+Where the entity is legally registrable with CAC, its applicable CAC registration must be verified.
+
+Use Prembly's supported CAC verification service where available.
+
+Do not invent Prembly API endpoints, response properties, verification products or capabilities.
+
+Inspect current official Prembly API documentation and implement only verified API contracts.
+
+Where Prembly does not support a particular institutional legal form, provide a controlled manual verification workflow using official documentary evidence.
+
+Entity-to-school relationship
+
+Verification of a registered company does not automatically verify every school operated by that company.
+
+The system must establish the relationship between:
+
+- Registered legal entity.
+- Educational institution.
+- Registered school name.
+- School campus or branch.
+- Relevant education-sector registration or authorization.
+
+Support multiple schools belonging to one legal entity without creating duplicate legal entities.
+
+A legal entity may operate multiple schools or campuses.
+
+5. EDUCATIONAL REGISTRATION AND OPERATING AUTHORIZATION
+
+Educational authorization is a separate mandatory requirement.
+
+For Nigerian schools, support documentation issued by the applicable:
+
+- State Ministry of Education.
+- Relevant state education board or regulator.
+- Federal education authority, where applicable.
+- Other legally competent education-sector authority.
+
+Supported evidence should include, as appropriate:
+
+- School registration certificate.
+- Approval to establish a school.
+- Approval to operate.
+- Recognition or accreditation documentation where applicable.
+- Education registration number.
+- Relevant licences.
+- Official regulatory correspondence.
+
+The system must record:
+
+- Issuing authority.
+- Registration or certificate number.
+- School name on the certificate.
+- Issue date.
+- Expiry or renewal date, if applicable.
+- Jurisdiction.
+- Verification method.
+- Verification result.
+- Reviewer or provider reference.
+- Verification timestamp.
+
+Where direct registry verification is unavailable, require manual review by an authorized Curriculum Server compliance administrator.
+
+A submitted document must never automatically become verified merely because it has been uploaded.
+
+CAC verification alone must never be treated as proof of educational authorization.
+
+6. INSTITUTIONAL GOVERNANCE AND AUTHORIZED REPRESENTATIVES
+
+Replace the assumption that an individual proprietor is always the governing authority.
+
+Implement a governance classification that accommodates:
+
+- "individual_proprietorship"
+- "corporate_governance"
+- "board_of_governors"
+- "incorporated_trustees"
+- "foundation_or_charitable_governance"
+- "government_governance"
+- "other_recognized_governance"
+
+Support representative roles including:
+
+- "proprietor"
+- "principal"
+- "headteacher"
+- "board_chairman"
+- "board_secretary"
+- "director"
+- "trustee"
+- "authorized_representative"
+- "government_authorized_officer"
+
+The registering representative must declare their position and authority.
+
+Authority evidence
+
+Depending on governance type, accept:
+
+- Board resolution.
+- Principal appointment letter.
+- Chairman appointment documentation.
+- Board secretary authorization.
+- Director appointment or authorization.
+- Trustee appointment documentation.
+- Government appointment or authorization.
+- Formal delegation letter.
+- Other legally acceptable institutional authority documentation.
+
+A principal must be able to register a school without claiming personal ownership.
+
+A chairman or secretary of the Board of Governors must be able to register a school on behalf of the institution.
+
+The system must distinguish:
+
+- Legal ownership.
+- Institutional governance.
+- Operational management.
+- Appointment authority.
+- Registration representation.
+- School administration privileges.
+
+Do not grant ownership rights simply because someone is a principal or school registrar.
+
+Do not require a board resolution from a school whose legal structure does not require one. Apply evidence requirements according to the declared governance model.
+
+7. DEFERRED INDIVIDUAL IDENTITY VERIFICATION
+
+This is a critical business rule.
+
+Individual identity verification through Prembly must NOT block school onboarding approval, school provisioning or ordinary educational operations.
+
+Set the default individual identity verification grace period to six calendar months.
+
+The period begins on the date institutional onboarding is approved.
+
+It does not begin when the Firebase account is created or when a registration draft is first saved.
+
+Required statuses
+
+Implement a dedicated individual identity lifecycle:
+
+- "not_started"
+- "pending"
+- "in_progress"
+- "verified"
+- "manual_review"
+- "failed"
+- "overdue"
+- "waived_by_authorized_policy", if an explicitly governed exemption is supported.
+
+Maintain separate statuses for each representative.
+
+A school can have multiple representatives with different identity verification statuses.
+
+Approval conditions
+
+Institutional onboarding may be approved when:
+
+1. Institutional legal identity is verified.
+2. Applicable CAC or equivalent legal registration evidence is verified.
+3. Educational registration or operating authorization is verified.
+4. The school is linked to the correct legal entity.
+5. The registering representative's institutional authority is sufficiently established through the applicable governance evidence.
+6. All other existing mandatory commercial, security and provisioning requirements are satisfied.
+
+Individual Prembly KYC may remain pending.
+
+Grace period fields
+
+Persist:
+
+- "identity_verification_status"
+- "grace_period_start_at"
+- "identity_verification_due_at"
+- "identity_verified_at"
+- "identity_verification_provider"
+- "provider_reference"
+- "last_reminder_at"
+- "compliance_restriction_status"
+- "extension_approved_by"
+- "extension_reason"
+- "extension_until"
+
+Calculate the deadline using calendar-month arithmetic, not an assumed fixed number of days.
+
+Six months means the corresponding calendar date six months after approval.
+
+The duration must be configurable through central compliance policy. Do not hardcode it throughout the application.
+
+Reminders
+
+Implement automated reminders at:
+
+- 30 days before deadline.
+- 14 days before deadline.
+- 7 days before deadline.
+- On the deadline.
+- Appropriate periodic reminders after overdue status.
+
+Use the existing notification and messaging infrastructure where available.
+
+Do not introduce an unnecessary new notification service.
+
+Overdue enforcement
+
+When the deadline passes without verification:
+
+1. Mark the representative's identity verification "overdue".
+2. Apply the configured compliance restrictions.
+3. Notify the representative and authorized institutional contacts.
+4. Escalate to the compliance administration queue.
+5. Preserve all school data, tenant membership records and educational operations.
+6. Do not automatically delete or shut down the school.
+7. Do not automatically revoke every school employee's access.
+
+The compliance restriction must target the affected representative and sensitive operations, not indiscriminately disable the institution.
+
+An authorized compliance administrator may grant a documented extension with an audit trail.
+
+8. SENSITIVE ADMINISTRATIVE OPERATIONS
+
+Pending identity verification should not prevent ordinary school operations.
+
+However, define a central policy for operations that require completed identity verification.
+
+Potentially restricted operations include:
+
+- Legal ownership or controlling-entity transfer.
+- Changing the primary authorized legal representative.
+- High-risk governance changes.
+- Sensitive contractual or financial authority changes.
+- Granting privileged central platform administration.
+- Other explicitly classified high-risk actions.
+
+Do not use a blanket rule that blocks all principal or school administration activities.
+
+A principal may manage normal school operations while their individual verification is pending, provided institutional onboarding and authority requirements have been met.
+
+Use the existing authorization middleware and permission system to enforce restrictions server-side.
+
+Do not rely on hiding frontend buttons.
+
+9. PREMBLY INTEGRATION ARCHITECTURE
+
+Implement Prembly as a provider adapter within the existing Unified Backend.
+
+Do not create a separate microservice solely for Prembly.
+
+Create or extend a dedicated verification integration module, following existing repository conventions.
+
+Suggested conceptual components:
+
+- "PremblyVerificationAdapter"
+- "InstitutionLegalVerificationService"
+- "EducationalAuthorizationVerificationService"
+- "RepresentativeIdentityVerificationService"
+- "InstitutionVerificationOrchestrator"
+- "VerificationWebhookHandler"
+- "VerificationEvidenceRepository"
+- "VerificationAuditService"
+
+Use existing service and repository naming conventions where equivalent components already exist.
+
+Prembly adapter responsibilities
+
+Support only documented, available provider operations, including as applicable:
+
+1. CAC company/entity verification.
+2. Supported Nigerian individual identity verification.
+3. NIN verification.
+4. BVN verification.
+5. Supported face matching or biometric verification.
+6. Supported identity-document verification.
+7. Verification-session status retrieval.
+8. Secure webhook processing.
+
+Do not assume all these services are available under one Prembly product or one API.
+
+Use official current API documentation to determine exact operations, required consent, request fields, response structures, authentication, rate limits and webhook signatures.
+
+Where a verification type is unavailable, mark it as requiring manual verification rather than returning a fabricated success.
+
+Provider-independent interface
+
+Other parts of Curriculum Server must depend on an internal verification contract rather than Prembly-specific response objects.
+
+This allows future verification providers to be integrated without rewriting institutional registration and authorization.
+
+10. WEBHOOKS, SECURITY AND IDEMPOTENCY
+
+Implement secure provider callback processing.
+
+Requirements:
+
+- Verify webhook authenticity using the provider's documented signature mechanism.
+- Reject invalid signatures.
+- Enforce replay protection.
+- Use idempotent event processing.
+- Store provider event IDs.
+- Prevent duplicate verification records.
+- Reconcile callbacks with independently retrieved provider status where required.
+- Reject callbacks that do not match the expected verification transaction.
+- Prevent stale callbacks from downgrading newer verification outcomes.
+- Record all material transitions in an immutable audit trail.
+
+A browser redirect or frontend success message is never proof of successful verification.
+
+The backend must independently establish the provider result.
+
+11. CSSCME / SCME SECRETS MANAGEMENT
+
+Use the existing central secrets management infrastructure.
+
+The repository currently implements SCME through "server/scme/".
+
+Integrate Prembly credentials using the established SCME credential lifecycle and secret reference mechanisms.
+
+Requirements:
+
+- Store the Prembly API secret securely through the existing secrets infrastructure.
+- Retrieve credentials only on the server.
+- Never expose API keys to browsers, mobile clients or PWAs.
+- Never commit credentials to Git.
+- Never include credentials in logs or API responses.
+- Support separate development, staging and production credentials.
+- Support credential rotation.
+- Maintain credential access audit records.
+- Do not create a second secrets vault or bypass SCME.
+
+If SCME requires a new provider credential registration, follow its existing registration, classification, storage, access and audit lifecycle.
+
+Do not create or modify GCP IAM roles, runtime identities, Secret Manager permissions or production secrets as part of this application-code task.
+
+Report any external configuration or credential action that requires an authorized operator.
+
+12. DATA MODEL AND POSTGRESQL MIGRATIONS
+
+PostgreSQL remains the authoritative persistence layer.
+
+Use the existing control-plane institutional ownership and evidence architecture.
+
+Do not replace PostgreSQL with Firebase Firestore, browser storage, local JSON or an in-memory store.
+
+Inspect migration 056 and all subsequent migrations before designing the new migration.
+
+Create a new forward-only, additive, idempotent migration using the next available migration number.
+
+Do not edit or rewrite historical migrations.
+
+Conceptual data model
+
+Extend the existing records or introduce appropriately normalized entities for:
+
+Institution
+
+- Institutional ID.
+- Registered school name.
+- Trading or operating name, if applicable.
+- School registration number.
+- Jurisdiction.
+- Legal entity reference.
+- Governance classification.
+- Institutional status.
+
+Legal entity
+
+- Legal entity ID.
+- Legal entity name.
+- Legal entity type.
+- CAC or equivalent registration number.
+- Country.
+- Registry.
+- Registry verification status.
+- Prembly verification reference.
+- Verification timestamp.
+
+Educational authorization
+
+- School ID.
+- Issuing authority.
+- Certificate type.
+- Certificate number.
+- Jurisdiction.
+- Issue date.
+- Expiry date.
+- Verification status.
+- Verification evidence reference.
+
+Institution governance
+
+- School ID.
+- Governance model.
+- Governing organization or board.
+- Board authority evidence.
+- Effective dates.
+- Governance status.
+
+Institution representative
+
+- School ID.
+- User/account subject.
+- Representative role.
+- Authority scope.
+- Appointment evidence.
+- Identity verification status.
+- Grace period start.
+- Identity verification deadline.
+- Verification completion timestamp.
+- Restriction status.
+
+Institution verification
+
+- Verification transaction ID.
+- Verification category.
+- Provider.
+- Provider reference.
+- Verification result.
+- Evidence reference.
+- Verification date.
+- Reviewer.
+- Audit metadata.
+
+Compliance policy
+
+- Default identity verification grace period.
+- Reminder schedule.
+- Restricted operation policy.
+- Extension policy.
+- Policy version.
+- Effective date.
+
+These are conceptual requirements, not instructions to create duplicate tables.
+
+Reuse existing tables, constraints and relationships where they already provide the required functionality.
+
+Data protection
+
+Sensitive identity evidence must remain in the central security boundary.
+
+Follow the existing migration 056 principle:
+
+- Sensitive institutional evidence stays in the central control-plane boundary.
+- School-instance databases must not receive raw identity documents, biometric images, NIN or BVN data.
+- School instances receive only the minimum non-sensitive status and authorization information required.
+
+Use existing SCME-protected storage and evidence-reference patterns.
+
+Do not store raw biometric data unnecessarily.
+
+Minimize personal data retention and implement documented retention and deletion rules.
+
+13. CENTRAL OWNERSHIP FRAMEWORK REMEDIATION
+
+This is one of the most important implementation tasks.
+
+The existing "CentralOwnershipService" and migration 056 contain assumptions that an individual proprietor must be activated before the school can become operational.
+
+Remove that dependency from the institutional activation model.
+
+Specifically inspect:
+
+- "local_proprietor_activated"
+- "local_proprietor_user_id"
+- "is_primary_proprietor"
+- "proprietor_governance"
+- "ownership_verified_pending_proprietor"
+- "activate_proprietor_membership"
+- "proprietorActivationCompleted"
+
+Do not indiscriminately delete historical columns or break existing ownership records.
+
+Preserve backward compatibility and historical audit information.
+
+Instead:
+
+1. Separate legal entity verification from personal proprietor identity verification.
+2. Separate institutional governance from individual ownership.
+3. Introduce an authorized institutional representative model.
+4. Permit a governing body to act as the institutional authority.
+5. Permit a principal or other authorized representative to register the school.
+6. Permit institutional activation without an individual proprietor account.
+7. Retain formal ownership-transfer controls for schools where ownership transfers are applicable.
+8. Retain board governance and appointment controls.
+9. Preserve existing signed assertion security and revocation checks.
+10. Maintain immutable version history.
+
+The existing "active_operational" constraint in migration 056 must be addressed through a safe additive migration and appropriate service changes.
+
+Do not solve this by disabling database constraints or bypassing Central IAM.
+
+New institutional activation condition
+
+Institutional activation must depend on:
+
+- Verified legal entity.
+- Verified applicable educational authorization.
+- Verified institutional-to-school relationship.
+- Approved institutional governance evidence.
+- Sufficiently established representative authority.
+- All other mandatory security and provisioning checks.
+
+Individual representative identity verification may remain pending within the six-month grace period.
+
+There must be no mandatory proprietor activation condition.
+
+14. CFIPRE AND SCHOOL PROVISIONING INTEGRATION
+
+Integrate institutional verification into the existing provisioning architecture.
+
+The verification decision must be available to the provisioning orchestrator before the school provisioning operation is authorized.
+
+Use the existing architecture:
+
+Central IAM / Institutional Verification
+→ CFIPRE
+→ Provisioning Controller
+→ Provisioning Orchestrator
+→ School Provisioning Repository
+→ Approved provisioning workflows.
+
+Do not create a parallel provisioning engine.
+
+Mandatory provisioning gate
+
+Before registration approval and provisioning eligibility:
+
+- Institutional legal identity must be verified.
+- Applicable CAC or equivalent legal establishment must be verified.
+- Educational registration or authorization must be verified.
+- Institutional relationship must be verified.
+- Representative authority must be accepted.
+- Existing commercial and architecture checks must pass.
+
+Individual KYC must not be a provisioning prerequisite.
+
+Lifecycle separation
+
+Preserve the existing "production.application_instances.lifecycle_stage" state machine.
+
+Do not conflate:
+
+- Institutional registration approval.
+- Provisioning.
+- Administrator invitation.
+- Administrator activation.
+- Membership activation.
+- Application configuration.
+- Application operational activation.
+
+A school may complete onboarding, provisioning and ordinary educational operations while its authorized representative's individual KYC remains pending.
+
+Update CFIPRE activation evidence and signed institutional assertions accordingly.
+
+Assertions must bind the appropriate:
+
+- Tenant ID.
+- School instance ID.
+- Application instance ID.
+- Institutional legal entity.
+- Institutional verification record and version.
+- Authorized representative or governing authority.
+- Intended operation.
+- Expiry and revocation state.
+
+Maintain anti-replay and revocation protection.
+
+15. REGISTRATION USER EXPERIENCE
+
+Update the actual active school registration interface.
+
+The user should first select the institution's governance/legal structure.
+
+The registration experience must then request relevant information according to the selected structure.
+
+Institutional information
+
+- Official school name.
+- Operating name, if different.
+- Country and jurisdiction.
+- State and local government area, where applicable.
+- Physical address.
+- School type and educational levels.
+- Legal entity type.
+- CAC or equivalent registration details.
+- Education-sector registration details.
+- Relevant supporting documents.
+
+Registrant information
+
+- Full name.
+- Email.
+- Phone number.
+- Institutional position.
+- Relationship with the school.
+- Authority evidence.
+- Firebase-authenticated account identity.
+
+Individual identity verification
+
+Display two choices:
+
+- Verify identity now.
+- Complete identity verification later.
+
+When the user chooses later, explain:
+
+"Your school's legal registration and educational authorization must be verified before onboarding approval. Your personal identity verification may be completed after onboarding approval, within six months. Some sensitive administrative actions will remain restricted until verification is complete."
+
+Do not present this as an optional permanent exemption.
+
+The deadline must be visible on the representative's compliance dashboard.
+
+Document uploads
+
+Provide secure uploads for:
+
+- CAC certificates.
+- Education registration certificates.
+- Ministry approvals.
+- Board resolutions.
+- Appointment letters.
+- Government establishment documents.
+- Other applicable evidence.
+
+Show the status of each document independently.
+
+Do not label an uploaded document as verified until the verification process confirms it.
+
+16. CENTRAL ADMINISTRATION CONSOLE
+
+Extend "CentralSchoolOwnershipConsole.tsx" into an institutional verification and governance management interface.
+
+Do not create a competing console.
+
+The console should allow authorized administrators to:
+
+1. View all school institutional registration records.
+2. View legal entity verification.
+3. View CAC verification.
+4. View educational authorization.
+5. Review institutional evidence.
+6. Review governance classifications.
+7. Review board resolutions and appointments.
+8. Review representative authority.
+9. View individual KYC status.
+10. View outstanding six-month verification deadlines.
+11. Approve authorized extensions.
+12. Suspend or revoke institutional authorization where justified.
+13. Review audit history.
+14. Reconcile provider verification events.
+
+Provide separate filters for:
+
+- Institutional verification.
+- Educational authorization.
+- Representative authority.
+- Individual identity verification.
+- Overdue compliance.
+
+The interface must distinguish institutional verification from individual KYC.
+
+17. API DESIGN
+
+Extend the existing API structure and authorization patterns.
+
+Implement only routes that fit the current API conventions.
+
+Conceptual capabilities:
+
+- Submit institutional registration.
+- Upload institutional evidence.
+- Verify legal entity.
+- Verify CAC registration.
+- Verify educational authorization.
+- Register institutional representatives.
+- Submit representative authority evidence.
+- Initiate individual identity verification.
+- Retrieve individual verification status.
+- Process Prembly webhooks.
+- Retrieve institutional compliance status.
+- Approve institutional registration.
+- Approve identity-verification extensions.
+- Enforce sensitive-operation restrictions.
+
+All sensitive operations must use the existing server-side authorization middleware, trusted principals, control-plane transactions and PostgreSQL RLS.
+
+Never trust a tenant ID, school ID, representative role, verification status or approval decision supplied by an untrusted browser.
+
+18. MULTI-COUNTRY DESIGN
+
+Nigeria is the first implementation jurisdiction.
+
+However, design the verification provider and institutional registry interfaces so that other countries can be added without rewriting the registration system.
+
+Use jurisdiction-specific configuration for:
+
+- Legal entity registries.
+- Education regulators.
+- Registration identifiers.
+- Certificate types.
+- Required documentation.
+- Verification methods.
+- Expiry rules.
+
+Do not hardcode Nigerian CAC rules into universal institutional registration logic.
+
+For Nigeria, CAC verification is important and mandatory where applicable to the declared legal entity.
+
+For government schools and other legally recognized non-CAC entities, accept the appropriate government establishment and authorization evidence.
+
+19. TESTING AND ACCEPTANCE REQUIREMENTS
+
+Implement comprehensive automated tests.
+
+A. Institutional legal verification
+
+Test:
+
+- Valid CAC verification.
+- Invalid CAC registration.
+- Legal entity not found.
+- Legal entity name mismatch.
+- Legal entity registration mismatch.
+- Multiple schools belonging to one company.
+- Government institution without CAC.
+- Incorporated trustees.
+- Expired legal evidence.
+- Duplicate institutional registration.
+
+B. Educational authorization
+
+Test:
+
+- Valid Ministry of Education approval.
+- Invalid certificate.
+- Unverifiable document.
+- Expired authorization.
+- Manual review.
+- School name mismatch.
+- Different state and regulatory jurisdictions.
+
+C. Governance
+
+Test:
+
+- Individual proprietor registering a school.
+- Principal registering a school.
+- Board chairman registering a school.
+- Board secretary registering a school.
+- Director registering a school.
+- Government-authorized representative.
+- School without an individual proprietor.
+- Multiple representatives.
+- Invalid or revoked authority documentation.
+
+D. Deferred KYC
+
+Test:
+
+- School approved with representative KYC pending.
+- School provisioned with representative KYC pending.
+- Ordinary school operations permitted.
+- Sensitive administrative action denied where policy requires completed KYC.
+- KYC completed before deadline.
+- Reminder generation.
+- Six-calendar-month deadline calculation.
+- Overdue status.
+- Extension approval.
+- Overdue restriction without school shutdown.
+- Multiple representatives with independent deadlines.
+
+E. Security
+
+Test:
+
+- Prembly credentials never exposed to frontend.
+- Invalid webhook signature rejected.
+- Duplicate webhook safely ignored.
+- Replay attack rejected.
+- Cross-tenant document access denied.
+- Cross-school representative access denied.
+- Stale verification events cannot downgrade a newer result.
+- No browser-supplied verification status can approve a school.
+- No unauthorized user can alter institutional records.
+- No school instance can override Central IAM governance.
+
+F. Regression
+
+Run existing relevant suites:
+
+- Central ownership tests.
+- Central IAM tests.
+- SIRAT authentication tests.
+- Provisioning repository tests.
+- CFIPRE provisioning tests.
+- PostgreSQL acceptance tests.
+- Tenant isolation tests.
+- Application lifecycle tests.
+- Relevant frontend registration and administration tests.
+
+Do not weaken existing security tests to make new tests pass.
+
+20. DOCUMENTATION
+
+Update relevant architecture and operational documentation.
+
+Document:
+
+- Institutional legal verification architecture.
+- Prembly adapter contract.
+- Institutional governance classifications.
+- Educational authorization verification.
+- Deferred KYC policy.
+- Six-month compliance lifecycle.
+- Sensitive-operation restrictions.
+- SCME credential integration.
+- Webhook security.
+- Database migration.
+- API contracts.
+- Provisioning integration.
+- Manual verification and exception procedures.
+
+Clearly distinguish implemented functionality from integrations that still require external credentials, provider configuration or regulatory access.
+
+21. STRICT IMPLEMENTATION RESTRICTIONS
+
+The following restrictions are mandatory.
+
+1. Do not replace Firebase authentication with Prembly.
+2. Do not create a separate authentication service.
+3. Do not make individual proprietor identity verification mandatory for school onboarding.
+4. Do not require every school to have an individual proprietor.
+5. Do not confuse CAC registration with educational authorization.
+6. Do not approve schools solely because documents were uploaded.
+7. Do not create a parallel ownership or institutional registration registry.
+8. Do not create a parallel provisioning engine.
+9. Do not replace PostgreSQL with Firestore, Firebase databases, local JSON or in-memory persistence.
+10. Do not create a second secrets-management system.
+11. Do not expose Prembly credentials in frontend code.
+12. Do not store raw biometric information in school-instance databases.
+13. Do not disable existing RLS, audit, signed assertions or anti-replay controls.
+14. Do not edit historical migrations.
+15. Do not hardcode the six-month period in multiple modules.
+16. Do not shut down schools automatically when individual identity verification becomes overdue.
+17. Do not change existing production runtime identities or GCP IAM permissions.
+18. Do not create new GCP infrastructure.
+19. Do not change database provider selection or the existing Supabase-first shared database architecture.
+20. Do not deploy to production as part of this task.
+
+Preserve all existing unrelated application functionality.
+
+22. IMPLEMENTATION METHOD
+
+Implement the work in controlled phases.
+
+Phase 1: Repository inspection and architecture mapping.
+
+Phase 2: Institutional verification domain model and additive PostgreSQL migration.
+
+Phase 3: Central ownership framework remediation and institutional governance separation.
+
+Phase 4: Prembly provider adapter and SCME integration.
+
+Phase 5: CAC and legal entity verification.
+
+Phase 6: Educational authorization and document verification.
+
+Phase 7: Deferred representative identity verification and six-month compliance lifecycle.
+
+Phase 8: CFIPRE and provisioning integration.
+
+Phase 9: Registration UI and Central IAM administration console.
+
+Phase 10: Security, integration, regression and PostgreSQL acceptance tests.
+
+Phase 11: Documentation and implementation report.
+
+Do not mark a phase complete until its relevant tests pass.
+
+23. FINAL DELIVERABLES
+
+At completion, provide:
+
+1. Repository inspection findings.
+2. Architecture changes.
+3. Exact list of modified files.
+4. New files and their responsibilities.
+5. Database migration number and schema changes.
+6. Prembly API operations actually implemented.
+7. SCME integration details.
+8. Updated institutional registration workflow.
+9. Updated CFIPRE provisioning eligibility rules.
+10. Deferred KYC deadline and enforcement implementation.
+11. Test results, including failures.
+12. Remaining external configuration requirements.
+13. Security limitations and manual verification requirements.
+14. Confirmation that no production deployment or IAM modification occurred.
+
+Do not claim Prembly is operational until a real configured provider credential has been used to verify an actual provider response in an appropriate test environment.
+
+The final implementation must preserve the existing architecture and must not introduce mock success responses into production pathways.
+
+24. FINAL BUSINESS RULE
+
+The fundamental rule governing the entire implementation is:
+
+CURRICULUM SERVER VERIFIES AND REGISTERS EDUCATIONAL INSTITUTIONS, NOT MERELY INDIVIDUAL PROPRIETORS.
+
+The legal identity and educational legitimacy of the institution are mandatory before registration approval.
+
+The person registering the school must demonstrate legitimate institutional authority, but their individual identity verification may be completed within six months after onboarding approval.
+
+Firebase authenticates the user.
+
+Prembly verifies supported personal and legal identity records.
+
+Curriculum Server verifies institutional documentation, determines authorization, manages compliance and controls provisioning.
+
+The school must be able to commence ordinary educational operations without waiting for the registering representative's individual KYC to be completed, provided all mandatory institutional legal and educational verification requirements have passed.
+
+Implement this policy consistently across the database, backend services, authorization middleware, CFIPRE, provisioning workflow, user interfaces and audit system.

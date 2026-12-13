@@ -1250,16 +1250,15 @@ export class RemoteDurablePgPool implements DatabasePool {
 
   async connect(): Promise<DatabaseClient> {
     const txId = `tx_${process.pid}_${randomUUID().slice(0, 8)}`;
-    const self = this;
     return {
-      async query<R extends QueryResultRow = QueryResultRow>(
+      query: async <R extends QueryResultRow = QueryResultRow>(
         text: string,
         values?: unknown[]
-      ): Promise<QueryResult<R>> {
-        return self.rpcQuery<R>(txId, text, values);
+      ): Promise<QueryResult<R>> => {
+        return this.rpcQuery<R>(txId, text, values);
       },
-      release(): void {
-        void fetch(`${self.baseUrl}/tx/release`, {
+      release: (): void => {
+        void fetch(`${this.baseUrl}/tx/release`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ txId })

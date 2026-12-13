@@ -167,7 +167,9 @@ class PwaSyncManager {
         if (token) {
           headers.Authorization = `Bearer ${token}`;
         }
-      } catch {}
+      } catch {
+        // sessionStorage unavailable in restricted browser contexts; proceed without stored token
+      }
     }
     return headers;
   }

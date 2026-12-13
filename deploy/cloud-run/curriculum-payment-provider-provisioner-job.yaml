@@ -1,3 +1,4 @@
+# Build source: apps/payment-provider-provisioner/Dockerfile (npm run build:payment-provisioner)
 apiVersion: run.googleapis.com/v2
 kind: Job
 metadata:
@@ -20,7 +21,7 @@ spec:
               value: curious-subject-477114-e4
             - name: GCP_REGION
               value: europe-west1
-            - name: BILLING_PAYMENTS_BASE_URL
+            - name: BILLING_PAYMENTS_SERVICE_URL
               value: https://curriculum-billing-payments.internal
             - name: BILLING_PAYMENTS_AUDIENCE
               value: https://curriculum-billing-payments.internal

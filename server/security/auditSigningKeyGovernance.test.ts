@@ -251,13 +251,12 @@ class AuditGovernanceTestPool implements DatabasePool {
   }
 
   async connect(): Promise<DatabaseClient> {
-    const self = this;
     return {
-      async query<R extends QueryResultRow = QueryResultRow>(
+      query: async <R extends QueryResultRow = QueryResultRow>(
         text: string,
         values?: unknown[]
-      ): Promise<QueryResult<R>> {
-        return self.exec(text, values) as QueryResult<R>;
+      ): Promise<QueryResult<R>> => {
+        return this.exec(text, values) as QueryResult<R>;
       },
       release(): void {
         // no-op

@@ -961,7 +961,7 @@ export const CBTExamKiosk: React.FC<CBTExamKioskProps> = ({
                     Return to Test
                   </button>
                   <button
-                    onClick={handleSubmitTest}
+                    onClick={() => void handleSubmitTest('candidate_submit')}
                     className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold transition-all shadow"
                   >
                     Confirm & Submit

@@ -30,13 +30,16 @@ export interface AttendanceDeviceIngestionRouterDeps {
 }
 
 function actorFrom(req: Request): AuthorizedPrincipal {
-  return (req as any).authorizedPrincipal;
+  if (!req.authorizedPrincipal) {
+    throw new AttendanceIngestionError('UNAUTHENTICATED', 'Authorized principal context is required.', 401);
+  }
+  return req.authorizedPrincipal;
 }
 
 function extractDeviceAuth(req: Request): DeviceRequestAuthInput {
   const pathWithoutQuery = (req.originalUrl || req.path || '').split('?')[0];
-  const rawBody = Buffer.isBuffer((req as any).rawBody)
-    ? (req as any).rawBody
+  const rawBody = Buffer.isBuffer(req.rawBody)
+    ? req.rawBody
     : typeof req.body === 'string'
       ? req.body
       : Buffer.alloc(0);
@@ -85,7 +88,7 @@ export function createAttendanceDeviceIngestionRouter(
       : deps.authorizationMiddleware.requirePermission(permission);
 
   const handleError = (req: Request, res: Response, error: unknown) => {
-    const mapped = mapAttendanceError({ correlationId: (req as any).correlationId }, error);
+    const mapped = mapAttendanceError({ correlationId: req.correlationId }, error);
     res.status(mapped.status).json(mapped.body);
   };
 

@@ -216,7 +216,7 @@ export const ReusableFeaturesProvisioningPanel: React.FC<ReusableFeaturesProvisi
         {REUSABLE_FEATURE_IDS.map(featureId => {
           const catalog = REUSABLE_FEATURE_CATALOG[featureId];
           const record = records.find(r => r.featureId === featureId);
-          const state: FeatureLifecycleState = record?.state || 'available';
+          const state: FeatureLifecycleState = record?.lifecycleState || 'available';
           const isSelected = Boolean(effectiveSelection[featureId]);
 
           return (
@@ -367,7 +367,7 @@ export const ReusableFeaturesProvisioningPanel: React.FC<ReusableFeaturesProvisi
             {events.slice(0, 6).map(ev => (
               <li key={ev.id} className="flex flex-wrap justify-between gap-2 border-b border-slate-800/60 pb-1">
                 <span>
-                  {ev.featureId}: {ev.previousState || 'none'} -&gt; <strong className="text-emerald-300">{ev.newState}</strong> ({ev.action})
+                  {ev.featureId}: {ev.fromState || 'none'} -&gt; <strong className="text-emerald-300">{ev.toState}</strong> ({ev.action})
                 </span>
                 <span>{ev.createdAt}</span>
               </li>

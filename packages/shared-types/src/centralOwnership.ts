@@ -99,6 +99,25 @@ export interface AuthorisedRepresentativeRecord {
   validUntil?: string | null;
   revokedAt?: string | null;
   revokedReason?: string | null;
+  representativeRole?: string;
+  isPrimaryLegalRepresentative?: boolean;
+  authorityEvidenceType?: string | null;
+  authorityEvidenceRef?: string | null;
+  authorityVerificationStatus?: 'pending_review' | 'verified' | 'rejected' | 'revoked';
+  identityVerificationStatus?:
+    | 'not_started'
+    | 'pending'
+    | 'in_progress'
+    | 'verified'
+    | 'manual_review'
+    | 'failed'
+    | 'overdue'
+    | 'waived_by_authorized_policy';
+  gracePeriodStartAt?: string | null;
+  identityVerificationDueAt?: string | null;
+  identityVerifiedAt?: string | null;
+  complianceRestrictionStatus?: 'none' | 'sensitive_operations_restricted' | 'extended_grace_active' | 'waived_by_policy';
+  extensionUntil?: string | null;
   createdAt: string;
 }
 
@@ -153,6 +172,27 @@ export interface SchoolOwnershipRecord {
   previousVersionId?: string | null;
   localProprietorActivated: boolean;
   localProprietorUserId?: string | null;
+  governanceClassification?:
+    | 'individual_proprietorship'
+    | 'corporate_governance'
+    | 'board_of_governors'
+    | 'incorporated_trustees'
+    | 'foundation_or_charitable_governance'
+    | 'government_governance'
+    | 'other_recognized_governance';
+  jurisdictionCode?: string;
+  legalEntityRegistryId?: string | null;
+  institutionalActivationApproved?: boolean;
+  institutionalOnboardingApprovedAt?: string | null;
+  educationalAuthorizationStatus?:
+    | 'not_submitted'
+    | 'pending_review'
+    | 'verified'
+    | 'manual_review'
+    | 'rejected'
+    | 'expired'
+    | 'suspended'
+    | 'revoked';
   suspensionReason?: string | null;
   revocationReason?: string | null;
   disputeReference?: string | null;
@@ -187,6 +227,10 @@ export interface CentralOwnershipAssertionPayload {
   verificationStatus: OwnershipVerificationStatus;
   authorisationStatus: OwnershipAuthorisationStatus;
   verificationTransactionId: string;
+  governanceClassification?: string;
+  legalEntityVerified?: boolean;
+  educationalAuthorizationVerified?: boolean;
+  representativeKycStatus?: string;
   intendedOperation: OwnershipAssertionOperation;
   requiresLocalAuthentication: true;
   notASchoolSessionToken: true;
@@ -269,6 +313,10 @@ export interface LocalOwnershipMirrorRecord {
   verificationStatus: OwnershipVerificationStatus;
   authorisationStatus: OwnershipAuthorisationStatus;
   activationState: SchoolActivationState;
+  governanceClassification?: string;
+  legalEntityVerified?: boolean;
+  educationalAuthorizationVerified?: boolean;
+  institutionalActivationApproved?: boolean;
   authorisedProprietorSubjects: string[];
   lastCentralEventId: string;
   reconciledAt: string;

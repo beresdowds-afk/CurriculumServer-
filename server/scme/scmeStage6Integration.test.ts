@@ -925,7 +925,6 @@ class InMemoryTransactionalScmePool implements DatabasePool {
   async connect(): Promise<DatabaseClient> {
     let txState: PoolSnapshot | null = null;
     let releaseLock: (() => void) | null = null;
-    const pool = this;
     const unlock = () => {
       if (releaseLock) {
         const fn = releaseLock;
@@ -934,45 +933,45 @@ class InMemoryTransactionalScmePool implements DatabasePool {
       }
     };
     return {
-      async query<R extends QueryResultRow = QueryResultRow>(
+      query: async <R extends QueryResultRow = QueryResultRow>(
         text: string,
         values?: unknown[]
-      ): Promise<QueryResult<R>> {
+      ): Promise<QueryResult<R>> => {
         const trimmed = text.trim().toUpperCase();
         if (trimmed === 'BEGIN') {
           let nextResolve!: () => void;
-          const prev = pool.txMutex;
-          pool.txMutex = new Promise<void>(resolve => {
+          const prev = this.txMutex;
+          this.txMutex = new Promise<void>(resolve => {
             nextResolve = resolve;
           });
           await prev;
           releaseLock = nextResolve;
-          pool.beginCount += 1;
-          txState = pool.snapshot();
-          return pool.emptyResult<R>();
+          this.beginCount += 1;
+          txState = this.snapshot();
+          return this.emptyResult<R>();
         }
         if (trimmed === 'COMMIT') {
-          pool.commitCount += 1;
+          this.commitCount += 1;
           if (txState) {
-            pool.state = txState;
+            this.state = txState;
             txState = null;
           }
           unlock();
-          return pool.emptyResult<R>();
+          return this.emptyResult<R>();
         }
         if (trimmed === 'ROLLBACK') {
-          pool.rollbackCount += 1;
+          this.rollbackCount += 1;
           txState = null;
           unlock();
-          return pool.emptyResult<R>();
+          return this.emptyResult<R>();
         }
         const normalized = text.replace(/\s+/g, ' ').trim();
-        if (pool.delayNextMatchingQuery && pool.delayNextMatchingQuery.pattern.test(normalized)) {
-          const { ms } = pool.delayNextMatchingQuery;
-          pool.delayNextMatchingQuery = null;
+        if (this.delayNextMatchingQuery && this.delayNextMatchingQuery.pattern.test(normalized)) {
+          const { ms } = this.delayNextMatchingQuery;
+          this.delayNextMatchingQuery = null;
           await new Promise(resolve => setTimeout(resolve, ms));
         }
-        return pool.executeAgainstState<R>(txState ?? pool.state, text, values);
+        return this.executeAgainstState<R>(txState ?? this.state, text, values);
       },
       release(): void {
         txState = null;

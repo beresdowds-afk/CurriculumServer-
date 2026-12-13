@@ -31,7 +31,7 @@ export async function proxyBillingPaymentsRequest(
       success: false,
       code: 'BILLING_PAYMENTS_UNAVAILABLE',
       error: 'The internal billing-payments service is not configured.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -55,7 +55,7 @@ export async function proxyBillingPaymentsRequest(
     const identity = await serviceIdentityToken(base.origin);
     const headers: Record<string, string> = {
       'X-Serverless-Authorization': `Bearer ${identity}`,
-      'X-Correlation-ID': String((req as any).correlationId || ''),
+      'X-Correlation-ID': String(req.correlationId || ''),
       Accept: 'application/json'
     };
     if (typeof req.headers.authorization === 'string') {
@@ -94,7 +94,7 @@ export async function proxyBillingPaymentsRequest(
       success: false,
       code: 'BILLING_PAYMENTS_UNAVAILABLE',
       error: 'The internal billing-payments service could not be reached.',
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
   }
 }

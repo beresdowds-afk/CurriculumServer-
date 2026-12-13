@@ -265,11 +265,11 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
               `"${gc.topicTitle.replace(/"/g, '""')}"`,
               `"${gc.category}"`,
               `"${gc.summary.replace(/"/g, '""')}"`,
-              `"${(gc.waecExamRealignmentImpact || 'Standard').replace(/"/g, '""')}"`,
+              `"${(gc.waecExamImpact || 'Standard').replace(/"/g, '""')}"`,
               `"${(gc.previousContent || 'N/A').replace(/"/g, '""')}"`,
               `"${(gc.updatedContent || 'N/A').replace(/"/g, '""')}"`,
-              `"${diff.nerdcGazetteReference}"`,
-              `"${diff.lastAuditedTimestamp}"`
+              `"${diff.gazetteNoticeReference || 'NERDC Gazette'}"`,
+              `"${diff.timestamp || ''}"`
             ]);
           });
         } else {
@@ -281,12 +281,12 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
             `"${diff.changeType}"`,
             `"Verified Subject Baseline"`,
             `"VERIFIED_BASELINE"`,
-            `"${diff.summaryDescription.replace(/"/g, '""')}"`,
+            `"${diff.details.replace(/"/g, '""')}"`,
             `"Full Alignment Confirmed"`,
             `"N/A"`,
             `"N/A"`,
-            `"${diff.nerdcGazetteReference}"`,
-            `"${diff.lastAuditedTimestamp}"`
+            `"${diff.gazetteNoticeReference || 'NERDC Gazette'}"`,
+            `"${diff.timestamp || ''}"`
           ]);
         }
       });
@@ -388,10 +388,10 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
             doc.text(summaryLines, pageMargin + 6, y + 7);
             y += 6 + (summaryLines.length * 3);
 
-            if (gc.waecExamRealignmentImpact) {
+            if (gc.waecExamImpact) {
               doc.setFont('helvetica', 'italic');
               doc.setTextColor(126, 34, 206); // purple
-              doc.text(`WAEC/NECO Impact: ${gc.waecExamRealignmentImpact}`, pageMargin + 6, y + 2);
+              doc.text(`WAEC/NECO Impact: ${gc.waecExamImpact}`, pageMargin + 6, y + 2);
               y += 5;
             }
           });
@@ -994,15 +994,15 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                     <span>Downstream Curriculum Impact Analysis</span>
                     {impactReport && (
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                        impactReport.severity === 'POTENTIALLY_OBSOLETE_CONTENT'
+                        impactReport.overallSeverity === 'POTENTIALLY_OBSOLETE_CONTENT'
                           ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                          : impactReport.severity === 'MANDATORY_REVIEW'
+                          : impactReport.overallSeverity === 'MANDATORY_REVIEW'
                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : impactReport.severity === 'RECOMMENDED_REVIEW'
+                          : impactReport.overallSeverity === 'RECOMMENDED_REVIEW'
                           ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
                           : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                       }`}>
-                        {impactReport.severity.replace(/_/g, ' ')}
+                        {impactReport.overallSeverity.replace(/_/g, ' ')}
                       </span>
                     )}
                   </h3>
@@ -1033,7 +1033,7 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                   <div className="p-4 bg-slate-950/60 rounded-2xl border border-slate-800 space-y-2">
                     <div className="font-bold text-slate-200">Analysis Summary:</div>
                     <p className="text-slate-300 leading-relaxed">
-                      {impactReport.summary}
+                      Impact assessment for {impactReport.classGrade} ({impactReport.sourceCurriculumVersionId} → {impactReport.targetCurriculumVersionId}): {impactReport.affectedTextbooks.length} textbook(s), {impactReport.affectedQuestions.length} question(s), {impactReport.affectedBlueprints.length} exam blueprint(s), and {impactReport.affectedTenants.length} tenant(s) flagged under {impactReport.overallSeverity.replace(/_/g, ' ')}.
                     </p>
                   </div>
 
@@ -1041,22 +1041,22 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
                       <div className="text-slate-400 font-semibold">Affected Textbooks</div>
-                      <div className="text-xl font-black text-white mt-0.5">{impactReport.impactedTextbooks.length}</div>
+                      <div className="text-xl font-black text-white mt-0.5">{impactReport.affectedTextbooks.length}</div>
                       <div className="text-[10px] text-slate-500">Retain bound version</div>
                     </div>
                     <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
                       <div className="text-slate-400 font-semibold">Affected Questions</div>
-                      <div className="text-xl font-black text-white mt-0.5">{impactReport.impactedQuestions.totalCount}</div>
+                      <div className="text-xl font-black text-white mt-0.5">{impactReport.affectedQuestions.length}</div>
                       <div className="text-[10px] text-slate-500">In school question banks</div>
                     </div>
                     <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
                       <div className="text-slate-400 font-semibold">Exam Blueprints</div>
-                      <div className="text-xl font-black text-white mt-0.5">{impactReport.impactedBlueprints.length}</div>
+                      <div className="text-xl font-black text-white mt-0.5">{impactReport.affectedBlueprints.length}</div>
                       <div className="text-[10px] text-slate-500">WAEC / NECO templates</div>
                     </div>
                     <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
                       <div className="text-slate-400 font-semibold">Impacted Tenants</div>
-                      <div className="text-xl font-black text-white mt-0.5">{impactReport.impactedTenants.length}</div>
+                      <div className="text-xl font-black text-white mt-0.5">{impactReport.affectedTenants.length}</div>
                       <div className="text-[10px] text-slate-500">Active schools</div>
                     </div>
                   </div>
@@ -1068,17 +1068,17 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                       <span>Impacted Generated Textbooks</span>
                     </h4>
                     <div className="space-y-2.5">
-                      {impactReport.impactedTextbooks.map((tb) => (
+                      {impactReport.affectedTextbooks.map((tb) => (
                         <div key={tb.textbookId} className="p-3.5 bg-slate-950/80 border border-slate-800 rounded-2xl">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>
                               <div className="font-bold text-white">{tb.title}</div>
                               <div className="text-[11px] text-slate-400 mt-0.5">
-                                Bound Source Version: <span className="font-mono text-emerald-400 font-semibold">{tb.boundCurriculumVersion}</span> (Never silently overwritten)
+                                Bound Source Version: <span className="font-mono text-emerald-400 font-semibold">{tb.boundCurriculumVersionId}</span> (Never silently overwritten)
                               </div>
                             </div>
                             <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30 self-start sm:self-center">
-                              {tb.affectedChapterCount} chapter(s) affected
+                              {tb.affectedChapters.length} chapter(s) affected
                             </span>
                           </div>
                           <div className="mt-2 text-slate-300 text-[11px] leading-relaxed">
@@ -1162,7 +1162,7 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-sm font-black text-emerald-400">{v.versionId}</span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                          v.status === 'PUBLISHED'
+                          v.status === 'ACTIVE'
                             ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
                             : 'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}>
@@ -1170,18 +1170,18 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        Academic Year: <strong className="text-white">{v.academicYear}</strong> • Effective: {v.effectiveDate}
+                        Academic Year: <strong className="text-white">{v.effectiveAcademicYear}</strong> • Effective: {v.effectiveDate}
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                       <div>
-                        <span className="text-slate-500">Subject / Level:</span>{' '}
-                        <span className="font-semibold text-slate-200">{v.subjectName} ({v.classLevel.toUpperCase()})</span>
+                        <span className="text-slate-500">Release / Coverage:</span>{' '}
+                        <span className="font-semibold text-slate-200">{v.title} ({v.totalSubjects} subjects, {v.totalTopics} topics)</span>
                       </div>
                       <div>
                         <span className="text-slate-500">Approver:</span>{' '}
-                        <span className="font-semibold text-slate-200">{v.approverName} ({v.approverRole})</span>
+                        <span className="font-semibold text-slate-200">{v.approvedBy.name} ({v.approvedBy.role})</span>
                       </div>
                     </div>
 
@@ -1190,12 +1190,12 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
                         Canonical Integrity Digest (SHA-256)
                       </div>
                       <div className="font-mono text-[11px] text-emerald-300 break-all">
-                        {v.canonicalSha256}
+                        {v.integrityChecksum}
                       </div>
                     </div>
 
                     <p className="text-[11px] text-slate-400 italic">
-                      "{v.changeSummary}"
+                      Release Tag: {v.versionTag} • Source Document: {v.sourceDocumentId}
                     </p>
                   </div>
                 ))

@@ -45,6 +45,7 @@ jobs:
           NODE_ENV: test
         run: |
           set -o pipefail
+          node --test scripts/piam-governance/*.test.mjs | tee artifacts/ci/piam-governance-tests.log
           npm test | tee artifacts/ci/unit-security-tests.log
 
       
@@ -77,7 +78,9 @@ jobs:
           test -f dist/server-runtime/index.cjs
           test -f dist/flow-app/index.html
           test -f dist/flow-runtime/index.cjs
-          ls -lh dist/server.cjs dist/server-app/index.html dist/server-runtime/index.cjs dist/flow-app/index.html dist/flow-runtime/index.cjs > artifacts/ci/build-manifest.txt
+          test -f dist/billing-payments.cjs
+          test -f dist/payment-provisioner.mjs
+          ls -lh dist/server.cjs dist/server-app/index.html dist/server-runtime/index.cjs dist/flow-app/index.html dist/flow-runtime/index.cjs dist/billing-payments.cjs dist/payment-provisioner.mjs > artifacts/ci/build-manifest.txt
 
 
       - name: Upload software validation reports and build manifest

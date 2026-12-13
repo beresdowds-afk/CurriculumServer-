@@ -1184,7 +1184,7 @@ test('14.6.1 Forged x-tenant-id rejection in CS-TAME middleware & sharedServices
   app.use((req, _res, next) => {
     const verifiedTenant = req.headers['x-test-verified-tenant'];
     if (typeof verifiedTenant === 'string' && verifiedTenant) {
-      (req as any).trustedTenantContext = makePrincipal({ tenantId: verifiedTenant, role: 'school_admin' });
+      req.trustedTenantContext = makePrincipal({ tenantId: verifiedTenant, role: 'school_admin' });
     }
     next();
   });

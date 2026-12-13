@@ -33,11 +33,11 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.requirePermission(PERMISSIONS.aiGatewayRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const config = await getService().getSchoolAiConfig(principal, resolveApplicationInstanceIdFromRequest(req));
         res.json({ success: true, config });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -47,7 +47,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.requirePermission(PERMISSIONS.aiSchoolConfigManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const config = await getService().upsertSchoolAiConfig(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -62,7 +62,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
         });
         res.json({ success: true, config });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -72,7 +72,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.requirePermission(PERMISSIONS.aiCurriculumGenerate),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().executeCurriculumAssist(
           principal,
@@ -89,7 +89,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
         );
         res.json(result);
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -99,7 +99,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.requirePermission(PERMISSIONS.aiTutorUse),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().executeStudentTutor(
           principal,
@@ -114,7 +114,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
         );
         res.json(result);
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -124,11 +124,11 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.requirePermission(PERMISSIONS.aiGatewayRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const usage = await getService().getSchoolUsageSummary(principal, resolveApplicationInstanceIdFromRequest(req));
         res.json({ success: true, usage });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -138,11 +138,11 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.platformAdministrator,
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const provider = await getService().getPlatformProviderConfig(principal);
         res.json({ success: true, provider });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -152,11 +152,11 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.platformAdministrator,
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const provider = await getService().updatePlatformProviderConfig(principal, (req.body || {}) as Record<string, any>);
         res.json({ success: true, provider });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );
@@ -166,11 +166,11 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     options.authorizationMiddleware.platformAdministrator,
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const analytics = await getService().getPlatformAiUsageAnalytics(principal);
         res.json({ success: true, ...analytics });
       } catch (err) {
-        sendAiGatewayError(res, err, (req as any).correlationId);
+        sendAiGatewayError(res, err, req.correlationId);
       }
     }
   );

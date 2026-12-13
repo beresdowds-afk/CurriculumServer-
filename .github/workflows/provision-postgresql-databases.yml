@@ -6,22 +6,24 @@ on:
     paths:
       - 'deploy/provision-postgresql-databases.sh'
       - 'src/db/migrations/**'
-      - 'server/db/migrate.ts'
-      - 'server/db/migrations.ts'
-      - 'server/db/readiness.ts'
+      - 'server/db/**'
+      - 'server/verification/**'
       - 'scripts/postgres-acceptance.ts'
       - 'scripts/verify-migrations-static.ts'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/provision-postgresql-databases.yml'
   push:
     branches: [main]
     paths:
       - 'deploy/provision-postgresql-databases.sh'
       - 'src/db/migrations/**'
-      - 'server/db/migrate.ts'
-      - 'server/db/migrations.ts'
-      - 'server/db/readiness.ts'
+      - 'server/db/**'
+      - 'server/verification/**'
       - 'scripts/postgres-acceptance.ts'
       - 'scripts/verify-migrations-static.ts'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/provision-postgresql-databases.yml'
   workflow_dispatch:
     inputs:
@@ -81,7 +83,7 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning, migrations (001-079) & acceptance tests (GCP-independent)
+    name: Verify PostgreSQL 16 provisioning, migrations (001-082) & acceptance tests (GCP-independent)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -147,7 +149,7 @@ jobs:
         run: |
           set -o pipefail
           npm run test:postgres:acceptance | tee artifacts/pg-provision/acceptance.log
-          npx tsx --test server/p3SecurityIntegrity.test.ts server/csiime/*.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/stage5ProductionAcceptance.test.ts | tee artifacts/pg-provision/governance-tests.log
+          npx tsx --test server/p3SecurityIntegrity.test.ts server/csiime/*.test.ts server/curriculum/*.test.ts server/textbooks/*.test.ts server/questionBank/*.test.ts server/sharedServices/*.test.ts server/verification/*.test.ts server/stage5ProductionAcceptance.test.ts | tee artifacts/pg-provision/governance-tests.log
 
       - name: Upload ephemeral PostgreSQL verification reports
         if: always()
@@ -278,7 +280,7 @@ jobs:
           fi
           echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
 
-      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-063)
+      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-082)
         if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
         shell: bash
         env:
@@ -314,7 +316,7 @@ jobs:
         run: |
           {
             echo "### PostgreSQL Validation & Provisioning Status"
-            echo "- **Ephemeral PostgreSQL 16 Software Validation (migrations 001-063, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
+            echo "- **Ephemeral PostgreSQL 16 Software Validation (migrations 001-082, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
             if [[ "${VERIFY_RESULT}" != "success" ]]; then
               echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED (blocked by ephemeral PostgreSQL validation: ${VERIFY_RESULT})\`"
             elif [[ "${PROVISION_RESULT}" == "skipped" ]]; then

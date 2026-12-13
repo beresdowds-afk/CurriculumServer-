@@ -52,7 +52,7 @@ export interface CreateCsTameRoutersOptions {
 }
 
 function getCorrelationId(req: Request): string {
-  const existing = (req as any).correlationId;
+  const existing = req.correlationId;
   if (typeof existing === 'string' && existing.trim()) return existing.trim();
   const hdr = req.headers['x-correlation-id'];
   if (typeof hdr === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(hdr.trim())) return hdr.trim();
@@ -86,7 +86,7 @@ function defaultResolveCaller(req: Request) {
     userId: userId || 'anonymous',
     role,
     tenantId,
-    applicationInstanceId: (req as any).applicationInstanceId || trusted?.applicationInstanceId || fallback?.applicationInstanceId || null,
+    applicationInstanceId: req.applicationInstanceId || trusted?.applicationInstanceId || fallback?.applicationInstanceId || null,
     isPlatformAdmin: Boolean(role === PLATFORM_ADMIN_ROLE && (trusted || fallback)),
     permissions,
     principal: trusted

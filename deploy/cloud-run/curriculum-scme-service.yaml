@@ -1,3 +1,8 @@
+# PACKAGING STATUS:
+# CS-SCME currently runs embedded inside `unified-backend` at `/api/v1/scme`
+# (see `apps/unified-backend/Dockerfile` and `deploy/cloud-run/unified-backend-service.yaml`).
+# This manifest is the target internal-only standalone Cloud Run service template
+# reserved for future extraction once a dedicated standalone SCME entrypoint & Dockerfile are introduced.
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
@@ -6,6 +11,7 @@ metadata:
     cloud.googleapis.com/location: europe-west1
     managed-by: cs-iime
     security-tier: control-plane-critical
+    deployment-mode: future-standalone-template
   annotations:
     # Internal-only ingress: CS-SCME is NEVER exposed directly to public browsers or frontend workloads
     run.googleapis.com/ingress: internal

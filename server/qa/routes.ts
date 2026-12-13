@@ -16,7 +16,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -24,7 +24,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'QA_ENGINE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Quality Assurance execution engine unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -55,7 +55,7 @@ export function createQaRouter(options: CreateQaRouterOptions): Router {
       try {
         const engine = requireEngine(res);
         if (!engine) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const runs = await engine.listRuns(
           principal,
           typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
@@ -74,7 +74,7 @@ export function createQaRouter(options: CreateQaRouterOptions): Router {
       try {
         const engine = requireEngine(res);
         if (!engine) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const run = await engine.executeRun(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           triggerMode: req.body?.triggerMode,
@@ -95,7 +95,7 @@ export function createQaRouter(options: CreateQaRouterOptions): Router {
       try {
         const engine = requireEngine(res);
         if (!engine) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const run = await engine.getRunWithChecks(principal, req.params.runId);
         res.json({ success: true, run });
       } catch (err) {

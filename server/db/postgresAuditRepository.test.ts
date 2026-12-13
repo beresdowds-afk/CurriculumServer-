@@ -160,6 +160,16 @@ class InMemoryTransactionalAuditPool implements DatabasePool {
       return { rows: [{ pg_advisory_xact_lock: '' }], rowCount: 1, command: 'SELECT', oid: 0, fields: [] };
     }
 
+    if (/^SELECT set_config\('app\.tenant_id',\s*\$1,\s*true\)/i.test(normalized)) {
+      return {
+        rows: [{ set_config: String(params[0] ?? '') }],
+        rowCount: 1,
+        command: 'SELECT',
+        oid: 0,
+        fields: []
+      };
+    }
+
     if (/^INSERT INTO control_plane\.central_audit_chain_head/i.test(normalized)) {
       const chainId = String(params[0]);
       const genesisHash = String(params[1]);
@@ -396,7 +406,6 @@ class InMemoryTransactionalAuditPool implements DatabasePool {
   }
 
   async connect(): Promise<DatabaseClient> {
-    const pool = this;
     let txActive = false;
     let holdsLock = false;
     let working: SnapshotState | null = null;
@@ -404,15 +413,15 @@ class InMemoryTransactionalAuditPool implements DatabasePool {
     const releaseLockIfHeld = () => {
       if (holdsLock) {
         holdsLock = false;
-        pool.releaseAdvisoryLock();
+        this.releaseAdvisoryLock();
       }
     };
 
     const client: DatabaseClient = {
-      async query<R extends QueryResultRow = QueryResultRow>(
+      query: async <R extends QueryResultRow = QueryResultRow>(
         text: string,
         values?: unknown[]
-      ): Promise<QueryResult<R>> {
+      ): Promise<QueryResult<R>> => {
         const cmd = text.trim().toUpperCase();
         if (cmd === 'BEGIN') {
           txActive = true;
@@ -421,7 +430,7 @@ class InMemoryTransactionalAuditPool implements DatabasePool {
         }
         if (cmd === 'COMMIT') {
           if (txActive && working) {
-            pool.committed = working;
+            this.committed = working;
           }
           txActive = false;
           working = null;
@@ -439,24 +448,24 @@ class InMemoryTransactionalAuditPool implements DatabasePool {
           if (!working) {
             // Snapshot is taken AFTER lock acquisition if advisory lock is requested first
             if (/^SELECT pg_advisory_xact_lock\(\$1\)/i.test(text.trim())) {
-              await pool.acquireAdvisoryLock();
+              await this.acquireAdvisoryLock();
               holdsLock = true;
-              working = cloneSnapshot(pool.committed);
+              working = cloneSnapshot(this.committed);
               return { rows: [{ pg_advisory_xact_lock: '' }], rowCount: 1, command: 'SELECT', oid: 0, fields: [] } as unknown as QueryResult<R>;
             }
-            working = cloneSnapshot(pool.committed);
+            working = cloneSnapshot(this.committed);
           }
-          return (await pool.executeAgainst(working, text, values, async () => {
+          return (await this.executeAgainst(working, text, values, async () => {
             if (!holdsLock) {
-              await pool.acquireAdvisoryLock();
+              await this.acquireAdvisoryLock();
               holdsLock = true;
               // Re-read committed state once lock is acquired (READ COMMITTED lock behavior)
-              working = cloneSnapshot(pool.committed);
+              working = cloneSnapshot(this.committed);
             }
           })) as QueryResult<R>;
         }
 
-        return (await pool.executeAgainst(pool.committed, text, values)) as QueryResult<R>;
+        return (await this.executeAgainst(this.committed, text, values)) as QueryResult<R>;
       },
       release(): void {
         if (txActive) {

@@ -41,7 +41,10 @@ function sendFinanceError(res: Response, error: unknown): void {
 }
 
 function actorFrom(req: Request): AuthorizedPrincipal {
-  return (req as any).authorizedPrincipal;
+  if (!req.authorizedPrincipal) {
+    throw new Error('FORBIDDEN');
+  }
+  return req.authorizedPrincipal;
 }
 
 export interface SchoolFinanceRouterDependencies {
@@ -349,8 +352,8 @@ export function createSchoolFinanceRouter(deps: SchoolFinanceRouterDependencies)
     async (req: Request, res: Response) => {
       res.set('Cache-Control', 'no-store');
       try {
-        const rawBody: Buffer = Buffer.isBuffer((req as any).rawBody)
-          ? (req as any).rawBody
+        const rawBody: Buffer = Buffer.isBuffer(req.rawBody)
+          ? req.rawBody
           : Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
         const idempotencyHeader = req.headers['idempotency-key'];
         const idempotencyKey = Array.isArray(idempotencyHeader) ? idempotencyHeader[0] : idempotencyHeader;

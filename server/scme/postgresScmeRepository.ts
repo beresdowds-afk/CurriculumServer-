@@ -138,8 +138,8 @@ export function sanitizeFailureSummary(raw: string): string {
     .replace(/postgres(?:ql)?:\/\/\S+/gi, '[DB_URI_REDACTED]')
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi, '[PRIVATE_KEY_REDACTED]')
-    .replace(/\b(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|whsec_|ghp_|gho_|github_pat_|AIza)[A-Za-z0-9_\-]{8,}/g, '[SECRET_TOKEN_REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/g, '[JWT_REDACTED]')
+    .replace(/\b(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|whsec_|ghp_|gho_|github_pat_|AIza)[A-Za-z0-9_-]{8,}/g, '[SECRET_TOKEN_REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[JWT_REDACTED]')
     .replace(/\b(?:INSERT|UPDATE|DELETE|SELECT)\s+[\s\S]*/gi, '[SQL_REDACTED]')
     .slice(0, 280);
 }

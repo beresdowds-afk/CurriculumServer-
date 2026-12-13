@@ -457,7 +457,7 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
     // Determine active plan name
     const planName = studentAgreement?.agreedPlanType === 'custom_hardship_plan' 
       ? 'Principal Approved Hardship Concession Plan'
-      : installmentPolicy.policyName || 'Standard 50-30-20 Termly Installment Plan';
+      : installmentPolicy.policyTitle || 'Standard 50-30-20 Termly Installment Plan';
 
     const tranches = installmentPolicy.tranches || [];
     let runningRequired = 0;

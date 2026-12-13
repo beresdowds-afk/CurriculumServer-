@@ -330,7 +330,7 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
                       {item.changeType === 'footer_edit' ? 'Footer Update Request' : 'Landing Page Update Request'}
                     </span>
                     <p className="text-[11px] text-slate-400">
-                      By {item.submittedByEmail || item.submittedByUserId} ({item.submittedByRole}) ·{' '}
+                      By {item.submittedByEmail} ({item.submittedByRole}) ·{' '}
                       {new Date(item.submittedAt).toLocaleString()}
                     </p>
                   </div>

@@ -16,20 +16,20 @@ function sendRemedialError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
   }
   if (err instanceof AiGatewayError) {
-    sendAiGatewayError(res, err, (req as any).correlationId);
+    sendAiGatewayError(res, err, req.correlationId);
     return;
   }
   res.status(503).json({
     success: false,
     code: 'REMEDIAL_SERVICE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Adaptive remedial service unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -57,7 +57,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialEvidenceRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const policy = await getService().getPolicy(principal, resolveApplicationInstanceIdFromRequest(req));
         res.json({ success: true, policy });
       } catch (err) {
@@ -71,7 +71,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialInterventionsApprove),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const policy = await getService().upsertPolicy(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -90,7 +90,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialEvidenceWrite),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().recordStudentEvidence(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -120,7 +120,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialEvidenceRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const gaps = await getService().listGaps(principal, resolveApplicationInstanceIdFromRequest(req), {
           studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined,
           masteryStatus: typeof req.query.masteryStatus === 'string' ? req.query.masteryStatus : undefined
@@ -137,7 +137,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialInterventionsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const aiCaller = options.buildGatewayCallerFromTenantReq
           ? options.buildGatewayCallerFromTenantReq(req)
@@ -164,7 +164,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialInterventionsApprove),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const decision = body.decision === 'reject' ? 'reject' : 'approve';
         const intervention = await getService().reviewIntervention(principal, {
@@ -187,7 +187,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialInterventionsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const assignment = await getService().assignIntervention(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -207,7 +207,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialAssignmentsComplete),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const assignment = await getService().completeAssignment(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -226,7 +226,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialEvidenceWrite),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().recordReassessment(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -249,7 +249,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialOverrideExecute),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const gap = await getService().overrideMastery(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -269,7 +269,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     options.authorizationMiddleware.requirePermission(PERMISSIONS.remedialEvidenceRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const analytics = await getService().getAnalytics(principal, resolveApplicationInstanceIdFromRequest(req));
         res.json({ success: true, analytics });
       } catch (err) {

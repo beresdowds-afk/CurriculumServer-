@@ -606,8 +606,9 @@ export class HomepageEngineManager {
     let draft = this.drafts.get(instanceId) || null;
 
     if (!draft && published) {
-      draft = JSON.parse(JSON.stringify(published));
-      this.drafts.set(instanceId, draft);
+      const clonedDraft = JSON.parse(JSON.stringify(published)) as HomepageConfiguration;
+      draft = clonedDraft;
+      this.drafts.set(instanceId, clonedDraft);
     }
 
     const instanceVersions = this.versions.filter(v => v.instanceId === instanceId);

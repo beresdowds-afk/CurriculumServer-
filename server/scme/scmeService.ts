@@ -3453,7 +3453,7 @@ export class ScmeService {
     newVersion.activatedAt = activatedIso;
 
     let retiredPreviousVersion = false;
-    let nextCurrentActive: ScmeCredentialVersionRecord | null = currentActive ? { ...currentActive } : null;
+    const nextCurrentActive: ScmeCredentialVersionRecord | null = currentActive ? { ...currentActive } : null;
     if (nextCurrentActive) {
       if (strategy === 'non_overlapping' || input.trigger === 'emergency') {
         nextCurrentActive.status = 'disabled';

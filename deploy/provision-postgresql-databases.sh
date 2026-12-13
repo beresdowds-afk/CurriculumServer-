@@ -8,7 +8,7 @@
 #
 # Modes:
 #   --mode=supabase-postgres (Default) Reconcile non-owner runtime role, schemas,
-#                            pgcrypto/extensions compatibility, migrations 001–081,
+#                            pgcrypto/extensions compatibility, migrations 001–082,
 #                            HMAC context key, anon/authenticated isolation, and
 #                            Forced RLS verification against Supabase PostgreSQL
 #                            ($MIGRATION_DATABASE_URL on port 5432).
@@ -538,6 +538,25 @@ SELECT
       AND c.relrowsecurity = true
       AND c.relforcerowsecurity = true
   ) ||
+  '|institutional_verification_rls=' || (
+    SELECT count(*) FROM pg_tables t
+    JOIN pg_class c ON c.relname = t.tablename
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = t.schemaname
+    WHERE t.schemaname = 'control_plane'
+      AND t.tablename IN (
+        'legal_entities',
+        'school_legal_entity_links',
+        'school_educational_authorizations',
+        'institutional_governance_records',
+        'institutional_verification_transactions',
+        'verification_webhook_events',
+        'institutional_compliance_policies',
+        'representative_kyc_reminders',
+        'institutional_verification_audit_logs'
+      )
+      AND c.relrowsecurity = true
+      AND c.relforcerowsecurity = true
+  ) ||
   '|supabase_api_exposure=' || (
     SELECT count(*)
     FROM pg_roles r
@@ -554,20 +573,22 @@ SELECT
 
   echo "  [VERIFIED] Runtime SQL check: ${verification_output}"
 
-  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|scme_rls=([0-9]+)\|central_audit_rls=([0-9]+)\|supabase_api_exposure=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
+  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|scme_rls=([0-9]+)\|central_audit_rls=([0-9]+)\|institutional_verification_rls=([0-9]+)\|supabase_api_exposure=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
     die "Database verification failed security/schema invariants: ${verification_output}"
   local shared_perms_count="${BASH_REMATCH[1]}"
   local csiime_rls_count="${BASH_REMATCH[2]}"
   local scme_rls_count="${BASH_REMATCH[3]}"
   local central_audit_rls_count="${BASH_REMATCH[4]}"
-  local supabase_api_exposure_count="${BASH_REMATCH[5]}"
-  local migrations_applied_count="${BASH_REMATCH[6]}"
+  local institutional_verification_rls_count="${BASH_REMATCH[5]}"
+  local supabase_api_exposure_count="${BASH_REMATCH[6]}"
+  local migrations_applied_count="${BASH_REMATCH[7]}"
   (( shared_perms_count >= 12 )) || die "Expected >= 12 shared permissions, found ${shared_perms_count}"
   (( csiime_rls_count >= 8 )) || die "Expected >= 8 CS-IIME tables with Forced RLS, found ${csiime_rls_count}"
   (( scme_rls_count >= 14 )) || die "Expected >= 14 CS-SCME tables with Forced RLS, found ${scme_rls_count}"
   (( central_audit_rls_count >= 5 )) || die "Expected >= 5 Central Audit tables with Forced RLS, found ${central_audit_rls_count}"
+  (( institutional_verification_rls_count == 9 )) || die "Expected 9 Migration 082 institutional verification tables with Forced RLS, found ${institutional_verification_rls_count}"
   (( supabase_api_exposure_count == 0 )) || die "Expected 0 Supabase anon/authenticated internal schema USAGE grants, found ${supabase_api_exposure_count}"
-  (( migrations_applied_count >= 81 )) || die "Expected >= 81 applied migrations, found ${migrations_applied_count}"
+  (( migrations_applied_count >= 82 )) || die "Expected >= 82 applied migrations, found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {
@@ -737,7 +758,7 @@ run_gcp_cloudsql_mode() {
   if [[ "$ACTION" == "apply" && "$VERIFY_ONLY" != "true" && "$AUTO_APPROVE" != "true" ]]; then
     echo
     echo "This will provision/reconcile Cloud SQL PostgreSQL 16 (${CLOUD_SQL_INSTANCE}),"
-    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply migrations 001–015,"
+    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply migrations 001–082,"
     echo "and verify restricted runtime role '${RUNTIME_ROLE}'."
     read -r -p "Type exactly 'APPLY POSTGRES PROVISIONING': " confirm
     [[ "$confirm" == "APPLY POSTGRES PROVISIONING" ]] || die "Confirmation failed."

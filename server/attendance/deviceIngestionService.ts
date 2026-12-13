@@ -1369,6 +1369,8 @@ export class AttendanceDeviceIngestionService {
         !['students', 'staff', 'both'].includes(String(input.permittedPopulation))) {
       throw new AttendanceIngestionError('INVALID_DEVICE_REGISTRATION', 'Invalid school attendance device specification.', 400);
     }
+    const normalizedDeviceIdentity = input.deviceIdentity.trim();
+    const normalizedDisplayName = input.displayName?.trim() || normalizedDeviceIdentity;
 
     return withTenantTransaction(this.pool, principal.tenant, async client => {
       const { schoolId } = await resolveAuthorizedSchoolId(
@@ -1413,8 +1415,8 @@ export class AttendanceDeviceIngestionService {
         [
           principal.tenant.tenantId,
           schoolId,
-          input.deviceIdentity.trim(),
-          input.displayName?.trim() || input.deviceIdentity.trim(),
+          normalizedDeviceIdentity,
+          normalizedDisplayName,
           input.deviceType,
           input.modalities,
           resolvedLocationName,

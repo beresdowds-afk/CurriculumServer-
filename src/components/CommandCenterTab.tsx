@@ -165,9 +165,9 @@ export const CommandCenterTab: React.FC<CommandCenterTabProps> = ({
   // Dynamic School Brand Identity
   const schoolName = brandProfile?.schoolName || activeTenant?.schoolName || 'Greenfield Academy';
   const schoolMotto = brandProfile?.motto || 'Excellence. Character. Impact.';
-  const schoolPhone = brandProfile?.contactPhone || activeTenant?.principalPhone || '+234 800 123 4567';
-  const schoolEmail = brandProfile?.contactEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
-  const schoolAddress = brandProfile?.campusAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
+  const schoolPhone = brandProfile?.contact?.primaryPhone || activeTenant?.principalPhone || '+234 800 123 4567';
+  const schoolEmail = brandProfile?.contact?.primaryEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
+  const schoolAddress = brandProfile?.address?.streetAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
 
   // Dynamic greeting based on time of day
   const getGreeting = () => {

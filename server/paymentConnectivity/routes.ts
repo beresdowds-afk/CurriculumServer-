@@ -20,7 +20,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -28,7 +28,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'PAYMENT_CONNECTIVITY_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Payment provider connectivity service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -53,7 +53,7 @@ export function createPaymentConnectivityRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const providers = await service.listProviderAccounts(
           principal,
           typeof req.query.schoolId === 'string' ? req.query.schoolId : undefined
@@ -72,7 +72,7 @@ export function createPaymentConnectivityRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const operations = await service.listProvisioningOperations(
           principal,
           typeof req.query.schoolId === 'string' ? req.query.schoolId : undefined
@@ -91,7 +91,7 @@ export function createPaymentConnectivityRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
         const dispatched = await service.dispatchProvisioningOperation(principal, {
           schoolId: String(req.body?.schoolId || ''),

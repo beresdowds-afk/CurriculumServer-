@@ -134,7 +134,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
       }
       setStatusMessage(`Signed into ${config.branding.schoolName}.`);
       onAuthenticated?.({
-        role: 'role' in response ? response.role : undefined,
+        role: 'role' in response && typeof response.role === 'string' ? response.role : undefined,
         email: email.trim(),
         applicationInstanceId: config.applicationInstanceId
       });

@@ -13,7 +13,7 @@ export interface LogisticsCompletionRouterDependencies {
 }
 
 function actorFrom(req: Request): AuthorizedPrincipal {
-  return (req as any).authorizedPrincipal as AuthorizedPrincipal;
+  return req.authorizedPrincipal as AuthorizedPrincipal;
 }
 
 function bodyText(value: unknown): string {
@@ -25,7 +25,7 @@ function validationFailed(req: Request, res: Response, error: string): void {
     success: false,
     code: 'VALIDATION_FAILED',
     error,
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -52,7 +52,7 @@ function respondLogisticsError(req: Request, res: Response, error: unknown): voi
     success: false,
     code,
     error: known ? error.message : 'The logistics operation could not be completed.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -76,7 +76,7 @@ function respondGpsError(req: Request, res: Response, error: unknown): void {
     error: known && error.code === 'INVALID_INPUT'
       ? 'GPS operation fields are invalid.'
       : 'The configured vehicle telemetry record is unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -99,7 +99,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
         success: false,
         code: 'FORBIDDEN',
         error: 'The required logistics permission is not granted.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     });
@@ -121,7 +121,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           page: req.query.page === undefined ? undefined : Number(req.query.page),
           pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -147,7 +147,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(identityReference ? { identityReference } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -168,7 +168,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           guardianId: req.params.guardianId,
           status
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -195,7 +195,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(endsAt ? { endsAt } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -220,7 +220,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(additionalApprovalRequired !== undefined ? { additionalApprovalRequired } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -236,7 +236,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           page: req.query.page === undefined ? undefined : Number(req.query.page),
           pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -252,7 +252,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           passId: req.params.passId,
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -266,7 +266,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
     async (req: Request, res: Response) => {
       try {
         const data = await repoFor().listGateLocations(actorFrom(req));
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -286,7 +286,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           name: req.body.name,
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -312,7 +312,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(endsAt ? { endsAt } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -328,7 +328,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           page: req.query.page === undefined ? undefined : Number(req.query.page),
           pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -354,7 +354,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(details ? { details } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -368,7 +368,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
     async (req: Request, res: Response) => {
       try {
         const data = await repoFor().evaluateOverdueExeats(actorFrom(req));
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -389,7 +389,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           reason: req.body.reason,
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -406,7 +406,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(typeof req.query.studentId === 'string' ? { studentId: req.query.studentId } : {}),
           ...(typeof req.query.status === 'string' ? { status: req.query.status } : {})
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -433,7 +433,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(dietaryProfileReference ? { dietaryProfileReference } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.status(201).json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -449,7 +449,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           entitlementId: req.params.entitlementId,
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -463,7 +463,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
     async (req: Request, res: Response) => {
       try {
         const data = await gpsFor().listVehicleTelemetry(actorFrom(req), req.params.vehicleId);
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondGpsError(req, res, error);
       }
@@ -476,7 +476,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
     async (req: Request, res: Response) => {
       try {
         const data = await repoFor().listTripPassengers(actorFrom(req), req.params.tripId);
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -497,7 +497,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           ...(req.body?.reason ? { reason: bodyText(req.body.reason) } : {}),
           idempotencyKey: String(req.headers['idempotency-key'] || '')
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -519,7 +519,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           resourceId: req.params.resourceId,
           publicationStatus: status
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -536,7 +536,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           page: req.query.page === undefined ? undefined : Number(req.query.page),
           pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }
@@ -555,7 +555,7 @@ export function createLogisticsCompletionRouter(deps: LogisticsCompletionRouterD
           page: req.query.page === undefined ? undefined : Number(req.query.page),
           pageSize: req.query.pageSize === undefined ? undefined : Number(req.query.pageSize)
         });
-        res.json({ success: true, data, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+        res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
       } catch (error) {
         respondLogisticsError(req, res, error);
       }

@@ -68,8 +68,8 @@ async function main() {
       ok: true,
       replicaId,
       pid: process.pid,
-      tenantId: (req as any).csTameVerifiedTenantId,
-      workloadClass: (req as any).csTameWorkloadClass
+      tenantId: req.csTameVerifiedTenantId,
+      workloadClass: req.csTameWorkloadClass
     });
   });
 
@@ -78,8 +78,8 @@ async function main() {
       ok: true,
       replicaId,
       pid: process.pid,
-      tenantId: (req as any).csTameVerifiedTenantId,
-      workloadClass: (req as any).csTameWorkloadClass
+      tenantId: req.csTameVerifiedTenantId,
+      workloadClass: req.csTameWorkloadClass
     });
   });
 
@@ -88,8 +88,8 @@ async function main() {
       ok: true,
       replicaId,
       pid: process.pid,
-      tenantId: (req as any).csTameVerifiedTenantId,
-      workloadClass: (req as any).csTameWorkloadClass
+      tenantId: req.csTameVerifiedTenantId,
+      workloadClass: req.csTameWorkloadClass
     });
   });
 
@@ -98,8 +98,8 @@ async function main() {
       ok: true,
       replicaId,
       pid: process.pid,
-      tenantId: (req as any).csTameVerifiedTenantId,
-      workloadClass: (req as any).csTameWorkloadClass
+      tenantId: req.csTameVerifiedTenantId,
+      workloadClass: req.csTameWorkloadClass
     });
   });
 
@@ -110,7 +110,7 @@ async function main() {
       ok: true,
       replicaId,
       pid: process.pid,
-      leaseId: (req as any).csTameLeaseId
+      leaseId: req.csTameLeaseId
     });
   });
 

@@ -143,9 +143,9 @@ export const TeacherDashboardTab: React.FC<TeacherDashboardTabProps> = ({
   // Dynamic School Brand & Teacher Identity
   const schoolName = brandProfile?.schoolName || activeTenant?.schoolName || 'Greenfield Academy';
   const schoolMotto = brandProfile?.motto || 'Excellence. Character. Impact.';
-  const schoolPhone = brandProfile?.contactPhone || activeTenant?.principalPhone || '+234 800 123 4567';
-  const schoolEmail = brandProfile?.contactEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
-  const schoolAddress = brandProfile?.campusAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
+  const schoolPhone = brandProfile?.contact?.primaryPhone || activeTenant?.principalPhone || '+234 800 123 4567';
+  const schoolEmail = brandProfile?.contact?.primaryEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
+  const schoolAddress = brandProfile?.address?.streetAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
   
   // Teacher Display Name
   const teacherName = currentUser.role === 'teacher' ? currentUser.name : 'Mr. Daniel Adeyemi';
@@ -1905,8 +1905,8 @@ export const TeacherDashboardTab: React.FC<TeacherDashboardTabProps> = ({
       <TeacherCurriculumViewerModal
         isOpen={isCurriculumViewerOpen}
         onClose={() => setIsCurriculumViewerOpen(false)}
-        assignedSubjects={['General Mathematics', 'Further Mathematics', 'Basic Science & Technology', 'English Language']}
-        teacherName={teacherName}
+        currentUser={currentUser}
+        assignedSubjectNames={['General Mathematics', 'Further Mathematics', 'Basic Science & Technology', 'English Language']}
         onOpenLessonPlanWithTopic={(subject, topic) => {
           setIsCurriculumViewerOpen(false);
           onLaunchLessonModal();

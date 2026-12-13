@@ -1273,7 +1273,7 @@ export class CmagDeliveryEngine {
       // Support both CMAG-sealed envelopes and legacy NotificationService-sealed envelopes cleanly
       let payload: { request: CmagMessageEnvelope['request']; preferredProviderId?: string; failoverProviderId?: string };
       try {
-        payload = openScopePayload('tenant' === 'tenant' ? tenantId : tenantId, claimed.row.id, claimed.row.encrypted_request);
+        payload = openScopePayload(tenantId, claimed.row.id, claimed.row.encrypted_request);
       } catch {
         const legacy = JSON.parse(ServerSecretVault.decrypt(claimed.row.encrypted_request));
         if (legacy?.tenantId !== tenantId || legacy?.id !== claimed.row.id || legacy?.kind !== 'notification') {

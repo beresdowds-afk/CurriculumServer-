@@ -31,11 +31,12 @@ function resolveActor(req: Request): {
   tenantId: string | null;
   isPlatformAdmin: boolean;
 } {
-  const ctx = (req as any).tenantContext || (req as any).user || {};
+  const ctx = req.tenantContext || req.user || {};
   const role = String(ctx.role || 'unknown').toLowerCase();
   const isPlatformAdmin = ['super_admin', 'platform_owner', 'platform_admin', 'finance_controller'].includes(role);
   const actorEmail = String(ctx.email || 'authenticated@curriculumserver.ng');
-  const actorId = String(ctx.userId || ctx.subject || actorEmail);
+  const subject = 'subject' in ctx ? ctx.subject : undefined;
+  const actorId = String(ctx.userId || subject || actorEmail);
   const tenantId = ctx.tenantId ? String(ctx.tenantId) : null;
   return { actorId, actorEmail, role, tenantId, isPlatformAdmin };
 }

@@ -1326,7 +1326,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
 
                       <p className="text-[11px] text-slate-300">{item.summary}</p>
                       <p className="text-[10px] text-slate-400">
-                        Submitted by: <strong className="text-slate-200">{item.submittedByEmail || item.submittedByUserId}</strong> ({item.submittedByRole}) ·{' '}
+                        Submitted by: <strong className="text-slate-200">{item.submittedByEmail}</strong> ({item.submittedByRole}) ·{' '}
                         {new Date(item.submittedAt).toLocaleString()}
                       </p>
 

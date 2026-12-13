@@ -253,7 +253,7 @@ export class ParentWardSecurityHubService {
         );
       }
 
-      const wards = [];
+      const wards: Array<Record<string, unknown>> = [];
       for (const row of wardsRes.rows) {
         let medicalSummary: unknown = { redacted: true, reason: 'can_view_medical_summary=false' };
         if (row.can_view_medical_summary) {

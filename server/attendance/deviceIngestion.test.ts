@@ -817,7 +817,7 @@ test('authenticated HMAC device ingestion classifies events, defends replay/spoo
   const app = express();
   app.use(express.json({
     verify: (req, _res, buf) => {
-      (req as any).rawBody = buf;
+      (req as express.Request).rawBody = buf;
     }
   }));
   app.use('/api/v1', createAttendanceDeviceIngestionRouter({

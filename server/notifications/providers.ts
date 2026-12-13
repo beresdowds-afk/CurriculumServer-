@@ -28,8 +28,16 @@ export interface ProviderReadiness {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const email = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
 const phone = /^\+[1-9]\d{7,14}$/;
+const hasDisallowedControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d) continue;
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+};
 const safeText = (value: unknown, max: number): value is string =>
-  typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
+  typeof value === 'string' && value.trim().length > 0 && value.length <= max && !hasDisallowedControlChar(value);
 const singleLine = (value: unknown, max: number): value is string =>
   safeText(value, max) && !/[\r\n]/.test(value);
 

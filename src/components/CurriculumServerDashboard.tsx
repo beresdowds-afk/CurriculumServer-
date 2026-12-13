@@ -173,7 +173,9 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
     try {
       await customerOnboardingClient.syncFromBackend();
       setUniversalRequests([...customerOnboardingClient.getInstances()]);
-    } catch {}
+    } catch (err) {
+      console.warn('Failed to refresh universal onboarding requests:', err);
+    }
   };
 
   // Webhook Simulator State
@@ -1088,7 +1090,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800/80">
                 <div className="text-[10px] font-mono text-emerald-400 uppercase">Active / Ready</div>
                 <div className="text-xl font-black text-white mt-0.5">
-                  {universalRequests.filter(r => r.provisioningStatus === 'active' || r.provisioningStatus === 'ready_for_activation').length}
+                  {universalRequests.filter(r => r.provisioningStatus === 'active' || r.provisioningStatus === 'activation_ready').length}
                 </div>
                 <div className="text-[10px] text-emerald-400/80">5-Point Verified</div>
               </div>
@@ -1153,9 +1155,9 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                 <option value="all">All Statuses</option>
                 <option value="pending_review">Pending Review (Custom Arch)</option>
                 <option value="payment_pending">Payment Pending</option>
-                <option value="payment_verified">Payment Verified</option>
+                <option value="verified">Payment Verified</option>
                 <option value="provisioning">Provisioning / In Progress</option>
-                <option value="ready_for_activation">Ready for Activation</option>
+                <option value="activation_ready">Ready for Activation</option>
                 <option value="active">Active & Verified</option>
               </select>
             </div>
@@ -1239,7 +1241,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono uppercase border flex items-center gap-1 ${
                             req.provisioningStatus === 'active'
                               ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
-                              : req.provisioningStatus === 'ready_for_activation'
+                              : req.provisioningStatus === 'activation_ready'
                               ? 'bg-teal-950 text-teal-300 border-teal-800'
                               : req.provisioningStatus === 'pending_review'
                               ? 'bg-amber-950 text-amber-300 border-amber-800'
@@ -1327,14 +1329,42 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-300 font-mono text-[11px]">
-                          <div><span className="text-slate-500">APIs:</span> {req.customArchitecture.apiRequirements || 'None specified'}</div>
-                          <div><span className="text-slate-500">Existing Systems:</span> {req.customArchitecture.existingSystems || 'Greenfield'}</div>
-                          <div><span className="text-slate-500">Authentication:</span> {req.customArchitecture.authenticationRequirements || 'Standard OAuth2'}</div>
-                          <div><span className="text-slate-500">Networking:</span> {req.customArchitecture.networkingRequirements || 'Cloud NAT / VPC'}</div>
+                          <div>
+                            <span className="text-slate-500">APIs:</span>{' '}
+                            {req.customArchitecture.apiRequirements
+                              ? `${[
+                                  req.customArchitecture.apiRequirements.restEnabled && 'REST',
+                                  req.customArchitecture.apiRequirements.graphqlEnabled && 'GraphQL',
+                                  req.customArchitecture.apiRequirements.webhooksEnabled && 'Webhooks',
+                                ].filter(Boolean).join(', ') || 'None'} (${req.customArchitecture.apiRequirements.rateLimitTier.replace(/_/g, ' ')})`
+                              : 'None specified'}
+                          </div>
+                          <div>
+                            <span className="text-slate-500">Existing Systems:</span>{' '}
+                            {req.customArchitecture.existingSystems?.length
+                              ? req.customArchitecture.existingSystems.join(', ')
+                              : 'Greenfield'}
+                          </div>
+                          <div>
+                            <span className="text-slate-500">Authentication:</span>{' '}
+                            {req.customArchitecture.authenticationRequirements
+                              ? `${req.customArchitecture.authenticationRequirements.authProvider.replace(/_/g, ' ')}${req.customArchitecture.authenticationRequirements.mfaEnforced ? ' (MFA Enforced)' : ''}`
+                              : 'Standard OAuth2'}
+                          </div>
+                          <div>
+                            <span className="text-slate-500">Networking:</span>{' '}
+                            {req.customArchitecture.networkingRequirements
+                              ? [
+                                  req.customArchitecture.networkingRequirements.vpcPeering && 'VPC Peering',
+                                  req.customArchitecture.networkingRequirements.staticEgressIp && 'Static Egress IP',
+                                  req.customArchitecture.networkingRequirements.cloudArmourDDoS && 'Cloud Armor DDoS',
+                                ].filter(Boolean).join(', ') || 'Standard Cloud Networking'
+                              : 'Cloud NAT / VPC'}
+                          </div>
                         </div>
-                        {req.customArchitecture.adminReviewNotes && (
+                        {(req.customArchitecture.reviewNotes || req.adminReviewNotes) && (
                           <div className="p-2 rounded bg-amber-950/40 border border-amber-800/40 text-[11px] text-amber-200">
-                            <strong>Review Audit:</strong> {req.customArchitecture.adminReviewNotes}
+                            <strong>Review Audit:</strong> {req.customArchitecture.reviewNotes || req.adminReviewNotes}
                           </div>
                         )}
                       </div>
@@ -1385,7 +1415,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                         )}
 
                         {/* 3. Execute Provisioning */}
-                        {(req.provisioningStatus === 'payment_verified' || req.provisioningStatus === 'approved_awaiting_provisioning' || (req.payment?.paymentStatus === 'verified' && req.provisioningStatus !== 'active' && req.provisioningStatus !== 'ready_for_activation')) && (
+                        {(req.provisioningStatus === 'verified' || req.provisioningStatus === 'provisioned' || (req.payment?.paymentStatus === 'verified' && req.provisioningStatus !== 'active' && req.provisioningStatus !== 'activation_ready')) && (
                           <button
                             onClick={() => handleExecuteProvisioning(req)}
                             disabled={isLoading}
@@ -1397,7 +1427,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                         )}
 
                         {/* 4. Subsystem Verification & Activation */}
-                        {req.provisioningStatus === 'ready_for_activation' && (
+                        {req.provisioningStatus === 'activation_ready' && (
                           <button
                             onClick={() => handleActivateInstance(req)}
                             disabled={isLoading}
@@ -1885,22 +1915,46 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800/80">
                   <div className="text-slate-400 text-[10px] uppercase font-bold">API Requirements</div>
-                  <div className="text-slate-200 mt-1">{reviewModalRequest.customArchitecture?.apiRequirements || 'Standard REST APIs'}</div>
+                  <div className="text-slate-200 mt-1">
+                    {reviewModalRequest.customArchitecture?.apiRequirements
+                      ? `${[
+                          reviewModalRequest.customArchitecture.apiRequirements.restEnabled && 'REST',
+                          reviewModalRequest.customArchitecture.apiRequirements.graphqlEnabled && 'GraphQL',
+                          reviewModalRequest.customArchitecture.apiRequirements.webhooksEnabled && 'Webhooks',
+                        ].filter(Boolean).join(', ') || 'None'} (${reviewModalRequest.customArchitecture.apiRequirements.rateLimitTier.replace(/_/g, ' ')})`
+                      : 'Standard REST APIs'}
+                  </div>
                 </div>
 
                 <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800/80">
                   <div className="text-slate-400 text-[10px] uppercase font-bold">Existing Systems</div>
-                  <div className="text-slate-200 mt-1">{reviewModalRequest.customArchitecture?.existingSystems || 'Greenfield'}</div>
+                  <div className="text-slate-200 mt-1">
+                    {reviewModalRequest.customArchitecture?.existingSystems?.length
+                      ? reviewModalRequest.customArchitecture.existingSystems.join(', ')
+                      : 'Greenfield'}
+                  </div>
                 </div>
 
                 <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800/80">
                   <div className="text-slate-400 text-[10px] uppercase font-bold">Authentication</div>
-                  <div className="text-slate-200 mt-1">{reviewModalRequest.customArchitecture?.authenticationRequirements || 'OAuth2 / SAML'}</div>
+                  <div className="text-slate-200 mt-1">
+                    {reviewModalRequest.customArchitecture?.authenticationRequirements
+                      ? `${reviewModalRequest.customArchitecture.authenticationRequirements.authProvider.replace(/_/g, ' ')}${reviewModalRequest.customArchitecture.authenticationRequirements.mfaEnforced ? ' (MFA Enforced)' : ''}`
+                      : 'OAuth2 / SAML'}
+                  </div>
                 </div>
 
                 <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800/80">
                   <div className="text-slate-400 text-[10px] uppercase font-bold">Networking & VPC</div>
-                  <div className="text-slate-200 mt-1">{reviewModalRequest.customArchitecture?.networkingRequirements || 'Cloud NAT / VPC Peering'}</div>
+                  <div className="text-slate-200 mt-1">
+                    {reviewModalRequest.customArchitecture?.networkingRequirements
+                      ? [
+                          reviewModalRequest.customArchitecture.networkingRequirements.vpcPeering && 'VPC Peering',
+                          reviewModalRequest.customArchitecture.networkingRequirements.staticEgressIp && 'Static Egress IP',
+                          reviewModalRequest.customArchitecture.networkingRequirements.cloudArmourDDoS && 'Cloud Armor DDoS',
+                        ].filter(Boolean).join(', ') || 'Standard Cloud Networking'
+                      : 'Cloud NAT / VPC Peering'}
+                  </div>
                 </div>
               </div>
             </div>

@@ -5,17 +5,19 @@ on:
     branches:
       - main
     paths:
-      # Unified Backend source, runtime, and Dockerfile
+      # Unified Backend source, runtime, Dockerfile, and Cloud Run manifest
       - 'server.ts'
       - 'server/**'
       - 'apps/unified-backend/**'
+      - 'deploy/cloud-run/unified-backend-service.yaml'
 
-      # Shared backend dependencies and SQL migrations
+      # Shared backend dependencies, DB runtime/migrations, and static verifier
       - 'packages/**'
-      - 'src/db/migrations/**'
+      - 'src/db/**'
       - 'src/data/**'
       - 'src/services/**'
       - 'src/types.ts'
+      - 'scripts/verify-migrations-static.ts'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
@@ -28,17 +30,19 @@ on:
     branches:
       - main
     paths:
-      # Unified Backend source, runtime, and Dockerfile
+      # Unified Backend source, runtime, Dockerfile, and Cloud Run manifest
       - 'server.ts'
       - 'server/**'
       - 'apps/unified-backend/**'
+      - 'deploy/cloud-run/unified-backend-service.yaml'
 
-      # Shared backend dependencies and SQL migrations
+      # Shared backend dependencies, DB runtime/migrations, and static verifier
       - 'packages/**'
-      - 'src/db/migrations/**'
+      - 'src/db/**'
       - 'src/data/**'
       - 'src/services/**'
       - 'src/types.ts'
+      - 'scripts/verify-migrations-static.ts'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
@@ -118,13 +122,18 @@ jobs:
             server/p3SecurityIntegrity.test.ts \
             server/ai/*.test.ts \
             server/authorization/*.test.ts \
+            server/billing/*.test.ts \
             server/capabilities/*.test.ts \
             server/cfipre/*.test.ts \
+            server/commercial/*.test.ts \
             server/csiime/*.test.ts \
             server/cstame/*.test.ts \
-            server/db/migrations.test.ts \
-            server/db/readiness.test.ts \
+            server/db/*.test.ts \
+            server/dr/*.test.ts \
+            server/scme/*.test.ts \
+            server/security/*.test.ts \
             server/sharedServices/*.test.ts \
+            server/verification/*.test.ts \
             server/tenantTokenService.test.ts \
             server/schoolProvisioning.test.ts | tee artifacts/unified-backend/backend-tests.log
 
@@ -141,16 +150,62 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PORT=18080 NODE_ENV=production UNIFIED_BACKEND_API_ONLY=true BUILD_COMMIT_SHA="${GITHUB_SHA}" \
-            node dist/server.cjs >/tmp/backend-smoke.log 2>&1 &
+          KMS_KEY_VERSION="projects/${PROJECT_ID}/locations/${REGION}/keyRings/curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer/cryptoKeyVersions/1"
+          SHIM_PATH="/tmp/ci-kms-smoke-shim.cjs"
+          KMS_KEY_VERSION="${KMS_KEY_VERSION}" SHIM_PATH="${SHIM_PATH}" node -e "
+            const crypto = require('node:crypto');
+            const fs = require('node:fs');
+            const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+            const kmsKeyVersion = process.env.KMS_KEY_VERSION;
+            const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+            const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+            fs.writeFileSync(process.env.SHIM_PATH, [
+              \"'use strict';\",
+              \"const crypto = require('node:crypto');\",
+              \"const origFetch = globalThis.fetch;\",
+              'const KMS_KEY_VERSION = ' + JSON.stringify(kmsKeyVersion) + ';',
+              'const PUBLIC_KEY_PEM = ' + JSON.stringify(publicKeyPem) + ';',
+              'const PRIVATE_KEY_PEM = ' + JSON.stringify(privateKeyPem) + ';',
+              'globalThis.fetch = async function patchedFetch(input, init) {',
+              \"  const url = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : input.url);\",
+              \"  if (url.startsWith('http://metadata.google.internal/')) {\",
+              \"    return new Response(JSON.stringify({ access_token: 'ci-smoke-kms-token', expires_in: 3600 }), { status: 200, headers: { 'Content-Type': 'application/json' } });\",
+              '  }',
+              \"  if (url === 'https://cloudkms.googleapis.com/v1/' + KMS_KEY_VERSION + '/publicKey') {\",
+              \"    return new Response(JSON.stringify({ pem: PUBLIC_KEY_PEM, algorithm: 'EC_SIGN_P256_SHA256', name: KMS_KEY_VERSION }), { status: 200, headers: { 'Content-Type': 'application/json' } });\",
+              '  }',
+              \"  if (url === 'https://cloudkms.googleapis.com/v1/' + KMS_KEY_VERSION + ':asymmetricSign') {\",
+              \"    const parsed = JSON.parse(String(init && init.body ? init.body : '{}'));\",
+              \"    const digest = Buffer.from(parsed.digest.sha256, 'base64');\",
+              \"    const sig = crypto.sign('sha256', digest, { key: PRIVATE_KEY_PEM, dsaEncoding: 'der' });\",
+              \"    return new Response(JSON.stringify({ signature: sig.toString('base64'), name: KMS_KEY_VERSION }), { status: 200, headers: { 'Content-Type': 'application/json' } });\",
+              '  }',
+              '  return origFetch(input, init);',
+              '};'
+            ].join('\n'), 'utf8');
+          "
+          PORT=18080 NODE_ENV=production UNIFIED_BACKEND_API_ONLY=true \
+            BUILD_COMMIT_SHA="${GITHUB_SHA}" \
+            K_SERVICE="unified-backend" \
+            CMAG_WORKER_DISABLED="true" \
+            DATABASE_URL="" \
+            AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION="${KMS_KEY_VERSION}" \
+            node --require "${SHIM_PATH}" dist/server.cjs >/tmp/backend-smoke.log 2>&1 &
           SERVER_PID="$!"
-          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -f "${SHIM_PATH}"' EXIT
+          READY="false"
           for _ in $(seq 1 20); do
             if curl -sf "http://127.0.0.1:18080/healthz" >/tmp/smoke-healthz.json; then
+              READY="true"
               break
             fi
             sleep 0.5
           done
+          if [[ "${READY}" != "true" ]]; then
+            echo "::error::Compiled unified-backend failed to answer /healthz during API-only smoke test."
+            cat /tmp/backend-smoke.log || true
+            exit 1
+          fi
           grep -q '"status":"alive"' /tmp/smoke-healthz.json
           grep -q '"runtime":"unified-backend"' /tmp/smoke-healthz.json
           grep -q "\"commitSha\":\"${GITHUB_SHA}\"" /tmp/smoke-healthz.json

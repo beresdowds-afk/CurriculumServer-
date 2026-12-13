@@ -16,11 +16,14 @@ export interface MigrationFile {
   sql: string;
 }
 
+export type MigrationStatusValue = 'pending' | 'applied' | 'failed' | 'checksum_mismatch';
+
 export interface MigrationStatus {
   version: number;
   name: string;
-  status: 'pending' | 'applied' | 'failed';
+  status: MigrationStatusValue;
   checksum: string;
+  recordedChecksum?: string;
 }
 
 function orderMigrations<T extends { version: number }>(migrations: T[]): T[] {
@@ -36,10 +39,11 @@ function orderMigrations<T extends { version: number }>(migrations: T[]): T[] {
 export async function discoverMigrations(directory: string): Promise<MigrationFile[]> {
   const { readdir } = await import('node:fs/promises');
   const entries = orderMigrations((await readdir(directory, { withFileTypes: true }))
-    .filter(entry => entry.isFile() && MIGRATION_PATTERN.test(entry.name))
-    .map(entry => {
-      const match = MIGRATION_PATTERN.exec(entry.name)!;
-      return { version: Number(match[1]), name: entry.name, filePath: path.join(directory, entry.name) };
+    .filter(entry => entry.isFile())
+    .flatMap(entry => {
+      const match = MIGRATION_PATTERN.exec(entry.name);
+      if (!match) return [];
+      return [{ version: Number(match[1]), name: entry.name, filePath: path.join(directory, entry.name) }];
     }));
   return Promise.all(entries.map(async entry => {
     const sql = await readFile(entry.filePath, 'utf8');
@@ -218,27 +222,100 @@ export async function inspectMigrationIntegrity(
   };
 }
 
+export interface InspectMigrationsOptions {
+  reportChecksumMismatch?: boolean;
+}
+
 export async function inspectMigrations(
   pool: DatabasePool,
-  migrations: MigrationFile[]
+  migrations: MigrationFile[],
+  options: InspectMigrationsOptions = {}
 ): Promise<MigrationStatus[]> {
   const ordered = orderMigrations(migrations);
   const historyExists = await pool.query<{ exists: boolean }>(
     `SELECT to_regclass('${HISTORY_TABLE}') IS NOT NULL AS exists`
   );
-  const history = historyExists.rows[0]?.exists ? await readHistory(pool) : new Map();
+  const history = historyExists.rows[0]?.exists ? await readHistory(pool) : new Map<number, { checksum: string; status: string }>();
   return ordered.map(migration => {
     const applied = history.get(migration.version);
-    if (applied?.status === 'applied' && applied.checksum !== migration.checksum) {
-      throw new DatabaseFailure('migration', `Checksum mismatch for applied migration ${migration.name}.`);
+    if (!applied) {
+      return {
+        version: migration.version,
+        name: migration.name,
+        status: 'pending',
+        checksum: migration.checksum
+      };
     }
-    return {
-      version: migration.version,
-      name: migration.name,
-      status: applied?.status === 'applied' ? 'applied' : applied?.status === 'failed' ? 'failed' : 'pending',
-      checksum: migration.checksum
-    };
+
+    if (applied.status === 'applied') {
+      if (applied.checksum !== migration.checksum) {
+        if (options.reportChecksumMismatch) {
+          return {
+            version: migration.version,
+            name: migration.name,
+            status: 'checksum_mismatch',
+            checksum: migration.checksum,
+            recordedChecksum: applied.checksum
+          };
+        }
+        throw new DatabaseFailure('migration', `Checksum mismatch for applied migration ${migration.name}.`);
+      }
+      return {
+        version: migration.version,
+        name: migration.name,
+        status: 'applied',
+        checksum: migration.checksum
+      };
+    }
+
+    if (applied.status === 'failed') {
+      return {
+        version: migration.version,
+        name: migration.name,
+        status: 'failed',
+        checksum: migration.checksum
+      };
+    }
+
+    if (applied.status === 'running' || applied.status === 'pending') {
+      return {
+        version: migration.version,
+        name: migration.name,
+        status: 'pending',
+        checksum: migration.checksum
+      };
+    }
+
+    throw new DatabaseFailure(
+      'migration',
+      `Unsupported migration history status '${String(applied.status)}' for migration ${migration.name}.`
+    );
   });
+}
+
+function preflightMigrationHistory(
+  ordered: readonly MigrationFile[],
+  history: ReadonlyMap<number, { checksum: string; status: string }>
+): void {
+  for (const migration of ordered) {
+    const recorded = history.get(migration.version);
+    if (!recorded) {
+      continue;
+    }
+    if (recorded.status === 'applied') {
+      if (recorded.checksum !== migration.checksum) {
+        throw new DatabaseFailure('migration', `Checksum mismatch for applied migration ${migration.name}.`);
+      }
+      continue;
+    }
+    if (recorded.status === 'failed' || recorded.status === 'running' || recorded.status === 'pending') {
+      continue;
+    }
+    throw new DatabaseFailure(
+      'migration',
+      `Unsupported migration history status '${String(recorded.status)}' for migration ${migration.name}.`
+    );
+  }
 }
 
 export async function applyMigrations(
@@ -254,7 +331,8 @@ export async function applyMigrations(
     await lockClient.query('SELECT pg_advisory_lock($1)', [ADVISORY_LOCK_KEY]);
     locked = true;
     await ensureHistoryTable(pool);
-    let history = await readHistory(pool);
+    const history = await readHistory(pool);
+    preflightMigrationHistory(ordered, history);
     for (const migration of ordered) {
       const applied = history.get(migration.version);
       if (applied?.status === 'applied') {

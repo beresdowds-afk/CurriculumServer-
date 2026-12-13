@@ -45,7 +45,9 @@ export class ProductionHardeningEngine {
       const dataDir = path.dirname(IDEMPOTENCY_STORE_FILE);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(IDEMPOTENCY_STORE_FILE, JSON.stringify(this.idempotencyStore, null, 2), 'utf8');
-    } catch {}
+    } catch {
+      // Best-effort local disk persistence; in-memory idempotency store remains authoritative
+    }
   }
 
   /**

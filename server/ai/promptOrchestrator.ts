@@ -17,7 +17,7 @@ const INJECTION_PATTERNS = [
 
 export function sanitizeTextInput(value: unknown, maxLen = 4000): string {
   if (typeof value !== 'string') return '';
-  const trimmed = value.replace(/\u0000/g, '').trim();
+  const trimmed = value.split('\u0000').join('').trim();
   if (trimmed.length > maxLen) {
     return trimmed.slice(0, maxLen);
   }

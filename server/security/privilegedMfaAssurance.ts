@@ -737,7 +737,7 @@ export function createPrivilegedMfaMiddleware(
   return (req: Request, res: Response, next: NextFunction): void => {
     const verifier = getVerifier();
     const actorEmail =
-      String((req as any).tenantContext?.email || (req as any).trustedTenantContext?.email || '').trim().toLowerCase();
+      String(req.tenantContext?.email || req.trustedTenantContext?.email || '').trim().toLowerCase();
 
     const headerAssertion = typeof req.headers['x-privileged-mfa-assertion'] === 'string'
       ? req.headers['x-privileged-mfa-assertion'].trim()
@@ -770,7 +770,7 @@ export function createPrivilegedMfaMiddleware(
         success: false,
         code: 'MFA_CLIENT_BOOLEAN_REJECTED',
         error: 'Client-supplied MFA flags are not accepted. Supply a cryptographically verified IdP MFA assertion.',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -791,13 +791,13 @@ export function createPrivilegedMfaMiddleware(
         operationClass,
         requiredAssuranceLevel: PRIVILEGED_MFA_OPERATION_POLICY[operationClass].minimumAssuranceLevel,
         ...(result.achievedLevel ? { achievedAssuranceLevel: result.achievedLevel } : {}),
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
 
-    (req as any).privilegedMfaEvidence = Object.freeze(result.evidence);
+    req.privilegedMfaEvidence = Object.freeze(result.evidence);
     next();
   };
 }

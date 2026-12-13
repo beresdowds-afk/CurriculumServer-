@@ -22,6 +22,10 @@ A school instance remains `INACTIVE_FAILED` (`active: false`) until ALL conditio
 3. Cross-school session & tenant isolation verified.
 4. Local memberships and RBAC verified.
 5. Central IAM signed ownership assertion verified and not revoked.
-6. Proprietor local activation completed.
+6. Institutional verification completed (verified legal entity + separate educational operating authorization + verified representative authority) OR legacy proprietor local activation completed. Deferred individual Prembly KYC (6-calendar-month grace period) MUST NOT block CFIPRE provisioning or activation.
 7. Principal and ICT administrator authority relationships verified.
 8. Database Forced-RLS, tenant storage, migrations, and feature acceptance verified.
+
+## 4. Institutional Legal Verification & Deferred Individual KYC
+- See `docs/architecture/INSTITUTIONAL_LEGAL_VERIFICATION_AND_PREMBLY_KYC.md` for the governing institutional verification model (CAC via Prembly or controlled manual verification for government/non-CAC entities, separate Ministry of Education authorization, multi-governance representative authority without mandatory individual proprietor, and deferred 6-calendar-month individual KYC).
+

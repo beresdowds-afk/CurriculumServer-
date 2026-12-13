@@ -27,8 +27,6 @@ export const SchemeOfWorkModal: React.FC<SchemeOfWorkModalProps> = ({
   onClose,
   initialSubject,
 }) => {
-  if (!isOpen) return null;
-
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     initialSubject?.id || NERDC_SUBJECTS_DATABASE[0].id
   );
@@ -96,13 +94,13 @@ WEEKS: 12 Weeks
 ${schemeData.weeks
   .map(
     (w) => `
-Week ${w.week}: ${w.topic}
+Week ${w.weekNumber}: ${w.topic}
 Sub-Topics: ${w.subTopics.join(', ')}
-Objectives: ${w.objectives.join('; ')}
-Teacher Activity: ${w.teacherActivities}
-Student Activity: ${w.studentActivities}
-Teaching Materials: ${w.materials.join(', ')}
-Evaluation: ${w.evaluation}
+Objectives: ${w.learningObjectives.join('; ')}
+Teacher Activity: ${Array.isArray(w.teacherActivities) ? w.teacherActivities.join('; ') : w.teacherActivities}
+Student Activity: ${Array.isArray(w.studentActivities) ? w.studentActivities.join('; ') : w.studentActivities}
+Teaching Materials: ${w.teachingAids.join(', ')}
+Evaluation: ${Array.isArray(w.evaluationGuide) ? w.evaluationGuide.join('; ') : w.evaluationGuide}
 ---------------------------------------------------`
   )
   .join('\n')}
@@ -111,6 +109,8 @@ Evaluation: ${w.evaluation}
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
@@ -277,17 +277,17 @@ Evaluation: ${w.evaluation}
                   <tbody className="divide-y divide-slate-800 bg-slate-900/80">
                     {schemeData.weeks.map((item) => (
                       <tr
-                        key={item.week}
+                        key={item.weekNumber}
                         className={`hover:bg-slate-850 transition-colors ${
-                          item.week === 6 || item.week === 7
+                          item.weekNumber === 6 || item.weekNumber === 7
                             ? 'bg-amber-950/20'
-                            : item.week === 12
+                            : item.weekNumber === 12
                             ? 'bg-blue-950/20'
                             : ''
                         }`}
                       >
                         <td className="p-2.5 text-center font-bold text-blue-400 align-top">
-                          Wk {item.week}
+                          Wk {item.weekNumber}
                         </td>
                         <td className="p-2.5 font-semibold text-slate-100 align-top">
                           {item.topic}
@@ -303,20 +303,20 @@ Evaluation: ${w.evaluation}
                         </td>
                         <td className="p-2.5 text-slate-300 align-top space-y-1">
                           <div className="font-medium text-emerald-300">
-                            <strong>Objectives:</strong> {item.objectives.join('; ')}
+                            <strong>Objectives:</strong> {item.learningObjectives.join('; ')}
                           </div>
                           <div className="text-slate-400">
-                            <strong>Teacher:</strong> {item.teacherActivities}
+                            <strong>Teacher:</strong> {Array.isArray(item.teacherActivities) ? item.teacherActivities.join('; ') : item.teacherActivities}
                           </div>
                           <div className="text-slate-400">
-                            <strong>Students:</strong> {item.studentActivities}
+                            <strong>Students:</strong> {Array.isArray(item.studentActivities) ? item.studentActivities.join('; ') : item.studentActivities}
                           </div>
                         </td>
                         <td className="p-2.5 text-slate-300 align-top">
-                          {item.materials.join(', ')}
+                          {item.teachingAids.join(', ')}
                         </td>
                         <td className="p-2.5 text-slate-400 align-top font-medium">
-                          {item.evaluation}
+                          {Array.isArray(item.evaluationGuide) ? item.evaluationGuide.join('; ') : item.evaluationGuide}
                         </td>
                       </tr>
                     ))}

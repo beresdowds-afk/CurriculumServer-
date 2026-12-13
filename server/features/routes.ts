@@ -25,7 +25,7 @@ function sendFeatureError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -34,7 +34,7 @@ function sendFeatureError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'FEATURE_LIFECYCLE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Feature lifecycle service unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -73,7 +73,7 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           return;
         }
         const service = new FeatureLifecycleService(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const features = await service.listInstanceFeatures(principal, req.params.applicationInstanceId);
         res.json({ success: true, features });
       } catch (err) {
@@ -103,7 +103,7 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           featureIdFilter = rawFeatureId;
         }
         const service = new FeatureLifecycleService(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const events = await service.listFeatureEvents(
           principal,
           req.params.applicationInstanceId,
@@ -127,7 +127,7 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           return;
         }
         const service = new FeatureLifecycleService(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, unknown>;
         const record = await service.transitionFeature(principal, {
           applicationInstanceId: req.params.applicationInstanceId,
@@ -157,7 +157,7 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           return;
         }
         const service = new FeatureLifecycleService(pool);
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, unknown>;
         const selectedFeatures = Array.isArray(body.selectedFeatures) ? body.selectedFeatures.map(String) : [];
         if (selectedFeatures.some(f => !isReusableFeatureId(f))) {

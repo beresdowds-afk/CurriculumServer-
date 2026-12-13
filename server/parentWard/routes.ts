@@ -12,7 +12,7 @@ function sendParentWardError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -21,7 +21,7 @@ function sendParentWardError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'PARENT_WARD_SERVICE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Parent-Ward Security Hub unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -47,7 +47,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubWardsRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const wardStudentId = typeof req.query.studentId === 'string' && req.query.studentId.trim()
           ? req.query.studentId.trim()
           : undefined;
@@ -67,7 +67,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubGuardiansBind),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const binding = await getService().bindGuardianIdentity(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -88,7 +88,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubGuardiansBind),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await getService().revokeGuardianIdentityBinding(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           bindingId: req.params.bindingId
@@ -105,7 +105,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubPermissionsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const m = (body.matrix || body) as Record<string, unknown>;
         const record = await getService().upsertWardPermissions(principal, {
@@ -138,7 +138,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubPickupPassesIssue),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const delegate = await getService().registerAuthorizedPickupDelegate(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -164,7 +164,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubPickupPassesIssue),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
@@ -194,7 +194,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubPickupPassesRevoke),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const result = await getService().revokePickupPass(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           passId: req.params.passId
@@ -211,7 +211,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubGateVerify),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().redeemPickupPassAtGate(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -232,7 +232,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     options.authorizationMiddleware.requirePermission(PERMISSIONS.parentHubEmergencyReleaseExecute),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const release = await getService().executeEmergencyRelease(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),

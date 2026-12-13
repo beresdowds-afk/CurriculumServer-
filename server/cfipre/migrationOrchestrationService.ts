@@ -24,8 +24,10 @@ import {
   applyMigrations,
   discoverMigrations,
   inspectMigrations,
+  type InspectMigrationsOptions,
   type MigrationFile,
-  type MigrationStatus
+  type MigrationStatus,
+  type MigrationStatusValue
 } from '../db/migrations';
 import type { DatabasePool } from '../db/postgres';
 import {
@@ -34,12 +36,50 @@ import {
   resolveCfipreFeatureIdentifier
 } from './canonical15FeatureManifest';
 
+export const VALID_MIGRATION_STATUSES: readonly MigrationStatusValue[] = [
+  'pending',
+  'applied',
+  'failed',
+  'checksum_mismatch'
+] as const;
+
+export function isValidMigrationStatus(value: unknown): value is MigrationStatusValue {
+  return (
+    value === 'pending' ||
+    value === 'applied' ||
+    value === 'failed' ||
+    value === 'checksum_mismatch'
+  );
+}
+
+export function isValidMigrationStatusTransition(
+  previous: MigrationStatusValue,
+  next: MigrationStatusValue
+): boolean {
+  if (next === 'checksum_mismatch') {
+    return false;
+  }
+  switch (previous) {
+    case 'applied':
+      return next === 'applied';
+    case 'pending':
+      return next === 'pending' || next === 'applied' || next === 'failed';
+    case 'failed':
+      return next === 'failed' || next === 'applied';
+    case 'checksum_mismatch':
+      return false;
+    default:
+      return false;
+  }
+}
+
 export class MigrationOrchestrationError extends Error {
   constructor(
     public readonly code:
       | 'MIGRATION_TARGET_UNCONFIGURED'
       | 'MIGRATION_TARGET_MISMATCH'
       | 'MIGRATION_CHECKSUM_MISMATCH'
+      | 'MIGRATION_STATUS_INVALID'
       | 'MIGRATION_DUPLICATE_VERSION'
       | 'MIGRATION_EXECUTION_FAILED'
       | 'MIGRATION_EXECUTION_NOT_FOUND'
@@ -50,6 +90,38 @@ export class MigrationOrchestrationError extends Error {
     super(message);
     this.name = 'MigrationOrchestrationError';
   }
+}
+
+function validateInspectedMigrationStatuses(
+  migrations: readonly MigrationFile[],
+  statuses: readonly MigrationStatus[],
+  requireAllPresent: boolean
+): MigrationStatus[] {
+  const byVersion = new Map<number, MigrationStatus>();
+  for (const statusRow of statuses) {
+    if (!statusRow || typeof statusRow.version !== 'number' || !isValidMigrationStatus(statusRow.status)) {
+      throw new MigrationOrchestrationError(
+        'MIGRATION_STATUS_INVALID',
+        `Unsupported migration status '${String(statusRow?.status)}' reported for migration ${String(statusRow?.version ?? 'unknown')}.`,
+        409
+      );
+    }
+    byVersion.set(statusRow.version, statusRow);
+  }
+
+  if (requireAllPresent) {
+    for (const migration of migrations) {
+      if (!byVersion.has(migration.version)) {
+        throw new MigrationOrchestrationError(
+          'MIGRATION_STATUS_INVALID',
+          `Missing migration verification status for migration ${migration.version} (${migration.name}).`,
+          409
+        );
+      }
+    }
+  }
+
+  return [...statuses];
 }
 
 export const APPROVED_MIGRATION_WORKER_IDENTITIES: readonly string[] = [
@@ -109,7 +181,7 @@ export function resolveMigrationDatabaseTarget(
     };
   }
 
-  const sourceEnvVar: 'MIGRATION_DATABASE_URL' = 'MIGRATION_DATABASE_URL';
+  const sourceEnvVar = 'MIGRATION_DATABASE_URL' as const;
   const connectionString = migrationUrl;
   const targetIdentifier = sanitizeDatabaseTargetIdentifier(connectionString);
 
@@ -174,14 +246,16 @@ export function computeRequiredMigrationsForFeatures(
     const def = getCfipre15Feature(res.canonicalFeatureId);
     if (!def) continue;
     for (const v of def.migrationVersions) {
-      if (!map.has(v)) map.set(v, new Set());
-      map.get(v)!.add(def.featureId);
+      const featureSet = map.get(v) ?? new Set<string>();
+      featureSet.add(def.featureId);
+      map.set(v, featureSet);
     }
     if (res.childCapabilityId) {
       const sub = getCampusLogisticsSubCapability(res.childCapabilityId);
       for (const v of sub?.migrationVersions ?? []) {
-        if (!map.has(v)) map.set(v, new Set());
-        map.get(v)!.add(`campus_logistics:${res.childCapabilityId}`);
+        const subSet = map.get(v) ?? new Set<string>();
+        subSet.add(`campus_logistics:${res.childCapabilityId}`);
+        map.set(v, subSet);
       }
     }
   }
@@ -223,11 +297,40 @@ export async function verifyTenantForcedRls(pool: DatabasePool): Promise<VerifyR
   };
 }
 
+export interface MigrationOrchestrationDependencies {
+  readonly inspectMigrationsFn?: (
+    pool: DatabasePool,
+    migrations: MigrationFile[],
+    options?: InspectMigrationsOptions
+  ) => Promise<MigrationStatus[]>;
+  readonly applyMigrationsFn?: (
+    pool: DatabasePool,
+    migrations: MigrationFile[],
+    options?: { dryRun?: boolean }
+  ) => Promise<MigrationStatus[]>;
+}
+
 export class CfipreMigrationOrchestrationService {
   private readonly executions = new Map<string, CfipreMigrationExecutionRecord>();
   private readonly plans = new Map<string, CfipreMigrationPlan>();
+  private readonly inspectMigrationsFn: (
+    pool: DatabasePool,
+    migrations: MigrationFile[],
+    options?: InspectMigrationsOptions
+  ) => Promise<MigrationStatus[]>;
+  private readonly applyMigrationsFn: (
+    pool: DatabasePool,
+    migrations: MigrationFile[],
+    options?: { dryRun?: boolean }
+  ) => Promise<MigrationStatus[]>;
 
-  constructor(private readonly migrationsDirectory = path.join(process.cwd(), 'src/db/migrations')) {}
+  constructor(
+    private readonly migrationsDirectory = path.join(process.cwd(), 'src/db/migrations'),
+    dependencies?: MigrationOrchestrationDependencies
+  ) {
+    this.inspectMigrationsFn = dependencies?.inspectMigrationsFn ?? inspectMigrations;
+    this.applyMigrationsFn = dependencies?.applyMigrationsFn ?? applyMigrations;
+  }
 
   getExecution(executionId: string): CfipreMigrationExecutionRecord | undefined {
     return this.executions.get(executionId);
@@ -259,14 +362,16 @@ export class CfipreMigrationOrchestrationService {
       ? [...options.migrations]
       : await discoverMigrations(options?.customDir ?? this.migrationsDirectory);
 
-    const statuses: MigrationStatus[] = pool
-      ? await inspectMigrations(pool, migrations)
+    const rawStatuses: MigrationStatus[] = pool
+      ? await this.inspectMigrationsFn(pool, migrations, { reportChecksumMismatch: true })
       : migrations.map(m => ({
           version: m.version,
           name: m.name,
           status: 'pending' as const,
           checksum: m.checksum
         }));
+
+    const statuses = validateInspectedMigrationStatuses(migrations, rawStatuses, Boolean(pool));
 
     return {
       target: {
@@ -278,7 +383,7 @@ export class CfipreMigrationOrchestrationService {
       },
       totalDiscovered: migrations.length,
       statuses,
-      checksumMismatches: statuses.filter(s => String(s.status) === 'checksum_mismatch')
+      checksumMismatches: statuses.filter(s => s.status === 'checksum_mismatch')
     };
   }
 
@@ -304,8 +409,8 @@ export class CfipreMigrationOrchestrationService {
       : await discoverMigrations(input.customDir ?? this.migrationsDirectory);
 
     const featureMap = computeRequiredMigrationsForFeatures(input.requestedFeatures);
-    const statuses = input.pool
-      ? await inspectMigrations(input.pool, migrations)
+    const rawStatuses = input.pool
+      ? await this.inspectMigrationsFn(input.pool, migrations, { reportChecksumMismatch: true })
       : migrations.map(m => ({
           version: m.version,
           name: m.name,
@@ -313,17 +418,25 @@ export class CfipreMigrationOrchestrationService {
           checksum: m.checksum
         }));
 
+    const statuses = validateInspectedMigrationStatuses(migrations, rawStatuses, Boolean(input.pool));
     const statusByVersion = new Map(statuses.map(s => [s.version, s]));
     const orderedMigrations: CfipreMigrationPlanItem[] = [...migrations]
       .sort((a, b) => a.version - b.version)
       .map(m => {
         const st = statusByVersion.get(m.version);
+        if (!st) {
+          throw new MigrationOrchestrationError(
+            'MIGRATION_STATUS_INVALID',
+            `Missing migration verification status for migration ${m.version} (${m.name}).`,
+            409
+          );
+        }
         return {
           version: m.version,
           name: m.name,
           checksum: m.checksum,
           requiredByFeatures: [...(featureMap.get(m.version) ?? ['platform_repository_suite'])],
-          currentStatus: st?.status ?? 'pending'
+          currentStatus: st.status
         };
       });
 
@@ -349,7 +462,9 @@ export class CfipreMigrationOrchestrationService {
       requestedFeatures: [...input.requestedFeatures],
       totalDiscoveredMigrations: migrations.length,
       orderedMigrations,
-      pendingMigrations: orderedMigrations.filter(m => m.currentStatus !== 'applied'),
+      pendingMigrations: orderedMigrations.filter(
+        m => m.currentStatus === 'pending' || m.currentStatus === 'failed'
+      ),
       checksumMismatches,
       valid: errors.length === 0,
       errors
@@ -416,6 +531,8 @@ export class CfipreMigrationOrchestrationService {
     const startedAt = new Date().toISOString();
 
     if (plan.checksumMismatches.length > 0) {
+      const firstMismatch = plan.checksumMismatches[0];
+      const mismatchMessage = `Checksum mismatch on migration ${firstMismatch.version}.`;
       const blocked: CfipreMigrationExecutionRecord = {
         executionId,
         planId: plan.planId,
@@ -427,15 +544,15 @@ export class CfipreMigrationOrchestrationService {
         status: 'blocked',
         appliedVersions: [],
         skippedVersions: [],
-        failedVersion: plan.checksumMismatches[0].version,
+        failedVersion: firstMismatch.version,
         rlsVerified: false,
         forcedRlsVerified: false,
-        error: `Checksum mismatch on migration ${plan.checksumMismatches[0].version}.`,
+        error: mismatchMessage,
         startedAt,
         completedAt: new Date().toISOString()
       };
       this.executions.set(executionId, blocked);
-      throw new MigrationOrchestrationError('MIGRATION_CHECKSUM_MISMATCH', blocked.error!, 409);
+      throw new MigrationOrchestrationError('MIGRATION_CHECKSUM_MISMATCH', mismatchMessage, 409);
     }
 
     // Dry-run: guaranteed zero SQL writes!
@@ -463,12 +580,42 @@ export class CfipreMigrationOrchestrationService {
     }
 
     // Apply via the SINGLE authoritative PostgreSQL migration engine (server/db/migrations.ts)
+    const previousStatusByVersion = new Map(
+      plan.orderedMigrations.map(m => [m.version, m.currentStatus])
+    );
     const previouslyApplied = new Set(
       plan.orderedMigrations.filter(m => m.currentStatus === 'applied').map(m => m.version)
     );
 
     try {
-      const postStatuses = await applyMigrations(input.pool, migrations);
+      const rawPostStatuses = await this.applyMigrationsFn(input.pool, migrations);
+      const postStatuses = validateInspectedMigrationStatuses(migrations, rawPostStatuses, true);
+
+      for (const post of postStatuses) {
+        const previous = previousStatusByVersion.get(post.version);
+        if (post.status === 'checksum_mismatch') {
+          throw new MigrationOrchestrationError(
+            'MIGRATION_CHECKSUM_MISMATCH',
+            `Post-execution verification detected checksum mismatch for migration ${post.version} (${post.name}).`,
+            409
+          );
+        }
+        if (previous && !isValidMigrationStatusTransition(previous, post.status)) {
+          throw new MigrationOrchestrationError(
+            'MIGRATION_STATUS_INVALID',
+            `Invalid migration status transition for migration ${post.version}: '${previous}' -> '${post.status}'.`,
+            409
+          );
+        }
+        if (post.status !== 'applied') {
+          throw new MigrationOrchestrationError(
+            'MIGRATION_EXECUTION_FAILED',
+            `Post-execution verification failed: migration ${post.version} (${post.name}) ended with status '${post.status}'.`,
+            500
+          );
+        }
+      }
+
       const newlyApplied = postStatuses
         .filter(s => s.status === 'applied' && !previouslyApplied.has(s.version))
         .map(s => s.version);
@@ -505,8 +652,13 @@ export class CfipreMigrationOrchestrationService {
       this.executions.set(executionId, record);
       return record;
     } catch (err: unknown) {
-      const postInspect = await inspectMigrations(input.pool, migrations).catch(() => []);
-      const failedRow = postInspect.find(s => s.status === 'failed' || s.status === 'checksum_mismatch');
+      const postInspect = await this.inspectMigrationsFn(input.pool, migrations, {
+        reportChecksumMismatch: true
+      }).catch(() => []);
+      const validPostInspect = postInspect.filter(s => isValidMigrationStatus(s.status));
+      const failedRow = validPostInspect.find(
+        s => s.status === 'failed' || s.status === 'checksum_mismatch'
+      );
       const record: CfipreMigrationExecutionRecord = {
         executionId,
         planId: plan.planId,
@@ -516,7 +668,7 @@ export class CfipreMigrationOrchestrationService {
         executionIdentity: input.executionIdentity,
         idempotencyKey: input.idempotencyKey,
         status: 'failed',
-        appliedVersions: postInspect
+        appliedVersions: validPostInspect
           .filter(s => s.status === 'applied' && !previouslyApplied.has(s.version))
           .map(s => s.version),
         skippedVersions: [...previouslyApplied],
@@ -551,8 +703,11 @@ export class CfipreMigrationOrchestrationService {
     }
 
     const discovered = migrations ? [...migrations] : await discoverMigrations(this.migrationsDirectory);
-    const current = await inspectMigrations(pool, discovered);
-    const mismatch = current.find(s => String(s.status) === 'checksum_mismatch');
+    const rawCurrent = await this.inspectMigrationsFn(pool, discovered, {
+      reportChecksumMismatch: true
+    });
+    const current = validateInspectedMigrationStatuses(discovered, rawCurrent, true);
+    const mismatch = current.find(s => s.status === 'checksum_mismatch');
     if (mismatch) {
       throw new MigrationOrchestrationError(
         'MIGRATION_CHECKSUM_MISMATCH',
@@ -563,10 +718,32 @@ export class CfipreMigrationOrchestrationService {
 
     const pendingOrFailed = current.filter(s => s.status !== 'applied');
     if (pendingOrFailed.length > 0) {
-      await applyMigrations(pool, discovered);
+      await this.applyMigrationsFn(pool, discovered);
     }
 
-    const after = await inspectMigrations(pool, discovered);
+    const rawAfter = await this.inspectMigrationsFn(pool, discovered, {
+      reportChecksumMismatch: true
+    });
+    const after = validateInspectedMigrationStatuses(discovered, rawAfter, true);
+    const currentByVersion = new Map(current.map(s => [s.version, s.status]));
+    for (const post of after) {
+      const prev = currentByVersion.get(post.version);
+      if (post.status === 'checksum_mismatch') {
+        throw new MigrationOrchestrationError(
+          'MIGRATION_CHECKSUM_MISMATCH',
+          `Reconciliation verification detected checksum mismatch on migration ${post.version}.`,
+          409
+        );
+      }
+      if (prev && !isValidMigrationStatusTransition(prev, post.status)) {
+        throw new MigrationOrchestrationError(
+          'MIGRATION_STATUS_INVALID',
+          `Invalid migration status transition during reconciliation for migration ${post.version}: '${prev}' -> '${post.status}'.`,
+          409
+        );
+      }
+    }
+
     const stillFailed = after.find(s => s.status !== 'applied');
     const updated: CfipreMigrationExecutionRecord = {
       ...existing,

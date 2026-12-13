@@ -88,7 +88,9 @@ export class CustomerOnboardingClient {
         const json = await res.json();
         return json.data;
       }
-    } catch {}
+    } catch {
+      // Backend validation unreachable; fall back to local feature dependency validation
+    }
     return this.validateFeatureDependenciesClient(selectedFeatures);
   }
 

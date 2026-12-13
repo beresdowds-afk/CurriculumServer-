@@ -619,7 +619,7 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
   const app = express();
   app.use(express.json({
     verify: (req, _res, buf) => {
-      (req as any).rawBody = buf;
+      (req as express.Request).rawBody = buf;
     }
   }));
   app.use('/api', createApiCapabilityGateMiddleware());
@@ -631,7 +631,7 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
       res.status(403).json({ success: false, code: 'FORBIDDEN' });
       return;
     }
-    (req as any).authorizedPrincipal = actor;
+    req.authorizedPrincipal = actor;
     next();
   };
 

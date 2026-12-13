@@ -21,6 +21,14 @@ import {
   getSevenFeatureTemplate,
   validateSevenFeatureConfiguration
 } from '../data/sevenFeatureTemplates';
+import {
+  DEFERRED_INDIVIDUAL_KYC_DISCLOSURE,
+  type AuthorityEvidenceType,
+  type InstitutionalGovernanceClassification,
+  type InstitutionalRepresentativeRole,
+  type LegalEntityClassification,
+  type NigerianCacCompanyType
+} from '../../packages/shared-types/src/institutionalVerification';
 
 interface SchoolRegistrationWizardProps {
   isOpen: boolean;
@@ -118,6 +126,26 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [workflowSteps, setWorkflowSteps] = useState<ProvisioningWorkflowStepRecord[]>([]);
   const [templates, setTemplates] = useState<ApplicationTemplateRecord[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('school-standard');
+  // Institutional Legal Verification, Educational Authorization & Deferred Individual KYC
+  const [governanceClassification, setGovernanceClassification] =
+    useState<InstitutionalGovernanceClassification>('corporate_governance');
+  const [entityClassification, setEntityClassification] =
+    useState<LegalEntityClassification>('incorporated_company');
+  const [legalEntityName, setLegalEntityName] = useState('');
+  const [cacCompanyType, setCacCompanyType] = useState<NigerianCacCompanyType>('RC');
+  const [registrationNumber, setRegistrationNumber] = useState('');
+  const [legalEvidenceRef, setLegalEvidenceRef] = useState('');
+  const [eduIssuingAuthority, setEduIssuingAuthority] = useState('State Ministry of Education');
+  const [eduCertificateType, setEduCertificateType] = useState('School Operating Approval Certificate');
+  const [eduCertificateNumber, setEduCertificateNumber] = useState('');
+  const [eduSchoolNameOnCert, setEduSchoolNameOnCert] = useState('');
+  const [eduEvidenceRef, setEduEvidenceRef] = useState('');
+  const [representativeRole, setRepresentativeRole] =
+    useState<InstitutionalRepresentativeRole>('principal');
+  const [authorityEvidenceType, setAuthorityEvidenceType] =
+    useState<AuthorityEvidenceType>('appointment_letter');
+  const [authorityEvidenceRef, setAuthorityEvidenceRef] = useState('');
+  const [initialKycChoice, setInitialKycChoice] = useState<'verify_now' | 'verify_later'>('verify_later');
   const [messagingSettings, setMessagingSettings] = useState<MessagingGatewayTemplateSettings>(() =>
     defaultMessagingGatewaySettings()
   );
@@ -252,6 +280,16 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       configurationBuildError = messagingSettingsValidation.errors.join(' ');
     } else {
       try {
+        const featureConfigurations: Record<string, { templateId: string; templateVersion: string; settings: Record<string, unknown> }> = {
+          ...sevenFeatureConfigEntries
+        };
+        if (messagingEnabled) {
+          featureConfigurations[MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId] = {
+            templateId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateId,
+            templateVersion: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateVersion,
+            settings: { ...(messagingSettingsValidation.settings ?? messagingSettings) }
+          };
+        }
         builtApplicationConfiguration = buildApplicationInstanceConfiguration({
           applicationId,
           templateId: activeTemplate?.templateId || 'school-standard',
@@ -259,18 +297,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           enabledCapabilities: selectedFeatures,
           centralServiceDependencies: [...new Set(selectedSharedServices)],
           deploymentArchitecture: 'shared_database',
-          featureConfigurations: {
-            ...sevenFeatureConfigEntries,
-            ...(messagingEnabled
-              ? {
-                  [MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId]: {
-                    templateId: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateId,
-                    templateVersion: MESSAGING_GATEWAY_FEATURE_TEMPLATE.templateVersion,
-                    settings: messagingSettingsValidation.settings ?? messagingSettings
-                  }
-                }
-              : {})
-          }
+          featureConfigurations
         });
       } catch (err) {
         configurationBuildError = err instanceof Error ? err.message : 'Feature configuration is invalid.';
@@ -299,7 +326,36 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
         ? { agreedAmountMinor: Number(agreedAmount) }
         : {})
     },
-    deployment: { requestedSubdomain, requestedCustomDomain }
+    deployment: { requestedSubdomain, requestedCustomDomain },
+    institutionalVerification: {
+      jurisdictionCode: school.country === 'Nigeria' ? 'NG' : school.country.slice(0, 2).toUpperCase(),
+      entityClassification,
+      governanceClassification,
+      legalEntityName: legalEntityName.trim() || school.name.trim(),
+      registryAuthority:
+        entityClassification === 'government_institution' ||
+        entityClassification === 'public_educational_authority'
+          ? 'Government Establishment Authority'
+          : school.country === 'Nigeria'
+            ? 'Corporate Affairs Commission (CAC)'
+            : 'National Corporate Registry',
+      ...(registrationNumber.trim() ? { registrationNumber: registrationNumber.trim() } : {}),
+      ...(school.country === 'Nigeria' &&
+      entityClassification !== 'government_institution' &&
+      entityClassification !== 'public_educational_authority'
+        ? { cacCompanyType }
+        : {}),
+      ...(legalEvidenceRef.trim() ? { legalEvidenceDocumentRef: legalEvidenceRef.trim() } : {}),
+      educationalIssuingAuthority: eduIssuingAuthority.trim(),
+      educationalCertificateType: eduCertificateType.trim(),
+      educationalCertificateNumber: eduCertificateNumber.trim(),
+      schoolNameOnEducationalCertificate: eduSchoolNameOnCert.trim() || school.name.trim(),
+      ...(eduEvidenceRef.trim() ? { educationalEvidenceDocumentRef: eduEvidenceRef.trim() } : {}),
+      representativeRole,
+      authorityEvidenceType,
+      ...(authorityEvidenceRef.trim() ? { authorityEvidenceRef: authorityEvidenceRef.trim() } : {}),
+      initialKycChoice
+    }
   };
 
   const submitRegistration = async () => {
@@ -454,6 +510,221 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             <Field label="Logo URL (HTTPS)" type="url" required={false} value={school.logoUrl} onChange={value => updateSchool('logoUrl', value)} />
             <Field label="Primary brand color" type="color" value={school.primaryBrandColor} onChange={value => updateSchool('primaryBrandColor', value)} />
             <Field label="Accent brand color" type="color" value={school.accentBrandColor} onChange={value => updateSchool('accentBrandColor', value)} />
+            <h3 className="sm:col-span-2 mt-3 font-semibold text-white">
+              Institutional Governance &amp; Legal Verification (No Individual Proprietor Required)
+            </h3>
+            <p className="sm:col-span-2 text-xs text-slate-400">
+              Curriculum Server verifies educational institutions under their governing legal entity. Individual proprietor ownership is optional; schools may register through a Principal, Board Chairman, Board Secretary, Director, Trustee, or Government Officer with authority evidence.
+            </p>
+            <label className="block text-sm text-slate-300">
+              <span className="mb-1.5 block">Governance structure</span>
+              <select
+                value={governanceClassification}
+                onChange={e => setGovernanceClassification(e.target.value as InstitutionalGovernanceClassification)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+              >
+                <option value="corporate_governance">Corporate / Company Governance</option>
+                <option value="board_of_governors">Board of Governors</option>
+                <option value="incorporated_trustees">Incorporated Trustees / Mission</option>
+                <option value="foundation_or_charitable_governance">Foundation / Charitable Trust</option>
+                <option value="government_governance">Government / Public School Board</option>
+                <option value="individual_proprietorship">Individual Proprietorship</option>
+                <option value="other_recognized_governance">Other Recognized Governance</option>
+              </select>
+            </label>
+            <label className="block text-sm text-slate-300">
+              <span className="mb-1.5 block">Operating legal entity type</span>
+              <select
+                value={entityClassification}
+                onChange={e => setEntityClassification(e.target.value as LegalEntityClassification)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+              >
+                <option value="incorporated_company">Incorporated Company (RC)</option>
+                <option value="incorporated_trustees">Incorporated Trustees (IT)</option>
+                <option value="registered_foundation">Registered Foundation</option>
+                <option value="individual_proprietor">Individual Proprietor / Business Name (BN)</option>
+                <option value="partnership">Partnership</option>
+                <option value="government_institution">Government Institution (Non-CAC)</option>
+                <option value="public_educational_authority">Public Educational Authority (Non-CAC)</option>
+                <option value="other_recognized_legal_entity">Other Recognized Legal Entity</option>
+              </select>
+            </label>
+            <Field
+              label="Legal entity name (company, trustees, or government body)"
+              required={false}
+              value={legalEntityName}
+              onChange={setLegalEntityName}
+            />
+            {school.country === 'Nigeria' &&
+            entityClassification !== 'government_institution' &&
+            entityClassification !== 'public_educational_authority' ? (
+              <>
+                <label className="block text-sm text-slate-300">
+                  <span className="mb-1.5 block">Nigeria CAC registration type</span>
+                  <select
+                    value={cacCompanyType}
+                    onChange={e => setCacCompanyType(e.target.value as NigerianCacCompanyType)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+                  >
+                    <option value="RC">RC — Incorporated Company</option>
+                    <option value="BN">BN — Business Name / Proprietorship</option>
+                    <option value="IT">IT — Incorporated Trustees</option>
+                  </select>
+                </label>
+                <Field
+                  label="CAC registration number (e.g. RC1234567)"
+                  required={false}
+                  value={registrationNumber}
+                  onChange={setRegistrationNumber}
+                />
+              </>
+            ) : (
+              <Field
+                label={
+                  entityClassification === 'government_institution' ||
+                  entityClassification === 'public_educational_authority'
+                    ? 'Government gazette / establishment reference (CAC not required)'
+                    : 'National corporate / institutional registry number'
+                }
+                required={false}
+                value={registrationNumber}
+                onChange={setRegistrationNumber}
+              />
+            )}
+            <div className="sm:col-span-2">
+              <Field
+                label="Legal entity certificate / establishment document reference"
+                required={false}
+                value={legalEvidenceRef}
+                onChange={setLegalEvidenceRef}
+              />
+              {legalEvidenceRef.trim() && (
+                <p className="mt-1 text-xs text-amber-300">
+                  Document status: Uploaded — Pending Verification (documents are never auto-verified upon upload).
+                </p>
+              )}
+            </div>
+
+            <h3 className="sm:col-span-2 mt-2 font-semibold text-white">
+              Educational Operating Authorization (Separate from CAC)
+            </h3>
+            <p className="sm:col-span-2 text-xs text-slate-400">
+              CAC incorporation does not authorize school operation. Provide State/Federal Ministry of Education or Education Board registration details.
+            </p>
+            <Field
+              label="Education regulator / issuing authority"
+              required={false}
+              value={eduIssuingAuthority}
+              onChange={setEduIssuingAuthority}
+            />
+            <Field
+              label="Educational approval certificate type"
+              required={false}
+              value={eduCertificateType}
+              onChange={setEduCertificateType}
+            />
+            <Field
+              label="Ministry / Education Board approval number"
+              required={false}
+              value={eduCertificateNumber}
+              onChange={setEduCertificateNumber}
+            />
+            <Field
+              label="School name on educational certificate"
+              required={false}
+              value={eduSchoolNameOnCert}
+              onChange={setEduSchoolNameOnCert}
+            />
+            <div className="sm:col-span-2">
+              <Field
+                label="Educational approval certificate document reference"
+                required={false}
+                value={eduEvidenceRef}
+                onChange={setEduEvidenceRef}
+              />
+              {eduEvidenceRef.trim() && (
+                <p className="mt-1 text-xs text-amber-300">
+                  Document status: Uploaded — Pending Verification (requires compliance review).
+                </p>
+              )}
+            </div>
+
+            <h3 className="sm:col-span-2 mt-2 font-semibold text-white">
+              Registering Representative Authority &amp; Deferred Individual KYC
+            </h3>
+            <label className="block text-sm text-slate-300">
+              <span className="mb-1.5 block">Registering representative role</span>
+              <select
+                value={representativeRole}
+                onChange={e => setRepresentativeRole(e.target.value as InstitutionalRepresentativeRole)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+              >
+                <option value="principal">Principal</option>
+                <option value="headteacher">Headteacher</option>
+                <option value="board_chairman">Board Chairman</option>
+                <option value="board_secretary">Board Secretary</option>
+                <option value="director">Director</option>
+                <option value="trustee">Trustee</option>
+                <option value="proprietor">Proprietor</option>
+                <option value="authorized_representative">Authorized Representative</option>
+                <option value="government_authorized_officer">Government Authorized Officer</option>
+              </select>
+            </label>
+            <label className="block text-sm text-slate-300">
+              <span className="mb-1.5 block">Institutional authority evidence type</span>
+              <select
+                value={authorityEvidenceType}
+                onChange={e => setAuthorityEvidenceType(e.target.value as AuthorityEvidenceType)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+              >
+                <option value="appointment_letter">Appointment Letter</option>
+                <option value="board_resolution">Board Resolution</option>
+                <option value="delegation_letter">Delegation / Authorization Letter</option>
+                <option value="government_appointment_letter">Government Appointment Letter</option>
+                <option value="cac_director_or_trustee_record">CAC Director / Trustee Record</option>
+                <option value="proprietor_registration_certificate">Proprietor Registration Certificate</option>
+                <option value="other_formal_authority_record">Other Formal Authority Record</option>
+              </select>
+            </label>
+            <div className="sm:col-span-2">
+              <Field
+                label="Representative authority document reference"
+                required={false}
+                value={authorityEvidenceRef}
+                onChange={setAuthorityEvidenceRef}
+              />
+              {authorityEvidenceRef.trim() && (
+                <p className="mt-1 text-xs text-amber-300">
+                  Document status: Uploaded — Pending Verification.
+                </p>
+              )}
+            </div>
+            <div className="sm:col-span-2 rounded-xl border border-indigo-700/50 bg-indigo-950/30 p-3.5 space-y-2.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                Individual Representative Identity Verification (Optional at Onboarding — 6-Month Grace Period)
+              </div>
+              <p className="text-xs text-slate-200">{DEFERRED_INDIVIDUAL_KYC_DISCLOSURE}</p>
+              <div className="flex flex-wrap gap-4 pt-1 text-xs text-slate-100">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="initialKycChoice"
+                    checked={initialKycChoice === 'verify_later'}
+                    onChange={() => setInitialKycChoice('verify_later')}
+                  />
+                  <span>Complete identity verification later (within 6 months of onboarding approval)</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="initialKycChoice"
+                    checked={initialKycChoice === 'verify_now'}
+                    onChange={() => setInitialKycChoice('verify_now')}
+                  />
+                  <span>Verify identity now after registration submission</span>
+                </label>
+              </div>
+            </div>
             <div className="sm:col-span-2 flex justify-end">
               <button className="rounded-lg bg-purple-600 px-5 py-2.5 font-semibold hover:bg-purple-500">Continue</button>
             </div>
@@ -842,8 +1113,18 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
               <p className="text-slate-400">
                 Domain requests: {requestedSubdomain || 'none'} {requestedCustomDomain ? `· ${requestedCustomDomain}` : ''}
               </p>
+              <h3 className="mb-1.5 mt-4 font-semibold text-white">Institutional verification &amp; deferred individual KYC</h3>
+              <p className="text-slate-300">
+                Governance: {governanceClassification} · Entity type: {entityClassification} · Representative role: {representativeRole}
+              </p>
+              <p className="text-slate-400">
+                Legal entity: {legalEntityName || school.name || '—'} {registrationNumber ? `(${registrationNumber})` : ''} · Educational regulator: {eduIssuingAuthority}
+              </p>
+              <p className="text-slate-400">
+                Individual KYC timing: {initialKycChoice === 'verify_now' ? 'Verify now after submission' : 'Deferred — complete within 6 months of onboarding approval'}
+              </p>
               <p className="mt-2 text-xs text-amber-300">
-                No payment, DNS, TLS, dedicated database, or external deployment will be reported as verified by this request.
+                No payment, DNS, TLS, CAC verification, educational authorization, individual KYC, dedicated database, or external deployment will be reported as verified by this submission.
               </p>
             </div>
             {!unifiedApiClient.isAuthenticated('control_plane') && (

@@ -315,7 +315,7 @@ export class CsIimeExecutionEngine {
     },
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeExecutionRunRecord> {
-    let run: CsIimeExecutionRunRecord = {
+    const run: CsIimeExecutionRunRecord = {
       ...args.run,
       lifecycleStatus: 'EXECUTING',
       startedAt: args.run.startedAt ?? new Date().toISOString(),

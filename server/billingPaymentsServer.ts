@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AuthorizationRepository } from './authorization/authorizationRepository';
 import { createAuthorizationMiddleware } from './authorization/middleware';
-import { classifyDatabaseError, DatabaseFailure, postgresRuntime, type DatabaseClient } from './db/postgres';
+import { classifyDatabaseError, DatabaseFailure, postgresRuntime, type DatabaseClient, type DatabasePool } from './db/postgres';
 import {
   createVerifiedTenantPrincipal,
   withControlPlaneTransaction,
@@ -27,7 +27,7 @@ import { createSlidingWindowRateLimiter } from './sharedServices/rateLimiter';
 const PROVIDERS = new Set<BillingPaymentProvider>([
   'paystack', 'flutterwave', 'opay', 'interswitch', 'bank_transfer'
 ]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MONEY_MINOR = Number.MAX_SAFE_INTEGER;
 const BILLING_TABLES = [
   'billing.payment_obligations', 'billing.invoices', 'billing.payment_transactions',
@@ -43,7 +43,14 @@ interface TenantRequest extends Request {
   tenantContext?: ReturnType<typeof ServerTenantTokenService.verifyTenantToken>['context'];
 }
 
-interface PaymentRow {
+export type PaymentTransactionStatus =
+  | 'pending'
+  | 'settled'
+  | 'failed'
+  | 'partially_refunded'
+  | 'refunded';
+
+export interface PaymentRow {
   id: string;
   tenant_id: string;
   invoice_id: string;
@@ -55,6 +62,169 @@ interface PaymentRow {
   status: string;
   checkout_url: string | null;
   invoice_number?: string;
+}
+
+export interface RefundRecordSummary {
+  id: string;
+  status: string;
+  provider_refund_id: string | null;
+}
+
+export type PaymentIdempotencyResolution =
+  | {
+      action: 'replay';
+      httpStatus: 200;
+      data: {
+        provider: BillingPaymentProvider;
+        reference: string;
+        authorizationUrl: string;
+        invoiceNumber: string | undefined;
+        amountMinor: number;
+        currency: string;
+        status: 'pending';
+      };
+    }
+  | {
+      action: 'reject';
+      httpStatus: 409 | 500;
+      code:
+        | 'IDEMPOTENCY_CONFLICT'
+        | 'IDEMPOTENCY_RECORD_INCONSISTENT'
+        | 'IDEMPOTENCY_STATE_INCONSISTENT';
+      error: string;
+    };
+
+export type RefundIdempotencyResolution =
+  | {
+      action: 'replay';
+      httpStatus: 200;
+      data: RefundRecordSummary;
+    }
+  | {
+      action: 'reject';
+      httpStatus: 500;
+      code: 'IDEMPOTENCY_STATE_INCONSISTENT';
+      error: string;
+    };
+
+const VALID_PAYMENT_STATUSES = new Set<string>([
+  'pending',
+  'settled',
+  'failed',
+  'partially_refunded',
+  'refunded'
+]);
+
+const VALID_REFUND_STATUSES = new Set<string>(['pending', 'succeeded', 'failed']);
+
+export function resolvePaymentIdempotencyOutcome(
+  existing: PaymentRow | undefined
+): PaymentIdempotencyResolution {
+  if (!existing) {
+    return {
+      action: 'reject',
+      httpStatus: 500,
+      code: 'IDEMPOTENCY_STATE_INCONSISTENT',
+      error: 'An existing payment idempotency record could not be loaded safely.'
+    };
+  }
+
+  const amountMinor = Number(existing.amount_minor);
+  const hasValidProvider = providerFrom(existing.provider) !== undefined;
+  const hasValidCoreFields =
+    hasValidProvider &&
+    typeof existing.reference === 'string' &&
+    existing.reference.trim().length > 0 &&
+    typeof existing.currency === 'string' &&
+    existing.currency.trim().length > 0 &&
+    Number.isSafeInteger(amountMinor) &&
+    amountMinor > 0 &&
+    VALID_PAYMENT_STATUSES.has(existing.status);
+
+  if (!hasValidCoreFields) {
+    return {
+      action: 'reject',
+      httpStatus: 409,
+      code: 'IDEMPOTENCY_RECORD_INCONSISTENT',
+      error: 'This idempotency key references an incomplete or inconsistent payment record.'
+    };
+  }
+
+  if (existing.status === 'pending') {
+    const checkoutUrl = typeof existing.checkout_url === 'string' ? existing.checkout_url.trim() : '';
+    if (checkoutUrl.length > 0) {
+      return {
+        action: 'replay',
+        httpStatus: 200,
+        data: {
+          provider: existing.provider,
+          reference: existing.reference,
+          authorizationUrl: checkoutUrl,
+          invoiceNumber: existing.invoice_number,
+          amountMinor,
+          currency: existing.currency,
+          status: 'pending'
+        }
+      };
+    }
+    return {
+      action: 'reject',
+      httpStatus: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+      error: 'A payment initialization with this idempotency key is already in progress.'
+    };
+  }
+
+  if (
+    existing.status === 'settled' ||
+    existing.status === 'partially_refunded' ||
+    existing.status === 'refunded'
+  ) {
+    return {
+      action: 'reject',
+      httpStatus: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+      error: 'This idempotency key already has a completed payment and cannot be charged again.'
+    };
+  }
+
+  return {
+    action: 'reject',
+    httpStatus: 409,
+    code: 'IDEMPOTENCY_CONFLICT',
+    error: 'This idempotency key already has a non-retryable payment.'
+  };
+}
+
+export function resolveRefundIdempotencyOutcome(
+  existing: RefundRecordSummary | undefined
+): RefundIdempotencyResolution {
+  if (
+    !existing ||
+    typeof existing.id !== 'string' ||
+    existing.id.trim().length === 0 ||
+    !VALID_REFUND_STATUSES.has(existing.status)
+  ) {
+    return {
+      action: 'reject',
+      httpStatus: 500,
+      code: 'IDEMPOTENCY_STATE_INCONSISTENT',
+      error: 'An existing refund idempotency record could not be loaded safely.'
+    };
+  }
+  return {
+    action: 'replay',
+    httpStatus: 200,
+    data: existing
+  };
+}
+
+export interface BillingPaymentsAppOptions {
+  pool?: DatabasePool;
+  requirePaymentsEnabledFn?: () => void;
+  initializeProviderPaymentFn?: typeof initializeProviderPayment;
+  refundProviderPaymentFn?: typeof refundProviderPayment;
+  authorizationMiddleware?: ReturnType<typeof createAuthorizationMiddleware>;
 }
 
 function providerFrom(value: unknown): BillingPaymentProvider | undefined {
@@ -258,8 +428,9 @@ async function updateFromVerifiedPayment(
 }
 
 function requirePlatformAdministrator(req: TenantRequest, res: Response, next: NextFunction): void {
-  const token = (req.headers.authorization || '').startsWith('Bearer ')
-    ? req.headers.authorization!.slice(7).trim()
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
     : '';
   if (!token || !hasSecureControlPlaneSecret()) {
     res.status(401).json({ success: false, code: 'UNAUTHENTICATED', error: 'Platform administrator authentication is required.' });
@@ -294,7 +465,7 @@ async function googleMetadataAccessToken(): Promise<string> {
   return (body as { access_token: string }).access_token;
 }
 
-export function createBillingPaymentsApp() {
+export function createBillingPaymentsApp(options?: BillingPaymentsAppOptions) {
   const app = express();
   app.use((req, res, next) => {
     const requested = req.headers['x-correlation-id'];
@@ -357,13 +528,16 @@ export function createBillingPaymentsApp() {
       missingLivePrerequisites: liveReadiness.missingPrerequisites
     });
   });
-  if (!postgresRuntime.configured) {
+  if (!options?.pool && !postgresRuntime.configured) {
     app.use((_req, res) => {
       res.status(503).json({ success: false, code: 'BILLING_PAYMENTS_UNAVAILABLE', error: 'Billing database is not configured.' });
     });
     return app;
   }
-  const pool = postgresRuntime.getPool();
+  const pool = options?.pool ?? postgresRuntime.getPool();
+  const requirePaymentsEnabledFn = options?.requirePaymentsEnabledFn ?? requirePaymentsEnabled;
+  const initializeProviderPaymentFn = options?.initializeProviderPaymentFn ?? initializeProviderPayment;
+  const refundProviderPaymentFn = options?.refundProviderPaymentFn ?? refundProviderPayment;
   const billingPaymentsRateLimiter = createSlidingWindowRateLimiter({
     windowMs: 60_000,
     maxRequests: Math.max(10, Number(process.env.BILLING_PAYMENTS_RATE_LIMIT_MAX || 120)),
@@ -385,12 +559,14 @@ export function createBillingPaymentsApp() {
       : express.json({ limit: '256kb' });
     parser(req, res, next);
   });
-  const authorization = createAuthorizationMiddleware({
-    verifyToken: token => ServerTenantTokenService.verifyTenantToken(token),
-    signingConfigured: hasSecureControlPlaneSecret,
-    authorization: () => new AuthorizationRepository(pool),
-    platformAdministratorAllowed: isPlatformAdminEmail
-  });
+  const authorization =
+    options?.authorizationMiddleware ??
+    createAuthorizationMiddleware({
+      verifyToken: token => ServerTenantTokenService.verifyTenantToken(token),
+      signingConfigured: hasSecureControlPlaneSecret,
+      authorization: () => new AuthorizationRepository(pool),
+      platformAdministratorAllowed: isPlatformAdminEmail
+    });
 
   app.post(
     '/api/v1/server/payments/initialize',
@@ -398,7 +574,7 @@ export function createBillingPaymentsApp() {
     async (req: TenantRequest, res: Response) => {
       try {
         const principal = tenantPrincipal(req);
-        requirePaymentsEnabled();
+        requirePaymentsEnabledFn();
         const provider = providerFrom(req.body?.provider);
         const obligationId = typeof req.body?.obligationId === 'string' ? req.body.obligationId : '';
         const email = typeof req.body?.customerEmail === 'string' ? req.body.customerEmail.trim() : '';
@@ -412,7 +588,18 @@ export function createBillingPaymentsApp() {
           res.status(400).json({ success: false, code: 'VALIDATION_FAILED', error: 'A supported provider, open obligation, customer email, and Idempotency-Key are required.' });
           return;
         }
-        const created = await withTenantTransaction(pool, principal, async client => {
+        type InitializeTransactionResult =
+          | { kind: 'existing'; existing: PaymentRow | undefined }
+          | {
+              kind: 'created';
+              payment: PaymentRow;
+              invoiceNumber: string;
+              amountMinor: number;
+              currency: string;
+              description: string;
+            };
+
+        const created: InitializeTransactionResult = await withTenantTransaction(pool, principal, async client => {
           const existing = await client.query<PaymentRow>(
             `SELECT t.*, i.invoice_number
              FROM billing.payment_transactions t
@@ -420,7 +607,10 @@ export function createBillingPaymentsApp() {
              WHERE t.tenant_id = $1 AND t.idempotency_key = $2`,
             [principal.tenantId, idempotencyKey]
           );
-          if (existing.rows[0]) return { existing: existing.rows[0] };
+          const existingRow = existing.rows[0];
+          if (existingRow) {
+            return { kind: 'existing', existing: existingRow };
+          }
           const obligation = await client.query<{
             id: string; amount_minor: string; currency: string; purpose: string
           }>(
@@ -430,9 +620,10 @@ export function createBillingPaymentsApp() {
              FOR UPDATE`,
             [principal.tenantId, obligationId]
           );
-          if (!obligation.rows[0]) throw new Error('Open payment obligation not found.');
-          const authoritativeAmountMinor = Number(obligation.rows[0].amount_minor);
-          const authoritativeCurrency = String(obligation.rows[0].currency).trim().toUpperCase();
+          const obligationRow = obligation.rows[0];
+          if (!obligationRow) throw new Error('Open payment obligation not found.');
+          const authoritativeAmountMinor = Number(obligationRow.amount_minor);
+          const authoritativeCurrency = String(obligationRow.currency).trim().toUpperCase();
           if (req.body?.amountMinor !== undefined && Number(req.body.amountMinor) !== authoritativeAmountMinor) {
             throw new ProviderIntegrationError(
               'Client-supplied amount does not match the authoritative server payment obligation.',
@@ -451,54 +642,72 @@ export function createBillingPaymentsApp() {
             `INSERT INTO billing.invoices (tenant_id, obligation_id, invoice_number, amount_minor, currency, description, due_at)
              VALUES ($1, $2, $3, $4, $5, $6, now() + interval '14 days')
              RETURNING id`,
-            [principal.tenantId, obligationId, invoiceNumber, obligation.rows[0].amount_minor,
-              obligation.rows[0].currency, obligation.rows[0].purpose]
+            [principal.tenantId, obligationId, invoiceNumber, obligationRow.amount_minor,
+              obligationRow.currency, obligationRow.purpose]
           );
+          const invoiceRow = invoice.rows[0];
+          if (!invoiceRow) {
+            throw new Error('Failed to create billing invoice.');
+          }
           const transaction = await client.query<PaymentRow>(
             `INSERT INTO billing.payment_transactions
                (tenant_id, invoice_id, provider, reference, idempotency_key, amount_minor, currency)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
              RETURNING *`,
-            [principal.tenantId, invoice.rows[0].id, provider, reference, idempotencyKey,
-              obligation.rows[0].amount_minor, obligation.rows[0].currency]
+            [principal.tenantId, invoiceRow.id, provider, reference, idempotencyKey,
+              obligationRow.amount_minor, obligationRow.currency]
           );
+          const createdTransaction = transaction.rows[0];
+          if (!createdTransaction) {
+            await client.query(
+              `DELETE FROM billing.invoices WHERE tenant_id = $1 AND id = $2`,
+              [principal.tenantId, invoiceRow.id]
+            );
+            const concurrentExisting = await client.query<PaymentRow>(
+              `SELECT t.*, i.invoice_number
+               FROM billing.payment_transactions t
+               JOIN billing.invoices i ON i.tenant_id = t.tenant_id AND i.id = t.invoice_id
+               WHERE t.tenant_id = $1 AND t.idempotency_key = $2`,
+              [principal.tenantId, idempotencyKey]
+            );
+            return { kind: 'existing', existing: concurrentExisting.rows[0] };
+          }
           const auditReference = await writeAuditEvent(client, {
             tenantId: principal.tenantId,
             actorId: req.tenantContext?.userId,
             action: 'invoice_issued',
-            resourceId: invoice.rows[0].id,
+            resourceId: invoiceRow.id,
             correlationId: String(req.headers['x-correlation-id'] || randomUUID())
           });
           await client.query(
             `UPDATE billing.payment_transactions SET audit_reference = $3
              WHERE tenant_id = $1 AND id = $2`,
-            [principal.tenantId, transaction.rows[0].id, auditReference]
+            [principal.tenantId, createdTransaction.id, auditReference]
           );
           return {
-            payment: transaction.rows[0],
+            kind: 'created',
+            payment: createdTransaction,
             invoiceNumber,
-            amountMinor: Number(obligation.rows[0].amount_minor),
-            currency: obligation.rows[0].currency,
-            description: obligation.rows[0].purpose
+            amountMinor: Number(obligationRow.amount_minor),
+            currency: obligationRow.currency,
+            description: obligationRow.purpose
           };
         });
-        if ('existing' in created) {
-          if (created.existing.status === 'pending' && created.existing.checkout_url) {
-            res.json({
+        if (created.kind === 'existing') {
+          const resolution = resolvePaymentIdempotencyOutcome(created.existing);
+          if (resolution.action === 'replay') {
+            res.status(resolution.httpStatus).json({
               success: true,
-              data: {
-                provider: created.existing.provider,
-                reference: created.existing.reference,
-                authorizationUrl: created.existing.checkout_url,
-                invoiceNumber: created.existing.invoice_number,
-                amountMinor: Number(created.existing.amount_minor),
-                currency: created.existing.currency,
-                status: created.existing.status
-              }
+              data: resolution.data
             });
             return;
           }
-          res.status(409).json({ success: false, code: 'IDEMPOTENCY_CONFLICT', error: 'This idempotency key already has a non-retryable payment.' });
+          res.status(resolution.httpStatus).json({
+            success: false,
+            code: resolution.code,
+            error: resolution.error
+          });
           return;
         }
         const redirectUrl = process.env.BILLING_PAYMENTS_RETURN_URL?.trim();
@@ -507,7 +716,7 @@ export function createBillingPaymentsApp() {
         }
         let checkout;
         try {
-          checkout = await initializeProviderPayment(provider, {
+          checkout = await initializeProviderPaymentFn(provider, {
             reference: created.payment.reference,
             amountMinor: created.amountMinor,
             currency: created.currency,
@@ -729,7 +938,7 @@ export function createBillingPaymentsApp() {
     async (req: TenantRequest, res: Response) => {
       try {
         const principal = tenantPrincipal(req);
-        requirePaymentsEnabled();
+        requirePaymentsEnabledFn();
         const reference = typeof req.body?.reference === 'string' ? req.body.reference : '';
         const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
         const requestedMinor = Number(req.body?.amountMinor);
@@ -740,7 +949,11 @@ export function createBillingPaymentsApp() {
           res.status(400).json({ success: false, code: 'VALIDATION_FAILED', error: 'Reference, refund amount, reason, and Idempotency-Key are required.' });
           return;
         }
-        const refund = await withTenantTransaction(pool, principal, async client => {
+        type RefundTransactionResult =
+          | { kind: 'existing'; payment: PaymentRow; existing: RefundRecordSummary | undefined }
+          | { kind: 'created'; payment: PaymentRow; refundId: string };
+
+        const refund: RefundTransactionResult = await withTenantTransaction(pool, principal, async client => {
           const payment = await client.query<PaymentRow>(
             `SELECT * FROM billing.payment_transactions
              WHERE tenant_id = $1 AND reference = $2
@@ -770,24 +983,34 @@ export function createBillingPaymentsApp() {
             [principal.tenantId, row.id, requestedMinor, row.currency, reason,
               idempotencyKey, req.tenantContext?.userId]
           );
-          if (!created.rows[0]) {
-            const existing = await client.query(
+          const createdRefund = created.rows[0];
+          if (!createdRefund) {
+            const existing = await client.query<RefundRecordSummary>(
               `SELECT id, status, provider_refund_id
                FROM billing.refund_records
                WHERE tenant_id = $1 AND idempotency_key = $2`,
               [principal.tenantId, idempotencyKey]
             );
-            return { payment: row, existing: existing.rows[0] };
+            return { kind: 'existing', payment: row, existing: existing.rows[0] };
           }
-          return { payment: row, refundId: created.rows[0].id };
+          return { kind: 'created', payment: row, refundId: createdRefund.id };
         });
-        if ('existing' in refund) {
-          res.json({ success: true, data: refund.existing });
+        if (refund.kind === 'existing') {
+          const resolution = resolveRefundIdempotencyOutcome(refund.existing);
+          if (resolution.action === 'replay') {
+            res.status(resolution.httpStatus).json({ success: true, data: resolution.data });
+            return;
+          }
+          res.status(resolution.httpStatus).json({
+            success: false,
+            code: resolution.code,
+            error: resolution.error
+          });
           return;
         }
         let providerRefund;
         try {
-          providerRefund = await refundProviderPayment(
+          providerRefund = await refundProviderPaymentFn(
             refund.payment.provider,
             refund.payment.provider_transaction_id || '',
             requestedMinor,
@@ -806,7 +1029,7 @@ export function createBillingPaymentsApp() {
               tenantId: principal.tenantId,
               actorId: req.tenantContext?.userId,
               action: 'payment_refund_failed',
-              resourceId: refund.refundId!,
+              resourceId: refund.refundId,
               correlationId: String(req.headers['x-correlation-id'] || randomUUID())
             });
           });
@@ -817,7 +1040,7 @@ export function createBillingPaymentsApp() {
             tenantId: principal.tenantId,
             actorId: req.tenantContext?.userId,
             action: 'payment_refund_requested',
-            resourceId: refund.refundId!,
+            resourceId: refund.refundId,
             correlationId: String(req.headers['x-correlation-id'] || randomUUID())
           });
           await client.query(
@@ -1018,7 +1241,8 @@ export function createBillingPaymentsApp() {
       try {
         const principal = tenantPrincipal(req);
         const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
-        if (!/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(projectId) || !UUID.test(req.tenantContext?.userId || '')) {
+        const requestedBy = req.tenantContext?.userId || '';
+        if (!/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(projectId) || !UUID.test(requestedBy)) {
           res.status(400).json({ success: false, code: 'VALIDATION_FAILED', error: 'A valid project ID is required.' });
           return;
         }
@@ -1027,7 +1251,7 @@ export function createBillingPaymentsApp() {
            VALUES ($1, $2, $3)
            ON CONFLICT (tenant_id, project_id, status) DO NOTHING
            RETURNING id, project_id, status, created_at`,
-          [principal.tenantId, projectId, req.tenantContext!.userId]
+          [principal.tenantId, projectId, requestedBy]
         ));
         res.status(202).json({ success: true, data: result.rows[0] ?? { projectId, status: 'pending' } });
       } catch (error) {
@@ -1152,14 +1376,19 @@ export function createBillingPaymentsApp() {
             [tenantId, operationId, account.providerResponseReference.trim()]
           );
 
+          const upsertedRow = upserted.rows[0];
+          if (!upsertedRow) {
+            throw new Error('Failed to synchronize payment provider account record.');
+          }
+
           await writeAuditEvent(client, {
             tenantId,
             action: 'payment_provider_account_synchronized',
-            resourceId: upserted.rows[0].id,
+            resourceId: upsertedRow.id,
             correlationId: String(req.headers['x-correlation-id'] || randomUUID())
           });
 
-          return upserted.rows[0];
+          return upsertedRow;
         }
       );
 

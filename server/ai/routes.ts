@@ -176,7 +176,7 @@ export function createAiGatewayRouter(options: CreateAiGatewayRouterOptions): Ro
   });
 
   router.get('/capabilities', async (req: Request, res: Response) => {
-    const correlationId = (req as any).correlationId as string | undefined;
+    const correlationId = req.correlationId as string | undefined;
     try {
       const caller = await authenticate(req);
       requireGatewayRead(caller);
@@ -196,7 +196,7 @@ export function createAiGatewayRouter(options: CreateAiGatewayRouterOptions): Ro
   });
 
   router.get('/usage', async (req: Request, res: Response) => {
-    const correlationId = (req as any).correlationId as string | undefined;
+    const correlationId = req.correlationId as string | undefined;
     try {
       const caller = await authenticate(req);
       requireGatewayRead(caller);
@@ -224,7 +224,7 @@ export function createAiGatewayRouter(options: CreateAiGatewayRouterOptions): Ro
     allowedCapabilities?: Set<AiCapabilityId>,
     defaults?: Partial<Pick<AiGatewayRequestEnvelope, 'applicationId' | 'capability' | 'taskType'>>
   ) => {
-    const correlationId = (req as any).correlationId as string | undefined;
+    const correlationId = req.correlationId as string | undefined;
     try {
       const caller = await authenticate(req);
       const envelope = normalizeRequestEnvelope(req, defaults);

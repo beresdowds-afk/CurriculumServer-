@@ -715,6 +715,13 @@ export function parseBasePostgresEnvironment(
     }
   }
 
+  const hasAsciiControlChar = (value: string): boolean => {
+    for (let i = 0; i < value.length; i += 1) {
+      if (value.charCodeAt(i) <= 0x1f) return true;
+    }
+    return false;
+  };
+
   if (
     !Number.isInteger(port) ||
     port < 1 ||
@@ -723,7 +730,7 @@ export function parseBasePostgresEnvironment(
     !database ||
     !user ||
     !password ||
-    /[\u0000-\u001f]/.test(host + database + user)
+    hasAsciiControlChar(host + database + user)
   ) {
     throw configError('configuration_malformed');
   }
@@ -845,20 +852,19 @@ export abstract class SharedPostgresAdapterBase implements DatabaseProviderAdapt
     this.profile = profile;
     const rawPool = new PoolType(config);
     const originalConnect = rawPool.connect.bind(rawPool);
-    const self = this;
 
     // Instrument pool.connect() transparently to measure acquisition wait times, timeouts & failures.
     rawPool.connect = (async () => {
       const start = Date.now();
       try {
         const client = await originalConnect();
-        self.recordAcquisitionWait(Date.now() - start);
+        this.recordAcquisitionWait(Date.now() - start);
         return client;
       } catch (err) {
-        self.recordAcquisitionWait(Date.now() - start);
+        this.recordAcquisitionWait(Date.now() - start);
         const kind = classifyDatabaseError(err);
-        if (kind === 'timeout') self.connectionTimeouts += 1;
-        else self.connectionFailures += 1;
+        if (kind === 'timeout') this.connectionTimeouts += 1;
+        else this.connectionFailures += 1;
         throw err;
       }
     }) as typeof rawPool.connect;

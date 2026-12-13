@@ -17,7 +17,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -25,7 +25,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'CUSTOM_DOMAIN_SERVICE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Custom domain service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -48,7 +48,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const bindings = await service.listBindings(
           principal,
           typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
@@ -67,7 +67,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.registerDomainBinding(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           domainName: String(req.body?.domainName || ''),
@@ -105,7 +105,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.verifyDnsOwnership(principal, req.params.bindingId);
         res.json({ success: true, binding });
       } catch (err) {
@@ -121,7 +121,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.recordTlsVerification(principal, req.params.bindingId, {
           tlsStatus: req.body?.tlsStatus,
           certificateIssuer: String(req.body?.certificateIssuer || ''),
@@ -141,7 +141,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.activateDomainBinding(principal, req.params.bindingId);
         res.json({ success: true, binding });
       } catch (err) {
@@ -157,7 +157,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.suspendOrReleaseBinding(
           principal,
           req.params.bindingId,
@@ -178,7 +178,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const binding = await service.suspendOrReleaseBinding(
           principal,
           req.params.bindingId,
@@ -199,7 +199,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const branding = await service.getBrandingProfile(principal, String(req.query.applicationInstanceId || ''));
         res.json({ success: true, branding });
       } catch (err) {
@@ -215,7 +215,7 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const branding = await service.upsertBrandingProfile(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           portalName: String(req.body?.portalName || ''),

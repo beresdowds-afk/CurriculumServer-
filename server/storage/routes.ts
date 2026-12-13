@@ -21,7 +21,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -29,7 +29,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'CENTRAL_STORAGE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Central storage service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -52,7 +52,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const instanceId = String(req.query.applicationInstanceId || '');
         const summary = await service.getEntitlementSummary(principal, instanceId);
         res.json({ success: true, ...summary });
@@ -69,7 +69,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const entitlement = await service.upsertEntitlement(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           strategy: req.body?.strategy,
@@ -94,7 +94,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const entitlement = await service.approveDecommission(
           principal,
           String(req.body?.applicationInstanceId || ''),
@@ -115,7 +115,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const allocation = await service.createAllocation(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           provider: req.body?.provider,
@@ -138,7 +138,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const allocation = await service.rotateAllocationCredentials(
           principal,
           req.params.allocationId,
@@ -158,7 +158,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const allocation = await service.setAllocationSuspension(
           principal,
           req.params.allocationId,
@@ -179,7 +179,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const allocation = await service.setAllocationSuspension(
           principal,
           req.params.allocationId,
@@ -200,7 +200,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const allocation = await service.verifyBackup(
           principal,
           req.params.allocationId,
@@ -221,7 +221,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const objects = await service.listObjects(
           principal,
           String(req.query.applicationInstanceId || ''),
@@ -243,7 +243,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const object = await service.registerObjectUpload(principal, {
           applicationInstanceId: String(req.body?.applicationInstanceId || ''),
           allocationId: String(req.body?.allocationId || ''),
@@ -268,7 +268,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const object = await service.recordMalwareScanResult(
           principal,
           req.params.objectId,
@@ -289,7 +289,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const authorization = await service.authorizeObjectDownload(principal, req.params.objectId);
         res.json({ success: true, authorization });
       } catch (err) {
@@ -305,7 +305,7 @@ export function createCentralStorageRouter(options: CreateCentralStorageRouterOp
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const object = await service.archiveObject(principal, req.params.objectId);
         res.json({ success: true, object });
       } catch (err) {

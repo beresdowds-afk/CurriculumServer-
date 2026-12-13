@@ -2315,7 +2315,8 @@ export type OptionalFeatureKey =
   | 'custom_domain_whitelabel'
   | 'hybrid_offline_sync'
   | 'whatsapp_sms_broadcast'
-  | 'spanner_audit_trail';
+  | 'spanner_audit_trail'
+  | `custom_addon_${string}`;
 
 export interface OptionalFeatureDefinition {
   id?: string;
@@ -2635,7 +2636,7 @@ export interface DomainPurchaseOrder {
   registrantPhone: string;
   schoolRegistrationNumber?: string;
   registrar: DomainRegistrarType;
-  paymentMethod: 'paystack' | 'flutterwave' | 'bursary_ledger' | 'direct_wire';
+  paymentMethod: 'paystack' | 'flutterwave' | 'opay' | 'bursary_ledger' | 'direct_wire';
   paymentStatus: 'paid' | 'pending' | 'failed';
   createdAt: string;
   dnsProvisioned: boolean;

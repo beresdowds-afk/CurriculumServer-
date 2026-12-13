@@ -242,7 +242,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
       return { isEmbed: true, url: `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0`, platform: 'youtube' };
     }
     // Vimeo detection
-    const vimeoMatch = trimmed.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/([^\/]*)\/videos\/|album\/(\d+)\/video\/|)(\d+)/);
+    const vimeoMatch = trimmed.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/([^/]*)\/videos\/|album\/(\d+)\/video\/|)(\d+)/);
     if (vimeoMatch) {
       return { isEmbed: true, url: `https://player.vimeo.com/video/${vimeoMatch[3]}?autoplay=1`, platform: 'vimeo' };
     }
@@ -318,8 +318,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
       className="min-h-screen text-slate-100 antialiased selection:text-white"
       style={{
         backgroundColor: branding.backgroundColor || '#0a0e17',
-        fontFamily: branding.typographyFace ? `"${branding.typographyFace}", sans-serif` : 'inherit',
-        selectionBackgroundColor: primaryColor
+        fontFamily: branding.typographyFace ? `"${branding.typographyFace}", sans-serif` : 'inherit'
       }}
     >
       {/* ADMIN HOMEPAGE CONTROL BAR */}

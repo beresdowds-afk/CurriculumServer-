@@ -736,6 +736,12 @@ export class CentralOwnershipService {
       effectiveDate?: string;
       reviewOrExpiryDate?: string | null;
       activateRepresentativeIds?: string[];
+      /**
+       * When true, institutional legal verification + educational authorization + representative
+       * authority have been verified, permitting active_operational without requiring an individual proprietor
+       * or completed deferred individual KYC.
+       */
+      institutionalActivationApproved?: boolean;
     }
   ): Promise<SchoolOwnershipRecord> {
     assertSuperAdmin(actor);
@@ -805,9 +811,13 @@ export class CentralOwnershipService {
       }
 
       const nextVersion = Number(rec.current_version) + 1;
-      const nextActivationState: SchoolActivationState = rec.local_proprietor_activated
-        ? 'active_operational'
-        : 'ownership_verified_pending_proprietor';
+      const institutionalApproved = Boolean(
+        input.institutionalActivationApproved || rec.institutional_activation_approved
+      );
+      const nextActivationState: SchoolActivationState =
+        rec.local_proprietor_activated || institutionalApproved
+          ? 'active_operational'
+          : 'ownership_verified_pending_proprietor';
 
       const prevVerRes = await client.query<{ id: string }>(
         `SELECT id FROM control_plane.school_ownership_versions
@@ -1282,8 +1292,13 @@ export class CentralOwnershipService {
       if (rec.authorisation_status !== 'authorised') {
         blockers.push(`Ownership authorisation status is "${rec.authorisation_status}" (must be "authorised").`);
       }
-      if (!rec.local_proprietor_activated) {
-        blockers.push('Verified proprietor has not yet completed independent local registration and proprietor activation.');
+      const institutionalOrProprietorReady = Boolean(
+        rec.institutional_activation_approved || rec.local_proprietor_activated
+      );
+      if (!institutionalOrProprietorReady) {
+        blockers.push(
+          'Neither institutional governance activation (verified legal entity + educational authorization + representative authority) nor legacy proprietor activation has completed.'
+        );
       }
       return {
         eligibleForFullActivation: blockers.length === 0,

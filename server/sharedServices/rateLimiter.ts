@@ -39,7 +39,7 @@ export function createSlidingWindowRateLimiter(
    */
   const resolveKey = (req: Request): string => {
     if (options.keyGenerator) return options.keyGenerator(req);
-    const verifiedTenantId = (req as any).trustedTenantContext?.tenantId;
+    const verifiedTenantId = req.trustedTenantContext?.tenantId;
     const actorScope = verifiedTenantId || req.ip || 'anonymous';
     return `${options.serviceLabel}:${actorScope}`;
   };
@@ -51,7 +51,7 @@ export function createSlidingWindowRateLimiter(
     }
 
     // Security guard: reject mismatched x-tenant-id when verified tenant context exists
-    const verifiedTenant = (req as any).trustedTenantContext;
+    const verifiedTenant = req.trustedTenantContext;
     const rawHeaderTenant = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '';
     if (
       verifiedTenant &&
@@ -63,7 +63,7 @@ export function createSlidingWindowRateLimiter(
         success: false,
         error: 'Client-supplied x-tenant-id header conflicts with verified server-side tenant identity.',
         code: 'FORGED_TENANT_HEADER',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;
@@ -73,8 +73,8 @@ export function createSlidingWindowRateLimiter(
       const tenantId =
         verifiedTenant?.tenantId ||
         `unauthenticated-ip-${(req.ip || 'anonymous').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      const instanceId = (req as any).applicationInstanceId || verifiedTenant?.applicationInstanceId || 'global';
-      const correlationId = (req as any).correlationId || `rl_${Date.now()}`;
+      const instanceId = req.applicationInstanceId || verifiedTenant?.applicationInstanceId || 'global';
+      const correlationId = req.correlationId || `rl_${Date.now()}`;
       const startedAt = Date.now();
       void options.csTameManager
         .evaluateAndAcquire({
@@ -145,7 +145,7 @@ export function createSlidingWindowRateLimiter(
         error: `Rate limit exceeded for ${options.serviceLabel}. Retry after ${retryAfterSeconds}s.`,
         code: 'RATE_LIMIT_EXCEEDED',
         retryAfterSeconds,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
       return;

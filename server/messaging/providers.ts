@@ -25,12 +25,22 @@ const E164_PHONE_REGEX = /^\+[1-9]\d{7,14}$/;
 const STAGING_SENDER_PATTERN = /(?:^|[_-])(test|sandbox|staging|demo|dev)(?:$|[_-])/i;
 const WEBHOOK_MAX_SKEW_MS = 5 * 60 * 1000;
 
+function hasDisallowedControlChar(value: string, allowNewlines: boolean): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x09) continue;
+    if (allowNewlines && (code === 0x0a || code === 0x0d)) continue;
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function singleLine(value: unknown, max: number): value is string {
   return (
     typeof value === 'string' &&
     value.trim().length > 0 &&
     value.length <= max &&
-    !/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
+    !hasDisallowedControlChar(value, false)
   );
 }
 
@@ -39,7 +49,7 @@ function safeText(value: unknown, max: number): value is string {
     typeof value === 'string' &&
     value.trim().length > 0 &&
     value.length <= max &&
-    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
+    !hasDisallowedControlChar(value, true)
   );
 }
 

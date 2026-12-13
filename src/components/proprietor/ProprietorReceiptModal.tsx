@@ -98,9 +98,9 @@ export const ProprietorReceiptModal: React.FC<ProprietorReceiptModalProps> = ({
                 {isPaid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
                 <span>{invoice.status}</span>
               </div>
-              <p className="text-[11px] text-slate-400 font-mono">Invoice Date: {new Date(invoice.issuedDate).toLocaleDateString()}</p>
-              {invoice.paidAt && (
-                <p className="text-[11px] text-emerald-400 font-mono">Paid On: {new Date(invoice.paidAt).toLocaleDateString()}</p>
+              <p className="text-[11px] text-slate-400 font-mono">Invoice Date: {new Date(invoice.dueDate).toLocaleDateString()}</p>
+              {invoice.paidDate && (
+                <p className="text-[11px] text-emerald-400 font-mono">Paid On: {new Date(invoice.paidDate).toLocaleDateString()}</p>
               )}
             </div>
           </div>
@@ -169,7 +169,7 @@ export const ProprietorReceiptModal: React.FC<ProprietorReceiptModalProps> = ({
               <div className="text-[10px] text-slate-400 font-mono">
                 <p className="font-bold text-slate-300">AUTHENTICITY VERIFICATION</p>
                 <p>Digital Cryptographic Seal</p>
-                <p className="text-emerald-400 truncate w-40">SHA-256: {invoice.paymentReference || 'ref_paid_cs_2026'}</p>
+                <p className="text-emerald-400 truncate w-40">SHA-256: {invoice.paymentGatewayRef || 'ref_paid_cs_2026'}</p>
               </div>
             </div>
 

@@ -49,7 +49,7 @@ export const LessonApprovalChainTab: React.FC<LessonApprovalChainTabProps> = ({
 }) => {
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   
-  const safeLessonNotes = lessonNotes && lessonNotes.length > 0 ? lessonNotes : [
+  const safeLessonNotes: StandardLessonNote[] = lessonNotes && lessonNotes.length > 0 ? lessonNotes : [
     {
       id: 'ln-fallback-01',
       subjectId: 'sss-general-mathematics',

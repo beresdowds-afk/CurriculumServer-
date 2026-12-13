@@ -42,7 +42,7 @@ function sendError(req: Request, res: Response, err: unknown, fallback: string) 
       success: false,
       error: err.message,
       code: err.code,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -51,7 +51,7 @@ function sendError(req: Request, res: Response, err: unknown, fallback: string) 
     success: false,
     error: err instanceof Error ? err.message : fallback,
     code: 'ACADEMIC_ANALYTICS_UNAVAILABLE',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }

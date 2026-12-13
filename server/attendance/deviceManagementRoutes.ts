@@ -16,7 +16,10 @@ export interface AttendanceDeviceManagementRouterDeps {
 }
 
 function actorFrom(req: Request): AuthorizedPrincipal {
-  return (req as any).authorizedPrincipal;
+  if (!req.authorizedPrincipal) {
+    throw new AttendanceDeviceManagementError('UNAUTHENTICATED', 'Authorized principal context is required.', 401);
+  }
+  return req.authorizedPrincipal;
 }
 
 function requestedSchoolScope(req: Request): string | undefined {
@@ -41,7 +44,7 @@ function requestedSchoolScope(req: Request): string | undefined {
 }
 
 function sendError(req: Request, res: Response, error: unknown): void {
-  const correlationId = (req as any).correlationId;
+  const correlationId = req.correlationId;
   if (error instanceof AttendanceDeviceManagementError) {
     res.status(error.statusCode).json({
       success: false,

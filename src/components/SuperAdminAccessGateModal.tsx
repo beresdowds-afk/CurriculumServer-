@@ -48,6 +48,33 @@ export const SuperAdminAccessGateModal: React.FC<SuperAdminAccessGateModalProps>
 }) => {
   if (!isOpen || !tenant) return null;
 
+  return (
+    <SuperAdminAccessGateContent
+      key={tenant.id}
+      onClose={onClose}
+      tenant={tenant}
+      currentUser={currentUser}
+      onUpdateTenant={onUpdateTenant}
+      onApprovedLaunch={onApprovedLaunch}
+    />
+  );
+};
+
+interface SuperAdminAccessGateContentProps {
+  onClose: () => void;
+  tenant: TenantSchoolApp;
+  currentUser: UserProfile;
+  onUpdateTenant: (updatedTenant: TenantSchoolApp) => void;
+  onApprovedLaunch?: (tenant: TenantSchoolApp) => void;
+}
+
+const SuperAdminAccessGateContent: React.FC<SuperAdminAccessGateContentProps> = ({
+  onClose,
+  tenant,
+  currentUser,
+  onUpdateTenant,
+  onApprovedLaunch
+}) => {
   const grant = tenant.superAdminAccessGrant || {
     status: 'not_requested',
     accessLogs: []

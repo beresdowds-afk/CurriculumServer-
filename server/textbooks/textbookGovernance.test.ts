@@ -1006,7 +1006,7 @@ test('Acceptance 20: Tenant principals receive HTTP 403 on all /api/v1/platform/
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).trustedTenantContext = TENANT_ADMIN;
+    req.trustedTenantContext = TENANT_ADMIN;
     next();
   });
   app.use(

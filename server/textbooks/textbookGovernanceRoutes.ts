@@ -29,13 +29,13 @@ function mapGovernanceError(err: unknown): { status: number; code: string; messa
 }
 
 function getSuperAdminPrincipal(req: Request, res: Response): VerifiedTenantPrincipal | null {
-  const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal | undefined;
+  const principal = req.trustedTenantContext as VerifiedTenantPrincipal | undefined;
   if (!principal || principal.role !== 'super_admin') {
     res.status(403).json({
       success: false,
       error: 'Super Admin control-plane authorization is required for textbook generation governance.',
       code: 'FORBIDDEN',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return null;
@@ -59,7 +59,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: metrics,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -68,7 +68,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -90,7 +90,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: rows,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -99,7 +99,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -127,7 +127,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: policies,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -136,7 +136,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -153,7 +153,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'scopeLevel must be one of global, class_level, or subject_class.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -162,7 +162,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.status(201).json({
         success: true,
         data: result,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -171,7 +171,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -189,7 +189,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: `Policy ${req.params.policyId} not found.`,
           code: 'NOT_FOUND',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -201,7 +201,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: { policy, versions, activationHistory },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -210,7 +210,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -227,7 +227,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'versionId is required.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -238,7 +238,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: updated,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -247,7 +247,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -264,7 +264,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'targetVersionId is required for policy rollback.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -280,7 +280,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: updated,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -289,7 +289,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -306,7 +306,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'Boolean enabled flag is required.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -317,7 +317,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: updated,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -326,7 +326,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -343,7 +343,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'subjectIdOrCode and classGrade are required.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -359,7 +359,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: preview,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -368,7 +368,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -386,7 +386,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'subjectIdOrCode and classGrade are required.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -402,7 +402,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.status(201).json({
         success: true,
         data: result,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -411,7 +411,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -428,7 +428,7 @@ export function createTextbookGovernanceRouter(deps: {
           success: false,
           error: 'remediationGuidance is required.',
           code: 'VALIDATION_ERROR',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -441,7 +441,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: result,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -450,7 +450,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -467,7 +467,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: illustrations,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -476,7 +476,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -493,7 +493,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: result,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -502,7 +502,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -520,7 +520,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: { curriculumVersionId: req.params.curriculumVersionId, flaggedCount },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -529,7 +529,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }
@@ -545,7 +545,7 @@ export function createTextbookGovernanceRouter(deps: {
       res.json({
         success: true,
         data: logs,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (err) {
@@ -554,7 +554,7 @@ export function createTextbookGovernanceRouter(deps: {
         success: false,
         error: mapped.message,
         code: mapped.code,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     }

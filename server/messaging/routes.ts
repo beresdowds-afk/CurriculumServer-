@@ -45,7 +45,7 @@ export function buildCmagSystemWorkerPrincipal(): VerifiedTenantPrincipal {
 }
 
 function sendCmagError(req: Request, res: Response, error: unknown): void {
-  const correlationId = (req as any).correlationId;
+  const correlationId = req.correlationId;
   if (error instanceof CmagOtpError || error instanceof CmagCommunicationError) {
     res.status(error.statusCode).json({
       success: false,
@@ -81,7 +81,7 @@ function ensureConfigured(req: Request, res: Response, deps: CmagRouterDependenc
       success: false,
       code: 'DATABASE_UNAVAILABLE',
       error: 'Messaging gateway requires an active PostgreSQL database connection.',
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return false;
@@ -134,12 +134,12 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
         purpose: req.body?.purpose || 'platform_login',
         ipAddress: req.ip,
         locale: typeof req.body?.locale === 'string' ? req.body.locale : undefined,
-        correlationId: (req as any).correlationId
+        correlationId: req.correlationId
       });
       res.status(201).json({
         success: true,
         data: receipt,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -167,7 +167,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
           ...result,
           ...(token ? { token, expiresIn: 3600 } : {})
         },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -190,12 +190,12 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
         purpose: req.body?.purpose || 'login_otp',
         ipAddress: req.ip,
         locale: typeof req.body?.locale === 'string' ? req.body.locale : undefined,
-        correlationId: (req as any).correlationId
+        correlationId: req.correlationId
       });
       res.status(201).json({
         success: true,
         data: receipt,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -256,7 +256,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
               }
             : {})
         },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -277,10 +277,10 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   webhookRouter.post('/messaging/webhooks/:providerId', async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const rawBody = Buffer.isBuffer((req as any).rawBody)
-        ? (req as any).rawBody.toString('utf8')
-        : typeof (req as any).rawBody === 'string'
-          ? (req as any).rawBody
+      const rawBody = Buffer.isBuffer(req.rawBody)
+        ? req.rawBody.toString('utf8')
+        : typeof req.rawBody === 'string'
+          ? req.rawBody
           : JSON.stringify(req.body ?? {});
 
       const outcome = await getDeliveryEngine().processWebhook(
@@ -294,7 +294,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
         code: outcome.code,
         replay: Boolean(outcome.replay),
         ...(outcome.event ? { status: outcome.event.lifecycleState, providerMessageId: outcome.event.providerMessageId } : {}),
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -313,7 +313,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.get('/overview', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const [overview, providers, queue] = await Promise.all([
         getCommsEngine().getPlatformOverview(principal),
         getDeliveryEngine().listProviderConfigs(principal),
@@ -327,7 +327,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
           queue,
           workerHealth: getDeliveryEngine().getWorkerHealth()
         },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -337,9 +337,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.patch('/config', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().updatePlatformConfig(principal, req.body || {});
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -347,9 +347,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.get('/providers', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const providers = await getDeliveryEngine().listProviderConfigs(principal);
-      res.json({ success: true, data: providers, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: providers, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -357,9 +357,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.put('/providers/:providerId', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const result = await getDeliveryEngine().upsertProviderConfig(principal, req.params.providerId, req.body || {});
-      res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -367,9 +367,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/providers/:providerId/suspend', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       await getDeliveryEngine().suspendProvider(principal, req.params.providerId, true, req.body?.reason);
-      res.json({ success: true, data: { suspended: true }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: { suspended: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -377,9 +377,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/providers/:providerId/resume', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       await getDeliveryEngine().suspendProvider(principal, req.params.providerId, false);
-      res.json({ success: true, data: { suspended: false }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: { suspended: false }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -387,9 +387,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/senders', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const created = await getCommsEngine().registerSenderIdentity(principal, req.body || {});
-      res.status(201).json({ success: true, data: created, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data: created, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -397,9 +397,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/whatsapp-templates', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const created = await getCommsEngine().registerWhatsAppTemplate(principal, req.body || {});
-      res.status(201).json({ success: true, data: created, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(201).json({ success: true, data: created, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -407,9 +407,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/tenants/:tenantId/suspend', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().suspendOrResumeTenant(principal, req.params.tenantId, true, req.body?.reason);
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -417,9 +417,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/tenants/:tenantId/resume', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().suspendOrResumeTenant(principal, req.params.tenantId, false);
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -427,12 +427,12 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.get('/queue', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const metrics = await getDeliveryEngine().getQueueMetrics(principal, 'platform');
       res.json({
         success: true,
         data: { metrics, worker: getDeliveryEngine().getWorkerHealth() },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -444,7 +444,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
     try {
       const limit = Math.min(50, Math.max(1, Number(req.body?.limit || 10)));
       const result = await getDeliveryEngine().dispatchBatch(buildCmagSystemWorkerPrincipal(), limit);
-      res.json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -452,9 +452,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/messages/:outboxId/retry', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const retried = await getDeliveryEngine().retryPlatformMessage(principal, req.params.outboxId);
-      res.json({ success: true, data: { retried }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: { retried }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -462,7 +462,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
 
   platformRouter.post('/send', async (req, res) => {
     try {
-      const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
       const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : req.body?.channel === 'email' ? 'email' : 'sms';
       const queued = await getDeliveryEngine().enqueuePlatformMessage(principal, {
         applicationId: 'platform_control_plane',
@@ -470,7 +470,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
         classification: req.body?.classification || 'transactional',
         category: req.body?.category || 'platform_operations',
         purpose: req.body?.purpose || 'platform_alert',
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : undefined,
         recipientType: 'admin',
         request: channel === 'email'
@@ -484,7 +484,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
             ? { channel: 'sms', to: req.body?.to, message: req.body?.message, senderName: req.body?.senderName }
             : { channel: 'whatsapp', to: req.body?.to, message: req.body?.message, senderNumber: req.body?.senderNumber }
       });
-      res.status(202).json({ success: true, data: queued, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(202).json({ success: true, data: queued, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -500,7 +500,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.get('/overview', requirePermission(PERMISSIONS.messagingConfigRead), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const [overview, queue] = await Promise.all([
         getCommsEngine().getTenantMessagingOverview(tenant),
         getDeliveryEngine().getQueueMetrics(tenant, 'school')
@@ -508,7 +508,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
       res.json({
         success: true,
         data: { ...overview, queue },
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
     } catch (error) {
@@ -519,9 +519,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.patch('/config', requirePermission(PERMISSIONS.messagingConfigManage), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().updateTenantConfig(tenant, req.body || {});
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -530,9 +530,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.put('/templates', requirePermission(PERMISSIONS.messagingTemplatesManage), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().upsertMessageTemplate(tenant, req.body || {});
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -541,9 +541,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.put('/preferences', requirePermission(PERMISSIONS.messagingPreferencesManage), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const updated = await getCommsEngine().upsertRecipientPreference(tenant, req.body || {});
-      res.json({ success: true, data: updated, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -552,14 +552,14 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.post('/send', requirePermission(PERMISSIONS.messagingSend), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-      const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       if (req.body?.classification === 'emergency' && !actor.hasPermission(PERMISSIONS.messagingEmergency)) {
         res.status(403).json({
           success: false,
           code: 'FORBIDDEN',
           error: 'Emergency broadcast permission is required.',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -567,10 +567,10 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
       const queued = await getCommsEngine().sendTargetedMessage(tenant, {
         ...(req.body || {}),
         scheduledFor: req.body?.scheduledFor ? new Date(req.body.scheduledFor) : undefined,
-        correlationId: (req as any).correlationId,
+        correlationId: req.correlationId,
         actorSubject: actor.userId
       });
-      res.status(202).json({ success: true, data: queued, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(202).json({ success: true, data: queued, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -579,14 +579,14 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.post('/broadcasts', requirePermission(PERMISSIONS.messagingBroadcast), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
-      const actor = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
       if (req.body?.classification === 'emergency' && !actor.hasPermission(PERMISSIONS.messagingEmergency)) {
         res.status(403).json({
           success: false,
           code: 'FORBIDDEN',
           error: 'Emergency broadcast permission is required.',
-          correlationId: (req as any).correlationId,
+          correlationId: req.correlationId,
           timestamp: new Date().toISOString()
         });
         return;
@@ -596,7 +596,7 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
         scheduledFor: req.body?.scheduledFor ? new Date(req.body.scheduledFor) : undefined,
         actorSubject: actor.userId
       });
-      res.status(202).json({ success: true, data: result, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.status(202).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -605,9 +605,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.post('/messages/:outboxId/retry', requirePermission(PERMISSIONS.messagingRetry), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const retried = await getDeliveryEngine().retryTenantMessage(tenant, req.params.outboxId);
-      res.json({ success: true, data: { retried }, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: { retried }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }
@@ -616,9 +616,9 @@ export function createCmagRouters(deps: CmagRouterDependencies) {
   tenantRouter.get('/queue', requirePermission(PERMISSIONS.messagingReportsRead), async (req, res) => {
     if (!ensureConfigured(req, res, deps)) return;
     try {
-      const tenant = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
       const metrics = await getDeliveryEngine().getQueueMetrics(tenant, 'school');
-      res.json({ success: true, data: metrics, correlationId: (req as any).correlationId, timestamp: new Date().toISOString() });
+      res.json({ success: true, data: metrics, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (error) {
       sendCmagError(req, res, error);
     }

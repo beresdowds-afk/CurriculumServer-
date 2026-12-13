@@ -232,8 +232,19 @@ export function evaluateActivationGates(
     }
   }
 
-  if (!evidence.proprietorActivationCompleted) {
-    blockers.push('Required proprietor local registration and activation has not completed.');
+  const institutionalVerificationSatisfied =
+    evidence.institutionalVerificationCompleted === true &&
+    evidence.legalEntityVerified !== false &&
+    evidence.educationalAuthorizationVerified !== false &&
+    evidence.representativeAuthorityVerified !== false;
+
+  // Individual Prembly KYC is deferred (6-month grace period) and MUST NEVER block CFIPRE activation.
+  // Activation requires either verified institutional governance/legal/education verification
+  // OR legacy proprietor activation.
+  if (!evidence.proprietorActivationCompleted && !institutionalVerificationSatisfied) {
+    blockers.push(
+      'Required institutional verification (legal entity, educational authorization, and representative authority) or proprietor activation has not completed.'
+    );
   }
   if (!evidence.principalAuthorityVerified) {
     blockers.push('Required principal authority relationship has not been verified.');
@@ -626,7 +637,7 @@ export class CfipreProvisioningEngine {
 
     // Module 12 — Governance & PIAM Verification (ONLY for privileged operations!)
     let piamVerified = !contract.requiresHumanApproval;
-    let piamApprovalId: string | null = submitInput.piamApprovalId ?? null;
+    const piamApprovalId: string | null = submitInput.piamApprovalId ?? null;
 
     if (contract.requiresHumanApproval) {
       if (!piamApprovalId?.trim()) {
@@ -746,7 +757,11 @@ export class CfipreProvisioningEngine {
         idempotencyKey: `${contract.idempotencyKey}:step4`,
         status:
           gateResult.verifiedOwnerSubject &&
-          submitInput.evidenceBundle.proprietorActivationCompleted &&
+          (submitInput.evidenceBundle.proprietorActivationCompleted ||
+            (submitInput.evidenceBundle.institutionalVerificationCompleted === true &&
+              submitInput.evidenceBundle.legalEntityVerified !== false &&
+              submitInput.evidenceBundle.educationalAuthorizationVerified !== false &&
+              submitInput.evidenceBundle.representativeAuthorityVerified !== false)) &&
           submitInput.evidenceBundle.principalAuthorityVerified &&
           submitInput.evidenceBundle.ictAuthorityVerified
             ? 'succeeded'

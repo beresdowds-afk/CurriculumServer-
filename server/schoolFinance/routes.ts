@@ -20,7 +20,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId
+      correlationId: req.correlationId
     });
     return;
   }
@@ -28,7 +28,7 @@ function sendError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'SCHOOL_FINANCE_ACCOUNTING_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'School finance accounting service unavailable.',
-    correlationId: (req as any).correlationId
+    correlationId: req.correlationId
   });
 }
 
@@ -53,7 +53,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const accounts = await service.listAccounts(principal, String(req.query.schoolId || ''));
         res.json({ success: true, accounts });
       } catch (err) {
@@ -69,7 +69,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const account = await service.createAccount(principal, {
           schoolId: String(req.body?.schoolId || ''),
           accountCode: String(req.body?.accountCode || ''),
@@ -91,7 +91,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const accounts = await service.seedDefaultAccounts(
           principal,
           String(req.body?.schoolId || ''),
@@ -111,7 +111,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const journals = await service.listJournals(principal, String(req.query.schoolId || ''));
         res.json({ success: true, journals });
       } catch (err) {
@@ -127,7 +127,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const journal = await service.postJournalEntry(principal, {
           schoolId: String(req.body?.schoolId || ''),
           entryDate: req.body?.entryDate,
@@ -151,7 +151,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const reversal = await service.reverseJournalEntry(
           principal,
           req.params.journalId,
@@ -171,7 +171,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const expense = await service.submitExpense(principal, {
           schoolId: String(req.body?.schoolId || ''),
           category: String(req.body?.category || ''),
@@ -197,7 +197,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const result = await service.approveExpense(
           principal,
           req.params.expenseId,
@@ -217,7 +217,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const payrollRun = await service.createPayrollRun(principal, {
           schoolId: String(req.body?.schoolId || ''),
           payPeriod: String(req.body?.payPeriod || ''),
@@ -238,7 +238,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const result = await service.approvePayrollRun(principal, req.params.payrollId, {
           decision: req.body?.decision === 'rejected' ? 'rejected' : 'approved',
           salaryExpenseAccountId: req.body?.salaryExpenseAccountId,
@@ -259,7 +259,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const disbursement = await service.requestDisbursement(principal, {
           schoolId: String(req.body?.schoolId || ''),
           disbursementType: req.body?.disbursementType,
@@ -282,7 +282,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const disbursement = await service.authorizeDisbursement(
           principal,
           req.params.disbursementId,
@@ -302,7 +302,7 @@ export function createSchoolFinanceAccountingRouter(
       try {
         const service = requireService(res);
         if (!service) return;
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const statement = await service.generateFinancialStatement(
           principal,
           String(req.query.schoolId || ''),

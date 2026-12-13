@@ -13,7 +13,7 @@ function sendCbtError(req: Request, res: Response, err: unknown): void {
       code: err.code,
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -22,7 +22,7 @@ function sendCbtError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'CBT_SERVICE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Secure CBT Lockdown service unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -48,7 +48,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const exams = await getService().listExams(principal, resolveApplicationInstanceIdFromRequest(req));
         res.json({ success: true, exams });
       } catch (err) {
@@ -62,7 +62,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const exam = await getService().createExam(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -96,7 +96,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const exam = await getService().createExamFromPublishedSnapshot(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -124,7 +124,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtExamsApprove),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().approveAndReleaseExam(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -144,7 +144,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtSessionsAttempt),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const session = await getService().startOrResumeCandidateSession(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -165,7 +165,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtSessionsAttempt),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().autosaveAnswer(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -189,7 +189,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtSessionsAttempt),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().recordLockdownIncident(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -215,7 +215,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtSessionsAttempt),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
@@ -248,7 +248,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtInvigilateManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const sessions = await getService().listInvigilatorSessions(
           principal,
           resolveApplicationInstanceIdFromRequest(req),
@@ -266,7 +266,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtInvigilateManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().invigilatorAction(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -287,7 +287,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.cbtResultsPublish),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().markAndPublishResults(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),

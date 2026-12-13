@@ -102,7 +102,7 @@ Registry: ${domain.registrar} | Tenant: ${domain.tenantSchoolName}`;
 
   const filteredNodes = scanSummary.nodeResults.filter(node => {
     if (filterRegion === 'nigeria') {
-      return node.location.includes('Nigeria') || node.countryCode === 'NG';
+      return node.location.includes('Nigeria') || node.region.includes('Nigeria') || node.flag === '🇳🇬';
     }
     if (filterRegion === 'global') {
       return !node.location.includes('Nigeria');

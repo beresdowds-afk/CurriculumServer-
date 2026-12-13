@@ -258,7 +258,7 @@ async function startHarness(): Promise<TestHarness> {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).correlationId = (req.headers['x-correlation-id'] as string) || 'corr_test_default';
+    req.correlationId = (req.headers['x-correlation-id'] as string) || 'corr_test_default';
     next();
   });
 
@@ -298,7 +298,7 @@ async function startHarness(): Promise<TestHarness> {
     (req: Request, res: Response) => {
       res.json({
         success: true,
-        principal: (req as any).authorizedPrincipal
+        principal: req.authorizedPrincipal
       });
     }
   );

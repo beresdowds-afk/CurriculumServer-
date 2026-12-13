@@ -11,7 +11,7 @@ function productionPersistenceUnavailable(req: Request, res: Response, capabilit
     error: 'This operation is unavailable until its production persistence and authorization adapters are configured.',
     code: 'PRODUCTION_PERSISTENCE_UNAVAILABLE',
     ...(capabilityId ? { capabilityId } : {}),
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }

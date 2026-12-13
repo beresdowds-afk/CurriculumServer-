@@ -232,7 +232,7 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
         frequency: itemData.frequency || 'per_term',
         targetAudience: itemData.targetAudience || 'all_students',
         approvalStatus: 'approved_published',
-        approvedBy: `${currentUser.title || ''} ${currentUser.fullName} (${currentUser.role === 'principal_admin' ? 'Principal' : 'Administrator'})`.trim(),
+        approvedBy: `${currentUser.title || ''} ${currentUser.name} (${currentUser.role === 'principal_admin' ? 'Principal' : 'Administrator'})`.trim(),
         approvedAt: new Date().toISOString().split('T')[0],
         designatedAccount: itemData.designatedAccount || 'School Operations Account - Access Bank (0092817345)',
         installmentEligible: itemData.installmentEligible ?? true,
@@ -288,7 +288,7 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
         feeItems: selectedItems,
         totalAmount,
         approvalStatus: 'approved_published',
-        approvedBy: `${currentUser.fullName} (Principal)`,
+        approvedBy: `${currentUser.name} (Principal)`,
         approvedAt: new Date().toISOString().split('T')[0],
         notes: scheduleData.notes || 'Authorized school fee schedule bundle.'
       };
@@ -318,12 +318,14 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
         }));
         const newTotal = newLineItems.reduce((acc, curr) => acc + curr.netAmount, 0);
         const newBalance = Math.max(0, newTotal - inv.amountPaid);
+        const nextStatus: StudentInvoice['status'] =
+          newBalance === 0 ? 'paid' : inv.amountPaid > 0 ? 'partially_paid' : 'unpaid';
         return {
           ...inv,
           lineItems: newLineItems,
           totalAmount: newTotal,
           balanceDue: newBalance,
-          status: newBalance === 0 ? 'paid' : (inv.amountPaid > 0 ? 'partially_paid' : 'unpaid')
+          status: nextStatus
         };
       }
       return inv;
@@ -372,7 +374,7 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
       paymentStatus: 'pending',
       additionalDetails: orderData.additionalDetails || {},
       issuedAt: new Date().toISOString().split('T')[0],
-      issuedBy: `${currentUser.fullName || currentUser.name || 'Principal'} (Principal Portal)`
+      issuedBy: `${currentUser.name || 'Principal'} (Principal Portal)`
     };
 
     onUpdateSundryPayments([newOrder, ...sundryPayments]);

@@ -53,7 +53,7 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
       error: err.message,
       code: err.code,
       ...(err.details ? { details: err.details } : {}),
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -62,7 +62,7 @@ function handleInstanceQuestionBankError(req: Request, res: Response, err: unkno
     success: false,
     error: err instanceof Error ? err.message : fallbackMessage,
     code: 'INSTANCE_QUESTION_BANK_UNAVAILABLE',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -386,7 +386,7 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
   );
 
   const handleGenerate = (questionKind: 'practical' | 'theory' | 'objective') => async (req: Request, res: Response) => {
-    const correlationId = (req as any).correlationId as string | undefined;
+    const correlationId = req.correlationId as string | undefined;
     try {
       const { subjectName, subjectId, classGrade, topic, topicId, chapterId, sectionId, curriculumVersionId, count, questionType, idempotencyKey } = req.body ?? {};
       const resolvedSubject = subjectId || subjectName;
@@ -495,8 +495,8 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
         }
       });
 
-      const createdItems = [];
       const qbService = deps.getService();
+      const createdItems: Array<Awaited<ReturnType<typeof qbService.createQuestion>>> = [];
       const tenant = tenantFromReq(req);
       const instanceId = instanceIdFromReq(req);
       const actor = actorFromReq(req);

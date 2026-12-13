@@ -239,19 +239,21 @@ export function executeNextProvisioningStep(
       currentJob.currentState = 'CONFIGURING';
       break;
 
-    case 'feature_entitlements':
+    case 'feature_entitlements': {
       const activeCount = Object.values(tenantDraft.enabledFeatures || {}).filter(Boolean).length;
       step.logs.push(`[${timestamp}] Synced ${activeCount} active modular feature entitlements`);
       step.logs.push(`[${timestamp}] Entitlements applied: ${Object.keys(tenantDraft.enabledFeatures || {}).filter(k => tenantDraft.enabledFeatures[k as any]).join(', ')}`);
       currentJob.currentState = 'DOMAIN_CONFIGURING';
       break;
+    }
 
-    case 'domain_dns_routing':
+    case 'domain_dns_routing': {
       const domainName = tenantDraft.customDomain || tenantDraft.subdomain || `${tenantDraft.schoolSlug}.curriculumflow.com`;
       step.logs.push(`[${timestamp}] Routing gateway target: ${domainName}`);
       step.logs.push(`[${timestamp}] Created Anycast Edge CNAME record -> ingress.curriculumserver.ng`);
       currentJob.currentState = 'SSL_CONFIGURING';
       break;
+    }
 
     case 'ssl_handshake':
       step.logs.push(`[${timestamp}] Dispatched ACME certificate request to Let's Encrypt CA`);

@@ -245,34 +245,34 @@ async function createHarness(options: {
   app.use(express.json());
   app.use('/api/v1', createPlatformAdminGoogleSsoRouter({ getService: () => service, env }));
   app.get('/api/v1/test/super-admin-only', authorizationMiddleware.platformAdministrator, (req, res) => {
-    res.json({ success: true, actor: (req as any).trustedTenantContext?.email });
+    res.json({ success: true, actor: req.trustedTenantContext?.email });
   });
   app.get(
     '/api/v1/test/flow-admin-overview',
     authorizationMiddleware.curriculumFlowAdministrator([PLATFORM_ADMIN_PERMISSIONS.flowAdminAccess]),
     (req, res) => {
-      res.json({ success: true, actor: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email });
+      res.json({ success: true, actor: req.platformAdminSession?.email ?? req.trustedTenantContext?.email });
     }
   );
   app.get(
     '/api/v1/test/flow-monitoring',
     authorizationMiddleware.curriculumFlowAdministrator([PLATFORM_ADMIN_PERMISSIONS.flowMonitoringRead]),
     (req, res) => {
-      res.json({ success: true, actor: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email });
+      res.json({ success: true, actor: req.platformAdminSession?.email ?? req.trustedTenantContext?.email });
     }
   );
   app.post(
     '/api/v1/test/flow-features',
     authorizationMiddleware.curriculumFlowAdministrator([PLATFORM_ADMIN_PERMISSIONS.flowFeaturesManage]),
     (req, res) => {
-      res.json({ success: true, actor: (req as any).platformAdminSession?.email ?? (req as any).trustedTenantContext?.email });
+      res.json({ success: true, actor: req.platformAdminSession?.email ?? req.trustedTenantContext?.email });
     }
   );
   app.get('/api/v1/test/internal-m2m', authorizationMiddleware.internalService, (_req, res) => {
     res.json({ success: true, mode: 'm2m_internal' });
   });
   app.get('/api/v1/test/school-sirat-only', authorizationMiddleware.activeMembership, (req, res) => {
-    res.json({ success: true, tenant: (req as any).trustedTenantContext?.tenantId });
+    res.json({ success: true, tenant: req.trustedTenantContext?.tenantId });
   });
 
   const srv = await startTestServer(app);

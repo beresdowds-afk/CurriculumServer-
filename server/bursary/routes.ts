@@ -19,7 +19,7 @@ function sendBursaryError(req: Request, res: Response, err: unknown): void {
       success: false,
       code: err.code,
       error: err.message,
-      correlationId: (req as any).correlationId,
+      correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
     return;
@@ -28,7 +28,7 @@ function sendBursaryError(req: Request, res: Response, err: unknown): void {
     success: false,
     code: 'BURSARY_SERVICE_UNAVAILABLE',
     error: err instanceof Error ? err.message : 'Bursary PSP Multi-Split service unavailable.',
-    correlationId: (req as any).correlationId,
+    correlationId: req.correlationId,
     timestamp: new Date().toISOString()
   });
 }
@@ -112,7 +112,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryFeesRead),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const schoolId = typeof req.query.schoolId === 'string' && req.query.schoolId.trim()
           ? req.query.schoolId.trim()
@@ -141,7 +141,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryFeesManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const schedule = await getService().createFeeSchedule(principal, {
@@ -168,7 +168,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryInvoicesManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const invoice = await getService().issueStudentInvoice(principal, {
@@ -194,7 +194,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursarySplitsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const rule = await getService().createAllocationRule(principal, {
@@ -217,7 +217,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursarySplitsApprove),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().approveAllocationRule(principal, {
@@ -239,7 +239,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryPaymentsInitiate),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const idempotencyKey =
@@ -286,7 +286,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
         const untrustedTenantHeader = typeof req.headers['x-tenant-id'] === 'string'
           ? req.headers['x-tenant-id'].trim()
           : '';
-        if (untrustedTenantHeader && !(req as any).trustedTenantContext) {
+        if (untrustedTenantHeader && !req.trustedTenantContext) {
           TamperEvidentAuditService.logPlatformAction({
             actor: `webhook@${provider}.psp`,
             actorRole: 'webhook_untrusted',
@@ -306,8 +306,8 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
         }
 
         const rawBody =
-          Buffer.isBuffer((req as any).rawBody)
-            ? ((req as any).rawBody as Buffer).toString('utf8')
+          Buffer.isBuffer(req.rawBody)
+            ? (req.rawBody as Buffer).toString('utf8')
             : typeof req.body === 'string'
             ? req.body
             : JSON.stringify(req.body || {});
@@ -353,8 +353,8 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
         });
 
         // If an authenticated context is also attached, enforce it matches the authoritative transaction tenant
-        if ((req as any).trustedTenantContext?.tenantId &&
-            (req as any).trustedTenantContext.tenantId !== authoritative.tenantId) {
+        if (req.trustedTenantContext?.tenantId &&
+            req.trustedTenantContext.tenantId !== authoritative.tenantId) {
           throw new BursaryEngineError(
             'CROSS_TENANT_PAYMENT_MISMATCH',
             'Authenticated session tenant does not match the authoritative payment transaction tenant.',
@@ -406,7 +406,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryReconcileManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const result = await getService().runReconciliation(principal, {
@@ -430,7 +430,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryRefundsManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const body = (req.body || {}) as Record<string, any>;
         const refund = await getService().issueRefund(principal, {
@@ -453,7 +453,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryReconcileManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const schoolId = typeof req.query.schoolId === 'string' ? req.query.schoolId : undefined;
         const deadLetters = await getService().listDeadLetters(
@@ -473,7 +473,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
     options.authorizationMiddleware.requirePermission(PERMISSIONS.bursaryReconcileManage),
     async (req: Request, res: Response) => {
       try {
-        const principal = (req as any).trustedTenantContext as VerifiedTenantPrincipal;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
         const result = await getService().retryDeadLetter(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),

@@ -46,11 +46,20 @@ import { SubjectDetailModal } from '../../../src/components/SubjectDetailModal';
 
 // Dev role login presets & non-Phase-A feature placeholders
 import { 
-  MOCK_USERS, 
-  MOCK_STUDENT_PROFILES 
+  MOCK_USERS,
+  INITIAL_SCHOOL_KPIS,
+  INITIAL_LESSON_NOTES,
+  INITIAL_ASSIGNED_DELIVERIES,
+  INITIAL_ADAPTIVE_REMEDIAL_UNITS,
+  INITIAL_SECURE_EXAMS
 } from '../../../src/data/curriculumFlowData';
+import {
+  INITIAL_TIMETABLE_SLOTS,
+  INITIAL_TEACHERS,
+  INITIAL_CLASS_GROUPS
+} from '../../../src/data/schoolManagementData';
 import { INITIAL_SCHOOL_BRAND } from '../../../src/data/brandManagementData';
-import { UserProfile, SubjectCurriculum, UserRole } from '../../../src/types';
+import { UserProfile, SubjectCurriculum, UserRole, TimetableSlot } from '../../../src/types';
 import { NERDC_SUBJECTS_DATABASE } from '../../../src/data/nerdcDatabase';
 import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAuthSessionResponse } from '../../../src/services/unifiedApiClient';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
@@ -74,13 +83,14 @@ export const CurriculumFlowApp: React.FC = () => {
   const [instanceId, setInstanceId] = useState<string>('');
   const [schoolId, setSchoolId] = useState<string>('');
   const [instanceFeatures, setInstanceFeatures] = useState<InstanceFeatureRecord[]>([]);
+  const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>(INITIAL_TIMETABLE_SLOTS);
   const [remedialViewMode, setRemedialViewMode] = useState<'auto' | 'evidence' | 'engine'>('auto');
   const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split'>('auto');
   const authenticatedUser: AuthenticatedSessionClaims | null = unifiedApiClient.getSchoolFlowSession();
 
   const isReusableFeatureActive = (featureId: ReusableFeatureId): boolean => {
     const rec = instanceFeatures.find(f => f.featureId === featureId);
-    return Boolean(rec && rec.entitled && ['enabled', 'operational', 'degraded'].includes(rec.state));
+    return Boolean(rec && rec.entitled && ['enabled', 'operational', 'degraded'].includes(rec.lifecycleState));
   };
 
   // Synchronize school configuration only from an already authenticated session.
@@ -554,7 +564,9 @@ const handleHash = () => {
 
             {activeTab === 'lesson_approval_chain' && (
               <LessonApprovalChainTab
-                onOpenLessonModal={() => setIsLessonModalOpen(true)}
+                currentUser={currentUser}
+                lessonNotes={INITIAL_LESSON_NOTES}
+                onOpenDraftModal={() => setIsLessonModalOpen(true)}
               />
             )}
 
@@ -695,6 +707,15 @@ const handleHash = () => {
             {activeTab === 'teacher_dashboard' && (
               <TeacherDashboardTab
                 currentUser={currentUser}
+                kpis={INITIAL_SCHOOL_KPIS}
+                lessonNotes={INITIAL_LESSON_NOTES}
+                deliveries={INITIAL_ASSIGNED_DELIVERIES}
+                remedials={INITIAL_ADAPTIVE_REMEDIAL_UNITS}
+                exams={INITIAL_SECURE_EXAMS}
+                onNavigateTab={(tab) => handleOpenWorkspaceTab(tab)}
+                onLaunchLessonModal={() => setIsLessonModalOpen(true)}
+                onLaunchExamModal={() => handleSelectTab('secure_examination')}
+                brandProfile={schoolBrand}
               />
             )}
 
@@ -707,7 +728,17 @@ const handleHash = () => {
             )}
 
             {activeTab === 'school_timetable' && (
-              <SchoolTimetableTab />
+              <SchoolTimetableTab
+                currentUser={currentUser}
+                timetableSlots={timetableSlots}
+                teachers={INITIAL_TEACHERS}
+                classGroups={INITIAL_CLASS_GROUPS}
+                subjects={NERDC_SUBJECTS_DATABASE}
+                onAddSlot={(slot) => setTimetableSlots(prev => [...prev, slot])}
+                onUpdateSlot={(slot) => setTimetableSlots(prev => prev.map(s => (s.id === slot.id ? slot : s)))}
+                onDeleteSlot={(slotId) => setTimetableSlots(prev => prev.filter(s => s.id !== slotId))}
+                onSyncToDeliveryTracker={() => handleSelectTab('delivery_tracker')}
+              />
             )}
 
             {activeTab === 'academic_calendar' && (
@@ -720,7 +751,9 @@ const handleHash = () => {
 
             {activeTab === 'student_dashboard' && (
               <StudentDashboardTab
-                studentProfile={MOCK_STUDENT_PROFILES[0]}
+                currentUser={currentUser}
+                brandProfile={schoolBrand}
+                onNavigateTab={(tab) => handleOpenWorkspaceTab(String(tab))}
               />
             )}
 
@@ -773,7 +806,16 @@ const handleHash = () => {
             )}
 
             {activeTab === 'admin_assistant_dashboard' && (
-              <AdminAssistantDashboardTab />
+              <AdminAssistantDashboardTab
+                currentUser={currentUser}
+                kpis={INITIAL_SCHOOL_KPIS}
+                lessonNotes={INITIAL_LESSON_NOTES}
+                deliveries={INITIAL_ASSIGNED_DELIVERIES}
+                remedials={INITIAL_ADAPTIVE_REMEDIAL_UNITS}
+                exams={INITIAL_SECURE_EXAMS}
+                onNavigateTab={(tab) => handleOpenWorkspaceTab(String(tab))}
+                brandProfile={schoolBrand}
+              />
             )}
 
             {activeTab === 'logistics_suite' && (
@@ -794,9 +836,20 @@ const handleHash = () => {
       {/* Modals */}
       {selectedSubjectDetail && (
         <SubjectDetailModal
-          isOpen={Boolean(selectedSubjectDetail)}
-          onClose={() => setSelectedSubjectDetail(null)}
           subject={selectedSubjectDetail}
+          onClose={() => setSelectedSubjectDetail(null)}
+          onLaunchLessonPlan={(subject) => {
+            setSelectedSubjectDetail(subject);
+            setIsLessonModalOpen(true);
+          }}
+          onLaunchScheme={(subject) => {
+            setSelectedSubjectDetail(subject);
+            setIsSchemeModalOpen(true);
+          }}
+          onLaunchExam={() => {
+            setSelectedSubjectDetail(null);
+            handleSelectTab('secure_examination');
+          }}
         />
       )}
 

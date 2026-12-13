@@ -145,12 +145,12 @@ export function resolveRequestClientIp(req: Request): string {
  * Ensures every security-relevant request carries a deterministic correlation ID.
  */
 export function resolveRequestCorrelationId(req: Request): string {
-  const existing = (req as any).correlationId;
+  const existing = req.correlationId;
   if (typeof existing === 'string' && existing.trim()) {
     return existing.trim().slice(0, 128);
   }
   const generated = `corr_${randomUUID()}`;
-  (req as any).correlationId = generated;
+  req.correlationId = generated;
   return generated;
 }
 
@@ -264,7 +264,7 @@ function hasInternalServiceAuthMaterial(req: Request): boolean {
   const serverless = req.headers['x-serverless-authorization'];
   const internalKey = req.headers['x-internal-service-key'];
   return Boolean(
-    (req as any).internalServiceIdentity ||
+    req.internalServiceIdentity ||
     (typeof serverless === 'string' && serverless.trim().length > 0) ||
     (typeof internalKey === 'string' && internalKey.trim().length > 0)
   );
@@ -330,21 +330,26 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       reject(req, res, 401, 'UNAUTHENTICATED', 'Authentication is invalid or expired.');
       return;
     }
-    (req as any).tenantContext = verification.context;
-    (req as any).verifiedToken = verification;
+    req.tenantContext = verification.context;
+    req.verifiedToken = verification;
     next();
   };
 
   const activeMembership: RequestHandler = (req, res, next) => {
     authenticated(req, res, async () => {
-      const context = (req as any).tenantContext as TenantSecurityContext;
+      const context = req.tenantContext as TenantSecurityContext;
       if (context.role === PLATFORM_ADMIN_ROLE || !context.userId || !context.sessionId ||
           !UUID.test(context.tenantId) || !UUID.test(context.userId) || !UUID.test(context.sessionId)) {
         reject(req, res, 403, 'FORBIDDEN', 'A tenant user session is required.');
         return;
       }
+      const verifiedToken = req.verifiedToken;
+      if (!verifiedToken) {
+        reject(req, res, 401, 'UNAUTHENTICATED', 'Authentication is invalid or expired.');
+        return;
+      }
       try {
-        const tenant = createVerifiedTenantPrincipal((req as any).verifiedToken);
+        const tenant = createVerifiedTenantPrincipal(verifiedToken);
         const result = await deps.authorization().authorize(tenant, context.userId, context.sessionId);
         if (result.ok === false) {
           reject(req, res, 403, result.reason, result.reason === 'SESSION_REVOKED'
@@ -354,8 +359,8 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
               : 'The tenant identity is inconsistent.');
           return;
         }
-        (req as any).trustedTenantContext = tenant;
-        (req as any).authorizedPrincipal = result.principal;
+        req.trustedTenantContext = tenant;
+        req.authorizedPrincipal = result.principal;
         next();
       } catch {
         reject(req, res, 503, 'DATABASE_UNAVAILABLE', 'Authorization is temporarily unavailable.');
@@ -387,7 +392,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       return;
     }
     activeMembership(req, res, () => {
-      const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const principal = req.authorizedPrincipal as AuthorizedPrincipal;
       if (!principal.hasPermission(permission)) {
         reject(req, res, 403, 'FORBIDDEN', 'You do not have permission to perform this operation.');
         return;
@@ -412,7 +417,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       return;
     }
     activeMembership(req, res, () => {
-      const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const principal = req.authorizedPrincipal as AuthorizedPrincipal;
       if (!principal.hasPermission(permission) && !principal.grants.some(grant =>
         grant.permissions.includes(permission) &&
         grant.scopes.some(scope => resourceTypes.includes(scope.resourceType))
@@ -440,7 +445,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       return;
     }
     activeMembership(req, res, () => {
-      const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const principal = req.authorizedPrincipal as AuthorizedPrincipal;
       let resource: ResourceReference | undefined;
       try {
         resource = resolve(req);
@@ -460,7 +465,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
 
   const tenantAdministrator: RequestHandler = (req, res, next) => {
     activeMembership(req, res, () => {
-      const principal = (req as any).authorizedPrincipal as AuthorizedPrincipal;
+      const principal = req.authorizedPrincipal as AuthorizedPrincipal;
       if (!principal.grants.some(grant =>
         grant.roleCode === TENANT_ROLES.tenantAdmin && grant.scopes.length === 0
       )) {
@@ -500,7 +505,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     // 1. Explicitly reject internal service credentials presented to human platform admin routes
     const token = bearer(req);
     if (hasInternalServiceAuthMaterial(req)) {
-      const svc = (req as any).internalServiceIdentity as Partial<VerifiedInternalServicePrincipal> | undefined;
+      const svc = req.internalServiceIdentity as Partial<VerifiedInternalServicePrincipal> | undefined;
       recordPlatformAuthzAudit({
         req,
         actor: svc?.email || svc?.actorId || 'internal_service_caller',
@@ -584,18 +589,31 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
             correlationId
           });
 
-          (req as any).trustedTenantContext = {
-            tenantId: 'platform-control-plane',
-            role: principal.actorRole,
-            email: cookieSession.email,
-            userId: cookieSession.adminId,
-            sessionId: cookieSession.sessionId,
-            issuer: 'CurriculumServer-ControlPlane',
-            audience: 'platform-control-plane',
-            tokenSignature: 'cookie-session-verified'
-          };
-          (req as any).platformAdminSession = cookieSession;
-          (req as any).platformPrincipal = principal;
+          const nowSec = Math.floor(Date.now() / 1000);
+          req.trustedTenantContext = createVerifiedTenantPrincipal({
+            valid: true,
+            context: {
+              tenantId: 'platform-control-plane',
+              appId: 'curriculum-server',
+              schoolName: 'Curriculum Server Control Plane',
+              subscriptionTier: 'platform',
+              status: 'ACTIVE',
+              databaseName: 'control_plane',
+              storageNamespace: 'control_plane',
+              role: principal.actorRole,
+              email: cookieSession.email,
+              userId: cookieSession.adminId,
+              sessionId: cookieSession.sessionId,
+              issuer: 'CurriculumServer-ControlPlane',
+              audience: 'platform-control-plane',
+              issuedAt: nowSec,
+              expiresAt: nowSec + 3600,
+              tokenSignature: 'cookie-session-verified',
+              permissions: [...cookieSession.permissions]
+            }
+          });
+          req.platformAdminSession = cookieSession;
+          req.platformPrincipal = principal;
           return principal;
         }
       } catch {
@@ -774,10 +792,10 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       correlationId
     });
 
-    (req as any).tenantContext = context;
-    (req as any).verifiedToken = verification;
-    (req as any).trustedTenantContext = createVerifiedTenantPrincipal(verification);
-    (req as any).platformPrincipal = principal;
+    req.tenantContext = context;
+    req.verifiedToken = verification;
+    req.trustedTenantContext = createVerifiedTenantPrincipal(verification);
+    req.platformPrincipal = principal;
     return principal;
   };
 
@@ -906,17 +924,30 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
               );
               return;
             }
-            (req as any).trustedTenantContext = {
-              tenantId: 'platform-control-plane',
-              role: isSuperAdmin ? PLATFORM_ADMIN_ROLE : cookieSession.roles[0] || 'platform_operator',
-              email: cookieSession.email,
-              userId: cookieSession.adminId,
-              sessionId: cookieSession.sessionId,
-              issuer: 'CurriculumServer-ControlPlane',
-              audience: 'platform-control-plane',
-              tokenSignature: 'cookie-session-verified'
-            };
-            (req as any).platformAdminSession = cookieSession;
+            const nowSec = Math.floor(Date.now() / 1000);
+            req.trustedTenantContext = createVerifiedTenantPrincipal({
+              valid: true,
+              context: {
+                tenantId: 'platform-control-plane',
+                appId: 'curriculum-flow',
+                schoolName: 'Curriculum Server Control Plane',
+                subscriptionTier: 'platform',
+                status: 'ACTIVE',
+                databaseName: 'control_plane',
+                storageNamespace: 'control_plane',
+                role: isSuperAdmin ? PLATFORM_ADMIN_ROLE : cookieSession.roles[0] || 'platform_operator',
+                email: cookieSession.email,
+                userId: cookieSession.adminId,
+                sessionId: cookieSession.sessionId,
+                issuer: 'CurriculumServer-ControlPlane',
+                audience: 'platform-control-plane',
+                issuedAt: nowSec,
+                expiresAt: nowSec + 3600,
+                tokenSignature: 'cookie-session-verified',
+                permissions: [...cookieSession.permissions]
+              }
+            });
+            req.platformAdminSession = cookieSession;
             next();
             return;
           }
@@ -927,10 +958,15 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       }
 
       authenticated(req, res, async () => {
-        const verification = (req as any).verifiedToken;
-        const email = verification.context.email;
-        const sessionId = verification.context.sessionId as string | undefined;
-        if (!email || !isPlatformAdminTokenContext(verification.context)) {
+        const verification = req.verifiedToken;
+        const context = verification?.context;
+        if (!verification || !context) {
+          reject(req, res, 401, 'UNAUTHENTICATED', 'Authentication is invalid or expired.');
+          return;
+        }
+        const email = context.email;
+        const sessionId = context.sessionId as string | undefined;
+        if (!email || !isPlatformAdminTokenContext(context)) {
           reject(
             req,
             res,
@@ -954,7 +990,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
           reject(req, res, 403, 'FLOW_ACCESS_FORBIDDEN', 'Curriculum Flow administrative authorization is required.');
           return;
         }
-        (req as any).trustedTenantContext = createVerifiedTenantPrincipal(verification);
+        req.trustedTenantContext = createVerifiedTenantPrincipal(verification);
         next();
       });
     };
@@ -964,8 +1000,8 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     const ipAddress = resolveRequestClientIp(req);
 
     // Ensure any stale human principal fields are never carried onto an internal service request
-    delete (req as any).platformPrincipal;
-    delete (req as any).platformAdminSession;
+    delete req.platformPrincipal;
+    delete req.platformAdminSession;
 
     const identityTokenHeader = req.headers['x-serverless-authorization'];
     const identityToken = typeof identityTokenHeader === 'string' &&
@@ -1045,7 +1081,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
           ipAddress,
           correlationId
         });
-        (req as any).internalServiceIdentity = verifiedService;
+        req.internalServiceIdentity = verifiedService;
         next();
       } catch {
         reject(req, res, 503, 'AUTH_DEPENDENCY_UNAVAILABLE', 'Internal service identity verification is unavailable.');
@@ -1073,7 +1109,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       ipAddress,
       correlationId
     });
-    (req as any).internalServiceIdentity = verifiedLegacyService;
+    req.internalServiceIdentity = verifiedLegacyService;
     next();
   };
 

@@ -177,11 +177,16 @@ export function createSchoolAssessmentRouter(deps: SchoolAssessmentRouterDeps): 
       }
     }
 
+    const userId = authorized.userId || tenant.userId;
+    if (!userId) {
+      throw new SchoolAssessmentError('FORBIDDEN', 'Verified actor user identity is required.', 403);
+    }
+
     return {
       tenant,
       schoolId,
       applicationInstanceId,
-      userId: authorized.userId || tenant.userId,
+      userId,
       role,
       permissions
     };

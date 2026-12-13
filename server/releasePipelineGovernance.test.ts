@@ -79,6 +79,25 @@ test('Blocker 2: Zero GitHub Actions workflows reference secrets.* in if: condit
       );
     }
   }
+
+  // Enforce zero SHA drift across all workflows for any shared third-party GitHub Action
+  const actionPins = new Map<string, Set<string>>();
+  for (const file of workflowFiles) {
+    const content = readRepoFile(`.github/workflows/${file}`);
+    for (const match of content.matchAll(/^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})\b/gm)) {
+      const [, actionName, sha] = match;
+      const pins = actionPins.get(actionName) ?? new Set<string>();
+      pins.add(sha);
+      actionPins.set(actionName, pins);
+    }
+  }
+  for (const [actionName, shas] of actionPins.entries()) {
+    assert.equal(
+      shas.size,
+      1,
+      `Action '${actionName}' has drifted commit SHAs across workflows: ${[...shas].join(', ')}`
+    );
+  }
 });
 
 test('Blocker 1 & 2: CI and PostgreSQL provisioning workflows enforce npm ci, 10-schema non-owner role, checksums, and safe secret handling', () => {
@@ -144,9 +163,14 @@ test('Blocker 1 & 2: CI and PostgreSQL provisioning workflows enforce npm ci, 10
   assert.match(pgWf, /steps\.resolve_connection_mode\.outputs\.resolved_mode == 'direct-postgres'/);
   assert.match(pgWf, /steps\.resolve_connection_mode\.outputs\.resolved_mode == 'gcp-cloudsql'/);
   assert.match(pgWf, /server\/csiime\/\*\.test\.ts/);
+  assert.match(pgWf, /server\/verification\/\*\.test\.ts/);
+  assert.match(pgWf, /migrations \(001-082\)/);
+  assert.match(pgWf, /migrations 001-082/);
+  assert.doesNotMatch(pgWf, /001-063|001-079/);
   assert.doesNotMatch(pgWf, /echo[^\n]*\$\{?MIGRATION_DATABASE_URL\b/);
   assert.doesNotMatch(pgWf, /echo[^\n]*\$\{?CONTROL_PLANE_SECRET\b/);
-  assert.match(pgScript, /migrations_applied_count >= 81/);
+  assert.match(pgScript, /migrations_applied_count >= 82/);
+  assert.match(pgScript, /institutional_verification_rls_count == 9/);
 });
 
 test('Blocker 3 & 5: Cross-pipeline consistency across Cloud Build frontends and Unified Backend WIF pipeline', () => {
@@ -230,7 +254,10 @@ test('Blocker 3 & 5: Cross-pipeline consistency across Cloud Build frontends and
   const csWf = readRepoFile('.github/workflows/deploy-curriculum-server.yml');
   assert.doesNotMatch(csWf, /^\s*RUNTIME_SERVICE_ACCOUNT:\s*vertex-express@/m);
 
-  // Verify unified-backend workflow does NOT trigger on frontend-only app paths
+  // Verify unified-backend workflow watches backend manifests/scripts and does NOT trigger on frontend-only app paths
+  assert.match(backendWf, /deploy\/cloud-run\/unified-backend-service\.yaml/);
+  assert.match(backendWf, /scripts\/verify-migrations-static\.ts/);
+  assert.match(backendWf, /'src\/db\/\*\*'/);
   assert.doesNotMatch(backendWf, /apps\/curriculum-server/);
   assert.doesNotMatch(backendWf, /apps\/curriculum-flow/);
   assert.doesNotMatch(backendWf, /src\/components/);
@@ -423,6 +450,16 @@ test('P0 Remediation: Software validation is decoupled from GCP deployment/billi
       feWf,
       /server\/security\/frontendBackendProxy\.ts/,
       `${feWfPath} must watch server/security/frontendBackendProxy.ts`
+    );
+    assert.match(
+      feWf,
+      /'!src\/db\/\*\*'/,
+      `${feWfPath} must exclude backend-only src/db/** from frontend path triggers`
+    );
+    assert.doesNotMatch(
+      feWf,
+      /tailwind\.config|postcss\.config/,
+      `${feWfPath} must not retain obsolete Tailwind v3/PostCSS path globs`
     );
     assert.match(feWf, /^\s*deployment-status:/m, `${feWfPath} must publish honest validation status`);
     assert.match(feWf, /NOT_EXECUTED \(Cloud Build authority only/, `${feWfPath} must document Cloud Build deploy authority`);

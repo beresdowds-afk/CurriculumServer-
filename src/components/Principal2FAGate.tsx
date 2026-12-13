@@ -42,7 +42,9 @@ export const Principal2FAGate: React.FC<Principal2FAGateProps> = ({
         if (parsed.expiresAt > Date.now()) {
           return true;
         }
-      } catch (e) {}
+      } catch {
+        // Ignore corrupted sessionStorage payload and require fresh 2FA verification
+      }
     }
     return false;
   });

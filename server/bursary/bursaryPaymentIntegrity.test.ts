@@ -90,7 +90,7 @@ test('WP-E CS-PROD-07: blocks tenant spoofing on routes & webhooks, enforces sig
     const app = express();
     app.use(express.json({
       verify: (req, _res, buf) => {
-        (req as any).rawBody = buf;
+        (req as express.Request).rawBody = buf;
       }
     }));
     const router = createBursaryRouter({
@@ -98,7 +98,7 @@ test('WP-E CS-PROD-07: blocks tenant spoofing on routes & webhooks, enforces sig
       adapters,
       authorizationMiddleware: {
         requirePermission: () => (req, _res, next) => {
-          (req as any).trustedTenantContext = bursarA;
+          req.trustedTenantContext = bursarA;
           next();
         }
       }
