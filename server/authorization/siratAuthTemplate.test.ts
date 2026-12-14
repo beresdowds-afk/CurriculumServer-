@@ -20,7 +20,7 @@ import {
 import { CmagDeliveryEngine } from '../messaging/deliveryEngine';
 import { CmagOtpService } from '../messaging/otpService';
 import { MessagingProviderRegistry } from '../messaging/providers';
-import { buildPlatformPrincipal, createMockCmagPool } from '../messaging/cmagTestHelpers';
+import { buildPlatformPrincipal, createIsolatedCmagBillingDeps, createMockCmagPool } from '../messaging/cmagTestHelpers';
 import { ServerSecretVault } from '../storageAndDatabaseManager';
 import {
   SIRAT_AUTHENTICATION_TEMPLATE,
@@ -1169,7 +1169,9 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
     new MessagingProviderRegistry({}, {
       fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'sc_sirat' } }), { status: 200 }),
       push: async () => ({ statusCode: 201, body: '', headers: {} })
-    })
+    }),
+    Math.random,
+    createIsolatedCmagBillingDeps()
   );
   const platform = buildPlatformPrincipal('superadmin@curriculum-server.test');
   await deliveryEngine.upsertProviderConfig(platform, 'sendchamp', {

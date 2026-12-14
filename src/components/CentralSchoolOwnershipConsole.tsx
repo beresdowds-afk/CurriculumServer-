@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -98,21 +98,21 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
   const [extMonths, setExtMonths] = useState(3);
   const [extReason, setExtReason] = useState('');
 
-  const loadRegistry = async () => {
+  const loadRegistry = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
       const list = await centralOwnershipApiClient.listRecords();
       setRecords(list);
-      if (list.length > 0 && !selectedId) {
-        setSelectedId(list[0].id);
+      if (list.length > 0) {
+        setSelectedId(prev => prev || list[0].id);
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to load Central School Ownership Registry.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const loadDetail = async (id: string) => {
     if (!id) return;
@@ -140,7 +140,7 @@ export const CentralSchoolOwnershipConsole: React.FC = () => {
   useEffect(() => {
     void loadRegistry();
     void loadVerificationOverview();
-  }, []);
+  }, [loadRegistry]);
 
   useEffect(() => {
     if (selectedId) {

@@ -12,15 +12,30 @@ import {
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { instanceLifecycleManager } from './instanceLifecycleManager';
 import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
+import { lazySingleton } from './lazySingleton';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const IDEMPOTENCY_STORE_FILE = path.join(process.cwd(), 'data', 'idempotency_keys.json');
+const DEFAULT_IDEMPOTENCY_STORE_FILE = path.join(process.cwd(), 'data', 'idempotency_keys.json');
+
+export interface ProductionHardeningEngineOptions {
+  baseDir?: string;
+}
 
 export class ProductionHardeningEngine {
   private static instance: ProductionHardeningEngine;
+  private readonly idempotencyStoreFile: string;
   private idempotencyStore: Record<string, { createdAt: string; resultPayload: any; callCount: number }> = {};
 
-  private constructor() {
-    this.loadIdempotency();
+  public constructor(options?: ProductionHardeningEngineOptions) {
+    this.idempotencyStoreFile = options?.baseDir
+      ? path.join(path.resolve(options.baseDir), 'idempotency_keys.json')
+      : DEFAULT_IDEMPOTENCY_STORE_FILE;
+    if (!isProductionPersistenceMode()) {
+      this.loadIdempotency();
+    }
   }
 
   public static getInstance(): ProductionHardeningEngine {
@@ -32,8 +47,8 @@ export class ProductionHardeningEngine {
 
   private loadIdempotency(): void {
     try {
-      if (fs.existsSync(IDEMPOTENCY_STORE_FILE)) {
-        this.idempotencyStore = JSON.parse(fs.readFileSync(IDEMPOTENCY_STORE_FILE, 'utf8'));
+      if (fs.existsSync(this.idempotencyStoreFile)) {
+        this.idempotencyStore = JSON.parse(fs.readFileSync(this.idempotencyStoreFile, 'utf8'));
       }
     } catch (e) {
       this.idempotencyStore = {};
@@ -41,12 +56,13 @@ export class ProductionHardeningEngine {
   }
 
   private saveIdempotency(): void {
+    assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
     try {
-      const dataDir = path.dirname(IDEMPOTENCY_STORE_FILE);
+      const dataDir = path.dirname(this.idempotencyStoreFile);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(IDEMPOTENCY_STORE_FILE, JSON.stringify(this.idempotencyStore, null, 2), 'utf8');
-    } catch {
-      // Best-effort local disk persistence; in-memory idempotency store remains authoritative
+      fs.writeFileSync(this.idempotencyStoreFile, JSON.stringify(this.idempotencyStore, null, 2), 'utf8');
+    } catch (err) {
+      console.error('Failed to save local development idempotency store:', err);
     }
   }
 
@@ -60,6 +76,8 @@ export class ProductionHardeningEngine {
     if (!idempotencyKey) {
       return { result: executor(), wasCached: false };
     }
+
+    assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
 
     if (this.idempotencyStore[idempotencyKey]) {
       const cached = this.idempotencyStore[idempotencyKey];
@@ -534,4 +552,4 @@ export class ProductionHardeningEngine {
   }
 }
 
-export const productionHardeningEngine = ProductionHardeningEngine.getInstance();
+export const productionHardeningEngine = lazySingleton(() => ProductionHardeningEngine.getInstance());

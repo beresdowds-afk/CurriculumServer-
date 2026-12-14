@@ -7,6 +7,7 @@ import { acceptanceTestOptions, databaseUrl, principal } from '../db/testSupport
 import { CmagCommunicationEngine } from './communicationEngine';
 import { CmagDeliveryEngine } from './deliveryEngine';
 import { MessagingProviderRegistry } from './providers';
+import { createIsolatedCmagBillingDeps } from './cmagTestHelpers';
 
 test('live PostgreSQL CMAG lifecycle enforces migration 040 schema, forced RLS tenant isolation, and encrypted outbox round-trip', acceptanceTestOptions, async () => {
   const runtime = new PostgresRuntime({
@@ -63,7 +64,7 @@ test('live PostgreSQL CMAG lifecycle enforces migration 040 schema, forced RLS t
     const engine = new CmagDeliveryEngine(pool, new MessagingProviderRegistry({}, {
       fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'pg_msg_1' } }), { status: 200 }),
       push: async () => ({ statusCode: 201, body: '', headers: {} })
-    }));
+    }), Math.random, createIsolatedCmagBillingDeps());
     const comms = new CmagCommunicationEngine(pool, engine);
     const pA = principal(seeded.tenantA, 'principal');
     const pB = principal(seeded.tenantB, 'principal');

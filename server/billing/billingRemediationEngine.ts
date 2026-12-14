@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import { assertDurablePersistenceAllowed } from '../security/durablePersistenceGuard';
 import {
   createPaymentReference,
   evaluateLivePaymentReadiness,
@@ -615,14 +616,16 @@ export class BillingRemediationEngine {
     return this.emptyState();
   }
 
+  private assertPersistenceWritable(): void {
+    if (!this.persistencePath) return;
+    assertDurablePersistenceAllowed('BillingRemediationEngine', this.persistencePath);
+  }
+
   private persistState(): void {
     if (!this.persistencePath) return;
-    try {
-      fs.mkdirSync(path.dirname(this.persistencePath), { recursive: true });
-      fs.writeFileSync(this.persistencePath, JSON.stringify(this.state, null, 2), 'utf8');
-    } catch {
-      // Non-fatal in ephemeral containers
-    }
+    assertDurablePersistenceAllowed('BillingRemediationEngine', this.persistencePath);
+    fs.mkdirSync(path.dirname(this.persistencePath), { recursive: true });
+    fs.writeFileSync(this.persistencePath, JSON.stringify(this.state, null, 2), 'utf8');
   }
 
   private assertTenantOwnership(recordTenantId: string, requestingTenantId: string, isPlatformAdmin = false): void {
@@ -826,6 +829,7 @@ export class BillingRemediationEngine {
     obligation: PaymentObligationRecord;
     invoice: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     if (!input.tenantId?.trim() || !input.schoolId?.trim() || !input.packageName?.trim()) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'tenantId, schoolId, and packageName are required.');
     }
@@ -959,6 +963,7 @@ export class BillingRemediationEngine {
     ownershipTransferred: false;
     message: string;
   } {
+    this.assertPersistenceWritable();
     const tx = this.state.transactions.find(t => t.reference === input.reference);
     if (!tx) {
       throw new BillingRemediationError('PAYMENT_NOT_FOUND', 'Payment reference was not found.', 404);
@@ -1003,6 +1008,7 @@ export class BillingRemediationEngine {
     depositObligation?: PaymentObligationRecord;
     depositInvoice?: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     if (!input.tenantId?.trim() || !input.schoolId?.trim() || !input.packageName?.trim()) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'tenantId, schoolId, and packageName are required.');
     }
@@ -1134,6 +1140,7 @@ export class BillingRemediationEngine {
     contractId: string,
     isPlatformAdmin = false
   ): LeaseToOwnInstallmentRecord[] {
+    this.assertPersistenceWritable();
     const contract = this.state.acquisitions.find(a => a.id === contractId && a.acquisitionType === 'lease_to_own');
     if (!contract) {
       throw new BillingRemediationError('CONTRACT_NOT_FOUND', 'Lease-to-own contract not found.', 404);
@@ -1200,6 +1207,7 @@ export class BillingRemediationEngine {
     obligation: PaymentObligationRecord;
     invoice: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     const contract = this.state.acquisitions.find(a => a.id === input.contractId && a.acquisitionType === 'lease_to_own');
     if (!contract) {
       throw new BillingRemediationError('CONTRACT_NOT_FOUND', 'Lease-to-own contract not found.', 404);
@@ -1279,6 +1287,7 @@ export class BillingRemediationEngine {
     obligation: PaymentObligationRecord;
     invoice: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     const contract = this.state.acquisitions.find(a => a.id === input.contractId && a.acquisitionType === 'lease_to_own');
     if (!contract) {
       throw new BillingRemediationError('CONTRACT_NOT_FOUND', 'Lease-to-own contract not found.', 404);
@@ -1348,6 +1357,7 @@ export class BillingRemediationEngine {
     contractsInGrace: string[];
     contractsDefaulted: string[];
   } {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(asOfDate);
     const overdueInstallments: LeaseToOwnInstallmentRecord[] = [];
     const contractsInGrace: string[] = [];
@@ -1706,6 +1716,7 @@ export class BillingRemediationEngine {
     obligation: PaymentObligationRecord;
     invoice: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     if (!input.tenantId?.trim() || !input.schoolId?.trim() || !input.planName?.trim()) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'tenantId, schoolId, and planName are required.');
     }
@@ -1832,6 +1843,7 @@ export class BillingRemediationEngine {
    * Re-running for the same billing period NEVER generates duplicate invoices.
    */
   runRecurringBillingCycle(asOfDate: string): SubscriptionBillingRunSummary {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(asOfDate);
     const generatedInvoiceIds: string[] = [];
     let subscriptionsEvaluated = 0;
@@ -1924,6 +1936,7 @@ export class BillingRemediationEngine {
     retryAttempt: PaymentRetryAttemptRecord;
     immediatelySuspended: false;
   } {
+    this.assertPersistenceWritable();
     const sub = this.state.subscriptions.find(s => s.id === input.subscriptionId);
     if (!sub) {
       throw new BillingRemediationError('SUBSCRIPTION_NOT_FOUND', 'Subscription not found.', 404);
@@ -2017,6 +2030,7 @@ export class BillingRemediationEngine {
     prorationInvoice?: BillingInvoiceRecord;
     prorationObligation?: PaymentObligationRecord;
   } {
+    this.assertPersistenceWritable();
     const sub = this.state.subscriptions.find(s => s.id === input.subscriptionId);
     if (!sub) {
       throw new BillingRemediationError('SUBSCRIPTION_NOT_FOUND', 'Subscription not found.', 404);
@@ -2110,6 +2124,7 @@ export class BillingRemediationEngine {
     actorId?: string;
     isPlatformAdmin?: boolean;
   }): RecurringSubscriptionRecord {
+    this.assertPersistenceWritable();
     const sub = this.state.subscriptions.find(s => s.id === input.subscriptionId);
     if (!sub) {
       throw new BillingRemediationError('SUBSCRIPTION_NOT_FOUND', 'Subscription not found.', 404);
@@ -2189,6 +2204,7 @@ export class BillingRemediationEngine {
     obligation: PaymentObligationRecord;
     invoice: BillingInvoiceRecord;
   } {
+    this.assertPersistenceWritable();
     const now = new Date().toISOString();
     const renewalDate = input.renewalDate ? isoDateOnly(input.renewalDate) : addMonths(now.slice(0, 10), 1);
     const currency = (input.currency || 'NGN').trim().toUpperCase();
@@ -2270,6 +2286,7 @@ export class BillingRemediationEngine {
     exchangeRateSource?: string;
     actorId?: string;
   }): { obligation: PaymentObligationRecord; invoice: BillingInvoiceRecord } {
+    this.assertPersistenceWritable();
     const currency = input.currency.trim().toUpperCase();
     const baseSnapshot = computeCalculationSnapshot({
       subtotalMinor: input.subtotalMinor,
@@ -2342,6 +2359,7 @@ export class BillingRemediationEngine {
     authorizationUrl: string;
     reusedIdempotent: boolean;
   }> {
+    this.assertPersistenceWritable();
     if (!input.idempotencyKey || input.idempotencyKey.trim().length < 8) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'A valid Idempotency-Key (>= 8 chars) is required.');
     }
@@ -2509,6 +2527,7 @@ export class BillingRemediationEngine {
     receipt?: ReceiptRecord;
     ownershipRecord?: AcquisitionOwnershipRecord;
   }> {
+    this.assertPersistenceWritable();
     if (!this.gateway.verifyWebhookSignature(input.provider, input.rawBody, input.headers)) {
       throw new BillingRemediationError(
         'INVALID_WEBHOOK_SIGNATURE',
@@ -2614,6 +2633,7 @@ export class BillingRemediationEngine {
     receipt?: ReceiptRecord;
     ownershipRecord?: AcquisitionOwnershipRecord;
   }> {
+    this.assertPersistenceWritable();
     const tx = this.state.transactions.find(t => t.reference === input.reference);
     if (!tx) {
       throw new BillingRemediationError('PAYMENT_NOT_FOUND', 'Payment transaction not found.', 404);
@@ -2800,6 +2820,7 @@ export class BillingRemediationEngine {
     transactionStatus: PaymentTransactionRecord['status'];
     reusedIdempotent: boolean;
   }> {
+    this.assertPersistenceWritable();
     if (!input.reason || input.reason.trim().length < 5) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'A refund reason of at least 5 characters is required.');
     }

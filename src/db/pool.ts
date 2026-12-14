@@ -1,4 +1,4 @@
-import { Pool, PoolClient, QueryResult } from 'pg';
+import { Pool, PoolClient, QueryResult, type QueryResultRow } from 'pg';
 
 let pool: Pool | undefined;
 let migrationPool: Pool | undefined;
@@ -111,4 +111,4 @@ export async function closeDatabasePool(): Promise<void> {
   }
 }
 
-export type DatabaseQueryResult<T> = QueryResult<T>;
+export type DatabaseQueryResult<T extends QueryResultRow = QueryResultRow> = QueryResult<T>;

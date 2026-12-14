@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   software-validation:
-    name: Software Validation (Typecheck, Unit/Security Tests, Static Migrations & Production Builds)
+    name: Software Validation (Typecheck, ESLint, Unit/Security Tests, Static Migrations & Production Builds)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -32,7 +32,10 @@ jobs:
         run: npm ci
 
       - name: TypeScript compilation and static typecheck
-        run: npm run lint
+        run: npm run typecheck
+
+      - name: ESLint static analysis
+        run: npm run lint:eslint
 
       - name: Static database migration discovery and checksum validation
         run: |

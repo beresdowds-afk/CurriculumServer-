@@ -8,16 +8,26 @@ import {
   ProvisionerRole 
 } from '../src/types/customerOnboarding';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
-import { customerOnboardingManager } from './customerOnboardingManager';
+import { customerOnboardingManager, type CustomerOnboardingManager } from './customerOnboardingManager';
 
-const GOVERNANCE_DIR = path.join(process.cwd(), 'data', 'governance');
-const HIERARCHY_STORE_FILE = path.join(GOVERNANCE_DIR, 'school_governance_records.json');
+const DEFAULT_GOVERNANCE_DIR = path.join(process.cwd(), 'data', 'governance');
+
+export interface SchoolGovernanceManagerOptions {
+  baseDir?: string;
+  customerOnboarding?: CustomerOnboardingManager;
+}
 
 export class SchoolGovernanceManager {
   private static instance: SchoolGovernanceManager;
+  private readonly governanceDir: string;
+  private readonly hierarchyStoreFile: string;
+  private readonly customerOnboardingDep?: CustomerOnboardingManager;
   private hierarchies: Record<string, InstanceGovernanceHierarchy> = {};
 
-  private constructor() {
+  public constructor(options?: SchoolGovernanceManagerOptions) {
+    this.governanceDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_GOVERNANCE_DIR;
+    this.hierarchyStoreFile = path.join(this.governanceDir, 'school_governance_records.json');
+    this.customerOnboardingDep = options?.customerOnboarding;
     this.ensureStorage();
     this.loadPersistence();
   }
@@ -30,15 +40,15 @@ export class SchoolGovernanceManager {
   }
 
   private ensureStorage(): void {
-    if (!fs.existsSync(GOVERNANCE_DIR)) {
-      fs.mkdirSync(GOVERNANCE_DIR, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.governanceDir)) {
+      fs.mkdirSync(this.governanceDir, { recursive: true, mode: 0o700 });
     }
   }
 
   private loadPersistence(): void {
     try {
-      if (fs.existsSync(HIERARCHY_STORE_FILE)) {
-        this.hierarchies = JSON.parse(fs.readFileSync(HIERARCHY_STORE_FILE, 'utf8'));
+      if (fs.existsSync(this.hierarchyStoreFile)) {
+        this.hierarchies = JSON.parse(fs.readFileSync(this.hierarchyStoreFile, 'utf8'));
       }
     } catch (e) {
       this.hierarchies = {};
@@ -48,7 +58,7 @@ export class SchoolGovernanceManager {
   private savePersistence(): void {
     try {
       this.ensureStorage();
-      fs.writeFileSync(HIERARCHY_STORE_FILE, JSON.stringify(this.hierarchies, null, 2), 'utf8');
+      fs.writeFileSync(this.hierarchyStoreFile, JSON.stringify(this.hierarchies, null, 2), 'utf8');
     } catch (e) {
       console.error('Failed to save governance hierarchies:', e);
     }
@@ -62,7 +72,7 @@ export class SchoolGovernanceManager {
       return this.hierarchies[instanceId];
     }
 
-    const instanceRecord = customerOnboardingManager.getInstanceById(instanceId);
+    const instanceRecord = (this.customerOnboardingDep ?? customerOnboardingManager).getInstanceById(instanceId);
     const org = instanceRecord?.organization;
 
     const provisionerRole = initialData?.provisionedByRole || 

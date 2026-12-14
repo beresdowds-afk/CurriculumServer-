@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   GovernedInstanceRecord, 
   GovernedLifecycleState, 
@@ -84,32 +84,32 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
   // Telemetry auto-refresh
   const [telemetry, setTelemetry] = useState<InstanceMonitoringTelemetry | null>(null);
 
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
-  };
+  }, []);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const data = await instanceLifecycleClient.getGovernedInstances();
       setInstances(data);
-      if (data.length > 0 && !selectedInstanceId) {
-        setSelectedInstanceId(data[0].instanceId);
+      if (data.length > 0) {
+        setSelectedInstanceId(prev => prev || data[0].instanceId);
       }
       
       const reqs = await instanceLifecycleClient.getCustomerRequests();
       setCustomerRequests(reqs);
-    } catch (err: any) {
-      showToast(err.message || 'Failed to load governed instances', 'error');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load governed instances', 'error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
 
   const currentInstance = instances.find(i => i.instanceId === selectedInstanceId) || instances[0];
 
@@ -120,7 +120,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
         .then(t => setTelemetry(t))
         .catch(() => setTelemetry(currentInstance.monitoring));
     }
-  }, [selectedInstanceId, currentInstance?.lifecycleState]);
+  }, [currentInstance]);
 
   const handleExecuteTransition = async () => {
     if (!currentInstance || !transitionReason.trim()) return;

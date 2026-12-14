@@ -6,9 +6,17 @@ import {
   PlatformCostGovernanceSummary 
 } from '../src/types/costGovernance';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const PERSISTENCE_FILE = path.join(process.cwd(), 'data', 'cost_governance_records.json');
+const DEFAULT_COST_GOVERNANCE_FILE = path.join(process.cwd(), 'data', 'cost_governance_records.json');
 const USD_TO_NGN_RATE = 1550;
+
+export interface CostGovernanceManagerOptions {
+  baseDir?: string;
+}
 
 const SEED_CONSUMPTION_RECORDS: InstanceResourceConsumption[] = [
   {
@@ -99,9 +107,13 @@ const SEED_CONSUMPTION_RECORDS: InstanceResourceConsumption[] = [
 
 export class CostGovernanceManager {
   private static instance: CostGovernanceManager;
+  private readonly persistenceFile: string;
   private records: InstanceResourceConsumption[] = [];
 
-  private constructor() {
+  public constructor(options?: CostGovernanceManagerOptions) {
+    this.persistenceFile = options?.baseDir
+      ? path.join(path.resolve(options.baseDir), 'cost_governance_records.json')
+      : DEFAULT_COST_GOVERNANCE_FILE;
     this.loadPersistence();
   }
 
@@ -113,24 +125,29 @@ export class CostGovernanceManager {
   }
 
   private loadPersistence(): void {
+    if (isProductionPersistenceMode()) {
+      this.records = [];
+      return;
+    }
     try {
-      if (fs.existsSync(PERSISTENCE_FILE)) {
-        this.records = JSON.parse(fs.readFileSync(PERSISTENCE_FILE, 'utf8'));
+      if (fs.existsSync(this.persistenceFile)) {
+        this.records = JSON.parse(fs.readFileSync(this.persistenceFile, 'utf8'));
       } else {
-        this.records = [...SEED_CONSUMPTION_RECORDS];
+        this.records = SEED_CONSUMPTION_RECORDS.map(r => ({ ...r }));
         this.savePersistence();
       }
     } catch (e) {
       console.error('Error loading CostGovernanceManager persistence:', e);
-      this.records = [...SEED_CONSUMPTION_RECORDS];
+      this.records = SEED_CONSUMPTION_RECORDS.map(r => ({ ...r }));
     }
   }
 
   private savePersistence(): void {
+    assertDurablePersistenceAllowed('CostGovernanceManager', this.persistenceFile);
     try {
-      const dataDir = path.dirname(PERSISTENCE_FILE);
+      const dataDir = path.dirname(this.persistenceFile);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(PERSISTENCE_FILE, JSON.stringify(this.records, null, 2), 'utf8');
+      fs.writeFileSync(this.persistenceFile, JSON.stringify(this.records, null, 2), 'utf8');
     } catch (e) {
       console.error('Error saving cost governance records:', e);
     }
@@ -151,6 +168,7 @@ export class CostGovernanceManager {
     egressGib?: number;
     apiRequests?: number;
   }): InstanceResourceConsumption {
+    assertDurablePersistenceAllowed('CostGovernanceManager', this.persistenceFile);
     let record = this.getRecord(instanceId);
     if (!record) {
       record = {
@@ -262,6 +280,7 @@ export class CostGovernanceManager {
   }
 
   public updateBudgetQuota(instanceId: string, capNGN: number, maxInstances: number): InstanceResourceConsumption {
+    assertDurablePersistenceAllowed('CostGovernanceManager', this.persistenceFile);
     const record = this.getRecord(instanceId);
     if (!record) throw new Error(`Instance '${instanceId}' not found.`);
 

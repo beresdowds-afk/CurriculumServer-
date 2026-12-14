@@ -18,6 +18,11 @@ import {
   getPaygServiceBillingEngine,
   type PaygServiceBillingEngine
 } from '../billing/paygServiceBillingEngine';
+import {
+  isDurablePersistenceUnavailableError,
+  sanitizeClientErrorMessage,
+  sendDurablePersistenceUnavailable
+} from '../security/httpErrorMapper';
 
 export interface CommercialRouteAuthGuards {
   requireSuperAdmin: RequestHandler;
@@ -42,6 +47,10 @@ function resolveActor(req: Request): {
 }
 
 function handleCommercialError(res: Response, err: unknown): void {
+  if (isDurablePersistenceUnavailableError(err)) {
+    sendDurablePersistenceUnavailable(res, err);
+    return;
+  }
   if (err instanceof BillingRemediationError) {
     res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
     return;
@@ -51,7 +60,8 @@ function handleCommercialError(res: Response, err: unknown): void {
     res.status(status).json({ success: false, code: err.code, error: err.message });
     return;
   }
-  const message = err instanceof Error ? err.message : 'Commercial billing operation failed.';
+  const rawMessage = err instanceof Error ? err.message : 'Commercial billing operation failed.';
+  const message = sanitizeClientErrorMessage(rawMessage, 'Commercial billing operation failed.');
   if (message.startsWith('CROSS_TENANT_ACCESS_DENIED') || message.startsWith('FORBIDDEN_CROSS_TENANT')) {
     res.status(403).json({ success: false, code: 'CROSS_TENANT_ACCESS_DENIED', error: message });
     return;

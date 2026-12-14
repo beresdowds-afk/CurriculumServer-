@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { CommercialPlatformEngine } from './commercialPlatformEngine';
 import { recordIdempotentCmagUsage } from '../messaging/cmagCommercialUsageBridge';
-import { createMockCmagPool } from '../messaging/cmagTestHelpers';
+import { createIsolatedCmagBillingDeps, createMockCmagPool } from '../messaging/cmagTestHelpers';
 
 function createEphemeralEngine(): CommercialPlatformEngine {
   return new CommercialPlatformEngine({ persistencePath: null });
@@ -480,7 +480,7 @@ test('25. Student capacity soft over-limit policy: 5% grace buffer, >=14d notice
 
 test('26. PR 3 CMAG event-level idempotency & daily aggregation without double-billing retries', async () => {
   const { pool, state } = createMockCmagPool();
-  const engine = createEphemeralEngine();
+  const { commercialEngine: engine, paygEngine } = createIsolatedCmagBillingDeps();
   const client = await pool.connect();
 
   try {
@@ -501,7 +501,8 @@ test('26. PR 3 CMAG event-level idempotency & daily aggregation without double-b
         currency: 'NGN',
         idempotencyKey: 'cmag:tenant-cmag-1:outbox-001:dispatched:1'
       },
-      engine
+      engine,
+      paygEngine
     );
     assert.equal(first.insertedEvent, true);
     assert.equal(first.dailyAggregated, true);
@@ -526,7 +527,8 @@ test('26. PR 3 CMAG event-level idempotency & daily aggregation without double-b
         currency: 'NGN',
         idempotencyKey: 'cmag:tenant-cmag-1:outbox-001:dispatched:1'
       },
-      engine
+      engine,
+      paygEngine
     );
     assert.equal(replay.insertedEvent, false);
     assert.equal(replay.commercialDuplicate, true);

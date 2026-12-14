@@ -172,9 +172,10 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
     [assignments, activeDelivery]
   );
 
-  const activeTopicCatalog = activeDelivery
-    ? topicCatalogByAssignment[activeDelivery.assignmentId] || []
-    : [];
+  const activeTopicCatalog = useMemo(
+    () => (activeDelivery ? topicCatalogByAssignment[activeDelivery.assignmentId] || [] : []),
+    [activeDelivery, topicCatalogByAssignment]
+  );
 
   const activeResolvedTopic = useMemo(() => {
     if (!activeDelivery?.topicId) return null;
@@ -216,7 +217,7 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
     } else {
       setCoverageMode('full');
     }
-  }, [activeDelivery?.id, activeResolvedTopic]);
+  }, [activeDelivery, activeResolvedTopic]);
 
   const loadAuditHistory = async (deliveryId: string) => {
     try {

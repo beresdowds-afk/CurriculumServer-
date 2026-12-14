@@ -147,7 +147,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, on
   const generateQrGrid = () => {
     // Generate an illustrative high-density QR representation matrix
     const size = 21;
-    const cells = [];
+    const cells: React.ReactElement[] = [];
     for (let r = 0; r < size; r++) {
       for (let c = 0; c < size; c++) {
         // Corner markers (Finder patterns)

@@ -93,7 +93,6 @@ export const PRODUCTION_DOMAINS = {
 
 declare global {
   // Injected at build time by vite.server.config.ts / vite.flow.config.ts
-  // eslint-disable-next-line no-var
   var __CURRICULUM_APP_IDENTITY__: BuildLockedApplicationType | undefined;
 }
 

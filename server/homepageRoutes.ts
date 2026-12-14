@@ -4,6 +4,11 @@ import { ServerTenantTokenService } from './tenantTokenService';
 import { hasSecureControlPlaneSecret } from './schoolProvisioning';
 import { homepageEngineManager, type HomepageEngineManager } from './homepageEngineManager';
 import type { LandingFooterAppKey } from '../src/types/homepageEngine';
+import {
+  isDurablePersistenceUnavailableError,
+  SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE,
+  sanitizeClientErrorMessage
+} from './security/httpErrorMapper';
 
 export interface HomepageRouterDeps {
   manager?: HomepageEngineManager;
@@ -22,7 +27,18 @@ function sendError(req: Request, res: Response, status: number, code: string, er
 }
 
 function mapManagerErrorStatus(err: unknown): { status: number; code: string; message: string } {
-  const message = err instanceof Error ? err.message : 'Operation failed';
+  if (isDurablePersistenceUnavailableError(err)) {
+    console.warn(
+      `[DurablePersistenceGuard] Rejected non-durable write in production for component=${err.component || 'HomepageEngineManager'}`
+    );
+    return {
+      status: 503,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
+      message: SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE
+    };
+  }
+  const rawMessage = err instanceof Error ? err.message : 'Operation failed';
+  const message = sanitizeClientErrorMessage(rawMessage, 'Operation failed');
   if (message.startsWith('ACCESS_DENIED')) {
     return { status: 403, code: 'ACCESS_DENIED', message };
   }

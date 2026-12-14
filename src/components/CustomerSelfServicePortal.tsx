@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   TenantSchoolApp, 
   TenantBillingInvoice,
@@ -93,7 +93,10 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
   onBackToAdmin,
   onNavigateToTab
 }) => {
-  const safeTenants = (tenants && tenants.length > 0) ? tenants : [FALLBACK_DEFAULT_TENANT];
+  const safeTenants = useMemo(
+    () => (tenants && tenants.length > 0 ? tenants : [FALLBACK_DEFAULT_TENANT]),
+    [tenants]
+  );
   const [selectedTenantId, setSelectedTenantId] = useState<string>(safeTenants[0]?.id || FALLBACK_DEFAULT_TENANT.id);
   const [activeTab, setActiveTab] = useState<ProprietorPortalTab>('overview');
   const [isUpdating, setIsUpdating] = useState(false);
@@ -182,7 +185,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
         customDomain: currentTenant.customDomain || ''
       });
     }
-  }, [currentTenant.id]);
+  }, [currentTenant]);
 
   const serverMappedInvoices: TenantBillingInvoice[] = (authoritativeBillingSummary?.invoices || []).map((inv: any) => ({
     id: inv.id,

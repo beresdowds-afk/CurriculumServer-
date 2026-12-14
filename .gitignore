@@ -7,3 +7,4 @@ data/demo/
 *.log
 .env*
 !.env.example
+.aistudio/

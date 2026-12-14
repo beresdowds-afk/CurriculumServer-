@@ -10,12 +10,23 @@ import {
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { GCPProvisioningOrchestrationEngine } from './gcpProvisioningEngine';
 import { IIAPEngineService, validateProjectCreationRequest } from '../src/services/iiapEngineService';
-import { schoolGovernanceManager } from './schoolGovernanceManager';
+import { schoolGovernanceManager, type SchoolGovernanceManager } from './schoolGovernanceManager';
 import { createProvisioningExecutionPlan, getMissingAdapterDescription } from './provisioningPlan';
 import { DeploymentTargetOption } from '../src/types/iiapEngine';
+import {
+  assertDurablePersistenceAllowed,
+  DurablePersistenceUnavailableError,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const ONBOARDING_FILE = process.env.ONBOARDING_PERSISTENCE_FILE ||
+const DEFAULT_ONBOARDING_FILE = process.env.ONBOARDING_PERSISTENCE_FILE ||
   path.join(process.cwd(), 'data', 'demo', 'universal_instances.json');
+
+export interface CustomerOnboardingManagerOptions {
+  persistenceFile?: string;
+  baseDir?: string;
+  schoolGovernance?: SchoolGovernanceManager;
+}
 
 export function validateFeatureDependencies(selectedFeatures: string[]): {
   valid: boolean;
@@ -273,9 +284,17 @@ const INITIAL_UNIVERSAL_INSTANCES: UniversalInstanceRecord[] = [
 
 export class CustomerOnboardingManager {
   private static instance: CustomerOnboardingManager;
+  private readonly persistenceFile: string;
+  private readonly schoolGovernanceDep?: SchoolGovernanceManager;
   private instances: UniversalInstanceRecord[] = [];
 
-  private constructor() {
+  public constructor(options?: CustomerOnboardingManagerOptions) {
+    this.persistenceFile = options?.persistenceFile
+      ? path.resolve(options.persistenceFile)
+      : options?.baseDir
+        ? path.join(path.resolve(options.baseDir), 'universal_instances.json')
+        : (process.env.ONBOARDING_PERSISTENCE_FILE || DEFAULT_ONBOARDING_FILE);
+    this.schoolGovernanceDep = options?.schoolGovernance;
     this.loadPersistence();
   }
 
@@ -286,10 +305,14 @@ export class CustomerOnboardingManager {
     return CustomerOnboardingManager.instance;
   }
 
+  private getSchoolGovernance(): SchoolGovernanceManager {
+    return this.schoolGovernanceDep ?? schoolGovernanceManager;
+  }
+
   private loadPersistence(): void {
     try {
-      if (fs.existsSync(ONBOARDING_FILE)) {
-        const fileContent = JSON.parse(fs.readFileSync(ONBOARDING_FILE, 'utf8'));
+      if (fs.existsSync(this.persistenceFile)) {
+        const fileContent = JSON.parse(fs.readFileSync(this.persistenceFile, 'utf8'));
         const seen = new Set<string>();
         this.instances = fileContent.filter((inst: UniversalInstanceRecord) => {
           if (!inst.instanceId || seen.has(inst.instanceId)) return false;
@@ -298,12 +321,12 @@ export class CustomerOnboardingManager {
         }).map((inst: UniversalInstanceRecord) => this.removeUnverifiedSuccess(inst));
         this.savePersistence();
       } else {
-        this.instances = INITIAL_UNIVERSAL_INSTANCES.map(inst => this.removeUnverifiedSuccess(inst));
+        this.instances = INITIAL_UNIVERSAL_INSTANCES.map(inst => this.removeUnverifiedSuccess(JSON.parse(JSON.stringify(inst))));
         this.savePersistence();
       }
     } catch (e) {
       console.error('Error loading CustomerOnboardingManager persistence:', e);
-      this.instances = INITIAL_UNIVERSAL_INSTANCES.map(inst => this.removeUnverifiedSuccess(inst));
+      this.instances = INITIAL_UNIVERSAL_INSTANCES.map(inst => this.removeUnverifiedSuccess(JSON.parse(JSON.stringify(inst))));
     }
   }
 
@@ -342,11 +365,11 @@ export class CustomerOnboardingManager {
 
   private savePersistence(): void {
     try {
-      const dataDir = path.dirname(ONBOARDING_FILE);
+      const dataDir = path.dirname(this.persistenceFile);
       if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
       }
-      fs.writeFileSync(ONBOARDING_FILE, JSON.stringify(this.instances, null, 2), 'utf8');
+      fs.writeFileSync(this.persistenceFile, JSON.stringify(this.instances, null, 2), 'utf8');
     } catch (e) {
       console.error('Error saving CustomerOnboarding persistence:', e);
     }
@@ -430,7 +453,7 @@ export class CustomerOnboardingManager {
     // Rule: School proprietors or school principals are able to make or request school provisioning.
     // Rule: ICT technicians cannot single-handedly make a school instance provisioning.
     const provRole = payload.organization.provisionerRole || 'proprietor';
-    const permCheck = schoolGovernanceManager.validateProvisioningPermission(provRole);
+    const permCheck = this.getSchoolGovernance().validateProvisioningPermission(provRole);
     if (!permCheck.allowed) {
       throw new Error(permCheck.reason || 'PERMISSION_DENIED: Unauthorized to provision school instance');
     }
@@ -457,7 +480,7 @@ export class CustomerOnboardingManager {
 
     // 2. Build Governance Hierarchy Model
     const isPrincipalDualRole = Boolean(payload.organization.isPrincipalAlsoIctTechnician);
-    const governanceHierarchy = schoolGovernanceManager.getOrCreateHierarchy(instanceId, {
+    const governanceHierarchy = this.getSchoolGovernance().getOrCreateHierarchy(instanceId, {
       provisionedByRole: provRole === 'principal' ? 'principal' : 'proprietor',
       provisionerName: payload.organization.contactPersonName,
       provisionerEmail: payload.organization.contactEmail,

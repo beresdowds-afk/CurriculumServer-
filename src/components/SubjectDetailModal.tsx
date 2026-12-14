@@ -43,7 +43,7 @@ export const SubjectDetailModal: React.FC<SubjectDetailModalProps> = ({
     setActiveTab('syllabus');
     setExpandedThemeId(subject?.themes[0]?.id || null);
     setSelectedTopic(subject?.themes[0]?.topics[0] || null);
-  }, [subject?.id]);
+  }, [subject?.id, subject?.themes]);
 
   if (!subject) return null;
 

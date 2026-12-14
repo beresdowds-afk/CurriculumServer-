@@ -3,6 +3,10 @@ import type { QueryResult, QueryResultRow } from 'pg';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { TEST_CONTROL_PLANE_SECRET } from '../db/testSupport';
+import { CommercialPlatformEngine } from '../commercial/commercialPlatformEngine';
+import { BillingRemediationEngine } from '../billing/billingRemediationEngine';
+import { PaygServiceBillingEngine } from '../billing/paygServiceBillingEngine';
+import type { CmagDeliveryUsageBridgeDeps } from './deliveryEngine';
 
 process.env.CONTROL_PLANE_SECRET ||= TEST_CONTROL_PLANE_SECRET;
 process.env.STORAGE_VAULT_ACTIVE_KEY_ID ||= 'test';
@@ -1327,4 +1331,14 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
   };
 
   return { pool, state };
+}
+
+export function createIsolatedCmagBillingDeps(): Required<CmagDeliveryUsageBridgeDeps> {
+  const commercialEngine = new CommercialPlatformEngine({ persistencePath: null });
+  const centralBilling = new BillingRemediationEngine({ persistencePath: null });
+  const paygEngine = new PaygServiceBillingEngine({
+    persistencePath: null,
+    centralBilling
+  });
+  return { commercialEngine, paygEngine };
 }

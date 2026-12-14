@@ -5,15 +5,16 @@ import { lazySingleton } from './lazySingleton';
 import { Textbook, QuestionItem, AssessmentBlueprint, CurriculumCoverageManifest, GenerationJob, TextbookChapter, TextbookSection } from '../src/types/textbookAndQuestionBank';
 import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
 import { ClassGrade } from '../src/types';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const ACADEMIC_BASE_DIR = path.join(process.cwd(), 'data', 'academic');
-const TEXTBOOKS_FILE = path.join(ACADEMIC_BASE_DIR, 'textbooks.json');
-const QUESTIONS_FILE = path.join(ACADEMIC_BASE_DIR, 'questions.json');
-const BLUEPRINTS_FILE = path.join(ACADEMIC_BASE_DIR, 'blueprints.json');
-const JOBS_FILE = path.join(ACADEMIC_BASE_DIR, 'jobs.json');
-const COVERAGE_FILE = path.join(ACADEMIC_BASE_DIR, 'coverage.json');
-const USAGE_FILE = path.join(ACADEMIC_BASE_DIR, 'entitlement_usage.json');
-const REVIEWS_FILE = path.join(ACADEMIC_BASE_DIR, 'reviews.json');
+const DEFAULT_ACADEMIC_BASE_DIR = path.join(process.cwd(), 'data', 'academic');
+
+export interface ServerAcademicPersistenceEngineOptions {
+  baseDir?: string;
+}
 
 export interface AcademicUsageEvent {
   eventId: string;
@@ -40,6 +41,15 @@ export interface AcademicReviewRecord {
 export class ServerAcademicPersistenceEngine {
   private static instance: ServerAcademicPersistenceEngine;
 
+  private readonly academicBaseDir: string;
+  private readonly textbooksFile: string;
+  private readonly questionsFile: string;
+  private readonly blueprintsFile: string;
+  private readonly jobsFile: string;
+  private readonly coverageFile: string;
+  private readonly usageFile: string;
+  private readonly reviewsFile: string;
+
   private textbooks: Map<string, Textbook> = new Map();
   private questions: Map<string, QuestionItem> = new Map();
   private blueprints: Map<string, AssessmentBlueprint> = new Map();
@@ -48,9 +58,20 @@ export class ServerAcademicPersistenceEngine {
   private usageEvents: AcademicUsageEvent[] = [];
   private reviewRecords: AcademicReviewRecord[] = [];
 
-  private constructor() {
-    this.ensureDirectory();
-    this.loadPersistence();
+  public constructor(options?: ServerAcademicPersistenceEngineOptions) {
+    this.academicBaseDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_ACADEMIC_BASE_DIR;
+    this.textbooksFile = path.join(this.academicBaseDir, 'textbooks.json');
+    this.questionsFile = path.join(this.academicBaseDir, 'questions.json');
+    this.blueprintsFile = path.join(this.academicBaseDir, 'blueprints.json');
+    this.jobsFile = path.join(this.academicBaseDir, 'jobs.json');
+    this.coverageFile = path.join(this.academicBaseDir, 'coverage.json');
+    this.usageFile = path.join(this.academicBaseDir, 'entitlement_usage.json');
+    this.reviewsFile = path.join(this.academicBaseDir, 'reviews.json');
+
+    if (!isProductionPersistenceMode()) {
+      this.ensureDirectory();
+      this.loadPersistence();
+    }
   }
 
   public static getInstance(): ServerAcademicPersistenceEngine {
@@ -61,27 +82,27 @@ export class ServerAcademicPersistenceEngine {
   }
 
   private ensureDirectory(): void {
-    if (!fs.existsSync(ACADEMIC_BASE_DIR)) {
-      fs.mkdirSync(ACADEMIC_BASE_DIR, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.academicBaseDir)) {
+      fs.mkdirSync(this.academicBaseDir, { recursive: true, mode: 0o700 });
     }
   }
 
   private loadPersistence(): void {
     try {
-      if (fs.existsSync(TEXTBOOKS_FILE)) {
-        const data = JSON.parse(fs.readFileSync(TEXTBOOKS_FILE, 'utf8'));
+      if (fs.existsSync(this.textbooksFile)) {
+        const data = JSON.parse(fs.readFileSync(this.textbooksFile, 'utf8'));
         this.textbooks = new Map(Object.entries(data));
       }
-      if (fs.existsSync(QUESTIONS_FILE)) {
-        const data = JSON.parse(fs.readFileSync(QUESTIONS_FILE, 'utf8'));
+      if (fs.existsSync(this.questionsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.questionsFile, 'utf8'));
         this.questions = new Map(Object.entries(data));
       }
-      if (fs.existsSync(BLUEPRINTS_FILE)) {
-        const data = JSON.parse(fs.readFileSync(BLUEPRINTS_FILE, 'utf8'));
+      if (fs.existsSync(this.blueprintsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.blueprintsFile, 'utf8'));
         this.blueprints = new Map(Object.entries(data));
       }
-      if (fs.existsSync(JOBS_FILE)) {
-        const data = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8'));
+      if (fs.existsSync(this.jobsFile)) {
+        const data = JSON.parse(fs.readFileSync(this.jobsFile, 'utf8'));
         this.jobs = new Map(Object.entries(data));
         for (const [id, job] of this.jobs.entries()) {
           if (job.status === 'running' || job.status === 'queued') {
@@ -90,35 +111,36 @@ export class ServerAcademicPersistenceEngine {
           }
         }
       }
-      if (fs.existsSync(COVERAGE_FILE)) {
-        const data = JSON.parse(fs.readFileSync(COVERAGE_FILE, 'utf8'));
+      if (fs.existsSync(this.coverageFile)) {
+        const data = JSON.parse(fs.readFileSync(this.coverageFile, 'utf8'));
         this.coverageManifests = new Map(Object.entries(data));
       }
-      if (fs.existsSync(USAGE_FILE)) {
-        this.usageEvents = JSON.parse(fs.readFileSync(USAGE_FILE, 'utf8'));
+      if (fs.existsSync(this.usageFile)) {
+        this.usageEvents = JSON.parse(fs.readFileSync(this.usageFile, 'utf8'));
       }
-      if (fs.existsSync(REVIEWS_FILE)) {
-        this.reviewRecords = JSON.parse(fs.readFileSync(REVIEWS_FILE, 'utf8'));
+      if (fs.existsSync(this.reviewsFile)) {
+        this.reviewRecords = JSON.parse(fs.readFileSync(this.reviewsFile, 'utf8'));
       }
     } catch (e) {
       console.error('Failed to load academic persistence data:', e);
     }
 
-    if (this.textbooks.size === 0) {
+    if (this.textbooks.size === 0 && !isProductionPersistenceMode()) {
       this.seedDefaultData();
     }
   }
 
   public savePersistence(): void {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     try {
       this.ensureDirectory();
-      fs.writeFileSync(TEXTBOOKS_FILE, JSON.stringify(Object.fromEntries(this.textbooks), null, 2), { mode: 0o600 });
-      fs.writeFileSync(QUESTIONS_FILE, JSON.stringify(Object.fromEntries(this.questions), null, 2), { mode: 0o600 });
-      fs.writeFileSync(BLUEPRINTS_FILE, JSON.stringify(Object.fromEntries(this.blueprints), null, 2), { mode: 0o600 });
-      fs.writeFileSync(JOBS_FILE, JSON.stringify(Object.fromEntries(this.jobs), null, 2), { mode: 0o600 });
-      fs.writeFileSync(COVERAGE_FILE, JSON.stringify(Object.fromEntries(this.coverageManifests), null, 2), { mode: 0o600 });
-      fs.writeFileSync(USAGE_FILE, JSON.stringify(this.usageEvents, null, 2), { mode: 0o600 });
-      fs.writeFileSync(REVIEWS_FILE, JSON.stringify(this.reviewRecords, null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.textbooksFile, JSON.stringify(Object.fromEntries(this.textbooks), null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.questionsFile, JSON.stringify(Object.fromEntries(this.questions), null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.blueprintsFile, JSON.stringify(Object.fromEntries(this.blueprints), null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.jobsFile, JSON.stringify(Object.fromEntries(this.jobs), null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.coverageFile, JSON.stringify(Object.fromEntries(this.coverageManifests), null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.usageFile, JSON.stringify(this.usageEvents, null, 2), { mode: 0o600 });
+      fs.writeFileSync(this.reviewsFile, JSON.stringify(this.reviewRecords, null, 2), { mode: 0o600 });
     } catch (e) {
       console.error('Failed to save academic persistence data:', e);
     }
@@ -241,6 +263,7 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public saveTextbook(textbook: Textbook): Textbook {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     this.textbooks.set(textbook.id, textbook);
     this.calculateTruthfulCoverage(textbook);
     this.savePersistence();
@@ -303,6 +326,7 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public saveQuestion(question: QuestionItem): QuestionItem {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     this.questions.set(question.id, question);
     this.savePersistence();
     return question;
@@ -310,6 +334,7 @@ export class ServerAcademicPersistenceEngine {
 
   // --- Generation Jobs & Resumable Checkpoints ---
   public createJob(jobData: Partial<GenerationJob> & { checkpoints?: string[]; resultId?: string }): GenerationJob & { checkpoints?: string[]; resultId?: string } {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     const jobId = `job-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const job = {
       id: jobId,
@@ -335,6 +360,7 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public updateJobProgress(jobId: string, progressPercent: number, currentStep: string, status?: GenerationJob['status'], resultId?: string): (GenerationJob & { checkpoints?: string[]; resultId?: string }) | undefined {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     const job = this.jobs.get(jobId);
     if (!job) return undefined;
     job.progressPercent = progressPercent;
@@ -353,6 +379,7 @@ export class ServerAcademicPersistenceEngine {
 
   // --- Entitlement & Usage Accounting ---
   public recordUsage(tenantId: string, userId: string, action: AcademicUsageEvent['action'], quantity: number, metadata?: Record<string, any>): void {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     const event: AcademicUsageEvent = {
       eventId: `ev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       tenantId,
@@ -374,6 +401,7 @@ export class ServerAcademicPersistenceEngine {
 
   // --- Human Quality Control Review Records ---
   public addReviewRecord(record: Omit<AcademicReviewRecord, 'recordId' | 'timestamp'>): AcademicReviewRecord {
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
     const fullRecord: AcademicReviewRecord = {
       recordId: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toISOString(),

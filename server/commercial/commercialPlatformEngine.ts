@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { assertDurablePersistenceAllowed } from '../security/durablePersistenceGuard';
 import type {
   AuthoritativePriceBook,
   CanonicalSuiteId,
@@ -291,8 +292,14 @@ export class CommercialPlatformEngine {
     };
   }
 
+  private assertPersistenceWritable(): void {
+    if (!this.persistencePath) return;
+    assertDurablePersistenceAllowed('CommercialPlatformEngine', this.persistencePath);
+  }
+
   private persist(): void {
     if (!this.persistencePath) return;
+    assertDurablePersistenceAllowed('CommercialPlatformEngine', this.persistencePath);
     const dir = path.dirname(this.persistencePath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -301,6 +308,7 @@ export class CommercialPlatformEngine {
   }
 
   private appendAudit(entry: Omit<PriceChangeAuditEntry, 'id' | 'createdAt'>): PriceChangeAuditEntry {
+    this.assertPersistenceWritable();
     const full: PriceChangeAuditEntry = {
       ...entry,
       id: `aud_${randomUUID().slice(0, 12)}`,
@@ -331,6 +339,7 @@ export class CommercialPlatformEngine {
     item: PriceBookItem,
     actor: { id: string; email: string; reason: string }
   ): PriceBookItem {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const idx = book.items.findIndex(existing => existing.serviceId === item.serviceId || existing.id === item.id);
     const previous = idx >= 0 ? { ...book.items[idx] } : undefined;
@@ -373,6 +382,7 @@ export class CommercialPlatformEngine {
     serviceId: string,
     actor: { id: string; email: string; reason: string; publishImmediately?: boolean }
   ): PriceBookItem {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const item = book.items.find(i => i.serviceId === serviceId);
     if (!item) throw new Error(`Price book item not found: ${serviceId}`);
@@ -411,6 +421,7 @@ export class CommercialPlatformEngine {
     },
     actor: { id: string; email: string; reason: string }
   ): AuthoritativePriceBook {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const prev = {
       annualDiscountPercent: book.annualDiscountPercent,
@@ -451,6 +462,7 @@ export class CommercialPlatformEngine {
     rule: TaxPolicyRule,
     actor: { id: string; email: string; reason: string }
   ): TaxPolicyRule {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const idx = book.taxRules.findIndex(r => r.id === rule.id || (r.ruleCode === rule.ruleCode && r.effectiveFrom === rule.effectiveFrom));
     const prev = idx >= 0 ? { ...book.taxRules[idx] } : undefined;
@@ -478,6 +490,7 @@ export class CommercialPlatformEngine {
     promo: CommercialPromoOffer,
     actor: { id: string; email: string; reason: string }
   ): CommercialPromoOffer {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const idx = book.promoOffers.findIndex(p => p.id === promo.id || p.code.toUpperCase() === promo.code.toUpperCase());
     const prev = idx >= 0 ? { ...book.promoOffers[idx] } : undefined;
@@ -509,6 +522,7 @@ export class CommercialPlatformEngine {
     policy: Partial<StudentOveragePolicyConfig>,
     actor: { id: string; email: string; reason: string }
   ): StudentOveragePolicyConfig {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const prev = { ...book.studentOveragePolicy };
     book.studentOveragePolicy = {
@@ -1259,6 +1273,7 @@ export class CommercialPlatformEngine {
     createdBy: string;
     asOfDate?: string;
   }): { contract: SoftwareAcquisitionContract; invoice: CommercialInvoiceRecord } {
+    this.assertPersistenceWritable();
     const quote = this.calculateQuote({
       acquisitionModel: params.acquisitionType,
       selectedSuites: params.selectedSuites,
@@ -1330,6 +1345,7 @@ export class CommercialPlatformEngine {
     paymentReference: string;
     notes?: string;
   }): SoftwareAcquisitionContract {
+    this.assertPersistenceWritable();
     const contract = this.state.acquisitions.find(a => a.id === params.acquisitionId);
     if (!contract) throw new Error('ACQUISITION_NOT_FOUND');
     if (contract.tenantId !== params.tenantId) throw new Error('CROSS_TENANT_ACCESS_DENIED');
@@ -1391,6 +1407,7 @@ export class CommercialPlatformEngine {
     createdBy: string;
     asOfDate?: string;
   }): { subscription: SchoolSubscriptionContract; invoices: CommercialInvoiceRecord[] } {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const quote = this.calculateQuote({
       acquisitionModel: 'subscription',
@@ -1526,6 +1543,7 @@ export class CommercialPlatformEngine {
     dueDate?: string;
     asOfDate?: string;
   }): CommercialInvoiceRecord {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const asOfDate = (params.asOfDate || new Date().toISOString()).slice(0, 10);
     const vatRule = this.resolveEffectiveTaxRule('VAT', 'standard_commercial_supply', asOfDate);
@@ -1653,6 +1671,7 @@ export class CommercialPlatformEngine {
     remittanceEvidenceRef?: string;
     effectiveDate?: string;
   }): WhtCreditRecord {
+    this.assertPersistenceWritable();
     const invoice = this.state.invoices.find(i => i.id === params.invoiceId);
     if (!invoice) throw new Error('INVOICE_NOT_FOUND');
     if (invoice.tenantId !== params.tenantId) throw new Error('CROSS_TENANT_ACCESS_DENIED');
@@ -1704,6 +1723,7 @@ export class CommercialPlatformEngine {
     whtCreditId: string,
     params: { certificateNumber: string; remittanceEvidenceRef: string; verifiedBy: string }
   ): WhtCreditRecord {
+    this.assertPersistenceWritable();
     const rec = this.state.whtCredits.find(w => w.id === whtCreditId);
     if (!rec) throw new Error('WHT_CREDIT_NOT_FOUND');
     rec.certificateNumber = params.certificateNumber;
@@ -1727,6 +1747,7 @@ export class CommercialPlatformEngine {
     expiryDate?: string;
     metadata?: Record<string, unknown>;
   }): ContinuousServiceSubscriptionRecord {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const item = book.items.find(i => i.serviceId === params.serviceId && i.isActive);
     if (!item) throw new Error(`Continuous service not found in price book: ${params.serviceId}`);
@@ -1771,6 +1792,7 @@ export class CommercialPlatformEngine {
   ): PrepaidWalletRecord {
     let wallet = this.state.wallets.find(w => w.tenantId === tenantId && w.walletScope === walletScope);
     if (!wallet) {
+      this.assertPersistenceWritable();
       wallet = {
         id: `wal_${randomUUID().slice(0, 10)}`,
         tenantId,
@@ -1794,6 +1816,7 @@ export class CommercialPlatformEngine {
     paymentReference: string;
     description?: string;
   }): PrepaidWalletRecord {
+    this.assertPersistenceWritable();
     if (params.amountMinor <= 0) throw new Error('TOPUP_AMOUNT_MUST_BE_POSITIVE');
     const wallet = this.getOrCreateWallet(params.tenantId, params.walletScope || 'operational_services');
     if (wallet.transactions.some(t => t.idempotencyKey === params.idempotencyKey)) {
@@ -1816,6 +1839,7 @@ export class CommercialPlatformEngine {
   }
 
   public recordUsageEvent(input: CommercialUsageEventInput): CommercialUsageEventRecord {
+    this.assertPersistenceWritable();
     // Idempotency guarantee per tenant
     const existing = this.state.usageEvents.find(
       e => e.tenantId === input.tenantId && e.idempotencyKey === input.idempotencyKey
@@ -1897,6 +1921,7 @@ export class CommercialPlatformEngine {
     periodLabel: string;
     asOfDate?: string;
   }): CommercialInvoiceRecord {
+    this.assertPersistenceWritable();
     const book = this.getActivePriceBook();
     const asOfDate = (params.asOfDate || new Date().toISOString()).slice(0, 10);
     const vatRule = this.resolveEffectiveTaxRule('VAT', 'standard_commercial_supply', asOfDate);
@@ -2016,6 +2041,8 @@ export class CommercialPlatformEngine {
       };
     }
 
+    this.assertPersistenceWritable();
+
     const softGraceLimit = Math.ceil(params.licensedCapacity * (1 + policy.softGraceBufferPercent / 100));
     const overLimitCount = params.currentStudentCount - params.licensedCapacity;
     const withinSoftGraceBuffer = params.currentStudentCount <= softGraceLimit;
@@ -2130,6 +2157,7 @@ export class CommercialPlatformEngine {
     overageId: string,
     params: { approvedBy: string; reason: string }
   ): StudentOverageEventRecord {
+    this.assertPersistenceWritable();
     const rec = this.state.studentOverages.find(o => o.id === overageId);
     if (!rec) throw new Error('OVERAGE_EVENT_NOT_FOUND');
     rec.status = 'exception_approved';

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   DockerTenantContainer, 
   ShardMigrationJob, 
@@ -52,18 +52,18 @@ export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProp
   ]);
   const [isActionRunning, setIsActionRunning] = useState<boolean>(false);
 
-  useEffect(() => {
-    refreshState();
-  }, []);
-
-  const refreshState = () => {
+  const refreshState = useCallback(() => {
     const all = orchestrator.getAllContainers();
     setContainers([...all]);
     setMigrationJobs([...orchestrator.getMigrationJobs()]);
-    if (!selectedTenantId && all.length > 0) {
-      setSelectedTenantId(all[0].tenantId);
+    if (all.length > 0) {
+      setSelectedTenantId(prev => prev || all[0].tenantId);
     }
-  };
+  }, [orchestrator]);
+
+  useEffect(() => {
+    refreshState();
+  }, [refreshState]);
 
   const selectedContainer = containers.find(c => c.tenantId === selectedTenantId) || containers[0];
   const telemetry = orchestrator.getClusterFleetTelemetry();

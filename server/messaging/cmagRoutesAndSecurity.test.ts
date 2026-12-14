@@ -16,7 +16,7 @@ import { CmagDeliveryEngine } from './deliveryEngine';
 import { CmagOtpService } from './otpService';
 import { MessagingProviderRegistry } from './providers';
 import { createCmagRouters } from './routes';
-import { buildPlatformPrincipal, createMockCmagPool } from './cmagTestHelpers';
+import { buildPlatformPrincipal, createIsolatedCmagBillingDeps, createMockCmagPool } from './cmagTestHelpers';
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const USER_ADMIN_A = '10000000-0000-4000-8000-000000000001';
@@ -84,7 +84,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
     fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'sc_http_1' } }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
   });
-  const deliveryEngine = new CmagDeliveryEngine(pool, registry);
+  const deliveryEngine = new CmagDeliveryEngine(pool, registry, Math.random, createIsolatedCmagBillingDeps());
   const otpService = new CmagOtpService(pool, deliveryEngine);
   const commsEngine = new CmagCommunicationEngine(pool, deliveryEngine);
 

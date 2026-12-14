@@ -1,4 +1,7 @@
-import { serverNerdcUpdateManager } from './serverNerdcUpdateManager';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { ServerNerdcUpdateManager } from './serverNerdcUpdateManager';
 import { ExtractedCurriculumSubject } from '../src/types/curriculumVersioning';
 
 export interface NerdcUpdateTestResult {
@@ -10,16 +13,22 @@ export interface NerdcUpdateTestResult {
   evidence: string;
 }
 
-export async function runNerdcUpdateTestSuite(): Promise<NerdcUpdateTestResult[]> {
+export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): Promise<NerdcUpdateTestResult[]> {
   const results: NerdcUpdateTestResult[] = [];
-  const manager = serverNerdcUpdateManager;
+  const ownedTempDir = !options?.baseDir;
+  const baseDir = options?.baseDir
+    ? path.resolve(options.baseDir)
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'cs-nerdc-update-suite-'));
 
-  // Reset to clean test state
-  manager.resetForTesting();
+  try {
+    const manager = new ServerNerdcUpdateManager({ baseDir });
 
-  let testDocId = '';
-  let testManualDocId = '';
-  let calculatedSha256 = '';
+    // Reset to clean test state inside isolated temp dir
+    manager.resetForTesting();
+
+    let testDocId = '';
+    let testManualDocId = '';
+    let calculatedSha256 = '';
 
   // -------------------------------------------------------------
   // Test 1: Official-Source Document Ingestion
@@ -574,5 +583,10 @@ export async function runNerdcUpdateTestSuite(): Promise<NerdcUpdateTestResult[]
     });
   }
 
-  return results;
+    return results;
+  } finally {
+    if (ownedTempDir) {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  }
 }

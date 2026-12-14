@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   SchoolCustomDomain, 
   DnsRecordType,
@@ -57,14 +57,7 @@ export const DnsPropagationCheckerModal: React.FC<DnsPropagationCheckerModalProp
   const [isPurgingCache, setIsPurgingCache] = useState(false);
   const [cachePurgedSuccess, setCachePurgedSuccess] = useState(false);
 
-  // Trigger scan when modal opens or record type changes or domain changes
-  useEffect(() => {
-    if (isOpen) {
-      handleTriggerLiveScan(selectedRecordType);
-    }
-  }, [isOpen, domain.id, selectedRecordType]);
-
-  const handleTriggerLiveScan = (recType: DnsRecordType = selectedRecordType) => {
+  const handleTriggerLiveScan = useCallback((recType: DnsRecordType = selectedRecordType) => {
     setIsScanning(true);
     setCachePurgedSuccess(false);
 
@@ -74,7 +67,14 @@ export const DnsPropagationCheckerModal: React.FC<DnsPropagationCheckerModalProp
       setScanSummary(summary);
       setIsScanning(false);
     }, 600);
-  };
+  }, [domain, selectedRecordType]);
+
+  // Trigger scan when modal opens or record type changes or domain changes
+  useEffect(() => {
+    if (isOpen) {
+      handleTriggerLiveScan(selectedRecordType);
+    }
+  }, [isOpen, selectedRecordType, handleTriggerLiveScan]);
 
   const handlePurgeAnycastCache = () => {
     setIsPurgingCache(true);

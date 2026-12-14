@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { ServerAuditLedger } from './serverAuditLedger';
 
@@ -11,14 +12,19 @@ export interface AuditLedgerTestResult {
   securityProof: string;
 }
 
-export async function runAuditLedgerTestSuite(): Promise<AuditLedgerTestResult[]> {
+export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): Promise<AuditLedgerTestResult[]> {
   const results: AuditLedgerTestResult[] = [];
-  const testLedger = new ServerAuditLedger();
+  const ownedTempDir = !options?.baseDir;
+  const baseDir = options?.baseDir
+    ? path.resolve(options.baseDir)
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'cs-audit-ledger-suite-'));
+  const LEDGER_STREAM_FILE = path.join(baseDir, 'ledger.jsonl');
 
-  // Reset to pristine state for repeatable testing
-  testLedger.resetLedgerForTesting();
+  try {
+    const testLedger = new ServerAuditLedger({ baseDir });
 
-  const LEDGER_STREAM_FILE = path.join(process.cwd(), 'data', 'audit_ledger', 'ledger.jsonl');
+    // Reset to pristine state for repeatable testing inside isolated temp dir
+    testLedger.resetLedgerForTesting();
 
   // Test 1: Audit Event Persistence
   try {
@@ -60,7 +66,7 @@ export async function runAuditLedgerTestSuite(): Promise<AuditLedgerTestResult[]
   // Test 2: Audit History Surviving Service Restart
   try {
     // Instantiate a brand-new instance simulating service/process restart
-    const restartedLedger = new ServerAuditLedger();
+    const restartedLedger = new ServerAuditLedger({ baseDir });
     const records = restartedLedger.getAuditRecords();
     const survives = records.some(r => r.action === 'tenant_created');
 
@@ -347,5 +353,10 @@ export async function runAuditLedgerTestSuite(): Promise<AuditLedgerTestResult[]
     });
   }
 
-  return results;
+    return results;
+  } finally {
+    if (ownedTempDir) {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  }
 }

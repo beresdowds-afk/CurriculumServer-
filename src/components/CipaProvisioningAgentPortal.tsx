@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Bot, 
   Sparkles, 
@@ -20,15 +20,15 @@ export const CipaProvisioningAgentPortal: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(true);
 
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       setLoading(true);
       const data = await cipaApiClient.getRequests();
       setUnavailable(false);
       setFeedback(null);
       setRequests(data);
-      if (!selectedReq && data.length > 0) {
-        setSelectedReq(data[0]);
+      if (data.length > 0) {
+        setSelectedReq(prev => prev ?? data[0]);
       }
     } catch (err) {
       setUnavailable(true);
@@ -38,11 +38,11 @@ export const CipaProvisioningAgentPortal: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchRequests();
-  }, []);
+    void fetchRequests();
+  }, [fetchRequests]);
 
   const handleCreateRequest = async (e: React.FormEvent) => {
     e.preventDefault();

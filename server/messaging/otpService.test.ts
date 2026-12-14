@@ -4,7 +4,7 @@ import { ServerSecretVault } from '../storageAndDatabaseManager';
 import { CmagDeliveryEngine } from './deliveryEngine';
 import { CmagOtpService } from './otpService';
 import { MessagingProviderRegistry } from './providers';
-import { buildPlatformPrincipal, createMockCmagPool } from './cmagTestHelpers';
+import { buildPlatformPrincipal, createIsolatedCmagBillingDeps, createMockCmagPool } from './cmagTestHelpers';
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '22222222-2222-4222-8222-222222222222';
@@ -31,7 +31,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
   const engine = new CmagDeliveryEngine(pool, new MessagingProviderRegistry({}, {
     fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'sc_1' } }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
-  }));
+  }), Math.random, createIsolatedCmagBillingDeps());
   const platform = buildPlatformPrincipal('founder@curriculum-server.test');
 
   await engine.upsertProviderConfig(platform, 'sendchamp', {
@@ -145,7 +145,7 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
   const engine = new CmagDeliveryEngine(pool, new MessagingProviderRegistry({}, {
     fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'sc_2' } }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
-  }));
+  }), Math.random, createIsolatedCmagBillingDeps());
   const platform = buildPlatformPrincipal();
 
   await engine.upsertProviderConfig(platform, 'sendchamp', {

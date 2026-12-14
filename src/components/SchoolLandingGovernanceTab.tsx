@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Pencil,
   Sparkles,
@@ -67,7 +67,7 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
     isProprietorDoublingAsPrincipal: proprietorDoublesAsPrincipal
   });
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       const [pub, pendingRes] = await Promise.all([
         homepageClient.getPublicHomepage(effectiveInstanceId),
@@ -75,15 +75,15 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
       ]);
       if (pub) setPublishedConfig(pub);
       setPendingApprovals(pendingRes.approvals || []);
-    } catch (err: any) {
-      setBanner({ text: err.message || 'Unable to load school landing configuration.', tone: 'error' });
+    } catch (err: unknown) {
+      setBanner({ text: err instanceof Error ? err.message : 'Unable to load school landing configuration.', tone: 'error' });
     }
-  };
+  }, [effectiveInstanceId]);
 
   useEffect(() => {
     setProprietorDoublesAsPrincipal(getLocalProprietorDoublesAsPrincipal(effectiveInstanceId));
     void loadData();
-  }, [effectiveInstanceId, currentUser.role, currentUser.email]);
+  }, [effectiveInstanceId, currentUser.role, currentUser.email, loadData]);
 
   const handleToggleDualRole = async () => {
     const nextVal = !proprietorDoublesAsPrincipal;

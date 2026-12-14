@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Shield, 
   UserCheck, 
@@ -52,7 +52,7 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
     notes: ''
   });
 
-  const loadHierarchy = async () => {
+  const loadHierarchy = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await fetch(`/api/v1/instances/${instanceId}/governance/hierarchy`);
@@ -84,13 +84,13 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [instanceId]);
 
   useEffect(() => {
     if (isOpen) {
-      loadHierarchy();
+      void loadHierarchy();
     }
-  }, [isOpen, instanceId]);
+  }, [isOpen, loadHierarchy]);
 
   const handleAppointPrincipal = async (e: React.FormEvent) => {
     e.preventDefault();

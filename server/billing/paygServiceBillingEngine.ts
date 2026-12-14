@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { assertDurablePersistenceAllowed } from '../security/durablePersistenceGuard';
 import {
   BillingRemediationEngine,
   BillingRemediationError,
@@ -874,14 +875,16 @@ export class PaygServiceBillingEngine {
     return this.emptyState();
   }
 
+  private assertPersistenceWritable(): void {
+    if (!this.persistencePath) return;
+    assertDurablePersistenceAllowed('PaygServiceBillingEngine', this.persistencePath);
+  }
+
   private persistState(): void {
     if (!this.persistencePath) return;
-    try {
-      fs.mkdirSync(path.dirname(this.persistencePath), { recursive: true });
-      fs.writeFileSync(this.persistencePath, JSON.stringify(this.state, null, 2), 'utf8');
-    } catch {
-      // Ephemeral container fallback
-    }
+    assertDurablePersistenceAllowed('PaygServiceBillingEngine', this.persistencePath);
+    fs.mkdirSync(path.dirname(this.persistencePath), { recursive: true });
+    fs.writeFileSync(this.persistencePath, JSON.stringify(this.state, null, 2), 'utf8');
   }
 
   private assertTenantAccess(recordTenantId: string, requestingTenantId: string, isPlatformAdmin = false): void {
@@ -972,6 +975,7 @@ export class PaygServiceBillingEngine {
   // ===========================================================================
 
   registerTenantSchool(tenantId: string, schoolId: string): void {
+    this.assertPersistenceWritable();
     const t = tenantId.trim();
     const s = schoolId.trim();
     if (!t || !s) {
@@ -992,6 +996,7 @@ export class PaygServiceBillingEngine {
     deviceId: string;
     active?: boolean;
   }): void {
+    this.assertPersistenceWritable();
     const key = `${input.vehicleId}:${input.deviceId}`;
     this.state.vehicleTenantAssignments[key] = {
       tenantId: input.tenantId,
@@ -1046,6 +1051,7 @@ export class PaygServiceBillingEngine {
     effectiveEndDate?: string;
     createdBy?: string;
   }): ServiceTariffRecord {
+    this.assertPersistenceWritable();
     assertPositiveMinorInt(input.customerSellingPriceMinor, 'customerSellingPriceMinor');
     assertPositiveMinorInt(input.providerCostMinor, 'providerCostMinor');
     const overageRateMinor =
@@ -1212,6 +1218,7 @@ export class PaygServiceBillingEngine {
     rawProviderMetadata?: Record<string, unknown>;
     actorId?: string;
   }): { event: ServiceConsumptionEvent; deduplicated: boolean } {
+    this.assertPersistenceWritable();
     this.assertValidTenantAttribution(input.tenantId, input.schoolId);
 
     if (!input.providerEventId?.trim() || !input.serviceProvider?.trim() || !input.sourceRecordRef?.trim()) {
@@ -1389,6 +1396,7 @@ export class PaygServiceBillingEngine {
     actorId: string;
     isPlatformAdmin?: boolean;
   }): { originalEvent: ServiceConsumptionEvent; reversalEvent: ServiceConsumptionEvent } {
+    this.assertPersistenceWritable();
     if (!input.reason || input.reason.trim().length < 5) {
       throw new BillingRemediationError('VALIDATION_FAILED', 'Reversal reason (>= 5 characters) is required.');
     }
@@ -1568,6 +1576,7 @@ export class PaygServiceBillingEngine {
     providerStatementRef: string;
     providerStatementTotalCostMinor: number;
   }) {
+    this.assertPersistenceWritable();
     const providerNorm = input.provider.trim().toLowerCase();
     const currency = input.currency.trim().toUpperCase();
     const events = this.state.consumptionEvents.filter(
@@ -1631,6 +1640,7 @@ export class PaygServiceBillingEngine {
     invoice?: BillingInvoiceRecord;
     paymentRequiredBeforeRegistration: boolean;
   } {
+    this.assertPersistenceWritable();
     this.assertValidTenantAttribution(input.tenantId, input.schoolId);
     const domainName = input.domainName.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9.-]{2,251}[a-z0-9]$/.test(domainName) || !domainName.includes('.')) {
@@ -1792,6 +1802,7 @@ export class PaygServiceBillingEngine {
     domain: DomainBillingRecord;
     registrarResult: DomainRegistrarExecutionResult;
   }> {
+    this.assertPersistenceWritable();
     const domain = this.state.domains.find(d => d.id === input.domainId);
     if (!domain) {
       throw new BillingRemediationError('DOMAIN_NOT_FOUND', 'Domain billing record not found.', 404);
@@ -1917,6 +1928,7 @@ export class PaygServiceBillingEngine {
     actorId: string;
     isPlatformAdmin?: boolean;
   }): DomainBillingRecord {
+    this.assertPersistenceWritable();
     const domain = this.state.domains.find(d => d.id === input.domainId);
     if (!domain) {
       throw new BillingRemediationError('DOMAIN_NOT_FOUND', 'Domain billing record not found.', 404);
@@ -1957,6 +1969,7 @@ export class PaygServiceBillingEngine {
     redemptionTransitions: number;
     cyclesCreated: DomainRenewalCycleRecord[];
   } {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(asOfDate);
     let remindersSent = 0;
     let renewalInvoicesGenerated = 0;
@@ -2146,6 +2159,7 @@ export class PaygServiceBillingEngine {
     reason: string;
     isPlatformAdmin?: boolean;
   }): DomainBillingRecord {
+    this.assertPersistenceWritable();
     const domain = this.state.domains.find(d => d.id === input.domainId);
     if (!domain) {
       throw new BillingRemediationError('DOMAIN_NOT_FOUND', 'Domain billing record not found.', 404);
@@ -2201,6 +2215,7 @@ export class PaygServiceBillingEngine {
     registrarResult: DomainRegistrarExecutionResult;
     markedRenewed: boolean;
   }> {
+    this.assertPersistenceWritable();
     const domain = this.state.domains.find(d => d.id === input.domainId);
     if (!domain) {
       throw new BillingRemediationError('DOMAIN_NOT_FOUND', 'Domain billing record not found.', 404);
@@ -2349,6 +2364,7 @@ export class PaygServiceBillingEngine {
     gracePeriodDays?: number;
     actorId?: string;
   }): VehicleTrackingSubscriptionRecord {
+    this.assertPersistenceWritable();
     this.assertValidTenantAttribution(input.tenantId, input.schoolId);
 
     const provider = (input.provider || 'traccar').trim().toLowerCase();
@@ -2450,6 +2466,7 @@ export class PaygServiceBillingEngine {
     skippedDuplicates: number;
     skippedUnassigned: number;
   } {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(asOfDate);
     const billingPeriodKey = checkDate.slice(0, 7);
     let subscriptionsEvaluated = 0;
@@ -2610,6 +2627,7 @@ export class PaygServiceBillingEngine {
     occurredAt?: string;
     isPlatformAdmin?: boolean;
   }): { subscription: VehicleTrackingSubscriptionRecord; immediatelySuspended: false } {
+    this.assertPersistenceWritable();
     const sub = this.state.trackingSubscriptions.find(s => s.id === input.trackingSubscriptionId);
     if (!sub) {
       throw new BillingRemediationError('TRACKING_SUBSCRIPTION_NOT_FOUND', 'Vehicle tracking subscription not found.', 404);
@@ -2651,6 +2669,7 @@ export class PaygServiceBillingEngine {
     asOfDate: string;
     suspendedSubscriptionIds: string[];
   } {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(asOfDate);
     const suspendedSubscriptionIds: string[] = [];
     const now = new Date().toISOString();
@@ -2697,6 +2716,7 @@ export class PaygServiceBillingEngine {
     actorId?: string;
     isPlatformAdmin?: boolean;
   }): VehicleTrackingSubscriptionRecord {
+    this.assertPersistenceWritable();
     const sub = this.state.trackingSubscriptions.find(s => s.id === input.trackingSubscriptionId);
     if (!sub) {
       throw new BillingRemediationError('TRACKING_SUBSCRIPTION_NOT_FOUND', 'Vehicle tracking subscription not found.', 404);
@@ -2750,6 +2770,7 @@ export class PaygServiceBillingEngine {
     actorId?: string;
     isPlatformAdmin?: boolean;
   }): VehicleTrackingSubscriptionRecord {
+    this.assertPersistenceWritable();
     const sub = this.state.trackingSubscriptions.find(s => s.id === input.trackingSubscriptionId);
     if (!sub) {
       throw new BillingRemediationError('TRACKING_SUBSCRIPTION_NOT_FOUND', 'Vehicle tracking subscription not found.', 404);
@@ -2799,6 +2820,7 @@ export class PaygServiceBillingEngine {
     includeAcquisitionInstallmentsExplicitlyContracted?: boolean;
     actorId?: string;
   }): PaygConsolidatedInvoiceSummary {
+    this.assertPersistenceWritable();
     this.assertValidTenantAttribution(input.tenantId, input.schoolId);
     const currency = input.currency.trim().toUpperCase();
     const period = input.billingPeriod.trim();
@@ -3049,6 +3071,7 @@ export class PaygServiceBillingEngine {
    * invoice obligation is verified as paid in `BillingRemediationEngine`.
    */
   syncSettledConsolidatedInvoice(invoiceId: string): { updatedEventsCount: number } {
+    this.assertPersistenceWritable();
     const invoice = this.centralBilling.getInvoiceById(invoiceId);
     if (!invoice || invoice.status !== 'paid') {
       return { updatedEventsCount: 0 };
@@ -3083,6 +3106,7 @@ export class PaygServiceBillingEngine {
     billingPeriod?: string;
     simulateFailureMessage?: string;
   }): Promise<{ job: PaygScheduledJobRecord; deduplicated: boolean }> {
+    this.assertPersistenceWritable();
     const checkDate = isoDateOnly(input.asOfDate);
     const jobKey = `${input.jobType}:${input.billingPeriod || checkDate}:${input.tenantId || 'all'}`;
 

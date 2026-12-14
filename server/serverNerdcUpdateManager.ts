@@ -17,26 +17,35 @@ import {
 } from '../src/types/curriculumVersioning';
 import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 import { ClassGrade } from '../src/types';
 
-const CURRICULUM_DATA_DIR = path.join(process.cwd(), 'data', 'curriculum');
-const SOURCES_DIR = path.join(CURRICULUM_DATA_DIR, 'sources');
-const EVIDENCE_DIR = path.join(CURRICULUM_DATA_DIR, 'evidence');
-const SNAPSHOTS_DIR = path.join(CURRICULUM_DATA_DIR, 'snapshots');
-const CHANGES_DIR = path.join(CURRICULUM_DATA_DIR, 'changes');
-const VERSIONS_DIR = path.join(CURRICULUM_DATA_DIR, 'versions');
-const JOBS_DIR = path.join(CURRICULUM_DATA_DIR, 'jobs');
-const REVIEWS_DIR = path.join(CURRICULUM_DATA_DIR, 'reviews');
+const DEFAULT_CURRICULUM_DATA_DIR = path.join(process.cwd(), 'data', 'curriculum');
 
-const SOURCES_FILE = path.join(SOURCES_DIR, 'sources.json');
-const EVIDENCE_MANIFEST_FILE = path.join(EVIDENCE_DIR, 'manifest.json');
-const CHANGES_FILE = path.join(CHANGES_DIR, 'changes.json');
-const VERSIONS_FILE = path.join(VERSIONS_DIR, 'versions.json');
-const JOBS_FILE = path.join(JOBS_DIR, 'jobs.json');
-const REVIEWS_FILE = path.join(REVIEWS_DIR, 'reviews.json');
+export interface ServerNerdcUpdateManagerOptions {
+  baseDir?: string;
+}
 
 export class ServerNerdcUpdateManager {
   private static instance: ServerNerdcUpdateManager;
+
+  private readonly curriculumDataDir: string;
+  private readonly sourcesDir: string;
+  private readonly evidenceDir: string;
+  private readonly snapshotsDir: string;
+  private readonly changesDir: string;
+  private readonly versionsDir: string;
+  private readonly jobsDir: string;
+  private readonly reviewsDir: string;
+  private readonly sourcesFile: string;
+  private readonly evidenceManifestFile: string;
+  private readonly changesFile: string;
+  private readonly versionsFile: string;
+  private readonly jobsFile: string;
+  private readonly reviewsFile: string;
 
   private sources: Map<string, CurriculumSourceRegistryEntry> = new Map();
   private evidenceManifest: Map<string, PreservedSourceEvidence> = new Map();
@@ -46,9 +55,29 @@ export class ServerNerdcUpdateManager {
   private reviews: Map<string, CurriculumEditorialReview> = new Map();
   private isInitialized = false;
 
-  private constructor() {
-    this.ensureDirectories();
-    this.loadState();
+  public constructor(options?: ServerNerdcUpdateManagerOptions) {
+    this.curriculumDataDir = options?.baseDir
+      ? path.resolve(options.baseDir)
+      : DEFAULT_CURRICULUM_DATA_DIR;
+    this.sourcesDir = path.join(this.curriculumDataDir, 'sources');
+    this.evidenceDir = path.join(this.curriculumDataDir, 'evidence');
+    this.snapshotsDir = path.join(this.curriculumDataDir, 'snapshots');
+    this.changesDir = path.join(this.curriculumDataDir, 'changes');
+    this.versionsDir = path.join(this.curriculumDataDir, 'versions');
+    this.jobsDir = path.join(this.curriculumDataDir, 'jobs');
+    this.reviewsDir = path.join(this.curriculumDataDir, 'reviews');
+
+    this.sourcesFile = path.join(this.sourcesDir, 'sources.json');
+    this.evidenceManifestFile = path.join(this.evidenceDir, 'manifest.json');
+    this.changesFile = path.join(this.changesDir, 'changes.json');
+    this.versionsFile = path.join(this.versionsDir, 'versions.json');
+    this.jobsFile = path.join(this.jobsDir, 'jobs.json');
+    this.reviewsFile = path.join(this.reviewsDir, 'reviews.json');
+
+    if (!isProductionPersistenceMode()) {
+      this.ensureDirectories();
+      this.loadState();
+    }
   }
 
   public static getInstance(): ServerNerdcUpdateManager {
@@ -60,14 +89,14 @@ export class ServerNerdcUpdateManager {
 
   private ensureDirectories(): void {
     const dirs = [
-      CURRICULUM_DATA_DIR,
-      SOURCES_DIR,
-      EVIDENCE_DIR,
-      SNAPSHOTS_DIR,
-      CHANGES_DIR,
-      VERSIONS_DIR,
-      JOBS_DIR,
-      REVIEWS_DIR
+      this.curriculumDataDir,
+      this.sourcesDir,
+      this.evidenceDir,
+      this.snapshotsDir,
+      this.changesDir,
+      this.versionsDir,
+      this.jobsDir,
+      this.reviewsDir
     ];
     for (const dir of dirs) {
       if (!fs.existsSync(dir)) {
@@ -78,12 +107,16 @@ export class ServerNerdcUpdateManager {
 
   private loadState(): void {
     if (this.isInitialized) return;
+    if (isProductionPersistenceMode()) {
+      this.isInitialized = true;
+      return;
+    }
     this.ensureDirectories();
 
     // 1. Sources
-    if (fs.existsSync(SOURCES_FILE)) {
+    if (fs.existsSync(this.sourcesFile)) {
       try {
-        const raw = fs.readFileSync(SOURCES_FILE, 'utf8');
+        const raw = fs.readFileSync(this.sourcesFile, 'utf8');
         const list: CurriculumSourceRegistryEntry[] = JSON.parse(raw);
         for (const item of list) this.sources.set(item.sourceId, item);
       } catch (err) {
@@ -94,9 +127,9 @@ export class ServerNerdcUpdateManager {
     }
 
     // 2. Evidence
-    if (fs.existsSync(EVIDENCE_MANIFEST_FILE)) {
+    if (fs.existsSync(this.evidenceManifestFile)) {
       try {
-        const raw = fs.readFileSync(EVIDENCE_MANIFEST_FILE, 'utf8');
+        const raw = fs.readFileSync(this.evidenceManifestFile, 'utf8');
         const list: PreservedSourceEvidence[] = JSON.parse(raw);
         for (const item of list) this.evidenceManifest.set(item.documentId, item);
       } catch (err) {
@@ -105,9 +138,9 @@ export class ServerNerdcUpdateManager {
     }
 
     // 3. Changes
-    if (fs.existsSync(CHANGES_FILE)) {
+    if (fs.existsSync(this.changesFile)) {
       try {
-        const raw = fs.readFileSync(CHANGES_FILE, 'utf8');
+        const raw = fs.readFileSync(this.changesFile, 'utf8');
         const list: CurriculumChangeRecord[] = JSON.parse(raw);
         for (const item of list) this.changes.set(item.changeId, item);
       } catch (err) {
@@ -116,9 +149,9 @@ export class ServerNerdcUpdateManager {
     }
 
     // 4. Versions
-    if (fs.existsSync(VERSIONS_FILE)) {
+    if (fs.existsSync(this.versionsFile)) {
       try {
-        const raw = fs.readFileSync(VERSIONS_FILE, 'utf8');
+        const raw = fs.readFileSync(this.versionsFile, 'utf8');
         const list: GovernedCurriculumVersion[] = JSON.parse(raw);
         for (const item of list) this.versions.set(item.versionId, item);
       } catch (err) {
@@ -129,9 +162,9 @@ export class ServerNerdcUpdateManager {
     }
 
     // 5. Jobs
-    if (fs.existsSync(JOBS_FILE)) {
+    if (fs.existsSync(this.jobsFile)) {
       try {
-        const raw = fs.readFileSync(JOBS_FILE, 'utf8');
+        const raw = fs.readFileSync(this.jobsFile, 'utf8');
         const list: DurableCurriculumSyncJob[] = JSON.parse(raw);
         for (const item of list) this.jobs.set(item.jobId, item);
       } catch (err) {
@@ -140,9 +173,9 @@ export class ServerNerdcUpdateManager {
     }
 
     // 6. Reviews
-    if (fs.existsSync(REVIEWS_FILE)) {
+    if (fs.existsSync(this.reviewsFile)) {
       try {
-        const raw = fs.readFileSync(REVIEWS_FILE, 'utf8');
+        const raw = fs.readFileSync(this.reviewsFile, 'utf8');
         const list: CurriculumEditorialReview[] = JSON.parse(raw);
         for (const item of list) this.reviews.set(item.reviewId, item);
       } catch (err) {
@@ -154,33 +187,39 @@ export class ServerNerdcUpdateManager {
   }
 
   private saveSources(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.sourcesFile);
     const list = Array.from(this.sources.values());
-    fs.writeFileSync(SOURCES_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.sourcesFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private saveEvidence(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.evidenceManifestFile);
     const list = Array.from(this.evidenceManifest.values());
-    fs.writeFileSync(EVIDENCE_MANIFEST_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.evidenceManifestFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private saveChanges(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.changesFile);
     const list = Array.from(this.changes.values());
-    fs.writeFileSync(CHANGES_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.changesFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private saveVersions(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.versionsFile);
     const list = Array.from(this.versions.values());
-    fs.writeFileSync(VERSIONS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.versionsFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private saveJobs(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.jobsFile);
     const list = Array.from(this.jobs.values());
-    fs.writeFileSync(JOBS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.jobsFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private saveReviews(): void {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.reviewsFile);
     const list = Array.from(this.reviews.values());
-    fs.writeFileSync(REVIEWS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.writeFileSync(this.reviewsFile, JSON.stringify(list, null, 2), { mode: 0o600 });
   }
 
   private seedDefaultSources(): void {
@@ -301,6 +340,7 @@ export class ServerNerdcUpdateManager {
   }
 
   public registerSource(entry: Omit<CurriculumSourceRegistryEntry, 'createdAt' | 'updatedAt'>): CurriculumSourceRegistryEntry {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.sourcesFile);
     this.loadState();
     const now = new Date().toISOString();
     const fullEntry: CurriculumSourceRegistryEntry = {
@@ -332,6 +372,7 @@ export class ServerNerdcUpdateManager {
     status: import('../src/types/curriculumVersioning').SourceStatus,
     notes?: string
   ): CurriculumSourceRegistryEntry {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.sourcesFile);
     this.loadState();
     const src = this.sources.get(sourceId);
     if (!src) throw new Error(`Source '${sourceId}' not found in registry`);
@@ -363,6 +404,7 @@ export class ServerNerdcUpdateManager {
     sourceVersion?: string;
     actor?: string;
   }): PreservedSourceEvidence {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.evidenceDir);
     this.loadState();
 
     if (!params.buffer || params.buffer.length === 0) {
@@ -372,7 +414,7 @@ export class ServerNerdcUpdateManager {
     const sha256Checksum = this.computeSha256(params.buffer);
     const documentId = `doc_evid_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const sanitizedName = params.originalFileName.replace(/[^a-zA-Z0-9_.-]/g, '_');
-    const storagePath = path.join(EVIDENCE_DIR, `${documentId}_${sanitizedName}`);
+    const storagePath = path.join(this.evidenceDir, `${documentId}_${sanitizedName}`);
 
     // Immutable disk preservation with restricted permissions
     fs.writeFileSync(storagePath, params.buffer, { mode: 0o600 });
@@ -510,6 +552,7 @@ export class ServerNerdcUpdateManager {
     },
     aiAssisted = false
   ): ExtractedCurriculumSubject {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.snapshotsDir);
     this.loadState();
     const doc = this.getDocumentById(documentId);
     if (!doc) throw new Error(`Source document '${documentId}' not registered`);
@@ -556,7 +599,7 @@ export class ServerNerdcUpdateManager {
 
     // Save snapshot to disk
     const snapshotPath = path.join(
-      SNAPSHOTS_DIR,
+      this.snapshotsDir,
       `${subjectId}_${rawPayload.classGrade.replace(/\s+/g, '')}_${doc.sourceVersion}.json`
     );
     fs.writeFileSync(snapshotPath, JSON.stringify(extractedSubject, null, 2), { mode: 0o600 });
@@ -573,6 +616,7 @@ export class ServerNerdcUpdateManager {
     sourceVersionTag: string,
     previousVersionTag: string
   ): CurriculumChangeRecord[] {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.changesFile);
     const changes: CurriculumChangeRecord[] = [];
     const now = new Date().toISOString();
 
@@ -750,6 +794,7 @@ export class ServerNerdcUpdateManager {
     reviewerRole: string;
     notes?: string;
   }): CurriculumChangeRecord {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.changesFile);
     this.loadState();
     const change = this.changes.get(params.changeId);
     if (!change) throw new Error(`Curriculum change '${params.changeId}' not found`);
@@ -814,11 +859,11 @@ export class ServerNerdcUpdateManager {
       role: string;
     };
   }): GovernedCurriculumVersion {
-    this.loadState();
-
     if (params.approver.role !== 'editorial_director' && params.approver.role !== 'super_admin') {
       throw new Error(`AUTHORIZATION_ERROR: Only 'editorial_director' or 'super_admin' may publish official curriculum releases.`);
     }
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.versionsFile);
+    this.loadState();
 
     const doc = this.getDocumentById(params.sourceDocumentId);
     if (!doc) throw new Error(`Source evidence document '${params.sourceDocumentId}' not found.`);
@@ -972,6 +1017,7 @@ export class ServerNerdcUpdateManager {
     jobType: 'ANNUAL_SCHEDULED_SYNC' | 'MANUAL_SYNC' | 'SOURCE_INGESTION' | 'IMPACT_REEVALUATION';
     actor: string;
   }): DurableCurriculumSyncJob {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.jobsFile);
     this.loadState();
     const jobId = `job_sync_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
@@ -1009,6 +1055,7 @@ export class ServerNerdcUpdateManager {
   }
 
   public async executeJob(jobId: string): Promise<DurableCurriculumSyncJob> {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.jobsFile);
     this.loadState();
     const job = this.jobs.get(jobId);
     if (!job) throw new Error(`Job '${jobId}' not found`);
@@ -1093,6 +1140,7 @@ export class ServerNerdcUpdateManager {
   }
 
   public retryJob(jobId: string): Promise<DurableCurriculumSyncJob> {
+    assertDurablePersistenceAllowed('ServerNerdcUpdateManager', this.jobsFile);
     this.loadState();
     const job = this.jobs.get(jobId);
     if (!job) throw new Error(`Job '${jobId}' not found`);

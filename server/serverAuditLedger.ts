@@ -23,6 +23,10 @@ import {
   writeFileAtomically
 } from './security/auditCheckpointVerifier';
 import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
+import {
   EnterpriseAuditEvent,
   AuditLogOptions,
   AuditLedgerIntegrityResult,
@@ -82,7 +86,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
 
     if (options.pool) {
       this.postgresRepository = new PostgresAuditRepository(options.pool, this.repoOptions);
-    } else {
+    } else if (!isProductionPersistenceMode()) {
       this.ensureStorageDirectories();
       this.initializeLedger();
     }
@@ -173,6 +177,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
       this.isInitialized = true;
       return;
     }
+    assertDurablePersistenceAllowed('ServerAuditLedger', this.streamFile);
     if (this.isInitialized) return;
     this.ensureStorageDirectories();
 
@@ -389,6 +394,11 @@ export class ServerAuditLedger implements IServerAuditBackend {
 
       return sanitizeAuditEventForExport(provisionalEntry);
     }
+
+    assertDurablePersistenceAllowed(
+      'ServerAuditLedger',
+      this.streamFile
+    );
 
     if (!this.isInitialized) this.initializeLedger();
 
@@ -751,6 +761,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
     if (this.postgresRepository) {
       return { removedTempFiles: [], missingCheckpointSequences: [] };
     }
+    assertDurablePersistenceAllowed('ServerAuditLedger', this.streamFile);
     const removedTempFiles: string[] = [];
     for (const dir of [this.checkpointsDir, this.archiveDir]) {
       if (!fs.existsSync(dir)) continue;
@@ -860,6 +871,7 @@ export class ServerAuditLedger implements IServerAuditBackend {
       this.lastDurableWriteError = null;
       return;
     }
+    assertDurablePersistenceAllowed('ServerAuditLedger', this.streamFile);
     try {
       if (fs.existsSync(this.streamFile)) fs.unlinkSync(this.streamFile);
       if (fs.existsSync(this.checkpointsDir)) {

@@ -24,7 +24,10 @@ import { createCurriculumFlowApp } from '../../apps/curriculum-flow/server';
 import { createCurriculumServerApp } from '../../apps/curriculum-server/server';
 import { INITIAL_PROVISIONED_TENANTS } from '../mockCurriculumServerData';
 import { MOCK_USERS } from '../data/curriculumFlowData';
-import { homepageEngineManager } from '../../server/homepageEngineManager';
+import { HomepageEngineManager } from '../../server/homepageEngineManager';
+import { ServerSchoolManager } from '../../server/serverSchoolManager';
+import { CustomerOnboardingManager } from '../../server/customerOnboardingManager';
+import { SchoolGovernanceManager } from '../../server/schoolGovernanceManager';
 
 const REPO_ROOT = process.cwd();
 
@@ -393,37 +396,55 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
 });
 
 test('Test E: Instance Isolation — distinct school instances resolve independently, invalid IDs fail closed without silent fallback, and switcher is Super-Admin gated', () => {
-  // 1. Two distinct real school instances resolve to distinct configurations & branding
-  const configA = homepageEngineManager.getPublicHomepage('tenant-apex-01');
-  const configB = homepageEngineManager.getPublicHomepage('tenant-greenfield-01');
-  assert.ok(configA, 'Expected tenant-apex-01 published configuration to exist');
-  assert.ok(configB, 'Expected tenant-greenfield-01 published configuration to exist');
-  assert.notEqual(configA.instanceId, configB.instanceId);
-  assert.notEqual(configA.branding.institutionName, configB.branding.institutionName);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-shared-instance-homepage-'));
+  try {
+    const isolatedSchoolManager = new ServerSchoolManager({ baseDir: tmpDir });
+    const isolatedGovernance = new SchoolGovernanceManager({ baseDir: path.join(tmpDir, 'governance') });
+    const isolatedOnboarding = new CustomerOnboardingManager({
+      persistenceFile: path.join(tmpDir, 'demo', 'universal_instances.json'),
+      schoolGovernance: isolatedGovernance
+    });
+    const isolatedHomepageManager = new HomepageEngineManager({
+      baseDir: tmpDir,
+      schoolManager: isolatedSchoolManager,
+      customerOnboarding: isolatedOnboarding,
+      schoolGovernance: isolatedGovernance
+    });
 
-  // Render each through the single authoritative InstanceBrandedHomepage
-  const htmlA = renderToStaticMarkup(<InstanceBrandedHomepage config={configA} onEnterWorkspace={() => {}} />);
-  const htmlB = renderToStaticMarkup(<InstanceBrandedHomepage config={configB} onEnterWorkspace={() => {}} />);
-  assert.ok(htmlA.includes(configA.branding.institutionName), 'Expected Instance A HTML to display Instance A school name');
-  assert.ok(!htmlA.includes(configB.branding.institutionName), 'Instance A HTML must not leak Instance B school name');
-  assert.ok(htmlB.includes(configB.branding.institutionName), 'Expected Instance B HTML to display Instance B school name');
-  assert.ok(!htmlB.includes(configA.branding.institutionName), 'Instance B HTML must not leak Instance A school name');
+    // 1. Two distinct real school instances resolve to distinct configurations & branding
+    const configA = isolatedHomepageManager.getPublicHomepage('tenant-apex-01');
+    const configB = isolatedHomepageManager.getPublicHomepage('tenant-greenfield-01');
+    assert.ok(configA, 'Expected tenant-apex-01 published configuration to exist');
+    assert.ok(configB, 'Expected tenant-greenfield-01 published configuration to exist');
+    assert.notEqual(configA.instanceId, configB.instanceId);
+    assert.notEqual(configA.branding.institutionName, configB.branding.institutionName);
 
-  // 2. Unknown / unauthorized instance ID fails closed (returns null — NEVER silently loads another school)
-  const unknownConfig = homepageEngineManager.getPublicHomepage('tenant-nonexistent-999');
-  assert.equal(unknownConfig, null, 'Invalid instance ID must fail closed returning null');
+    // Render each through the single authoritative InstanceBrandedHomepage
+    const htmlA = renderToStaticMarkup(<InstanceBrandedHomepage config={configA} onEnterWorkspace={() => {}} />);
+    const htmlB = renderToStaticMarkup(<InstanceBrandedHomepage config={configB} onEnterWorkspace={() => {}} />);
+    assert.ok(htmlA.includes(configA.branding.institutionName), 'Expected Instance A HTML to display Instance A school name');
+    assert.ok(!htmlA.includes(configB.branding.institutionName), 'Instance A HTML must not leak Instance B school name');
+    assert.ok(htmlB.includes(configB.branding.institutionName), 'Expected Instance B HTML to display Instance B school name');
+    assert.ok(!htmlB.includes(configA.branding.institutionName), 'Instance B HTML must not leak Instance A school name');
 
-  // 3. InstanceHomepageContainer enforces isolation: clears stale config, uses request-sequence guard,
-  //    removes hardcoded "Load Apex College Default" button, and gates multi-school dropdown strictly to Super Admin.
-  const containerSource = fs.readFileSync(
-    path.join(REPO_ROOT, 'src/components/InstanceHomepageContainer.tsx'),
-    'utf8'
-  );
-  assert.doesNotMatch(containerSource, /Load Apex College Default/);
-  assert.match(containerSource, /setConfig\(null\)/);
-  assert.match(containerSource, /loadRequestSeqRef\.current/);
-  assert.match(containerSource, /if \(!canOpenGenerator\) return;/);
-  assert.match(containerSource, /\{canOpenGenerator \?/);
+    // 2. Unknown / unauthorized instance ID fails closed (returns null — NEVER silently loads another school)
+    const unknownConfig = isolatedHomepageManager.getPublicHomepage('tenant-nonexistent-999');
+    assert.equal(unknownConfig, null, 'Invalid instance ID must fail closed returning null');
+
+    // 3. InstanceHomepageContainer enforces isolation: clears stale config, uses request-sequence guard,
+    //    removes hardcoded "Load Apex College Default" button, and gates multi-school dropdown strictly to Super Admin.
+    const containerSource = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/InstanceHomepageContainer.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(containerSource, /Load Apex College Default/);
+    assert.match(containerSource, /setConfig\(null\)/);
+    assert.match(containerSource, /loadRequestSeqRef\.current/);
+    assert.match(containerSource, /if \(!canOpenGenerator\) return;/);
+    assert.match(containerSource, /\{canOpenGenerator \?/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('Test F: Standalone Curriculum Flow runtime preserves school-instance handoff query params with no-store HTML headers', async () => {

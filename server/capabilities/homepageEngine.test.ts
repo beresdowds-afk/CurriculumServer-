@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
@@ -8,21 +9,14 @@ import type { TenantSchoolApp } from '../../src/types';
 import { createApiCapabilityGateMiddleware } from './productionCapabilityMiddleware';
 import { evaluateProductionCapabilityGate } from './productionCapabilityRegistry';
 import { createHomepageRouter } from '../homepageRoutes';
-import { homepageEngineManager } from '../homepageEngineManager';
+import { HomepageEngineManager } from '../homepageEngineManager';
+import { ServerSchoolManager } from '../serverSchoolManager';
+import { CustomerOnboardingManager } from '../customerOnboardingManager';
+import { SchoolGovernanceManager } from '../schoolGovernanceManager';
 import { ServerTenantTokenService } from '../tenantTokenService';
 import { INITIAL_PROVISIONED_TENANTS } from '../../src/mockCurriculumServerData';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const SNAPSHOT_FILES = [
-  path.join(DATA_DIR, 'platform_footers.json'),
-  path.join(DATA_DIR, 'homepage_configurations.json'),
-  path.join(DATA_DIR, 'homepage_versions.json'),
-  path.join(DATA_DIR, 'homepage_audit_logs.json'),
-  path.join(DATA_DIR, 'homepage_pending_approvals.json'),
-  path.join(DATA_DIR, 'governance', 'school_governance_records.json')
-];
-
-const fileSnapshots = new Map<string, string | null>();
+let isolatedTmpDir = '';
 let previousSecret: string | undefined;
 let previousAdmins: string | undefined;
 let server: ReturnType<express.Express['listen']>;
@@ -40,9 +34,7 @@ const otherTenant: TenantSchoolApp = INITIAL_PROVISIONED_TENANTS[1] || ({
 } as TenantSchoolApp);
 
 before(async () => {
-  for (const filePath of SNAPSHOT_FILES) {
-    fileSnapshots.set(filePath, fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null);
-  }
+  isolatedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-homepage-engine-test-'));
   previousSecret = process.env.CONTROL_PLANE_SECRET;
   previousAdmins = process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
   process.env.CONTROL_PLANE_SECRET = TEST_SECRET;
@@ -50,10 +42,23 @@ before(async () => {
     [PLATFORM_ADMIN_EMAIL]: 'super-admin-password-at-least-32-characters'
   });
 
+  const isolatedSchoolManager = new ServerSchoolManager({ baseDir: isolatedTmpDir });
+  const isolatedGovernance = new SchoolGovernanceManager({ baseDir: path.join(isolatedTmpDir, 'governance') });
+  const isolatedOnboarding = new CustomerOnboardingManager({
+    persistenceFile: path.join(isolatedTmpDir, 'demo', 'universal_instances.json'),
+    schoolGovernance: isolatedGovernance
+  });
+  const isolatedHomepageManager = new HomepageEngineManager({
+    baseDir: isolatedTmpDir,
+    schoolManager: isolatedSchoolManager,
+    customerOnboarding: isolatedOnboarding,
+    schoolGovernance: isolatedGovernance
+  });
+
   const app = express();
   app.use(express.json());
   app.use('/api', createApiCapabilityGateMiddleware());
-  app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
+  app.use('/api/v1', createHomepageRouter({ manager: isolatedHomepageManager }));
 
   await new Promise<void>(resolve => {
     server = app.listen(0, () => {
@@ -68,13 +73,9 @@ after(async () => {
   if (server) {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
-  for (const [filePath, contents] of fileSnapshots.entries()) {
-    if (contents === null) {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } else {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, contents, 'utf8');
-    }
+  if (isolatedTmpDir) {
+    fs.rmSync(isolatedTmpDir, { recursive: true, force: true });
+    isolatedTmpDir = '';
   }
   if (previousSecret === undefined) delete process.env.CONTROL_PLANE_SECRET;
   else process.env.CONTROL_PLANE_SECRET = previousSecret;

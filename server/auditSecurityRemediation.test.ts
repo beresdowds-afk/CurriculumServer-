@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   TamperEvidentAuditService,
@@ -11,8 +12,6 @@ import {
 } from '../src/services/tamperEvidentAuditService';
 import { ServerAuditLedger } from './serverAuditLedger';
 import { runAuditLedgerTestSuite } from './serverAuditLedgerTests';
-
-const LEDGER_STREAM_FILE = path.join(process.cwd(), 'data', 'audit_ledger', 'ledger.jsonl');
 
 // Distinct synthetic test sentinels (must NEVER appear in events, disk ledger, or exports)
 const SENTINEL_PASSWORD = 'P@ssw0rd_TestSentinel_99812';
@@ -182,59 +181,65 @@ test('03. Plaintext secrets embedded in free-text fields (details, target, reaso
 });
 
 test('04. ServerAuditLedger persists strictly sanitized events, keeps hash/HMAC valid, and strips secrets from JSON & CSV exports', () => {
-  const ledger = new ServerAuditLedger();
-  ledger.resetLedgerForTesting();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-audit-sec-remediation-'));
+  try {
+    const ledger = new ServerAuditLedger({ baseDir: tmpDir });
+    ledger.resetLedgerForTesting();
+    const ledgerStreamFile = path.join(tmpDir, 'ledger.jsonl');
 
-  const dirtyServerRecord: any = {
-    actor: `=CMD|' /C calc'!A0 ${SENTINEL_BEARER}`,
-    actorRole: 'super_admin',
-    action: 'admin_action',
-    target: `/api/v1/scme/test?token=${SENTINEL_QUERY_TOKEN}`,
-    result: 'SUCCESS',
-    outcome: 'SUCCESS',
-    tenantId: 'tenant-export-01',
-    details: `Rotated key ${SENTINEL_API_KEY} with password=${SENTINEL_PASSWORD}`,
-    reason: `Auth failure with ${SENTINEL_JWT}`,
-    metadata: {
-      secret: SENTINEL_WEBHOOK,
-      nested: [{ token: SENTINEL_JWT }, SENTINEL_API_KEY],
-      safeNote: 'rotation_completed'
-    },
-    headers: { authorization: SENTINEL_BEARER },
-    body: { password: SENTINEL_PASSWORD }
-  };
+    const dirtyServerRecord: any = {
+      actor: `=CMD|' /C calc'!A0 ${SENTINEL_BEARER}`,
+      actorRole: 'super_admin',
+      action: 'admin_action',
+      target: `/api/v1/scme/test?token=${SENTINEL_QUERY_TOKEN}`,
+      result: 'SUCCESS',
+      outcome: 'SUCCESS',
+      tenantId: 'tenant-export-01',
+      details: `Rotated key ${SENTINEL_API_KEY} with password=${SENTINEL_PASSWORD}`,
+      reason: `Auth failure with ${SENTINEL_JWT}`,
+      metadata: {
+        secret: SENTINEL_WEBHOOK,
+        nested: [{ token: SENTINEL_JWT }, SENTINEL_API_KEY],
+        safeNote: 'rotation_completed'
+      },
+      headers: { authorization: SENTINEL_BEARER },
+      body: { password: SENTINEL_PASSWORD }
+    };
 
-  const logged = ledger.logPlatformAction(dirtyServerRecord);
+    const logged = ledger.logPlatformAction(dirtyServerRecord);
 
-  // 1. Returned object has no raw metadata or stray properties
-  assert.equal('metadata' in (logged as any), false);
-  assert.equal('headers' in (logged as any), false);
-  assert.equal('body' in (logged as any), false);
-  assert.equal(logged.redactedMetadata?.safeNote, 'rotation_completed');
-  assertNoSentinels(JSON.stringify(logged), 'ServerAuditLedger returned event');
+    // 1. Returned object has no raw metadata or stray properties
+    assert.equal('metadata' in (logged as any), false);
+    assert.equal('headers' in (logged as any), false);
+    assert.equal('body' in (logged as any), false);
+    assert.equal(logged.redactedMetadata?.safeNote, 'rotation_completed');
+    assertNoSentinels(JSON.stringify(logged), 'ServerAuditLedger returned event');
 
-  // 2. Durable ledger.jsonl on disk contains ZERO sentinels and ZERO raw metadata key
-  const diskContent = fs.readFileSync(LEDGER_STREAM_FILE, 'utf8');
-  assertNoSentinels(diskContent, 'Persisted ledger.jsonl');
-  assert.equal(diskContent.includes('"metadata":'), false);
+    // 2. Durable ledger.jsonl on disk contains ZERO sentinels and ZERO raw metadata key
+    const diskContent = fs.readFileSync(ledgerStreamFile, 'utf8');
+    assertNoSentinels(diskContent, 'Persisted ledger.jsonl');
+    assert.equal(diskContent.includes('"metadata":'), false);
 
-  // 3. Cryptographic chain & HMAC verification succeeds on persisted ledger
-  const integrity = ledger.verifyLedgerIntegrity();
-  assert.equal(integrity.isValid, true);
-  assert.equal(integrity.totalRecords, 2); // genesis + logged
+    // 3. Cryptographic chain & HMAC verification succeeds on persisted ledger
+    const integrity = ledger.verifyLedgerIntegrity();
+    assert.equal(integrity.isValid, true);
+    assert.equal(integrity.totalRecords, 2); // genesis + logged
 
-  // 4. JSON export contains zero sentinels and preserves integrity proof
-  const jsonExport = ledger.exportAuditReport('tenant-export-01', 'json');
-  assertNoSentinels(jsonExport, 'ServerAuditLedger JSON export');
-  const parsedJson = JSON.parse(jsonExport);
-  assert.equal(parsedJson.cryptographicChainIntegrity.isValid, true);
-  assert.equal(parsedJson.records.length, 1);
-  assert.equal('metadata' in parsedJson.records[0], false);
+    // 4. JSON export contains zero sentinels and preserves integrity proof
+    const jsonExport = ledger.exportAuditReport('tenant-export-01', 'json');
+    assertNoSentinels(jsonExport, 'ServerAuditLedger JSON export');
+    const parsedJson = JSON.parse(jsonExport);
+    assert.equal(parsedJson.cryptographicChainIntegrity.isValid, true);
+    assert.equal(parsedJson.records.length, 1);
+    assert.equal('metadata' in parsedJson.records[0], false);
 
-  // 5. CSV export contains zero sentinels AND neutralizes formula injection prefix
-  const csvExport = ledger.exportAuditReport('tenant-export-01', 'csv');
-  assertNoSentinels(csvExport, 'ServerAuditLedger CSV export');
-  assert.ok(csvExport.includes('"\'=CMD'));
+    // 5. CSV export contains zero sentinels AND neutralizes formula injection prefix
+    const csvExport = ledger.exportAuditReport('tenant-export-01', 'csv');
+    assertNoSentinels(csvExport, 'ServerAuditLedger CSV export');
+    assert.ok(csvExport.includes('"\'=CMD'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('05. Export boundary strips legacy raw metadata even from pre-remediation historical event objects', () => {

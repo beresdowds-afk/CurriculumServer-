@@ -7,17 +7,29 @@ import { MOCK_STUDENT_PROFILES } from '../src/data/curriculumFlowData';
 import { SchoolStudentSummary, SchoolInstanceProfileResponse } from '../packages/shared-types/src/apiContracts';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const TENANTS_FILE = path.join(DATA_DIR, 'tenants.json');
-const STUDENTS_FILE = path.join(DATA_DIR, 'students.json');
+const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
+
+export interface ServerSchoolManagerOptions {
+  baseDir?: string;
+}
 
 export class ServerSchoolManager {
   private static instance: ServerSchoolManager;
+  private readonly dataDir: string;
+  private readonly tenantsFile: string;
+  private readonly studentsFile: string;
   private tenants: TenantSchoolApp[] = [];
   private students: SchoolStudentSummary[] = [];
 
-  private constructor() {
+  public constructor(options?: ServerSchoolManagerOptions) {
+    this.dataDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_DATA_DIR;
+    this.tenantsFile = path.join(this.dataDir, 'tenants.json');
+    this.studentsFile = path.join(this.dataDir, 'students.json');
     this.loadPersistence();
   }
 
@@ -29,9 +41,14 @@ export class ServerSchoolManager {
   }
 
   private loadPersistence(): void {
+    if (isProductionPersistenceMode()) {
+      this.tenants = [];
+      this.students = [];
+      return;
+    }
     try {
-      if (fs.existsSync(TENANTS_FILE)) {
-        const rawTenants: TenantSchoolApp[] = JSON.parse(fs.readFileSync(TENANTS_FILE, 'utf8'));
+      if (fs.existsSync(this.tenantsFile)) {
+        const rawTenants: TenantSchoolApp[] = JSON.parse(fs.readFileSync(this.tenantsFile, 'utf8'));
         const seen = new Set<string>();
         this.tenants = rawTenants.filter(t => {
           if (!t.id || seen.has(t.id)) return false;
@@ -43,16 +60,18 @@ export class ServerSchoolManager {
         }
       } else {
         const seen = new Set<string>();
-        this.tenants = [...INITIAL_PROVISIONED_TENANTS, ...INITIAL_CLONED_TENANTS].filter(t => {
-          if (!t.id || seen.has(t.id)) return false;
-          seen.add(t.id);
-          return true;
-        });
+        this.tenants = [...INITIAL_PROVISIONED_TENANTS, ...INITIAL_CLONED_TENANTS]
+          .filter(t => {
+            if (!t.id || seen.has(t.id)) return false;
+            seen.add(t.id);
+            return true;
+          })
+          .map(t => JSON.parse(JSON.stringify(t)));
         this.saveTenants();
       }
 
-      if (fs.existsSync(STUDENTS_FILE)) {
-        this.students = JSON.parse(fs.readFileSync(STUDENTS_FILE, 'utf8'));
+      if (fs.existsSync(this.studentsFile)) {
+        this.students = JSON.parse(fs.readFileSync(this.studentsFile, 'utf8'));
       } else {
         // Seed default students mapped to initial tenants
         const initialTenantId = this.tenants[0]?.id || 'tenant_apex_001';
@@ -73,21 +92,25 @@ export class ServerSchoolManager {
 
     } catch (e) {
       console.error('Error loading ServerSchoolManager persistence:', e);
-      this.tenants = [...INITIAL_PROVISIONED_TENANTS];
+      this.tenants = INITIAL_PROVISIONED_TENANTS.map(t => JSON.parse(JSON.stringify(t)));
     }
   }
 
   private saveTenants(): void {
+    assertDurablePersistenceAllowed('ServerSchoolManager', this.tenantsFile);
     try {
-      fs.writeFileSync(TENANTS_FILE, JSON.stringify(this.tenants, null, 2), 'utf8');
+      if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(this.tenantsFile, JSON.stringify(this.tenants, null, 2), 'utf8');
     } catch (e) {
       console.error('Error saving tenants:', e);
     }
   }
 
   private saveStudents(): void {
+    assertDurablePersistenceAllowed('ServerSchoolManager', this.studentsFile);
     try {
-      fs.writeFileSync(STUDENTS_FILE, JSON.stringify(this.students, null, 2), 'utf8');
+      if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(this.studentsFile, JSON.stringify(this.students, null, 2), 'utf8');
     } catch (e) {
       console.error('Error saving students:', e);
     }
@@ -149,6 +172,7 @@ export class ServerSchoolManager {
     ictTechnicianAppointedByName?: string;
     principalAppointedBy?: 'proprietor' | 'self_provisioned';
   }): TenantSchoolApp {
+    assertDurablePersistenceAllowed('ServerSchoolManager', this.tenantsFile);
     const id = `tenant_${data.subdomain.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}_${Date.now().toString(36)}`;
     const randNum = Math.floor(100 + Math.random() * 900);
     const appId = `CF-${data.state.slice(0, 3).toUpperCase()}-${randNum}`;
@@ -279,6 +303,7 @@ export class ServerSchoolManager {
   }
 
   public toggleTenantStatus(tenantId: string): TenantSchoolApp | undefined {
+    assertDurablePersistenceAllowed('ServerSchoolManager', this.tenantsFile);
     const tenant = this.getTenantById(tenantId);
     if (!tenant) return undefined;
 
@@ -301,6 +326,7 @@ export class ServerSchoolManager {
   }
 
   public setTenantStatus(tenantId: string, status: 'active' | 'suspended'): TenantSchoolApp | undefined {
+    assertDurablePersistenceAllowed('ServerSchoolManager', this.tenantsFile);
     const tenant = this.getTenantById(tenantId);
     if (!tenant) return undefined;
 
@@ -317,6 +343,7 @@ export class ServerSchoolManager {
     const cleanId = tenantId.trim().toLowerCase();
     const matches = this.students.filter(s => s.tenantId.toLowerCase() === cleanId);
     if (matches.length > 0) return matches;
+    if (isProductionPersistenceMode()) return [];
 
     // If tenant has no specific students yet, synthesize a seeded directory for that tenant
     const seeded: SchoolStudentSummary[] = MOCK_STUDENT_PROFILES.map((s: any, idx) => ({

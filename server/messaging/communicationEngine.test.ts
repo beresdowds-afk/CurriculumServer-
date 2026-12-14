@@ -5,7 +5,7 @@ import { CmagCommunicationEngine } from './communicationEngine';
 import { CmagDeliveryEngine } from './deliveryEngine';
 import { CmagEventHooks } from './eventHooks';
 import { MessagingProviderRegistry } from './providers';
-import { buildTenantPrincipal, createMockCmagPool } from './cmagTestHelpers';
+import { buildTenantPrincipal, createIsolatedCmagBillingDeps, createMockCmagPool } from './cmagTestHelpers';
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const APP_INST_A = 'aaaa1111-1111-4111-8111-111111111111';
@@ -16,7 +16,7 @@ const CLASS_1 = '55555555-5555-4555-8555-555555555551';
 
 test('provisionTenantMessagingInTransaction idempotently provisions config, entitlements, templates, and audit trail', async () => {
   const { pool, state } = createMockCmagPool();
-  const engine = new CmagDeliveryEngine(pool);
+  const engine = new CmagDeliveryEngine(pool, undefined, Math.random, createIsolatedCmagBillingDeps());
   const comms = new CmagCommunicationEngine(pool, engine);
   const client = await pool.connect();
 
@@ -57,7 +57,7 @@ test('provisionTenantMessagingInTransaction idempotently provisions config, enti
 
 test('CmagCommunicationEngine enforces verified guardian links, opt-outs, frequency caps, emergency bypass, and template sanitization', async () => {
   const { pool, state } = createMockCmagPool();
-  const engine = new CmagDeliveryEngine(pool);
+  const engine = new CmagDeliveryEngine(pool, undefined, Math.random, createIsolatedCmagBillingDeps());
   const comms = new CmagCommunicationEngine(pool, engine);
   const principal = buildTenantPrincipal(TENANT_A);
 
@@ -177,7 +177,7 @@ test('CmagCommunicationEngine deduplicates school-wide broadcasts and CmagEventH
   const engine = new CmagDeliveryEngine(pool, new MessagingProviderRegistry({}, {
     fetch: async () => new Response(JSON.stringify({ status: 'success' }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
-  }));
+  }), Math.random, createIsolatedCmagBillingDeps());
   const comms = new CmagCommunicationEngine(pool, engine);
   const principal = buildTenantPrincipal(TENANT_A);
 

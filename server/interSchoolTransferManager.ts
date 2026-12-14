@@ -1,10 +1,18 @@
 import fs from 'fs';
 import path from 'path';
+import { lazySingleton } from './lazySingleton';
 import { ClassGrade } from '../src/types';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
-const TRANSFER_DIR = path.join(process.cwd(), 'data', 'transfers');
-const TRANSFER_STORE_FILE = path.join(TRANSFER_DIR, 'inter_school_transfers.json');
+const DEFAULT_TRANSFER_DIR = path.join(process.cwd(), 'data', 'transfers');
+
+export interface InterSchoolTransferManagerOptions {
+  baseDir?: string;
+}
 
 export interface InterSchoolTransferApplication {
   transferId: string;
@@ -26,11 +34,17 @@ export interface InterSchoolTransferApplication {
 
 export class InterSchoolTransferManager {
   private static instance: InterSchoolTransferManager;
+  private readonly transferDir: string;
+  private readonly transferStoreFile: string;
   private applications: InterSchoolTransferApplication[] = [];
 
-  private constructor() {
-    this.ensureStorage();
-    this.loadPersistence();
+  public constructor(options?: InterSchoolTransferManagerOptions) {
+    this.transferDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_TRANSFER_DIR;
+    this.transferStoreFile = path.join(this.transferDir, 'inter_school_transfers.json');
+    if (!isProductionPersistenceMode()) {
+      this.ensureStorage();
+      this.loadPersistence();
+    }
   }
 
   public static getInstance(): InterSchoolTransferManager {
@@ -41,15 +55,15 @@ export class InterSchoolTransferManager {
   }
 
   private ensureStorage(): void {
-    if (!fs.existsSync(TRANSFER_DIR)) {
-      fs.mkdirSync(TRANSFER_DIR, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.transferDir)) {
+      fs.mkdirSync(this.transferDir, { recursive: true, mode: 0o700 });
     }
   }
 
   private loadPersistence(): void {
     try {
-      if (fs.existsSync(TRANSFER_STORE_FILE)) {
-        this.applications = JSON.parse(fs.readFileSync(TRANSFER_STORE_FILE, 'utf8'));
+      if (fs.existsSync(this.transferStoreFile)) {
+        this.applications = JSON.parse(fs.readFileSync(this.transferStoreFile, 'utf8'));
       }
     } catch (e) {
       this.applications = [];
@@ -57,9 +71,10 @@ export class InterSchoolTransferManager {
   }
 
   private savePersistence(): void {
+    assertDurablePersistenceAllowed('InterSchoolTransferManager', this.transferStoreFile);
     try {
       this.ensureStorage();
-      fs.writeFileSync(TRANSFER_STORE_FILE, JSON.stringify(this.applications, null, 2), 'utf8');
+      fs.writeFileSync(this.transferStoreFile, JSON.stringify(this.applications, null, 2), 'utf8');
     } catch (e) {
       console.error('Failed to save inter-school transfer applications:', e);
     }
@@ -76,6 +91,7 @@ export class InterSchoolTransferManager {
     parentEmail: string;
     previousAdmissionNo?: string;
   }): InterSchoolTransferApplication {
+    assertDurablePersistenceAllowed('InterSchoolTransferManager', this.transferStoreFile);
     const transferId = `TRF-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const transferCertificateCode = `CERT-TRF-${Math.floor(100000 + Math.random() * 900000)}`;
 
@@ -122,6 +138,7 @@ export class InterSchoolTransferManager {
   }
 
   public reviewTransfer(transferId: string, status: 'approved' | 'rejected' | 'enrolled', reviewerNotes?: string): InterSchoolTransferApplication | null {
+    assertDurablePersistenceAllowed('InterSchoolTransferManager', this.transferStoreFile);
     const app = this.getTransferById(transferId);
     if (!app) return null;
 
@@ -134,4 +151,4 @@ export class InterSchoolTransferManager {
   }
 }
 
-export const interSchoolTransferManager = InterSchoolTransferManager.getInstance();
+export const interSchoolTransferManager = lazySingleton(() => InterSchoolTransferManager.getInstance());

@@ -1,15 +1,19 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { TenantSecurityContextManager } from '../src/services/tenantSecurityContext';
 import { ServerTenantTokenService } from './tenantTokenService';
-import { serverSchoolManager } from './serverSchoolManager';
+import { ServerSchoolManager } from './serverSchoolManager';
 import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
 import { IIAPEngineService } from '../src/services/iiapEngineService';
 import { INITIAL_REGISTERED_APPLICATIONS, INITIAL_REGISTERED_FEATURES } from '../src/data/applicationRegistryData';
 import { GCPProvisioningOrchestrationEngine } from './gcpProvisioningEngine';
-import { customerOnboardingManager } from './customerOnboardingManager';
-import { instanceLifecycleManager } from './instanceLifecycleManager';
-import { costGovernanceManager } from './costGovernanceManager';
-import { productionHardeningEngine } from './productionHardeningEngine';
-import { homepageEngineManager } from './homepageEngineManager';
+import { CustomerOnboardingManager } from './customerOnboardingManager';
+import { InstanceLifecycleManager } from './instanceLifecycleManager';
+import { CostGovernanceManager } from './costGovernanceManager';
+import { ProductionHardeningEngine } from './productionHardeningEngine';
+import { HomepageEngineManager } from './homepageEngineManager';
+import { SchoolGovernanceManager } from './schoolGovernanceManager';
 import {
   UnconfiguredCentralFirebaseAuthAdapter,
   UnconfiguredCentralFirebaseStorageAdapter,
@@ -35,12 +39,37 @@ export interface UnifiedConnectivityTestReport {
 }
 
 export class UnifiedConnectivityTestSuite {
-  static runAllTests(): UnifiedConnectivityTestReport {
+  static runAllTests(options?: { baseDir?: string }): UnifiedConnectivityTestReport {
     const results: TestResultItem[] = [];
     const startTime = Date.now();
     const originalSecret = process.env.CONTROL_PLANE_SECRET;
     const originalPlatformAdmins = process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
-    if (!originalSecret) process.env.CONTROL_PLANE_SECRET = 'connectivity-test-secret-at-least-32-chars';
+    const ownedTempDir = !options?.baseDir;
+    const baseDir = options?.baseDir
+      ? path.resolve(options.baseDir)
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'cs-unified-connectivity-'));
+
+    try {
+      if (!originalSecret) process.env.CONTROL_PLANE_SECRET = 'connectivity-test-secret-at-least-32-chars';
+
+      const serverSchoolManager = new ServerSchoolManager({ baseDir });
+      const schoolGovernanceManager = new SchoolGovernanceManager({ baseDir: path.join(baseDir, 'governance') });
+      const customerOnboardingManager = new CustomerOnboardingManager({
+        persistenceFile: path.join(baseDir, 'demo', 'universal_instances.json'),
+        schoolGovernance: schoolGovernanceManager
+      });
+      const instanceLifecycleManager = new InstanceLifecycleManager({
+        baseDir,
+        schoolManager: serverSchoolManager
+      });
+      const costGovernanceManager = new CostGovernanceManager({ baseDir });
+      const productionHardeningEngine = new ProductionHardeningEngine({ baseDir });
+      const homepageEngineManager = new HomepageEngineManager({
+        baseDir,
+        schoolManager: serverSchoolManager,
+        customerOnboarding: customerOnboardingManager,
+        schoolGovernance: schoolGovernanceManager
+      });
 
     // -------------------------------------------------------------
     // GROUP A: CURRICULUM SERVER CONNECTIVITY
@@ -748,18 +777,23 @@ export class UnifiedConnectivityTestSuite {
       durationMs: Date.now() - t33Start
     });
 
-    if (originalSecret === undefined) delete process.env.CONTROL_PLANE_SECRET;
-    else process.env.CONTROL_PLANE_SECRET = originalSecret;
-    if (originalPlatformAdmins === undefined) delete process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
-    else process.env.PLATFORM_ADMIN_CREDENTIALS_JSON = originalPlatformAdmins;
-    const passCount = results.filter(r => r.passed).length;
-    return {
-      timestamp: new Date().toISOString(),
-      totalTests: results.length,
-      passCount,
-      failCount: results.length - passCount,
-      allPassed: passCount === results.length,
-      results
-    };
+      const passCount = results.filter(r => r.passed).length;
+      return {
+        timestamp: new Date().toISOString(),
+        totalTests: results.length,
+        passCount,
+        failCount: results.length - passCount,
+        allPassed: passCount === results.length,
+        results
+      };
+    } finally {
+      if (originalSecret === undefined) delete process.env.CONTROL_PLANE_SECRET;
+      else process.env.CONTROL_PLANE_SECRET = originalSecret;
+      if (originalPlatformAdmins === undefined) delete process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
+      else process.env.PLATFORM_ADMIN_CREDENTIALS_JSON = originalPlatformAdmins;
+      if (ownedTempDir) {
+        fs.rmSync(baseDir, { recursive: true, force: true });
+      }
+    }
   }
 }

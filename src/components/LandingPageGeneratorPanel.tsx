@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Layout,
   Pencil,
@@ -102,7 +102,7 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
     homepageClient.getCachedPlatformFooter('curriculum_flow')
   );
 
-  const loadInstances = async () => {
+  const loadInstances = useCallback(async () => {
     const serverList = await homepageClient.getProvisionedInstances();
     const map = new Map<string, ProvisionedInstanceSummary>();
     for (const item of serverList) {
@@ -138,7 +138,7 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
       }
     }
     setInstances(Array.from(map.values()));
-  };
+  }, [tenants]);
 
   useEffect(() => {
     void loadInstances();
@@ -150,7 +150,7 @@ export const LandingPageGeneratorPanel: React.FC<LandingPageGeneratorPanelProps>
       unsubServer();
       unsubFlow();
     };
-  }, [tenants.length]);
+  }, [loadInstances]);
 
   const filteredInstances = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

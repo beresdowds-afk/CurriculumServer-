@@ -8,6 +8,8 @@ import {
 import { ServerSecretVault } from '../storageAndDatabaseManager';
 import { MessagingProviderRegistry, currentDeploymentEnvironment } from './providers';
 import { recordIdempotentCmagUsage } from './cmagCommercialUsageBridge';
+import type { CommercialPlatformEngine } from '../commercial/commercialPlatformEngine';
+import type { PaygServiceBillingEngine } from '../billing/paygServiceBillingEngine';
 import type {
   CmagMessageEnvelope,
   DeploymentEnvironment,
@@ -138,6 +140,11 @@ function redactSecretFields(creds: ProviderCredentials): {
   };
 }
 
+export interface CmagDeliveryUsageBridgeDeps {
+  commercialEngine?: CommercialPlatformEngine;
+  paygEngine?: PaygServiceBillingEngine;
+}
+
 export class CmagDeliveryEngine {
   private workerTimer: ReturnType<typeof setInterval> | null = null;
   private workerRunning = false;
@@ -149,7 +156,8 @@ export class CmagDeliveryEngine {
   constructor(
     private readonly pool: DatabasePool,
     private readonly registry: MessagingProviderRegistry = new MessagingProviderRegistry(),
-    private readonly randomFn: () => number = Math.random
+    private readonly randomFn: () => number = Math.random,
+    private readonly usageBridgeDeps?: CmagDeliveryUsageBridgeDeps
   ) {}
 
   getProviderRegistry(): MessagingProviderRegistry {
@@ -1396,22 +1404,27 @@ export class CmagDeliveryEngine {
         ]
       );
 
-      await recordIdempotentCmagUsage(client, {
-        tenantId,
-        applicationId: claimed.row.application_id || 'app_curriculum_flow',
-        outboxId: claimed.row.id,
-        providerId: usedProviderId,
-        providerMessageId: outcome.providerMessageId ?? null,
-        channel: claimed.row.channel,
-        classification: claimed.row.classification || 'transactional',
-        phase: nextStatus === 'failed' ? 'failed' : 'dispatched',
-        sentDelta: outcome.accepted ? 1 : 0,
-        deliveredDelta: 0,
-        failedDelta: nextStatus === 'failed' ? 1 : 0,
-        providerCostMinor: outcome.estimatedCostMinor ?? 0,
-        currency: outcome.currency || 'NGN',
-        idempotencyKey: `cmag:${tenantId}:${claimed.row.id}:${nextStatus === 'failed' ? 'failed' : 'dispatched'}:${claimed.attempt}`
-      });
+      await recordIdempotentCmagUsage(
+        client,
+        {
+          tenantId,
+          applicationId: claimed.row.application_id || 'app_curriculum_flow',
+          outboxId: claimed.row.id,
+          providerId: usedProviderId,
+          providerMessageId: outcome.providerMessageId ?? null,
+          channel: claimed.row.channel,
+          classification: claimed.row.classification || 'transactional',
+          phase: nextStatus === 'failed' ? 'failed' : 'dispatched',
+          sentDelta: outcome.accepted ? 1 : 0,
+          deliveredDelta: 0,
+          failedDelta: nextStatus === 'failed' ? 1 : 0,
+          providerCostMinor: outcome.estimatedCostMinor ?? 0,
+          currency: outcome.currency || 'NGN',
+          idempotencyKey: `cmag:${tenantId}:${claimed.row.id}:${nextStatus === 'failed' ? 'failed' : 'dispatched'}:${claimed.attempt}`
+        },
+        this.usageBridgeDeps?.commercialEngine,
+        this.usageBridgeDeps?.paygEngine
+      );
 
       await this.updateCircuitHealth(client, usedProviderId, claimed.row.channel, outcome);
 
@@ -1648,22 +1661,27 @@ export class CmagDeliveryEngine {
           );
         }
         if (event.lifecycleState === 'delivered') {
-          await recordIdempotentCmagUsage(client, {
-            tenantId: row.tenant_id,
-            applicationId: row.application_id || 'app_curriculum_flow',
-            outboxId: row.id,
-            providerId: providerId,
-            providerMessageId: event.providerMessageId ?? null,
-            channel: row.channel,
-            classification: row.classification || 'transactional',
-            phase: 'delivered',
-            sentDelta: 0,
-            deliveredDelta: 1,
-            failedDelta: 0,
-            providerCostMinor: 0,
-            currency: 'NGN',
-            idempotencyKey: `cmag:${row.tenant_id}:${row.id}:delivered:${event.providerMessageId || event.providerEventId || 'webhook'}`
-          });
+          await recordIdempotentCmagUsage(
+            client,
+            {
+              tenantId: row.tenant_id,
+              applicationId: row.application_id || 'app_curriculum_flow',
+              outboxId: row.id,
+              providerId: providerId,
+              providerMessageId: event.providerMessageId ?? null,
+              channel: row.channel,
+              classification: row.classification || 'transactional',
+              phase: 'delivered',
+              sentDelta: 0,
+              deliveredDelta: 1,
+              failedDelta: 0,
+              providerCostMinor: 0,
+              currency: 'NGN',
+              idempotencyKey: `cmag:${row.tenant_id}:${row.id}:delivered:${event.providerMessageId || event.providerEventId || 'webhook'}`
+            },
+            this.usageBridgeDeps?.commercialEngine,
+            this.usageBridgeDeps?.paygEngine
+          );
         }
       }
 

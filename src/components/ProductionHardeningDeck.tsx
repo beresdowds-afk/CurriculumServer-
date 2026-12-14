@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   SecurityAuditReport, 
   FailureRecoveryDrillResult, 
@@ -61,12 +61,12 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
   // CBT Health
   const [cbtHealth, setCbtHealth] = useState<{ status: string; lockdownKioskReady: boolean } | null>(null);
 
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
-  };
+  }, []);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [sec, costSum, costRecs, rep] = await Promise.all([
@@ -83,16 +83,16 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
       productionHardeningClient.checkCbtEngineHealth()
         .then(h => setCbtHealth(h))
         .catch(() => {});
-    } catch (err: any) {
-      showToast(err.message || 'Failed to load production hardening data', 'error');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load production hardening data', 'error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
 
   const handleRunDrills = async () => {
     setIsRunningDrills(true);

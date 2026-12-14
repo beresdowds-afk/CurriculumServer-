@@ -3,7 +3,12 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { CmagDeliveryEngine } from './deliveryEngine';
 import { MessagingProviderRegistry } from './providers';
-import { buildPlatformPrincipal, buildTenantPrincipal, createMockCmagPool } from './cmagTestHelpers';
+import {
+  buildPlatformPrincipal,
+  buildTenantPrincipal,
+  createIsolatedCmagBillingDeps,
+  createMockCmagPool
+} from './cmagTestHelpers';
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 
@@ -12,7 +17,7 @@ test('CmagDeliveryEngine encrypts provider secrets at rest and never exposes pla
   const engine = new CmagDeliveryEngine(pool, new MessagingProviderRegistry({}, {
     fetch: async () => new Response(JSON.stringify({ status: 'success' }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
-  }), () => 0.5);
+  }), () => 0.5, createIsolatedCmagBillingDeps());
   const platform = buildPlatformPrincipal();
 
   const saved = await engine.upsertProviderConfig(platform, 'sendchamp', {
@@ -61,7 +66,7 @@ test('CmagDeliveryEngine handles idempotency, retries, dead-lettering, manual re
   });
 
   const { pool, state } = createMockCmagPool();
-  const engine = new CmagDeliveryEngine(pool, registry, () => 0.5);
+  const engine = new CmagDeliveryEngine(pool, registry, () => 0.5, createIsolatedCmagBillingDeps());
   const platform = buildPlatformPrincipal();
 
   await engine.upsertProviderConfig(platform, 'sendchamp', {
@@ -163,7 +168,7 @@ test('CmagDeliveryEngine enforces tenant quotas, isolates tenant encryption scop
     fetch: async () => new Response(JSON.stringify({ status: 'success', data: { message_id: 'sc_tenant_msg_1' } }), { status: 200 }),
     push: async () => ({ statusCode: 201, body: '', headers: {} })
   });
-  const engine = new CmagDeliveryEngine(pool, registry, () => 0.5);
+  const engine = new CmagDeliveryEngine(pool, registry, () => 0.5, createIsolatedCmagBillingDeps());
   const platform = buildPlatformPrincipal();
   const tenantPrincipal = buildTenantPrincipal(TENANT_A);
 

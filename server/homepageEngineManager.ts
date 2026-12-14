@@ -21,17 +21,23 @@ import {
   createDefaultLandingFooter
 } from '../src/data/homepageTemplatesData';
 import { evaluateSchoolHomepageAccess } from '../src/utils/homepageAccessPolicy';
-import { serverSchoolManager } from './serverSchoolManager';
-import { customerOnboardingManager } from './customerOnboardingManager';
-import { schoolGovernanceManager } from './schoolGovernanceManager';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
+import { serverSchoolManager, type ServerSchoolManager } from './serverSchoolManager';
+import { customerOnboardingManager, type CustomerOnboardingManager } from './customerOnboardingManager';
+import { schoolGovernanceManager, type SchoolGovernanceManager } from './schoolGovernanceManager';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const HOMEPAGE_FILE = path.join(DATA_DIR, 'homepage_configurations.json');
-const VERSIONS_FILE = path.join(DATA_DIR, 'homepage_versions.json');
-const AUDIT_FILE = path.join(DATA_DIR, 'homepage_audit_logs.json');
-const PLATFORM_FOOTERS_FILE = path.join(DATA_DIR, 'platform_footers.json');
-const PENDING_APPROVALS_FILE = path.join(DATA_DIR, 'homepage_pending_approvals.json');
+const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
+
+export interface HomepageEngineManagerOptions {
+  baseDir?: string;
+  schoolManager?: ServerSchoolManager;
+  customerOnboarding?: CustomerOnboardingManager;
+  schoolGovernance?: SchoolGovernanceManager;
+}
 
 export interface HomepageActorContext {
   role: string;
@@ -57,6 +63,16 @@ export function formatContactAddress(contact?: { addressText?: string; city?: st
 
 export class HomepageEngineManager {
   private static instance: HomepageEngineManager;
+  private readonly dataDir: string;
+  private readonly homepageFile: string;
+  private readonly versionsFile: string;
+  private readonly auditFile: string;
+  private readonly platformFootersFile: string;
+  private readonly pendingApprovalsFile: string;
+  private readonly schoolManagerDep?: ServerSchoolManager;
+  private readonly customerOnboardingDep?: CustomerOnboardingManager;
+  private readonly schoolGovernanceDep?: SchoolGovernanceManager;
+
   private configurations: Map<string, HomepageConfiguration> = new Map();
   private drafts: Map<string, HomepageConfiguration> = new Map();
   private versions: HomepageVersionRecord[] = [];
@@ -64,9 +80,36 @@ export class HomepageEngineManager {
   private platformFooters: Map<LandingFooterAppKey, LandingFooterConfig> = new Map();
   private pendingApprovals: HomepagePendingApproval[] = [];
 
-  private constructor() {
-    this.ensureDataDir();
-    this.loadPersistence();
+  public constructor(options?: HomepageEngineManagerOptions) {
+    this.dataDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_DATA_DIR;
+    this.homepageFile = path.join(this.dataDir, 'homepage_configurations.json');
+    this.versionsFile = path.join(this.dataDir, 'homepage_versions.json');
+    this.auditFile = path.join(this.dataDir, 'homepage_audit_logs.json');
+    this.platformFootersFile = path.join(this.dataDir, 'platform_footers.json');
+    this.pendingApprovalsFile = path.join(this.dataDir, 'homepage_pending_approvals.json');
+    this.schoolManagerDep = options?.schoolManager;
+    this.customerOnboardingDep = options?.customerOnboarding;
+    this.schoolGovernanceDep = options?.schoolGovernance;
+
+    if (isProductionPersistenceMode()) {
+      this.platformFooters.set('curriculum_server', createDefaultLandingFooter('curriculum_server'));
+      this.platformFooters.set('curriculum_flow', createDefaultLandingFooter('curriculum_flow'));
+    } else {
+      this.ensureDataDir();
+      this.loadPersistence();
+    }
+  }
+
+  private getSchoolManager(): ServerSchoolManager {
+    return this.schoolManagerDep ?? serverSchoolManager;
+  }
+
+  private getCustomerOnboarding(): CustomerOnboardingManager {
+    return this.customerOnboardingDep ?? customerOnboardingManager;
+  }
+
+  private getSchoolGovernance(): SchoolGovernanceManager {
+    return this.schoolGovernanceDep ?? schoolGovernanceManager;
   }
 
   public static getInstance(): HomepageEngineManager {
@@ -77,15 +120,15 @@ export class HomepageEngineManager {
   }
 
   private ensureDataDir(): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
     }
   }
 
   private loadPersistence(): void {
     try {
-      if (fs.existsSync(HOMEPAGE_FILE)) {
-        const raw: HomepageConfiguration[] = JSON.parse(fs.readFileSync(HOMEPAGE_FILE, 'utf8'));
+      if (fs.existsSync(this.homepageFile)) {
+        const raw: HomepageConfiguration[] = JSON.parse(fs.readFileSync(this.homepageFile, 'utf8'));
         raw.forEach(cfg => {
           this.configurations.set(cfg.instanceId, cfg);
           // Draft defaults to published initially
@@ -95,22 +138,22 @@ export class HomepageEngineManager {
         this.seedInitialConfigurations();
       }
 
-      if (fs.existsSync(VERSIONS_FILE)) {
-        this.versions = JSON.parse(fs.readFileSync(VERSIONS_FILE, 'utf8'));
+      if (fs.existsSync(this.versionsFile)) {
+        this.versions = JSON.parse(fs.readFileSync(this.versionsFile, 'utf8'));
       }
 
-      if (fs.existsSync(AUDIT_FILE)) {
-        this.auditLogs = JSON.parse(fs.readFileSync(AUDIT_FILE, 'utf8'));
+      if (fs.existsSync(this.auditFile)) {
+        this.auditLogs = JSON.parse(fs.readFileSync(this.auditFile, 'utf8'));
       }
 
-      if (fs.existsSync(PENDING_APPROVALS_FILE)) {
-        this.pendingApprovals = JSON.parse(fs.readFileSync(PENDING_APPROVALS_FILE, 'utf8'));
+      if (fs.existsSync(this.pendingApprovalsFile)) {
+        this.pendingApprovals = JSON.parse(fs.readFileSync(this.pendingApprovalsFile, 'utf8'));
       }
 
       this.platformFooters.set('curriculum_server', createDefaultLandingFooter('curriculum_server'));
       this.platformFooters.set('curriculum_flow', createDefaultLandingFooter('curriculum_flow'));
-      if (fs.existsSync(PLATFORM_FOOTERS_FILE)) {
-        const rawFooters: LandingFooterConfig[] = JSON.parse(fs.readFileSync(PLATFORM_FOOTERS_FILE, 'utf8'));
+      if (fs.existsSync(this.platformFootersFile)) {
+        const rawFooters: LandingFooterConfig[] = JSON.parse(fs.readFileSync(this.platformFootersFile, 'utf8'));
         rawFooters.forEach(footer => {
           if (footer && (footer.appKey === 'curriculum_server' || footer.appKey === 'curriculum_flow')) {
             this.platformFooters.set(footer.appKey, footer);
@@ -198,42 +241,52 @@ export class HomepageEngineManager {
   }
 
   private saveConfigurations(): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.homepageFile);
     try {
+      this.ensureDataDir();
       const arr = Array.from(this.configurations.values());
-      fs.writeFileSync(HOMEPAGE_FILE, JSON.stringify(arr, null, 2), 'utf8');
+      fs.writeFileSync(this.homepageFile, JSON.stringify(arr, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save homepage configurations:', err);
     }
   }
 
   private saveVersions(): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.versionsFile);
     try {
-      fs.writeFileSync(VERSIONS_FILE, JSON.stringify(this.versions, null, 2), 'utf8');
+      this.ensureDataDir();
+      fs.writeFileSync(this.versionsFile, JSON.stringify(this.versions, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save homepage versions:', err);
     }
   }
 
   private saveAuditLogs(): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.auditFile);
     try {
-      fs.writeFileSync(AUDIT_FILE, JSON.stringify(this.auditLogs, null, 2), 'utf8');
+      this.ensureDataDir();
+      fs.writeFileSync(this.auditFile, JSON.stringify(this.auditLogs, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save homepage audit logs:', err);
     }
   }
 
   private savePlatformFooters(): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.platformFootersFile);
     try {
+      this.ensureDataDir();
       const arr = Array.from(this.platformFooters.values());
-      fs.writeFileSync(PLATFORM_FOOTERS_FILE, JSON.stringify(arr, null, 2), 'utf8');
+      fs.writeFileSync(this.platformFootersFile, JSON.stringify(arr, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save platform footers:', err);
     }
   }
 
   private savePendingApprovals(): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.pendingApprovalsFile);
     try {
-      fs.writeFileSync(PENDING_APPROVALS_FILE, JSON.stringify(this.pendingApprovals, null, 2), 'utf8');
+      this.ensureDataDir();
+      fs.writeFileSync(this.pendingApprovalsFile, JSON.stringify(this.pendingApprovals, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save homepage pending approvals:', err);
     }
@@ -289,11 +342,11 @@ export class HomepageEngineManager {
     }
     this.assertTenantScope(instanceId, actorContext);
 
-    const tenant = serverSchoolManager.getTenants().find(
+    const tenant = this.getSchoolManager().getTenants().find(
       t => t.id === instanceId || t.schoolSlug === instanceId
     );
-    const govPropEmail = schoolGovernanceManager.getProprietorEmail(instanceId) || tenant?.proprietorEmail;
-    const isGovDual = schoolGovernanceManager.isProprietorDoublingAsPrincipal(instanceId, actorContext.email);
+    const govPropEmail = this.getSchoolGovernance().getProprietorEmail(instanceId) || tenant?.proprietorEmail;
+    const isGovDual = this.getSchoolGovernance().isProprietorDoublingAsPrincipal(instanceId, actorContext.email);
     const isTenantEmailDual = Boolean(
       tenant?.proprietorEmail &&
       tenant?.principalEmail &&
@@ -320,7 +373,7 @@ export class HomepageEngineManager {
     }
 
     if (!cfg) {
-      const tenant = serverSchoolManager.getTenants().find(
+      const tenant = this.getSchoolManager().getTenants().find(
         t => t.id === instanceIdOrSlug || t.schoolSlug === instanceIdOrSlug
       );
       if (tenant) {
@@ -355,10 +408,14 @@ export class HomepageEngineManager {
           publishedAt: new Date().toISOString(),
           changelog: 'Auto-bootstrapped from provisioned tenant registry'
         });
-        this.saveConfigurations();
-        this.saveVersions();
+        if (!isProductionPersistenceMode()) {
+          if (!isProductionPersistenceMode()) {
+            this.saveConfigurations();
+            this.saveVersions();
+          }
+        }
       } else {
-        const onboardingInstances = customerOnboardingManager.getInstances();
+        const onboardingInstances = this.getCustomerOnboarding().getInstances();
         const onboarding = onboardingInstances.find(
           inst => inst.instanceId === instanceIdOrSlug || inst.tenantId === instanceIdOrSlug || inst.subdomain === instanceIdOrSlug
         );
@@ -432,6 +489,7 @@ export class HomepageEngineManager {
       );
     }
 
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.platformFootersFile);
     const validated = this.validateFooterFields(patch);
     const updated: LandingFooterConfig = {
       appKey,
@@ -472,10 +530,10 @@ export class HomepageEngineManager {
   // PROVISIONED INSTANCE FLEET LISTING FOR LANDING PAGE GENERATOR
   // ---------------------------------------------------------------------------
   public listProvisionedInstances(): ProvisionedInstanceSummary[] {
-    for (const tenant of serverSchoolManager.getTenants()) {
+    for (const tenant of this.getSchoolManager().getTenants()) {
       this.bootstrapInstanceIfRegistered(tenant.id);
     }
-    for (const inst of customerOnboardingManager.getInstances()) {
+    for (const inst of this.getCustomerOnboarding().getInstances()) {
       if (
         inst.provisioningStatus === 'active' ||
         inst.provisioningStatus === 'provisioned' ||
@@ -491,7 +549,7 @@ export class HomepageEngineManager {
       const pendingApprovalCount = this.pendingApprovals.filter(
         a => a.instanceId === cfg.instanceId && a.status === 'pending_proprietor_approval'
       ).length;
-      const isProprietorAlsoPrincipal = schoolGovernanceManager.isProprietorDoublingAsPrincipal(cfg.instanceId);
+      const isProprietorAlsoPrincipal = this.getSchoolGovernance().isProprietorDoublingAsPrincipal(cfg.instanceId);
       summaries.push({
         instanceId: cfg.instanceId,
         tenantId: cfg.tenantId,
@@ -534,7 +592,7 @@ export class HomepageEngineManager {
     }
 
     // Check registered school manager tenants
-    const tenants = serverSchoolManager.getTenants();
+    const tenants = this.getSchoolManager().getTenants();
     const match = tenants.find(t => 
       t.customDomain?.toLowerCase() === cleanHost ||
       t.subdomain?.toLowerCase() === cleanHost ||
@@ -572,7 +630,7 @@ export class HomepageEngineManager {
 
   private filterSectionsByFeatureEntitlement(instanceId: string, sections: any[]): any[] {
     // Check tenant features
-    const tenant = serverSchoolManager.getTenants().find(t => t.id === instanceId) as any;
+    const tenant = this.getSchoolManager().getTenants().find(t => t.id === instanceId) as any;
     const enabledFeatures: string[] = tenant?.enabledOptionalFeatures || tenant?.enabledFeatures || [
       'ai_curriculum_advisor',
       'biometric_rfid_gate',
@@ -634,6 +692,8 @@ export class HomepageEngineManager {
       throw new Error(`ACCESS_DENIED: ${accessPolicy.denialReason || 'Only School Proprietor and ICT staff can edit this landing page'}`);
     }
 
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.auditFile);
+
     let existingDraft = this.drafts.get(instanceId);
     if (!existingDraft) {
       const published = this.bootstrapInstanceIfRegistered(instanceId);
@@ -684,6 +744,8 @@ export class HomepageEngineManager {
         `ACCESS_DENIED: ${accessPolicy.denialReason || 'Access to Edit Footer is restricted to the School Proprietor and ICT staff (except when the Proprietor doubles as the Principal)'}`
       );
     }
+
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.homepageFile);
 
     const currentPublished = this.bootstrapInstanceIfRegistered(instanceId);
     if (!currentPublished) {
@@ -851,6 +913,8 @@ export class HomepageEngineManager {
       throw new Error(`ACCESS_DENIED: ${accessPolicy.denialReason || 'Only School Proprietor and ICT staff can edit this landing page'}`);
     }
 
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.homepageFile);
+
     const draft = this.drafts.get(instanceId);
     if (!draft) {
       throw new Error(`NO_DRAFT_FOUND: No draft configuration found for instance '${instanceId}'`);
@@ -1014,6 +1078,8 @@ export class HomepageEngineManager {
       );
     }
 
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.pendingApprovalsFile);
+
     const approval = this.pendingApprovals.find(
       a => a.instanceId === instanceId && a.approvalId === approvalId
     );
@@ -1102,6 +1168,8 @@ export class HomepageEngineManager {
       );
     }
 
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.pendingApprovalsFile);
+
     const approval = this.pendingApprovals.find(
       a => a.instanceId === instanceId && a.approvalId === approvalId
     );
@@ -1161,7 +1229,7 @@ export class HomepageEngineManager {
         );
       }
     }
-    const result = schoolGovernanceManager.setProprietorDoublesAsPrincipal(
+    const result = this.getSchoolGovernance().setProprietorDoublesAsPrincipal(
       instanceId,
       actorContext?.role || 'proprietor',
       actorEmail,
@@ -1185,6 +1253,8 @@ export class HomepageEngineManager {
         'ACCESS_DENIED: Only the School Proprietor (or a Principal doubling as the Proprietor) can roll back the live public landing page'
       );
     }
+
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.homepageFile);
 
     const versionRecord = this.versions.find(
       v => v.instanceId === instanceId && v.versionNumber === targetVersionNumber

@@ -419,6 +419,8 @@ test('P0 Remediation: Software validation is decoupled from GCP deployment/billi
   const ciWf = readRepoFile('.github/workflows/ci.yml');
   assert.match(ciWf, /^\s*software-validation:/m, 'ci.yml must expose an independent software-validation job');
   assert.match(ciWf, /^\s*postgres-integration:/m, 'ci.yml must expose an independent postgres-integration job');
+  assert.match(ciWf, /run:\s*npm run typecheck\b/, 'ci.yml must run TypeScript typecheck');
+  assert.match(ciWf, /run:\s*npm run lint:eslint\b/, 'ci.yml must run ESLint static analysis');
   assert.match(ciWf, /npm run test:migrations:static/, 'ci.yml must run static migration discovery & integrity verification');
   assert.match(ciWf, /verify-p3-production-readiness\.ts/, 'ci.yml must execute the static P3 security readiness evaluator');
   assert.match(ciWf, /actions\/upload-artifact@[0-9a-f]{40}/, 'ci.yml must upload validation artifacts with SHA-pinned action');
