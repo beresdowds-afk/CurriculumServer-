@@ -7,7 +7,10 @@ import {
 } from '../db/tenantContext';
 import { ServerSecretVault } from '../storageAndDatabaseManager';
 import { MessagingProviderRegistry, currentDeploymentEnvironment } from './providers';
-import { recordIdempotentCmagUsage } from './cmagCommercialUsageBridge';
+import {
+  recordIdempotentCmagUsage,
+  type CmagCommercialPersistenceFailureContext
+} from './cmagCommercialUsageBridge';
 import type { CommercialPlatformEngine } from '../commercial/commercialPlatformEngine';
 import type { PaygServiceBillingEngine } from '../billing/paygServiceBillingEngine';
 import type {
@@ -143,6 +146,7 @@ function redactSecretFields(creds: ProviderCredentials): {
 export interface CmagDeliveryUsageBridgeDeps {
   commercialEngine?: CommercialPlatformEngine;
   paygEngine?: PaygServiceBillingEngine;
+  onCommercialPersistenceError?: (ctx: CmagCommercialPersistenceFailureContext) => void;
 }
 
 export class CmagDeliveryEngine {
@@ -1423,7 +1427,10 @@ export class CmagDeliveryEngine {
           idempotencyKey: `cmag:${tenantId}:${claimed.row.id}:${nextStatus === 'failed' ? 'failed' : 'dispatched'}:${claimed.attempt}`
         },
         this.usageBridgeDeps?.commercialEngine,
-        this.usageBridgeDeps?.paygEngine
+        this.usageBridgeDeps?.paygEngine,
+        this.usageBridgeDeps?.onCommercialPersistenceError
+          ? { onCommercialPersistenceError: this.usageBridgeDeps.onCommercialPersistenceError }
+          : undefined
       );
 
       await this.updateCircuitHealth(client, usedProviderId, claimed.row.channel, outcome);
@@ -1680,7 +1687,10 @@ export class CmagDeliveryEngine {
               idempotencyKey: `cmag:${row.tenant_id}:${row.id}:delivered:${event.providerMessageId || event.providerEventId || 'webhook'}`
             },
             this.usageBridgeDeps?.commercialEngine,
-            this.usageBridgeDeps?.paygEngine
+            this.usageBridgeDeps?.paygEngine,
+            this.usageBridgeDeps?.onCommercialPersistenceError
+              ? { onCommercialPersistenceError: this.usageBridgeDeps.onCommercialPersistenceError }
+              : undefined
           );
         }
       }

@@ -1,20 +1,23 @@
-# Credentials and Environment Configuration Register
+# Credentials and Environment Configuration Register (Reconciled Summary — Superseded by Stage 7 Register)
 
-## Overview
-In accordance with mandatory security instructions, no credentials, database passwords, registrar API keys, OAuth secrets, or application environment variables have been installed or populated. This register documents all configuration items required for later manual or automated secure population via Secret Manager and Cloud Run environment variables.
+> **Authoritative Register Notice:** The historical Cloud SQL-oriented configuration table previously stored in this file (`curriculum-backend`, `cs_app_user`, and obsolete Cloud SQL placeholders) has been **superseded** by the approved Stage 7 production credentials foundation:
+>
+> **[`docs/infrastructure/PRODUCTION_SECRETS_AND_CREDENTIALS_REGISTER.md`](./PRODUCTION_SECRETS_AND_CREDENTIALS_REGISTER.md)**
+>
+> All production secret inventories, Supabase PostgreSQL runtime/migration credential separation rules, Google Cloud Secret Manager destinations, Google Cloud KMS resources, least-privilege IAM matrices, rotation/recovery procedures, and deferred third-party exclusions are governed authoritatively by `PRODUCTION_SECRETS_AND_CREDENTIALS_REGISTER.md`.
 
-| Configuration Item | Intended Resource / Service | Type | Purpose | Required Location | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **PostgreSQL Connection String** (`DATABASE_URL`) | `curriculum-backend` | Non-secret / Secret component | Database connectivity to `curriculum_platform` | Cloud Run environment / Secret Manager | **Pending** (Awaiting Cloud SQL provisioning) |
-| **Database Superuser / App Credentials** | `curriculum-backend` | Secret | Database authentication (`cs_app_user`) | Secret Manager | **Pending** (Awaiting generation outside AI Studio) |
-| **Registrar API Credentials** (GO54, Namecheap, Cloudflare) | Domain Manager Job / Backend | Secret | Domain registration & DNS record management | Secret Manager | **Pending** |
-| **Gemini / GenAI API Key** | `curriculum-backend` | Secret | AI curriculum advisor and tutoring features | Secret Manager | **Pending** |
-| **Payment Gateway Credentials** (Paystack / OPay) | `curriculum-backend` | Secret | School fee settlement and bursary splits | Secret Manager | **Pending** |
-| **Communication API Keys** (Sendchamp, Meta WhatsApp Cloud API, Termii, Resend) | `curriculum-backend` (CMAG) | Secret | Central SMS, WhatsApp, OTP/MFA, and platform operational alerts (`SENDCHAMP_API_KEY`, `META_WHATSAPP_ACCESS_TOKEN`, `META_WHATSAPP_PHONE_NUMBER_ID`, `TERMII_API_KEY`, `INVITATION_EMAIL_API_KEY`) | Secret Manager / `control_plane.cmag_provider_configs` vault | **Pending** (Awaiting live provider accounts & DND/Meta approvals) |
-| **CMAG Vault & OTP Signing Keys** (`CMAG_MASTER_KEY`, `CMAG_OTP_PEPPER`, `CONTROL_PLANE_SECRET`, `STORAGE_VAULT_KEYS`) | `curriculum-backend` (CMAG) | Secret | AES-256-GCM encryption of provider credentials & HMAC-SHA256 hashing of 6-digit OTPs | Secret Manager | **Pending** |
-| **Messaging Webhook Secrets** (`SENDCHAMP_WEBHOOK_SECRET`, `META_WHATSAPP_APP_SECRET`, `TERMII_WEBHOOK_SECRET`) | `curriculum-backend` (`/api/v1/messaging/webhooks/:providerId`) | Secret | HMAC-SHA256 + timestamp signature verification for delivery receipts | Secret Manager | **Pending** |
-| **Platform Alert Targets & Defaults** (`PLATFORM_ALERT_PHONE`, `PLATFORM_ALERT_EMAIL`, `CMAG_DEFAULT_SMS_PROVIDER`, `CMAG_DEFAULT_WHATSAPP_PROVIDER`) | `curriculum-backend` (CMAG) | Non-secret | Default platform escalation phone/email & SMS/WhatsApp provider selection | Cloud Run environment variables | **Pending** |
-| **OAuth Client Credentials** | `curriculum-backend` | Secret | Third-party integrations (Google Drive / OneDrive) | Secret Manager | **Pending** |
-| **Webhook Signing Secrets** | `curriculum-backend` | Secret | API webhook verification | Secret Manager | **Pending** |
-| **Frontend API Base URL** (`VITE_API_BASE_URL`) | `curriculum-server`, `curriculum-flow` | Non-secret | API endpoint routing | Cloud Run environment variables | **Pending** |
+---
 
+## Reconciled Architecture Summary
+
+| Domain | Approved Production Architecture (Stage 7) | Reconciled Change from Legacy Register |
+| :--- | :--- | :--- |
+| **Central Database Provider** | **Supabase PostgreSQL 16+** (`DATABASE_PROVIDER=supabase_postgres`, `DATABASE_POOL_MODE=supavisor_transaction`, `PGSSLMODE=verify-full`) | Replaces obsolete Cloud SQL placeholders and `cs_app_user`. Cloud SQL must **not** be provisioned for the central Curriculum Server database. |
+| **Database Credential Separation** | Runtime: `curriculum_runtime` (Supavisor `:6543`, `NOSUPERUSER NOBYPASSRLS`) via `curriculum-postgres-runtime-url` (`DATABASE_URL`).<br>Migrations: dedicated migration role (Direct/Session `:5432`) via `curriculum-postgres-migration-url` (`MIGRATION_DATABASE_URL`) — **zero fallback** to `DATABASE_URL`, **never** mounted on runtime services. | Eliminates single shared DB credential (`cs_app_user`) and isolates privileged schema migration access exclusively to `curriculum-ci-deployer`. |
+| **Backend & SCME Services** | `unified-backend` (`backend-runtime@...`) and internal-only `curriculum-scme` (`scme-runtime@...`) | Replaces legacy placeholder service name `curriculum-backend`. |
+| **Vertex AI / Gemini** | Keyless GCP service-account impersonation (`backend-runtime` -> `ais-gemini-key-896645ef4fc7445@797788066041.iam.gserviceaccount.com`, `GOOGLE_GENAI_USE_VERTEXAI=true`) | Removes obsolete static `GEMINI_API_KEY` from core production runtime requirements. |
+| **Cryptographic Keys** | Google Cloud KMS (`curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key` for SCME envelope encryption; `curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer` `EC_SIGN_P256_SHA256` for central audit signing). Zero private keys exported to Secret Manager. | Separates cryptographic private key material permanently inside Cloud KMS. |
+| **Core Platform Secrets** | GCP Secret Manager (`curriculum-postgres-runtime-url`, `curriculum-postgres-migration-url`, `curriculum-control-plane-secret`, `curriculum-platform-admin-credentials`, `curriculum-google-oidc-client-id`, `curriculum-google-oidc-client-secret`, `curriculum-scme-storage-vault-keys`, `curriculum-scme-storage-vault-active-key-id`, plus CS-IIME/PIAM secrets where required) | Scopes IAM strictly per individual secret and blocks all privileged secrets from frontend services (`curriculum-server`, `curriculum-flow`). |
+| **Third-Party Integration Credentials** | **Explicitly Deferred (Stage 7 Exclusion)**: Payment gateways (Paystack/OPay), SMS/WhatsApp/Email delivery (Sendchamp/Termii/Meta/Resend), Domain registrars (GO54/Namecheap/Cloudflare), External transport/tracking (Traccar), External verification/AI/webhook keys | Separated cleanly from Stage 7 core platform secrets so no third-party credentials are configured prematurely. |
+
+No secret values, database passwords, connection strings, or private keys are stored in this repository.

@@ -17,7 +17,7 @@
 | **Curriculum Server Runtime Service Account** | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | **Curriculum Flow Frontend Service (Flow UI + `/api/*` proxy)** | `curriculum-flow` (canonical domain: `https://curriculumflow.com.ng`) |
 | **Curriculum Flow Runtime Service Account** | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
-| **Cloud SQL Instance** | `curriculum-postgres-prod` |
+| **Central Database Provider** | **Supabase PostgreSQL 16+** (`curriculum-postgres-runtime-url` on Supavisor `:6543` for runtime; `curriculum-postgres-migration-url` on `:5432` for migrations) |
 
 **Why OAuth secrets belong ONLY on `unified-backend`:**
 Both `curriculum-server` and `curriculum-flow` serve static SPAs and transparently proxy `/api/*` (including `Set-Cookie` and `302 Location` headers via `server/security/frontendBackendProxy.ts`) to `unified-backend`. Consequently:
@@ -55,7 +55,7 @@ Both `curriculum-server` and `curriculum-flow` serve static SPAs and transparent
 Ensure the following APIs are enabled in `curious-subject-477114-e4`:
 - `secretmanager.googleapis.com`
 - `run.googleapis.com`
-- `sqladmin.googleapis.com`
+- `cloudkms.googleapis.com`
 
 ---
 
@@ -125,7 +125,7 @@ gcloud secrets add-iam-policy-binding curriculum-google-oidc-client-secret \
 
 ## 6. Controlled Initial Platform Administrator Enrollment
 
-After applying migration `065_platform_admin_google_sso.sql` to `curriculum-postgres-prod`:
+After applying migration `065_platform_admin_google_sso.sql` to the approved Supabase PostgreSQL central database via `MIGRATION_DATABASE_URL`:
 
 1. Insert the initial authorized Super Administrator row into `control_plane.platform_administrators` (inside a verified control-plane transaction) with:
    - `email`: exact verified Google email of the authorized platform super administrator
@@ -144,7 +144,7 @@ After applying migration `065_platform_admin_google_sso.sql` to `curriculum-post
 - [ ] Google OAuth 2.0 Web Client created with exact redirect URI `https://curriculumserver.com.ng/api/v1/platform/auth/google/callback`
 - [ ] Secrets `curriculum-google-oidc-client-id` and `curriculum-google-oidc-client-secret` created in Secret Manager (`europe-west1`)
 - [ ] `roles/secretmanager.secretAccessor` granted ONLY to `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` on those two secrets
-- [ ] Migration `065_platform_admin_google_sso.sql` applied to `curriculum-postgres-prod`
+- [ ] Migration `065_platform_admin_google_sso.sql` applied to the approved Supabase PostgreSQL central database via `MIGRATION_DATABASE_URL`
 - [ ] Initial authorized platform administrator pre-provisioned in `control_plane.platform_administrators` (`pending_google_enrollment`)
 - [ ] Updated `unified-backend` and `curriculum-server` revisions deployed to Cloud Run (`europe-west1`)
 - [ ] Live end-to-end verification completed:

@@ -9,6 +9,10 @@ import {
 } from '../src/types/customerOnboarding';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { customerOnboardingManager, type CustomerOnboardingManager } from './customerOnboardingManager';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from './security/durablePersistenceGuard';
 
 const DEFAULT_GOVERNANCE_DIR = path.join(process.cwd(), 'data', 'governance');
 
@@ -21,15 +25,21 @@ export class SchoolGovernanceManager {
   private static instance: SchoolGovernanceManager;
   private readonly governanceDir: string;
   private readonly hierarchyStoreFile: string;
-  private readonly customerOnboardingDep?: CustomerOnboardingManager;
+  private customerOnboardingDep?: CustomerOnboardingManager;
   private hierarchies: Record<string, InstanceGovernanceHierarchy> = {};
 
   public constructor(options?: SchoolGovernanceManagerOptions) {
     this.governanceDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_GOVERNANCE_DIR;
     this.hierarchyStoreFile = path.join(this.governanceDir, 'school_governance_records.json');
     this.customerOnboardingDep = options?.customerOnboarding;
-    this.ensureStorage();
-    this.loadPersistence();
+    if (!isProductionPersistenceMode()) {
+      this.ensureStorage();
+      this.loadPersistence();
+    }
+  }
+
+  public bindCustomerOnboarding(manager: CustomerOnboardingManager): void {
+    this.customerOnboardingDep = manager;
   }
 
   public static getInstance(): SchoolGovernanceManager {
@@ -56,6 +66,7 @@ export class SchoolGovernanceManager {
   }
 
   private savePersistence(): void {
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
     try {
       this.ensureStorage();
       fs.writeFileSync(this.hierarchyStoreFile, JSON.stringify(this.hierarchies, null, 2), 'utf8');
@@ -71,6 +82,8 @@ export class SchoolGovernanceManager {
     if (this.hierarchies[instanceId]) {
       return this.hierarchies[instanceId];
     }
+
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
 
     const instanceRecord = (this.customerOnboardingDep ?? customerOnboardingManager).getInstanceById(instanceId);
     const org = instanceRecord?.organization;
@@ -172,6 +185,8 @@ export class SchoolGovernanceManager {
       };
     }
 
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
+
     const hierarchy = this.getOrCreateHierarchy(instanceId);
 
     // Archive previous principal in appointment history
@@ -269,6 +284,8 @@ export class SchoolGovernanceManager {
       };
     }
 
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
+
     const hierarchy = this.getOrCreateHierarchy(instanceId);
 
     // Archive previous ICT technician
@@ -349,6 +366,8 @@ export class SchoolGovernanceManager {
         error: 'PERMISSION_DENIED: Only the School Principal or School Proprietor can configure dual-role technical governance.'
       };
     }
+
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
 
     const hierarchy = this.getOrCreateHierarchy(instanceId);
     if (!hierarchy.principal) {
@@ -443,6 +462,8 @@ export class SchoolGovernanceManager {
         error: 'PERMISSION_DENIED: Only the School Proprietor or Platform Super Admin can configure whether the Proprietor doubles as the Principal.'
       };
     }
+
+    assertDurablePersistenceAllowed('SchoolGovernanceManager', this.hierarchyStoreFile);
 
     const hierarchy = this.getOrCreateHierarchy(instanceId);
     hierarchy.isProprietorAlsoPrincipal = Boolean(doublesAsPrincipal);

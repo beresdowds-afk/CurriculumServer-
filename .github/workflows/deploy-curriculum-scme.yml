@@ -1,0 +1,427 @@
+name: Deploy Curriculum SCME
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      # Standalone SCME entrypoint, modules, Dockerfile, and Cloud Run manifest
+      - 'apps/scme/**'
+      - 'server/scme/**'
+      - 'deploy/cloud-run/curriculum-scme-service.yaml'
+
+      # Shared auth, database runtime/migrations, and build manifests
+      - 'server/authorization/**'
+      - 'server/db/**'
+      - 'server/paymentProviderProvisioning.ts'
+      - 'server/storageAndDatabaseManager.ts'
+      - 'server/tenantTokenService.ts'
+      - 'packages/**'
+      - 'src/db/migrations/**'
+      - 'src/services/tamperEvidentAuditService.ts'
+      - 'scripts/verify-migrations-static.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.dockerignore'
+
+      # SCME deployment workflow
+      - '.github/workflows/deploy-curriculum-scme.yml'
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/scme/**'
+      - 'server/scme/**'
+      - 'deploy/cloud-run/curriculum-scme-service.yaml'
+      - 'server/authorization/**'
+      - 'server/db/**'
+      - 'server/paymentProviderProvisioning.ts'
+      - 'server/storageAndDatabaseManager.ts'
+      - 'server/tenantTokenService.ts'
+      - 'packages/**'
+      - 'src/db/migrations/**'
+      - 'src/services/tamperEvidentAuditService.ts'
+      - 'scripts/verify-migrations-static.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.dockerignore'
+      - '.github/workflows/deploy-curriculum-scme.yml'
+
+  workflow_dispatch:
+    inputs:
+      confirm_gcp_deploy:
+        description: 'Explicitly authorize GCP Artifact Registry push and internal Cloud Run deployment of curriculum-scme (false = software validation only)'
+        required: false
+        default: false
+        type: boolean
+      verify_health:
+        description: 'Verify Cloud Run /api/v1/scme/health and /readyz after deployment'
+        required: false
+        default: true
+        type: boolean
+
+# Serialize deployments to curriculum-scme so concurrent runs cannot race
+concurrency:
+  group: deploy-curriculum-scme-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: curious-subject-477114-e4
+  REGION: europe-west1
+  SERVICE_NAME: curriculum-scme
+  IMAGE_URI: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-scme
+  WIF_PROVIDER: projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+  CI_SERVICE_ACCOUNT: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  RUNTIME_SERVICE_ACCOUNT: scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+
+jobs:
+  validate:
+    name: Validate SCME typecheck, ESLint, tests, bundle & Dockerfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: TypeScript static check
+        run: npm run typecheck
+
+      - name: ESLint verification for SCME modules
+        run: npx eslint apps/scme server/scme
+
+      - name: Static database migration discovery and checksum validation
+        run: |
+          mkdir -p artifacts/curriculum-scme
+          npm run test:migrations:static | tee artifacts/curriculum-scme/static-migrations.json
+
+      - name: Run SCME unit, security, outbox, extraction, and pipeline governance tests
+        env:
+          NODE_ENV: test
+          CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+        run: |
+          set -o pipefail
+          npx tsx --test \
+            server/scme/*.test.ts \
+            server/releasePipelineGovernance.test.ts \
+            server/p3SecurityIntegrity.test.ts \
+            server/db/databaseAdapters.test.ts \
+            server/db/supabaseCompatibility.test.ts | tee artifacts/curriculum-scme/scme-tests.log
+
+      - name: Build only standalone curriculum-scme production bundle
+        run: |
+          set -euo pipefail
+          rm -rf dist/scme dist/server.cjs dist/server-app dist/flow-app
+          npm run build:scme
+          test -f dist/scme/server.cjs
+          test ! -e dist/server.cjs
+          test ! -e dist/server-app
+          test ! -e dist/flow-app
+          ls -lh dist/scme/server.cjs > artifacts/curriculum-scme/build-manifest.txt
+
+      - name: Validate curriculum-scme Cloud Run manifest invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="deploy/cloud-run/curriculum-scme-service.yaml"
+          grep -q 'run.googleapis.com/ingress: internal' "$MANIFEST"
+          grep -q "serviceAccountName: ${RUNTIME_SERVICE_ACCOUNT}" "$MANIFEST"
+          grep -q 'DATABASE_PROVIDER' "$MANIFEST"
+          grep -q 'supabase_postgres' "$MANIFEST"
+          grep -q 'supavisor_transaction' "$MANIFEST"
+          grep -q 'verify-full' "$MANIFEST"
+          grep -q 'curriculum-scme-master-key' "$MANIFEST"
+          ! grep -q 'cloudsql-instances' "$MANIFEST"
+          ! grep -q 'MIGRATION_DATABASE_URL' "$MANIFEST"
+          ! grep -q 'AUDIT_SIGNING_KMS_KEY_VERSION' "$MANIFEST"
+
+      - name: Verify curriculum-scme Dockerfile builds cleanly (dry-run, no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/scme/Dockerfile \
+            -t "curriculum-scme-validate:${GITHUB_SHA}" \
+            .
+
+      - name: Upload SCME validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: curriculum-scme-validation-${{ github.run_id }}
+          path: artifacts/curriculum-scme/
+          retention-days: 14
+          if-no-files-found: warn
+
+  validate-postgres:
+    name: Validate SCME durable persistence & outbox against PostgreSQL 16
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: scme_ci_user
+          POSTGRES_PASSWORD: scme_ci_password
+          POSTGRES_DB: scme_ci_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Run database migrations and SCME PostgreSQL integration tests
+        env:
+          NODE_ENV: test
+          DATABASE_PROVIDER: standard_postgres
+          DATABASE_URL: postgres://scme_ci_user:scme_ci_password@127.0.0.1:5432/scme_ci_db
+          MIGRATION_DATABASE_URL: postgres://scme_ci_user:scme_ci_password@127.0.0.1:5432/scme_ci_db
+          PGSSLMODE: disable
+          CONTROL_PLANE_SECRET: test-only-control-plane-context-key-32-chars
+        run: |
+          npm run db:migrate
+          npm run test:scme
+
+  deploy:
+    name: Build, publish, deploy and verify internal curriculum-scme (GCP-dependent, explicitly gated)
+    needs: [validate, validate-postgres]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (vars.ENABLE_GCP_DEPLOYMENTS == 'true' || (github.event_name == 'workflow_dispatch' && inputs.confirm_gcp_deploy == true))
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      commit_sha: ${{ steps.record.outputs.commit_sha }}
+      image_digest: ${{ steps.build_push.outputs.image_digest }}
+      deployed_revision: ${{ steps.verify_service.outputs.deployed_revision }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@6fc4af4b145ae7821d527454aa9bd537d1f2dc5f # v2.1.7
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.CI_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@e3552d9808a64be07bf708568f7825bc75d39178 # v2.1.2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Verify active keyless GCP WIF identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIVE_ACCOUNT="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+          if [[ "${ACTIVE_ACCOUNT}" != "${CI_SERVICE_ACCOUNT}" ]]; then
+            echo "::error::Unexpected active WIF identity '${ACTIVE_ACCOUNT}' (expected '${CI_SERVICE_ACCOUNT}')."
+            exit 1
+          fi
+          echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
+
+      - name: Configure Docker auth for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Snapshot existing Unified Backend and frontend revisions for isolation verification
+        id: snapshot_pre
+        shell: bash
+        run: |
+          set -euo pipefail
+          UB_REV="$(gcloud run services describe "unified-backend" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CS_REV="$(gcloud run services describe "curriculum-server" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CF_REV="$(gcloud run services describe "curriculum-flow" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          echo "before_ub_revision=${UB_REV}" >> "$GITHUB_OUTPUT"
+          echo "before_cs_revision=${CS_REV}" >> "$GITHUB_OUTPUT"
+          echo "before_cf_revision=${CF_REV}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push immutable commit-addressed curriculum-scme image
+        id: build_push
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${IMAGE_URI}:${GITHUB_SHA}"
+          docker build \
+            --build-arg "BUILD_COMMIT_SHA=${GITHUB_SHA}" \
+            -f apps/scme/Dockerfile \
+            -t "$IMAGE_TAG" \
+            .
+          docker push "$IMAGE_TAG"
+          IMAGE_DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")"
+          if [[ -z "$IMAGE_DIGEST_REF" || "$IMAGE_DIGEST_REF" != *"@sha256:"* ]]; then
+            echo "ERROR: Failed to resolve immutable SHA-256 digest for ${IMAGE_TAG}."
+            exit 1
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${IMAGE_DIGEST_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy internal-only curriculum-scme to Cloud Run by immutable digest
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --image="$IMAGE_DIGEST" \
+            --ingress=internal \
+            --no-allow-unauthenticated \
+            --service-account="$RUNTIME_SERVICE_ACCOUNT" \
+            --cpu=1 \
+            --memory=1024Mi \
+            --concurrency=40 \
+            --min-instances=1 \
+            --max-instances=6 \
+            --timeout=120 \
+            --port=8080 \
+            --platform=managed \
+            --quiet
+
+      - name: Verify deployed curriculum-scme ingress, runtime SA, digest, and cross-service isolation
+        id: verify_service
+        shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ steps.build_push.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          DEPLOYED_REV="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)')"
+          DEPLOYED_IMG="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)')"
+          DEPLOYED_SA="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(spec.template.spec.serviceAccountName)')"
+          DEPLOYED_INGRESS="$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(metadata.annotations["run.googleapis.com/ingress"])')"
+          echo "deployed_revision=${DEPLOYED_REV}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$DEPLOYED_IMG" != "$EXPECTED_DIGEST" ]]; then
+            echo "ERROR: Deployed image '${DEPLOYED_IMG}' does not match pushed digest '${EXPECTED_DIGEST}'."
+            exit 1
+          fi
+          if [[ "$DEPLOYED_SA" != "$RUNTIME_SERVICE_ACCOUNT" || "$DEPLOYED_SA" == "$CI_SERVICE_ACCOUNT" ]]; then
+            echo "ERROR: Runtime SA '${DEPLOYED_SA}' violates expected '${RUNTIME_SERVICE_ACCOUNT}' boundary."
+            exit 1
+          fi
+          if [[ "$DEPLOYED_INGRESS" != "internal" ]]; then
+            echo "ERROR: curriculum-scme ingress '${DEPLOYED_INGRESS}' MUST remain internal."
+            exit 1
+          fi
+
+          # Confirm Unified Backend and frontends were not altered during SCME deployment
+          UB_AFTER="$(gcloud run services describe "unified-backend" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CS_AFTER="$(gcloud run services describe "curriculum-server" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          CF_AFTER="$(gcloud run services describe "curriculum-flow" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+
+          if [[ "$UB_AFTER" != "${{ steps.snapshot_pre.outputs.before_ub_revision }}" || "$CS_AFTER" != "${{ steps.snapshot_pre.outputs.before_cs_revision }}" || "$CF_AFTER" != "${{ steps.snapshot_pre.outputs.before_cf_revision }}" ]]; then
+            echo "ERROR: Independence violation — another Cloud Run service changed during curriculum-scme deployment."
+            exit 1
+          fi
+
+          echo "PASS: internal curriculum-scme verified (revision=${DEPLOYED_REV}, ingress=${DEPLOYED_INGRESS}, runtime_sa=${DEPLOYED_SA})."
+
+      - name: Record deployment audit metadata
+        id: record
+        shell: bash
+        run: |
+          echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Curriculum SCME Deployment Summary"
+            echo "- **Service**: \`${SERVICE_NAME}\` (\`${REGION}\`, project \`${PROJECT_ID}\`, ingress \`internal\`)"
+            echo "- **Deployer Identity**: \`${CI_SERVICE_ACCOUNT}\` (WIF)"
+            echo "- **Runtime Identity**: \`${RUNTIME_SERVICE_ACCOUNT}\`"
+            echo "- **Commit SHA**: \`${GITHUB_SHA}\`"
+            echo "- **Immutable Image Digest**: \`${{ steps.build_push.outputs.image_digest }}\`"
+            echo "- **Cloud Run Revision**: \`${{ steps.verify_service.outputs.deployed_revision }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deployment-status:
+    name: Publish honest software validation vs GCP deployment status
+    needs: [validate, validate-postgres, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize software validation and GCP deployment gate status
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          VALIDATE_PG_RESULT: ${{ needs.validate-postgres.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+        run: |
+          {
+            echo "### Curriculum SCME Pipeline Status"
+            echo "- **Software Validation (typecheck, ESLint, SCME tests, static migrations, bundle isolation, Dockerfile dry-run)**: \`${VALIDATE_RESULT}\`"
+            echo "- **PostgreSQL 16 Durable Outbox & Persistence Validation**: \`${VALIDATE_PG_RESULT}\`"
+            if [[ "${VALIDATE_RESULT}" != "success" || "${VALIDATE_PG_RESULT}" != "success" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by validation)\`"
+            elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then
+              echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED / GATED\` (requires \`main\` branch and \`vars.ENABLE_GCP_DEPLOYMENTS=true\` or manual \`confirm_gcp_deploy=true\`)"
+            else
+              echo "- **GCP Cloud Run Deployment**: \`${DEPLOY_RESULT}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

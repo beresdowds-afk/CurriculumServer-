@@ -1,25 +1,27 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  SubscriptionPlanOffer, 
-  CurriculumFlowBundle, 
-  OptionalFeatureDefinition, 
-  TldPricingPlan, 
-  PromoDiscountOffer, 
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import {
+  SubscriptionPlanOffer,
+  CurriculumFlowBundle,
+  OptionalFeatureDefinition,
+  TldPricingPlan,
+  PromoDiscountOffer,
   PricingChangeAuditLog,
   TenantSchoolApp,
   UserProfile,
   CurriculumFlowBundleKey
 } from '../types';
-import { 
-  INITIAL_SUBSCRIPTION_PLANS, 
-  INITIAL_PROMO_OFFERS, 
-  INITIAL_PRICING_AUDIT_LOGS, 
-  OPTIONAL_FEATURE_DEFINITIONS, 
-  INITIAL_PROVISIONED_TENANTS 
-} from '../mockCurriculumServerData';
+import { INITIAL_PROVISIONED_TENANTS } from '../mockCurriculumServerData';
 import { CURRICULUM_FLOW_BUNDLES } from '../data/bundleArchitectureData';
-import { TLD_PRICING_CATALOG } from '../mockDomainRegistrarData';
 import { AuthoritativePriceBookConsole } from './AuthoritativePriceBookConsole';
+import {
+  commercialBillingClient,
+  subscribePriceBookUpdates,
+  type AdminPriceBookBundle
+} from '../services/commercialBillingClient';
+import type {
+  CommercialPromoOffer,
+  PriceBookItem
+} from '../../packages/shared-types/src/commercialBillingArchitecture';
 import { 
   Tag, 
   BadgePercent, 
@@ -102,38 +104,274 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
     email: 'admin@curriculumserver.ng'
   },
-  tenants = INITIAL_PROVISIONED_TENANTS,
-  subscriptionPlans = INITIAL_SUBSCRIPTION_PLANS,
-  optionalFeatures = OPTIONAL_FEATURE_DEFINITIONS,
-  featureDefinitions,
-  flowBundles = CURRICULUM_FLOW_BUNDLES,
-  tldPlans = TLD_PRICING_CATALOG,
-  tldPricing,
-  promoOffers = INITIAL_PROMO_OFFERS,
-  auditLogs = INITIAL_PRICING_AUDIT_LOGS,
-  onUpdateSubscriptionPlans = (_plans) => {},
-  onUpdatePlans,
-  onUpdateOptionalFeatures = (_features) => {},
-  onUpdateFlowBundles = (_bundles) => {},
-  onUpdateTldPlans = (_plans) => {},
-  onUpdatePromoOffers = (_offers) => {},
-  onUpdatePromos,
-  onAddAuditLog = (_log) => {},
-  onNavigateToTab
+  tenants = INITIAL_PROVISIONED_TENANTS
 }) => {
   const activeTenants = tenants && tenants.length > 0 ? tenants : INITIAL_PROVISIONED_TENANTS;
-  const activeSubscriptionPlans = subscriptionPlans && subscriptionPlans.length > 0 ? subscriptionPlans : INITIAL_SUBSCRIPTION_PLANS;
-  const activeOptionalFeatures = optionalFeatures || featureDefinitions || OPTIONAL_FEATURE_DEFINITIONS;
-  const activeFlowBundles = flowBundles && flowBundles.length > 0 ? flowBundles : CURRICULUM_FLOW_BUNDLES;
-  const activeTldPlans = tldPlans || tldPricing || TLD_PRICING_CATALOG;
-  const activePromoOffers = promoOffers && promoOffers.length > 0 ? promoOffers : INITIAL_PROMO_OFFERS;
-  const activeAuditLogs = auditLogs && auditLogs.length > 0 ? auditLogs : INITIAL_PRICING_AUDIT_LOGS;
+
+  // Single authoritative commercial source of truth from backend Price Book API
+  const [priceBookBundle, setPriceBookBundle] = useState<AdminPriceBookBundle | null>(null);
+  const [isLoadingBundle, setIsLoadingBundle] = useState<boolean>(true);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [isMutating, setIsMutating] = useState<boolean>(false);
+
+  const refreshPriceBookBundle = useCallback(async () => {
+    setIsLoadingBundle(true);
+    setBundleError(null);
+    try {
+      const data = await commercialBillingClient.getAdminPriceBook();
+      setPriceBookBundle(data);
+    } catch (err: any) {
+      setBundleError(
+        err?.message ||
+          'Unable to load the Authoritative Price Book. Platform Administrator authentication is required.'
+      );
+    } finally {
+      setIsLoadingBundle(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPriceBookBundle();
+    const unsubscribe = subscribePriceBookUpdates(() => {
+      void commercialBillingClient
+        .getAdminPriceBook()
+        .then(data => setPriceBookBundle(data))
+        .catch(() => {});
+    });
+    return unsubscribe;
+  }, [refreshPriceBookBundle]);
+
+  const workingBook =
+    priceBookBundle?.workingDraftPriceBook ||
+    priceBookBundle?.activePriceBook ||
+    priceBookBundle?.publishedPriceBook ||
+    null;
+
+  // Derived views — all backed 1:1 by Authoritative Price Book items
+  const subscriptionPlans: SubscriptionPlanOffer[] = useMemo(() => {
+    if (!workingBook) return [];
+    return workingBook.items
+      .filter(item => item.itemCategory === 'subscription_plan')
+      .map(item => {
+        const meta = (item.metadata || {}) as Record<string, any>;
+        const tierKey = String(meta.tierKey || 'custom') as SubscriptionPlanOffer['tierKey'];
+        const monthly =
+          typeof item.monthlyPriceNgn === 'number'
+            ? item.monthlyPriceNgn
+            : item.billingFrequency === 'monthly'
+              ? item.amountNgn || 0
+              : Math.round((item.annualPriceNgn || item.amountNgn || 0) / 12);
+        const yearly =
+          typeof item.annualPriceNgn === 'number'
+            ? item.annualPriceNgn
+            : item.billingFrequency === 'annual'
+              ? item.amountNgn || 0
+              : monthly * 12;
+        const ltoMonthly =
+          typeof item.leaseToOwnMonthlyNgn === 'number'
+            ? item.leaseToOwnMonthlyNgn
+            : typeof item.leaseToOwnPriceNgn === 'number' && item.leaseToOwnPriceNgn > 0
+              ? Math.round(item.leaseToOwnPriceNgn / (item.leaseDurationMonths || 24))
+              : undefined;
+        return {
+          id: item.serviceId,
+          name: item.displayName,
+          tierKey,
+          tagline: String(meta.tagline || item.description || ''),
+          description: item.description || '',
+          monthlyPriceNGN: monthly,
+          yearlyPriceNGN: yearly,
+          leaseToOwnMonthlyNGN: ltoMonthly,
+          leaseToOwnAmortizationMonths: Number(item.leaseDurationMonths || meta.leaseToOwnDurationMonths || 24),
+          setupFeeNGN: Number(meta.setupFeeNGN || 0),
+          currency: 'NGN',
+          studentCapacity: Number(meta.studentCapacity || 500),
+          facultyLimit: Number(meta.facultyLimit || 50),
+          storageLimitMb: Number(meta.storageLimitMb || 10000),
+          trialDays: Number(meta.trialDays || 14),
+          gracePeriodDays: Number(meta.gracePeriodDays || 14),
+          isPopular: Boolean(meta.isPopular),
+          isFeatured: Boolean(meta.isFeatured),
+          badgeText: typeof meta.badgeText === 'string' ? meta.badgeText : undefined,
+          isActive: item.isActive,
+          status:
+            workingBook.status === 'published'
+              ? 'published'
+              : workingBook.status === 'archived' || workingBook.status === 'superseded'
+                ? 'archived'
+                : 'draft',
+          includedBundles: Array.isArray(meta.includedSuites)
+            ? (meta.includedSuites as CurriculumFlowBundleKey[])
+            : ['administration', 'teaching', 'assessment'],
+          includedFeatures: Array.isArray(meta.features) ? meta.features.map(String) : [],
+          colorScheme: String(meta.colorScheme || 'from-blue-700 to-indigo-900'),
+          iconName: String(meta.iconName || 'School'),
+          createdAt: workingBook.effectiveFrom,
+          updatedAt: workingBook.effectiveFrom
+        };
+      });
+  }, [workingBook]);
+
+  const flowBundles: CurriculumFlowBundle[] = useMemo(() => {
+    if (!workingBook) return [];
+    const suiteItems = workingBook.items.filter(
+      item => item.itemCategory === 'application_suite' && item.isActive
+    );
+    return suiteItems.map(item => {
+      const meta = (item.metadata || {}) as Record<string, any>;
+      const suiteKey = String(
+        meta.suiteKey ||
+          item.serviceId.replace(/^SUITE_/, '').toLowerCase()
+      ) as CurriculumFlowBundleKey;
+      const staticRef = CURRICULUM_FLOW_BUNDLES.find(b => b.key === suiteKey);
+      const threeTerm = item.threeTermPriceNgn ?? item.amountNgn ?? 0;
+      const yearly = Math.round(threeTerm * (1 - (workingBook.annualDiscountPercent || 0) / 100));
+      const monthly = Math.round((threeTerm / 12) * (1 + (workingBook.monthlyInstalmentSurchargePercent || 0) / 100));
+      return {
+        ...(staticRef || {
+          key: suiteKey,
+          name: item.displayName,
+          shortName: item.displayName,
+          tagline: item.serviceId,
+          description: item.description,
+          color: 'text-indigo-700',
+          bgColor: 'bg-indigo-50',
+          borderColor: 'border-indigo-200',
+          badgeColor: 'bg-indigo-100 text-indigo-800',
+          iconName: 'Building2',
+          features: []
+        }),
+        name: item.displayName,
+        description: item.description || staticRef?.description || '',
+        monthlyPriceNGN: monthly,
+        yearlyPriceNGN: yearly
+      };
+    });
+  }, [workingBook]);
+
+  const optionalFeatures: OptionalFeatureDefinition[] = useMemo(() => {
+    if (!workingBook) return [];
+    return workingBook.items
+      .filter(item => item.itemCategory === 'optional_feature' && item.isActive)
+      .map(item => {
+        const meta = (item.metadata || {}) as Record<string, any>;
+        const yearly = item.threeTermPriceNgn ?? item.amountNgn ?? 0;
+        const monthly =
+          typeof item.monthlyPriceNgn === 'number'
+            ? item.monthlyPriceNgn
+            : Math.round(yearly / 12);
+        return {
+          id: item.id,
+          key: item.serviceId as OptionalFeatureDefinition['key'],
+          name: item.displayName,
+          shortDesc: item.description || item.displayName,
+          category: (meta.category || 'infrastructure') as OptionalFeatureDefinition['category'],
+          monthlyPrice: monthly,
+          yearlyPrice: yearly,
+          isCoreDefault: Boolean(meta.isCoreDefault),
+          requiredTier: (meta.requiredTier || 'Pro') as OptionalFeatureDefinition['requiredTier'],
+          iconName: String(meta.iconName || 'Sparkles'),
+          isActive: item.isActive,
+          isCustom: true
+        };
+      });
+  }, [workingBook]);
+
+  const tldPlans: TldPricingPlan[] = useMemo(() => {
+    if (!workingBook) return [];
+    const allowedTldCategories = new Set<TldPricingPlan['category']>([
+      'Nigerian Education',
+      'Sovereign ccTLD',
+      'Global Commercial',
+      'Specialty Academy',
+      'Custom Extension'
+    ]);
+    return workingBook.items
+      .filter(item => item.itemCategory === 'domain_service' && item.isActive)
+      .map(item => {
+        const meta = (item.metadata || {}) as Record<string, any>;
+        const tld = String(meta.tld || item.displayName.match(/\.[a-z.]+/i)?.[0] || item.serviceId);
+        const renewPrice = Number(meta.renewPriceNGN || item.amountNgn);
+        const wholesale = item.estimatedProviderCostNgn || 0;
+        const marginPercent =
+          item.amountNgn > 0 ? Math.max(0, Math.round(((item.amountNgn - wholesale) / item.amountNgn) * 100)) : 0;
+        const rawCategory = String(meta.category || 'Custom Extension') as TldPricingPlan['category'];
+        const category: TldPricingPlan['category'] = allowedTldCategories.has(rawCategory)
+          ? rawCategory
+          : tld.includes('.edu.ng') || tld.includes('.sch.ng')
+            ? 'Nigerian Education'
+            : 'Custom Extension';
+        return {
+          id: item.serviceId,
+          tld,
+          category,
+          priceNGN: item.amountNgn,
+          renewPriceNGN: renewPrice,
+          wholesaleCostNGN: wholesale,
+          marginPercent,
+          popular: Boolean(meta.popular),
+          requiresVerification: Boolean(meta.requiresVerification || tld.includes('.edu.ng') || tld.includes('.sch.ng')),
+          accreditationBody: String(meta.accreditationBody || 'NiRA / Accredited Registry'),
+          description: item.description || '',
+          isActive: item.isActive,
+          isCustom: true
+        };
+      });
+  }, [workingBook]);
+
+  const promoOffers: PromoDiscountOffer[] = useMemo(() => {
+    if (!workingBook) return [];
+    return workingBook.promoOffers.map(promo => ({
+      id: promo.id,
+      code: promo.code,
+      title: promo.title,
+      description: promo.description || promo.title,
+      discountType: promo.discountType,
+      discountValue: promo.discountValue,
+      applicableCategory: 'subscription_plans',
+      minOrderValueNGN: promo.minOrderNgn,
+      startDate: promo.effectiveFrom,
+      expiryDate: promo.effectiveTo,
+      usageLimit: promo.usageLimit || 100,
+      usedCount: promo.usedCount || 0,
+      isActive: promo.isActive,
+      createdAt: promo.effectiveFrom
+    }));
+  }, [workingBook]);
+
+  const auditLogs: PricingChangeAuditLog[] = useMemo(() => {
+    const rawLogs = priceBookBundle?.auditLogs || [];
+    return rawLogs.map(log => ({
+      id: log.id,
+      timestamp: log.createdAt,
+      adminName: log.actorEmail,
+      adminEmail: log.actorEmail,
+      targetType:
+        log.targetCategory === 'promo_offer'
+          ? 'promo_offer'
+          : log.targetCategory === 'price_book_item'
+            ? 'subscription_plan'
+            : 'bundle',
+      targetId: log.targetId,
+      targetName: log.targetName,
+      action:
+        log.action === 'price_created' || log.action === 'version_created'
+          ? 'offer_created'
+          : log.action === 'price_archived' || log.action === 'promo_deleted'
+            ? 'offer_deleted'
+            : 'price_updated',
+      newValueSummary: `${log.action.toUpperCase()} — ${log.changeReason}`,
+      notes: log.priceBookVersionId ? `Price Book Version: ${log.priceBookVersionId}` : undefined
+    }));
+  }, [priceBookBundle]);
+
+  const activeSubscriptionPlans = subscriptionPlans;
 
   const [activeTab, setActiveTab] = useState<PricingManagementTab>('price_book');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [currencyView, setCurrencyView] = useState<'NGN' | 'USD'>('NGN');
-  const USD_EXCHANGE_RATE = 1550; // ₦1,550 / $1 benchmark
+  const USD_EXCHANGE_RATE = 1550; // Display benchmark only; NGN is authoritative in Price Book
 
   // Toast notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -225,257 +463,411 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
   };
 
   // -------------------------------------------------------------
-  // PLAN CRUD HANDLERS
+  // AUTHORITATIVE BACKEND CRUD HANDLERS (ALL WRITE TO PRICE BOOK)
   // -------------------------------------------------------------
-  const handleSavePlan = (plan: SubscriptionPlanOffer) => {
-    const isNew = !subscriptionPlans.some(p => p.id === plan.id);
-    let updated: SubscriptionPlanOffer[];
-    if (isNew) {
-      updated = [...subscriptionPlans, { ...plan, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'subscription_plan',
-        targetId: plan.id,
-        targetName: plan.name,
-        action: 'offer_created',
-        newValueSummary: `Created Plan ${plan.name} at ₦${plan.monthlyPriceNGN.toLocaleString()}/mo, ₦${plan.yearlyPriceNGN.toLocaleString()}/yr`
-      });
-      showToast(`Successfully created subscription tier "${plan.name}"`);
-    } else {
-      updated = subscriptionPlans.map(p => p.id === plan.id ? { ...plan, updatedAt: new Date().toISOString() } : p);
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'subscription_plan',
-        targetId: plan.id,
-        targetName: plan.name,
-        action: 'price_updated',
-        newValueSummary: `Updated prices to ₦${plan.monthlyPriceNGN.toLocaleString()}/mo, ₦${plan.yearlyPriceNGN.toLocaleString()}/yr (Cap: ${plan.studentCapacity} students)`
-      });
-      showToast(`Updated pricing parameters for "${plan.name}"`);
+  const handleSavePlan = async (plan: SubscriptionPlanOffer) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const existingItem = workingBook?.items.find(i => i.serviceId === plan.id);
+      const serviceId = existingItem?.serviceId || (plan.id.startsWith('PLAN_') ? plan.id : `PLAN_${plan.id.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`);
+      const leaseMonths = plan.leaseToOwnAmortizationMonths || 24;
+      const item: PriceBookItem = {
+        ...(existingItem || {}),
+        id: existingItem?.id || `item_${serviceId.toLowerCase()}`,
+        serviceId,
+        itemCategory: 'subscription_plan',
+        displayName: plan.name,
+        description: plan.description || plan.tagline,
+        currency: 'NGN',
+        billingModel: existingItem?.billingModel || 'subscription',
+        billingUnit: 'per school / year',
+        billingFrequency: plan.tierKey === 'enterprise' ? 'custom_contract' : 'annual',
+        amountNgn: plan.yearlyPriceNGN,
+        monthlyPriceNgn: plan.monthlyPriceNGN,
+        annualPriceNgn: plan.yearlyPriceNGN,
+        threeTermPriceNgn: existingItem?.threeTermPriceNgn ?? Math.round(plan.monthlyPriceNGN * 3),
+        leaseToOwnPriceNgn: plan.leaseToOwnMonthlyNGN
+          ? plan.leaseToOwnMonthlyNGN * leaseMonths
+          : undefined,
+        leaseToOwnMonthlyNgn: plan.leaseToOwnMonthlyNGN,
+        leaseDurationMonths: leaseMonths,
+        estimatedProviderCostNgn: existingItem?.estimatedProviderCostNgn ?? Math.round(plan.monthlyPriceNGN * 0.25),
+        includedAllowance: plan.studentCapacity || existingItem?.includedAllowance || 0,
+        overagePolicy: existingItem?.overagePolicy || 'soft_grace_upgrade',
+        dependencies: existingItem?.dependencies || [],
+        productionReadiness: existingItem?.productionReadiness || 'production_ready',
+        priceSource: 'Admin Offers Portal — Authoritative Price Book',
+        taxClassification: 'taxable_standard',
+        annualDiscountEligible: plan.tierKey !== 'enterprise',
+        isActive: plan.isActive,
+        approvalStatus: 'DRAFT — PENDING FINANCE SIGN-OFF',
+        effectiveFrom: existingItem?.effectiveFrom || new Date().toISOString(),
+        version: existingItem?.version ?? 1,
+        changeReason: `Updated subscription plan "${plan.name}" (${serviceId}) via Pricing Offers Management Portal`,
+        createdBy: currentUser.email || 'admin@curriculumserver.ng',
+        metadata: {
+          ...(existingItem?.metadata || {}),
+          planId: (existingItem?.metadata as any)?.planId || plan.id,
+          tierKey: plan.tierKey,
+          tagline: plan.tagline,
+          badgeText: plan.badgeText,
+          isPopular: plan.isPopular,
+          isFeatured: plan.isFeatured,
+          isCustomQuote: plan.tierKey === 'enterprise' && plan.monthlyPriceNGN <= 0 && plan.yearlyPriceNGN <= 0,
+          studentCapacity: plan.studentCapacity,
+          facultyLimit: plan.facultyLimit,
+          storageLimitMb: plan.storageLimitMb,
+          trialDays: plan.trialDays,
+          gracePeriodDays: plan.gracePeriodDays,
+          leaseToOwnDurationMonths: leaseMonths,
+          includedSuites: plan.includedBundles,
+          features: plan.includedFeatures,
+          setupFeeNGN: plan.setupFeeNGN,
+          colorScheme: plan.colorScheme,
+          iconName: plan.iconName
+        }
+      };
+      await commercialBillingClient.upsertPriceBookItem(
+        item,
+        `Updated subscription plan "${plan.name}" (${serviceId}) via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setEditingPlan(null);
+      setIsCreatingPlan(false);
+      showToast(`Saved "${plan.name}" to the Authoritative Price Book draft (approve & publish to update homepage).`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to save subscription plan to Authoritative Price Book.');
+    } finally {
+      setIsMutating(false);
     }
-    onUpdateSubscriptionPlans(updated);
-    setEditingPlan(null);
-    setIsCreatingPlan(false);
   };
 
-  const handleDeletePlan = (id: string, name: string) => {
-    const updated = subscriptionPlans.filter(p => p.id !== id);
-    onUpdateSubscriptionPlans(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'subscription_plan',
-      targetId: id,
-      targetName: name,
-      action: 'offer_deleted',
-      newValueSummary: `Deleted/archived plan offer ${name}`
-    });
-    setDeleteTarget(null);
-    showToast(`Deleted plan offer "${name}"`);
-  };
-
-  const handleTogglePlanActive = (id: string) => {
-    const plan = subscriptionPlans.find(p => p.id === id);
-    if (!plan) return;
-    const nextState = !plan.isActive;
-    const updated = subscriptionPlans.map(p => p.id === id ? { ...p, isActive: nextState } : p);
-    onUpdateSubscriptionPlans(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'subscription_plan',
-      targetId: id,
-      targetName: plan.name,
-      action: 'status_toggled',
-      newValueSummary: `Changed status to ${nextState ? 'ACTIVE' : 'INACTIVE/PAUSED'}`
-    });
-    showToast(`${plan.name} is now ${nextState ? 'active in catalog' : 'hidden from catalog'}`);
-  };
-
-  // -------------------------------------------------------------
-  // ADD-ON CRUD HANDLERS
-  // -------------------------------------------------------------
-  const handleSaveAddon = (addon: OptionalFeatureDefinition) => {
-    const isNew = !optionalFeatures.some(f => f.key === addon.key);
-    let updated: OptionalFeatureDefinition[];
-    if (isNew) {
-      updated = [...optionalFeatures, { ...addon, isActive: addon.isActive ?? true, isCustom: true }];
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'add_on_feature',
-        targetId: String(addon.key),
-        targetName: addon.name,
-        action: 'offer_created',
-        newValueSummary: `Created add-on feature ${addon.name} at ₦${addon.monthlyPrice.toLocaleString()}/mo`
-      });
-      showToast(`Created add-on module "${addon.name}"`);
-    } else {
-      updated = optionalFeatures.map(f => f.key === addon.key ? addon : f);
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'add_on_feature',
-        targetId: String(addon.key),
-        targetName: addon.name,
-        action: 'price_updated',
-        newValueSummary: `Updated price to ₦${addon.monthlyPrice.toLocaleString()}/mo, ₦${addon.yearlyPrice.toLocaleString()}/yr`
-      });
-      showToast(`Updated add-on module "${addon.name}"`);
+  const handleDeletePlan = async (id: string, name: string) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      await commercialBillingClient.archivePriceBookItem(
+        id,
+        `Archived subscription plan "${name}" via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setDeleteTarget(null);
+      showToast(`Archived plan "${name}" in Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to archive subscription plan.');
+    } finally {
+      setIsMutating(false);
     }
-    onUpdateOptionalFeatures(updated);
-    setEditingAddon(null);
-    setIsCreatingAddon(false);
   };
 
-  const handleDeleteAddon = (key: string, name: string) => {
-    const updated = optionalFeatures.filter(f => f.key !== key);
-    onUpdateOptionalFeatures(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'add_on_feature',
-      targetId: key,
-      targetName: name,
-      action: 'offer_deleted',
-      newValueSummary: `Deleted feature module ${name}`
-    });
-    setDeleteTarget(null);
-    showToast(`Deleted add-on module "${name}"`);
-  };
-
-  // -------------------------------------------------------------
-  // BUNDLE CRUD HANDLERS
-  // -------------------------------------------------------------
-  const handleSaveBundle = (bundle: CurriculumFlowBundle) => {
-    const updated = flowBundles.map(b => b.key === bundle.key ? bundle : b);
-    onUpdateFlowBundles(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'bundle',
-      targetId: bundle.key,
-      targetName: bundle.name,
-      action: 'price_updated',
-      newValueSummary: `Updated bundle price to ₦${bundle.monthlyPriceNGN.toLocaleString()}/mo, ₦${bundle.yearlyPriceNGN.toLocaleString()}/yr`
-    });
-    setEditingBundle(null);
-    showToast(`Updated bundle suite "${bundle.name}"`);
-  };
-
-  // -------------------------------------------------------------
-  // DOMAIN TLD CRUD HANDLERS
-  // -------------------------------------------------------------
-  const handleSaveTld = (tld: TldPricingPlan) => {
-    const isNew = !tldPlans.some(t => t.tld === tld.tld);
-    let updated: TldPricingPlan[];
-    if (isNew) {
-      updated = [...tldPlans, { ...tld, isActive: true, isCustom: true }];
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'domain_tld',
-        targetId: tld.tld,
-        targetName: `${tld.tld} Domain Extension`,
-        action: 'offer_created',
-        newValueSummary: `Added TLD ${tld.tld} at ₦${tld.priceNGN.toLocaleString()}/yr`
-      });
-      showToast(`Added new domain extension "${tld.tld}"`);
-    } else {
-      updated = tldPlans.map(t => t.tld === tld.tld ? tld : t);
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'domain_tld',
-        targetId: tld.tld,
-        targetName: `${tld.tld} Domain Extension`,
-        action: 'price_updated',
-        newValueSummary: `Registration: ₦${tld.priceNGN.toLocaleString()}, Renewal: ₦${tld.renewPriceNGN.toLocaleString()}`
-      });
-      showToast(`Updated pricing for "${tld.tld}"`);
+  const handleTogglePlanActive = async (id: string) => {
+    const existingItem = workingBook?.items.find(i => i.serviceId === id);
+    if (!existingItem) return;
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const nextActive = !existingItem.isActive;
+      await commercialBillingClient.upsertPriceBookItem(
+        { ...existingItem, isActive: nextActive },
+        `Toggled plan "${existingItem.displayName}" visibility to ${nextActive ? 'ACTIVE' : 'PAUSED'}`
+      );
+      await refreshPriceBookBundle();
+      showToast(`${existingItem.displayName} marked ${nextActive ? 'active' : 'paused'} in working draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to toggle plan status.');
+    } finally {
+      setIsMutating(false);
     }
-    onUpdateTldPlans(updated);
-    setEditingTld(null);
-    setIsCreatingTld(false);
   };
 
-  const handleDeleteTld = (tld: string) => {
-    const updated = tldPlans.filter(t => t.tld !== tld);
-    onUpdateTldPlans(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'domain_tld',
-      targetId: tld,
-      targetName: tld,
-      action: 'offer_deleted',
-      newValueSummary: `Removed domain extension ${tld}`
-    });
-    setDeleteTarget(null);
-    showToast(`Removed domain extension "${tld}"`);
-  };
-
-  // -------------------------------------------------------------
-  // PROMO CRUD HANDLERS
-  // -------------------------------------------------------------
-  const handleSavePromo = (promo: PromoDiscountOffer) => {
-    const isNew = !promoOffers.some(p => p.id === promo.id);
-    let updated: PromoDiscountOffer[];
-    if (isNew) {
-      updated = [...promoOffers, { ...promo, createdAt: new Date().toISOString(), usedCount: 0, isActive: true }];
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'promo_offer',
-        targetId: promo.id,
-        targetName: promo.code,
-        action: 'offer_created',
-        newValueSummary: `Created Promo Code [${promo.code}] (${promo.discountValue}${promo.discountType === 'percentage' ? '%' : ' NGN'} off)`
-      });
-      showToast(`Launched promotional offer "${promo.code}"`);
-    } else {
-      updated = promoOffers.map(p => p.id === promo.id ? promo : p);
-      onAddAuditLog({
-        adminName: currentUser.name,
-        adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-        targetType: 'promo_offer',
-        targetId: promo.id,
-        targetName: promo.code,
-        action: 'price_updated',
-        newValueSummary: `Updated discount terms for ${promo.code}`
-      });
-      showToast(`Updated promotional offer "${promo.code}"`);
+  const handleSaveAddon = async (addon: OptionalFeatureDefinition) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const serviceId = String(addon.key).toUpperCase().startsWith('OPT_')
+        ? String(addon.key)
+        : `OPT_${String(addon.key).toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
+      const existingItem = workingBook?.items.find(
+        i => i.serviceId === String(addon.key) || i.serviceId === serviceId
+      );
+      const item: PriceBookItem = {
+        ...(existingItem || {}),
+        id: existingItem?.id || `item_${serviceId.toLowerCase()}`,
+        serviceId: existingItem?.serviceId || serviceId,
+        itemCategory: 'optional_feature',
+        displayName: addon.name,
+        description: addon.shortDesc,
+        currency: 'NGN',
+        billingModel: existingItem?.billingModel || 'subscription',
+        billingUnit: 'per school / academic year',
+        billingFrequency: 'three_terms',
+        amountNgn: addon.yearlyPrice,
+        monthlyPriceNgn: addon.monthlyPrice,
+        threeTermPriceNgn: addon.yearlyPrice,
+        estimatedProviderCostNgn: existingItem?.estimatedProviderCostNgn ?? Math.round(addon.yearlyPrice * 0.25),
+        includedAllowance: existingItem?.includedAllowance ?? 0,
+        overagePolicy: existingItem?.overagePolicy || 'not_applicable',
+        dependencies: existingItem?.dependencies || [],
+        productionReadiness: existingItem?.productionReadiness || 'production_ready',
+        priceSource: 'Admin Offers Portal — Authoritative Price Book',
+        taxClassification: 'taxable_standard',
+        annualDiscountEligible: true,
+        isActive: addon.isActive ?? true,
+        approvalStatus: 'DRAFT — PENDING FINANCE SIGN-OFF',
+        effectiveFrom: existingItem?.effectiveFrom || new Date().toISOString(),
+        version: existingItem?.version ?? 1,
+        changeReason: `Saved optional feature add-on "${addon.name}" to Authoritative Price Book`,
+        createdBy: currentUser.email || 'admin@curriculumserver.ng',
+        metadata: {
+          ...(existingItem?.metadata || {}),
+          category: addon.category,
+          requiredTier: addon.requiredTier,
+          isCoreDefault: addon.isCoreDefault,
+          iconName: addon.iconName
+        }
+      };
+      await commercialBillingClient.upsertPriceBookItem(
+        item,
+        `Saved optional feature add-on "${addon.name}" to Authoritative Price Book`
+      );
+      await refreshPriceBookBundle();
+      setEditingAddon(null);
+      setIsCreatingAddon(false);
+      showToast(`Saved add-on "${addon.name}" to Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to save add-on module.');
+    } finally {
+      setIsMutating(false);
     }
-    onUpdatePromoOffers(updated);
-    setEditingPromo(null);
-    setIsCreatingPromo(false);
   };
 
-  const handleDeletePromo = (id: string, code: string) => {
-    const updated = promoOffers.filter(p => p.id !== id);
-    onUpdatePromoOffers(updated);
-    onAddAuditLog({
-      adminName: currentUser.name,
-      adminEmail: currentUser.email || 'superadmin@curriculumserver.com.ng',
-      targetType: 'promo_offer',
-      targetId: id,
-      targetName: code,
-      action: 'offer_deleted',
-      newValueSummary: `Removed promotional campaign ${code}`
-    });
-    setDeleteTarget(null);
-    showToast(`Deleted promo campaign "${code}"`);
+  const handleDeleteAddon = async (key: string, name: string) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      await commercialBillingClient.archivePriceBookItem(
+        key,
+        `Archived add-on module "${name}" via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setDeleteTarget(null);
+      showToast(`Archived add-on "${name}" in Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to archive add-on module.');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleSaveBundle = async (bundle: CurriculumFlowBundle) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const existingItem = workingBook?.items.find(
+        i =>
+          i.itemCategory === 'application_suite' &&
+          ((i.metadata as any)?.suiteKey === bundle.key ||
+            i.serviceId.toLowerCase().includes(bundle.key.toLowerCase()))
+      );
+      const serviceId = existingItem?.serviceId || `SUITE_${bundle.key.toUpperCase()}`;
+      const annualDiscount = workingBook?.annualDiscountPercent || 10;
+      const derivedThreeTerm = Math.round(bundle.yearlyPriceNGN / Math.max(0.5, 1 - annualDiscount / 100));
+      const item: PriceBookItem = {
+        ...(existingItem || {}),
+        id: existingItem?.id || `item_${serviceId.toLowerCase()}`,
+        serviceId,
+        itemCategory: 'application_suite',
+        displayName: bundle.name,
+        description: bundle.description,
+        currency: 'NGN',
+        billingModel: existingItem?.billingModel || 'subscription',
+        billingUnit: 'per school / academic year',
+        billingFrequency: 'three_terms',
+        amountNgn: derivedThreeTerm,
+        monthlyPriceNgn: bundle.monthlyPriceNGN,
+        threeTermPriceNgn: derivedThreeTerm,
+        firstSuiteMinNgn: derivedThreeTerm,
+        estimatedProviderCostNgn: existingItem?.estimatedProviderCostNgn ?? Math.round(derivedThreeTerm * 0.25),
+        includedAllowance: existingItem?.includedAllowance ?? 0,
+        overagePolicy: existingItem?.overagePolicy || 'not_applicable',
+        dependencies: existingItem?.dependencies || [],
+        productionReadiness: existingItem?.productionReadiness || 'production_ready',
+        priceSource: 'Admin Offers Portal — Authoritative Price Book',
+        taxClassification: 'taxable_standard',
+        annualDiscountEligible: true,
+        isActive: true,
+        approvalStatus: 'DRAFT — PENDING FINANCE SIGN-OFF',
+        effectiveFrom: existingItem?.effectiveFrom || new Date().toISOString(),
+        version: existingItem?.version ?? 1,
+        changeReason: `Updated application suite "${bundle.name}" pricing via Pricing Offers Management Portal`,
+        createdBy: currentUser.email || 'admin@curriculumserver.ng',
+        metadata: {
+          ...(existingItem?.metadata || {}),
+          suiteKey: bundle.key
+        }
+      };
+      await commercialBillingClient.upsertPriceBookItem(
+        item,
+        `Updated application suite "${bundle.name}" pricing via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setEditingBundle(null);
+      showToast(`Saved application suite "${bundle.name}" to Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to save application suite pricing.');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleSaveTld = async (tld: TldPricingPlan) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const normalizedCode = `DOM_${tld.tld.replace(/^\./, '').replace(/[^a-z0-9]/gi, '_').toUpperCase()}`;
+      const existingItem = workingBook?.items.find(
+        i => i.serviceId === tld.id || i.serviceId === normalizedCode
+      );
+      const item: PriceBookItem = {
+        ...(existingItem || {}),
+        id: existingItem?.id || `item_${normalizedCode.toLowerCase()}`,
+        serviceId: existingItem?.serviceId || normalizedCode,
+        itemCategory: 'domain_service',
+        displayName: `${tld.tld} Domain Registration & Renewal`,
+        description: tld.description || `${tld.tld} institutional domain extension`,
+        currency: 'NGN',
+        billingModel: existingItem?.billingModel || 'annual_renewal',
+        billingUnit: 'per domain / year',
+        billingFrequency: 'annual',
+        amountNgn: tld.priceNGN,
+        estimatedProviderCostNgn: tld.wholesaleCostNGN || Math.round(tld.priceNGN * 0.6),
+        includedAllowance: existingItem?.includedAllowance ?? 0,
+        overagePolicy: existingItem?.overagePolicy || 'not_applicable',
+        dependencies: existingItem?.dependencies || [],
+        productionReadiness: existingItem?.productionReadiness || 'production_ready',
+        priceSource: 'Admin Offers Portal — Authoritative Price Book',
+        taxClassification: 'taxable_standard',
+        annualDiscountEligible: false,
+        isActive: true,
+        approvalStatus: 'DRAFT — PENDING FINANCE SIGN-OFF',
+        effectiveFrom: existingItem?.effectiveFrom || new Date().toISOString(),
+        version: existingItem?.version ?? 1,
+        changeReason: `Saved domain tariff for "${tld.tld}" in Authoritative Price Book`,
+        createdBy: currentUser.email || 'admin@curriculumserver.ng',
+        metadata: {
+          ...(existingItem?.metadata || {}),
+          tld: tld.tld,
+          category: tld.category,
+          renewPriceNGN: tld.renewPriceNGN,
+          popular: tld.popular,
+          requiresVerification: tld.requiresVerification,
+          accreditationBody: tld.accreditationBody
+        }
+      };
+      await commercialBillingClient.upsertPriceBookItem(
+        item,
+        `Saved domain tariff for "${tld.tld}" in Authoritative Price Book`
+      );
+      await refreshPriceBookBundle();
+      setEditingTld(null);
+      setIsCreatingTld(false);
+      showToast(`Saved domain extension "${tld.tld}" to Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to save domain TLD tariff.');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeleteTld = async (tldIdOrName: string) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const match = workingBook?.items.find(
+        i =>
+          i.itemCategory === 'domain_service' &&
+          (i.serviceId === tldIdOrName || (i.metadata as any)?.tld === tldIdOrName || i.displayName.includes(tldIdOrName))
+      );
+      if (match) {
+        await commercialBillingClient.archivePriceBookItem(
+          match.serviceId,
+          `Archived domain extension "${tldIdOrName}" via Pricing Offers Management Portal`
+        );
+        await refreshPriceBookBundle();
+      }
+      setDeleteTarget(null);
+      showToast(`Archived domain extension "${tldIdOrName}" in Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to archive domain extension.');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleSavePromo = async (promo: PromoDiscountOffer) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      const payload: CommercialPromoOffer = {
+        id: promo.id,
+        code: promo.code.trim().toUpperCase(),
+        title: promo.title,
+        description: promo.description || promo.title,
+        discountType: promo.discountType,
+        discountValue: promo.discountValue,
+        applicableCategories: ['subscription_plan', 'application_suite', 'optional_feature'],
+        allowOnContinuousServices: false,
+        minOrderNgn: promo.minOrderValueNGN || 0,
+        usageLimit: promo.usageLimit,
+        usedCount: promo.usedCount || 0,
+        effectiveFrom: (promo.startDate || new Date().toISOString()).slice(0, 10),
+        effectiveTo: (promo.expiryDate || '2027-12-31').slice(0, 10),
+        isActive: promo.isActive
+      };
+      await commercialBillingClient.upsertPromoOffer(
+        payload,
+        `Saved promotional campaign "${payload.code}" via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setEditingPromo(null);
+      setIsCreatingPromo(false);
+      showToast(`Saved promotional offer "${payload.code}" to Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to save promotional campaign.');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeletePromo = async (id: string, code: string) => {
+    setIsMutating(true);
+    setBundleError(null);
+    try {
+      await commercialBillingClient.deletePromoOffer(
+        id,
+        `Removed promotional campaign "${code}" via Pricing Offers Management Portal`
+      );
+      await refreshPriceBookBundle();
+      setDeleteTarget(null);
+      showToast(`Removed promo campaign "${code}" from Authoritative Price Book draft.`);
+    } catch (err: any) {
+      setBundleError(err?.message || 'Failed to remove promotional campaign.');
+    } finally {
+      setIsMutating(false);
+    }
   };
 
   // -------------------------------------------------------------
-  // CATALOG EXPORT & RESET
+  // CATALOG EXPORT
   // -------------------------------------------------------------
   const handleExportCatalogJson = () => {
     const catalogData = {
       exportedAt: new Date().toISOString(),
       exportedBy: currentUser.name,
+      sourceOfTruth: 'AuthoritativePriceBook',
+      workingVersionCode: workingBook?.versionCode || null,
+      publishedVersionCode: priceBookBundle?.publishedPriceBook?.versionCode || null,
       subscriptionPlans,
       flowBundles,
       optionalFeatures,
@@ -486,9 +878,9 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `curriculum_server_pricing_catalog_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `curriculum_server_authoritative_pricing_${workingBook?.versionCode || 'export'}.json`;
     a.click();
-    showToast('Pricing catalog exported successfully');
+    showToast('Authoritative pricing catalog exported successfully');
   };
 
   return (
@@ -730,12 +1122,71 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       {/* Main Content Area */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 space-y-6">
         
+        {/* Synchronized Authoritative Source-of-Truth Status Bar */}
+        <div className="p-4 rounded-2xl bg-slate-900/90 border border-indigo-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 font-mono font-bold">
+              SINGLE SOURCE OF TRUTH: AUTHORITATIVE PRICE BOOK
+            </span>
+            <span className="text-slate-300">
+              Working Version:{' '}
+              <strong className="font-mono text-white">
+                {workingBook?.versionCode || (isLoadingBundle ? 'Loading...' : 'Unavailable')}
+              </strong>{' '}
+              {workingBook && (
+                <span className="text-amber-300 font-mono uppercase">({workingBook.status.replace('_', ' ')})</span>
+              )}
+            </span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-300">
+              Live Public Homepage:{' '}
+              <strong className={priceBookBundle?.publishedPriceBook ? 'font-mono text-emerald-400' : 'text-amber-300'}>
+                {priceBookBundle?.publishedPriceBook
+                  ? priceBookBundle.publishedPriceBook.versionCode
+                  : 'Not Published (Quotation Only)'}
+              </strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {activeTab !== 'price_book' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('price_book')}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Open Approval &amp; Publish Controls
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isLoadingBundle || isMutating}
+              onClick={() => void refreshPriceBookBundle()}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 disabled:opacity-50 cursor-pointer"
+            >
+              Sync Backend
+            </button>
+          </div>
+        </div>
+
+        {bundleError && (
+          <div className="p-4 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-4">
+            <span>{bundleError}</span>
+            <button
+              type="button"
+              onClick={() => setBundleError(null)}
+              className="text-rose-300 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Navigation Tabs Bar */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-4 overflow-x-auto gap-4">
           <div className="flex items-center gap-2">
             {[
-              { id: 'price_book', label: 'Authoritative Price Book (16 Sections)', count: 16, icon: Sliders },
-              { id: 'plans', label: 'Legacy Plans & Tiers', count: subscriptionPlans.length, icon: Layers },
+              { id: 'price_book', label: 'Authoritative Price Book & Lifecycle', count: workingBook?.items.filter(i => i.isActive).length ?? 0, icon: Sliders },
+              { id: 'plans', label: 'Public Subscription Plans', count: subscriptionPlans.length, icon: Layers },
               { id: 'bundles', label: '5 Application Suites', count: flowBundles.length, icon: Building2 },
               { id: 'addons', label: 'Add-On Feature Modules', count: optionalFeatures.length, icon: Zap },
               { id: 'domains', label: 'Domain & TLD Rates', count: tldPlans.length, icon: Globe },
@@ -753,8 +1204,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
                     setSearchQuery('');
                   }}
                   className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-                    isActive 
-                      ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30' 
+                    isActive
+                      ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
                       : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-slate-800/80'
                   }`}
                 >
@@ -781,9 +1232,13 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
           </div>
         </div>
 
-        {/* TAB 0: AUTHORITATIVE CENTRAL COMMERCIAL PRICE BOOK (ALL 16 SECTIONS) */}
+        {/* TAB 0: AUTHORITATIVE CENTRAL COMMERCIAL PRICE BOOK (SYNCHRONIZED SHARED STATE) */}
         {activeTab === 'price_book' && (
-          <AuthoritativePriceBookConsole adminEmail={currentUser.email} />
+          <AuthoritativePriceBookConsole
+            adminEmail={currentUser.email}
+            externalBundle={priceBookBundle}
+            onBundleRefresh={refreshPriceBookBundle}
+          />
         )}
 
         {/* TAB 1: SUBSCRIPTION PLANS & TIERS */}

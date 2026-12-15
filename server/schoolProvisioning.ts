@@ -148,6 +148,18 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
       (!Number.isSafeInteger(request.commercial.agreedAmountMinor) || request.commercial.agreedAmountMinor < 0)) {
     throw new Error('Agreed amount must be a non-negative integer in minor currency units.');
   }
+  if (request.commercial.priceBookVersionId !== undefined &&
+      (typeof request.commercial.priceBookVersionId !== 'string' ||
+       !request.commercial.priceBookVersionId.trim() ||
+       request.commercial.priceBookVersionId.trim().length > 100)) {
+    throw new Error('commercial.priceBookVersionId must be a non-empty string of at most 100 characters.');
+  }
+  if (request.commercial.serviceId !== undefined &&
+      (typeof request.commercial.serviceId !== 'string' ||
+       !request.commercial.serviceId.trim() ||
+       request.commercial.serviceId.trim().length > 100)) {
+    throw new Error('commercial.serviceId must be a non-empty string of at most 100 characters.');
+  }
   for (const color of [request.school.primaryBrandColor, request.school.accentBrandColor]) {
     if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
       throw new Error('Brand colors must be six-digit hexadecimal colors.');

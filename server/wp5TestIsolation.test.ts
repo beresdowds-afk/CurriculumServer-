@@ -67,7 +67,13 @@ test('WP5 Workstream A: Isolated managers write exclusively inside os.tmpdir() a
     const nerdcMgr = new ServerNerdcUpdateManager({ baseDir: path.join(tmpDir, 'curriculum') });
 
     // Perform representative writes across every isolated manager
-    homepageMgr.saveDraft('tenant-apex-01', { branding: { tagline: 'WP5 Isolation Check' } }, 'wp5@test.local');
+    homepageMgr.saveDraft(
+      'tenant-apex-01',
+      {
+        templateId: 'premium_academic'
+      },
+      'wp5@test.local'
+    );
     costMgr.recordUsageTelemetry('inst_greenwood_002', { apiRequests: 50 });
     lifecycleMgr.transitionState('inst_greenwood_002', 'degraded', 'WP5 isolation check', 'wp5-test');
     hardeningMgr.executeWithIdempotency('wp5-iso-idemp-1', () => ({ ok: true }));

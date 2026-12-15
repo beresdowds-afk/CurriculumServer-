@@ -7,6 +7,7 @@ dist
 .env.*
 !.env.example
 *.log
+*.tgz
 coverage
 tmp
 data
@@ -14,4 +15,14 @@ workspace
 docs
 deploy
 scripts
+artifacts
+test-results
+public/assets/aistudio
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+.DS_Store
+Thumbs.db
 bun.lock
+

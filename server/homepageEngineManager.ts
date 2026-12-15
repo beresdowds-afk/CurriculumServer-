@@ -409,10 +409,8 @@ export class HomepageEngineManager {
           changelog: 'Auto-bootstrapped from provisioned tenant registry'
         });
         if (!isProductionPersistenceMode()) {
-          if (!isProductionPersistenceMode()) {
-            this.saveConfigurations();
-            this.saveVersions();
-          }
+          this.saveConfigurations();
+          this.saveVersions();
         }
       } else {
         const onboardingInstances = this.getCustomerOnboarding().getInstances();
@@ -1316,6 +1314,7 @@ export class HomepageEngineManager {
   }
 
   private logAudit(record: HomepageAuditRecord): void {
+    assertDurablePersistenceAllowed('HomepageEngineManager', this.auditFile);
     this.auditLogs.unshift(record);
     if (this.auditLogs.length > 500) {
       this.auditLogs = this.auditLogs.slice(0, 500);

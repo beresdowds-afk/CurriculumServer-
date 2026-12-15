@@ -1,5 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { DurablePersistenceUnavailableError } from './durablePersistenceGuard';
+import {
+  DurableStateAccessError,
+  DurableStateConflictError
+} from '../db/durableEngineStateRepository';
+import { DatabaseFailure } from '../db/adapters/databaseAdapter';
 
 export const SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE =
   'Durable persistence is temporarily unavailable. This operation requires a configured durable storage backend.';
@@ -99,6 +104,42 @@ export function handleRouteError(
     return;
   }
 
+  if (err instanceof DurableStateConflictError) {
+    const body: Record<string, unknown> = {
+      success: false,
+      code: err.code,
+      error: sanitizeClientErrorMessage(err.message, 'Concurrent state update conflict.')
+    };
+    if (options.req?.correlationId) body.correlationId = options.req.correlationId;
+    if (options.includeTimestamp) body.timestamp = new Date().toISOString();
+    res.status(409).json(body);
+    return;
+  }
+
+  if (err instanceof DurableStateAccessError) {
+    const body: Record<string, unknown> = {
+      success: false,
+      code: err.code,
+      error: sanitizeClientErrorMessage(err.message, 'Cross-tenant access denied.')
+    };
+    if (options.req?.correlationId) body.correlationId = options.req.correlationId;
+    if (options.includeTimestamp) body.timestamp = new Date().toISOString();
+    res.status(403).json(body);
+    return;
+  }
+
+  if (err instanceof DatabaseFailure && (err.kind === 'unavailable' || err.kind === 'timeout')) {
+    const body: Record<string, unknown> = {
+      success: false,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
+      error: SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE
+    };
+    if (options.req?.correlationId) body.correlationId = options.req.correlationId;
+    if (options.includeTimestamp) body.timestamp = new Date().toISOString();
+    res.status(503).json(body);
+    return;
+  }
+
   const fallbackStatus = options.fallbackStatus ?? 500;
   const rawMessage = err instanceof Error ? err.message : '';
 
@@ -107,7 +148,7 @@ export function handleRouteError(
       ? ` [correlationId=${options.req.correlationId}]`
       : '';
     console.error(
-      `[RouteError] Internal server error${correlationSuffix}: ${rawMessage || 'Unknown error'}`
+      `[RouteError] Internal server error${correlationSuffix}: ${sanitizeClientErrorMessage(rawMessage, 'Redacted internal error')}`
     );
     const body: Record<string, unknown> = {
       success: false,
@@ -143,15 +184,24 @@ export function handleRouteError(
   res.status(fallbackStatus).json(body);
 }
 
+const SENSITIVE_ERROR_PATTERNS: readonly RegExp[] = [
+  /\s+at\s+\S+\s+\(/,
+  /(?:\/app\/|\/tmp\/|\/var\/|\/usr\/|\/home\/|[A-Za-z]:\\)/,
+  /postgres(?:ql)?:\/\/[^\s'"]+/i,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\b(?:sk_live|pk_live|sk_test|sbp|sb_secret|ghp|AIza)[A-Za-z0-9_-]{8,}/,
+  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)\s*[:=]\s*\S+/i
+];
+
 /**
- * Strips accidental stack frames or absolute container paths from error messages
- * before returning them to HTTP clients.
+ * Strips accidental stack frames, absolute container paths, database URIs,
+ * Bearer tokens, or secret assignments from error messages before returning
+ * them to HTTP clients or logs.
  */
 export function sanitizeClientErrorMessage(message: string, fallback: string): string {
   const firstLine = message.split(/\r?\n/)[0]?.trim() || '';
   if (!firstLine) return fallback;
-  // Never leak stack frames or server filesystem paths to clients
-  if (/\s+at\s+\S+\s+\(/.test(firstLine) || /(?:\/app\/|\/tmp\/|\/var\/|\/usr\/|\/home\/|[A-Za-z]:\\)/.test(firstLine)) {
+  if (SENSITIVE_ERROR_PATTERNS.some((pattern) => pattern.test(firstLine))) {
     return fallback;
   }
   return firstLine;

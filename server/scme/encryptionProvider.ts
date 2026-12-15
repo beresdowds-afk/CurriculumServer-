@@ -7,8 +7,16 @@
  */
 
 import { ServerSecretVault } from '../storageAndDatabaseManager';
-import { CloudKmsKeyManager } from './kmsKeyManagement';
+import { GoogleRuntimeTokenProvider, type RuntimeTokenProvider } from '../paymentProviderProvisioning';
+import {
+  CloudKmsKeyManager,
+  GoogleCloudKmsRestClient,
+  InMemoryKmsCryptoClient,
+  validateKmsKeyResourceName,
+  type KmsCryptoClient
+} from './kmsKeyManagement';
 import { ScmeError } from './scmeErrors';
+import type { ScmeRuntimeConfig } from './scmeConfig';
 
 export interface VaultHealthSummary {
   configured: boolean;
@@ -125,4 +133,80 @@ export class ScmeEncryptionProvider {
   getKmsManager(): CloudKmsKeyManager | undefined {
     return this.kmsManager;
   }
+}
+
+export interface CreateProductionKmsProviderOptions {
+  config: Pick<ScmeRuntimeConfig, 'kmsKeyResource' | 'gcpProjectId' | 'gcpRegion' | 'environment'>;
+  requireKms?: boolean;
+  tokens?: RuntimeTokenProvider;
+  fetchImpl?: typeof fetch;
+  /** Strictly for automated tests; rejected whenever NODE_ENV === 'production'. */
+  kmsClient?: KmsCryptoClient;
+}
+
+/**
+ * Constructs and validates the production Cloud KMS envelope encryption provider for SCME.
+ *
+ * Security Invariants:
+ *  - Validates `SCME_KMS_KEY_RESOURCE` format, canonical GCP project ID, and canonical region.
+ *  - Uses `GoogleCloudKmsRestClient` backed by ADC/workload identity (`GoogleRuntimeTokenProvider`).
+ *  - Refuses in-memory KMS substitution whenever `NODE_ENV === 'production'`.
+ *  - Fails closed when KMS is required (production) and missing/misconfigured.
+ */
+export function createProductionKmsEncryptionProvider(
+  options: CreateProductionKmsProviderOptions
+): {
+  kmsManager: CloudKmsKeyManager | undefined;
+  encryptionProvider: ScmeEncryptionProvider;
+} {
+  const { config } = options;
+  const requireKms = options.requireKms ?? (config.environment === 'PRODUCTION' || process.env.NODE_ENV === 'production');
+
+  if (!config.kmsKeyResource) {
+    if (requireKms) {
+      throw new ScmeError(
+        'SCME_KMS_KEY_INVALID',
+        'SCME_KMS_KEY_RESOURCE is required for standalone SCME production operation and cannot be omitted.',
+        503
+      );
+    }
+    return {
+      kmsManager: undefined,
+      encryptionProvider: new ScmeEncryptionProvider()
+    };
+  }
+
+  if (!config.gcpProjectId) {
+    throw new ScmeError(
+      'SCME_CONFIGURATION_INVALID',
+      'SCME_GCP_PROJECT_ID (or GCP_PROJECT_ID) is required when SCME_KMS_KEY_RESOURCE is configured.',
+      503
+    );
+  }
+
+  if (process.env.NODE_ENV === 'production' && options.kmsClient instanceof InMemoryKmsCryptoClient) {
+    throw new ScmeError(
+      'SCME_KMS_KEY_INVALID',
+      'In-memory KMS test client is strictly prohibited in production.',
+      503
+    );
+  }
+
+  validateKmsKeyResourceName(config.kmsKeyResource);
+
+  const client =
+    options.kmsClient ??
+    new GoogleCloudKmsRestClient(options.tokens ?? new GoogleRuntimeTokenProvider(), options.fetchImpl ?? fetch);
+
+  const kmsManager = new CloudKmsKeyManager({
+    kmsKeyResource: config.kmsKeyResource,
+    expectedProjectId: config.gcpProjectId,
+    expectedLocation: config.gcpRegion ?? undefined,
+    client
+  });
+
+  return {
+    kmsManager,
+    encryptionProvider: new ScmeEncryptionProvider(kmsManager)
+  };
 }

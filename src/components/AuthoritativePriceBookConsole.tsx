@@ -1,28 +1,38 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
   Edit3,
   FileSpreadsheet,
+  GitBranch,
+  History,
   Lock,
+  Plus,
   RefreshCw,
+  Rocket,
   Save,
+  Send,
   ShieldAlert,
   ShieldCheck,
-  X
+  Trash2,
+  X,
+  XCircle
 } from 'lucide-react';
 import type {
   AuthoritativePriceBook,
   FinancialReportingSummary,
   PriceBookItem,
+  PriceBookVersionStatus,
   PriceChangeAuditEntry
 } from '../../packages/shared-types/src/commercialBillingArchitecture';
 import {
   commercialBillingClient,
+  subscribePriceBookUpdates,
   type AdminPriceBookBundle
 } from '../services/commercialBillingClient';
 
 type PriceBookSectionId =
+  | 'subscription_plans'
   | 'software_acquisition'
   | 'lease_to_own'
   | 'application_suites'
@@ -42,6 +52,7 @@ type PriceBookSectionId =
   | 'billing_operations';
 
 const SECTIONS: Array<{ id: PriceBookSectionId; label: string }> = [
+  { id: 'subscription_plans', label: '0. Public Subscription Plans' },
   { id: 'software_acquisition', label: '1. Software Acquisition' },
   { id: 'lease_to_own', label: '2. Lease-to-Own' },
   { id: 'application_suites', label: '3. Application Suites (5)' },
@@ -56,7 +67,7 @@ const SECTIONS: Array<{ id: PriceBookSectionId; label: string }> = [
   { id: 'tax_policy', label: '14. Tax (VAT & WHT)' },
   { id: 'student_capacity', label: '14b. Student Capacity' },
   { id: 'discounts_promos', label: '15. Discounts & Promos' },
-  { id: 'audit_history', label: '16. Approval & Audit' },
+  { id: 'audit_history', label: '16. Versions, Approval & Audit' },
   { id: 'financial_reporting', label: '19-Line Financial Report' },
   { id: 'billing_operations', label: 'Billing Ops & Readiness' }
 ];
@@ -64,21 +75,51 @@ const SECTIONS: Array<{ id: PriceBookSectionId; label: string }> = [
 const formatNgn = (amount?: number | null) =>
   typeof amount === 'number' ? `₦${Math.round(amount).toLocaleString('en-NG')}` : '—';
 
+const STATUS_BADGE_STYLES: Record<PriceBookVersionStatus, string> = {
+  draft: 'bg-amber-100 text-amber-900 border-amber-300',
+  pending_approval: 'bg-sky-100 text-sky-900 border-sky-300',
+  approved: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+  published: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  rejected: 'bg-rose-100 text-rose-900 border-rose-300',
+  superseded: 'bg-slate-200 text-slate-700 border-slate-300',
+  archived: 'bg-slate-200 text-slate-600 border-slate-300'
+};
+
+const STATUS_LABELS: Record<PriceBookVersionStatus, string> = {
+  draft: 'DRAFT — NOT PUBLIC',
+  pending_approval: 'PENDING FINANCE APPROVAL',
+  approved: 'APPROVED — READY TO PUBLISH',
+  published: 'LIVE PUBLISHED (PUBLIC CATALOG)',
+  rejected: 'REJECTED — REVISION REQUIRED',
+  superseded: 'SUPERSEDED (IMMUTABLE)',
+  archived: 'ARCHIVED (IMMUTABLE)'
+};
+
 interface Props {
   adminEmail?: string;
+  externalBundle?: AdminPriceBookBundle | null;
+  onBundleRefresh?: () => Promise<void>;
 }
 
-export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) => {
-  const [section, setSection] = useState<PriceBookSectionId>('application_suites');
-  const [bundle, setBundle] = useState<AdminPriceBookBundle | null>(null);
+export const AuthoritativePriceBookConsole: React.FC<Props> = ({
+  adminEmail,
+  externalBundle,
+  onBundleRefresh
+}) => {
+  const [section, setSection] = useState<PriceBookSectionId>('subscription_plans');
+  const [internalBundle, setInternalBundle] = useState<AdminPriceBookBundle | null>(null);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>('');
   const [financialReport, setFinancialReport] = useState<FinancialReportingSummary | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(!externalBundle);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [editingItem, setEditingItem] = useState<PriceBookItem | null>(null);
   const [changeReason, setChangeReason] = useState<string>('');
   const [saving, setSaving] = useState<boolean>(false);
+
+  const [rejectReasonInput, setRejectReasonInput] = useState<string>('');
+  const [showRejectBox, setShowRejectBox] = useState<boolean>(false);
 
   const [annualDiscount, setAnnualDiscount] = useState<number>(10);
   const [monthlySurcharge, setMonthlySurcharge] = useState<number>(5);
@@ -87,59 +128,94 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
   const [billingOverview, setBillingOverview] = useState<any | null>(null);
   const [runningBillingAction, setRunningBillingAction] = useState<boolean>(false);
 
-  const loadData = async () => {
+  const bundle = externalBundle ?? internalBundle;
+
+  const syncPolicyInputs = useCallback((book: AuthoritativePriceBook | null | undefined) => {
+    if (!book) return;
+    setAnnualDiscount(book.annualDiscountPercent);
+    setMonthlySurcharge(book.monthlyInstalmentSurchargePercent);
+    setGracePercent(book.studentOveragePolicy.softGraceBufferPercent);
+    setNoticeDays(book.studentOveragePolicy.minNoticeDays);
+  }, []);
+
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const [pbData, reportData, overviewData] = await Promise.all([
-        commercialBillingClient.getAdminPriceBook(),
-        commercialBillingClient.getFinancialReporting(),
+        externalBundle && onBundleRefresh
+          ? onBundleRefresh().then(() => commercialBillingClient.getAdminPriceBook())
+          : commercialBillingClient.getAdminPriceBook(),
+        commercialBillingClient.getFinancialReporting().catch(() => null),
         commercialBillingClient.getAdminBillingOverview().catch(() => null)
       ]);
-      setBundle(pbData);
+      setInternalBundle(pbData);
       setFinancialReport(reportData);
       setBillingOverview(overviewData);
-      setAnnualDiscount(pbData.activePriceBook.annualDiscountPercent);
-      setMonthlySurcharge(pbData.activePriceBook.monthlyInstalmentSurchargePercent);
-      setGracePercent(pbData.activePriceBook.studentOveragePolicy.softGraceBufferPercent);
-      setNoticeDays(pbData.activePriceBook.studentOveragePolicy.minNoticeDays);
+      syncPolicyInputs(pbData.workingDraftPriceBook || pbData.activePriceBook);
     } catch (err: any) {
-      try {
-        const pub = await commercialBillingClient.getActiveCatalog();
-        setBundle({
-          activePriceBook: pub.priceBook,
-          auditLogs: [],
-          paymentExecutionStatus: {
-            livePaymentsEnabled: pub.paymentExecutionStatus.livePaymentsEnabled,
-            sandboxPaymentsEnabled: pub.paymentExecutionStatus.sandboxPaymentsEnabled
-          }
-        });
-        setAnnualDiscount(pub.priceBook.annualDiscountPercent);
-        setMonthlySurcharge(pub.priceBook.monthlyInstalmentSurchargePercent);
-        setGracePercent(pub.priceBook.studentOveragePolicy.softGraceBufferPercent);
-        setNoticeDays(pub.priceBook.studentOveragePolicy.minNoticeDays);
-        setError(
-          `Read-only catalogue loaded (${err?.message || 'Platform administrator bearer token required for edits'}).`
-        );
-      } catch (innerErr: any) {
-        setError(innerErr?.message || err?.message || 'Unable to load commercial price book.');
-      }
+      setError(
+        err?.message ||
+          'Platform Administrator authentication is required to inspect or modify the Authoritative Price Book.'
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, [externalBundle, onBundleRefresh, syncPolicyInputs]);
 
   useEffect(() => {
     void loadData();
-  }, []);
+    const unsubscribe = subscribePriceBookUpdates(() => {
+      void commercialBillingClient
+        .getAdminPriceBook()
+        .then(pb => {
+          setInternalBundle(pb);
+          syncPolicyInputs(pb.workingDraftPriceBook || pb.activePriceBook);
+        })
+        .catch(() => {});
+    });
+    return unsubscribe;
+  }, [loadData, syncPolicyInputs]);
 
-  const priceBook: AuthoritativePriceBook | null = bundle?.activePriceBook ?? null;
+  useEffect(() => {
+    if (externalBundle) {
+      syncPolicyInputs(externalBundle.workingDraftPriceBook || externalBundle.activePriceBook);
+    }
+  }, [externalBundle, syncPolicyInputs]);
+
+  const allVersions: AuthoritativePriceBook[] = useMemo(() => {
+    if (!bundle) return [];
+    if (bundle.allPriceBooks && bundle.allPriceBooks.length > 0) return bundle.allPriceBooks;
+    const list: AuthoritativePriceBook[] = [];
+    if (bundle.workingDraftPriceBook) list.push(bundle.workingDraftPriceBook);
+    if (bundle.publishedPriceBook && bundle.publishedPriceBook.id !== bundle.workingDraftPriceBook?.id) {
+      list.push(bundle.publishedPriceBook);
+    }
+    if (list.length === 0 && bundle.activePriceBook) list.push(bundle.activePriceBook);
+    return list;
+  }, [bundle]);
+
+  const priceBook: AuthoritativePriceBook | null = useMemo(() => {
+    if (!bundle) return null;
+    if (selectedVersionId) {
+      const found = allVersions.find(v => v.id === selectedVersionId);
+      if (found) return found;
+    }
+    return bundle.workingDraftPriceBook || bundle.publishedPriceBook || bundle.activePriceBook || null;
+  }, [allVersions, bundle, selectedVersionId]);
+
+  const isSelectedVersionEditable = Boolean(
+    priceBook && (priceBook.status === 'draft' || priceBook.status === 'rejected' || priceBook.status === 'approved')
+  );
+
   const auditLogs: PriceChangeAuditEntry[] = bundle?.auditLogs ?? [];
 
   const filteredItems = useMemo(() => {
     if (!priceBook) return [];
-    const items = priceBook.items;
+    const items = priceBook.items.filter(i => i.isActive);
     switch (section) {
+      case 'subscription_plans':
+        return items.filter(i => i.itemCategory === 'subscription_plan');
       case 'software_acquisition':
         return items.filter(i => i.itemCategory === 'software_acquisition');
       case 'lease_to_own':
@@ -198,6 +274,123 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Dual approval requires a distinct approver from the maker.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleArchiveItem = async (item: PriceBookItem) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await commercialBillingClient.archivePriceBookItem(
+        item.serviceId,
+        `Archived ${item.displayName} from working draft by ${adminEmail || 'platform_admin'}`
+      );
+      setNotice(`Archived "${item.displayName}" (${item.serviceId}) in working draft.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to archive price book item.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateNewDraft = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await commercialBillingClient.createDraftVersion({
+        reason: `New draft price book created by ${adminEmail || 'platform_admin'}`,
+        baseVersionId: bundle?.publishedPriceBook?.id || priceBook?.id
+      });
+      setSelectedVersionId(created.id);
+      setNotice(`Created new working draft ${created.versionCode}. Live published pricing remains unaffected until approved and published.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to create draft price book version.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSubmitForApproval = async () => {
+    if (!priceBook) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const submitted = await commercialBillingClient.submitPriceBookVersion(
+        priceBook.id,
+        `Submitted ${priceBook.versionCode} for Finance review by ${adminEmail || 'platform_admin'}`
+      );
+      setNotice(`Submitted ${submitted.versionCode} for Finance approval. Editing is locked while pending approval.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to submit draft price book for approval.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApproveVersion = async () => {
+    if (!priceBook) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const approved = await commercialBillingClient.approvePriceBookVersion(
+        priceBook.id,
+        `Finance/Admin version approval by ${adminEmail || 'platform_admin'}`
+      );
+      setNotice(`Approved ${approved.versionCode}. Ready to publish to the public Curriculum Server homepage.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Version approval failed (maker-checker requires a distinct approver).');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRejectVersion = async () => {
+    if (!priceBook) return;
+    if (rejectReasonInput.trim().length < 3) {
+      setError('Enter a clear rejection reason before rejecting a pending price book version.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const rejected = await commercialBillingClient.rejectPriceBookVersion(
+        priceBook.id,
+        rejectReasonInput.trim()
+      );
+      setShowRejectBox(false);
+      setRejectReasonInput('');
+      setNotice(`Rejected ${rejected.versionCode}. Active published pricing remains completely unchanged.`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to reject price book version.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePublishVersion = async () => {
+    if (!priceBook) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const published = await commercialBillingClient.publishPriceBookVersion(
+        priceBook.id,
+        `Published ${priceBook.versionCode} to Curriculum Server public homepage and checkout`,
+        bundle?.stateVersion
+      );
+      setSelectedVersionId(published.published.id);
+      setNotice(
+        `Published ${published.published.versionCode} live! The Curriculum Server public homepage and registration checkout now serve this version atomically.`
+      );
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to publish price book version.');
     } finally {
       setSaving(false);
     }
@@ -308,59 +501,183 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
 
   return (
     <div className="space-y-5 text-slate-900">
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-              <ShieldAlert className="w-3.5 h-3.5" />
-              DRAFT — PENDING FINANCE SIGN-OFF
-            </span>
-            <span className="text-slate-500 font-mono">
-              Version: {priceBook?.versionCode || 'NG-2026-DRAFT-V1'}
-            </span>
-            <span className="text-slate-400">·</span>
-            <span className="text-slate-600">
-              Live PSP Execution:{' '}
-              <strong className={bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'text-emerald-700' : 'text-slate-900'}>
-                {bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'ENABLED' : 'DISABLED (Fail-Closed)'}
-              </strong>
-            </span>
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border ${
+                  priceBook ? STATUS_BADGE_STYLES[priceBook.status] : STATUS_BADGE_STYLES.draft
+                }`}
+              >
+                {priceBook?.status === 'published' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                )}
+                {priceBook ? STATUS_LABELS[priceBook.status] : 'NO PRICE BOOK LOADED'}
+              </span>
+              <span className="text-slate-600 font-mono">
+                Viewing: {priceBook?.versionCode || '—'}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-600">
+                Public Homepage Live Version:{' '}
+                <strong className={bundle?.publishedPriceBook ? 'text-emerald-700 font-mono' : 'text-amber-700'}>
+                  {bundle?.publishedPriceBook ? bundle.publishedPriceBook.versionCode : 'UNPUBLISHED (Quotation Mode)'}
+                </strong>
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-600">
+                Live PSP:{' '}
+                <strong className={bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'text-emerald-700' : 'text-slate-900'}>
+                  {bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'ENABLED' : 'DISABLED (Fail-Closed)'}
+                </strong>
+              </span>
+            </div>
+            <h3 className="text-lg font-bold text-slate-900">
+              Authoritative Commercial Price Book &amp; Lifecycle Governance
+            </h3>
+            <p className="text-xs text-slate-600 max-w-3xl">
+              Single source of truth for Curriculum Server public pricing, subscription plans, application suites, add-ons, domains,
+              promos, and Nigerian VAT/WHT rules. Draft changes never appear publicly until Finance-approved and published.
+            </p>
           </div>
-          <h3 className="text-lg font-bold text-slate-900">
-            Central Commercial Price Book &amp; Hybrid Billing Control
-          </h3>
-          <p className="text-xs text-slate-600 max-w-3xl">
-            All three software acquisition models (One-Time Outright Purchase, Lease-to-Own, and 3-Schedule Academic Subscription)
-            are governed here alongside continuously billable services, Nigerian VAT/WHT rules, and immutable contract snapshots.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {allVersions.length > 0 && (
+              <select
+                aria-label="Select Price Book Version"
+                value={priceBook?.id || ''}
+                onChange={e => setSelectedVersionId(e.target.value)}
+                className="px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 bg-slate-50 text-slate-800"
+              >
+                {allVersions.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {v.versionCode} ({v.status.replace('_', ' ')})
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleExportReviewReport('csv')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportReviewReport('json')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Reload
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleExportReviewReport('csv')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            Export Finance CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportReviewReport('json')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export JSON Report
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Reload
-          </button>
+        {/* Governed Lifecycle Action Bar */}
+        <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-3">
+            <span>
+              Workflow: <strong>Draft</strong> → <strong>Pending Approval</strong> → <strong>Approved</strong> → <strong>Published</strong>
+            </span>
+            {priceBook?.rejectionReason && (
+              <span className="text-rose-700 font-medium">
+                Rejection Note: &ldquo;{priceBook.rejectionReason}&rdquo;
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleCreateNewDraft()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              New Draft Version
+            </button>
+
+            {priceBook && (priceBook.status === 'draft' || priceBook.status === 'rejected') && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSubmitForApproval()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Submit for Finance Approval
+              </button>
+            )}
+
+            {priceBook && priceBook.status === 'pending_approval' && (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleApproveVersion()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Approve Version (Maker-Checker)
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setShowRejectBox(v => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Reject
+                </button>
+              </>
+            )}
+
+            {priceBook && priceBook.status === 'approved' && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handlePublishVersion()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <Rocket className="w-3.5 h-3.5" />
+                Publish Live to Public Homepage
+              </button>
+            )}
+          </div>
         </div>
+
+        {showRejectBox && priceBook?.status === 'pending_approval' && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              type="text"
+              placeholder="Mandatory rejection reason for Finance audit log..."
+              value={rejectReasonInput}
+              onChange={e => setRejectReasonInput(e.target.value)}
+              className="flex-1 px-3 py-1.5 text-xs border border-rose-300 rounded-lg bg-white text-slate-900"
+            />
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleRejectVersion()}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-50"
+            >
+              Confirm Rejection
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -478,24 +795,43 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
                         <td className="px-4 py-3 text-right align-top whitespace-nowrap space-x-2">
                           <button
                             type="button"
+                            disabled={!isSelectedVersionEditable}
+                            title={
+                              isSelectedVersionEditable
+                                ? 'Edit this price book item in working draft'
+                                : 'Immutable or pending version — create/select a Draft version to edit'
+                            }
                             onClick={() => {
                               setEditingItem({ ...item });
                               setChangeReason('');
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                           >
                             <Edit3 className="w-3 h-3" /> Edit
                           </button>
-                          {item.approvalStatus !== 'APPROVED' && item.approvalStatus !== 'PUBLISHED' && (
+                          {isSelectedVersionEditable && (
                             <button
                               type="button"
                               disabled={saving}
-                              onClick={() => void handleApproveItem(item.serviceId)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+                              onClick={() => void handleArchiveItem(item)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                              title="Archive item in working draft"
                             >
-                              <ShieldCheck className="w-3 h-3" /> Approve
+                              <Trash2 className="w-3 h-3" />
                             </button>
                           )}
+                          {isSelectedVersionEditable &&
+                            item.approvalStatus !== 'APPROVED' &&
+                            item.approvalStatus !== 'PUBLISHED' && (
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleApproveItem(item.serviceId)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                <ShieldCheck className="w-3 h-3" /> Approve
+                              </button>
+                            )}
                         </td>
                       </tr>
                     ))}
@@ -711,28 +1047,87 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
           )}
 
           {section === 'audit_history' && (
-            <div className="p-6 space-y-4">
-              <h4 className="text-sm font-bold text-slate-900">Immutable Price Book Approval &amp; Audit History</h4>
-              {auditLogs.length === 0 ? (
-                <p className="text-xs text-slate-500">No price book mutations recorded in this session yet.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                  {auditLogs.map(log => (
-                    <div key={log.id} className="p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-slate-900">
-                          {log.action} · <span className="font-mono text-slate-600">{log.targetId}</span>
-                        </div>
-                        <div className="text-slate-600">{log.changeReason}</div>
-                      </div>
-                      <div className="text-right text-[11px] text-slate-500 tabular-nums">
-                        <div>By {log.actorEmail}</div>
-                        <div>{new Date(log.createdAt).toLocaleString()}</div>
-                      </div>
-                    </div>
-                  ))}
+            <div className="p-6 space-y-6">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <History className="w-4 h-4 text-slate-600" />
+                    Price Book Version History ({bundle?.versions?.length ?? allVersions.length})
+                  </h4>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleCreateNewDraft()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Fork New Draft
+                  </button>
                 </div>
-              )}
+                <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                      <tr>
+                        <th className="px-3 py-2.5">Version</th>
+                        <th className="px-3 py-2.5">Status</th>
+                        <th className="px-3 py-2.5">Created / Approved / Published By</th>
+                        <th className="px-3 py-2.5 text-right">Items</th>
+                        <th className="px-3 py-2.5 text-right">Inspect</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(bundle?.versions || []).map(v => (
+                        <tr key={v.id} className={v.id === priceBook?.id ? 'bg-indigo-50/40' : ''}>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">{v.versionCode}</td>
+                          <td className="px-3 py-2.5">
+                            <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${STATUS_BADGE_STYLES[v.status]}`}>
+                              {v.status.toUpperCase()}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-[11px] text-slate-600">
+                            <div>Maker: {v.createdBy}</div>
+                            {v.approvedBy && <div>Approver: {v.approvedBy}</div>}
+                            {v.publishedBy && <div>Published: {v.publishedBy}</div>}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{v.itemCount}</td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedVersionId(v.id)}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 hover:bg-slate-100"
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h4 className="text-sm font-bold text-slate-900">Immutable Price Book Approval &amp; Audit History</h4>
+                {auditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-500">No price book mutations recorded yet.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                    {auditLogs.map(log => (
+                      <div key={log.id} className="p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {log.action} · <span className="font-mono text-slate-600">{log.targetId}</span>
+                          </div>
+                          <div className="text-slate-600">{log.changeReason}</div>
+                        </div>
+                        <div className="text-right text-[11px] text-slate-500 tabular-nums">
+                          <div>By {log.actorEmail}</div>
+                          <div>{new Date(log.createdAt).toLocaleString()}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -963,6 +1358,17 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
+              {editingItem.monthlyPriceNgn !== undefined && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Monthly Price (NGN)</label>
+                  <input
+                    type="number"
+                    value={editingItem.monthlyPriceNgn}
+                    onChange={e => setEditingItem({ ...editingItem, monthlyPriceNgn: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
               {editingItem.threeTermPriceNgn !== undefined && (
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">3-Term Reference (NGN)</label>
@@ -998,6 +1404,17 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({ adminEmail }) =
                     type="number"
                     value={editingItem.leaseToOwnPriceNgn}
                     onChange={e => setEditingItem({ ...editingItem, leaseToOwnPriceNgn: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
+              {editingItem.leaseToOwnMonthlyNgn !== undefined && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Lease-to-Own Monthly (NGN)</label>
+                  <input
+                    type="number"
+                    value={editingItem.leaseToOwnMonthlyNgn}
+                    onChange={e => setEditingItem({ ...editingItem, leaseToOwnMonthlyNgn: Number(e.target.value) })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                   />
                 </div>

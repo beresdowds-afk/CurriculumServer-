@@ -1,39 +1,47 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import { 
   SecurityAuditReport, 
   SecurityAuditDimension, 
-  ProvisioningSecurityPolicy, 
   FailureRecoveryDrillResult, 
   FinalProductionReadinessReport, 
   ProductionReadinessCriterion 
 } from '../src/types/productionHardening';
-import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
-import { instanceLifecycleManager } from './instanceLifecycleManager';
-import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
 import { lazySingleton } from './lazySingleton';
 import {
   assertDurablePersistenceAllowed,
   isProductionPersistenceMode
 } from './security/durablePersistenceGuard';
+import type { DatabasePool } from './db/postgres';
+import {
+  DurableEngineStateRepository,
+  type DurableStateScopeOptions
+} from './db/durableEngineStateRepository';
 
 const DEFAULT_IDEMPOTENCY_STORE_FILE = path.join(process.cwd(), 'data', 'idempotency_keys.json');
 
 export interface ProductionHardeningEngineOptions {
   baseDir?: string;
+  pool?: DatabasePool;
 }
 
 export class ProductionHardeningEngine {
+  private static readonly ENGINE_NAME = 'production_hardening_engine';
+  private static readonly STATE_KEY = 'idempotency_snapshot';
   private static instance: ProductionHardeningEngine;
   private readonly idempotencyStoreFile: string;
-  private idempotencyStore: Record<string, { createdAt: string; resultPayload: any; callCount: number }> = {};
+  private idempotencyStore: Record<string, { createdAt: string; resultPayload: unknown; callCount: number }> = {};
+  private postgresRepository: DurableEngineStateRepository | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private lastDurableWriteError: Error | null = null;
 
   public constructor(options?: ProductionHardeningEngineOptions) {
     this.idempotencyStoreFile = options?.baseDir
       ? path.join(path.resolve(options.baseDir), 'idempotency_keys.json')
       : DEFAULT_IDEMPOTENCY_STORE_FILE;
-    if (!isProductionPersistenceMode()) {
+    if (options?.pool) {
+      this.postgresRepository = new DurableEngineStateRepository(options.pool);
+    } else if (!isProductionPersistenceMode()) {
       this.loadIdempotency();
     }
   }
@@ -45,17 +53,73 @@ export class ProductionHardeningEngine {
     return ProductionHardeningEngine.instance;
   }
 
+  public attachPostgresPool(pool: DatabasePool): void {
+    this.postgresRepository = new DurableEngineStateRepository(pool);
+    this.lastDurableWriteError = null;
+  }
+
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+  }
+
+  public getStorageMode(): 'postgresql' | 'file_local_dev' {
+    return this.postgresRepository ? 'postgresql' : 'file_local_dev';
+  }
+
+  public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
+    if (!this.postgresRepository) {
+      throw new Error('ProductionHardeningEngine PostgreSQL repository is not attached.');
+    }
+    const record = await this.postgresRepository.readState<
+      Record<string, { createdAt: string; resultPayload: unknown; callCount: number }>
+    >(ProductionHardeningEngine.ENGINE_NAME, ProductionHardeningEngine.STATE_KEY, options);
+    if (!record || !record.payload || typeof record.payload !== 'object') {
+      return false;
+    }
+    this.idempotencyStore = record.payload;
+    return true;
+  }
+
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
+    if (this.lastDurableWriteError) {
+      const err = this.lastDurableWriteError;
+      this.lastDurableWriteError = null;
+      throw err;
+    }
+  }
+
   private loadIdempotency(): void {
     try {
       if (fs.existsSync(this.idempotencyStoreFile)) {
         this.idempotencyStore = JSON.parse(fs.readFileSync(this.idempotencyStoreFile, 'utf8'));
       }
-    } catch (e) {
+    } catch {
       this.idempotencyStore = {};
     }
   }
 
   private saveIdempotency(): void {
+    if (this.postgresRepository) {
+      const repo = this.postgresRepository;
+      const snapshot = JSON.parse(JSON.stringify(this.idempotencyStore)) as Record<
+        string,
+        { createdAt: string; resultPayload: unknown; callCount: number }
+      >;
+      this.pendingDurableWriteChain = this.pendingDurableWriteChain
+        .then(async () => {
+          await repo.upsertSnapshot(
+            ProductionHardeningEngine.ENGINE_NAME,
+            ProductionHardeningEngine.STATE_KEY,
+            snapshot
+          );
+        })
+        .catch(err => {
+          this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
+        });
+      return;
+    }
+
     assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
     try {
       const dataDir = path.dirname(this.idempotencyStoreFile);
@@ -64,6 +128,52 @@ export class ProductionHardeningEngine {
     } catch (err) {
       console.error('Failed to save local development idempotency store:', err);
     }
+  }
+
+  /**
+   * Authoritative asynchronous PostgreSQL-backed idempotency execution with
+   * row-level locking, request fingerprint conflict detection (HTTP 409),
+   * tenant isolation, and automatic rollback on executor failure.
+   */
+  public async executeWithIdempotencyAsync<T>(
+    idempotencyKey: string,
+    executor: () => Promise<T> | T,
+    options?: DurableStateScopeOptions & { requestFingerprint?: string }
+  ): Promise<{ result: T; wasCached: boolean; callCount: number }> {
+    if (!idempotencyKey) {
+      return { result: await executor(), wasCached: false, callCount: 1 };
+    }
+
+    if (this.postgresRepository) {
+      const outcome = await this.postgresRepository.executeIdempotent<T>(
+        ProductionHardeningEngine.ENGINE_NAME,
+        idempotencyKey,
+        executor,
+        options
+      );
+      this.idempotencyStore[idempotencyKey] = {
+        createdAt: this.idempotencyStore[idempotencyKey]?.createdAt || new Date().toISOString(),
+        resultPayload: outcome.result,
+        callCount: outcome.callCount
+      };
+      return outcome;
+    }
+
+    assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
+    if (this.idempotencyStore[idempotencyKey]) {
+      const cached = this.idempotencyStore[idempotencyKey];
+      cached.callCount += 1;
+      this.saveIdempotency();
+      return { result: cached.resultPayload as T, wasCached: true, callCount: cached.callCount };
+    }
+    const freshResult = await executor();
+    this.idempotencyStore[idempotencyKey] = {
+      createdAt: new Date().toISOString(),
+      resultPayload: freshResult,
+      callCount: 1
+    };
+    this.saveIdempotency();
+    return { result: freshResult, wasCached: false, callCount: 1 };
   }
 
   /**
@@ -77,7 +187,9 @@ export class ProductionHardeningEngine {
       return { result: executor(), wasCached: false };
     }
 
-    assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
+    if (!this.postgresRepository) {
+      assertDurablePersistenceAllowed('ProductionHardeningEngine', this.idempotencyStoreFile);
+    }
 
     if (this.idempotencyStore[idempotencyKey]) {
       const cached = this.idempotencyStore[idempotencyKey];

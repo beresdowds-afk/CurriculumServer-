@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { assertDurablePersistenceAllowed } from '../security/durablePersistenceGuard';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from '../security/durablePersistenceGuard';
+import type { DatabasePool } from '../db/postgres';
+import {
+  DurableEngineStateRepository,
+  type DurableStateScopeOptions
+} from '../db/durableEngineStateRepository';
 import type {
   AuthoritativePriceBook,
   CanonicalSuiteId,
@@ -14,7 +22,12 @@ import type {
   CommercialUsageEventRecord,
   FinancialReportingSummary,
   PriceBookItem,
+  PriceBookVersionSummary,
   PriceChangeAuditEntry,
+  PublicCommercialBillingCycle,
+  PublicCommercialCatalog,
+  PublicCommercialCatalogItem,
+  PublicCommercialPlan,
   SoftwareAcquisitionModel,
   StudentCapacityTier,
   StudentOveragePolicyConfig,
@@ -27,6 +40,7 @@ import {
   DRAFT_PENDING_FINANCE_SIGN_OFF,
   LEGACY_TO_CANONICAL_FEATURE_ALIAS
 } from './defaultDraftPriceBook';
+import { CommercialPriceBookPostgresStore } from './commercialPriceBookPostgresStore';
 
 export interface SoftwareAcquisitionContract {
   id: string;
@@ -250,32 +264,120 @@ function addDaysIso(dateStr: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export interface AuthoritativePlanResolutionResult {
+  priceBookVersionId: string;
+  versionCode: string;
+  currency: string;
+  billingCycle: PublicCommercialBillingCycle;
+  plan: PublicCommercialPlan;
+  authoritativeAmountNgn: number | null;
+  vatRatePercent: number;
+  vatAmountNgn: number;
+  grossAmountNgn: number | null;
+  isCustomQuote: boolean;
+}
+
+const APPROVER_ROLES = new Set(['super_admin', 'platform_owner', 'finance_controller', 'finance_approver']);
+const PUBLISHER_ROLES = new Set(['super_admin', 'platform_owner', 'finance_controller']);
+
 export class CommercialPlatformEngine {
+  private static readonly ENGINE_NAME = 'commercial_platform_engine';
+  private static readonly STATE_KEY = 'registry_snapshot';
+
   private state: PersistedCommercialState;
   private readonly persistencePath: string | null;
+  private postgresRepository: DurableEngineStateRepository | null = null;
+  private billingPostgresStore: CommercialPriceBookPostgresStore | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private lastDurableWriteError: Error | null = null;
+  private stateVersion = 0;
 
-  constructor(options?: { persistencePath?: string | null }) {
+  constructor(options?: { persistencePath?: string | null; pool?: DatabasePool }) {
     this.persistencePath =
       options?.persistencePath === undefined
         ? path.join(process.cwd(), 'data', 'commercial_billing_registry.json')
         : options.persistencePath;
 
+    if (options?.pool) {
+      this.postgresRepository = new DurableEngineStateRepository(options.pool);
+      this.billingPostgresStore = new CommercialPriceBookPostgresStore(options.pool);
+    }
+
     this.state = this.loadState();
   }
 
-  private loadState(): PersistedCommercialState {
-    if (this.persistencePath && fs.existsSync(this.persistencePath)) {
-      try {
-        const raw = fs.readFileSync(this.persistencePath, 'utf8');
-        const parsed = JSON.parse(raw) as PersistedCommercialState;
-        if (parsed && Array.isArray(parsed.priceBooks) && parsed.priceBooks.length > 0) {
-          return parsed;
-        }
-      } catch {
-        // Fall back to fresh initial draft price book if file is corrupt.
-      }
-    }
+  public attachPostgresPool(pool: DatabasePool): void {
+    this.postgresRepository = new DurableEngineStateRepository(pool);
+    this.billingPostgresStore = new CommercialPriceBookPostgresStore(pool);
+    this.lastDurableWriteError = null;
+  }
 
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+    this.billingPostgresStore = null;
+  }
+
+  public getStorageMode(): 'postgresql' | 'file_local_dev' | 'memory_ephemeral' {
+    if (this.postgresRepository) return 'postgresql';
+    return this.persistencePath ? 'file_local_dev' : 'memory_ephemeral';
+  }
+
+  public getStateVersion(): number {
+    return this.stateVersion;
+  }
+
+  public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
+    if (!this.postgresRepository) {
+      throw new Error('CommercialPlatformEngine PostgreSQL repository is not attached.');
+    }
+    const record = await this.postgresRepository.readState<PersistedCommercialState>(
+      CommercialPlatformEngine.ENGINE_NAME,
+      CommercialPlatformEngine.STATE_KEY,
+      options
+    );
+    if (!record || !record.payload || !Array.isArray(record.payload.priceBooks) || record.payload.priceBooks.length === 0) {
+      return false;
+    }
+    this.state = this.normalizeLoadedState(record.payload);
+    this.stateVersion = record.version;
+    return true;
+  }
+
+  public async persistToPostgresNow(
+    options?: DurableStateScopeOptions & { expectedVersion?: number; syncBillingTables?: boolean }
+  ): Promise<number> {
+    if (!this.postgresRepository) {
+      throw new Error('CommercialPlatformEngine PostgreSQL repository is not attached.');
+    }
+    await this.flushPendingDurableWrites();
+    const snapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
+    const saved = await this.postgresRepository.upsertSnapshot(
+      CommercialPlatformEngine.ENGINE_NAME,
+      CommercialPlatformEngine.STATE_KEY,
+      snapshot,
+      options
+    );
+    this.stateVersion = saved.version;
+    if (options?.syncBillingTables && this.billingPostgresStore) {
+      const targetBook = this.getPublishedPriceBook() || this.getActivePriceBook();
+      await this.billingPostgresStore.syncPriceBookVersionAtomic(
+        targetBook,
+        this.state.auditLogs.filter(a => a.priceBookVersionId === targetBook.id).slice(0, 10)
+      );
+    }
+    return saved.version;
+  }
+
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
+    if (this.lastDurableWriteError) {
+      const err = this.lastDurableWriteError;
+      this.lastDurableWriteError = null;
+      throw err;
+    }
+  }
+
+  private emptyState(): PersistedCommercialState {
     const draft = createInitialNigeriaDraftPriceBook();
     return {
       priceBooks: [draft],
@@ -292,12 +394,58 @@ export class CommercialPlatformEngine {
     };
   }
 
+  private normalizeLoadedState(loaded: PersistedCommercialState): PersistedCommercialState {
+    const defaultDraft = createInitialNigeriaDraftPriceBook();
+    const defaultPlanItems = defaultDraft.items.filter(i => i.itemCategory === 'subscription_plan');
+    for (const book of loaded.priceBooks) {
+      if (book.status === 'draft' && !book.items.some(i => i.itemCategory === 'subscription_plan')) {
+        book.items = [...defaultPlanItems.map(i => ({ ...i })), ...book.items];
+      }
+    }
+    return loaded;
+  }
+
+  private loadState(): PersistedCommercialState {
+    if (!this.postgresRepository && !isProductionPersistenceMode() && this.persistencePath && fs.existsSync(this.persistencePath)) {
+      try {
+        const raw = fs.readFileSync(this.persistencePath, 'utf8');
+        const parsed = JSON.parse(raw) as PersistedCommercialState;
+        if (parsed && Array.isArray(parsed.priceBooks) && parsed.priceBooks.length > 0) {
+          return this.normalizeLoadedState(parsed);
+        }
+      } catch {
+        // Fall back to fresh initial draft price book if file is corrupt.
+      }
+    }
+
+    return this.emptyState();
+  }
+
   private assertPersistenceWritable(): void {
+    if (this.postgresRepository) return;
     if (!this.persistencePath) return;
     assertDurablePersistenceAllowed('CommercialPlatformEngine', this.persistencePath);
   }
 
   private persist(): void {
+    if (this.postgresRepository) {
+      const repo = this.postgresRepository;
+      const snapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
+      this.pendingDurableWriteChain = this.pendingDurableWriteChain
+        .then(async () => {
+          const saved = await repo.upsertSnapshot(
+            CommercialPlatformEngine.ENGINE_NAME,
+            CommercialPlatformEngine.STATE_KEY,
+            snapshot
+          );
+          this.stateVersion = saved.version;
+        })
+        .catch(err => {
+          this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
+        });
+      return;
+    }
+
     if (!this.persistencePath) return;
     assertDurablePersistenceAllowed('CommercialPlatformEngine', this.persistencePath);
     const dir = path.dirname(this.persistencePath);
@@ -307,7 +455,7 @@ export class CommercialPlatformEngine {
     fs.writeFileSync(this.persistencePath, JSON.stringify(this.state, null, 2), 'utf8');
   }
 
-  private appendAudit(entry: Omit<PriceChangeAuditEntry, 'id' | 'createdAt'>): PriceChangeAuditEntry {
+  private appendAudit(entry: Omit<PriceChangeAuditEntry, 'id' | 'createdAt'>, deferPersist = false): PriceChangeAuditEntry {
     this.assertPersistenceWritable();
     const full: PriceChangeAuditEntry = {
       ...entry,
@@ -315,24 +463,488 @@ export class CommercialPlatformEngine {
       createdAt: new Date().toISOString()
     };
     this.state.auditLogs.unshift(full);
-    this.persist();
+    if (!deferPersist) {
+      this.persist();
+    }
     return full;
   }
 
   // ===========================================================================
-  // 1. AUTHORITATIVE PRICE BOOK & FINANCE GOVERNANCE
+  // 1. AUTHORITATIVE PRICE BOOK, LIFECYCLE GOVERNANCE & PUBLIC SANITIZATION
   // ===========================================================================
+  /**
+   * Returns ONLY the currently active published price book version.
+   * Strictly returns null when no price book has been approved and published.
+   */
+  public getPublishedPriceBook(): AuthoritativePriceBook | null {
+    return this.state.priceBooks.find(pb => pb.status === 'published') || null;
+  }
+
+  /**
+   * Returns the latest non-published working version (draft, pending_approval,
+   * approved, or rejected), or null if only published/superseded versions exist.
+   */
+  public getWorkingDraftPriceBook(): AuthoritativePriceBook | null {
+    const candidates = this.state.priceBooks.filter(pb =>
+      pb.status === 'draft' ||
+      pb.status === 'pending_approval' ||
+      pb.status === 'approved' ||
+      pb.status === 'rejected'
+    );
+    return candidates.length > 0 ? candidates[candidates.length - 1] : null;
+  }
+
+  /**
+   * Returns the active commercial price book for internal pricing operations:
+   * prefers the published price book when one exists; otherwise falls back to
+   * activePriceBookId (supporting pre-publication internal administration/tests).
+   * Public endpoints MUST NEVER call this directly — use getPublicCommercialCatalog().
+   */
   public getActivePriceBook(): AuthoritativePriceBook {
+    const published = this.getPublishedPriceBook();
+    if (published) return published;
     const found = this.state.priceBooks.find(pb => pb.id === this.state.activePriceBookId);
     return found || this.state.priceBooks[0];
+  }
+
+  public getPriceBookById(versionId: string): AuthoritativePriceBook | undefined {
+    return this.state.priceBooks.find(pb => pb.id === versionId);
   }
 
   public getAllPriceBooks(): AuthoritativePriceBook[] {
     return this.state.priceBooks;
   }
 
+  public getPriceBookVersionSummaries(): PriceBookVersionSummary[] {
+    return [...this.state.priceBooks].reverse().map(pb => ({
+      id: pb.id,
+      versionCode: pb.versionCode,
+      marketCode: pb.marketCode,
+      currency: pb.currency,
+      status: pb.status,
+      itemCount: pb.items.filter(i => i.isActive).length,
+      effectiveFrom: pb.effectiveFrom,
+      createdBy: pb.createdBy,
+      submittedBy: pb.submittedBy,
+      submittedAt: pb.submittedAt,
+      approvedBy: pb.approvedBy,
+      approvedAt: pb.approvedAt,
+      rejectedBy: pb.rejectedBy,
+      rejectedAt: pb.rejectedAt,
+      rejectionReason: pb.rejectionReason,
+      publishedBy: pb.publishedBy,
+      publishedAt: pb.publishedAt,
+      supersededAt: pb.supersededAt,
+      supersededByVersionId: pb.supersededByVersionId,
+      parentVersionId: pb.parentVersionId,
+      changeReason: pb.changeReason
+    }));
+  }
+
   public getAuditLogs(): PriceChangeAuditEntry[] {
     return this.state.auditLogs;
+  }
+
+  private nextVersionCode(marketCode: string): string {
+    const year = new Date().getUTCFullYear();
+    const seq = this.state.priceBooks.length + 1;
+    return `${marketCode}-${year}.${seq}-DRAFT`;
+  }
+
+  /**
+   * Creates a new draft price book version cloned from the specified base
+   * version (or the active published version / latest version). Never modifies
+   * any published or historical version.
+   */
+  public createDraftPriceBookVersion(actor: {
+    id: string;
+    email: string;
+    reason: string;
+    versionCode?: string;
+    baseVersionId?: string;
+  }): AuthoritativePriceBook {
+    this.assertPersistenceWritable();
+    const base =
+      (actor.baseVersionId ? this.getPriceBookById(actor.baseVersionId) : null) ||
+      this.getPublishedPriceBook() ||
+      this.getActivePriceBook();
+
+    const cloned = JSON.parse(JSON.stringify(base)) as AuthoritativePriceBook;
+    const nowIso = new Date().toISOString();
+    const newId = `pb_${cloned.marketCode.toLowerCase()}_${randomUUID().slice(0, 10)}`;
+    const versionCode = (actor.versionCode || '').trim() || this.nextVersionCode(cloned.marketCode);
+    if (this.state.priceBooks.some(pb => pb.versionCode === versionCode)) {
+      throw new Error(`PRICE_BOOK_VERSION_EXISTS: Version code '${versionCode}' already exists.`);
+    }
+
+    cloned.id = newId;
+    cloned.versionCode = versionCode;
+    cloned.status = 'draft';
+    cloned.parentVersionId = base.id;
+    cloned.effectiveFrom = nowIso;
+    cloned.changeReason = actor.reason || `New draft cloned from ${base.versionCode}`;
+    cloned.createdBy = actor.email;
+    delete cloned.submittedBy;
+    delete cloned.submittedAt;
+    delete cloned.approvedBy;
+    delete cloned.approvedAt;
+    delete cloned.rejectedBy;
+    delete cloned.rejectedAt;
+    delete cloned.rejectionReason;
+    delete cloned.publishedBy;
+    delete cloned.publishedAt;
+    delete cloned.supersededAt;
+    delete cloned.supersededByVersionId;
+
+    cloned.items = cloned.items.map(item => ({
+      ...item,
+      approvalStatus: DRAFT_PENDING_FINANCE_SIGN_OFF,
+      approvedBy: undefined
+    }));
+
+    this.state.priceBooks.push(cloned);
+    this.appendAudit(
+      {
+        priceBookVersionId: cloned.id,
+        targetCategory: 'price_book_version',
+        targetId: cloned.versionCode,
+        targetName: `Price Book Version ${cloned.versionCode}`,
+        action: 'version_created',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: cloned.changeReason,
+        previousSnapshot: { baseVersionId: base.id, baseVersionCode: base.versionCode },
+        newSnapshot: { id: cloned.id, versionCode: cloned.versionCode, status: cloned.status }
+      },
+      true
+    );
+    this.persist();
+    return cloned;
+  }
+
+  /**
+   * Resolves the mutable working draft version for any administrative pricing
+   * edit. Strictly prevents mutating a published, superseded, archived,
+   * pending_approval, or approved version in-place.
+   */
+  private getMutableDraftPriceBook(actor: { id: string; email: string; reason?: string }): AuthoritativePriceBook {
+    const working = this.getWorkingDraftPriceBook();
+    if (working) {
+      if (working.status === 'pending_approval') {
+        throw new Error(
+          'PRICE_BOOK_VERSION_LOCKED: Working price book version is pending Finance approval. Reject it or create a new draft before editing.'
+        );
+      }
+      if (working.status === 'approved') {
+        // Re-opening an approved (un-published) version for further edits resets it to draft so it must be re-approved!
+        working.status = 'draft';
+        delete working.approvedBy;
+        delete working.approvedAt;
+        delete working.submittedBy;
+        delete working.submittedAt;
+      } else if (working.status === 'rejected') {
+        working.status = 'draft';
+      }
+      return working;
+    }
+
+    // Only published/historical versions exist: automatically fork a new draft version
+    // so the live published price book is NEVER mutated in-place.
+    return this.createDraftPriceBookVersion({
+      id: actor.id,
+      email: actor.email,
+      reason: actor.reason || 'Draft created for administrative pricing update'
+    });
+  }
+
+  public submitPriceBookVersion(
+    versionId: string,
+    actor: { id: string; email: string; reason: string }
+  ): AuthoritativePriceBook {
+    this.assertPersistenceWritable();
+    const book = this.getPriceBookById(versionId);
+    if (!book) throw new Error(`Price book version not found: ${versionId}`);
+    if (book.status !== 'draft' && book.status !== 'rejected') {
+      throw new Error(
+        `INVALID_LIFECYCLE_TRANSITION: Only draft or rejected price books can be submitted for approval (current status: ${book.status}).`
+      );
+    }
+    if (book.items.filter(i => i.isActive).length === 0) {
+      throw new Error('PRICE_BOOK_EMPTY: Cannot submit an empty price book for approval.');
+    }
+
+    const previous = { status: book.status, versionCode: book.versionCode };
+    const nowIso = new Date().toISOString();
+    book.status = 'pending_approval';
+    book.submittedBy = actor.email;
+    book.submittedAt = nowIso;
+    book.changeReason = actor.reason || book.changeReason;
+    delete book.rejectedBy;
+    delete book.rejectedAt;
+    delete book.rejectionReason;
+    for (const item of book.items) {
+      if (item.isActive) {
+        item.approvalStatus = 'PENDING APPROVAL';
+      }
+    }
+
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'price_book_version',
+        targetId: book.versionCode,
+        targetName: `Price Book ${book.versionCode}`,
+        action: 'approval_submitted',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Submitted draft price book for Finance approval',
+        previousSnapshot: previous,
+        newSnapshot: { status: book.status, submittedBy: book.submittedBy, submittedAt: book.submittedAt }
+      },
+      true
+    );
+    this.persist();
+    return book;
+  }
+
+  public approvePriceBookVersion(
+    versionId: string,
+    actor: { id: string; email: string; role?: string; reason: string }
+  ): AuthoritativePriceBook {
+    this.assertPersistenceWritable();
+    if (actor.role && !APPROVER_ROLES.has(actor.role.toLowerCase())) {
+      throw new Error('FORBIDDEN_APPROVER_ROLE: Only Finance or Super Admin approvers may approve a price book version.');
+    }
+    const book = this.getPriceBookById(versionId);
+    if (!book) throw new Error(`Price book version not found: ${versionId}`);
+    if (book.status !== 'pending_approval') {
+      throw new Error(
+        `INVALID_LIFECYCLE_TRANSITION: Only pending_approval price books can be approved (current status: ${book.status}).`
+      );
+    }
+    const approverEmail = actor.email.trim().toLowerCase();
+    const makerEmails = new Set<string>(
+      [book.submittedBy, book.createdBy]
+        .filter((e): e is string => Boolean(e))
+        .map(e => e.trim().toLowerCase())
+    );
+    if (makerEmails.has(approverEmail)) {
+      throw new Error(
+        'DUAL_APPROVAL_REQUIRED: Maker-checker policy requires a distinct Finance or Super Admin approver different from the creator/submitter.'
+      );
+    }
+
+    const previous = { status: book.status, submittedBy: book.submittedBy };
+    const nowIso = new Date().toISOString();
+    book.status = 'approved';
+    book.approvedBy = actor.email;
+    book.approvedAt = nowIso;
+    book.changeReason = actor.reason || 'Finance approval sign-off completed';
+    for (const item of book.items) {
+      if (item.isActive) {
+        item.approvalStatus = 'APPROVED';
+        item.approvedBy = actor.email;
+      }
+    }
+
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'price_book_version',
+        targetId: book.versionCode,
+        targetName: `Price Book ${book.versionCode}`,
+        action: 'version_approved',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: book.changeReason,
+        previousSnapshot: previous,
+        newSnapshot: { status: book.status, approvedBy: book.approvedBy, approvedAt: book.approvedAt }
+      },
+      true
+    );
+    this.persist();
+    return book;
+  }
+
+  public rejectPriceBookVersion(
+    versionId: string,
+    actor: { id: string; email: string; role?: string; reason: string }
+  ): AuthoritativePriceBook {
+    this.assertPersistenceWritable();
+    if (actor.role && !APPROVER_ROLES.has(actor.role.toLowerCase())) {
+      throw new Error('FORBIDDEN_APPROVER_ROLE: Only Finance or Super Admin approvers may reject a price book version.');
+    }
+    const trimmedReason = (actor.reason || '').trim();
+    if (trimmedReason.length < 3) {
+      throw new Error('REJECTION_REASON_REQUIRED: Provide a clear reason when rejecting a price book version.');
+    }
+    const book = this.getPriceBookById(versionId);
+    if (!book) throw new Error(`Price book version not found: ${versionId}`);
+    if (book.status !== 'pending_approval') {
+      throw new Error(
+        `INVALID_LIFECYCLE_TRANSITION: Only pending_approval price books can be rejected (current status: ${book.status}).`
+      );
+    }
+
+    const previous = { status: book.status, submittedBy: book.submittedBy };
+    const nowIso = new Date().toISOString();
+    book.status = 'rejected';
+    book.rejectedBy = actor.email;
+    book.rejectedAt = nowIso;
+    book.rejectionReason = trimmedReason;
+    for (const item of book.items) {
+      if (item.isActive) {
+        item.approvalStatus = 'REJECTED';
+      }
+    }
+
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'price_book_version',
+        targetId: book.versionCode,
+        targetName: `Price Book ${book.versionCode}`,
+        action: 'version_rejected',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: trimmedReason,
+        previousSnapshot: previous,
+        newSnapshot: { status: book.status, rejectedBy: book.rejectedBy, rejectionReason: trimmedReason },
+        impactSummary: { activePublishedCatalogAffected: false }
+      },
+      true
+    );
+    this.persist();
+    return book;
+  }
+
+  /**
+   * Atomically publishes an approved price book version and supersedes any
+   * previously published version. If persistence fails, rolls back in-memory
+   * state completely so no partial publication state is left behind.
+   */
+  public publishPriceBookVersion(
+    versionId: string,
+    actor: { id: string; email: string; role?: string; reason: string },
+    internalOptions?: { deferPersist?: boolean }
+  ): { published: AuthoritativePriceBook; superseded?: AuthoritativePriceBook } {
+    this.assertPersistenceWritable();
+    if (actor.role && !PUBLISHER_ROLES.has(actor.role.toLowerCase())) {
+      throw new Error('FORBIDDEN_PUBLISHER_ROLE: Only authorized Super Admin or Finance Controller accounts may publish a price book.');
+    }
+    const book = this.getPriceBookById(versionId);
+    if (!book) throw new Error(`Price book version not found: ${versionId}`);
+    if (book.status !== 'approved') {
+      throw new Error(
+        `INVALID_LIFECYCLE_TRANSITION: Only Finance-approved price books can be published (current status: ${book.status}).`
+      );
+    }
+
+    const rollbackSnapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
+    try {
+      const nowIso = new Date().toISOString();
+      const priorPublished = this.state.priceBooks.find(pb => pb.status === 'published' && pb.id !== book.id);
+      if (priorPublished) {
+        priorPublished.status = 'superseded';
+        priorPublished.supersededAt = nowIso;
+        priorPublished.supersededByVersionId = book.id;
+        priorPublished.effectiveTo = nowIso;
+        for (const oldItem of priorPublished.items) {
+          if (oldItem.approvalStatus === 'PUBLISHED') {
+            oldItem.approvalStatus = 'SUPERSEDED';
+          }
+        }
+        this.appendAudit(
+          {
+            priceBookVersionId: priorPublished.id,
+            targetCategory: 'price_book_version',
+            targetId: priorPublished.versionCode,
+            targetName: `Price Book ${priorPublished.versionCode}`,
+            action: 'version_superseded',
+            actorId: actor.id,
+            actorEmail: actor.email,
+            changeReason: `Superseded by publication of ${book.versionCode}`,
+            previousSnapshot: { status: 'published' },
+            newSnapshot: { status: 'superseded', supersededByVersionId: book.id, supersededAt: nowIso }
+          },
+          true
+        );
+      }
+
+      book.status = 'published';
+      book.publishedBy = actor.email;
+      book.publishedAt = nowIso;
+      if (book.versionCode.endsWith('-DRAFT')) {
+        book.versionCode = book.versionCode.replace(/-DRAFT$/, '');
+      }
+      for (const item of book.items) {
+        if (item.isActive) {
+          item.approvalStatus = 'PUBLISHED';
+        }
+      }
+      this.state.activePriceBookId = book.id;
+
+      this.appendAudit(
+        {
+          priceBookVersionId: book.id,
+          targetCategory: 'price_book_version',
+          targetId: book.versionCode,
+          targetName: `Price Book ${book.versionCode}`,
+          action: 'version_published',
+          actorId: actor.id,
+          actorEmail: actor.email,
+          changeReason: actor.reason || 'Published approved price book to public commercial catalog',
+          previousSnapshot: { status: 'approved', priorPublishedId: priorPublished?.id || null },
+          newSnapshot: { status: 'published', publishedBy: actor.email, publishedAt: nowIso, versionCode: book.versionCode },
+          impactSummary: {
+            existingSignedContractsRewritten: 0,
+            publicCatalogUpdatedAtomically: true,
+            supersededVersionId: priorPublished?.id || null
+          }
+        },
+        true
+      );
+
+      if (!internalOptions?.deferPersist) {
+        this.persist();
+      }
+      return { published: book, superseded: priorPublished };
+    } catch (err) {
+      // Atomic rollback on persistence failure
+      this.state = rollbackSnapshot;
+      throw err;
+    }
+  }
+
+  /**
+   * Async durable publish variant that awaits PostgreSQL persistence with
+   * optional optimistic concurrency locking (`expectedVersion`) and rolls back
+   * in-memory state if PostgreSQL rejects or fails the transaction.
+   */
+  public async publishPriceBookVersionDurable(
+    versionId: string,
+    actor: { id: string; email: string; role?: string; reason: string },
+    options?: DurableStateScopeOptions & { expectedVersion?: number; syncBillingTables?: boolean }
+  ): Promise<{ published: AuthoritativePriceBook; superseded?: AuthoritativePriceBook; stateVersion: number }> {
+    if (this.postgresRepository) {
+      await this.flushPendingDurableWrites();
+    }
+    const rollbackSnapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
+    const prevVersion = this.stateVersion;
+    try {
+      const result = this.publishPriceBookVersion(versionId, actor, {
+        deferPersist: Boolean(this.postgresRepository)
+      });
+      if (this.postgresRepository) {
+        const nextVersion = await this.persistToPostgresNow(options);
+        return { ...result, stateVersion: nextVersion };
+      }
+      return { ...result, stateVersion: this.stateVersion };
+    } catch (err) {
+      this.state = rollbackSnapshot;
+      this.stateVersion = prevVersion;
+      throw err;
+    }
   }
 
   public upsertPriceBookItem(
@@ -340,14 +952,35 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string }
   ): PriceBookItem {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getMutableDraftPriceBook(actor);
     const idx = book.items.findIndex(existing => existing.serviceId === item.serviceId || existing.id === item.id);
     const previous = idx >= 0 ? { ...book.items[idx] } : undefined;
+    const normalizedItem: PriceBookItem = { ...item };
+    if (normalizedItem.itemCategory === 'subscription_plan' && normalizedItem.billingFrequency === 'annual') {
+      if (
+        previous &&
+        normalizedItem.amountNgn !== previous.amountNgn &&
+        normalizedItem.annualPriceNgn === previous.annualPriceNgn
+      ) {
+        normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+      } else if (
+        previous &&
+        typeof normalizedItem.annualPriceNgn === 'number' &&
+        normalizedItem.annualPriceNgn !== previous.annualPriceNgn &&
+        normalizedItem.amountNgn === previous.amountNgn
+      ) {
+        normalizedItem.amountNgn = normalizedItem.annualPriceNgn;
+      } else if (normalizedItem.annualPriceNgn === undefined && normalizedItem.amountNgn > 0) {
+        normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+      }
+    }
     const nextItem: PriceBookItem = {
-      ...item,
-      id: item.id || `item_${randomUUID().slice(0, 10)}`,
+      ...normalizedItem,
+      id: normalizedItem.id || `item_${randomUUID().slice(0, 10)}`,
       version: previous ? previous.version + 1 : 1,
-      changeReason: actor.reason || item.changeReason || 'Admin price update',
+      approvalStatus: DRAFT_PENDING_FINANCE_SIGN_OFF,
+      approvedBy: undefined,
+      changeReason: actor.reason || normalizedItem.changeReason || 'Admin price update',
       createdBy: actor.email
     };
 
@@ -357,25 +990,68 @@ export class CommercialPlatformEngine {
       book.items.push(nextItem);
     }
 
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: nextItem.itemCategory,
-      targetId: nextItem.serviceId,
-      targetName: nextItem.displayName,
-      action: previous ? 'price_updated' : 'price_created',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: actor.reason || 'Admin price update',
-      previousSnapshot: previous ? (previous as unknown as Record<string, unknown>) : undefined,
-      newSnapshot: nextItem as unknown as Record<string, unknown>,
-      impactSummary: {
-        existingSignedContractsRewritten: 0,
-        affectsNewOrdersAndRenewalsOnly: true
-      }
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: nextItem.itemCategory,
+        targetId: nextItem.serviceId,
+        targetName: nextItem.displayName,
+        action: previous ? 'price_updated' : 'price_created',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Admin price update',
+        previousSnapshot: previous ? (previous as unknown as Record<string, unknown>) : undefined,
+        newSnapshot: nextItem as unknown as Record<string, unknown>,
+        impactSummary: {
+          existingSignedContractsRewritten: 0,
+          affectsNewOrdersAndRenewalsOnly: true,
+          draftVersionCode: book.versionCode
+        }
+      },
+      true
+    );
 
     this.persist();
     return nextItem;
+  }
+
+  public archivePriceBookItem(
+    serviceId: string,
+    actor: { id: string; email: string; reason: string }
+  ): PriceBookItem {
+    this.assertPersistenceWritable();
+    const book = this.getMutableDraftPriceBook(actor);
+    const idx = book.items.findIndex(existing => existing.serviceId === serviceId || existing.id === serviceId);
+    if (idx < 0) throw new Error(`Price book item not found: ${serviceId}`);
+    const previous = { ...book.items[idx] };
+    const archived: PriceBookItem = {
+      ...book.items[idx],
+      isActive: false,
+      approvalStatus: 'ARCHIVED',
+      version: previous.version + 1,
+      changeReason: actor.reason || 'Item archived in draft price book',
+      createdBy: actor.email
+    };
+    book.items[idx] = archived;
+
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: archived.itemCategory,
+        targetId: archived.serviceId,
+        targetName: archived.displayName,
+        action: 'price_archived',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: archived.changeReason,
+        previousSnapshot: previous as unknown as Record<string, unknown>,
+        newSnapshot: archived as unknown as Record<string, unknown>
+      },
+      true
+    );
+
+    this.persist();
+    return archived;
   }
 
   public approvePriceBookItem(
@@ -383,7 +1059,7 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string; publishImmediately?: boolean }
   ): PriceBookItem {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getWorkingDraftPriceBook() || this.getActivePriceBook();
     const item = book.items.find(i => i.serviceId === serviceId);
     if (!item) throw new Error(`Price book item not found: ${serviceId}`);
     if (item.createdBy && item.createdBy.toLowerCase() === actor.email.toLowerCase()) {
@@ -394,18 +1070,21 @@ export class CommercialPlatformEngine {
     item.approvedBy = actor.email;
     item.changeReason = actor.reason || 'Finance sign-off approved';
 
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: item.itemCategory,
-      targetId: item.serviceId,
-      targetName: item.displayName,
-      action: actor.publishImmediately ? 'version_published' : 'version_approved',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: item.changeReason,
-      previousSnapshot: prev as unknown as Record<string, unknown>,
-      newSnapshot: item as unknown as Record<string, unknown>
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: item.itemCategory,
+        targetId: item.serviceId,
+        targetName: item.displayName,
+        action: actor.publishImmediately ? 'version_published' : 'version_approved',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: item.changeReason,
+        previousSnapshot: prev as unknown as Record<string, unknown>,
+        newSnapshot: item as unknown as Record<string, unknown>
+      },
+      true
+    );
 
     this.persist();
     return item;
@@ -422,7 +1101,7 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string }
   ): AuthoritativePriceBook {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getMutableDraftPriceBook(actor);
     const prev = {
       annualDiscountPercent: book.annualDiscountPercent,
       monthlyInstalmentSurchargePercent: book.monthlyInstalmentSurchargePercent,
@@ -436,24 +1115,27 @@ export class CommercialPlatformEngine {
     if (patch.termsPerAcademicYear !== undefined) book.termsPerAcademicYear = patch.termsPerAcademicYear;
     if (patch.roundingPolicy !== undefined) book.roundingPolicy = patch.roundingPolicy;
 
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: 'payment_schedule_policy',
-      targetId: book.id,
-      targetName: `${book.versionCode} Payment Schedule Policy`,
-      action: 'discount_updated',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: actor.reason || 'Updated annual discount / instalment surcharge policy',
-      previousSnapshot: prev,
-      newSnapshot: {
-        annualDiscountPercent: book.annualDiscountPercent,
-        monthlyInstalmentSurchargePercent: book.monthlyInstalmentSurchargePercent,
-        monthlyInstalmentsPerTerm: book.monthlyInstalmentsPerTerm,
-        termsPerAcademicYear: book.termsPerAcademicYear,
-        roundingPolicy: book.roundingPolicy
-      }
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'payment_schedule_policy',
+        targetId: book.id,
+        targetName: `${book.versionCode} Payment Schedule Policy`,
+        action: 'discount_updated',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Updated annual discount / instalment surcharge policy',
+        previousSnapshot: prev,
+        newSnapshot: {
+          annualDiscountPercent: book.annualDiscountPercent,
+          monthlyInstalmentSurchargePercent: book.monthlyInstalmentSurchargePercent,
+          monthlyInstalmentsPerTerm: book.monthlyInstalmentsPerTerm,
+          termsPerAcademicYear: book.termsPerAcademicYear,
+          roundingPolicy: book.roundingPolicy
+        }
+      },
+      true
+    );
     this.persist();
     return book;
   }
@@ -463,25 +1145,28 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string }
   ): TaxPolicyRule {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getMutableDraftPriceBook(actor);
     const idx = book.taxRules.findIndex(r => r.id === rule.id || (r.ruleCode === rule.ruleCode && r.effectiveFrom === rule.effectiveFrom));
     const prev = idx >= 0 ? { ...book.taxRules[idx] } : undefined;
     const saved: TaxPolicyRule = { ...rule, id: rule.id || `tax_${randomUUID().slice(0, 8)}`, createdBy: actor.email };
     if (idx >= 0) book.taxRules[idx] = saved;
     else book.taxRules.push(saved);
 
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: 'tax_policy',
-      targetId: saved.ruleCode,
-      targetName: `${saved.taxType} ${saved.ruleCode}`,
-      action: 'tax_rule_updated',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: actor.reason || 'Updated Nigerian tax rule',
-      previousSnapshot: prev as unknown as Record<string, unknown> | undefined,
-      newSnapshot: saved as unknown as Record<string, unknown>
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'tax_policy',
+        targetId: saved.ruleCode,
+        targetName: `${saved.taxType} ${saved.ruleCode}`,
+        action: 'tax_rule_updated',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Updated Nigerian tax rule',
+        previousSnapshot: prev as unknown as Record<string, unknown> | undefined,
+        newSnapshot: saved as unknown as Record<string, unknown>
+      },
+      true
+    );
     this.persist();
     return saved;
   }
@@ -491,7 +1176,7 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string }
   ): CommercialPromoOffer {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getMutableDraftPriceBook(actor);
     const idx = book.promoOffers.findIndex(p => p.id === promo.id || p.code.toUpperCase() === promo.code.toUpperCase());
     const prev = idx >= 0 ? { ...book.promoOffers[idx] } : undefined;
     const saved: CommercialPromoOffer = {
@@ -502,20 +1187,53 @@ export class CommercialPlatformEngine {
     if (idx >= 0) book.promoOffers[idx] = saved;
     else book.promoOffers.push(saved);
 
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: 'promo_offer',
-      targetId: saved.code,
-      targetName: saved.title,
-      action: 'discount_updated',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: actor.reason || 'Updated promo offer',
-      previousSnapshot: prev as unknown as Record<string, unknown> | undefined,
-      newSnapshot: saved as unknown as Record<string, unknown>
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'promo_offer',
+        targetId: saved.code,
+        targetName: saved.title,
+        action: 'discount_updated',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Updated promo offer',
+        previousSnapshot: prev as unknown as Record<string, unknown> | undefined,
+        newSnapshot: saved as unknown as Record<string, unknown>
+      },
+      true
+    );
     this.persist();
     return saved;
+  }
+
+  public deletePromoOffer(
+    promoIdOrCode: string,
+    actor: { id: string; email: string; reason: string }
+  ): CommercialPromoOffer {
+    this.assertPersistenceWritable();
+    const book = this.getMutableDraftPriceBook(actor);
+    const key = promoIdOrCode.trim().toUpperCase();
+    const idx = book.promoOffers.findIndex(p => p.id === promoIdOrCode || p.code.toUpperCase() === key);
+    if (idx < 0) throw new Error(`Promo offer not found: ${promoIdOrCode}`);
+    const [removed] = book.promoOffers.splice(idx, 1);
+
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'promo_offer',
+        targetId: removed.code,
+        targetName: removed.title,
+        action: 'promo_deleted',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Removed promo offer from draft price book',
+        previousSnapshot: removed as unknown as Record<string, unknown>,
+        newSnapshot: { deleted: true, code: removed.code }
+      },
+      true
+    );
+    this.persist();
+    return removed;
   }
 
   public updateStudentOveragePolicy(
@@ -523,31 +1241,373 @@ export class CommercialPlatformEngine {
     actor: { id: string; email: string; reason: string }
   ): StudentOveragePolicyConfig {
     this.assertPersistenceWritable();
-    const book = this.getActivePriceBook();
+    const book = this.getMutableDraftPriceBook(actor);
     const prev = { ...book.studentOveragePolicy };
     book.studentOveragePolicy = {
       ...book.studentOveragePolicy,
       ...policy,
       blockMidTermEnrolment: false // Mandatory safeguard: never block mid-term enrolment
     };
-    this.appendAudit({
-      priceBookVersionId: book.id,
-      targetCategory: 'student_overage_policy',
-      targetId: 'default',
-      targetName: 'Student Capacity Soft Grace Policy',
-      action: 'overage_policy_updated',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      changeReason: actor.reason || 'Updated student over-limit soft grace policy',
-      previousSnapshot: prev as unknown as Record<string, unknown>,
-      newSnapshot: book.studentOveragePolicy as unknown as Record<string, unknown>
-    });
+    this.appendAudit(
+      {
+        priceBookVersionId: book.id,
+        targetCategory: 'student_overage_policy',
+        targetId: 'default',
+        targetName: 'Student Capacity Soft Grace Policy',
+        action: 'overage_policy_updated',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        changeReason: actor.reason || 'Updated student over-limit soft grace policy',
+        previousSnapshot: prev as unknown as Record<string, unknown>,
+        newSnapshot: book.studentOveragePolicy as unknown as Record<string, unknown>
+      },
+      true
+    );
     this.persist();
     return book.studentOveragePolicy;
   }
 
+  private sanitizePublicItem(item: PriceBookItem): PublicCommercialCatalogItem {
+    return {
+      serviceId: item.serviceId,
+      itemCategory: item.itemCategory,
+      ...(item.canonicalSuiteId ? { canonicalSuiteId: item.canonicalSuiteId } : {}),
+      ...(item.canonicalFeatureId ? { canonicalFeatureId: item.canonicalFeatureId } : {}),
+      ...(item.parentSuiteId ? { parentSuiteId: item.parentSuiteId } : {}),
+      displayName: item.displayName,
+      description: item.description,
+      currency: item.currency,
+      billingModel: item.billingModel,
+      billingUnit: item.billingUnit,
+      billingFrequency: item.billingFrequency,
+      amountNgn: item.amountNgn,
+      ...(item.monthlyPriceNgn !== undefined ? { monthlyPriceNgn: item.monthlyPriceNgn } : {}),
+      ...(item.threeTermPriceNgn !== undefined ? { threeTermPriceNgn: item.threeTermPriceNgn } : {}),
+      ...(item.annualPriceNgn !== undefined ? { annualPriceNgn: item.annualPriceNgn } : {}),
+      ...(item.oneTimeAcquisitionNgn !== undefined ? { oneTimeAcquisitionNgn: item.oneTimeAcquisitionNgn } : {}),
+      ...(item.leaseToOwnPriceNgn !== undefined ? { leaseToOwnPriceNgn: item.leaseToOwnPriceNgn } : {}),
+      ...(item.leaseToOwnMonthlyNgn !== undefined ? { leaseToOwnMonthlyNgn: item.leaseToOwnMonthlyNgn } : {}),
+      ...(item.leaseDepositPercent !== undefined ? { leaseDepositPercent: item.leaseDepositPercent } : {}),
+      ...(item.leaseDurationMonths !== undefined ? { leaseDurationMonths: item.leaseDurationMonths } : {}),
+      taxClassification: item.taxClassification,
+      annualDiscountEligible: item.annualDiscountEligible,
+      ...(item.metadata ? { metadata: { ...item.metadata } } : {})
+    };
+  }
+
+  private mapPublicPlan(item: PriceBookItem): PublicCommercialPlan {
+    const meta = (item.metadata || {}) as Record<string, unknown>;
+    const isCustomQuote = Boolean(meta.isCustomQuote) || item.billingFrequency === 'custom_contract';
+    const monthlyNgn =
+      !isCustomQuote && typeof item.monthlyPriceNgn === 'number' && item.monthlyPriceNgn > 0
+        ? item.monthlyPriceNgn
+        : !isCustomQuote && item.billingFrequency === 'monthly' && item.amountNgn > 0
+          ? item.amountNgn
+          : null;
+    const yearlyNgn =
+      !isCustomQuote && typeof item.annualPriceNgn === 'number' && item.annualPriceNgn > 0
+        ? item.annualPriceNgn
+        : !isCustomQuote && item.billingFrequency === 'annual' && item.amountNgn > 0
+          ? item.amountNgn
+          : null;
+    const yearlyMonthlyEquivalentNgn =
+      yearlyNgn !== null ? roundNgn(yearlyNgn / 12) : null;
+    const threeTermNgn =
+      !isCustomQuote && typeof item.threeTermPriceNgn === 'number' && item.threeTermPriceNgn > 0
+        ? item.threeTermPriceNgn
+        : null;
+    const leaseDurationMonths =
+      !isCustomQuote && typeof item.leaseDurationMonths === 'number' && item.leaseDurationMonths > 0
+        ? item.leaseDurationMonths
+        : null;
+    const leaseToOwnTotalNgn =
+      !isCustomQuote && typeof item.leaseToOwnPriceNgn === 'number' && item.leaseToOwnPriceNgn > 0
+        ? item.leaseToOwnPriceNgn
+        : null;
+    const leaseToOwnMonthlyNgn =
+      !isCustomQuote && typeof item.leaseToOwnMonthlyNgn === 'number' && item.leaseToOwnMonthlyNgn > 0
+        ? item.leaseToOwnMonthlyNgn
+        : leaseToOwnTotalNgn !== null && leaseDurationMonths !== null
+          ? roundNgn(leaseToOwnTotalNgn / leaseDurationMonths)
+          : null;
+    const tierKeyRaw = String(meta.tierKey || 'custom');
+    const tierKey: PublicCommercialPlan['tierKey'] =
+      tierKeyRaw === 'starter' ||
+      tierKeyRaw === 'pro' ||
+      tierKeyRaw === 'enterprise' ||
+      tierKeyRaw === 'lease_to_own' ||
+      tierKeyRaw === 'custom'
+        ? tierKeyRaw
+        : 'custom';
+
+    return {
+      planId: String(meta.planId || item.serviceId.toLowerCase()),
+      serviceId: item.serviceId,
+      tierKey,
+      name: item.displayName,
+      tagline: String(meta.tagline || item.description),
+      description: item.description,
+      ...(meta.badgeText ? { badgeText: String(meta.badgeText) } : {}),
+      isPopular: Boolean(meta.isPopular),
+      isFeatured: Boolean(meta.isFeatured),
+      currency: item.currency,
+      isCustomQuote,
+      ...(meta.customPriceCaption ? { customPriceCaption: String(meta.customPriceCaption) } : {}),
+      studentCapacity: typeof meta.studentCapacity === 'number' ? meta.studentCapacity : item.includedAllowance || 0,
+      ...(typeof meta.facultyLimit === 'number' ? { facultyLimit: meta.facultyLimit } : {}),
+      studentCapacityLabel: String(
+        meta.studentCapacityLabel ||
+          (item.includedAllowance > 0 ? `Up to ${item.includedAllowance.toLocaleString('en-NG')} Students` : 'Custom Capacity')
+      ),
+      storageLimitMb: typeof meta.storageLimitMb === 'number' ? meta.storageLimitMb : 5120,
+      trialDays: typeof meta.trialDays === 'number' ? meta.trialDays : 14,
+      includedSuites: Array.isArray(meta.includedSuites)
+        ? (meta.includedSuites.filter(Boolean) as CanonicalSuiteId[])
+        : ['administration'],
+      features: Array.isArray(meta.features) ? meta.features.map(String) : [item.description],
+      ctaLabel: String(meta.ctaLabel || (isCustomQuote ? 'Request Architecture Review' : `Select ${item.displayName}`)),
+      sortOrder: typeof meta.sortOrder === 'number' ? meta.sortOrder : 99,
+      pricing: {
+        monthlyNgn,
+        yearlyNgn,
+        yearlyMonthlyEquivalentNgn,
+        threeTermNgn,
+        leaseToOwnMonthlyNgn,
+        leaseToOwnTotalNgn,
+        leaseToOwnDurationMonths: leaseDurationMonths,
+        leaseDepositPercent:
+          !isCustomQuote && typeof item.leaseDepositPercent === 'number' ? item.leaseDepositPercent : null,
+        oneTimeAcquisitionNgn:
+          !isCustomQuote && typeof item.oneTimeAcquisitionNgn === 'number' && item.oneTimeAcquisitionNgn > 0
+            ? item.oneTimeAcquisitionNgn
+            : null
+      }
+    };
+  }
+
+  /**
+   * Returns a STRICTLY SANITIZED customer-facing commercial catalog backed
+   * exclusively by the active PUBLISHED price book version.
+   *
+   * Security & Commercial Authority Guarantees:
+   * - Never returns draft, pending_approval, rejected, or archived items.
+   * - Never exposes estimatedProviderCostNgn, priceSource, approval notes,
+   *   internal actor emails, or admin audit logs.
+   * - Never invents fallback prices when no published version exists.
+   */
+  public getPublicCommercialCatalog(asOfDate = new Date().toISOString()): PublicCommercialCatalog {
+    const published = this.getPublishedPriceBook();
+    if (!published) {
+      return {
+        available: false,
+        unavailableReason:
+          'Approved commercial pricing is awaiting Finance sign-off and publication. Contact our commercial team for an official quotation.',
+        priceBookVersionId: null,
+        versionCode: null,
+        marketCode: 'NG',
+        currency: 'NGN',
+        status: 'unpublished',
+        publishedAt: null,
+        effectiveFrom: null,
+        annualDiscountPercent: 0,
+        monthlyInstalmentSurchargePercent: 0,
+        termsPerAcademicYear: 3,
+        monthlyInstalmentsPerTerm: 4,
+        taxDisplayMode: 'tax_exclusive',
+        standardVatRatePercent: 7.5,
+        publicPlans: [],
+        applicationSuites: [],
+        optionalFeatures: [],
+        domainServices: [],
+        activePromos: [],
+        studentCapacityTiers: []
+      };
+    }
+
+    const targetDay = asOfDate.slice(0, 10);
+    const standardVatRule = published.taxRules
+      .filter(r => r.taxType === 'VAT' && r.treatment === 'taxable_standard')
+      .filter(r => r.effectiveFrom <= targetDay && (!r.effectiveTo || r.effectiveTo >= targetDay))
+      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+
+    const publishedItems = published.items.filter(
+      item =>
+        item.isActive &&
+        item.approvalStatus === 'PUBLISHED' &&
+        item.productionReadiness !== 'coming_soon_blocked'
+    );
+
+    const publicPlans = publishedItems
+      .filter(i => i.itemCategory === 'subscription_plan')
+      .map(i => this.mapPublicPlan(i))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+
+    const applicationSuites = publishedItems
+      .filter(i => i.itemCategory === 'application_suite')
+      .map(i => this.sanitizePublicItem(i));
+
+    const optionalFeatures = publishedItems
+      .filter(i => i.itemCategory === 'optional_feature')
+      .map(i => this.sanitizePublicItem(i));
+
+    const domainServices = publishedItems
+      .filter(i => i.itemCategory === 'domain_service')
+      .map(i => this.sanitizePublicItem(i));
+
+    const activePromos = published.promoOffers
+      .filter(p => {
+        if (!p.isActive) return false;
+        const fromDay = p.effectiveFrom.slice(0, 10);
+        const toDay = p.effectiveTo ? p.effectiveTo.slice(0, 10) : null;
+        return fromDay <= targetDay && (!toDay || toDay >= targetDay);
+      })
+      .map(p => ({
+        code: p.code,
+        title: p.title,
+        description: p.description,
+        discountType: p.discountType,
+        discountValue: p.discountValue,
+        minOrderNgn: p.minOrderNgn,
+        ...(p.maxDiscountNgn !== undefined ? { maxDiscountNgn: p.maxDiscountNgn } : {}),
+        effectiveFrom: p.effectiveFrom,
+        ...(p.effectiveTo ? { effectiveTo: p.effectiveTo } : {})
+      }));
+
+    return {
+      available: true,
+      priceBookVersionId: published.id,
+      versionCode: published.versionCode,
+      marketCode: published.marketCode,
+      currency: published.currency,
+      status: 'published',
+      publishedAt: published.publishedAt || published.effectiveFrom,
+      effectiveFrom: published.effectiveFrom,
+      annualDiscountPercent: published.annualDiscountPercent,
+      monthlyInstalmentSurchargePercent: published.monthlyInstalmentSurchargePercent,
+      termsPerAcademicYear: published.termsPerAcademicYear,
+      monthlyInstalmentsPerTerm: published.monthlyInstalmentsPerTerm,
+      taxDisplayMode: standardVatRule?.priceDisplayMode || 'tax_exclusive',
+      standardVatRatePercent: standardVatRule ? standardVatRule.ratePercent : 7.5,
+      publicPlans,
+      applicationSuites,
+      optionalFeatures,
+      domainServices,
+      activePromos,
+      studentCapacityTiers: published.studentCapacityTiers
+        .filter(t => t.isActive)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map(t => ({
+          tierCode: t.tierCode,
+          tierName: t.tierName,
+          minStudents: t.minStudents,
+          maxStudents: t.maxStudents,
+          isCustomEnterprise: t.isCustomEnterprise,
+          threeTermSurchargeNgn: t.threeTermSurchargeNgn,
+          sortOrder: t.sortOrder
+        }))
+    };
+  }
+
+  /**
+   * Independently resolves and validates a customer's commercial plan selection
+   * against the active PUBLISHED price book on the backend.
+   *
+   * - Never trusts browser-supplied prices.
+   * - Rejects requests referencing an outdated price book version with
+   *   `PRICE_BOOK_VERSION_CHANGED` so checkout/registration safely re-confirms.
+   * - Rejects tampered client amounts with `CLIENT_PRICE_TAMPERING_DETECTED`.
+   */
+  public resolveAuthoritativePublicPlanSelection(params: {
+    planId?: string;
+    serviceId?: string;
+    billingCycle: PublicCommercialBillingCycle;
+    expectedPriceBookVersionId?: string;
+    clientSuppliedAmountNgn?: number;
+    asOfDate?: string;
+  }): AuthoritativePlanResolutionResult {
+    const catalog = this.getPublicCommercialCatalog(params.asOfDate);
+    if (!catalog.available || !catalog.priceBookVersionId || !catalog.versionCode) {
+      throw new Error('NO_PUBLISHED_PRICE_BOOK: No published commercial price book is currently active.');
+    }
+
+    if (
+      params.expectedPriceBookVersionId &&
+      params.expectedPriceBookVersionId.trim() !== '' &&
+      params.expectedPriceBookVersionId !== catalog.priceBookVersionId
+    ) {
+      throw new Error(
+        `PRICE_BOOK_VERSION_CHANGED: Published price book updated to ${catalog.versionCode} (${catalog.priceBookVersionId}). Revalidation is required before checkout.`
+      );
+    }
+
+    const plan = catalog.publicPlans.find(
+      p =>
+        (params.serviceId && p.serviceId === params.serviceId) ||
+        (params.planId && (p.planId === params.planId || p.serviceId === params.planId))
+    );
+    if (!plan) {
+      throw new Error(`Published commercial plan not found: ${params.serviceId || params.planId || 'unspecified'}`);
+    }
+
+    if (plan.isCustomQuote) {
+      return {
+        priceBookVersionId: catalog.priceBookVersionId,
+        versionCode: catalog.versionCode,
+        currency: plan.currency,
+        billingCycle: params.billingCycle,
+        plan,
+        authoritativeAmountNgn: null,
+        vatRatePercent: catalog.standardVatRatePercent,
+        vatAmountNgn: 0,
+        grossAmountNgn: null,
+        isCustomQuote: true
+      };
+    }
+
+    let authoritativeAmountNgn: number | null = null;
+    if (params.billingCycle === 'monthly') {
+      authoritativeAmountNgn = plan.pricing.monthlyNgn;
+    } else if (params.billingCycle === 'yearly') {
+      authoritativeAmountNgn = plan.pricing.yearlyNgn;
+    } else if (params.billingCycle === 'three_terms') {
+      authoritativeAmountNgn = plan.pricing.threeTermNgn;
+    } else if (params.billingCycle === 'lease_to_own') {
+      authoritativeAmountNgn = plan.pricing.leaseToOwnMonthlyNgn;
+    }
+
+    if (authoritativeAmountNgn === null || authoritativeAmountNgn <= 0) {
+      throw new Error(
+        `BILLING_CYCLE_UNAVAILABLE: Billing cycle '${params.billingCycle}' has no approved published price for '${plan.name}'.`
+      );
+    }
+
+    if (
+      params.clientSuppliedAmountNgn !== undefined &&
+      Number.isFinite(params.clientSuppliedAmountNgn) &&
+      Math.abs(params.clientSuppliedAmountNgn - authoritativeAmountNgn) > 0.01
+    ) {
+      throw new Error(
+        `CLIENT_PRICE_TAMPERING_DETECTED: Submitted amount (${params.clientSuppliedAmountNgn}) does not match authoritative published price (${authoritativeAmountNgn}) for ${plan.serviceId} (${params.billingCycle}).`
+      );
+    }
+
+    const vatAmountNgn = roundNgn((authoritativeAmountNgn * catalog.standardVatRatePercent) / 100);
+    return {
+      priceBookVersionId: catalog.priceBookVersionId,
+      versionCode: catalog.versionCode,
+      currency: plan.currency,
+      billingCycle: params.billingCycle,
+      plan,
+      authoritativeAmountNgn,
+      vatRatePercent: catalog.standardVatRatePercent,
+      vatAmountNgn,
+      grossAmountNgn: roundNgn(authoritativeAmountNgn + vatAmountNgn),
+      isCustomQuote: false
+    };
+  }
+
   public generatePriceBookReviewReport(): PriceBookReviewReportRow[] {
-    const book = this.getActivePriceBook();
+    const book = this.getWorkingDraftPriceBook() || this.getActivePriceBook();
     return book.items.map(item => {
       const proposed = item.threeTermPriceNgn ?? item.amountNgn;
       const cost = item.estimatedProviderCostNgn;

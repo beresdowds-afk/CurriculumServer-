@@ -123,6 +123,12 @@ export interface ScmeServiceDependencies {
    * Ignored whenever NODE_ENV === 'production'.
    */
   allowInMemoryRegistryForTest?: boolean;
+  /**
+   * Enables standalone `curriculum-scme` microservice readiness semantics:
+   *  - Enforces separation of duties: SCME must NOT hold central audit-signing private keys.
+   *  - Requires Cloud KMS master key configuration for production readiness.
+   */
+  standaloneServiceMode?: boolean;
   persistenceReliabilityOptions?: ScmePersistenceReliabilityOptions;
   outboxWorkerOptions?: ScmeOutboxWorkerOptions;
   externalValidator?: ScmeExternalCredentialValidator;
@@ -247,6 +253,7 @@ export class ScmeService {
   private readonly outboxWorkerOptions?: ScmeOutboxWorkerOptions;
   private boundOutboxWorker?: { repo: ScmeRepository; worker: ScmeDurableOutboxWorker };
   private readonly requireDurableHydration: boolean;
+  private readonly standaloneServiceMode: boolean;
   private databaseHydrated = false;
   private initializationState: ScmeInitializationState = 'uninitialized';
   private initializationReport: ScmeInitializationReport;
@@ -276,6 +283,7 @@ export class ScmeService {
     this.defaultCompatibilityVerifier = deps.consumerCompatibilityVerifier;
     this.onConsumerRevocationNotify = deps.onConsumerRevocationNotify;
     this.outboxWorkerOptions = deps.outboxWorkerOptions;
+    this.standaloneServiceMode = Boolean(deps.standaloneServiceMode);
     this.persistenceReliability = new ScmePersistenceReliabilityQueue(deps.persistenceReliabilityOptions);
 
     const isProdNodeEnv = process.env.NODE_ENV === 'production';
@@ -5160,24 +5168,44 @@ export class ScmeService {
             kmsConfigured: false,
             kmsVerified: false
           },
-      auditSigningKms: auditSigningConfigured
-        ? {
-            status: 'ready',
-            detail: `Stage 3 Cloud KMS audit signing key configured (${auditSigningKeyId}${auditSigningSummary?.activeAlgorithm ? `, ${auditSigningSummary.activeAlgorithm}` : ''})`,
-            adapterImplemented: true,
-            adapterConfigured: true,
-            kmsConfigured: true,
-            kmsVerified: true
-          }
-        : {
-            status: 'not_configured',
-            detail:
-              'AUDIT_SIGNING_KMS_KEY_VERSION not bound in this runtime (Stage 3 KMS asymmetric signing key required for production)',
-            adapterImplemented: true,
-            adapterConfigured: false,
-            kmsConfigured: false,
-            kmsVerified: false
-          },
+      auditSigningKms: this.standaloneServiceMode
+        ? auditSigningConfigured
+          ? {
+              status: 'degraded',
+              detail:
+                'Separation-of-duties violation: standalone curriculum-scme must not hold central audit-signing private key configuration (AUDIT_SIGNING_KMS_KEY_VERSION).',
+              adapterImplemented: true,
+              adapterConfigured: true,
+              kmsConfigured: true,
+              kmsVerified: false
+            }
+          : {
+              status: 'ready',
+              detail:
+                'Central audit-signing KMS key intentionally separated and owned exclusively by unified-backend; SCME emits durable outbox operational audit events.',
+              adapterImplemented: true,
+              adapterConfigured: false,
+              kmsConfigured: false,
+              kmsVerified: false
+            }
+        : auditSigningConfigured
+          ? {
+              status: 'ready',
+              detail: `Stage 3 Cloud KMS audit signing key configured (${auditSigningKeyId}${auditSigningSummary?.activeAlgorithm ? `, ${auditSigningSummary.activeAlgorithm}` : ''})`,
+              adapterImplemented: true,
+              adapterConfigured: true,
+              kmsConfigured: true,
+              kmsVerified: true
+            }
+          : {
+              status: 'not_configured',
+              detail:
+                'AUDIT_SIGNING_KMS_KEY_VERSION not bound in this runtime (Stage 3 KMS asymmetric signing key required for production)',
+              adapterImplemented: true,
+              adapterConfigured: false,
+              kmsConfigured: false,
+              kmsVerified: false
+            },
       secretManager: secretManagerComponent,
       piamAdapter: piamConfigured
         ? {
@@ -5207,9 +5235,19 @@ export class ScmeService {
       this.config.environment === 'PRODUCTION' &&
       (components.secretManager.serviceReachable === false ||
         (this.config.enforceIamVerification && components.secretManager.iamAccessVerified === false));
+    const standaloneAuditSeparationViolated = this.standaloneServiceMode && auditSigningConfigured;
+    const standaloneProdKmsMissing =
+      this.standaloneServiceMode && this.config.environment === 'PRODUCTION' && !kmsConfigured;
 
     let overallStatus: ScmeReadinessReport['overallStatus'];
-    if (mandatoryHydrationFailed || liveDbBroken || !ledgerIntegrity.isValid || prodSecretManagerFailed) {
+    if (
+      mandatoryHydrationFailed ||
+      liveDbBroken ||
+      !ledgerIntegrity.isValid ||
+      prodSecretManagerFailed ||
+      standaloneAuditSeparationViolated ||
+      standaloneProdKmsMissing
+    ) {
       overallStatus = 'not_ready';
     } else if (
       components.postgresqlRegistry.status === 'ready' &&

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { QueryResult, QueryResultRow } from 'pg';
@@ -321,11 +323,16 @@ test('Stage 5 Section 5: Gemini textbook adapter fails closed without Gemini cre
     if (prevImpersonated !== undefined) process.env.AI_IMPERSONATED_SERVICE_ACCOUNT = prevImpersonated;
   }
 
-  const storage = new CentralTextbookStorageProvider();
-  await assert.rejects(
-    () => storage.readMedia('../etc/passwd'),
-    /INVALID_STORAGE_KEY|STORAGE_PATH_TRAVERSAL_REJECTED/
-  );
+  const tempStorageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage5-textbook-storage-'));
+  try {
+    const storage = new CentralTextbookStorageProvider(tempStorageDir);
+    await assert.rejects(
+      () => storage.readMedia('../etc/passwd'),
+      /INVALID_STORAGE_KEY|STORAGE_PATH_TRAVERSAL_REJECTED/
+    );
+  } finally {
+    fs.rmSync(tempStorageDir, { recursive: true, force: true });
+  }
 });
 
 // =========================================================================

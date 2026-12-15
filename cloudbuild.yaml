@@ -1,26 +1,33 @@
-# Curriculum Server and Curriculum Flow
-# Google Cloud Build — Authoritative Frontend Production Deployment Configuration
+# Curriculum Server, Curriculum Flow & Unified Backend
+# Google Cloud Build — Authoritative Production Deployment Configuration
 #
 # Project:    curious-subject-477114-e4
 # Region:     europe-west1
 # Repository: beresdowds-afk/CurriculumServer-
 #
-# AUTHORIZED PRODUCTION DEPLOYMENT AUTHORITY (SIAMESE FRONTEND SEPARATION):
-# - GCP Cloud Build (invoked by the existing documented GCP Cloud Build triggers or controlled
+# AUTHORIZED PRODUCTION DEPLOYMENT AUTHORITY:
+# - GCP Cloud Build (invoked by documented GCP Cloud Build triggers or controlled
 #   `gcloud builds submit`) is the EXCLUSIVE production deployment authority for the two
-#   independent frontend Cloud Run services:
+#   independent frontend Cloud Run services AND provides the governed Cloud Build target
+#   for the unified backend service:
 #     1. curriculum-server -> apps/curriculum-server/Dockerfile -> curriculumserver.com.ng
 #     2. curriculum-flow   -> apps/curriculum-flow/Dockerfile   -> curriculumflow.com.ng
+#     3. unified-backend   -> apps/unified-backend/Dockerfile   -> API-only control plane
 # - GitHub Actions frontend workflows (.github/workflows/deploy-curriculum-server.yml and
 #   .github/workflows/deploy-curriculum-flow.yml) are VALIDATION-ONLY and hold ZERO GCP
 #   frontend deployment authority (preventing dual-pipeline races).
+# - GitHub Actions backend workflow (.github/workflows/deploy-unified-backend.yml) remains
+#   explicitly gated behind ENABLE_GCP_DEPLOYMENTS / confirm_gcp_deploy until live GCP
+#   Cloud Build backend trigger, IAM permissions, and controlled non-production cutover
+#   are verified by an authorized operator.
 # - Fail-closed default: `_DEPLOY_TARGET` defaults to `UNSET` so any unconfigured trigger
 #   fails immediately before building or deploying anything.
 #
 # SUPPORTED TARGETS (`_DEPLOY_TARGET`):
 # - curriculum-server : builds, pushes, deploys, and verifies ONLY curriculum-server
 # - curriculum-flow   : builds, pushes, deploys, and verifies ONLY curriculum-flow
-# - both              : coordinated dual deployment; REQUIRES explicit
+# - unified-backend   : builds, pushes, deploys, and verifies ONLY unified-backend (API-only)
+# - both              : coordinated dual frontend deployment; REQUIRES explicit
 #                       `_COORDINATED_BOTH_APPROVAL=CONFIRMED_COORDINATED_DEPLOY`
 #
 # IMMUTABLE RELEASE IDENTITY & RUNTIME IDENTITY GUARANTEES:
@@ -28,8 +35,9 @@
 # - Rejects conflicting immutable commit-SHA tags already present in Artifact Registry.
 # - Resolves and deploys strictly by verified `@sha256:...` digest.
 # - Mutable floating "latest" tags are strictly prohibited and never created or deployed.
-# - Enforces canonical least-privilege runtime identities (`cs-frontend-runtime` and
-#   `cf-frontend-runtime`) and rejects legacy `vertex-express` or `curriculum-ci-deployer`.
+# - Enforces canonical least-privilege runtime identities (`cs-frontend-runtime`,
+#   `cf-frontend-runtime`, `backend-runtime`) and rejects legacy `vertex-express` or
+#   `curriculum-ci-deployer`.
 # - Records source commit, Cloud Build ID (`$BUILD_ID`), application identity, image digest,
 #   and deployed Cloud Run revision for every deployment.
 
@@ -39,8 +47,10 @@ substitutions:
   _REPOSITORY: curriculum-registry
   _SERVER_SERVICE: curriculum-server
   _FLOW_SERVICE: curriculum-flow
+  _BACKEND_SERVICE: unified-backend
   _SERVER_RUNTIME_SA: cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   _FLOW_RUNTIME_SA: cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+  _BACKEND_RUNTIME_SA: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   _LEGACY_FORBIDDEN_SA: vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
   _CI_FORBIDDEN_RUNTIME_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   _DEPLOY_TARGET: UNSET
@@ -108,6 +118,11 @@ steps:
             check_immutable_tag_conflict "${_FLOW_SERVICE}"
             echo "Authorized single-application Cloud Build target: ${TARGET} (commit=${RESOLVED_SHA}, build_id=${BUILD_ID})"
             ;;
+          unified-backend)
+            validate_runtime_sa "${_BACKEND_SERVICE}" "${_BACKEND_RUNTIME_SA}"
+            check_immutable_tag_conflict "${_BACKEND_SERVICE}"
+            echo "Authorized unified-backend Cloud Build target: ${TARGET} (commit=${RESOLVED_SHA}, build_id=${BUILD_ID})"
+            ;;
           both)
             if [[ "${APPROVAL}" != "CONFIRMED_COORDINATED_DEPLOY" ]]; then
               echo "ERROR: _DEPLOY_TARGET=both requires _COORDINATED_BOTH_APPROVAL=CONFIRMED_COORDINATED_DEPLOY."
@@ -120,14 +135,14 @@ steps:
             echo "Authorized coordinated dual deployment: both (commit=${RESOLVED_SHA}, build_id=${BUILD_ID})"
             ;;
           *)
-            echo "ERROR: _DEPLOY_TARGET must be 'curriculum-server', 'curriculum-flow', or 'both' (got '${TARGET}')."
+            echo "ERROR: _DEPLOY_TARGET must be 'curriculum-server', 'curriculum-flow', 'unified-backend', or 'both' (got '${TARGET}')."
             echo "Fail-closed guard prevented an unconfigured Cloud Build run from deploying."
             exit 1
             ;;
         esac
 
   # --------------------------------------------------
-  # 2. TYPECHECK & APPLICATION SEPARATION TESTS
+  # 2. TYPECHECK, STATIC LINT & TARGET-SPECIFIC SECURITY/SEPARATION TESTS
   # --------------------------------------------------
   - name: node:22-alpine
     id: verify-types-and-separation-tests
@@ -136,9 +151,19 @@ steps:
       - -ceu
       - |
         npm ci
-        npm run lint
-        npm run test:separation
-        npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx
+        npm run typecheck
+        npm run lint:eslint
+        if [ "${_DEPLOY_TARGET}" = "unified-backend" ]; then
+          npm run test:migrations:static
+          CONTROL_PLANE_SECRET=cloud-build-validation-only-secret-32chars NODE_ENV=test npx tsx --test \
+            server/p3SecurityIntegrity.test.ts \
+            server/releasePipelineGovernance.test.ts \
+            server/wp5PersistenceAndHttpErrors.test.ts \
+            server/wp6DurablePersistence.test.ts
+        else
+          npm run test:separation
+          npx tsx --test src/components/LandingPageFooterAndGenerator.test.tsx
+        fi
 
   # --------------------------------------------------
   # 3. BUILD & PUSH ONLY REQUESTED IMAGE(S) (IMMUTABLE SHA)
@@ -186,6 +211,12 @@ steps:
           build_and_push "${_FLOW_SERVICE}" "apps/curriculum-flow/Dockerfile"
         else
           echo "Skipping ${_FLOW_SERVICE} build (_DEPLOY_TARGET=${TARGET})."
+        fi
+
+        if [[ "${TARGET}" == "unified-backend" ]]; then
+          build_and_push "${_BACKEND_SERVICE}" "apps/unified-backend/Dockerfile"
+        else
+          echo "Skipping ${_BACKEND_SERVICE} build (_DEPLOY_TARGET=${TARGET})."
         fi
 
   # --------------------------------------------------
@@ -283,6 +314,89 @@ steps:
           echo "PASS: ${service_name} verified at ${service_url} (revision=${deployed_revision}, digest=${digest_ref})"
         }
 
+        deploy_and_verify_backend() {
+          local service_name="$1"
+          local expected_runtime_sa="$2"
+          local digest_ref
+          digest_ref="$(cat "/workspace/.cloudbuild-digests/${service_name}.digest")"
+
+          if [[ "${digest_ref}" != *"@sha256:"* ]]; then
+            echo "ERROR: Refusing unified-backend deployment without immutable @sha256: digest (got '${digest_ref}')."
+            exit 1
+          fi
+
+          echo "==> Deploying ${service_name} using immutable digest ${digest_ref} and canonical runtime SA ${expected_runtime_sa}"
+          gcloud run deploy "${service_name}" \
+            --image="${digest_ref}" \
+            --service-account="${expected_runtime_sa}" \
+            --region="${_REGION}" \
+            --project="${_PROJECT_ID}" \
+            --platform=managed
+
+          local deployed_revision
+          deployed_revision="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(status.latestReadyRevisionName)')"
+
+          local deployed_image
+          deployed_image="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(spec.template.spec.containers[0].image)')"
+
+          local deployed_sa
+          deployed_sa="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(spec.template.spec.serviceAccountName)')"
+
+          if [[ "${deployed_image}" != "${digest_ref}" ]]; then
+            echo "ERROR: Deployed backend image '${deployed_image}' does not match verified digest '${digest_ref}'."
+            exit 1
+          fi
+
+          if [[ "${deployed_sa}" != "${expected_runtime_sa}" || "${deployed_sa}" == "${_LEGACY_FORBIDDEN_SA}" || "${deployed_sa}" == "${_CI_FORBIDDEN_RUNTIME_SA}" ]]; then
+            echo "ERROR: Deployed backend runtime SA '${deployed_sa}' violates canonical runtime identity '${expected_runtime_sa}'."
+            exit 1
+          fi
+
+          local service_url
+          service_url="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(status.url)')"
+
+          curl --fail --show-error --silent --dump-header "/tmp/${service_name}-headers.txt" \
+            --retry 5 --retry-delay 5 \
+            "${service_url}/healthz" \
+            -o "/tmp/${service_name}-healthz.json"
+
+          grep -qi "^x-curriculum-service:[[:space:]]*${service_name}" "/tmp/${service_name}-headers.txt"
+          grep -q "\"status\":\"alive\"" "/tmp/${service_name}-healthz.json"
+          grep -q "\"commitSha\":\"${RESOLVED_SHA}\"" "/tmp/${service_name}-healthz.json"
+
+          curl --fail --show-error --silent \
+            --retry 5 --retry-delay 5 \
+            "${service_url}/api/health" \
+            -o "/tmp/${service_name}-api-health.json"
+          grep -q "\"status\":\"alive\"" "/tmp/${service_name}-api-health.json"
+
+          curl --fail --show-error --silent \
+            --retry 5 --retry-delay 5 \
+            "${service_url}/" \
+            -o "/tmp/${service_name}-root.json"
+          grep -q "\"runtime\":\"${service_name}\"" "/tmp/${service_name}-root.json"
+          grep -q "\"mode\":\"api_only\"" "/tmp/${service_name}-root.json"
+          if grep -qi "<html" "/tmp/${service_name}-root.json"; then
+            echo "ERROR: unified-backend must remain API-only and never serve frontend HTML."
+            exit 1
+          fi
+
+          echo "DEPLOYMENT_AUDIT_RECORD source_commit=${RESOLVED_SHA} build_id=${BUILD_ID} application_identity=unified_backend service_name=${service_name} runtime_service_account=${deployed_sa} image_digest=${digest_ref} deployed_revision=${deployed_revision} service_url=${service_url}"
+          echo "PASS: ${service_name} verified at ${service_url} (revision=${deployed_revision}, digest=${digest_ref})"
+        }
+
         if [[ "${TARGET}" == "curriculum-server" ]]; then
           FLOW_BEFORE="$(gcloud run services describe "${_FLOW_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
           deploy_and_verify "${_SERVER_SERVICE}" "curriculum_server" "Curriculum Server" "Curriculum Flow" "curriculum-server" "${_SERVER_RUNTIME_SA}"
@@ -297,6 +411,16 @@ steps:
           SERVER_AFTER="$(gcloud run services describe "${_SERVER_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
           if [[ "${SERVER_BEFORE}" != "${SERVER_AFTER}" ]]; then
             echo "ERROR: ${_SERVER_SERVICE} changed during ${_FLOW_SERVICE}-only Cloud Build run."
+            exit 1
+          fi
+        elif [[ "${TARGET}" == "unified-backend" ]]; then
+          SERVER_BEFORE="$(gcloud run services describe "${_SERVER_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          FLOW_BEFORE="$(gcloud run services describe "${_FLOW_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          deploy_and_verify_backend "${_BACKEND_SERVICE}" "${_BACKEND_RUNTIME_SA}"
+          SERVER_AFTER="$(gcloud run services describe "${_SERVER_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          FLOW_AFTER="$(gcloud run services describe "${_FLOW_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+          if [[ "${SERVER_BEFORE}" != "${SERVER_AFTER}" || "${FLOW_BEFORE}" != "${FLOW_AFTER}" ]]; then
+            echo "ERROR: Frontend Cloud Run services changed during ${_BACKEND_SERVICE}-only Cloud Build run."
             exit 1
           fi
         elif [[ "${TARGET}" == "both" ]]; then

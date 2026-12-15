@@ -181,46 +181,74 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     identityStatus: 'WIF_FEDERATED_CI',
     liveBindingVerified: false
   },
-  // 7. CI Deployer — Artifact Registry Writer (repository-scoped)
+  // 7. CI Deployer — Artifact Registry Writer (repository-scoped; canonical curriculum-registry)
   {
     grantId: 'iam-ci-artifact-registry-writer',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Push immutable SHA-256 container images to the Curriculum Server Artifact Registry repository',
+    purpose: 'Push immutable SHA-256 container images to the canonical Curriculum Server Artifact Registry repository (curriculum-registry)',
     exactPermissionsOrRole: 'roles/artifactregistry.writer',
-    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/repositories/curriculum-images`,
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/repositories/curriculum-registry`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud artifacts repositories get-iam-policy curriculum-images --location=${REGION} --project=${PROJECT_ID}`,
-    removalProcedure: `gcloud artifacts repositories remove-iam-policy-binding curriculum-images --location=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/artifactregistry.writer`,
+    verificationProcedure: `gcloud artifacts repositories get-iam-policy curriculum-registry --location=${REGION} --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud artifacts repositories remove-iam-policy-binding curriculum-registry --location=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/artifactregistry.writer`,
     identityStatus: 'WIF_FEDERATED_CI',
     liveBindingVerified: false
   },
-  // 8. CI Deployer — Cloud Run Developer (service-scoped)
+  // 8. CI Deployer — Cloud Run Developer (service-scoped including internal curriculum-scme)
   {
     grantId: 'iam-ci-cloudrun-developer',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Deploy revisions strictly to curriculum-server, curriculum-flow, and unified-backend Cloud Run services',
+    purpose: 'Deploy revisions strictly to curriculum-server, curriculum-flow, unified-backend, and internal curriculum-scme Cloud Run services',
     exactPermissionsOrRole: 'roles/run.developer',
-    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/services/{curriculum-server,curriculum-flow,unified-backend}`,
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/services/{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `gcloud run services get-iam-policy unified-backend --region=${REGION} --project=${PROJECT_ID}`,
+    verificationProcedure: `gcloud run services get-iam-policy curriculum-scme --region=${REGION} --project=${PROJECT_ID}`,
     removalProcedure: `gcloud run services remove-iam-policy-binding <SERVICE> --region=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/run.developer`,
     identityStatus: 'WIF_FEDERATED_CI',
     liveBindingVerified: false
   },
-  // 9. CI Deployer — Narrow actAs ONLY on the 3 canonical runtime service accounts
+  // 9. CI Deployer — Narrow actAs ONLY on canonical runtime service accounts (including scme-runtime)
   {
     grantId: 'iam-ci-actas-runtime-sas',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
     purpose: 'Attach canonical runtime service accounts during Cloud Run deployment (scoped strictly to individual target runtime SAs, NEVER project-wide)',
     exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
-    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{cs-frontend-runtime,cf-frontend-runtime,backend-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
+    resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{cs-frontend-runtime,cf-frontend-runtime,backend-runtime,scme-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
-    verificationProcedure: `for sa in cs-frontend-runtime cf-frontend-runtime backend-runtime; do gcloud iam service-accounts get-iam-policy "\${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project=${PROJECT_ID}; done`,
+    verificationProcedure: `for sa in cs-frontend-runtime cf-frontend-runtime backend-runtime scme-runtime; do gcloud iam service-accounts get-iam-policy "\${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project=${PROJECT_ID}; done`,
     removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding <RUNTIME_SA> --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
     identityStatus: 'WIF_FEDERATED_CI',
+    liveBindingVerified: false
+  },
+  // 9b. Unified Backend -> Internal SCME Cloud Run Invoker (service-scoped)
+  {
+    grantId: 'iam-backend-invoke-scme',
+    principal: `serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Allow unified-backend to invoke internal-only curriculum-scme via authenticated Google OIDC ID tokens',
+    exactPermissionsOrRole: 'roles/run.invoker',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/services/curriculum-scme`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud run services get-iam-policy curriculum-scme --region=${REGION} --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud run services remove-iam-policy-binding curriculum-scme --region=${REGION} --member=serviceAccount:backend-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/run.invoker`,
+    identityStatus: 'FUTURE_PHASE5_PROPOSED',
+    liveBindingVerified: false
+  },
+  // 9c. SCME Runtime — Resource-Scoped Cloud KMS Master Key Encrypt/Decrypt ONLY (zero audit-signing key access)
+  {
+    grantId: 'iam-scme-kms-encrypter-decrypter',
+    principal: `serviceAccount:scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Envelope-wrap and unwrap SCME per-secret DEKs using curriculum-scme-master-key ONLY (no kms.admin, no central audit-signing key)',
+    exactPermissionsOrRole: 'roles/cloudkms.cryptoKeyEncrypterDecrypter',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud kms keys get-iam-policy curriculum-scme-master-key --keyring=curriculum-scme-ring --location=${REGION} --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud kms keys remove-iam-policy-binding curriculum-scme-master-key --keyring=curriculum-scme-ring --location=${REGION} --member=serviceAccount:scme-runtime@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/cloudkms.cryptoKeyEncrypterDecrypter`,
+    identityStatus: 'FUTURE_PHASE5_PROPOSED',
     liveBindingVerified: false
   },
   // 10. Temporary Bootstrap / Acceptance Grant (explicitly time-bounded with mandatory removal)

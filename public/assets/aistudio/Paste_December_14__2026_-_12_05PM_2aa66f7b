@@ -1,0 +1,876 @@
+CURRICULUM SERVER — STAGE 7
+
+PRODUCTION SECRETS, SUPABASE CREDENTIALS, GCP SECRET MANAGER AND SECURITY CONFIGURATION
+
+1. MISSION AND OBJECTIVE
+
+Execute Stage 7, the concluding stage of the Curriculum Server production-readiness infrastructure prompt series.
+
+The objective is to establish the complete production secrets and credentials foundation for Curriculum Server, using:
+
+- Supabase PostgreSQL as the approved central database provider.
+- Google Cloud Secret Manager as the central production secret-distribution and access-control system.
+- Google Cloud KMS for approved encryption and cryptographic signing operations.
+- Google Cloud IAM for precise, least-privilege secret and key access.
+- Existing Cloud Run service identities for application runtime authentication.
+- Dedicated, controlled identities for database migrations, provisioning and other privileged operations.
+
+This stage covers production-relevant platform secrets, Supabase credentials, GCP secrets, internal service credentials and cryptographic resources.
+
+Third-party integration credentials are explicitly excluded for now.
+
+Do not configure payment provider, SMS, WhatsApp, external email, external transport, domain registrar or other third-party API credentials during this stage.
+
+This is a configuration, security and verification task. It is not authorization to deploy the production application, activate production traffic or provision school tenants.
+
+2. AUTHORITATIVE ARCHITECTURE AND PROJECT INFORMATION
+
+Repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+GCP project:
+
+"curious-subject-477114-e4"
+
+GCP project number:
+
+"797788066041"
+
+GCP region:
+
+"europe-west1"
+
+Central database provider:
+
+"Supabase PostgreSQL"
+
+The following architecture decisions are mandatory:
+
+1. Supabase PostgreSQL is the approved central database provider.
+2. Do not provision Cloud SQL for the central Curriculum Server database.
+3. Preserve the standard PostgreSQL driver abstraction.
+4. Central IAM remains authoritative for application identity and authorization.
+5. Supabase Auth must not replace Central IAM.
+6. CS-SCME remains authoritative for secret governance, credential lifecycle, rotation and security policy.
+7. Runtime and migration database credentials must be separate.
+8. Application runtime identities must not receive database migration privileges.
+9. Application runtime identities must not receive access to migration credentials.
+10. Preserve tenant isolation, RLS, forced RLS and HMAC-signed authorization context.
+11. Preserve both shared-database and standalone school-database provisioning models.
+12. Use GCP Secret Manager for controlled distribution of designated production secrets.
+13. Use Cloud KMS for cryptographic operations whose private key material must remain protected by KMS.
+14. Apply least-privilege IAM at individual secret or key scope wherever practicable.
+
+Do not change these decisions without identifying a genuine technical conflict and obtaining human approval.
+
+3. PHASE 0 — REPOSITORY-FIRST PRE-CONFIGURATION AUDIT
+
+Before creating or changing any resource, inspect the current repository and deployed GCP configuration.
+
+Inspect at minimum:
+
+- ".env.example"
+- "docs/postgresql-foundation.md"
+- "docs/infrastructure/CREDENTIALS_AND_CONFIG_REGISTER.md"
+- "docs/deployment/ADMINISTRATION_PLANE_GOOGLE_SSO_CONFIGURATION.md"
+- "docs/deployment/CURRICULUM_FLOW_GOOGLE_SSO_CONFIGURATION.md"
+- "server/db/postgres.ts"
+- CS-SCME configuration and secret-governance modules.
+- Audit signing and encryption implementations.
+- Database migration and provisioning scripts.
+- Cloud Run deployment manifests.
+- Cloud Run runtime service-account assignments.
+- Existing GCP Secret Manager references.
+- Existing Cloud KMS key references.
+- Existing IAM bindings.
+- Existing production readiness and verification endpoints.
+
+Identify every environment variable representing:
+
+- Passwords.
+- Database URLs.
+- API tokens.
+- Private keys.
+- Signing secrets.
+- Encryption keys.
+- OAuth client secrets.
+- Administrator recovery credentials.
+- Service-to-service authentication credentials.
+- Certificates and private certificate material.
+- KMS key resources and key versions.
+
+Classify each as:
+
+A. Secret value.
+
+B. Sensitive configuration.
+
+C. Non-secret configuration.
+
+D. KMS-managed cryptographic resource.
+
+E. Deferred third-party credential.
+
+For every item, establish:
+
+- Its actual code consumer.
+- Its owning subsystem.
+- Its required destination.
+- Its runtime identity.
+- Whether it is mandatory for initial production operation.
+- Whether it already exists.
+- Whether it is referenced by a current deployment manifest.
+- Whether it is obsolete or a legacy compatibility variable.
+
+Do not create a secret merely because an old manifest or documentation file mentions it.
+
+Reconcile the old Cloud SQL-oriented credentials register with the approved Supabase architecture. The Supabase/PostgreSQL foundation and current implementation are authoritative.
+
+Produce the final inventory before proceeding.
+
+4. PHASE 1 — SUPABASE PRODUCTION PROJECT AND DATABASE CREDENTIALS
+
+4.1 Verify the Supabase production project
+
+If the production Supabase project already exists:
+
+- Verify its project reference.
+- Verify its region and PostgreSQL version.
+- Verify its database name and hostnames.
+- Verify SSL/TLS requirements.
+- Verify available connection modes.
+- Verify Supavisor availability.
+- Verify project plan, quotas and connection limits.
+
+If it does not exist, do not create it automatically.
+
+Present the exact project configuration and obtain human approval before project creation or paid-plan selection.
+
+4.2 Establish separate database identities
+
+Create or verify two distinct database identities.
+
+A. Application runtime role
+
+Role:
+
+"curriculum_runtime"
+
+Environment variable:
+
+"DATABASE_URL"
+
+Required characteristics:
+
+- Restricted application permissions.
+- No schema migration privileges.
+- No ownership of protected application schemas.
+- No superuser privileges.
+- No "BYPASSRLS".
+- Access limited to the schemas, tables, sequences and operations required by the application.
+- Compatible with tenant isolation and forced RLS.
+
+Use the approved Supavisor transaction-pooling endpoint for application runtime where compatibility has been verified.
+
+Expected pooler port:
+
+"6543"
+
+B. Migration role
+
+Use a dedicated migration/schema-owner identity.
+
+Environment variable:
+
+"MIGRATION_DATABASE_URL"
+
+Required characteristics:
+
+- Explicitly authorized schema migration permissions.
+- Not used by normal application operations.
+- Not mounted into ordinary Cloud Run services.
+- Available only to the approved migration/provisioning execution identity.
+- Connection mode selected according to actual migration requirements.
+
+Prefer the direct PostgreSQL connection or a verified compatible session-pooling connection for migrations.
+
+Do not use the Supabase project-owner password as the everyday runtime password.
+
+Do not grant the runtime role migration privileges.
+
+4.3 Store the two connection credentials
+
+Create the following GCP Secret Manager resources:
+
+"curriculum-postgres-runtime-url"
+
+"curriculum-postgres-migration-url"
+
+Store:
+
+- The restricted runtime connection string in the first secret.
+- The privileged migration connection string in the second secret.
+
+Never print the connection strings or passwords in logs, terminal output, reports or prompts.
+
+Verify TLS and CA requirements.
+
+4.4 Supabase credentials that must not be introduced unnecessarily
+
+Do not configure the following as normal Curriculum Server application credentials unless an actual inspected implementation proves a separate requirement:
+
+- Supabase "service_role" key.
+- Supabase "anon" key.
+- Supabase Auth JWT signing secret.
+- Supabase Auth application credentials.
+
+Direct PostgreSQL access and Central IAM remain the approved architecture.
+
+4.5 Migration credential verification
+
+Verify that:
+
+- "MIGRATION_DATABASE_URL" is required by migration scripts.
+- There is no fallback from "MIGRATION_DATABASE_URL" to "DATABASE_URL".
+- Missing migration credentials cause a controlled failure.
+- Runtime configuration cannot access the migration secret.
+- Migration execution uses the intended privileged identity.
+- Database acceptance scripts use the intended test database, never production.
+
+Do not run migrations against production during this stage.
+
+5. PHASE 2 — CORE GCP PRODUCTION SECRETS
+
+Create or verify the following Secret Manager resources.
+
+Secret Manager resource| Environment variable| Purpose
+"curriculum-control-plane-secret"| "CONTROL_PLANE_SECRET"| Central control-plane signing and trusted authorization operations
+"curriculum-platform-admin-credentials"| "PLATFORM_ADMIN_CREDENTIALS_JSON"| Platform administrator credential/recovery configuration
+"curriculum-google-oidc-client-id"| "GOOGLE_OIDC_CLIENT_ID"| Google SSO client identification
+"curriculum-google-oidc-client-secret"| "GOOGLE_OIDC_CLIENT_SECRET"| Google SSO confidential client credential
+"curriculum-scme-storage-vault-keys"| "STORAGE_VAULT_KEYS"| SCME storage encryption key map
+"curriculum-scme-storage-vault-active-key-id"| "STORAGE_VAULT_ACTIVE_KEY_ID"| Active storage vault key identifier
+"curriculum-backup-encryption-key"| "BACKUP_ENCRYPTION_KEY"| Backup archive encryption
+
+Before creating any of these secrets:
+
+1. Confirm the environment variable exists in the current code.
+2. Confirm the production consumer.
+3. Confirm the intended service identity.
+4. Confirm whether the value is generated, obtained from an external console or supplied by an administrator.
+5. Confirm whether a legacy secret already exists.
+6. Confirm whether the secret can be rotated without invalidating existing data or sessions.
+
+5.1 CONTROL_PLANE_SECRET
+
+Generate a cryptographically secure high-entropy value.
+
+Requirements:
+
+- Minimum 32 bytes of cryptographically secure randomness.
+- No human-created password.
+- No reuse of another product's secret.
+- Versioned Secret Manager storage.
+- Restricted access to actual consumers.
+- Rotation procedure documented.
+
+Verify its precise consumers before mounting it into any service.
+
+5.2 PLATFORM_ADMIN_CREDENTIALS_JSON
+
+Use the existing Central IAM administrator credential model.
+
+Requirements:
+
+- Only approved platform administrators.
+- No school administrator credentials.
+- No plaintext credentials in source code.
+- No credentials embedded in frontend bundles.
+- No unnecessary administrator accounts.
+- Restricted Secret Manager access.
+- Documented recovery and rotation procedures.
+
+Do not invent administrator identities or recovery credentials.
+
+5.3 Google OIDC
+
+Use the approved shared Google OAuth Web Client.
+
+Configure:
+
+- Authorized application origins.
+- Exact redirect URI allowlist.
+- Administration Plane callback.
+- Curriculum Flow callback, where required.
+- Appropriate consent and production application settings.
+
+Store the client ID and client secret in their designated Secret Manager resources.
+
+Only the backend responsible for OAuth token exchange receives the client secret.
+
+Never expose the client secret to frontend services or browser code.
+
+5.4 SCME storage vault keys
+
+Generate the required cryptographically secure 32-byte keys.
+
+Store the key map and active key identifier separately.
+
+Requirements:
+
+- Retain old keys during key rotation while encrypted records still depend on them.
+- Never silently replace existing keys.
+- Verify encryption/decryption compatibility.
+- Document key IDs and version transitions.
+- Restrict access to the CS-SCME runtime identity.
+
+5.5 Backup encryption
+
+Configure an independent backup encryption key.
+
+Do not depend on an implicit fallback to "CONTROL_PLANE_SECRET".
+
+Ensure only the authorized backup/restore identity can access the key.
+
+If the repository does not yet have a production backup worker or documented backup workflow, record this as a prerequisite and do not create an unused secret merely to populate the inventory.
+
+6. PHASE 3 — GOOGLE CLOUD KMS RESOURCES
+
+Cloud KMS key material must remain inside Cloud KMS.
+
+Do not export private key material into Secret Manager.
+
+Inspect the existing repository references and GCP resources before creating anything.
+
+6.1 CS-SCME envelope-encryption key
+
+Expected configuration:
+
+- Project: "curious-subject-477114-e4"
+- Region: "europe-west1"
+- Key ring: "curriculum-scme-ring"
+- CryptoKey: "curriculum-scme-master-key"
+
+Expected environment variable:
+
+"SCME_KMS_KEY_RESOURCE"
+
+Verify:
+
+- Key purpose and algorithm.
+- Key version status.
+- Rotation policy.
+- Encryption/decryption access.
+- Runtime identity permissions.
+- Audit logging.
+
+6.2 Audit signing key
+
+Expected configuration:
+
+- Key ring: "curriculum-audit-signing"
+- CryptoKey: "central-audit-ledger-signer"
+- Algorithm: "EC_SIGN_P256_SHA256"
+
+Expected configuration variables:
+
+"AUDIT_SIGNING_KMS_KEY_RESOURCE"
+
+"AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION"
+
+Verify:
+
+- Key exists and is enabled.
+- Correct signing purpose.
+- Approved signing identity.
+- Verification behavior.
+- Rotation/version management.
+- Audit log visibility.
+
+6.3 Legacy audit-chain secret
+
+Inspect "AUDIT_CHAIN_SECRET" and "curriculum-audit-chain-secret".
+
+Determine whether historical audit records still require the legacy secret for verification.
+
+Do not generate a new legacy secret merely because an old manifest references it.
+
+Do not break historical audit verification.
+
+Use KMS-backed signing for new audit records according to the approved audit governance implementation.
+
+6.4 KMS IAM
+
+Grant only the required cryptographic operations to the correct service identities.
+
+Do not grant broad project-wide KMS administrator or cryptographic roles to application runtimes.
+
+Verify each binding at the relevant key scope.
+
+7. PHASE 4 — INTERNAL SERVICE AND PROVISIONING CREDENTIALS
+
+Inspect the actual implementation of:
+
+- Provisioning Orchestrator.
+- Tenant/Feature Provisioning.
+- School Provisioning Repository.
+- CFIPRE.
+- CS-IIME.
+- CS-SCME.
+- CS-TAME.
+- PIAM.
+- Existing internal service authentication.
+
+Determine which internal workflows require static credentials and which already use Google service-account identity tokens, Central IAM or another established authentication mechanism.
+
+Evaluate these candidate secrets only where the current implementation requires them:
+
+Secret| Proposed Secret Manager resource
+"TENANT_PROVISIONER_CONTRACT_SIGNING_KEY"| "curriculum-tenant-provisioner-contract-key"
+"CSIIME_WORKER_AUTH_SECRET"| "curriculum-csiime-worker-auth-secret"
+"CSIIME_PIAM_SIGNING_SECRET"| "curriculum-csiime-piam-signing-secret"
+"CSIIME_PIAM_API_TOKEN"| "curriculum-csiime-piam-api-token"
+"TRANSPORT_TELEMETRY_HMAC_SECRET"| "curriculum-transport-telemetry-hmac"
+
+Do not create any candidate secret without establishing its actual consumer.
+
+Prefer service-account authentication and short-lived identity tokens where already supported.
+
+Do not introduce a new global "INTERNAL_SERVICE_KEY".
+
+Do not create static credentials for a service that already authenticates securely through its approved Google runtime identity.
+
+Preserve the existing CS-IIME and PIAM security boundaries.
+
+8. PHASE 5 — SECRET DESTINATION AND SERVICE-IDENTITY MAPPING
+
+Verify the actual deployed Cloud Run services and runtime identities before granting access.
+
+Use the following as the intended distribution model, subject to repository and deployed-service verification.
+
+A. Unified Backend
+
+Runtime identity:
+
+"backend-runtime"
+
+Potential secrets:
+
+- "curriculum-postgres-runtime-url"
+- "curriculum-control-plane-secret"
+- "curriculum-platform-admin-credentials"
+- "curriculum-google-oidc-client-id"
+- "curriculum-google-oidc-client-secret"
+
+Only mount secrets actually consumed by the service.
+
+B. CS-SCME
+
+Runtime identity:
+
+"scme-runtime"
+
+Potential secrets:
+
+- "curriculum-postgres-runtime-url"
+- "curriculum-scme-storage-vault-keys"
+- "curriculum-scme-storage-vault-active-key-id"
+
+KMS operations must use the approved KMS identity permissions.
+
+Determine whether "CONTROL_PLANE_SECRET" is genuinely required by the current CS-SCME implementation before granting it.
+
+C. Migration and provisioning execution
+
+Use the dedicated authorized migration/provisioning identity.
+
+Potential access:
+
+- "curriculum-postgres-migration-url"
+- Other narrowly required provisioning credentials.
+
+Do not grant migration URL access to ordinary application runtime identities.
+
+D. Backup/restore worker
+
+Only the authorized backup/restore worker may receive:
+
+- "curriculum-backup-encryption-key"
+
+E. Curriculum Server frontend
+
+"curriculum-server" must not receive database credentials, migration credentials, OAuth client secrets or privileged platform credentials unless a specific server-side implementation proves that a secret is required.
+
+F. Curriculum Flow frontend
+
+"curriculum-flow" must not receive database credentials, migration credentials or OAuth client secrets.
+
+Its browser-facing configuration must contain no privileged secret values.
+
+G. School instances
+
+Do not distribute central database migration credentials or central platform administrator credentials to school instances.
+
+Preserve the approved tenant isolation and school-instance provisioning model.
+
+9. PHASE 6 — GCP SECRET MANAGER IAM AND ACCESS GOVERNANCE
+
+Use the existing runtime identities wherever they are confirmed to be correct.
+
+Before changing IAM:
+
+1. Read the current identity assignment.
+2. Read current bindings.
+3. Identify the exact secret or key.
+4. Identify the exact principal.
+5. Identify the exact required permission.
+6. Identify whether the grant is temporary or permanent.
+7. Record the reason.
+8. Verify the result after the change.
+
+Apply secret-level access grants wherever possible.
+
+The intended access model is:
+
+Principal| Secret access
+"backend-runtime"| Only backend-required secrets
+"scme-runtime"| Only CS-SCME-required secrets
+Migration execution identity| Migration URL and explicitly required migration credentials
+Backup/restore identity| Backup encryption key
+Frontend runtime identities| No privileged database or migration secrets
+
+Do not:
+
+- Grant Secret Manager access to all project secrets at project level merely for convenience.
+- Grant "roles/secretmanager.admin" to application runtimes.
+- Grant migration secret access to the backend runtime unless a proven migration workflow requires it.
+- Grant KMS administration permissions to ordinary application runtimes.
+- Change service identities to avoid configuring precise IAM.
+- Use user credentials as production service identities.
+
+Verify secret access through actual service identities or approved impersonation tests.
+
+Verify that unauthorized identities are denied access.
+
+Record every IAM change and its scope.
+
+10. PHASE 7 — SECRET VERSIONING, ROTATION AND RECOVERY
+
+For every production secret, document:
+
+- Secret resource name.
+- Owning subsystem.
+- Secret version.
+- Creation date.
+- Consuming identity.
+- Rotation policy.
+- Rotation procedure.
+- Rollback procedure.
+- Revocation procedure.
+- Data compatibility considerations.
+
+Implement safe rotation where the existing application supports it.
+
+For encryption keys, retain previous keys while historical encrypted data requires them.
+
+For database credentials:
+
+- Create replacement credentials before revoking old credentials.
+- Verify new connections.
+- Confirm application readiness.
+- Revoke old credentials only after successful transition and explicit approval.
+
+Do not rotate a live production credential blindly.
+
+Do not delete old secret versions needed for recovery.
+
+Do not reveal secret values in the final report.
+
+11. PHASE 8 — PRODUCTION CONFIGURATION AND SECRET-CONSUMPTION VALIDATION
+
+Inspect all Cloud Run deployment manifests and compare them with the final secret register.
+
+Verify:
+
+- Correct secret names.
+- Correct environment variable mappings.
+- Correct version references.
+- Correct service identities.
+- Correct service-level secret access.
+- No migration URL in runtime manifests.
+- No privileged secret in frontend manifests.
+- No plaintext secret in source code.
+- No secret embedded in frontend build artifacts.
+- No secrets in logs or error messages.
+- No accidental environment-variable fallback to insecure defaults.
+
+Validate the Supabase runtime connection profile:
+
+- "DATABASE_PROVIDER=supabase_postgres"
+- "DATABASE_POOL_MODE=supavisor_transaction"
+- Supavisor transaction-pooling endpoint.
+- Port "6543".
+- TLS verification enabled.
+- Correct connection-pool limits.
+
+Validate migration connection configuration separately.
+
+Do not assume that environment variables are correct merely because they exist in a manifest.
+
+12. PHASE 9 — LIVE DATABASE ACCEPTANCE GATE
+
+The earlier CS-SCME code remediation and sandbox test suites have passed, but live PostgreSQL/Supavisor acceptance remains outstanding.
+
+Stage 7 must not conceal this fact.
+
+Before authorizing production database activation, require the real acceptance suite to execute against an approved disposable PostgreSQL 16+ or Supabase environment.
+
+Required command:
+
+"POSTGRES_ACCEPTANCE=1 TEST_DATABASE_URL=... npm run test:postgres:acceptance"
+
+The actual connection must use a genuine PostgreSQL server.
+
+The Supavisor acceptance must use the real transaction-pooling endpoint and confirm actual pooling behavior.
+
+Verify:
+
+- Transactional outbox atomicity.
+- Actual concurrent "FOR UPDATE SKIP LOCKED" behavior.
+- Crash recovery.
+- Lease recovery.
+- Idempotency.
+- Retry and quarantine.
+- Real RLS and forced RLS.
+- Tenant isolation.
+- Transaction-local authorization context.
+- Connection reuse without tenant-context leakage.
+- Migration chain application.
+- Runtime/migration credential separation.
+
+A simulated PostgreSQL test does not satisfy this gate.
+
+Do not use production credentials for acceptance testing.
+
+If the disposable database is unavailable, record the exact blocker and retain the NOT READY status.
+
+13. PHASE 10 — THIRD-PARTY CREDENTIAL EXCLUSION
+
+Do not configure third-party credentials during this stage.
+
+Explicitly exclude:
+
+- Payment gateways.
+- SMS providers.
+- WhatsApp.
+- External email delivery providers.
+- Domain registrar API tokens.
+- External transport providers.
+- External tracking services.
+- External AI API keys.
+- External webhook signing credentials.
+
+The existing central messaging system and other integrations may remain in the application architecture, but their third-party production credentials are deferred to a separately approved integration-activation stage.
+
+Do not confuse the internal platform credentials in this task with third-party API credentials.
+
+14. PHASE 11 — FINAL SECRET INVENTORY AND DOCUMENTATION
+
+Create or update the authoritative repository document:
+
+"docs/infrastructure/PRODUCTION_SECRETS_AND_CREDENTIALS_REGISTER.md"
+
+It must contain:
+
+A. Complete inventory
+
+Field| Required information
+Secret/resource name| Exact resource identifier
+Environment variable| Exact application variable
+Classification| Secret, sensitive configuration, KMS resource or non-secret
+Purpose| Actual purpose
+Owning subsystem| Responsible component
+Consumer| Actual service or job
+Destination| Exact GCP Secret Manager or KMS resource
+Runtime identity| Authorized principal
+IAM scope| Exact secret/key scope
+Rotation| Approved rotation policy
+Status| Existing, created, verified, deferred or blocked
+
+B. Supabase database credentials
+
+Document:
+
+- Project reference.
+- Database version.
+- Database name.
+- Runtime role.
+- Migration role.
+- Runtime connection mode.
+- Migration connection mode.
+- TLS requirements.
+- Secret Manager destinations.
+- Connection-pool configuration.
+- Database plan and quota decisions.
+- Backup/PITR status.
+
+Never include actual connection strings, passwords or secret values.
+
+C. GCP Secret Manager inventory
+
+List every actual resource, version and service consumer.
+
+D. Cloud KMS inventory
+
+List key rings, CryptoKeys, key purposes, active versions and authorized identities.
+
+Never include private key material.
+
+E. IAM matrix
+
+Record every grant and its purpose.
+
+F. Deferred credentials
+
+Record all third-party credentials excluded from this stage.
+
+G. Outstanding production prerequisites
+
+Clearly identify any item that remains unverified or awaits human approval.
+
+Update the old Cloud SQL-oriented credentials register so it no longer misrepresents the approved Supabase architecture.
+
+15. CHANGE CONTROL AND EXECUTION RULES
+
+This task requires careful handling of production credentials.
+
+- Work on a dedicated branch for repository documentation or configuration changes.
+- Do not commit directly to "main".
+- Do not print secret values.
+- Do not store credentials in Git.
+- Do not use local ".env" files as the production secrets store.
+- Do not introduce unnecessary service-account keys.
+- Do not create long-lived user credentials for automation.
+- Do not provision Cloud SQL.
+- Do not alter production database schema.
+- Do not run production migrations.
+- Do not deploy application revisions.
+- Do not activate production traffic.
+- Do not create school tenants.
+- Do not perform irreversible credential rotation without approval.
+- Do not change runtime identities without evidence and explicit justification.
+- Do not create paid resources or select a paid Supabase plan without approval.
+- Do not create unnecessary third-party secrets.
+
+For any operation that creates a paid resource, changes a production credential, grants access, revokes access or modifies a production security boundary, present the exact proposed change and obtain human authorization before execution.
+
+Where a required external credential is unavailable, report the requirement instead of fabricating or substituting a value.
+
+16. FINAL ACCEPTANCE CRITERIA
+
+Stage 7 is complete only when the following are demonstrated:
+
+1. Complete production secrets inventory exists.
+2. Supabase runtime and migration credentials are separate.
+3. Runtime role is restricted.
+4. Migration role has the required privileges but is isolated from application runtime.
+5. No migration credential fallback remains.
+6. GCP Secret Manager contains the approved production secrets.
+7. Secret destinations match actual service consumers.
+8. Frontend services have no privileged secrets.
+9. CS-SCME encryption keys are configured and verified.
+10. Required KMS resources are configured and verified.
+11. Audit signing key governance is verified.
+12. Google SSO production credentials are correctly configured.
+13. IAM grants are least-privilege and verified.
+14. Secret rotation and recovery procedures are documented.
+15. Cloud Run manifests match the final secret register.
+16. No third-party integration credentials have been unnecessarily introduced.
+17. Live PostgreSQL/Supavisor acceptance has passed before production database activation.
+18. All outstanding production prerequisites are documented.
+
+17. FINAL READINESS VERDICT
+
+Return exactly one of these verdicts:
+
+READY FOR PRODUCTION SECRETS CONFIGURATION
+
+The inventory, architecture, resource destinations and security plan have been verified, but production credentials have not necessarily been populated.
+
+SECRETS CONFIGURED — DATABASE ACCEPTANCE OUTSTANDING
+
+The approved secrets and access controls have been configured and verified, but live PostgreSQL/Supavisor acceptance remains outstanding.
+
+CONDITIONALLY READY FOR PRODUCTION ACTIVATION
+
+Secrets, IAM, database acceptance and required application checks have passed, but explicitly identified external approvals or production prerequisites remain outstanding.
+
+READY FOR PRODUCTION ACTIVATION
+
+All required production secrets, Supabase credentials, KMS resources, IAM access, live database acceptance and operational prerequisites have been verified.
+
+NOT READY
+
+Any critical credential, access-control, database or security requirement is missing, incorrectly configured or unverified.
+
+Do not declare READY merely because secret resources exist.
+
+18. FINAL DELIVERABLE
+
+Provide a complete evidence-based Stage 7 report containing:
+
+1. Executive summary.
+2. Repository audit findings.
+3. Complete Supabase credentials register.
+4. Complete GCP Secret Manager inventory.
+5. Cloud KMS resource inventory.
+6. Service-to-secret destination matrix.
+7. Runtime identity and IAM verification matrix.
+8. Secret creation and verification results.
+9. Credential separation verification.
+10. Google SSO configuration results.
+11. Encryption and audit-signing verification.
+12. Rotation and recovery arrangements.
+13. PostgreSQL/Supavisor acceptance status.
+14. Third-party credentials deliberately deferred.
+15. Files changed and documentation updated.
+16. Outstanding approvals and blockers.
+17. Final readiness verdict.
+
+For every resource, distinguish clearly between:
+
+- Already existed and verified.
+- Newly created and verified.
+- Exists but not yet verified.
+- Not created because approval is required.
+- Not required by the current implementation.
+- Deferred to a future integration stage.
+
+Never report a resource as configured merely because a proposed resource name appears in a manifest.
+
+FINAL GOVERNING INSTRUCTION
+
+Stage 7 concludes the current infrastructure-readiness prompt series by establishing a controlled production credential foundation.
+
+The goal is not to populate every possible environment variable.
+
+The goal is to ensure that every production-relevant credential has:
+
+- A legitimate purpose.
+- An authoritative owner.
+- A secure destination.
+- A clearly identified consumer.
+- A least-privilege access policy.
+- A rotation and recovery process.
+- Verifiable evidence of correct configuration.
+
+Preserve the approved Supabase, Central IAM, CS-SCME, Cloud KMS and GCP Secret Manager architecture.
+
+Do not configure third-party credentials.
+
+Do not deploy production services or activate production traffic as part of this task.
+
+Do not bypass the outstanding live PostgreSQL/Supavisor acceptance gate.
+
+Complete the inventory, configure only approved resources, verify every destination and return the evidence-based final Stage 7 report.

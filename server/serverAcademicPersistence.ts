@@ -1,19 +1,24 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import { lazySingleton } from './lazySingleton';
-import { Textbook, QuestionItem, AssessmentBlueprint, CurriculumCoverageManifest, GenerationJob, TextbookChapter, TextbookSection } from '../src/types/textbookAndQuestionBank';
+import { Textbook, QuestionItem, AssessmentBlueprint, CurriculumCoverageManifest, GenerationJob } from '../src/types/textbookAndQuestionBank';
 import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
 import { ClassGrade } from '../src/types';
 import {
   assertDurablePersistenceAllowed,
   isProductionPersistenceMode
 } from './security/durablePersistenceGuard';
+import type { DatabasePool } from './db/postgres';
+import {
+  DurableEngineStateRepository,
+  type DurableStateScopeOptions
+} from './db/durableEngineStateRepository';
 
 const DEFAULT_ACADEMIC_BASE_DIR = path.join(process.cwd(), 'data', 'academic');
 
 export interface ServerAcademicPersistenceEngineOptions {
   baseDir?: string;
+  pool?: DatabasePool;
 }
 
 export interface AcademicUsageEvent {
@@ -23,7 +28,7 @@ export interface AcademicUsageEvent {
   action: 'AI_TOKEN_CONSUMPTION' | 'QUESTION_GENERATION' | 'TEXTBOOK_GENERATION' | 'STORAGE_ALLOCATION';
   quantity: number;
   timestamp: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface AcademicReviewRecord {
@@ -39,6 +44,15 @@ export interface AcademicReviewRecord {
 }
 
 export class ServerAcademicPersistenceEngine {
+  private static readonly ENGINE_NAME = 'server_academic_persistence_engine';
+  private static readonly KEY_TEXTBOOKS = 'textbooks';
+  private static readonly KEY_QUESTIONS = 'questions';
+  private static readonly KEY_BLUEPRINTS = 'blueprints';
+  private static readonly KEY_JOBS = 'jobs';
+  private static readonly KEY_COVERAGE = 'coverage_manifests';
+  private static readonly KEY_USAGE = 'entitlement_usage';
+  private static readonly KEY_REVIEWS = 'review_records';
+
   private static instance: ServerAcademicPersistenceEngine;
 
   private readonly academicBaseDir: string;
@@ -57,6 +71,9 @@ export class ServerAcademicPersistenceEngine {
   private coverageManifests: Map<string, CurriculumCoverageManifest> = new Map();
   private usageEvents: AcademicUsageEvent[] = [];
   private reviewRecords: AcademicReviewRecord[] = [];
+  private postgresRepository: DurableEngineStateRepository | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private lastDurableWriteError: Error | null = null;
 
   public constructor(options?: ServerAcademicPersistenceEngineOptions) {
     this.academicBaseDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_ACADEMIC_BASE_DIR;
@@ -68,7 +85,9 @@ export class ServerAcademicPersistenceEngine {
     this.usageFile = path.join(this.academicBaseDir, 'entitlement_usage.json');
     this.reviewsFile = path.join(this.academicBaseDir, 'reviews.json');
 
-    if (!isProductionPersistenceMode()) {
+    if (options?.pool) {
+      this.postgresRepository = new DurableEngineStateRepository(options.pool);
+    } else if (!isProductionPersistenceMode()) {
       this.ensureDirectory();
       this.loadPersistence();
     }
@@ -79,6 +98,120 @@ export class ServerAcademicPersistenceEngine {
       ServerAcademicPersistenceEngine.instance = new ServerAcademicPersistenceEngine();
     }
     return ServerAcademicPersistenceEngine.instance;
+  }
+
+  public attachPostgresPool(pool: DatabasePool): void {
+    this.postgresRepository = new DurableEngineStateRepository(pool);
+    this.lastDurableWriteError = null;
+  }
+
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+  }
+
+  public getStorageMode(): 'postgresql' | 'file_local_dev' {
+    return this.postgresRepository ? 'postgresql' : 'file_local_dev';
+  }
+
+  private buildSnapshotEntries(): Array<{ stateKey: string; payload: unknown }> {
+    return [
+      { stateKey: ServerAcademicPersistenceEngine.KEY_TEXTBOOKS, payload: Object.fromEntries(this.textbooks) },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_QUESTIONS, payload: Object.fromEntries(this.questions) },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_BLUEPRINTS, payload: Object.fromEntries(this.blueprints) },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_JOBS, payload: Object.fromEntries(this.jobs) },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_COVERAGE, payload: Object.fromEntries(this.coverageManifests) },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_USAGE, payload: this.usageEvents },
+      { stateKey: ServerAcademicPersistenceEngine.KEY_REVIEWS, payload: this.reviewRecords }
+    ];
+  }
+
+  public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
+    if (!this.postgresRepository) {
+      throw new Error('ServerAcademicPersistenceEngine PostgreSQL repository is not attached.');
+    }
+    const records = await this.postgresRepository.listStates<unknown>(
+      ServerAcademicPersistenceEngine.ENGINE_NAME,
+      options
+    );
+    if (records.length === 0) return false;
+
+    for (const rec of records) {
+      switch (rec.stateKey) {
+        case ServerAcademicPersistenceEngine.KEY_TEXTBOOKS:
+          if (rec.payload && typeof rec.payload === 'object') {
+            this.textbooks = new Map(Object.entries(rec.payload as Record<string, Textbook>));
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_QUESTIONS:
+          if (rec.payload && typeof rec.payload === 'object') {
+            this.questions = new Map(Object.entries(rec.payload as Record<string, QuestionItem>));
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_BLUEPRINTS:
+          if (rec.payload && typeof rec.payload === 'object') {
+            this.blueprints = new Map(Object.entries(rec.payload as Record<string, AssessmentBlueprint>));
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_JOBS:
+          if (rec.payload && typeof rec.payload === 'object') {
+            this.jobs = new Map(
+              Object.entries(rec.payload as Record<string, GenerationJob & { checkpoints?: string[]; resultId?: string }>)
+            );
+            for (const [, job] of this.jobs.entries()) {
+              if (job.status === 'running' || job.status === 'queued') {
+                job.status = 'paused';
+                job.errorDetails = 'Interrupted by server restart. Recovered for resumable execution.';
+              }
+            }
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_COVERAGE:
+          if (rec.payload && typeof rec.payload === 'object') {
+            this.coverageManifests = new Map(Object.entries(rec.payload as Record<string, CurriculumCoverageManifest>));
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_USAGE:
+          if (Array.isArray(rec.payload)) {
+            this.usageEvents = rec.payload as AcademicUsageEvent[];
+          }
+          break;
+        case ServerAcademicPersistenceEngine.KEY_REVIEWS:
+          if (Array.isArray(rec.payload)) {
+            this.reviewRecords = rec.payload as AcademicReviewRecord[];
+          }
+          break;
+      }
+    }
+    return true;
+  }
+
+  public async persistToPostgresNow(options?: DurableStateScopeOptions): Promise<void> {
+    if (!this.postgresRepository) {
+      throw new Error('ServerAcademicPersistenceEngine PostgreSQL repository is not attached.');
+    }
+    const entries = JSON.parse(JSON.stringify(this.buildSnapshotEntries())) as Array<{
+      stateKey: string;
+      payload: unknown;
+    }>;
+    await this.postgresRepository.saveSnapshotsAtomic(
+      ServerAcademicPersistenceEngine.ENGINE_NAME,
+      entries,
+      options
+    );
+  }
+
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
+    if (this.lastDurableWriteError) {
+      const err = this.lastDurableWriteError;
+      this.lastDurableWriteError = null;
+      throw err;
+    }
+  }
+
+  private assertPersistenceWritable(): void {
+    if (this.postgresRepository) return;
+    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
   }
 
   private ensureDirectory(): void {
@@ -104,7 +237,7 @@ export class ServerAcademicPersistenceEngine {
       if (fs.existsSync(this.jobsFile)) {
         const data = JSON.parse(fs.readFileSync(this.jobsFile, 'utf8'));
         this.jobs = new Map(Object.entries(data));
-        for (const [id, job] of this.jobs.entries()) {
+        for (const [, job] of this.jobs.entries()) {
           if (job.status === 'running' || job.status === 'queued') {
             job.status = 'paused';
             job.errorDetails = 'Interrupted by server restart. Recovered for resumable execution.';
@@ -131,7 +264,23 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public savePersistence(): void {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    if (this.postgresRepository) {
+      const repo = this.postgresRepository;
+      const entries = JSON.parse(JSON.stringify(this.buildSnapshotEntries())) as Array<{
+        stateKey: string;
+        payload: unknown;
+      }>;
+      this.pendingDurableWriteChain = this.pendingDurableWriteChain
+        .then(async () => {
+          await repo.saveSnapshotsAtomic(ServerAcademicPersistenceEngine.ENGINE_NAME, entries);
+        })
+        .catch(err => {
+          this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
+        });
+      return;
+    }
+
+    this.assertPersistenceWritable();
     try {
       this.ensureDirectory();
       fs.writeFileSync(this.textbooksFile, JSON.stringify(Object.fromEntries(this.textbooks), null, 2), { mode: 0o600 });
@@ -249,7 +398,7 @@ export class ServerAcademicPersistenceEngine {
   // --- Textbook & Curriculum Coverage ---
   public getTextbooks(classGrade?: ClassGrade, subjectId?: string): Textbook[] {
     let list = Array.from(this.textbooks.values());
-    if (classGrade && classGrade !== ('all' as any)) {
+    if (classGrade && (classGrade as string) !== 'all') {
       list = list.filter(t => t.classGrade === classGrade);
     }
     if (subjectId) {
@@ -263,7 +412,7 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public saveTextbook(textbook: Textbook): Textbook {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    this.assertPersistenceWritable();
     this.textbooks.set(textbook.id, textbook);
     this.calculateTruthfulCoverage(textbook);
     this.savePersistence();
@@ -321,12 +470,12 @@ export class ServerAcademicPersistenceEngine {
   public getQuestions(subjectId?: string, classGrade?: ClassGrade): QuestionItem[] {
     let list = Array.from(this.questions.values());
     if (subjectId) list = list.filter(q => q.subjectId === subjectId);
-    if (classGrade && classGrade !== ('all' as any)) list = list.filter(q => q.classGrade === classGrade);
+    if (classGrade && (classGrade as string) !== 'all') list = list.filter(q => q.classGrade === classGrade);
     return list;
   }
 
   public saveQuestion(question: QuestionItem): QuestionItem {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    this.assertPersistenceWritable();
     this.questions.set(question.id, question);
     this.savePersistence();
     return question;
@@ -334,7 +483,7 @@ export class ServerAcademicPersistenceEngine {
 
   // --- Generation Jobs & Resumable Checkpoints ---
   public createJob(jobData: Partial<GenerationJob> & { checkpoints?: string[]; resultId?: string }): GenerationJob & { checkpoints?: string[]; resultId?: string } {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    this.assertPersistenceWritable();
     const jobId = `job-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const job = {
       id: jobId,
@@ -360,7 +509,7 @@ export class ServerAcademicPersistenceEngine {
   }
 
   public updateJobProgress(jobId: string, progressPercent: number, currentStep: string, status?: GenerationJob['status'], resultId?: string): (GenerationJob & { checkpoints?: string[]; resultId?: string }) | undefined {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    this.assertPersistenceWritable();
     const job = this.jobs.get(jobId);
     if (!job) return undefined;
     job.progressPercent = progressPercent;
@@ -378,8 +527,8 @@ export class ServerAcademicPersistenceEngine {
   }
 
   // --- Entitlement & Usage Accounting ---
-  public recordUsage(tenantId: string, userId: string, action: AcademicUsageEvent['action'], quantity: number, metadata?: Record<string, any>): void {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+  public recordUsage(tenantId: string, userId: string, action: AcademicUsageEvent['action'], quantity: number, metadata?: Record<string, unknown>): void {
+    this.assertPersistenceWritable();
     const event: AcademicUsageEvent = {
       eventId: `ev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       tenantId,
@@ -401,7 +550,7 @@ export class ServerAcademicPersistenceEngine {
 
   // --- Human Quality Control Review Records ---
   public addReviewRecord(record: Omit<AcademicReviewRecord, 'recordId' | 'timestamp'>): AcademicReviewRecord {
-    assertDurablePersistenceAllowed('ServerAcademicPersistenceEngine', this.academicBaseDir);
+    this.assertPersistenceWritable();
     const fullRecord: AcademicReviewRecord = {
       recordId: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toISOString(),

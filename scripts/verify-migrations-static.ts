@@ -10,7 +10,7 @@ async function main() {
   }
 
   const migrations = await discoverMigrations(migrationsDir);
-  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81, 82];
+  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81, 82, 83];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
   if (missing.length > 0) {

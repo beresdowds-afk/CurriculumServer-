@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import { assertDurablePersistenceAllowed } from '../security/durablePersistenceGuard';
+import {
+  assertDurablePersistenceAllowed,
+  isProductionPersistenceMode
+} from '../security/durablePersistenceGuard';
+import type { DatabasePool } from '../db/postgres';
+import {
+  DurableEngineStateRepository,
+  type DurableStateScopeOptions
+} from '../db/durableEngineStateRepository';
 import {
   createPaymentReference,
   evaluateLivePaymentReadiness,
@@ -565,20 +573,92 @@ export class BillingRemediationError extends Error {
 }
 
 export class BillingRemediationEngine {
+  private static readonly ENGINE_NAME = 'billing_remediation_engine';
+  private static readonly STATE_KEY = 'ledger_snapshot';
+
   private state: PersistedRemediationState;
   private readonly persistencePath: string | null;
   private readonly gateway: PaymentProviderGateway;
+  private postgresRepository: DurableEngineStateRepository | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private lastDurableWriteError: Error | null = null;
+  private stateVersion = 0;
 
   constructor(options?: {
     persistencePath?: string | null;
     gateway?: PaymentProviderGateway;
+    pool?: DatabasePool;
   }) {
     this.persistencePath =
       options?.persistencePath === undefined
         ? path.join(process.cwd(), 'data', 'billing_remediation_ledger.json')
         : options.persistencePath;
     this.gateway = options?.gateway ?? defaultPaymentProviderGateway;
+    if (options?.pool) {
+      this.postgresRepository = new DurableEngineStateRepository(options.pool);
+    }
     this.state = this.loadState();
+  }
+
+  public attachPostgresPool(pool: DatabasePool): void {
+    this.postgresRepository = new DurableEngineStateRepository(pool);
+    this.lastDurableWriteError = null;
+  }
+
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+  }
+
+  public getStorageMode(): 'postgresql' | 'file_local_dev' | 'memory_ephemeral' {
+    if (this.postgresRepository) return 'postgresql';
+    return this.persistencePath ? 'file_local_dev' : 'memory_ephemeral';
+  }
+
+  public getStateVersion(): number {
+    return this.stateVersion;
+  }
+
+  public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
+    if (!this.postgresRepository) {
+      throw new Error('BillingRemediationEngine PostgreSQL repository is not attached.');
+    }
+    const record = await this.postgresRepository.readState<Partial<PersistedRemediationState>>(
+      BillingRemediationEngine.ENGINE_NAME,
+      BillingRemediationEngine.STATE_KEY,
+      options
+    );
+    if (!record || !record.payload) {
+      return false;
+    }
+    this.state = { ...this.emptyState(), ...record.payload };
+    this.stateVersion = record.version;
+    return true;
+  }
+
+  public async persistToPostgresNow(
+    options?: DurableStateScopeOptions & { expectedVersion?: number }
+  ): Promise<number> {
+    if (!this.postgresRepository) {
+      throw new Error('BillingRemediationEngine PostgreSQL repository is not attached.');
+    }
+    const snapshot = JSON.parse(JSON.stringify(this.state)) as PersistedRemediationState;
+    const saved = await this.postgresRepository.upsertSnapshot(
+      BillingRemediationEngine.ENGINE_NAME,
+      BillingRemediationEngine.STATE_KEY,
+      snapshot,
+      options
+    );
+    this.stateVersion = saved.version;
+    return saved.version;
+  }
+
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
+    if (this.lastDurableWriteError) {
+      const err = this.lastDurableWriteError;
+      this.lastDurableWriteError = null;
+      throw err;
+    }
   }
 
   private emptyState(): PersistedRemediationState {
@@ -604,7 +684,9 @@ export class BillingRemediationEngine {
   }
 
   private loadState(): PersistedRemediationState {
-    if (!this.persistencePath) return this.emptyState();
+    if (this.postgresRepository || isProductionPersistenceMode() || !this.persistencePath) {
+      return this.emptyState();
+    }
     try {
       if (fs.existsSync(this.persistencePath)) {
         const raw = JSON.parse(fs.readFileSync(this.persistencePath, 'utf8'));
@@ -617,11 +699,30 @@ export class BillingRemediationEngine {
   }
 
   private assertPersistenceWritable(): void {
+    if (this.postgresRepository) return;
     if (!this.persistencePath) return;
     assertDurablePersistenceAllowed('BillingRemediationEngine', this.persistencePath);
   }
 
   private persistState(): void {
+    if (this.postgresRepository) {
+      const repo = this.postgresRepository;
+      const snapshot = JSON.parse(JSON.stringify(this.state)) as PersistedRemediationState;
+      this.pendingDurableWriteChain = this.pendingDurableWriteChain
+        .then(async () => {
+          const saved = await repo.upsertSnapshot(
+            BillingRemediationEngine.ENGINE_NAME,
+            BillingRemediationEngine.STATE_KEY,
+            snapshot
+          );
+          this.stateVersion = saved.version;
+        })
+        .catch(err => {
+          this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
+        });
+      return;
+    }
+
     if (!this.persistencePath) return;
     assertDurablePersistenceAllowed('BillingRemediationEngine', this.persistencePath);
     fs.mkdirSync(path.dirname(this.persistencePath), { recursive: true });

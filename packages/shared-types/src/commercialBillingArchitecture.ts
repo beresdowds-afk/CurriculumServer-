@@ -21,6 +21,7 @@ export type SubscriptionPaymentSchedule =
   | 'monthly_instalments_4_per_term';
 
 export type PriceBookItemCategory =
+  | 'subscription_plan'
   | 'software_acquisition'
   | 'lease_to_own'
   | 'application_suite'
@@ -35,8 +36,11 @@ export type PriceBookItemCategory =
 
 export type PriceApprovalStatus =
   | 'DRAFT — PENDING FINANCE SIGN-OFF'
+  | 'PENDING APPROVAL'
   | 'APPROVED'
   | 'PUBLISHED'
+  | 'REJECTED'
+  | 'SUPERSEDED'
   | 'ARCHIVED';
 
 export type BillingModelKind =
@@ -77,7 +81,15 @@ export type PriceBookVersionStatus =
   | 'pending_approval'
   | 'approved'
   | 'published'
+  | 'rejected'
+  | 'superseded'
   | 'archived';
+
+export type PublicCommercialBillingCycle =
+  | 'monthly'
+  | 'yearly'
+  | 'three_terms'
+  | 'lease_to_own';
 
 export interface PriceBookItem {
   id: string;
@@ -94,12 +106,14 @@ export interface PriceBookItem {
   billingFrequency: BillingFrequencyKind;
   /** Primary price in NGN major units (or minor via * 100 on wire/DB). */
   amountNgn: number;
+  monthlyPriceNgn?: number;
   firstSuiteMinNgn?: number;
   additionalSuiteNgn?: number;
   threeTermPriceNgn?: number;
   annualPriceNgn?: number;
   oneTimeAcquisitionNgn?: number;
   leaseToOwnPriceNgn?: number;
+  leaseToOwnMonthlyNgn?: number;
   leaseDepositPercent?: number;
   leaseDurationMonths?: number;
   estimatedProviderCostNgn: number;
@@ -232,10 +246,13 @@ export interface PriceChangeAuditEntry {
     | 'version_created'
     | 'approval_submitted'
     | 'version_approved'
+    | 'version_rejected'
     | 'version_published'
+    | 'version_superseded'
     | 'tax_rule_updated'
     | 'tax_rule_approved'
     | 'discount_updated'
+    | 'promo_deleted'
     | 'calendar_updated'
     | 'overage_policy_updated';
   actorId: string;
@@ -262,8 +279,18 @@ export interface AuthoritativePriceBook {
   effectiveTo?: string;
   changeReason: string;
   createdBy: string;
+  submittedBy?: string;
+  submittedAt?: string;
   approvedBy?: string;
+  approvedAt?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+  publishedBy?: string;
   publishedAt?: string;
+  supersededAt?: string;
+  supersededByVersionId?: string;
+  parentVersionId?: string;
   items: PriceBookItem[];
   multiSuiteDiscounts: MultiSuiteDiscountRule[];
   academicCalendar: AcademicBillingCalendar;
@@ -271,6 +298,149 @@ export interface AuthoritativePriceBook {
   studentCapacityTiers: StudentCapacityTier[];
   studentOveragePolicy: StudentOveragePolicyConfig;
   promoOffers: CommercialPromoOffer[];
+}
+
+export interface PublicCommercialPlan {
+  planId: string;
+  serviceId: string;
+  tierKey: 'starter' | 'pro' | 'enterprise' | 'lease_to_own' | 'custom';
+  name: string;
+  tagline: string;
+  description: string;
+  badgeText?: string;
+  isPopular?: boolean;
+  isFeatured?: boolean;
+  currency: string;
+  isCustomQuote: boolean;
+  customPriceCaption?: string;
+  studentCapacity: number;
+  facultyLimit?: number;
+  studentCapacityLabel: string;
+  storageLimitMb: number;
+  trialDays: number;
+  includedSuites: CanonicalSuiteId[];
+  features: string[];
+  ctaLabel: string;
+  sortOrder: number;
+  pricing: {
+    monthlyNgn: number | null;
+    yearlyNgn: number | null;
+    yearlyMonthlyEquivalentNgn: number | null;
+    threeTermNgn: number | null;
+    leaseToOwnMonthlyNgn: number | null;
+    leaseToOwnTotalNgn: number | null;
+    leaseToOwnDurationMonths: number | null;
+    leaseDepositPercent: number | null;
+    oneTimeAcquisitionNgn: number | null;
+  };
+}
+
+export interface PublicCommercialCatalogItem {
+  serviceId: string;
+  itemCategory: PriceBookItemCategory;
+  canonicalSuiteId?: CanonicalSuiteId;
+  canonicalFeatureId?: string;
+  parentSuiteId?: CanonicalSuiteId;
+  displayName: string;
+  description: string;
+  currency: string;
+  billingModel: BillingModelKind;
+  billingUnit: string;
+  billingFrequency: BillingFrequencyKind;
+  amountNgn: number;
+  monthlyPriceNgn?: number;
+  threeTermPriceNgn?: number;
+  annualPriceNgn?: number;
+  oneTimeAcquisitionNgn?: number;
+  leaseToOwnPriceNgn?: number;
+  leaseToOwnMonthlyNgn?: number;
+  leaseDepositPercent?: number;
+  leaseDurationMonths?: number;
+  taxClassification: TaxTreatmentKind;
+  annualDiscountEligible: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PublicCommercialPromoSummary {
+  code: string;
+  title: string;
+  description: string;
+  discountType: 'percentage' | 'fixed_ngn';
+  discountValue: number;
+  minOrderNgn: number;
+  maxDiscountNgn?: number;
+  effectiveFrom: string;
+  effectiveTo?: string;
+}
+
+export interface PublicCommercialCatalog {
+  available: boolean;
+  unavailableReason?: string;
+  priceBookVersionId: string | null;
+  versionCode: string | null;
+  marketCode: string;
+  currency: string;
+  status: 'published' | 'unpublished';
+  publishedAt: string | null;
+  effectiveFrom: string | null;
+  annualDiscountPercent: number;
+  monthlyInstalmentSurchargePercent: number;
+  termsPerAcademicYear: number;
+  monthlyInstalmentsPerTerm: number;
+  taxDisplayMode: 'tax_exclusive' | 'tax_inclusive';
+  standardVatRatePercent: number;
+  publicPlans: PublicCommercialPlan[];
+  applicationSuites: PublicCommercialCatalogItem[];
+  optionalFeatures: PublicCommercialCatalogItem[];
+  domainServices: PublicCommercialCatalogItem[];
+  activePromos: PublicCommercialPromoSummary[];
+  studentCapacityTiers: Array<{
+    tierCode: string;
+    tierName: string;
+    minStudents: number;
+    maxStudents: number | null;
+    isCustomEnterprise: boolean;
+    threeTermSurchargeNgn: number;
+    sortOrder: number;
+  }>;
+}
+
+export interface PublicPlanSelectionPayload {
+  planId: string;
+  serviceId: string;
+  planName: string;
+  tierKey: PublicCommercialPlan['tierKey'];
+  billingCycle: PublicCommercialBillingCycle;
+  priceBookVersionId: string;
+  versionCode: string;
+  currency: string;
+  quotedAmountNgn: number | null;
+  isCustomQuote: boolean;
+  includedSuites: CanonicalSuiteId[];
+}
+
+export interface PriceBookVersionSummary {
+  id: string;
+  versionCode: string;
+  marketCode: string;
+  currency: string;
+  status: PriceBookVersionStatus;
+  itemCount: number;
+  effectiveFrom: string;
+  createdBy: string;
+  submittedBy?: string;
+  submittedAt?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+  publishedBy?: string;
+  publishedAt?: string;
+  supersededAt?: string;
+  supersededByVersionId?: string;
+  parentVersionId?: string;
+  changeReason: string;
 }
 
 export interface CommercialQuoteRequest {

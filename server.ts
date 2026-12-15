@@ -70,8 +70,20 @@ import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
 import { createHomepageRouter } from './server/homepageRoutes';
 import { createCommercialRouter } from './server/commercial/commercialRoutes';
-import { createScmeRouter, ScmeService } from './server/scme';
+import {
+  createFailClosedUnconfiguredScmeRouter,
+  createScmeBackendProxyRouter,
+  createScmeRouter,
+  resolveUnifiedBackendScmeMode,
+  ScmeService
+} from './server/scme';
 import { proxyBillingPaymentsRequest } from './server/billingPaymentsProxy';
+import {
+  expressGlobalErrorHandler,
+  handleRouteError,
+  isDurablePersistenceUnavailableError,
+  sendDurablePersistenceUnavailable
+} from './server/security/httpErrorMapper';
 import type { SchoolProvisioningConfirmation, SchoolProvisioningRequest } from './packages/shared-types/src/apiContracts';
 import { postgresRuntime, DatabaseFailure } from './server/db/postgres';
 import { ControlPlaneRepository } from './server/db/controlPlaneRepository';
@@ -193,17 +205,47 @@ import {
   AuditSigningGovernanceError,
   AuditSigningKeyGovernanceService
 } from './server/security/auditSigningKeyGovernance';
+import { getCommercialPlatformEngine } from './server/commercial/commercialPlatformEngine';
+import { getBillingRemediationEngine } from './server/billing/billingRemediationEngine';
+import { getPaygServiceBillingEngine } from './server/billing/paygServiceBillingEngine';
 
 dotenv.config();
 
 // Dedicated Cloud KMS Audit Signing Key Governance (decoupled from CONTROL_PLANE_SECRET)
 const auditSigningKeyGovernance = new AuditSigningKeyGovernanceService();
 
-// Connect durable cryptographic server audit ledger backend
+// Connect durable PostgreSQL backends for all 7 core server engines
 if (postgresRuntime.configured) {
   const pool = postgresRuntime.getPool();
   auditSigningKeyGovernance.attachPostgresPool(pool);
   serverAuditLedger.attachPostgresPool(pool, { keyGovernance: auditSigningKeyGovernance });
+
+  const commercialEngine = getCommercialPlatformEngine();
+  const billingRemediationEngine = getBillingRemediationEngine();
+  const paygBillingEngine = getPaygServiceBillingEngine();
+  commercialEngine.attachPostgresPool(pool);
+  billingRemediationEngine.attachPostgresPool(pool);
+  paygBillingEngine.attachPostgresPool(pool);
+  productionHardeningEngine.attachPostgresPool(pool);
+  instanceLifecycleManager.attachPostgresPool(pool);
+  serverAcademicEngine.attachPostgresPool(pool);
+
+  // Hydrate persisted PostgreSQL engine state asynchronously at startup
+  void Promise.allSettled([
+    commercialEngine.hydrateFromPostgres(),
+    billingRemediationEngine.hydrateFromPostgres(),
+    paygBillingEngine.hydrateFromPostgres(),
+    productionHardeningEngine.hydrateFromPostgres(),
+    instanceLifecycleManager.hydrateFromPostgres(),
+    serverAcademicEngine.hydrateFromPostgres()
+  ]).then(results => {
+    const failed = results.filter(r => r.status === 'rejected');
+    if (failed.length > 0) {
+      console.error(
+        `[DurablePersistence] Startup PostgreSQL hydration encountered ${failed.length} error(s); engines remain bound to PostgreSQL without ephemeral fallback.`
+      );
+    }
+  });
 } else {
   serverAuditLedger.attachKeyGovernance(auditSigningKeyGovernance);
 }
@@ -212,6 +254,18 @@ TamperEvidentAuditService.setServerBackend(serverAuditLedger);
 const app = express();
 app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
+const requireTrustedTenantContext = (req: Request): VerifiedTenantPrincipal => {
+  if (!req.trustedTenantContext) {
+    throw new Error('Verified tenant security context is required.');
+  }
+  return req.trustedTenantContext;
+};
+const requireAuthorizedPrincipal = (req: Request): AuthorizedPrincipal => {
+  if (!req.authorizedPrincipal) {
+    throw new Error('Authorized security principal is required.');
+  }
+  return req.authorizedPrincipal;
+};
 const getCustomerOnboardingManager = () => CustomerOnboardingManager.getInstance();
 const getSchoolProvisioningRepository = () => new SchoolProvisioningRepository(postgresRuntime.getPool());
 const getSchoolAdministrationRepository = () => new SchoolAdministrationRepository(postgresRuntime.getPool());
@@ -326,7 +380,9 @@ app.get('/readyz', async (_req: Request, res: Response) => {
     postgresRuntime.configurationFailureKind,
     {
       providerProfile: postgresRuntime.getProviderProfile(),
-      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+      scmeHydrated: embeddedScmeService
+        ? embeddedScmeService.getInitializationReport().state === 'ready'
+        : scmeMode.mode === 'remote_proxy'
     }
   );
   const corsValid = corsCfg.invalidConfiguredOrigins.length === 0;
@@ -764,8 +820,8 @@ function requireSharedServiceAccess(
     authenticateSharedServiceCaller(req, res, () => {
       void (async () => {
         const applicationInstanceId = resolveApplicationInstanceId(req);
-        const tenant = req.trustedTenantContext;
-        const principal = req.authorizedPrincipal as AuthorizedPrincipal;
+        const tenant = requireTrustedTenantContext(req);
+        const principal = requireAuthorizedPrincipal(req);
         const callerKind = req.internalServiceIdentity
           ? 'internal_service'
           : 'tenant_user';
@@ -977,17 +1033,17 @@ app.use(
 );
 
 function buildGatewayCallerFromTenantReq(req: Request): AuthenticatedAiCaller {
-  const tenant = req.trustedTenantContext;
+  const tenant = requireTrustedTenantContext(req);
   const authPrincipal = req.authorizedPrincipal as AuthorizedPrincipal | undefined;
   const permissions = authPrincipal
     ? [...new Set(authPrincipal.grants.flatMap(g => g.permissions))]
     : [PERMISSIONS.questionBankManage, PERMISSIONS.aiAssessmentsGenerate];
   return {
     callerType: 'tenant_user',
-    userId: tenant?.userId || authPrincipal?.userId || 'school_staff',
-    email: tenant?.email || 'school_staff',
-    role: tenant?.role || authPrincipal?.roles?.[0] || 'staff',
-    tenantId: tenant?.tenantId || null,
+    userId: tenant.userId || authPrincipal?.userId || 'school_staff',
+    email: tenant.email || 'school_staff',
+    role: tenant.role || authPrincipal?.roles?.[0] || 'staff',
+    tenantId: tenant.tenantId || null,
     applicationInstanceId: resolveApplicationInstanceId(req),
     verifiedPrincipal: tenant,
     authorizedPrincipal: authPrincipal,
@@ -1302,8 +1358,8 @@ app.post('/api/v1/curriculum/sources', requireSuperAdmin, (req: Request, res: Re
   try {
     const created = serverNerdcUpdateManager.registerSource(req.body);
     res.json({ success: true, source: created });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Failed to register source' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Failed to register source' });
   }
 });
 
@@ -1335,8 +1391,8 @@ app.post('/api/v1/curriculum/sources/:id/upload', requireSuperAdmin, (req: Reque
       message: 'Source evidence document preserved with cryptographic SHA-256 seal',
       evidence
     });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Ingestion failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Ingestion failed' });
   }
 });
 
@@ -1350,8 +1406,13 @@ app.get('/api/v1/curriculum/evidence/:id/verify', (req: Request, res: Response) 
   try {
     const result = serverNerdcUpdateManager.verifyDocumentIntegrity(req.params.id);
     res.json(result);
-  } catch (err: any) {
-    res.status(404).json({ error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, {
+      req,
+      fallbackStatus: 404,
+      fallbackCode: 'DOCUMENT_NOT_FOUND',
+      fallbackMessage: 'Evidence document not found.'
+    });
   }
 });
 
@@ -1380,8 +1441,8 @@ app.post('/api/v1/curriculum/changes/:id/review', requireSuperAdmin, (req: Reque
     });
 
     res.json({ success: true, change: reviewed });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Review failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Review failed' });
   }
 });
 
@@ -1408,8 +1469,8 @@ app.post('/api/v1/curriculum/versions/publish', requireSuperAdmin, (req: Request
     });
 
     res.json({ success: true, release });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Publication failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Publication failed' });
   }
 });
 
@@ -1430,8 +1491,8 @@ app.get('/api/v1/curriculum/impact-analysis', (req: Request, res: Response) => {
     });
 
     res.json(report);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Impact analysis failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 500, fallbackMessage: 'Impact analysis failed' });
   }
 });
 
@@ -1452,8 +1513,8 @@ app.post('/api/v1/curriculum/jobs/trigger', requireSuperAdmin, async (req: Reque
 
     const completed = await serverNerdcUpdateManager.executeJob(job.jobId);
     res.json({ success: true, job: completed });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Job failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Job failed' });
   }
 });
 
@@ -1461,8 +1522,8 @@ app.post('/api/v1/curriculum/jobs/:id/retry', requireSuperAdmin, async (req: Req
   try {
     const retried = await serverNerdcUpdateManager.retryJob(req.params.id);
     res.json({ success: true, job: retried });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Retry failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Retry failed' });
   }
 });
 
@@ -1479,8 +1540,8 @@ app.get('/api/v1/curriculum/update-drills', requireSuperAdmin, async (req: Reque
       timestamp: new Date().toISOString(),
       results: drillResults
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Drill execution failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 500, fallbackMessage: 'Drill execution failed' });
   }
 });
 
@@ -1519,8 +1580,8 @@ app.post('/api/v1/academic/reviews', requireSuperAdmin, (req: Request, res: Resp
       notes: notes || 'Verified against NERDC curriculum objectives.'
     });
     res.json({ success: true, review });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Review record creation failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Review record creation failed' });
   }
 });
 
@@ -1535,8 +1596,8 @@ app.get('/api/v1/academic/persistence-drills', requireSuperAdmin, async (req: Re
       timestamp: new Date().toISOString(),
       results: suiteResult.results
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Academic persistence drills failed' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 500, fallbackMessage: 'Academic persistence drills failed' });
   }
 });
 
@@ -1697,7 +1758,7 @@ async function handleLegacySchoolAssessmentRoute(
       tenant,
       schoolId,
       applicationInstanceId: instanceId,
-      userId: authorized.userId || tenant.userId,
+      userId: authorized.userId || tenant.userId || tenant.email || 'school_staff',
       role: authorized.roles?.[0] || tenant.role || 'teacher',
       permissions: scopedPermissions
     };
@@ -1914,11 +1975,12 @@ app.get('/api/v1/questions', (req: Request, res: Response) => {
 // 5. API v1 - Student Records (Tenant-Isolated)
 app.get('/api/v1/students', requireSchoolAuth, requireTrustedDatabaseIdentity, async (req: Request, res: Response) => {
   try {
+    const trustedTenant = requireTrustedTenantContext(req);
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
-    const data = await repository.listFlowStudents(req.trustedTenantContext);
+    const data = await repository.listFlowStudents(trustedTenant);
     res.json({
       version: 'v1',
-      tenantId: req.trustedTenantContext.tenantId,
+      tenantId: trustedTenant.tenantId,
       totalStudents: data.length,
       data
     });
@@ -3063,29 +3125,40 @@ app.get('/api/v1/control-plane/audit-ledger', requireSuperAdmin, async (req: Req
       ledgerIntegrity: integrity,
       records
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (isDurablePersistenceUnavailableError(err)) {
+      sendDurablePersistenceUnavailable(res, err, { req });
+      return;
+    }
     res.status(503).json({
+      success: false,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
       error: 'Durable audit ledger query failed.',
-      storageMode: serverAuditLedger.getStorageMode(),
-      detail: err instanceof Error ? err.message : 'Audit query failed'
+      storageMode: serverAuditLedger.getStorageMode()
     });
   }
 });
 
 // Verify cryptographic integrity of entire audit ledger
-app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, async (_req: Request, res: Response) => {
+app.get('/api/v1/control-plane/verify-ledger', requireSuperAdmin, async (req: Request, res: Response) => {
   try {
     const result = await serverAuditLedger.verifyLedgerIntegrityAsync();
     res.json({
       ...result,
       storageMode: serverAuditLedger.getStorageMode()
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (isDurablePersistenceUnavailableError(err)) {
+      sendDurablePersistenceUnavailable(res, err, { req });
+      return;
+    }
     res.status(503).json({
+      success: false,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
       isValid: false,
       totalRecords: 0,
       storageMode: serverAuditLedger.getStorageMode(),
-      reason: err instanceof Error ? err.message : 'Audit verification failed'
+      error: 'Durable audit verification failed.'
     });
   }
 });
@@ -3119,16 +3192,21 @@ app.get('/api/v1/control-plane/audit-ledger/export', requireSuperAdmin, async (r
       res.setHeader('Content-Disposition', `attachment; filename="curriculumserver_audit_${Date.now()}.json"`);
       res.send(exported);
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (isDurablePersistenceUnavailableError(err)) {
+      sendDurablePersistenceUnavailable(res, err, { req });
+      return;
+    }
     res.status(503).json({
-      error: 'Durable audit ledger export failed.',
-      detail: err instanceof Error ? err.message : 'Audit export failed'
+      success: false,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
+      error: 'Durable audit ledger export failed.'
     });
   }
 });
 
 // List signed periodic audit checkpoints
-app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, async (_req: Request, res: Response) => {
+app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, async (req: Request, res: Response) => {
   try {
     const checkpoints = await serverAuditLedger.getCheckpointsAsync();
     res.json({
@@ -3136,10 +3214,15 @@ app.get('/api/v1/control-plane/audit-ledger/checkpoints', requireSuperAdmin, asy
       totalCheckpoints: checkpoints.length,
       checkpoints
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (isDurablePersistenceUnavailableError(err)) {
+      sendDurablePersistenceUnavailable(res, err, { req });
+      return;
+    }
     res.status(503).json({
-      error: 'Durable audit checkpoint query failed.',
-      detail: err instanceof Error ? err.message : 'Checkpoint retrieval failed'
+      success: false,
+      code: 'DURABLE_PERSISTENCE_UNAVAILABLE',
+      error: 'Durable audit checkpoint query failed.'
     });
   }
 });
@@ -3593,12 +3676,14 @@ app.use(
 // PHASE A: TEACHER ACADEMIC PROGRESS AUTHORITY & EVIDENCE ROUTES
 // -------------------------------------------------------------
 function buildTeachingActorContext(req: Request) {
+  const tenant = requireTrustedTenantContext(req);
+  const authorizedPrincipal = requireAuthorizedPrincipal(req);
   return {
-    tenant: req.trustedTenantContext,
+    tenant,
     applicationInstanceId: resolveApplicationInstanceId(req),
-    authorizedPrincipal: req.authorizedPrincipal as AuthorizedPrincipal | undefined,
-    userId: req.trustedTenantContext?.userId,
-    role: req.trustedTenantContext?.role
+    authorizedPrincipal,
+    userId: tenant.userId || authorizedPrincipal.userId || tenant.email || 'school_staff',
+    role: tenant.role || authorizedPrincipal.roles?.[0] || 'teacher'
   };
 }
 
@@ -3720,7 +3805,7 @@ async function executeTaughtAssessmentGeneration(
       (gatewayResult.data.markingGuide || []).map(g => [Number(g.questionNumber), g])
     );
 
-    const createdQuestions = [];
+    const createdQuestions: Array<{ id: string }> = [];
     for (const q of gatewayResult.data.questions || []) {
       const guide = guideByNumber.get(Number(q.questionNumber));
       const rawType = String(q.questionType || 'objective').toLowerCase();
@@ -4453,7 +4538,9 @@ app.get('/api/v1/readyz', async (_req: Request, res: Response) => {
     postgresRuntime.configurationFailureKind,
     {
       providerProfile: postgresRuntime.getProviderProfile(),
-      scmeHydrated: scmeService.getInitializationReport().state === 'ready'
+      scmeHydrated: embeddedScmeService
+        ? embeddedScmeService.getInitializationReport().state === 'ready'
+        : scmeMode.mode === 'remote_proxy'
     }
   );
   const ready = readiness.ready && corsCfg.invalidConfiguredOrigins.length === 0;
@@ -4639,47 +4726,55 @@ app.post('/api/v1/server/tenants/provision', requireSuperAdmin, (req: Request, r
     return;
   }
 
-  const tenant = serverSchoolManager.provisionTenant({
-    schoolName,
-    subdomain,
-    state,
-    lga: lga || 'Metropolitan LGA',
-    businessModel: businessModel || 'yearly',
-    studentCapacity: studentCapacity || 1000,
-    principalName,
-    principalEmail,
-    principalPhone: principalPhone || '+234 800 000 0000',
-    enabledModules: enabledModules || ['teaching', 'assessment'],
-    storageStrategy,
-    databaseStrategy
-  });
+  try {
+    const tenant = serverSchoolManager.provisionTenant({
+      schoolName,
+      subdomain,
+      state,
+      lga: lga || 'Metropolitan LGA',
+      businessModel: businessModel || 'yearly',
+      studentCapacity: studentCapacity || 1000,
+      principalName,
+      principalEmail,
+      principalPhone: principalPhone || '+234 800 000 0000',
+      enabledModules: enabledModules || ['teaching', 'assessment'],
+      storageStrategy,
+      databaseStrategy
+    });
 
-  res.json({
-    success: true,
-    data: tenant,
-    correlationId: req.correlationId,
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.post('/api/v1/server/tenants/:id/toggle-status', requireSuperAdmin, (req: Request, res: Response) => {
-  const tenant = serverSchoolManager.toggleTenantStatus(req.params.id);
-  if (!tenant) {
-    res.status(404).json({
-      success: false,
-      error: `Tenant instance '${req.params.id}' not found`,
-      code: 'TENANT_NOT_FOUND',
+    res.json({
+      success: true,
+      data: tenant,
       correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
-    return;
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Tenant provisioning failed', includeTimestamp: true });
   }
-  res.json({
-    success: true,
-    data: tenant,
-    correlationId: req.correlationId,
-    timestamp: new Date().toISOString()
-  });
+});
+
+app.post('/api/v1/server/tenants/:id/toggle-status', requireSuperAdmin, (req: Request, res: Response) => {
+  try {
+    const tenant = serverSchoolManager.toggleTenantStatus(req.params.id);
+    if (!tenant) {
+      res.status(404).json({
+        success: false,
+        error: `Tenant instance '${req.params.id}' not found`,
+        code: 'TENANT_NOT_FOUND',
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      data: tenant,
+      correlationId: req.correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Failed to update tenant status', includeTimestamp: true });
+  }
 });
 
 app.get('/api/v1/server/applications', requireSuperAdmin, (req: Request, res: Response) => {
@@ -4747,12 +4842,14 @@ app.get('/api/v1/server/audit-logs', requireSuperAdmin, async (req: Request, res
       correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
-  } catch (err: any) {
-    res.status(503).json({
-      success: false,
-      error: err instanceof Error ? err.message : 'Durable audit log retrieval failed.',
-      correlationId: req.correlationId,
-      timestamp: new Date().toISOString()
+  } catch (err: unknown) {
+    handleRouteError(res, err, {
+      req,
+      fallbackStatus: 503,
+      fallbackCode: 'AUDIT_LOG_UNAVAILABLE',
+      fallbackMessage: 'Durable audit log retrieval failed.',
+      exposeClientErrorMessage: false,
+      includeTimestamp: true
     });
   }
 });
@@ -4786,9 +4883,76 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     return;
   }
 
+  // Enforce authoritative published price book authority whenever registration
+  // references a price book version or canonical published subscription plan.
+  const commercialEngine = getCommercialPlatformEngine();
+  const referencesPriceBookPlan =
+    Boolean(request.commercial.priceBookVersionId) ||
+    Boolean(request.commercial.serviceId) ||
+    request.commercial.planReference.startsWith('PLAN_') ||
+    request.commercial.planReference.startsWith('plan_');
+
+  if (referencesPriceBookPlan) {
+    const billingCycle =
+      request.commercial.commercialModel === 'annual'
+        ? 'yearly'
+        : request.commercial.commercialModel === 'lease_to_own'
+          ? 'lease_to_own'
+          : 'monthly';
+    try {
+      const resolved = commercialEngine.resolveAuthoritativePublicPlanSelection({
+        planId: request.commercial.planReference,
+        serviceId: request.commercial.serviceId,
+        billingCycle,
+        expectedPriceBookVersionId: request.commercial.priceBookVersionId,
+        clientSuppliedAmountNgn:
+          request.commercial.agreedAmountMinor !== undefined
+            ? request.commercial.agreedAmountMinor / 100
+            : undefined
+      });
+      request = {
+        ...request,
+        commercial: {
+          ...request.commercial,
+          planReference: resolved.plan.serviceId,
+          serviceId: resolved.plan.serviceId,
+          priceReference: resolved.versionCode,
+          priceBookVersionId: resolved.priceBookVersionId,
+          agreedAmountMinor:
+            resolved.authoritativeAmountNgn !== null
+              ? Math.round(resolved.authoritativeAmountNgn * 100)
+              : request.commercial.agreedAmountMinor
+        }
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Authoritative commercial price validation failed.';
+      const status = msg.startsWith('PRICE_BOOK_VERSION_CHANGED') || msg.startsWith('CLIENT_PRICE_TAMPERING_DETECTED')
+        ? 409
+        : msg.startsWith('NO_PUBLISHED_PRICE_BOOK')
+          ? 503
+          : 422;
+      const code = msg.startsWith('PRICE_BOOK_VERSION_CHANGED')
+        ? 'PRICE_BOOK_VERSION_CHANGED'
+        : msg.startsWith('CLIENT_PRICE_TAMPERING_DETECTED')
+          ? 'CLIENT_PRICE_TAMPERING_DETECTED'
+          : msg.startsWith('NO_PUBLISHED_PRICE_BOOK')
+            ? 'NO_PUBLISHED_PRICE_BOOK'
+            : 'COMMERCIAL_PRICE_VALIDATION_FAILED';
+      res.status(status).json({
+        success: false,
+        error: msg,
+        code,
+        requiresReconfirmation: code === 'PRICE_BOOK_VERSION_CHANGED',
+        correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+  }
+
   try {
-    const initiatedBy = req.tenantContext.email as string;
-    const principal = req.trustedTenantContext;
+    const initiatedBy = (req.tenantContext?.email || requireTrustedTenantContext(req).email || 'platform_admin') as string;
+    const principal = requireTrustedTenantContext(req);
     const repository = getSchoolProvisioningRepository();
     let record = await repository.provision(
       request,
@@ -4849,7 +5013,7 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
       try {
         const operation = await getSchoolProvisioningRepository().getProvisioningOperation(
           error.operationId,
-          req.trustedTenantContext
+          requireTrustedTenantContext(req)
         );
         res.status(503).json({
           success: false,
@@ -4889,7 +5053,7 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
 
 app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const principal = req.trustedTenantContext;
+    const principal = requireTrustedTenantContext(req);
     const operation = await getSchoolProvisioningRepository().getProvisioningOperation(req.params.instanceId, principal);
     if (!operation) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
@@ -4907,7 +5071,7 @@ app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmi
 });
 
 app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
-  const principal = req.trustedTenantContext;
+  const principal = requireTrustedTenantContext(req);
   const repository = getSchoolProvisioningRepository();
   try {
     let operation = await repository.getProvisioningOperation(req.params.operationId, principal);
@@ -4991,7 +5155,7 @@ app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
       passwordHash = await hashPassword(password);
     }
     const activated = await repository.activateAdministrator(
-      invitation.id, tokenHash, passwordHash, invitation.existing_password_hash
+      invitation.id, tokenHash, passwordHash, invitation.existing_password_hash ?? undefined
     );
     res.json({
       success: true,
@@ -5264,7 +5428,7 @@ app.get('/api/v1/schools/provision/:operationId/steps', requireProvisioningPlatf
   try {
     const steps = await getSchoolProvisioningRepository().getProvisioningWorkflowSteps(
       req.params.operationId,
-      req.trustedTenantContext
+      requireTrustedTenantContext(req)
     );
     res.json({
       success: true,
@@ -5332,6 +5496,16 @@ for (const serviceId of Object.keys(sharedServiceApiPaths) as CentralSharedServi
     (req: Request, res: Response) => {
       const operation = typeof req.body?.operation === 'string' ? req.body.operation : '';
       const decision = req.sharedServiceDecision;
+      if (!decision) {
+        res.status(503).json({
+          success: false,
+          code: 'SHARED_SERVICE_AUTHORIZATION_MISSING',
+          error: 'Shared service authorization decision is unavailable.',
+          correlationId: req.correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
       res.json({
         success: true,
         data: sharedServiceResponseDecision(serviceId, operation, decision),
@@ -5419,7 +5593,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listCountries(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listCountries(requireTrustedTenantContext(req), {
         search: req.query.search as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
@@ -5436,7 +5610,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listAuthorities(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listAuthorities(requireTrustedTenantContext(req), {
         countryId: req.query.countryId as string | undefined,
         search: req.query.search as string | undefined,
         page: parsePositiveInt(req.query.page),
@@ -5454,7 +5628,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.frameworks.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listFrameworks(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listFrameworks(requireTrustedTenantContext(req), {
         countryId: req.query.countryId as string | undefined,
         authorityId: req.query.authorityId as string | undefined,
         status: req.query.status as string | undefined,
@@ -5474,7 +5648,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listGrades(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listGrades(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         levelCode: req.query.levelCode as string | undefined,
         page: parsePositiveInt(req.query.page),
@@ -5492,7 +5666,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.versions.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listVersions(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listVersions(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         status: req.query.status as string | undefined,
         includeChangeHistory: req.query.includeHistory === 'true',
@@ -5511,7 +5685,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.subjects.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listSubjects(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listSubjects(requireTrustedTenantContext(req), {
         countryId: req.query.countryId as string | undefined,
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
@@ -5535,7 +5709,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const subject = await getCentralCurriculumService().retrieval.getSubjectDetail(req.trustedTenantContext, req.params.id, {
+      const subject = await getCentralCurriculumService().retrieval.getSubjectDetail(requireTrustedTenantContext(req), req.params.id, {
         versionId: req.query.versionId as string | undefined,
         classGrade: req.query.classGrade as string | undefined
       });
@@ -5555,7 +5729,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.topics.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listTopics(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listTopics(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
@@ -5577,7 +5751,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.objectives.list'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listObjectives(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listObjectives(requireTrustedTenantContext(req), {
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         topicId: req.query.topicId as string | undefined,
@@ -5603,7 +5777,7 @@ app.get(
       const competencyType = rawType && (allowedTypes as readonly string[]).includes(rawType)
         ? (rawType as typeof allowedTypes[number])
         : undefined;
-      const data = await getCentralCurriculumService().retrieval.listCompetencies(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listCompetencies(requireTrustedTenantContext(req), {
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         topicId: req.query.topicId as string | undefined,
@@ -5623,7 +5797,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.retrieve'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().retrieval.listSourceDocuments(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().retrieval.listSourceDocuments(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         page: parsePositiveInt(req.query.page),
@@ -5641,7 +5815,7 @@ app.get(
   requireSharedServiceAccess('central_curriculum', 'consume', 'curriculum.coverage.read'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralCurriculumService().coverageValidation.getCoverage(req.trustedTenantContext, {
+      const data = await getCentralCurriculumService().coverageValidation.getCoverage(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         versionId: req.query.versionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
@@ -5664,7 +5838,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const data = await getCentralTextbookService().listTextbooks(req.trustedTenantContext, {
+      const data = await getCentralTextbookService().listTextbooks(requireTrustedTenantContext(req), {
         frameworkId: req.query.frameworkId as string | undefined,
         curriculumVersionId: req.query.curriculumVersionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
@@ -5685,7 +5859,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const book = await getCentralTextbookService().getTextbook(req.trustedTenantContext, req.params.id);
+      const book = await getCentralTextbookService().getTextbook(requireTrustedTenantContext(req), req.params.id);
       if (!book) {
         res.status(404).json({ success: false, error: 'Published textbook not found', code: 'TEXTBOOK_NOT_FOUND' });
         return;
@@ -5702,7 +5876,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.coverage.read'),
   async (req: Request, res: Response) => {
     try {
-      const manifest = await getCentralTextbookService().getCoverageManifest(req.trustedTenantContext, req.params.id);
+      const manifest = await getCentralTextbookService().getCoverageManifest(requireTrustedTenantContext(req), req.params.id);
       if (!manifest) {
         res.status(404).json({ success: false, error: 'Coverage manifest not found for published textbook', code: 'COVERAGE_NOT_FOUND' });
         return;
@@ -5719,7 +5893,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.versions.read'),
   async (req: Request, res: Response) => {
     try {
-      const versions = await getCentralTextbookService().listVersions(req.trustedTenantContext, req.params.id);
+      const versions = await getCentralTextbookService().listVersions(requireTrustedTenantContext(req), req.params.id);
       res.json({ success: true, data: versions, correlationId: req.correlationId, timestamp: new Date().toISOString() });
     } catch (err: any) {
       res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
@@ -5732,7 +5906,7 @@ app.get(
   requireSharedServiceAccess('central_textbooks', 'consume', 'textbooks.read'),
   async (req: Request, res: Response) => {
     try {
-      const book = await getCentralTextbookService().getTextbook(req.trustedTenantContext, req.params.id);
+      const book = await getCentralTextbookService().getTextbook(requireTrustedTenantContext(req), req.params.id);
       if (!book) {
         res.status(404).json({ success: false, error: 'Published textbook not found', code: 'TEXTBOOK_NOT_FOUND' });
         return;
@@ -5755,7 +5929,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const { asset, buffer } = await getCentralTextbookService().readEntitledMedia(
-        req.trustedTenantContext,
+        requireTrustedTenantContext(req),
         req.params.id,
         req.params.assetId
       );
@@ -5781,7 +5955,7 @@ app.get(
 app.post('/api/v1/platform/shared/curriculum/migrate-nerdc', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const report = await getCentralCurriculumService().importNerdcDataset(
-      req.trustedTenantContext
+      requireTrustedTenantContext(req)
     );
     res.status(200).json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
@@ -5791,7 +5965,7 @@ app.post('/api/v1/platform/shared/curriculum/migrate-nerdc', requireProvisioning
 
 app.post('/api/v1/platform/shared/curriculum/frameworks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const result = await getCentralCurriculumService().registerFrameworkHierarchy(req.trustedTenantContext, req.body);
+    const result = await getCentralCurriculumService().registerFrameworkHierarchy(requireTrustedTenantContext(req), req.body);
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message || 'Failed to register framework', code: 'VALIDATION_FAILED' });
@@ -5800,7 +5974,7 @@ app.post('/api/v1/platform/shared/curriculum/frameworks', requireProvisioningPla
 
 app.post('/api/v1/platform/shared/curriculum/versions', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().createVersion(req.trustedTenantContext, req.body);
+    const version = await getCentralCurriculumService().createVersion(requireTrustedTenantContext(req), req.body);
     res.status(201).json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message || 'Failed to create curriculum version', code: 'VALIDATION_FAILED' });
@@ -5809,7 +5983,7 @@ app.post('/api/v1/platform/shared/curriculum/versions', requireProvisioningPlatf
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/submit-review', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().submitVersionForReview(req.trustedTenantContext, req.params.id, req.body?.notes);
+    const version = await getCentralCurriculumService().submitVersionForReview(requireTrustedTenantContext(req), req.params.id, req.body?.notes);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
@@ -5819,7 +5993,7 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/submit-review', requir
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/approve', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().approveVersion(req.trustedTenantContext, req.params.id, req.body?.notes);
+    const version = await getCentralCurriculumService().approveVersion(requireTrustedTenantContext(req), req.params.id, req.body?.notes);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
@@ -5829,7 +6003,7 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/approve', requireProvi
 
 app.post('/api/v1/platform/shared/curriculum/versions/:id/publish', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const version = await getCentralCurriculumService().publishVersion(req.trustedTenantContext, req.params.id);
+    const version = await getCentralCurriculumService().publishVersion(requireTrustedTenantContext(req), req.params.id);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
@@ -5840,7 +6014,7 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/publish', requireProvi
 app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const version = await getCentralCurriculumService().supersedeVersion(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       req.body?.supersededByVersionId,
       req.body?.notes
@@ -5854,7 +6028,7 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requirePro
 
 app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const data = await getCentralTextbookService().listTextbooks(req.trustedTenantContext, {
+    const data = await getCentralTextbookService().listTextbooks(requireTrustedTenantContext(req), {
       frameworkId: req.query.frameworkId as string | undefined,
       subjectId: req.query.subjectId as string | undefined,
       classGrade: req.query.classGrade as string | undefined,
@@ -5870,7 +6044,7 @@ app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, a
 
 app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const jobs = await getCentralTextbookService().listGenerationJobs(req.trustedTenantContext, {
+    const jobs = await getCentralTextbookService().listGenerationJobs(requireTrustedTenantContext(req), {
       status: req.query.status as any,
       textbookId: req.query.textbookId as string | undefined
     });
@@ -5882,7 +6056,7 @@ app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioning
 
 app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs(req.trustedTenantContext);
+    const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs(requireTrustedTenantContext(req));
     res.json({ success: true, data: recovered, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(503).json({ success: false, error: err?.message || 'Job recovery failed', code: 'RECOVERY_FAILED' });
@@ -5891,7 +6065,7 @@ app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requirePro
 
 app.post('/api/v1/platform/shared/textbooks/generation-jobs/:id/retry', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const retried = await getCentralTextbookService().generation.retryJob(req.trustedTenantContext, req.params.id);
+    const retried = await getCentralTextbookService().generation.retryJob(requireTrustedTenantContext(req), req.params.id);
     res.json({ success: true, data: retried, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: any) {
     const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
@@ -5907,7 +6081,7 @@ app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioni
       return;
     }
     const result = await getCentralTextbookService().generation.generateTextbookOutline(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -5925,7 +6099,7 @@ app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningP
       return;
     }
     const result = await getCentralTextbookService().generation.generateFullTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -5938,7 +6112,7 @@ app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningP
 app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const result = await getCentralTextbookService().generation.generateChapterContent(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       { textbookId: req.params.id, chapterId: req.params.chapterId, idempotencyKey: req.body?.idempotencyKey }
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -5951,7 +6125,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', r
 app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const report = await getCentralTextbookService().editorial.validateTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id
     );
     res.json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -5964,7 +6138,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPl
 app.post('/api/v1/platform/shared/textbooks/:id/submit-review', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.submitForReview(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       req.body?.notes
     );
@@ -5978,7 +6152,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/submit-review', requireProvision
 app.post('/api/v1/platform/shared/textbooks/:id/approve', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.approveTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       req.body?.notes
     );
@@ -5992,7 +6166,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/approve', requireProvisioningPla
 app.post('/api/v1/platform/shared/textbooks/:id/reject', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().editorial.rejectTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       req.body?.reason || 'Editorial revision requested',
       Boolean(req.body?.requestChangesOnly)
@@ -6007,7 +6181,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/reject', requireProvisioningPlat
 app.post('/api/v1/platform/shared/textbooks/:id/publish', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().publishing.publishTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       { versionNumber: req.body?.versionNumber, changelog: req.body?.changelog }
     );
@@ -6025,7 +6199,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/publish', requireProvisioningPla
 app.post('/api/v1/platform/shared/textbooks/:id/supersede', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const book = await getCentralTextbookService().publishing.supersedeTextbook(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       req.params.id,
       req.body?.supersededByTextbookId,
       req.body?.reason
@@ -6044,7 +6218,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
       res.status(400).json({ success: false, error: 'title, mimeType, fileName, and base64Content are required', code: 'VALIDATION_FAILED' });
       return;
     }
-    const asset = await getCentralTextbookService().uploadPrivateMedia(req.trustedTenantContext, {
+    const asset = await getCentralTextbookService().uploadPrivateMedia(requireTrustedTenantContext(req), {
       textbookId: req.params.id,
       chapterId,
       sectionId,
@@ -6087,7 +6261,7 @@ app.post('/api/v1/platform/shared-services/entitlements', requireProvisioningPla
   }
   try {
     const entitlement = await new SharedServiceAuthorizationRepository(postgresRuntime.getPool()).grantEntitlement({
-      actor: req.trustedTenantContext,
+      actor: requireTrustedTenantContext(req),
       tenantId,
       applicationInstanceId,
       serviceId,
@@ -6128,7 +6302,7 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
   }
   try {
     const revoked = await new SharedServiceAuthorizationRepository(postgresRuntime.getPool()).revokeEntitlement({
-      actor: req.trustedTenantContext,
+      actor: requireTrustedTenantContext(req),
       entitlementId: req.params.entitlementId,
       reason
     });
@@ -6163,8 +6337,8 @@ app.post('/api/v1/platform/shared-services/entitlements/:entitlementId/revoke', 
 
 app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSIONS.schoolProfileRead), async (req: Request, res: Response) => {
   try {
-    const principal = req.trustedTenantContext;
-    const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+    const principal = requireTrustedTenantContext(req);
+    const actor = requireAuthorizedPrincipal(req);
     const school = await getSchoolProvisioningRepository().getSchool(principal);
     if (!school) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
@@ -6230,7 +6404,7 @@ const handleUpdateSchoolProfile = async (req: Request, res: Response) => {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const updated = await getSchoolAdministrationRepository().updateSchoolProfile(
-      req.authorizedPrincipal, schoolId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.body || {}
     );
     res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6250,7 +6424,7 @@ app.post('/api/v1/schools/me/status', authorizationMiddleware.requirePermission(
       return;
     }
     const updated = await getSchoolAdministrationRepository().transitionSchoolStatus(
-      req.authorizedPrincipal, schoolId, toStatus as any, reason, evidence || {}
+      requireAuthorizedPrincipal(req), schoolId, toStatus as any, reason, evidence || {}
     );
     res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6262,7 +6436,7 @@ app.get('/api/v1/schools/me/status-history', schoolAdministrationGuards.schoolSt
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().getSchoolStatusHistory(req.authorizedPrincipal, schoolId);
+    const data = await getSchoolAdministrationRepository().getSchoolStatusHistory(requireAuthorizedPrincipal(req), schoolId);
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -6273,7 +6447,7 @@ app.get('/api/v1/schools/me/departments', schoolAdministrationGuards.departments
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listDepartments(req.authorizedPrincipal, schoolId);
+    const data = await getSchoolAdministrationRepository().listDepartments(requireAuthorizedPrincipal(req), schoolId);
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -6284,7 +6458,7 @@ app.post('/api/v1/schools/me/departments', schoolAdministrationGuards.department
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createDepartment(req.authorizedPrincipal, schoolId, req.body || {});
+    const data = await getSchoolAdministrationRepository().createDepartment(requireAuthorizedPrincipal(req), schoolId, req.body || {});
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -6296,7 +6470,7 @@ app.patch('/api/v1/schools/me/departments/:departmentId', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().updateDepartment(
-      req.authorizedPrincipal, schoolId, req.params.departmentId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.departmentId, req.body || {}
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6308,7 +6482,7 @@ app.get('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sessi
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listAcademicSessions(req.authorizedPrincipal, schoolId);
+    const data = await getSchoolAdministrationRepository().listAcademicSessions(requireAuthorizedPrincipal(req), schoolId);
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -6319,7 +6493,7 @@ app.post('/api/v1/schools/me/academic-sessions', schoolAdministrationGuards.sess
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createAcademicSession(req.authorizedPrincipal, schoolId, req.body || {});
+    const data = await getSchoolAdministrationRepository().createAcademicSession(requireAuthorizedPrincipal(req), schoolId, req.body || {});
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -6331,7 +6505,7 @@ app.post('/api/v1/schools/me/academic-sessions/:sessionId/activate', schoolAdmin
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().activateAcademicSession(
-      req.authorizedPrincipal, schoolId, req.params.sessionId
+      requireAuthorizedPrincipal(req), schoolId, req.params.sessionId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6344,7 +6518,7 @@ app.post('/api/v1/schools/me/academic-sessions/:sessionId/terms', schoolAdminist
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().createAcademicTerm(
-      req.authorizedPrincipal, schoolId, req.params.sessionId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.sessionId, req.body || {}
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6357,7 +6531,7 @@ app.post('/api/v1/schools/me/academic-terms/:termId/activate', schoolAdministrat
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().activateAcademicTerm(
-      req.authorizedPrincipal, schoolId, req.params.termId
+      requireAuthorizedPrincipal(req), schoolId, req.params.termId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6368,7 +6542,7 @@ app.post('/api/v1/schools/me/academic-terms/:termId/activate', schoolAdministrat
 app.get('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(PERMISSIONS.schoolConfigurationRead), async (req: Request, res: Response) => {
   try {
     const configuration = await getSchoolProvisioningRepository().getConfiguration(
-      req.trustedTenantContext
+      requireTrustedTenantContext(req)
     );
     res.json({ success: true, data: configuration, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch {
@@ -6377,16 +6551,17 @@ app.get('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(P
 });
 
 app.get('/api/v1/schools/me/membership', authorizationMiddleware.requirePermission(PERMISSIONS.membershipRead), (req: Request, res: Response) => {
+  const principal = requireTrustedTenantContext(req);
+  const authorizedPrincipal = requireAuthorizedPrincipal(req);
   const context = req.tenantContext;
-  const principal = req.trustedTenantContext;
   res.json({
     success: true,
     data: {
       tenantId: principal.tenantId,
-      userId: context.userId,
-      email: context.email,
-      roles: req.authorizedPrincipal.roles,
-      permissions: [...new Set(req.authorizedPrincipal.grants.flatMap((grant: any) => grant.permissions))],
+      userId: context?.userId ?? principal.userId,
+      email: context?.email ?? principal.email,
+      roles: authorizedPrincipal.roles,
+      permissions: [...new Set(authorizedPrincipal.grants.flatMap((grant: any) => grant.permissions))],
       status: 'active'
     },
     correlationId: req.correlationId,
@@ -6397,14 +6572,14 @@ app.get('/api/v1/schools/me/membership', authorizationMiddleware.requirePermissi
 app.put('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(PERMISSIONS.schoolConfigurationManage), async (req: Request, res: Response) => {
   try {
     const repository = getSchoolProvisioningRepository();
-    const principal = req.trustedTenantContext;
+    const principal = requireTrustedTenantContext(req);
     const school = await repository.getSchool(principal);
     if (!school) {
       res.status(404).json({ success: false, error: 'School instance was not found.', code: 'RESOURCE_NOT_FOUND' });
       return;
     }
     const configuration = validateSchoolConfiguration(req.body);
-    await repository.updateConfiguration(principal, configuration, req.authorizedPrincipal);
+    await repository.updateConfiguration(principal, configuration, requireAuthorizedPrincipal(req));
     res.json({ success: true, data: configuration, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
@@ -6481,7 +6656,7 @@ function schoolAdministrationFailure(req: Request, res: Response, error: unknown
 }
 
 async function getCurrentSchoolId(req: Request, res: Response): Promise<string | undefined> {
-  const school = await getSchoolProvisioningRepository().getSchool(req.trustedTenantContext);
+  const school = await getSchoolProvisioningRepository().getSchool(requireTrustedTenantContext(req));
   if (!school) {
     res.status(404).json({
       success: false,
@@ -6586,7 +6761,7 @@ app.get('/api/v1/schools/me/students', schoolAdministrationGuards.studentRead, a
       return;
     }
     const data = await getSchoolAdministrationRepository().listStudents(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       {
         page,
@@ -6613,7 +6788,7 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     const data = await getSchoolAdministrationRepository().createStudent(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       {
         schoolId,
         admissionNumber: typeof body?.admissionNumber === 'string' ? body.admissionNumber : '',
@@ -6649,7 +6824,7 @@ app.post('/api/v1/schools/me/students/admission-number/next', schoolAdministrati
     if (!schoolId) return;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const data = await getStudentRegistrationExtensionsService().generateSchoolAdmissionNumber(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`,
       typeof body.prefix === 'string' ? body.prefix : 'ADM'
@@ -6676,7 +6851,7 @@ app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.s
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const data = await getStudentRegistrationExtensionsService().bulkImportStudents(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       rows as any[],
       typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`
@@ -6701,7 +6876,7 @@ app.get('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.stu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudent(
-      req.authorizedPrincipal, schoolId, req.params.studentId
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6761,7 +6936,7 @@ app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.s
       data.emergencyContacts = body.emergencyContacts as any;
     }
     const result = await getSchoolAdministrationRepository().updateStudent(
-      req.authorizedPrincipal, schoolId, req.params.studentId, data
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId, data
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6794,7 +6969,7 @@ app.post('/api/v1/schools/me/students/:studentId/lifecycle', schoolAdministratio
       return;
     }
     const data = await getSchoolAdministrationRepository().transitionStudent(
-      req.authorizedPrincipal, schoolId, req.params.studentId, transition
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId, transition
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6822,7 +6997,7 @@ app.post('/api/v1/schools/me/students/:studentId/class', schoolAdministrationGua
       ? body.operation
       : 'assign';
     const data = await getSchoolAdministrationRepository().assignStudentToClass(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       req.params.studentId,
       typeof body?.classId === 'string' ? body.classId : '',
@@ -6839,7 +7014,7 @@ app.get('/api/v1/schools/me/students/:studentId/history', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentHistory(
-      req.authorizedPrincipal, schoolId, req.params.studentId
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6852,7 +7027,7 @@ app.get('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentMedicalProfile(
-      req.authorizedPrincipal, schoolId, req.params.studentId
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6865,7 +7040,7 @@ app.put('/api/v1/schools/me/students/:studentId/medical', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().upsertStudentMedicalProfile(
-      req.authorizedPrincipal, schoolId, req.params.studentId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId, req.body || {}
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6878,7 +7053,7 @@ app.get('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministratio
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStudentDigitalIdCard(
-      req.authorizedPrincipal, schoolId, req.params.studentId
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6892,7 +7067,7 @@ app.post('/api/v1/schools/me/students/:studentId/digital-id', schoolAdministrati
     if (!schoolId) return;
     const expiresInDays = typeof req.body?.expiresInDays === 'number' ? req.body.expiresInDays : 365;
     const data = await getSchoolAdministrationRepository().issueStudentDigitalIdCard(
-      req.authorizedPrincipal, schoolId, req.params.studentId, expiresInDays
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId, expiresInDays
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6905,7 +7080,7 @@ app.post('/api/v1/schools/me/students/:studentId/digital-id/revoke', schoolAdmin
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().revokeStudentDigitalIdCard(
-      req.authorizedPrincipal, schoolId, req.params.studentId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), schoolId, req.params.studentId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6923,7 +7098,7 @@ app.get('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsRe
       return;
     }
     const data = await getSchoolAdministrationRepository().listAdmissions(
-      req.authorizedPrincipal, schoolId, status as any
+      requireAuthorizedPrincipal(req), schoolId, status as any
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6936,7 +7111,7 @@ app.post('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsM
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().createAdmissionApplication(
-      req.authorizedPrincipal, schoolId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.body || {}
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6949,10 +7124,10 @@ app.post('/api/v1/schools/me/admissions/:admissionId/review', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().reviewAdmission(
-      req.authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.admissionId, req.body || {}
     );
     if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
-      const principal = req.authorizedPrincipal;
+      const principal = requireAuthorizedPrincipal(req);
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
@@ -6974,10 +7149,10 @@ app.post('/api/v1/schools/me/admissions/:admissionId/enroll', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().enrollAdmission(
-      req.authorizedPrincipal, schoolId, req.params.admissionId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.admissionId, req.body || {}
     );
     if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
-      const principal = req.authorizedPrincipal;
+      const principal = requireAuthorizedPrincipal(req);
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
@@ -6998,7 +7173,7 @@ app.get('/api/v1/schools/me/guardians/my-wards', schoolAdministrationGuards.guar
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().listMyWards(req.authorizedPrincipal, schoolId);
+    const data = await getSchoolAdministrationRepository().listMyWards(requireAuthorizedPrincipal(req), schoolId);
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -7010,7 +7185,7 @@ app.get('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansRead
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().listGuardians(
-      req.authorizedPrincipal, schoolId, typeof req.query.search === 'string' ? req.query.search : undefined
+      requireAuthorizedPrincipal(req), schoolId, typeof req.query.search === 'string' ? req.query.search : undefined
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7022,7 +7197,7 @@ app.post('/api/v1/schools/me/guardians', schoolAdministrationGuards.guardiansMan
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
-    const data = await getSchoolAdministrationRepository().createGuardian(req.authorizedPrincipal, schoolId, req.body || {});
+    const data = await getSchoolAdministrationRepository().createGuardian(requireAuthorizedPrincipal(req), schoolId, req.body || {});
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     schoolAdministrationFailure(req, res, error);
@@ -7034,7 +7209,7 @@ app.patch('/api/v1/schools/me/guardians/:guardianId', schoolAdministrationGuards
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().updateGuardian(
-      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.guardianId, req.body || {}
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7047,7 +7222,7 @@ app.post('/api/v1/schools/me/guardians/:guardianId/verify', schoolAdministration
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().verifyGuardian(
-      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body?.status
+      requireAuthorizedPrincipal(req), schoolId, req.params.guardianId, req.body?.status
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7060,7 +7235,7 @@ app.post('/api/v1/schools/me/guardians/:guardianId/students', schoolAdministrati
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().linkStudentGuardian(
-      req.authorizedPrincipal, schoolId, req.params.guardianId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.guardianId, req.body || {}
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7074,7 +7249,7 @@ app.patch('/api/v1/schools/me/guardians/:guardianId/students/:studentId/consent'
     if (!schoolId) return;
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const data = await getStudentRegistrationExtensionsService().updateGuardianConsent(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       req.params.guardianId,
       req.params.studentId,
@@ -7098,7 +7273,7 @@ app.delete('/api/v1/schools/me/guardians/:guardianId/students/:studentId', schoo
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     await getSchoolAdministrationRepository().unlinkStudentGuardian(
-      req.authorizedPrincipal, schoolId, req.params.guardianId, req.params.studentId
+      requireAuthorizedPrincipal(req), schoolId, req.params.guardianId, req.params.studentId
     );
     res.json({ success: true, data: { unlinked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7112,7 +7287,7 @@ app.post('/api/v1/schools/me/classes', schoolAdministrationGuards.classCreate, a
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     const data = await getSchoolAdministrationRepository().createClass(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       {
         schoolId,
         name: typeof body?.name === 'string' ? body.name : '',
@@ -7153,7 +7328,7 @@ app.get('/api/v1/schools/me/classes', schoolAdministrationGuards.classRead, asyn
       return;
     }
     const data = await getSchoolAdministrationRepository().listClasses(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       {
         page,
@@ -7206,7 +7381,7 @@ app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.clas
       data.capacity = body.capacity;
     }
     const result = await getSchoolAdministrationRepository().updateClass(
-      req.authorizedPrincipal, schoolId, req.params.classId, data
+      requireAuthorizedPrincipal(req), schoolId, req.params.classId, data
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7234,7 +7409,7 @@ app.get('/api/v1/schools/me/staff', schoolAdministrationGuards.staffRead, async 
       return;
     }
     const data = await getSchoolAdministrationRepository().listStaff(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       schoolId,
       {
         page,
@@ -7271,7 +7446,7 @@ app.post('/api/v1/schools/me/staff', schoolAdministrationGuards.staffCreate, asy
       return;
     }
     const data = await getSchoolAdministrationRepository().createStaff(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       {
         schoolId,
         staffNumber: typeof body?.staffNumber === 'string' ? body.staffNumber : '',
@@ -7310,7 +7485,7 @@ app.get('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffRec
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().getStaff(
-      req.authorizedPrincipal, schoolId, req.params.staffId
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7359,7 +7534,7 @@ app.patch('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffU
       }
     }
     const result = await getSchoolAdministrationRepository().updateStaff(
-      req.authorizedPrincipal, schoolId, req.params.staffId, data
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, data
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7372,7 +7547,7 @@ app.post('/api/v1/schools/me/staff/:staffId/link-user', schoolAdministrationGuar
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().linkStaffUserAccount(
-      req.authorizedPrincipal, schoolId, req.params.staffId, req.body?.userId
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, req.body?.userId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7385,7 +7560,7 @@ app.post('/api/v1/schools/me/staff/:staffId/unlink-user', schoolAdministrationGu
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().unlinkStaffUserAccount(
-      req.authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7398,7 +7573,7 @@ app.post('/api/v1/schools/me/staff/:staffId/appointments', schoolAdministrationG
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().appointStaffRole(
-      req.authorizedPrincipal, schoolId, req.params.staffId, typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7411,7 +7586,7 @@ app.get('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdministr
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().listStaffSubjectAllocations(
-      req.authorizedPrincipal, schoolId, req.params.staffId
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7424,7 +7599,7 @@ app.post('/api/v1/schools/me/staff/:staffId/subject-allocations', schoolAdminist
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().allocateStaffSubject(
-      req.authorizedPrincipal, schoolId, req.params.staffId, req.body || {}
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, req.body || {}
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7437,7 +7612,7 @@ app.delete('/api/v1/schools/me/staff/:staffId/subject-allocations/:allocationId'
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     await getSchoolAdministrationRepository().revokeStaffSubjectAllocation(
-      req.authorizedPrincipal, schoolId, req.params.staffId, req.params.allocationId
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, req.params.allocationId
     );
     res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7450,7 +7625,7 @@ app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await getSchoolAdministrationRepository().transitionStaffStatus(
-      req.authorizedPrincipal, schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7462,7 +7637,7 @@ app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.
 app.get('/api/v1/schools/me/roles', schoolAdministrationGuards.rolesRead, async (req: Request, res: Response) => {
   try {
     const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
-      req.authorizedPrincipal
+      requireAuthorizedPrincipal(req)
     );
     res.json({ success: true, data: result.roles, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7473,7 +7648,7 @@ app.get('/api/v1/schools/me/roles', schoolAdministrationGuards.rolesRead, async 
 app.get('/api/v1/schools/me/permissions', schoolAdministrationGuards.permissionsRead, async (req: Request, res: Response) => {
   try {
     const result = await new AuthorizationRepository(postgresRuntime.getPool()).listRolesAndPermissions(
-      req.authorizedPrincipal
+      requireAuthorizedPrincipal(req)
     );
     res.json({ success: true, data: result.permissions, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7484,7 +7659,7 @@ app.get('/api/v1/schools/me/permissions', schoolAdministrationGuards.permissions
 app.get('/api/v1/schools/me/memberships', schoolAdministrationGuards.membershipRead, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMemberships(
-      req.authorizedPrincipal
+      requireAuthorizedPrincipal(req)
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7495,7 +7670,7 @@ app.get('/api/v1/schools/me/memberships', schoolAdministrationGuards.membershipR
 app.post('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).assignRole(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       typeof req.body?.userId === 'string' ? req.body.userId : '',
       typeof req.body?.roleCode === 'string' ? req.body.roleCode : ''
     );
@@ -7508,7 +7683,7 @@ app.post('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.memb
 app.delete('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeRole(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       typeof req.body?.userId === 'string' ? req.body.userId : '',
       typeof req.body?.roleCode === 'string' ? req.body.roleCode : '',
       typeof req.body?.reason === 'string' ? req.body.reason : ''
@@ -7522,7 +7697,7 @@ app.delete('/api/v1/schools/me/memberships/roles', schoolAdministrationGuards.me
 app.post('/api/v1/schools/me/memberships/:userId/suspend', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).suspendMembership(
-      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data: { suspended: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7533,7 +7708,7 @@ app.post('/api/v1/schools/me/memberships/:userId/suspend', schoolAdministrationG
 app.post('/api/v1/schools/me/memberships/:userId/reactivate', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).reactivateMembership(
-      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data: { reactivated: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7544,7 +7719,7 @@ app.post('/api/v1/schools/me/memberships/:userId/reactivate', schoolAdministrati
 app.post('/api/v1/schools/me/memberships/:userId/revoke', schoolAdministrationGuards.membershipRolesAssign, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeMembership(
-      req.authorizedPrincipal, req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), req.params.userId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7557,7 +7732,7 @@ app.get('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityInv
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listInvitations(
-      req.authorizedPrincipal, schoolId
+      requireAuthorizedPrincipal(req), schoolId
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7570,7 +7745,7 @@ app.post('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityIn
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMemberInvitation(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       { schoolId, ...(req.body || {}) }
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -7582,7 +7757,7 @@ app.post('/api/v1/schools/me/invitations', schoolAdministrationGuards.identityIn
 app.post('/api/v1/schools/me/invitations/:invitationId/revoke', schoolAdministrationGuards.identityInvite, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeMemberInvitation(
-      req.authorizedPrincipal, req.params.invitationId, typeof req.body?.reason === 'string' ? req.body.reason : ''
+      requireAuthorizedPrincipal(req), req.params.invitationId, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
     res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7594,7 +7769,7 @@ app.get('/api/v1/schools/me/sessions', authorizationMiddleware.activeMembership,
   try {
     const userIdFilter = typeof req.query.userId === 'string' ? req.query.userId : undefined;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listSessions(
-      req.authorizedPrincipal, userIdFilter
+      requireAuthorizedPrincipal(req), userIdFilter
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7605,7 +7780,7 @@ app.get('/api/v1/schools/me/sessions', authorizationMiddleware.activeMembership,
 app.post('/api/v1/schools/me/sessions/:sessionId/revoke', authorizationMiddleware.activeMembership, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       req.params.sessionId,
       typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason : 'Revoked by user or administrator'
     );
@@ -7619,7 +7794,7 @@ app.get('/api/v1/schools/me/audit-events', schoolAdministrationGuards.auditRead,
   try {
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).queryAuditEvents(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       {
         action: typeof req.query.action === 'string' ? req.query.action : undefined,
         limit: Number.isFinite(limit) ? limit : undefined
@@ -7634,7 +7809,7 @@ app.get('/api/v1/schools/me/audit-events', schoolAdministrationGuards.auditRead,
 app.get('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).listMfaFactors(
-      req.authorizedPrincipal
+      requireAuthorizedPrincipal(req)
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7645,7 +7820,7 @@ app.get('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, asy
 app.post('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).createMfaTotpEnrollment(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       typeof req.body?.friendlyName === 'string' ? req.body.friendlyName : undefined
     );
     res.status(201).json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -7657,7 +7832,7 @@ app.post('/api/v1/schools/me/mfa/totp', schoolAdministrationGuards.mfaManage, as
 app.post('/api/v1/schools/me/mfa/totp/:factorId/verify', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     const data = await new AuthorizationRepository(postgresRuntime.getPool()).verifyMfaTotpEnrollment(
-      req.authorizedPrincipal,
+      requireAuthorizedPrincipal(req),
       req.params.factorId,
       typeof req.body?.code === 'string' ? req.body.code : ''
     );
@@ -7670,7 +7845,7 @@ app.post('/api/v1/schools/me/mfa/totp/:factorId/verify', schoolAdministrationGua
 app.delete('/api/v1/schools/me/mfa/totp/:factorId', schoolAdministrationGuards.mfaManage, async (req: Request, res: Response) => {
   try {
     await new AuthorizationRepository(postgresRuntime.getPool()).disableMfaFactor(
-      req.authorizedPrincipal, req.params.factorId
+      requireAuthorizedPrincipal(req), req.params.factorId
     );
     res.json({ success: true, data: { disabled: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7712,7 +7887,7 @@ app.get('/api/v1/flow/school/:tenantId/profile', requireSchoolAuth, (req: Reques
 app.get('/api/v1/flow/school/:tenantId/students', requireSchoolAuth, requireTrustedDatabaseIdentity, async (req: Request, res: Response) => {
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
-    const data = await repository.listFlowStudents(req.trustedTenantContext);
+    const data = await repository.listFlowStudents(requireTrustedTenantContext(req));
     res.json({
       success: true,
       data,
@@ -7738,7 +7913,7 @@ app.get('/api/v1/server/databases', requireStorageTenantAuth, requireTrustedData
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
     const resourceConfigurations = await repository.listResourceConfigurations(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       'database'
     );
     res.json({
@@ -7787,7 +7962,7 @@ app.get('/api/v1/server/storage', requireStorageTenantAuth, requireTrustedDataba
   try {
     const repository = new ControlPlaneRepository(postgresRuntime.getPool());
     const resourceConfigurations = await repository.listResourceConfigurations(
-      req.trustedTenantContext,
+      requireTrustedTenantContext(req),
       'storage'
     );
     res.json({
@@ -7922,8 +8097,8 @@ app.post('/api/v1/server/onboarding/request', requireSuperAdmin, (req: Request, 
   try {
     const record = getCustomerOnboardingManager().createInstanceRequest(req.body);
     res.json({ success: true, data: record });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message || 'Failed to create instance request' });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Failed to create instance request' });
   }
 });
 
@@ -7941,17 +8116,21 @@ app.post('/api/v1/server/onboarding/requests/:id/review', requireSuperAdmin, (re
     res.status(401).json({ success: false, error: 'Authenticated reviewer identity is missing.' });
     return;
   }
-  const updated = getCustomerOnboardingManager().reviewCustomArchitecture(
-    req.params.id, 
-    !!approved, 
-    adminNotes || '', 
-    reviewerEmail
-  );
-  if (!updated) {
-    res.status(404).json({ success: false, error: 'Custom architecture request not found or not eligible for review' });
-    return;
+  try {
+    const updated = getCustomerOnboardingManager().reviewCustomArchitecture(
+      req.params.id, 
+      !!approved, 
+      adminNotes || '', 
+      reviewerEmail
+    );
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Custom architecture request not found or not eligible for review' });
+      return;
+    }
+    res.json({ success: true, data: updated });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Architecture review failed' });
   }
-  res.json({ success: true, data: updated });
 });
 
 // Platform application billing is proxied to the internal billing-payments service.
@@ -8091,13 +8270,18 @@ app.post('/api/v1/server/onboarding/requests/:id/provision', requireSuperAdmin, 
       return;
     }
     res.json({ success: true, data: updated });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (isDurablePersistenceUnavailableError(err)) {
+      sendDurablePersistenceUnavailable(res, err, { req });
+      return;
+    }
     const record = getCustomerOnboardingManager().getInstanceById(req.params.id);
     const blocked = record?.provisioningStatus === 'blocked';
+    const message = err instanceof Error ? err.message : 'Provisioning execution failed';
     res.status(blocked ? 503 : 400).json({
       success: false,
       code: record?.provisioningFailure?.code || 'PROVISIONING_FAILED',
-      error: err.message || 'Provisioning execution failed',
+      error: message,
       correlationId: record?.provisioningFailure?.correlationId || req.correlationId,
       data: record
     });
@@ -8172,8 +8356,8 @@ app.post('/api/v1/server/instances/:id/lifecycle/transition', requireSuperAdmin,
     const actor = req.tenantContext?.email || 'Super Administrator';
     const updated = instanceLifecycleManager.transitionState(req.params.id, toState, reason, actor);
     res.json({ success: true, data: updated });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Lifecycle transition failed' });
   }
 });
 
@@ -8194,8 +8378,8 @@ app.post('/api/v1/server/instances/:id/versions/upgrade', requireSuperAdmin, (re
       changelogNotes
     }, actor);
     res.json({ success: true, data: updated });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Version upgrade failed' });
   }
 });
 
@@ -8205,8 +8389,8 @@ app.post('/api/v1/server/instances/:id/versions/rollback', requireSuperAdmin, (r
     const actor = req.tenantContext?.email || 'Super Administrator';
     const updated = instanceLifecycleManager.rollbackVersion(req.params.id, actor);
     res.json({ success: true, data: updated });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Version rollback failed' });
   }
 });
 
@@ -8221,8 +8405,8 @@ app.post('/api/v1/server/instances/:id/migration/plan', requireSuperAdmin, (req:
     const actor = req.tenantContext?.email || 'Cloud Solutions Architect';
     const job = instanceLifecycleManager.planMigration(req.params.id, targetTier, actor);
     res.json({ success: true, data: job });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Migration planning failed' });
   }
 });
 
@@ -8232,8 +8416,8 @@ app.post('/api/v1/server/instances/:id/migration/execute', requireSuperAdmin, as
     const actor = req.tenantContext?.email || 'Migration Orchestrator';
     const job = await instanceLifecycleManager.executeMigration(req.params.id, actor);
     res.json({ success: true, data: job });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Migration execution failed' });
   }
 });
 
@@ -8244,8 +8428,8 @@ app.post('/api/v1/server/instances/:id/migration/rollback', requireSuperAdmin, (
     const actor = req.tenantContext?.email || 'Solutions Architect';
     const job = instanceLifecycleManager.rollbackMigration(req.params.id, reason || 'Emergency rollback requested', actor);
     res.json({ success: true, data: job });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Migration rollback failed' });
   }
 });
 
@@ -8254,8 +8438,8 @@ app.get('/api/v1/server/instances/:id/monitoring', requireSchoolAuth, (req: Requ
   try {
     const telemetry = instanceLifecycleManager.getMonitoringTelemetry(req.params.id);
     res.json({ success: true, data: telemetry });
-  } catch (err: any) {
-    res.status(404).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 404, fallbackMessage: 'Instance monitoring telemetry not found' });
   }
 });
 
@@ -8277,8 +8461,8 @@ app.post('/api/v1/flow/customer/self-service/request', requireSchoolAuth, (req: 
       submittedBy
     });
     res.json({ success: true, data: request });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Customer request submission failed' });
   }
 });
 
@@ -8301,8 +8485,8 @@ app.post('/api/v1/server/customer/self-service/requests/:id/resolve', requireSup
       actor
     );
     res.json({ success: true, data: request });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Failed to resolve customer request' });
   }
 });
 
@@ -8317,19 +8501,23 @@ app.get('/api/v1/server/security/audit', requireSuperAdmin, (_req: Request, res:
 });
 
 // Failure & Recovery Drills: Run 10 Chaos & Disaster Recovery Drills
-app.post('/api/v1/server/security/drills/run', requireSuperAdmin, (_req: Request, res: Response) => {
-  const drillResults = productionHardeningEngine.runFailureAndRecoveryDrills();
-  const allPassed = drillResults.every(d => d.passed);
-  res.json({ 
-    success: true, 
-    data: {
-      timestamp: new Date().toISOString(),
-      totalDrills: drillResults.length,
-      passedDrills: drillResults.filter(d => d.passed).length,
-      allPassed,
-      results: drillResults
-    }
-  });
+app.post('/api/v1/server/security/drills/run', requireSuperAdmin, (req: Request, res: Response) => {
+  try {
+    const drillResults = productionHardeningEngine.runFailureAndRecoveryDrills();
+    const allPassed = drillResults.every(d => d.passed);
+    res.json({ 
+      success: true, 
+      data: {
+        timestamp: new Date().toISOString(),
+        totalDrills: drillResults.length,
+        passedDrills: drillResults.filter(d => d.passed).length,
+        allPassed,
+        results: drillResults
+      }
+    });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 500, fallbackMessage: 'Failure and recovery drills failed' });
+  }
 });
 
 // Cost Governance: Platform Cost Summary & Actual vs Estimated Incurred Billing
@@ -8364,8 +8552,8 @@ app.post('/api/v1/server/cost-governance/instances/:id/quota', requireSuperAdmin
   try {
     const updated = costGovernanceManager.updateBudgetQuota(req.params.id, Number(monthlyBudgetCapNGN), Number(maxInstances));
     res.json({ success: true, data: updated });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    handleRouteError(res, err, { req, fallbackStatus: 400, fallbackMessage: 'Failed to update budget quota' });
   }
 });
 
@@ -8448,18 +8636,38 @@ const csTameRouters = createCsTameRouters({
 app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
 
-const scmeService = new ScmeService({
-  getPool: getOptionalPool,
-  auditSigningGovernance: auditSigningKeyGovernance,
-  requireDurableHydration: process.env.NODE_ENV === 'production'
-});
-app.use('/api/v1/scme', createScmeRouter({ scmeService, authorizationMiddleware }));
+const scmeMode = resolveUnifiedBackendScmeMode();
+const embeddedScmeService: ScmeService | null =
+  scmeMode.mode === 'embedded_fallback'
+    ? new ScmeService({
+        getPool: getOptionalPool,
+        auditSigningGovernance: auditSigningKeyGovernance,
+        requireDurableHydration: process.env.NODE_ENV === 'production'
+      })
+    : null;
+
+if (scmeMode.mode === 'remote_proxy' && scmeMode.serviceUrl) {
+  app.use(
+    '/api/v1/scme',
+    createScmeBackendProxyRouter({
+      serviceUrl: scmeMode.serviceUrl,
+      serviceAudience: scmeMode.serviceAudience || undefined,
+      callerServiceAccount: scmeMode.callerServiceAccount,
+      authorizationMiddleware
+    })
+  );
+} else if (embeddedScmeService) {
+  app.use('/api/v1/scme', createScmeRouter({ scmeService: embeddedScmeService, authorizationMiddleware }));
+} else {
+  app.use('/api/v1/scme', createFailClosedUnconfiguredScmeRouter());
+}
+
 app.use(
   '/api/v1',
   createInstitutionalVerificationRouter({
-    getPool: getOptionalPool,
+    getPool: () => getOptionalPool() ?? null,
     authorizationMiddleware,
-    scmeService
+    scmeService: embeddedScmeService
   })
 );
 
@@ -8714,19 +8922,26 @@ async function startServer() {
   // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing)
   await auditSigningKeyGovernance.initializeFromEnvironment();
 
-  // Mandatory CS-SCME startup hydration & durable outbox crash recovery before serving traffic
-  try {
-    const scmeInit = await scmeService.initialize();
-    const outboxRec = scmeInit.startupOutboxRecovery;
-    console.log(
-      `[CS-SCME] Startup initialization complete: state=${scmeInit.state} mode=${scmeInit.mode} credentials=${scmeInit.hydratedRecordCounts.credentials} outboxSchemaVerified=${Boolean(scmeInit.outboxSchemaVerified)} reclaimedLeases=${outboxRec?.expiredLeasesReclaimed ?? 0} recoveredOutbox=${outboxRec?.deliveredDuringStartup ?? 0} pendingOutbox=${outboxRec?.remainingPending ?? 0}`
-    );
-  } catch (err) {
-    const safeMsg = err instanceof Error ? err.message : 'SCME startup hydration failed';
-    console.error(`[CS-SCME] Startup hydration failed (fail-closed active): ${safeMsg}`);
-    if (process.env.NODE_ENV === 'production' && process.env.SCME_FAIL_FAST_ON_BOOT === 'true') {
-      throw err;
+  // Mandatory CS-SCME startup hydration when embedded fallback is active;
+  // in Option A standalone mode, SCME runs independently in `curriculum-scme`.
+  if (embeddedScmeService) {
+    try {
+      const scmeInit = await embeddedScmeService.initialize();
+      const outboxRec = scmeInit.startupOutboxRecovery;
+      console.log(
+        `[CS-SCME] Embedded fallback initialization complete: state=${scmeInit.state} mode=${scmeInit.mode} credentials=${scmeInit.hydratedRecordCounts.credentials} outboxSchemaVerified=${Boolean(scmeInit.outboxSchemaVerified)} reclaimedLeases=${outboxRec?.expiredLeasesReclaimed ?? 0} recoveredOutbox=${outboxRec?.deliveredDuringStartup ?? 0} pendingOutbox=${outboxRec?.remainingPending ?? 0}`
+      );
+    } catch (err) {
+      const safeMsg = err instanceof Error ? err.message : 'SCME startup hydration failed';
+      console.error(`[CS-SCME] Startup hydration failed (fail-closed active): ${safeMsg}`);
+      if (process.env.NODE_ENV === 'production' && process.env.SCME_FAIL_FAST_ON_BOOT === 'true') {
+        throw err;
+      }
     }
+  } else if (scmeMode.mode === 'remote_proxy') {
+    console.log('[CS-SCME] External standalone SCME proxy mode active (embedded SCME engine disabled).');
+  } else {
+    console.warn('[CS-SCME] Standalone SCME proxy is not configured; /api/v1/scme will fail closed (503).');
   }
 
   if (postgresRuntime.configured) {
@@ -8771,6 +8986,10 @@ async function startServer() {
     });
   }
 
+  // Centralized Express error middleware ensures any uncaught DurablePersistenceUnavailableError
+  // consistently maps to HTTP 503 and unexpected internal errors never leak stack traces or paths.
+  app.use(expressGlobalErrorHandler);
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`CurriculumFlow Academic Server running on http://0.0.0.0:${PORT}`);
   });
@@ -8782,15 +9001,40 @@ async function startServer() {
         serverAuditLedger.flushPendingDurableWrites().catch(() => {
           console.error('Pending durable audit write flush failed during shutdown.');
         }),
-        scmeService.shutdownFlush(5000).then(drain => {
-          if (!drain.drained) {
-            console.error(
-              `[CS-SCME] Shutdown persistence drain finished with ${drain.remainingUnresolved} unresolved security event(s).`
-            );
-          }
-        }).catch(() => {
-          console.error('[CS-SCME] Pending persistence drain failed during shutdown.');
-        })
+        getCommercialPlatformEngine().flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable commercial engine write flush failed during shutdown.');
+        }),
+        getBillingRemediationEngine().flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable billing remediation write flush failed during shutdown.');
+        }),
+        getPaygServiceBillingEngine().flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable PAYG billing write flush failed during shutdown.');
+        }),
+        productionHardeningEngine.flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable idempotency write flush failed during shutdown.');
+        }),
+        instanceLifecycleManager.flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable instance lifecycle write flush failed during shutdown.');
+        }),
+        serverAcademicEngine.flushPendingDurableWrites().catch(() => {
+          console.error('Pending durable academic persistence write flush failed during shutdown.');
+        }),
+        ...(embeddedScmeService
+          ? [
+              embeddedScmeService
+                .shutdownFlush(5000)
+                .then(drain => {
+                  if (!drain.drained) {
+                    console.error(
+                      `[CS-SCME] Shutdown persistence drain finished with ${drain.remainingUnresolved} unresolved security event(s).`
+                    );
+                  }
+                })
+                .catch(() => {
+                  console.error('[CS-SCME] Pending persistence drain failed during shutdown.');
+                })
+            ]
+          : [])
       ]).finally(() => {
         void postgresRuntime.close().catch(() => {
           console.error('PostgreSQL pool shutdown failed.');

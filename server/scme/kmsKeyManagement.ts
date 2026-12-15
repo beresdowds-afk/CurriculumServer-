@@ -225,6 +225,7 @@ export class InMemoryKmsCryptoClient implements KmsCryptoClient {
 export class CloudKmsKeyManager {
   private readonly kmsKeyResource: string | null;
   private readonly expectedProjectId: string;
+  private readonly expectedLocation?: string;
   private readonly client: KmsCryptoClient;
   private activeKeyVersion: string | null = null;
   private readonly retiredKeyVersions = new Set<string>();
@@ -232,15 +233,24 @@ export class CloudKmsKeyManager {
   constructor(options: {
     kmsKeyResource: string | null;
     expectedProjectId: string;
+    expectedLocation?: string;
     client?: KmsCryptoClient;
   }) {
     this.expectedProjectId = options.expectedProjectId;
+    this.expectedLocation = options.expectedLocation?.trim() || undefined;
     if (options.kmsKeyResource) {
       const parsed = validateKmsKeyResourceName(options.kmsKeyResource);
       if (parsed.projectId !== this.expectedProjectId) {
         throw new ScmeError(
           'SCME_KMS_KEY_INVALID',
           `Cloud KMS key project '${parsed.projectId}' does not match canonical project '${this.expectedProjectId}'.`,
+          400
+        );
+      }
+      if (this.expectedLocation && parsed.location !== this.expectedLocation) {
+        throw new ScmeError(
+          'SCME_KMS_KEY_INVALID',
+          `Cloud KMS key location '${parsed.location}' does not match canonical region '${this.expectedLocation}'.`,
           400
         );
       }

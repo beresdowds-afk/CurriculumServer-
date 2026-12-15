@@ -211,6 +211,8 @@ export interface SchoolProvisioningRequest {
     commercialModel: 'monthly' | 'annual' | 'lease_to_own';
     planReference: string;
     priceReference: string;
+    priceBookVersionId?: string;
+    serviceId?: string;
     currency: string;
     billingInterval: 'month' | 'year' | 'lease';
     agreedAmountMinor?: number;

@@ -66,8 +66,53 @@ function handleCommercialError(res: Response, err: unknown): void {
     res.status(403).json({ success: false, code: 'CROSS_TENANT_ACCESS_DENIED', error: message });
     return;
   }
+  if (message.startsWith('FORBIDDEN_APPROVER_ROLE')) {
+    res.status(403).json({ success: false, code: 'FORBIDDEN_APPROVER_ROLE', error: message });
+    return;
+  }
+  if (message.startsWith('FORBIDDEN_PUBLISHER_ROLE')) {
+    res.status(403).json({ success: false, code: 'FORBIDDEN_PUBLISHER_ROLE', error: message });
+    return;
+  }
   if (message.startsWith('DUAL_APPROVAL_REQUIRED')) {
     res.status(409).json({ success: false, code: 'DUAL_APPROVAL_REQUIRED', error: message });
+    return;
+  }
+  if (message.startsWith('INVALID_LIFECYCLE_TRANSITION')) {
+    res.status(409).json({ success: false, code: 'INVALID_LIFECYCLE_TRANSITION', error: message });
+    return;
+  }
+  if (message.startsWith('PRICE_BOOK_VERSION_LOCKED')) {
+    res.status(409).json({ success: false, code: 'PRICE_BOOK_VERSION_LOCKED', error: message });
+    return;
+  }
+  if (message.startsWith('PRICE_BOOK_VERSION_EXISTS')) {
+    res.status(409).json({ success: false, code: 'PRICE_BOOK_VERSION_EXISTS', error: message });
+    return;
+  }
+  if (message.startsWith('PRICE_BOOK_VERSION_CHANGED')) {
+    res.status(409).json({
+      success: false,
+      code: 'PRICE_BOOK_VERSION_CHANGED',
+      requiresReconfirmation: true,
+      error: message
+    });
+    return;
+  }
+  if (message.startsWith('CLIENT_PRICE_TAMPERING_DETECTED')) {
+    res.status(409).json({ success: false, code: 'CLIENT_PRICE_TAMPERING_DETECTED', error: message });
+    return;
+  }
+  if (message.startsWith('BILLING_CYCLE_UNAVAILABLE')) {
+    res.status(422).json({ success: false, code: 'BILLING_CYCLE_UNAVAILABLE', error: message });
+    return;
+  }
+  if (message.startsWith('NO_PUBLISHED_PRICE_BOOK')) {
+    res.status(503).json({ success: false, code: 'NO_PUBLISHED_PRICE_BOOK', error: message });
+    return;
+  }
+  if (message.startsWith('REJECTION_REASON_REQUIRED') || message.startsWith('PRICE_BOOK_EMPTY')) {
+    res.status(400).json({ success: false, code: 'COMMERCIAL_VALIDATION_ERROR', error: message });
     return;
   }
   if (/not found/i.test(message)) {
@@ -90,14 +135,20 @@ export function createCommercialRouter(
 
   // ---------------------------------------------------------------------------
   // 1. PUBLIC COMMERCIAL CATALOGUE & DETERMINISTIC QUOTE ENGINE
+  //    Strictly serves APPROVED & PUBLISHED commercial data only.
+  //    Never exposes drafts, pending approvals, provider costs, or audit logs.
   // ---------------------------------------------------------------------------
-  router.get('/commercial/catalog/active', (_req: Request, res: Response) => {
+  router.get('/commercial/catalog/active', (req: Request, res: Response) => {
     try {
-      const pb = getEngine().getActivePriceBook();
+      const asOfDate = typeof req.query?.asOfDate === 'string' && req.query.asOfDate.trim()
+        ? req.query.asOfDate.trim()
+        : undefined;
+      const catalog = getEngine().getPublicCommercialCatalog(asOfDate);
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
         data: {
-          priceBook: pb,
+          catalog,
           paymentExecutionStatus: {
             livePaymentsEnabled: isLivePaymentsEnabled(),
             sandboxPaymentsEnabled: isSandboxPaymentsEnabled(),
@@ -107,6 +158,61 @@ export function createCommercialRouter(
           }
         }
       });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/commercial/checkout/validate-selection', (req: Request, res: Response) => {
+    try {
+      const billingCycle = String(req.body?.billingCycle || 'yearly') as
+        | 'monthly'
+        | 'yearly'
+        | 'three_terms'
+        | 'lease_to_own';
+      if (!['monthly', 'yearly', 'three_terms', 'lease_to_own'].includes(billingCycle)) {
+        res.status(400).json({
+          success: false,
+          code: 'COMMERCIAL_VALIDATION_ERROR',
+          error: `Unsupported billingCycle '${billingCycle}'.`
+        });
+        return;
+      }
+      const engine = getEngine();
+      try {
+        const resolved = engine.resolveAuthoritativePublicPlanSelection({
+          planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+          serviceId: typeof req.body?.serviceId === 'string' ? req.body.serviceId : undefined,
+          billingCycle,
+          expectedPriceBookVersionId:
+            typeof req.body?.expectedPriceBookVersionId === 'string'
+              ? req.body.expectedPriceBookVersionId
+              : typeof req.body?.priceBookVersionId === 'string'
+                ? req.body.priceBookVersionId
+                : undefined,
+          clientSuppliedAmountNgn:
+            req.body?.clientSuppliedAmountNgn !== undefined
+              ? Number(req.body.clientSuppliedAmountNgn)
+              : undefined,
+          asOfDate: typeof req.body?.asOfDate === 'string' ? req.body.asOfDate : undefined
+        });
+        res.json({ success: true, data: resolved });
+      } catch (innerErr) {
+        const msg = innerErr instanceof Error ? innerErr.message : '';
+        if (msg.startsWith('PRICE_BOOK_VERSION_CHANGED')) {
+          const latestCatalog = engine.getPublicCommercialCatalog();
+          res.status(409).json({
+            success: false,
+            code: 'PRICE_BOOK_VERSION_CHANGED',
+            requiresReconfirmation: true,
+            currentPriceBookVersionId: latestCatalog.priceBookVersionId,
+            currentVersionCode: latestCatalog.versionCode,
+            error: msg
+          });
+          return;
+        }
+        throw innerErr;
+      }
     } catch (err) {
       handleCommercialError(res, err);
     }
@@ -145,7 +251,27 @@ export function createCommercialRouter(
       if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
         throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
-      const result = getEngine().createSoftwareAcquisition({
+      const engine = getEngine();
+      if (
+        req.body?.expectedPriceBookVersionId ||
+        req.body?.planId ||
+        req.body?.clientSuppliedAmountNgn !== undefined
+      ) {
+        engine.resolveAuthoritativePublicPlanSelection({
+          planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+          serviceId: typeof req.body?.serviceId === 'string' ? req.body.serviceId : undefined,
+          billingCycle: 'lease_to_own',
+          expectedPriceBookVersionId:
+            typeof req.body?.expectedPriceBookVersionId === 'string'
+              ? req.body.expectedPriceBookVersionId
+              : undefined,
+          clientSuppliedAmountNgn:
+            req.body?.clientSuppliedAmountNgn !== undefined
+              ? Number(req.body.clientSuppliedAmountNgn)
+              : undefined
+        });
+      }
+      const result = engine.createSoftwareAcquisition({
         ...req.body,
         tenantId,
         createdBy: actor.actorEmail
@@ -182,7 +308,36 @@ export function createCommercialRouter(
       if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
         throw new Error('CROSS_TENANT_ACCESS_DENIED');
       }
-      const result = getEngine().createSubscription({
+      const engine = getEngine();
+      if (
+        req.body?.expectedPriceBookVersionId ||
+        req.body?.planId ||
+        req.body?.clientSuppliedAmountNgn !== undefined
+      ) {
+        const rawFreq = String(req.body?.billingCycle || req.body?.billingFrequency || 'yearly');
+        const billingCycle =
+          rawFreq === 'annual' || rawFreq === 'yearly'
+            ? 'yearly'
+            : rawFreq === 'monthly' || rawFreq === 'monthly_instalment_within_term'
+              ? 'monthly'
+              : rawFreq === 'lease_to_own'
+                ? 'lease_to_own'
+                : 'three_terms';
+        engine.resolveAuthoritativePublicPlanSelection({
+          planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+          serviceId: typeof req.body?.serviceId === 'string' ? req.body.serviceId : undefined,
+          billingCycle,
+          expectedPriceBookVersionId:
+            typeof req.body?.expectedPriceBookVersionId === 'string'
+              ? req.body.expectedPriceBookVersionId
+              : undefined,
+          clientSuppliedAmountNgn:
+            req.body?.clientSuppliedAmountNgn !== undefined
+              ? Number(req.body.clientSuppliedAmountNgn)
+              : undefined
+        });
+      }
+      const result = engine.createSubscription({
         ...req.body,
         tenantId,
         createdBy: actor.actorEmail
@@ -323,22 +478,111 @@ export function createCommercialRouter(
   });
 
   // ---------------------------------------------------------------------------
-  // 3. PLATFORM ADMIN PRICE BOOK, TAX POLICY, APPROVALS & 19-LINE REPORTING
+  // 3. PLATFORM ADMIN PRICE BOOK, LIFECYCLE GOVERNANCE, TAX POLICY & REPORTING
   // ---------------------------------------------------------------------------
   router.get('/admin/commercial/price-book', guards.requireSuperAdmin, (_req: Request, res: Response) => {
     try {
       const engine = getEngine();
+      const publishedPriceBook = engine.getPublishedPriceBook();
+      const workingDraftPriceBook = engine.getWorkingDraftPriceBook();
       res.json({
         success: true,
         data: {
-          activePriceBook: engine.getActivePriceBook(),
+          activePriceBook: workingDraftPriceBook || publishedPriceBook || engine.getActivePriceBook(),
+          publishedPriceBook,
+          workingDraftPriceBook,
+          versions: engine.getPriceBookVersionSummaries(),
+          allPriceBooks: engine.getAllPriceBooks(),
           auditLogs: engine.getAuditLogs(),
+          storageMode: engine.getStorageMode(),
+          stateVersion: engine.getStateVersion(),
           paymentExecutionStatus: {
             livePaymentsEnabled: isLivePaymentsEnabled(),
             sandboxPaymentsEnabled: isSandboxPaymentsEnabled()
           }
         }
       });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/versions', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const created = getEngine().createDraftPriceBookVersion({
+        id: actor.actorId,
+        email: actor.actorEmail,
+        reason: String(req.body?.reason || 'New draft price book version created'),
+        versionCode: typeof req.body?.versionCode === 'string' ? req.body.versionCode : undefined,
+        baseVersionId: typeof req.body?.baseVersionId === 'string' ? req.body.baseVersionId : undefined
+      });
+      res.status(201).json({ success: true, data: created });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/versions/:versionId/submit', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const submitted = getEngine().submitPriceBookVersion(req.params.versionId, {
+        id: actor.actorId,
+        email: actor.actorEmail,
+        reason: String(req.body?.reason || 'Submitted draft price book for Finance approval')
+      });
+      res.json({ success: true, data: submitted });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/versions/:versionId/approve', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const approved = getEngine().approvePriceBookVersion(req.params.versionId, {
+        id: actor.actorId,
+        email: actor.actorEmail,
+        role: actor.role,
+        reason: String(req.body?.reason || 'Finance approval sign-off completed')
+      });
+      res.json({ success: true, data: approved });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/versions/:versionId/reject', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const rejected = getEngine().rejectPriceBookVersion(req.params.versionId, {
+        id: actor.actorId,
+        email: actor.actorEmail,
+        role: actor.role,
+        reason: String(req.body?.reason || '')
+      });
+      res.json({ success: true, data: rejected });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/versions/:versionId/publish', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const expectedVersion =
+        req.body?.expectedVersion !== undefined ? Number(req.body.expectedVersion) : undefined;
+      const result = await getEngine().publishPriceBookVersionDurable(
+        req.params.versionId,
+        {
+          id: actor.actorId,
+          email: actor.actorEmail,
+          role: actor.role,
+          reason: String(req.body?.reason || 'Published approved price book to public commercial catalog')
+        },
+        Number.isInteger(expectedVersion) ? { expectedVersion } : undefined
+      );
+      res.json({ success: true, data: result });
     } catch (err) {
       handleCommercialError(res, err);
     }
@@ -353,6 +597,20 @@ export function createCommercialRouter(
         reason: String(req.body?.reason || 'Admin price book update')
       });
       res.json({ success: true, data: updated });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.delete('/admin/commercial/price-book/items/:serviceId', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const archived = getEngine().archivePriceBookItem(req.params.serviceId, {
+        id: actor.actorId,
+        email: actor.actorEmail,
+        reason: String(req.body?.reason || 'Admin archived price book item')
+      });
+      res.json({ success: true, data: archived });
     } catch (err) {
       handleCommercialError(res, err);
     }
@@ -419,6 +677,20 @@ export function createCommercialRouter(
         reason: String(req.body?.reason || 'Promotional offer updated')
       });
       res.json({ success: true, data: promo });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.delete('/admin/commercial/promos/:promoIdOrCode', guards.requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const actor = resolveActor(req);
+      const removed = getEngine().deletePromoOffer(req.params.promoIdOrCode, {
+        id: actor.actorId,
+        email: actor.actorEmail,
+        reason: String(req.body?.reason || 'Promotional offer removed')
+      });
+      res.json({ success: true, data: removed });
     } catch (err) {
       handleCommercialError(res, err);
     }

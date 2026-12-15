@@ -1333,7 +1333,10 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
   return { pool, state };
 }
 
-export function createIsolatedCmagBillingDeps(): Required<CmagDeliveryUsageBridgeDeps> {
+export function createIsolatedCmagBillingDeps(): Pick<
+  Required<CmagDeliveryUsageBridgeDeps>,
+  'commercialEngine' | 'paygEngine'
+> {
   const commercialEngine = new CommercialPlatformEngine({ persistencePath: null });
   const centralBilling = new BillingRemediationEngine({ persistencePath: null });
   const paygEngine = new PaygServiceBillingEngine({

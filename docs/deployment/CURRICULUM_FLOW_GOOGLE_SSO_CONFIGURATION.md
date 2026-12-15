@@ -73,7 +73,7 @@ Use the **same** Google OAuth 2.0 Web Application client (`curriculum-server-adm
 
 ## 4. Database Migrations & Central IAM Provisioning
 
-Apply both migrations sequentially against `curriculum-postgres-prod`:
+Apply both migrations sequentially against the approved Supabase PostgreSQL central database using `MIGRATION_DATABASE_URL`:
 1. `src/db/migrations/065_platform_admin_google_sso.sql` — creates `platform_administrators`, `platform_admin_google_links`, `platform_admin_oidc_transactions`, `platform_admin_sessions`, `platform_admin_refresh_tokens`, `platform_admin_auth_audit_logs`.
 2. `src/db/migrations/066_cross_surface_google_sso.sql` — adds `target_surface`, `target_origin`, `surface`, `central_session_group_id`, `correlation_group_id`, and creates `control_plane.platform_admin_surface_handoffs` with Forced RLS.
 
@@ -91,7 +91,7 @@ To grant an operator Curriculum Flow access **without** Curriculum Server Admini
 - [ ] GCP project `curious-subject-477114-e4` billing restored
 - [ ] Shared Google OAuth 2.0 Web Client updated with both `curriculumserver.com.ng` and `curriculumflow.com.ng` origins + exact callback URI(s)
 - [ ] Secret Manager secrets `curriculum-google-oidc-client-id` & `curriculum-google-oidc-client-secret` accessible ONLY to `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com`
-- [ ] Migrations `065` and `066` applied and verified on `curriculum-postgres-prod`
+- [ ] Migrations `065` and `066` applied and verified on the approved Supabase PostgreSQL central database via `MIGRATION_DATABASE_URL`
 - [ ] Updated `unified-backend`, `curriculum-server`, and `curriculum-flow` deployed to Cloud Run (`europe-west1`)
 - [ ] Live verification executed across all 5 checks:
   1. Super admin authenticates with Google on `https://curriculumflow.com.ng/#/flow_admin` via central callback + opaque handoff exchange; cookies are `HttpOnly; Secure; SameSite=Lax` and no tokens appear in URLs.

@@ -29,10 +29,20 @@ import {
   type LegalEntityClassification,
   type NigerianCacCompanyType
 } from '../../packages/shared-types/src/institutionalVerification';
+import type {
+  PublicCommercialCatalog,
+  PublicPlanSelectionPayload
+} from '../../packages/shared-types/src/commercialBillingArchitecture';
+import {
+  commercialBillingClient,
+  CommercialApiError,
+  type ValidatedPublicPlanSelection
+} from '../services/commercialBillingClient';
 
 interface SchoolRegistrationWizardProps {
   isOpen: boolean;
   onClose: () => void;
+  initialPlanSelection?: PublicPlanSelectionPayload | null;
 }
 
 const COUNTRY_DEFAULTS: Record<string, { timeZone: string; currency: string; language: string }> = {
@@ -72,7 +82,11 @@ function getErrorDetails(error: unknown): {
   };
 }
 
-export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> = ({ isOpen, onClose }) => {
+export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> = ({
+  isOpen,
+  onClose,
+  initialPlanSelection
+}) => {
   const [step, setStep] = useState(1);
   const [school, setSchool] = useState({
     name: '',
@@ -111,10 +125,30 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [administrator, setAdministrator] = useState({ fullName: '', email: '' });
   const [applicationId, setApplicationId] = useState('app_curriculum_flow');
   const [selectedFeatures, setSelectedFeatures] = useState(['feat_school_administration_identity']);
-  const [commercialModel, setCommercialModel] = useState<'monthly' | 'annual' | 'lease_to_own'>('annual');
-  const [planReference, setPlanReference] = useState('school-standard');
-  const [priceReference, setPriceReference] = useState('manual-approval-required');
-  const [agreedAmount, setAgreedAmount] = useState('');
+  const [commercialModel, setCommercialModel] = useState<'monthly' | 'annual' | 'lease_to_own'>(() =>
+    initialPlanSelection?.billingCycle === 'monthly'
+      ? 'monthly'
+      : initialPlanSelection?.billingCycle === 'lease_to_own'
+        ? 'lease_to_own'
+        : 'annual'
+  );
+  const [planReference, setPlanReference] = useState(
+    initialPlanSelection?.serviceId || 'school-standard'
+  );
+  const [priceReference, setPriceReference] = useState(
+    initialPlanSelection?.versionCode || 'manual-approval-required'
+  );
+  const [priceBookVersionId, setPriceBookVersionId] = useState<string>(
+    initialPlanSelection?.priceBookVersionId || ''
+  );
+  const [agreedAmount, setAgreedAmount] = useState(
+    initialPlanSelection?.quotedAmountNgn !== undefined && initialPlanSelection?.quotedAmountNgn !== null
+      ? String(Math.round(initialPlanSelection.quotedAmountNgn * 100))
+      : ''
+  );
+  const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(null);
+  const [validatedQuote, setValidatedQuote] = useState<ValidatedPublicPlanSelection | null>(null);
+  const [priceVersionChangedNotice, setPriceVersionChangedNotice] = useState<string | null>(null);
   const [requestedSubdomain, setRequestedSubdomain] = useState('');
   const [requestedCustomDomain, setRequestedCustomDomain] = useState('');
   const [platformEmail, setPlatformEmail] = useState('');
@@ -155,6 +189,85 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [lessonPlanAiDraftingEnabled, setLessonPlanAiDraftingEnabled] = useState(false);
   const [analyticsCsvExportEnabled, setAnalyticsCsvExportEnabled] = useState(true);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    commercialBillingClient
+      .getActiveCatalog()
+      .then(({ catalog }) => {
+        if (!active) return;
+        setPublishedCatalog(catalog);
+        if (catalog.available && catalog.priceBookVersionId && catalog.versionCode) {
+          if (initialPlanSelection) {
+            setPlanReference(initialPlanSelection.serviceId);
+            setPriceReference(initialPlanSelection.versionCode);
+            setPriceBookVersionId(initialPlanSelection.priceBookVersionId);
+            setCommercialModel(
+              initialPlanSelection.billingCycle === 'monthly'
+                ? 'monthly'
+                : initialPlanSelection.billingCycle === 'lease_to_own'
+                  ? 'lease_to_own'
+                  : 'annual'
+            );
+          } else if (planReference === 'school-standard' && catalog.publicPlans.length > 0) {
+            const preferred = catalog.publicPlans.find(p => p.isPopular) || catalog.publicPlans[0];
+            setPlanReference(preferred.serviceId);
+            setPriceReference(catalog.versionCode);
+            setPriceBookVersionId(catalog.priceBookVersionId);
+            if (!preferred.isCustomQuote && preferred.pricing.yearlyNgn !== null) {
+              setAgreedAmount(String(Math.round(preferred.pricing.yearlyNgn * 100)));
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Keep registration available in quotation mode if pricing catalog is unpublished
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, initialPlanSelection]);
+
+  useEffect(() => {
+    if (!isOpen || !priceBookVersionId || !planReference.startsWith('PLAN_')) return;
+    let active = true;
+    const billingCycle =
+      commercialModel === 'annual'
+        ? 'yearly'
+        : commercialModel === 'lease_to_own'
+          ? 'lease_to_own'
+          : 'monthly';
+    commercialBillingClient
+      .validatePublicPlanSelection({
+        serviceId: planReference,
+        billingCycle,
+        expectedPriceBookVersionId: priceBookVersionId
+      })
+      .then(validated => {
+        if (!active) return;
+        setValidatedQuote(validated);
+        setPriceVersionChangedNotice(null);
+        setPriceReference(validated.versionCode);
+        if (validated.authoritativeAmountNgn !== null) {
+          setAgreedAmount(String(Math.round(validated.authoritativeAmountNgn * 100)));
+        } else {
+          setAgreedAmount('');
+        }
+      })
+      .catch(err => {
+        if (!active) return;
+        setValidatedQuote(null);
+        if (err instanceof CommercialApiError && err.code === 'PRICE_BOOK_VERSION_CHANGED') {
+          setPriceVersionChangedNotice(
+            `Published commercial pricing was updated to ${err.currentVersionCode || 'a newer version'}. Re-confirm the latest published pricing before completing registration.`
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, planReference, commercialModel, priceBookVersionId]);
 
   useEffect(() => {
     if (!isOpen || !unifiedApiClient.isAuthenticated('control_plane')) return;
@@ -319,6 +432,8 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       commercialModel,
       planReference,
       priceReference,
+      ...(priceBookVersionId ? { priceBookVersionId } : {}),
+      ...(planReference.startsWith('PLAN_') ? { serviceId: planReference } : {}),
       currency: configuration.currency,
       billingInterval: commercialModel === 'monthly' ? 'month' :
         commercialModel === 'annual' ? 'year' : 'lease',
@@ -1065,20 +1180,94 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 )}
               </div>
             )}
-            <h3 className="sm:col-span-2 mt-2 font-semibold text-white">Commercial configuration</h3>
+            <h3 className="sm:col-span-2 mt-2 font-semibold text-white">Commercial configuration (Authoritative Price Book)</h3>
+            {priceVersionChangedNotice && (
+              <div className="sm:col-span-2 rounded-xl border border-amber-500/50 bg-amber-950/50 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <span>{priceVersionChangedNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void commercialBillingClient.getActiveCatalog().then(({ catalog }) => {
+                      setPublishedCatalog(catalog);
+                      if (catalog.available && catalog.priceBookVersionId && catalog.versionCode) {
+                        setPriceBookVersionId(catalog.priceBookVersionId);
+                        setPriceReference(catalog.versionCode);
+                        setPriceVersionChangedNotice(null);
+                      }
+                    });
+                  }}
+                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold"
+                >
+                  Reconfirm Latest Published Pricing
+                </button>
+              </div>
+            )}
+            {publishedCatalog?.available && publishedCatalog.publicPlans.length > 0 && (
+              <label className="sm:col-span-2 block text-sm text-slate-300">
+                <span className="mb-1.5 block">Published Commercial Plan ({publishedCatalog.versionCode})</span>
+                <select
+                  value={planReference}
+                  onChange={event => {
+                    const nextServiceId = event.target.value;
+                    setPlanReference(nextServiceId);
+                    if (publishedCatalog.priceBookVersionId && publishedCatalog.versionCode) {
+                      setPriceBookVersionId(publishedCatalog.priceBookVersionId);
+                      setPriceReference(publishedCatalog.versionCode);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
+                >
+                  {publishedCatalog.publicPlans.map(plan => (
+                    <option key={plan.serviceId} value={plan.serviceId}>
+                      {plan.name} ({plan.serviceId})
+                      {plan.isCustomQuote ? ' — Custom Quotation' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block text-sm text-slate-300">
               <span className="mb-1.5 block">Commercial model</span>
               <select value={commercialModel} onChange={event => setCommercialModel(event.target.value as typeof commercialModel)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5">
                 <option value="monthly">Monthly subscription</option>
                 <option value="annual">Annual subscription</option>
-                <option value="lease_to_own">Lease-to-own (manual approval)</option>
+                <option value="lease_to_own">Lease-to-own (institutional equity)</option>
               </select>
             </label>
-            <Field label="Plan reference" value={planReference} onChange={setPlanReference} />
-            <Field label="Pricing reference" value={priceReference} onChange={setPriceReference} />
-            <Field label="Agreed amount (minor currency units)" required={false} value={agreedAmount} onChange={setAgreedAmount} />
+            {validatedQuote ? (
+              <div className="rounded-xl border border-emerald-700/50 bg-emerald-950/30 p-3 text-xs text-emerald-200 space-y-1">
+                <div className="font-semibold text-emerald-100">
+                  Server-Verified Published Quote ({validatedQuote.versionCode})
+                </div>
+                {validatedQuote.isCustomQuote ? (
+                  <div>Custom institutional quotation — Finance architecture review required.</div>
+                ) : (
+                  <>
+                    <div>
+                      Base Tariff:{' '}
+                      <strong className="font-mono text-white">
+                        ₦{Math.round(validatedQuote.authoritativeAmountNgn || 0).toLocaleString('en-NG')}
+                      </strong>{' '}
+                      + {validatedQuote.vatRatePercent}% VAT (₦{Math.round(validatedQuote.vatAmountNgn).toLocaleString('en-NG')})
+                    </div>
+                    <div>
+                      Gross Payable:{' '}
+                      <strong className="font-mono text-emerald-300">
+                        ₦{Math.round(validatedQuote.grossAmountNgn || 0).toLocaleString('en-NG')}
+                      </strong>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                <Field label="Plan reference" value={planReference} onChange={setPlanReference} />
+                <Field label="Pricing reference" value={priceReference} onChange={setPriceReference} />
+                <Field label="Agreed amount (minor currency units)" required={false} value={agreedAmount} onChange={setAgreedAmount} />
+              </>
+            )}
             <p className="sm:col-span-2 text-xs text-amber-300">
-              Payment remains pending unless a verified provider or authorized manual approval records evidence. This workflow does not verify or initiate a payment.
+              Authoritative pricing is resolved server-side from the published commercial price book. Payment remains pending unless a verified provider or authorized manual approval records evidence.
             </p>
             <h3 className="sm:col-span-2 mt-2 font-semibold text-white">Domain request (not a DNS/TLS deployment)</h3>
             <Field label="Requested subdomain" required={false} value={requestedSubdomain} onChange={setRequestedSubdomain} />

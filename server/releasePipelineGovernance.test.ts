@@ -537,4 +537,85 @@ test('P0 Remediation: Frontend Dockerfiles copy shared frontendBackendProxy.ts a
   );
 });
 
+test('WP6 Governance: cloudbuild.yaml governs unified-backend with canonical backend-runtime SA, immutable digest, and frontend isolation', () => {
+  const cloudbuild = readRepoFile('cloudbuild.yaml');
+  const backendRuntimeSa = `backend-runtime@${EXPECTED_PROJECT_ID}.iam.gserviceaccount.com`;
+
+  assert.match(cloudbuild, /_DEPLOY_TARGET:\s*UNSET/, 'cloudbuild.yaml must preserve fail-closed UNSET default');
+  assert.match(cloudbuild, /_BACKEND_SERVICE:\s*unified-backend/);
+  assert.match(
+    cloudbuild,
+    new RegExp(`_BACKEND_RUNTIME_SA:\\s*${backendRuntimeSa.replace(/\./g, '\\.')}`),
+    'cloudbuild.yaml must bind unified-backend to canonical backend-runtime SA'
+  );
+  assert.match(cloudbuild, /unified-backend\)/, 'validate-deploy-target must support unified-backend');
+  assert.match(cloudbuild, /build_and_push "\$\{_BACKEND_SERVICE\}" "apps\/unified-backend\/Dockerfile"/);
+  assert.match(cloudbuild, /npm run typecheck/);
+  assert.match(cloudbuild, /npm run lint:eslint/);
+  assert.match(cloudbuild, /npm run test:migrations:static/);
+  assert.match(cloudbuild, /server\/wp6DurablePersistence\.test\.ts/);
+  assert.match(cloudbuild, /deploy_and_verify_backend "\$\{_BACKEND_SERVICE\}" "\$\{_BACKEND_RUNTIME_SA\}"/);
+  assert.match(cloudbuild, /"\$\{service_url\}\/healthz"/);
+  assert.match(cloudbuild, /"\$\{service_url\}\/api\/health"/);
+  assert.match(cloudbuild, /"mode":"api_only"|\\"mode\\":\\"api_only\\"/);
+  assert.match(cloudbuild, /Frontend Cloud Run services changed during/);
+  assert.match(cloudbuild, /application_identity=unified_backend/);
+  assert.doesNotMatch(cloudbuild, /:latest\b/);
+
+  // Transitional WIF workflow must remain intact and gated until live GCP Cloud Build cutover is verified
+  const backendWf = readRepoFile('.github/workflows/deploy-unified-backend.yml');
+  assert.match(backendWf, /vars\.ENABLE_GCP_DEPLOYMENTS == 'true'/);
+  assert.match(backendWf, /NOT_EXECUTED \/ GATED/);
+});
+
+test('WP6 Container Hygiene: .dockerignore and all 5 Dockerfiles exclude tests, secrets, runtime data, and AI Studio attachments', () => {
+  const dockerignore = readRepoFile('.dockerignore');
+  for (const requiredRule of [
+    '**/node_modules',
+    '.git',
+    '.github',
+    '.aistudio',
+    '.env',
+    '.env.*',
+    'data',
+    'docs',
+    'deploy',
+    'scripts',
+    'coverage',
+    'public/assets/aistudio',
+    '**/*.test.ts',
+    '**/*.test.tsx',
+    '**/*.spec.ts',
+    '**/*.spec.tsx'
+  ]) {
+    assert.ok(
+      dockerignore.split('\n').map(l => l.trim()).includes(requiredRule),
+      `.dockerignore must exclude '${requiredRule}'`
+    );
+  }
+
+  const dockerfiles = [
+    'apps/unified-backend/Dockerfile',
+    'apps/curriculum-server/Dockerfile',
+    'apps/curriculum-flow/Dockerfile',
+    'apps/billing-payments/Dockerfile',
+    'apps/payment-provider-provisioner/Dockerfile'
+  ];
+
+  for (const dfPath of dockerfiles) {
+    const content = readRepoFile(dfPath);
+    const executable = content
+      .split('\n')
+      .filter(l => !l.trim().startsWith('#'))
+      .join('\n');
+    assert.match(executable, /RUN npm ci\b/, `${dfPath} must install deterministically with npm ci`);
+    assert.match(executable, /RUN npm ci --omit=dev\b/, `${dfPath} runner must omit devDependencies`);
+    assert.match(executable, /USER node/, `${dfPath} must execute as non-root node user`);
+    assert.doesNotMatch(executable, /COPY\s+\.\s+\./, `${dfPath} must use explicit COPY allowlists instead of COPY . .`);
+    assert.doesNotMatch(executable, /COPY\s+data\b/, `${dfPath} must never copy workspace data/ into container images`);
+    assert.doesNotMatch(executable, /COPY\s+\.env\b/, `${dfPath} must never copy .env secrets into container images`);
+  }
+});
+
+
 

@@ -1,0 +1,913 @@
+CURRICULUM SERVER — WP5 POST-IMPLEMENTATION REMEDIATION + WP6 IMPLEMENTATION
+
+Consolidated Engineering Execution Directive
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Original baseline: "d0f9fab2795029c2a9b0a81da19b7b9835209655"
+Reported current GitHub main: "6c6062e01f6048bdb7d01f79fe4f51f70e6ba206"
+Historical local WP4 commit: "86f7635c6ac8bf2dd777b6903918beb672db1bd6"
+Previous WP5 branch: "chore/wp5-test-isolation-persistence"
+Region: "europe-west1"
+
+---
+
+1. MANDATE
+
+Execute a controlled continuation of the existing Curriculum Server remediation programme.
+
+This assignment has two strictly sequenced parts:
+
+PART A — WP5 POST-IMPLEMENTATION REMEDIATION
+
+Inspect the already-completed WP5 implementation, identify and correct evidenced defects, resolve documentation inconsistencies, and verify integration with the WP4/WP5 work already present in the repository.
+
+This is remediation, not a second WP5 implementation.
+
+PART B — WP6 IMPLEMENTATION
+
+After Part A passes its acceptance gate, continue the established remediation programme using the existing "docs/remediation/WP5_WP6_HANDOVER.md" as the authoritative handover document.
+
+Implement the outstanding WP6 requirements, preserving all existing architecture, decisions, and safeguards.
+
+Do not redesign the remediation programme, restart WP4/WP5, or introduce competing architectural components.
+
+The work must be evidence-driven, incremental, testable, and production-conscious.
+
+2. NON-NEGOTIABLE ENGINEERING RULES
+
+1. Inspect the existing repository before changing anything.
+2. Preserve all working implementations and existing architecture.
+3. Prefer extending existing services, repositories, managers, engines, orchestrators, adapters, and utilities over creating replacements.
+4. Do not create duplicate or competing persistence engines, billing engines, provisioning engines, authentication systems, or deployment controllers.
+5. Do not remove tests merely to achieve passing results.
+6. Do not weaken type checking, ESLint rules, test assertions, security controls, tenant isolation, persistence guarantees, or production guards to obtain green checks.
+7. Keep TypeScript type checking and ESLint as separate validation gates.
+8. Never use "git add -A" or stage unrelated files.
+9. Do not commit, push, merge, rebase, reset, clean, or rewrite Git history.
+10. Do not deploy, modify GCP resources, change IAM, rotate secrets, or perform production database operations.
+11. Do not enable live Prembly verification or live payment processing.
+12. Do not claim that an integration, deployment, database, or production acceptance check passed unless actual evidence demonstrates it.
+13. Preserve all user data, existing data files, audit records, migration history, and recovery artifacts.
+14. Maintain a clear distinction between implementation completion, integration verification, live verification, and production sign-off.
+
+If the repository lacks ".git/", do not attempt to reconstruct or fabricate Git metadata. Work with the available source workspace, record the limitation, and preserve an exact changed-file inventory.
+
+3. AUTHORITATIVE ARCHITECTURAL DECISIONS
+
+These decisions govern both parts of this assignment.
+
+3.1 Deployment and automation authority
+
+Cloud Build is the authoritative control plane for:
+
+- Builds.
+- Validation.
+- Infrastructure provisioning.
+- Deployment workflows.
+- Production deployment governance.
+
+GitHub remains the source-code repository and may initiate source-change events.
+
+Do not introduce GitHub Actions as a competing deployment or infrastructure authority.
+
+The existing gated GitHub Actions Unified Backend deployment workflow must remain in place until the equivalent Cloud Build deployment path, its trigger, and its governance controls have been verified.
+
+Do not remove or weaken the existing gated workflow merely because Cloud Build configuration exists.
+
+3.2 Database-provider policy
+
+Supabase remains the central/default PostgreSQL provider for shared database deployments, including shared platform data and school-level isolation arrangements.
+
+Google Cloud SQL remains an alternative for standalone or dedicated deployments, including customer-owned GCP projects and deployments requiring independent database infrastructure.
+
+The implementation must select the database provider according to the approved deployment architecture.
+
+Never provision Cloud SQL for a deployment assigned to Supabase.
+
+Do not introduce a second database-provider abstraction if an existing provider-selection mechanism already performs this responsibility.
+
+3.3 Existing security and tenancy architecture
+
+Preserve:
+
+- Verified tenant principals.
+- Cookie-session authentication and Google SSO validation.
+- Central IAM and school-instance authentication boundaries.
+- Tenant isolation and authorization.
+- Fail-closed control-plane transaction behaviour.
+- Existing migration checksums and preflight protections.
+- Billing idempotency and concurrency safeguards.
+- Prembly response validation and institutional verification requirements.
+- Existing production durable-persistence safeguards.
+
+Do not weaken any of these controls.
+
+3.4 Existing WP4/WP5 implementation
+
+The reported GitHub "main" commit "6c6062e01f6048bdb7d01f79fe4f51f70e6ba206" already contains substantial WP4 and WP5 Wave-1 implementation.
+
+The restored workspace contains an additional reported 15-file WP5 Wave-2 delta.
+
+Treat these as existing implementation history.
+
+Do not reapply the complete 68-file difference against the original baseline.
+
+The exact WP4/WP5 hunk attribution in nine overlapping files was not independently established because the historical WP4 commit was never pushed and the intervening GitHub commit squashed work together.
+
+Do not fabricate a clean historical separation.
+
+Use the current source, tests, reports, and available Git history as the evidence of the actual implementation.
+
+4. INITIAL REPOSITORY AND HANDOVER INSPECTION
+
+Before making changes:
+
+1. Identify the actual repository root.
+2. Inspect available Git metadata and remote configuration, if present.
+3. Record the current branch and commit if Git metadata exists.
+4. Record whether the current workspace corresponds to the reported "6c6062e" baseline plus the 15-file WP5 Wave-2 delta.
+5. Inspect "package.json", TypeScript configuration, ESLint configuration, CI workflows, Cloud Build configuration, database configuration, and test scripts.
+6. Read the complete:
+   - "docs/remediation/WP5_WP6_HANDOVER.md"
+   - "docs/remediation/WP5_IMPLEMENTATION_REPORT.md"
+   - "docs/remediation/WP5_TEST_ISOLATION_REPORT.md"
+   - "docs/remediation/WP5_PERSISTENCE_AND_ERROR_HANDLING_REPORT.md"
+7. Read relevant WP4 reports and the existing WP1–WP3 remediation evidence.
+8. Inspect the seven persistence engines and all relevant repositories, managers, database adapters, and tests.
+9. Establish a fresh baseline for typecheck, ESLint, focused tests, and full tests before modifications.
+
+Do not assume that previous AI Studio test reports are independently verified.
+
+Record actual command output, exit codes, skipped tests, warnings, and environmental limitations.
+
+Produce an initial inspection report before implementation.
+
+---
+
+PART A — WP5 POST-IMPLEMENTATION REMEDIATION
+
+5. OBJECTIVE
+
+The purpose of Part A is to verify and remediate the completed WP5 implementation.
+
+Do not repeat WP5 from the beginning.
+
+Do not recreate the test isolation architecture or persistence safeguards where they already work.
+
+Inspect the remaining 15-file delta above the reported "6c6062e" baseline, together with its interactions with the 53 files already integrated.
+
+The 15-file delta is an inspection priority, not an assumption that all 15 files contain defects.
+
+The principal areas of concern are:
+
+- Documentation provenance.
+- Persistence guard consistency.
+- State mutation before persistence validation.
+- HTTP error mapping.
+- Test isolation and cleanup.
+- Messaging behaviour and observability.
+- Integration with WP4 and existing CI governance.
+
+6. WORKSTREAM A — DOCUMENTATION AND PROVENANCE REMEDIATION
+
+Inspect:
+
+- "docs/remediation/WP5_IMPLEMENTATION_REPORT.md"
+- "docs/remediation/WP5_TEST_ISOLATION_REPORT.md"
+- "docs/remediation/WP5_PERSISTENCE_AND_ERROR_HANDLING_REPORT.md"
+- "docs/remediation/WP5_WP6_HANDOVER.md"
+- Relevant WP4 reports.
+
+Correct inaccurate historical references.
+
+The reports must distinguish:
+
+- Original baseline: "d0f9fab2795029c2a9b0a81da19b7b9835209655".
+- Reported current GitHub main: "6c6062e01f6048bdb7d01f79fe4f51f70e6ba206".
+- Historical local WP4 commit: "86f7635c6ac8bf2dd777b6903918beb672db1bd6", which was not pushed to the remote.
+- Existing WP4/WP5 implementation already integrated into "main".
+- Subsequent WP5 Wave-2 completion work.
+
+Do not describe "d0f9fab" as current "origin/main".
+
+Do not describe the historical local WP4 commit as a remote ancestor.
+
+Do not invent commit hashes, branch history, or authorship.
+
+Preserve the existing reports' technical findings. Correct only statements that are demonstrably inaccurate or incomplete.
+
+7. WORKSTREAM B — DURABLE PERSISTENCE AND STATE SAFETY
+
+Inspect the existing "DurablePersistenceUnavailableError" and "assertDurablePersistenceAllowed()" implementation.
+
+Review all seven logical persistence engines:
+
+1. Commercial Platform Engine.
+2. Billing Remediation Engine.
+3. PAYG Service Billing Engine.
+4. Production Hardening Engine and idempotency persistence.
+5. Instance Lifecycle Manager.
+6. Server Academic Persistence Engine.
+7. Server Audit Ledger.
+
+Also inspect the WP5-expanded managers where relevant:
+
+- "server/homepageEngineManager.ts"
+- "server/serverNerdcUpdateManager.ts"
+- "server/customerOnboardingManager.ts"
+- "server/costGovernanceManager.ts"
+- "server/schoolGovernanceManager.ts"
+- "server/interSchoolTransferManager.ts"
+- "server/serverSchoolManager.ts"
+
+Verify:
+
+- Production cannot silently fall back to ephemeral or local-file persistence where durable storage is required.
+- Persistence guards are enforced before state mutations.
+- Failed writes do not leave misleading in-memory state.
+- Retry behaviour is safe.
+- Rollback or staged state is used where appropriate.
+- Database-backed paths remain functional.
+- Non-production test isolation does not weaken production enforcement.
+- Lazy singleton initialisation and dependency injection do not introduce cross-test or cross-tenant leakage.
+
+Pay particular attention to operations that mutate in-memory state before invoking the persistence guard.
+
+Where a defect exists, correct it using the smallest safe change.
+
+Do not add a new persistence engine or repository abstraction if the existing one can be extended.
+
+Do not change the seven-engine architecture without clear evidence and documented justification.
+
+8. WORKSTREAM C — HTTP ERROR HANDLING
+
+Inspect:
+
+- "server/security/httpErrorMapper.ts"
+- "server.ts"
+- "server/homepageRoutes.ts"
+- "server/commercial/commercialRoutes.ts"
+- Other routes that invoke guarded persistence operations.
+
+Verify that "DurablePersistenceUnavailableError" consistently maps to HTTP 503 wherever it crosses an HTTP boundary.
+
+Requirements:
+
+- Durable persistence unavailable: HTTP 503.
+- Invalid user input: preserve the appropriate 4xx status.
+- Authentication failures: preserve 401.
+- Authorization failures: preserve 403.
+- Not-found conditions: preserve 404.
+- Unexpected internal failures: appropriate 5xx response.
+
+The central error mapper should be reused where appropriate.
+
+Error responses must not expose:
+
+- Filesystem paths.
+- Database credentials.
+- Internal stack traces.
+- Secret values.
+- Sensitive tenant data.
+
+Do not convert every error into 503.
+
+Add or correct route-level tests covering the actual HTTP response, status code, and sanitized response body.
+
+9. WORKSTREAM D — TEST ISOLATION AND DATA INTEGRITY
+
+Preserve and verify the existing WP5 test isolation work.
+
+Inspect tests involving:
+
+- Audit ledger.
+- Central curriculum.
+- "serverNerdcUpdate".
+- Central Firebase architecture.
+- Unified connectivity.
+- Homepage.
+- Customer onboarding.
+- School governance.
+- Messaging and CMAG.
+- Central textbook storage.
+- Instance lifecycle.
+- Other tests that write files or modify process-wide state.
+
+Requirements:
+
+1. Tests must not mutate tracked production data.
+2. Tests must use isolated temporary directories, injected storage, or test-specific adapters where appropriate.
+3. Cleanup must run in "finally" or equivalent reliable teardown paths.
+4. Parallel test execution must not cause shared-state contamination.
+5. Environment variables modified by tests must be restored.
+6. Tests must not depend on "process.chdir()" singleton hacks.
+7. No test should be disabled simply to avoid a side effect.
+
+Verify the integrity of "data/" before and after relevant test runs.
+
+Use a deterministic SHA-256 manifest or equivalent comparison.
+
+The reported baseline contains 253 files in "data/"; establish the actual current count and contents before testing.
+
+Acceptance requirement: zero unexplained changes to tracked production data.
+
+10. WORKSTREAM E — MESSAGING BEHAVIOUR AND OBSERVABILITY
+
+Preserve the intended nonblocking SMS and WhatsApp behaviour.
+
+Inspect:
+
+- "server/messaging/cmagCommercialUsageBridge.ts"
+- "server/messaging/deliveryEngine.ts"
+- Relevant CMAG tests and billing integrations.
+
+Messaging delivery must not acquire an unintended synchronous billing dependency.
+
+Where messaging delivery succeeds but commercial usage persistence fails:
+
+- Preserve the delivery outcome.
+- Record a safe, observable persistence failure.
+- Preserve reconciliation metadata where supported.
+- Avoid exposing secrets or sensitive customer information.
+- Ensure the failure is not silently misrepresented as successful commercial accounting.
+
+Do not make messaging dependent on successful billing persistence unless an explicit existing product requirement demands it.
+
+Do not change Sendchamp or other live messaging-provider configuration.
+
+11. WORKSTREAM F — WP1–WP4 REGRESSION PROTECTION
+
+Revalidate the existing remediation work.
+
+Preserve:
+
+- TypeScript standard typecheck.
+- ESLint as a separate job.
+- React hook correctness.
+- Verified tenant principal architecture.
+- Cookie-session and Google SSO validation.
+- Migration preflight and checksum protection.
+- Billing idempotency and concurrency.
+- Prembly response validation.
+- WP4 durable persistence safeguards.
+- WP5 test isolation.
+- CI workflow validation.
+- Existing Cloud Build governance boundary.
+
+Do not remove or weaken existing tests.
+
+Record the exact baseline and final results.
+
+12. PART A ACCEPTANCE GATE
+
+Part A is complete only when:
+
+- Documentation provenance is accurate.
+- The 15-file delta has been reviewed.
+- Any evidenced WP5 defects have been corrected.
+- All seven persistence engines have been reviewed.
+- Mutation-before-guard defects have been addressed where found.
+- HTTP 503 handling is consistent at relevant boundaries.
+- Error responses are sanitized.
+- Messaging remains nonblocking with observable accounting failures.
+- Tests are isolated from production data.
+- "data/" integrity is verified.
+- WP1–WP4 regression tests pass.
+- Standard TypeScript typecheck passes.
+- ESLint passes without weakening rules.
+- Focused and full test suites have been executed.
+
+Produce:
+
+1. "WP5_POST_IMPLEMENTATION_REMEDIATION_REPORT.md"
+2. Updated "WP5_IMPLEMENTATION_REPORT.md" if necessary.
+3. Updated "WP5_PERSISTENCE_AND_ERROR_HANDLING_REPORT.md" if necessary.
+4. Updated "WP5_TEST_ISOLATION_REPORT.md" if necessary.
+5. Updated "WP5_WP6_HANDOVER.md".
+
+The handover must accurately record what remains for WP6.
+
+If a material Part A acceptance requirement fails, stop before WP6 implementation. Report the blocker and the evidence required to resolve it.
+
+---
+
+PART B — WP6 IMPLEMENTATION
+
+13. WP6 OBJECTIVE
+
+WP6 continues the original Curriculum Server remediation programme.
+
+Its purpose is to address the remaining architectural, persistence, database integration, deployment-governance, quality and production-verification gaps identified in the authoritative handover.
+
+WP6 is not permission to redesign the platform.
+
+Implement only the outstanding requirements that are verified against the actual repository.
+
+The WP5/WP6 handover document is the starting authority. The repository is the implementation authority.
+
+14. WORKSTREAM G — POSTGRESQL-BACKED PERSISTENCE FOR THE SEVEN ENGINES
+
+The seven logical engines identified in the WP5/WP6 handover require durable PostgreSQL-backed persistence and verified repository integration.
+
+Inspect each engine's current implementation and determine whether it already has:
+
+- A PostgreSQL repository.
+- A shared database adapter.
+- A transaction boundary.
+- Tenant-aware query constraints.
+- A migration or existing schema.
+- Safe failure and retry behaviour.
+- Integration tests.
+
+The seven engines are:
+
+1. Commercial Platform Engine.
+2. Billing Remediation Engine.
+3. PAYG Service Billing Engine.
+4. Production Hardening Engine and idempotency.
+5. Instance Lifecycle Manager.
+6. Server Academic Persistence Engine.
+7. Server Audit Ledger.
+
+For each engine:
+
+- Identify its existing persistence contract.
+- Identify its current database tables and migrations.
+- Inspect its repository or adapter.
+- Determine whether the implementation is complete, partial, or absent.
+- Reuse existing tables and repositories where possible.
+- Implement only the missing durable persistence functionality.
+- Preserve existing API contracts unless a verified defect requires a correction.
+- Preserve transaction integrity and tenant isolation.
+- Ensure production cannot silently fall back to local-file or in-memory persistence.
+
+Do not assume that all seven require new tables.
+
+Do not create duplicate tables or competing repositories.
+
+Do not create SQL migrations unless the existing schema is demonstrably insufficient and a migration is necessary.
+
+Any justified migration must be:
+
+- Backward-compatible where possible.
+- Idempotent.
+- Properly ordered.
+- Checksum-protected.
+- Tested.
+- Compatible with the existing Supabase migration system.
+
+14.1 Database-provider selection
+
+Respect the existing database-provider policy.
+
+For shared platform and school-level shared deployments:
+
+- Supabase is the default central PostgreSQL provider.
+
+For standalone or dedicated deployments:
+
+- Cloud SQL may be selected when the approved architecture requires it.
+
+Provider selection must be explicit and architecture-driven.
+
+Do not provision Cloud SQL merely because a PostgreSQL repository is being implemented.
+
+Do not introduce database credentials or service secrets into source code.
+
+14.2 Repository acceptance tests
+
+For each of the seven engines, verify:
+
+- Create operations.
+- Read operations.
+- Update operations.
+- Delete operations where supported.
+- Transaction rollback.
+- Persistence across process restart.
+- Tenant isolation.
+- Concurrent operations.
+- Idempotent retries where applicable.
+- Database unavailability.
+- Production failure behaviour.
+- No silent ephemeral fallback.
+
+Use test databases or controlled containers where available.
+
+Never run destructive tests against production data.
+
+15. WORKSTREAM H — TEST ISOLATION AND CONTAINER HYGIENE
+
+Continue from WP5 rather than recreating its test-isolation work.
+
+Review the test suite and execution environment for:
+
+- Shared filesystem state.
+- Test-created files.
+- Environment-variable leakage.
+- Singleton contamination.
+- Parallel test interference.
+- Temporary directory cleanup.
+- Docker build context contamination.
+- Generated build artefacts.
+- Vite dependency pre-bundling artefacts.
+- Untracked files and ignored files.
+- Test execution that changes tracked production data.
+
+Inspect ".dockerignore" and the existing Dockerfiles.
+
+Preserve explicit Docker COPY allowlists where they exist.
+
+Ensure:
+
+- Tests do not contaminate production data.
+- Temporary data is isolated.
+- Docker images do not accidentally contain test fixtures, secrets, or unintended workspace artefacts.
+- Build output is reproducible.
+- Container startup does not depend on developer-only state.
+- Database availability is handled correctly.
+- Runtime persistence remains durable.
+
+Do not remove useful Docker build inputs merely to reduce image size.
+
+Do not change runtime architecture without evidence.
+
+16. WORKSTREAM I — CLOUD BUILD UNIFIED BACKEND AUTHORITY
+
+Cloud Build remains the authoritative deployment and infrastructure automation controller.
+
+Inspect:
+
+- "cloudbuild.yaml"
+- Cloud Build configuration files.
+- Build and deployment scripts.
+- Existing Cloud Build triggers.
+- ".github/workflows/deploy-unified-backend.yml"
+- Existing Cloud Run deployment configuration.
+- The unified backend service configuration.
+- Existing build and release governance tests.
+
+Determine whether Cloud Build already provides a complete, verified Unified Backend deployment path.
+
+The existing evidence previously identified a gap:
+
+- "cloudbuild.yaml" did not contain a verified "_DEPLOY_TARGET=unified-backend" configuration.
+- ".github/workflows/deploy-unified-backend.yml" retained a gated WIF deployment job.
+
+Do not assume that this gap remains unchanged. Inspect the current repository.
+
+If the Cloud Build Unified Backend deployment path is incomplete:
+
+1. Identify the existing deployment pattern for Curriculum Server and Curriculum Flow.
+2. Reuse the existing build and deployment mechanisms.
+3. Implement the missing Unified Backend target without duplicating the deployment system.
+4. Preserve existing environment, region, service identity and security boundaries.
+5. Preserve explicit approval and governance requirements for sensitive deployments.
+6. Add validation that proves the correct target is selected.
+7. Add CI or governance tests that prevent accidental deployment through an unintended path.
+
+Do not execute a production deployment.
+
+Do not delete or disable the gated GitHub Actions Unified Backend workflow until all of the following are verified:
+
+- Cloud Build target exists.
+- Cloud Build configuration is valid.
+- The correct trigger exists.
+- The trigger invokes the correct build target.
+- Deployment permissions are correct and sufficiently narrow.
+- Approval requirements are preserved.
+- A controlled non-production or equivalent validation proves the path.
+- The replacement is documented.
+
+Do not change GCP IAM, runtime identities, secrets, triggers, or deployed services during this implementation assignment.
+
+If actual GCP verification requires permissions or an authorized operator, report the exact evidence still required.
+
+17. WORKSTREAM J — TYPESCRIPT, ESLINT AND QUALITY BACKLOG
+
+Continue the quality remediation backlog without weakening standards.
+
+Inspect:
+
+- Strict-null diagnostic results.
+- Root "server.ts".
+- Server test files.
+- "src/" production code.
+- ESLint warnings.
+- Test coverage.
+- Missing route-level and integration tests.
+
+Previously reported backlog included:
+
+- Approximately 378 strict-null diagnostic errors after WP4.
+- Most remaining errors were in "server.ts" and server test files.
+- WP4 ESLint warnings were reported at 3,119.
+- WP5 later reported 3,093 warnings.
+- Coverage was reported at 56.36% lines, 64.00% branches, and 44.54% functions.
+
+These are historical measurements, not guaranteed current results.
+
+Establish fresh measurements first.
+
+17.1 TypeScript
+
+Prioritise:
+
+1. Production "server.ts" errors.
+2. Production backend errors.
+3. Remaining frontend production errors.
+4. Server test typing.
+5. Remaining test typing.
+
+Preserve the existing standard typecheck.
+
+Do not enable global "strictNullChecks" simply to make the diagnostic appear more rigorous without a controlled migration plan.
+
+Do not use broad "any" casts, blanket suppression, or weakened compiler settings to hide errors.
+
+17.2 ESLint
+
+Preserve the existing ESLint 9 configuration.
+
+Prioritise actual defects and high-risk warning categories.
+
+Do not globally disable rules or suppress warnings without justification.
+
+Report:
+
+- Initial errors and warnings.
+- Final errors and warnings.
+- Files changed.
+- Warning categories addressed.
+- Remaining warnings and their risk.
+
+17.3 Coverage and testing
+
+Improve meaningful coverage, prioritising:
+
+- Persistence failure paths.
+- Tenant isolation.
+- Authentication and authorization.
+- Billing idempotency.
+- Route-level HTTP errors.
+- Provisioning integration.
+- Database repository behaviour.
+- Messaging and reconciliation.
+- Migration safety.
+- Cloud Build governance.
+
+Do not optimise solely for a percentage.
+
+Add tests that prove important behaviour.
+
+Keep tests deterministic and isolated.
+
+18. WORKSTREAM K — LIVE VERIFICATION AND PRODUCTION ACCEPTANCE
+
+The existing P3 readiness report previously recorded:
+
+- 6 PASS.
+- 0 FAIL.
+- 0 BLOCKED.
+- 9 NOT_VERIFIED.
+- "productionSignOffEligible: false".
+
+Treat these as historical reported results. Re-run the actual readiness checks and record the current evidence.
+
+The following verification areas must be assessed:
+
+1. PostgreSQL 16 integration.
+2. Database migrations and migration history.
+3. Docker build and runtime behaviour.
+4. Cloud Build validation.
+5. Cloud Run deployment configuration.
+6. Unified Backend deployment-path governance.
+7. Prembly institutional verification integration.
+8. Payment service provider integration.
+9. Production durable persistence and recovery behaviour.
+
+Where appropriate, use controlled non-production environments.
+
+Do not activate live payment processing.
+
+Do not perform live Prembly verification without explicit authorization and approved credentials.
+
+Do not deploy to production.
+
+Do not use production data for destructive testing.
+
+For every verification item, record:
+
+- What was tested.
+- Environment used.
+- Actual command or procedure.
+- Evidence obtained.
+- Result.
+- Remaining limitation.
+- Whether it qualifies as a live verification.
+
+Distinguish clearly:
+
+- Code implemented.
+- Unit-tested.
+- Integration-tested.
+- Infrastructure validated.
+- Live integration verified.
+- Production acceptance verified.
+
+A passing unit test does not prove live integration.
+
+A valid Cloud Build YAML file does not prove that its trigger and deployment permissions are operational.
+
+A successful local PostgreSQL test does not prove that the production database provider is configured correctly.
+
+19. WORKSTREAM L — FINAL INTEGRATION AND ARCHITECTURAL REVIEW
+
+Review the complete system after implementation.
+
+Confirm that the seven persistence engines, database-provider selection, test isolation, Cloud Build deployment governance, application routes, authentication, tenancy, billing and messaging remain consistent.
+
+Verify that:
+
+- There is one authoritative implementation for each responsibility.
+- No duplicate or competing engines were introduced.
+- No tenant isolation boundary was weakened.
+- No production fallback to ephemeral persistence remains.
+- No unintended migration was added.
+- No Cloud Build or GitHub deployment authority conflict was introduced.
+- No secret or credential was committed.
+- No production data was modified by tests.
+- All new and existing tests are properly integrated.
+
+Update the authoritative handover document with actual WP6 outcomes and any remaining work.
+
+---
+
+20. EXECUTION ORDER
+
+Follow this order strictly:
+
+Stage 0 — Baseline and repository inspection
+
+No source changes.
+
+Stage 1 — WP5 documentation and provenance remediation
+
+Correct inaccurate historical references.
+
+Stage 2 — WP5 persistence, state safety and HTTP error remediation
+
+Correct evidenced defects.
+
+Stage 3 — WP5 test isolation, data integrity and messaging remediation
+
+Verify and correct evidenced defects.
+
+Stage 4 — WP5 regression verification
+
+Run Part A acceptance checks.
+
+Stage 5 — WP5 remediation acceptance gate
+
+If Part A fails, stop and report. Do not proceed into WP6.
+
+Stage 6 — WP6 database repository implementation
+
+Address the seven engines using existing architecture.
+
+Stage 7 — WP6 test and container hygiene
+
+Verify isolation and reproducibility.
+
+Stage 8 — WP6 Cloud Build governance
+
+Implement and validate missing configuration without executing production changes.
+
+Stage 9 — WP6 TypeScript, ESLint and coverage backlog
+
+Correct evidenced issues and expand meaningful tests.
+
+Stage 10 — WP6 integration and live-verification assessment
+
+Perform permitted controlled verification and record all remaining external dependencies.
+
+Stage 11 — Final architectural review and handover
+
+Produce the final reports and readiness assessment.
+
+Do not skip stages or silently combine acceptance gates.
+
+21. REQUIRED DELIVERABLES
+
+Part A — WP5 remediation
+
+Create:
+
+1. "docs/remediation/WP5_POST_IMPLEMENTATION_REMEDIATION_REPORT.md"
+2. Updated "docs/remediation/WP5_IMPLEMENTATION_REPORT.md", if necessary.
+3. Updated "docs/remediation/WP5_TEST_ISOLATION_REPORT.md", if necessary.
+4. Updated "docs/remediation/WP5_PERSISTENCE_AND_ERROR_HANDLING_REPORT.md", if necessary.
+5. Updated "docs/remediation/WP5_WP6_HANDOVER.md".
+
+Part B — WP6
+
+Create:
+
+1. "docs/remediation/WP6_IMPLEMENTATION_REPORT.md"
+2. "docs/remediation/WP6_DATABASE_PERSISTENCE_REPORT.md"
+3. "docs/remediation/WP6_CLOUD_BUILD_GOVERNANCE_REPORT.md"
+4. "docs/remediation/WP6_TESTING_AND_QUALITY_REPORT.md"
+5. "docs/remediation/WP6_LIVE_VERIFICATION_AND_READINESS_REPORT.md"
+6. Updated "docs/remediation/WP5_WP6_HANDOVER.md".
+
+Do not create duplicate reports if equivalent authoritative documents already exist. Update and extend the existing documents where appropriate.
+
+22. FINAL ACCEPTANCE REPORT
+
+At completion, provide a consolidated report containing:
+
+A. Repository integrity
+
+- Repository root.
+- Git metadata availability.
+- Branch and commit, if available.
+- Initial and final changed-file inventories.
+- Untracked files.
+- Secret scan result.
+- Data integrity result.
+
+B. WP5 remediation
+
+- Defects discovered.
+- Corrections made.
+- Files modified.
+- Tests executed.
+- Acceptance-gate result.
+- Remaining WP5 blockers.
+
+C. WP6 implementation
+
+- Each of the seven engines and its persistence status.
+- Database-provider selection behaviour.
+- Migration changes, if any.
+- Container and test-isolation results.
+- Cloud Build Unified Backend path status.
+- TypeScript results.
+- ESLint results.
+- Coverage results.
+- Integration tests.
+- Live-verification results.
+
+D. Production readiness
+
+Report each readiness item individually.
+
+Do not convert NOT_VERIFIED into PASS.
+
+Do not declare production-ready merely because all local tests pass.
+
+E. Outstanding work
+
+List all remaining tasks, their dependencies, the evidence required, and whether they require a separate authorized operator.
+
+23. FINAL STATUS CLASSIFICATION
+
+For WP5 remediation, select one:
+
+- "WP5 REMEDIATION COMPLETE — ACCEPTANCE GATE PASSED"
+- "WP5 REMEDIATION PARTIALLY COMPLETE — BLOCKERS REMAIN"
+- "WP5 REMEDIATION BLOCKED — NO SAFE IMPLEMENTATION"
+- "WP5 REMEDIATION FAILED — REGRESSION OR SAFETY ISSUE DETECTED"
+
+For WP6, select one:
+
+- "WP6 IMPLEMENTATION COMPLETE — READY FOR HUMAN REVIEW"
+- "WP6 PARTIALLY COMPLETE — BLOCKERS REMAIN"
+- "WP6 BLOCKED — IMPLEMENTATION NOT COMPLETED"
+- "WP6 IMPLEMENTATION FAILED — REGRESSION OR SAFETY ISSUE DETECTED"
+
+For production readiness, independently select one:
+
+- "PRODUCTION READINESS VERIFIED"
+- "PRODUCTION READINESS NOT VERIFIED"
+- "PRODUCTION READINESS BLOCKED"
+
+These statuses must not be conflated.
+
+24. FINAL RESTRICTIONS
+
+- Do not begin WP6 until the WP5 remediation acceptance gate passes.
+- Do not restart WP4 or WP5.
+- Do not reapply the 68-file historical difference.
+- Do not fabricate the historical separation of squashed WP4/WP5 commits.
+- Do not commit or push changes.
+- Do not merge branches.
+- Do not deploy.
+- Do not modify GCP infrastructure, IAM, secrets, Cloud Build triggers, Cloud Run services, or production database resources.
+- Do not activate live Prembly or payment operations.
+- Do not modify production data.
+- Do not remove the gated Unified Backend GitHub Actions workflow until Cloud Build parity and governance are proven.
+- Do not begin a separate WP7 programme.
+
+The objective is to finish the existing WP5 remediation properly, advance the established WP6 programme, preserve the architecture, and produce reliable evidence of what is and is not ready for production.
+
+Proceed sequentially, make the smallest justified changes, and stop whenever a safety, architecture, data-integrity, or acceptance condition cannot be satisfied.

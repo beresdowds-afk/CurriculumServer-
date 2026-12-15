@@ -11,3 +11,7 @@ export * from './credentialGenerationEngine';
 export * from './postgresScmeRepository';
 export * from './scmeService';
 export * from './scmeRoutes';
+export * from './scmeDatabaseRuntime';
+export * from './scmeServiceAuth';
+export * from './scmeAuditSink';
+export * from './scmeBackendProxy';

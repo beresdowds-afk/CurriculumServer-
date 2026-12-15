@@ -295,6 +295,9 @@ export class CustomerOnboardingManager {
         ? path.join(path.resolve(options.baseDir), 'universal_instances.json')
         : (process.env.ONBOARDING_PERSISTENCE_FILE || DEFAULT_ONBOARDING_FILE);
     this.schoolGovernanceDep = options?.schoolGovernance;
+    if (this.schoolGovernanceDep) {
+      this.schoolGovernanceDep.bindCustomerOnboarding(this);
+    }
     this.loadPersistence();
   }
 
@@ -310,6 +313,12 @@ export class CustomerOnboardingManager {
   }
 
   private loadPersistence(): void {
+    if (isProductionPersistenceMode()) {
+      this.instances = INITIAL_UNIVERSAL_INSTANCES.map(inst =>
+        this.removeUnverifiedSuccess(JSON.parse(JSON.stringify(inst)))
+      );
+      return;
+    }
     try {
       if (fs.existsSync(this.persistenceFile)) {
         const fileContent = JSON.parse(fs.readFileSync(this.persistenceFile, 'utf8'));
@@ -364,6 +373,7 @@ export class CustomerOnboardingManager {
   }
 
   private savePersistence(): void {
+    assertDurablePersistenceAllowed('CustomerOnboardingManager', this.persistenceFile);
     try {
       const dataDir = path.dirname(this.persistenceFile);
       if (!fs.existsSync(dataDir)) {
@@ -448,6 +458,8 @@ export class CustomerOnboardingManager {
       payload.customArchitecture.databaseRequirements.isolation !== payload.databaseStrategy) {
       throw new Error('DATABASE_STRATEGY_MISMATCH: Custom architecture and onboarding database strategies must match.');
     }
+
+    assertDurablePersistenceAllowed('CustomerOnboardingManager', this.persistenceFile);
 
     // 1. Enforce Provisioning Role Hierarchy Gatekeeper
     // Rule: School proprietors or school principals are able to make or request school provisioning.
@@ -618,6 +630,8 @@ export class CustomerOnboardingManager {
       return null;
     }
 
+    assertDurablePersistenceAllowed('CustomerOnboardingManager', this.persistenceFile);
+
     record.customArchitecture.reviewStatus = approved ? 'approved' : 'rejected';
     record.customArchitecture.reviewNotes = notes;
     record.adminReviewNotes = notes;
@@ -644,6 +658,8 @@ export class CustomerOnboardingManager {
   public async executeProvisioning(instanceId: string): Promise<UniversalInstanceRecord | null> {
     const record = this.getInstanceById(instanceId);
     if (!record) return null;
+
+    assertDurablePersistenceAllowed('CustomerOnboardingManager', this.persistenceFile);
 
     const correlationId = record.correlationId || record.requestId;
     record.provisioningStatus = 'provisioning';
@@ -719,6 +735,9 @@ export class CustomerOnboardingManager {
       this.savePersistence();
       return record;
     } catch (error) {
+      if (error instanceof DurablePersistenceUnavailableError) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : 'Unknown provisioning failure';
       const code = message.split(':', 1)[0] || 'PROVISIONING_FAILED';
       record.provisioningStatus = /UNAVAILABLE|REQUIRED|NOT_VERIFIED/.test(code) ? 'blocked' : 'failed';
@@ -737,6 +756,8 @@ export class CustomerOnboardingManager {
   public runVerificationChecklist(instanceId: string) {
     const record = this.getInstanceById(instanceId);
     if (!record) throw new Error(`Instance '${instanceId}' not found for verification.`);
+
+    assertDurablePersistenceAllowed('CustomerOnboardingManager', this.persistenceFile);
 
     record.verification = {
       databaseConnected: 'unavailable',

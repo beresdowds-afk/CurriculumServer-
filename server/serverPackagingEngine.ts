@@ -39,14 +39,29 @@ export interface TenantBackupPayload {
 const MAGIC_HEADER = Buffer.from('CF_SEC_BKUP_V142');
 
 function getMasterEncryptionKey(): string {
-  const secret = process.env.BACKUP_ENCRYPTION_KEY || process.env.CONTROL_PLANE_SECRET || process.env.APP_SECRET;
-  if (!secret || secret.trim() === '') {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('FATAL SECURITY ERROR: BACKUP_ENCRYPTION_KEY or CONTROL_PLANE_SECRET must be configured for backup operations in production.');
+  const backupKey = process.env.BACKUP_ENCRYPTION_KEY?.trim() || '';
+  const controlPlaneSecret = process.env.CONTROL_PLANE_SECRET?.trim() || '';
+
+  if (process.env.NODE_ENV === 'production') {
+    if (!backupKey || backupKey.length < 32 || backupKey === 'default_insecure_secret' ||
+        backupKey === 'dev_insecure_fallback_secret_curriculum_server_2026_secure') {
+      throw new Error(
+        'FATAL SECURITY ERROR: Independent BACKUP_ENCRYPTION_KEY (>= 32 chars) must be explicitly configured for backup operations in production. Implicit fallback to CONTROL_PLANE_SECRET is prohibited.'
+      );
     }
+    if (controlPlaneSecret && backupKey === controlPlaneSecret) {
+      throw new Error(
+        'FATAL SECURITY ERROR: BACKUP_ENCRYPTION_KEY must be cryptographically independent and must not reuse CONTROL_PLANE_SECRET.'
+      );
+    }
+    return backupKey;
+  }
+
+  const nonProdSecret = backupKey || controlPlaneSecret || process.env.APP_SECRET?.trim() || '';
+  if (!nonProdSecret) {
     return 'dev_insecure_fallback_secret_curriculum_server_2026_secure';
   }
-  return secret;
+  return nonProdSecret;
 }
 
 function deriveKey(secret: string, salt: Buffer): Buffer {

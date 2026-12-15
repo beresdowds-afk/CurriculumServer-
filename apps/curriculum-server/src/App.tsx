@@ -39,34 +39,23 @@ import { SchoolGovernanceModal } from '../../../src/components/SchoolGovernanceM
 import { LandingPageGeneratorPanel } from '../../../src/components/LandingPageGeneratorPanel';
 import { HomepageVisualEditor } from '../../../src/components/HomepageVisualEditor';
 
-// Mock Data
-import { 
-  INITIAL_PROVISIONED_TENANTS, 
-  INITIAL_CLONED_TENANTS, 
-  INITIAL_SAAS_METRICS, 
-  INITIAL_SAAS_INVOICES,
-  OPTIONAL_FEATURE_DEFINITIONS,
-  INITIAL_SUBSCRIPTION_PLANS,
-  INITIAL_PROMO_OFFERS,
-  INITIAL_PRICING_AUDIT_LOGS
+// Mock Data (operational fleet metrics & invoices; pricing is exclusively loaded from Authoritative Price Book)
+import {
+  INITIAL_PROVISIONED_TENANTS,
+  INITIAL_CLONED_TENANTS,
+  INITIAL_SAAS_METRICS,
+  INITIAL_SAAS_INVOICES
 } from '../../../src/mockCurriculumServerData';
-import { TLD_PRICING_CATALOG } from '../../../src/mockDomainRegistrarData';
-import { CURRICULUM_FLOW_BUNDLES } from '../../../src/data/bundleArchitectureData';
-import { 
-  INITIAL_AUTH_ACCOUNTS, 
-  INITIAL_ADMIN_ROLES, 
-  INITIAL_SECURITY_POLICY, 
-  INITIAL_IAM_AUDIT_LOGS 
+import {
+  INITIAL_AUTH_ACCOUNTS,
+  INITIAL_ADMIN_ROLES,
+  INITIAL_SECURITY_POLICY,
+  INITIAL_IAM_AUDIT_LOGS
 } from '../../../src/data/iamAuthData';
 import { Sparkles, Pencil, ShieldCheck, Copyright, MapPin, Mail, Phone, Loader2 } from 'lucide-react';
 import {
   TenantSchoolApp,
-  SubscriptionPlanOffer,
-  OptionalFeatureDefinition,
-  CurriculumFlowBundle,
-  TldPricingPlan,
-  PromoDiscountOffer,
-  PricingChangeAuditLog
+  SubscriptionPlanOffer
 } from '../../../src/types';
 import { commercialBillingClient } from '../../../src/services/commercialBillingClient';
 import {
@@ -87,92 +76,57 @@ export const CurriculumServerApp: React.FC = () => {
   const [saasMetrics, setSaasMetrics] = useState(INITIAL_SAAS_METRICS);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
-  // Persistent Admin Pricing Catalogue State (replaces legacy empty callbacks)
-  const loadStoredJson = <T,>(key: string, fallback: T): T => {
-    try {
-      const raw = window.localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : fallback;
-    } catch {
-      return fallback;
-    }
-  };
-  const [managedSubscriptionPlans, setManagedSubscriptionPlans] = useState<SubscriptionPlanOffer[]>(() =>
-    loadStoredJson('cs_admin_subscription_plans_v2', INITIAL_SUBSCRIPTION_PLANS)
-  );
-  const [managedOptionalFeatures, setManagedOptionalFeatures] = useState<OptionalFeatureDefinition[]>(() =>
-    loadStoredJson('cs_admin_optional_features_v2', OPTIONAL_FEATURE_DEFINITIONS)
-  );
-  const [managedFlowBundles, setManagedFlowBundles] = useState<CurriculumFlowBundle[]>(() =>
-    loadStoredJson('cs_admin_flow_bundles_v2', CURRICULUM_FLOW_BUNDLES)
-  );
-  const [managedTldPlans, setManagedTldPlans] = useState<TldPricingPlan[]>(() =>
-    loadStoredJson('cs_admin_tld_plans_v2', TLD_PRICING_CATALOG)
-  );
-  const [managedPromoOffers, setManagedPromoOffers] = useState<PromoDiscountOffer[]>(() =>
-    loadStoredJson('cs_admin_promo_offers_v2', INITIAL_PROMO_OFFERS)
-  );
-  const [managedPricingAuditLogs, setManagedPricingAuditLogs] = useState<PricingChangeAuditLog[]>(() =>
-    loadStoredJson('cs_admin_pricing_audit_logs_v2', INITIAL_PRICING_AUDIT_LOGS)
-  );
+  // Published subscription plans fetched exclusively from the Authoritative Price Book
+  // (browser localStorage is NEVER used as an authoritative commercial pricing source).
+  const [publishedSubscriptionPlans, setPublishedSubscriptionPlans] = useState<SubscriptionPlanOffer[]>([]);
   const [selectedInvoiceNotice, setSelectedInvoiceNotice] = useState<string | null>(null);
+  const [selectedPublicPlan, setSelectedPublicPlan] = useState<import('../../../packages/shared-types/src/commercialBillingArchitecture').PublicPlanSelectionPayload | null>(null);
 
-  const persistCatalogSlice = <T,>(key: string, nextValue: T, setter: React.Dispatch<React.SetStateAction<T>>) => {
-    setter(nextValue);
-    try {
-      window.localStorage.setItem(key, JSON.stringify(nextValue));
-    } catch {
-      // Ignore storage quota issues; backend price book remains authoritative
-    }
-  };
-
-  const handleUpdateSubscriptionPlans = (plans: SubscriptionPlanOffer[]) => {
-    persistCatalogSlice('cs_admin_subscription_plans_v2', plans, setManagedSubscriptionPlans);
-  };
-  const handleUpdateOptionalFeatures = (features: OptionalFeatureDefinition[]) => {
-    persistCatalogSlice('cs_admin_optional_features_v2', features, setManagedOptionalFeatures);
-  };
-  const handleUpdateFlowBundles = (bundles: CurriculumFlowBundle[]) => {
-    persistCatalogSlice('cs_admin_flow_bundles_v2', bundles, setManagedFlowBundles);
-  };
-  const handleUpdateTldPlans = (plans: TldPricingPlan[]) => {
-    persistCatalogSlice('cs_admin_tld_plans_v2', plans, setManagedTldPlans);
-  };
-  const handleUpdatePromoOffers = (offers: PromoDiscountOffer[]) => {
-    persistCatalogSlice('cs_admin_promo_offers_v2', offers, setManagedPromoOffers);
-    const latest = offers[offers.length - 1];
-    if (latest) {
-      void commercialBillingClient.upsertPromoOffer(
-        {
-          id: latest.id,
-          code: latest.code,
-          title: latest.title,
-          description: latest.description || latest.title,
-          discountType: latest.discountType,
-          discountValue: latest.discountValue,
-          applicableCategories: ['application_suite', 'optional_feature'],
-          allowOnContinuousServices: false,
-          minOrderNgn: latest.minOrderValueNGN || 0,
-          usedCount: latest.usedCount || 0,
-          effectiveFrom: latest.startDate || new Date().toISOString().slice(0, 10),
-          effectiveTo: latest.expiryDate || '2027-12-31',
-          isActive: latest.isActive
-        },
-        `Updated promo ${latest.code} from Admin Pricing Portal`
-      ).catch(() => {});
-    }
-  };
-  const handleAddPricingAuditLog = (entry: Omit<PricingChangeAuditLog, 'id' | 'timestamp'>) => {
-    const record: PricingChangeAuditLog = {
-      ...entry,
-      id: `audit_${Date.now().toString(36)}`,
-      timestamp: new Date().toISOString()
+  useEffect(() => {
+    let active = true;
+    commercialBillingClient
+      .getActiveCatalog()
+      .then(({ catalog }) => {
+        if (!active || !catalog?.available) return;
+        setPublishedSubscriptionPlans(
+          catalog.publicPlans.map(plan => ({
+            id: plan.serviceId,
+            name: plan.name,
+            tierKey: plan.tierKey,
+            tagline: plan.tagline,
+            description: plan.description,
+            monthlyPriceNGN: plan.pricing.monthlyNgn ?? 0,
+            yearlyPriceNGN: plan.pricing.yearlyNgn ?? 0,
+            leaseToOwnMonthlyNGN: plan.pricing.leaseToOwnMonthlyNgn ?? undefined,
+            leaseToOwnAmortizationMonths: plan.pricing.leaseToOwnDurationMonths ?? 24,
+            setupFeeNGN: 0,
+            currency: plan.currency === 'USD' ? 'USD' : 'NGN',
+            studentCapacity: plan.studentCapacity ?? 0,
+            facultyLimit: plan.facultyLimit ?? 0,
+            storageLimitMb: plan.storageLimitMb ?? 0,
+            trialDays: plan.trialDays ?? 14,
+            gracePeriodDays: 14,
+            isPopular: Boolean(plan.isPopular),
+            isFeatured: Boolean(plan.isFeatured),
+            badgeText: plan.badgeText,
+            isActive: true,
+            status: 'published',
+            includedBundles: plan.includedSuites as any,
+            includedFeatures: plan.features,
+            colorScheme: 'from-blue-700 to-indigo-900',
+            iconName: 'School',
+            createdAt: catalog.publishedAt || new Date().toISOString(),
+            updatedAt: catalog.publishedAt || new Date().toISOString()
+          }))
+        );
+      })
+      .catch(() => {
+        if (active) setPublishedSubscriptionPlans([]);
+      });
+    return () => {
+      active = false;
     };
-    persistCatalogSlice(
-      'cs_admin_pricing_audit_logs_v2',
-      [record, ...managedPricingAuditLogs],
-      setManagedPricingAuditLogs
-    );
-  };
+  }, []);
   const handleOpenInvoiceSettlement = (invoice: { invoiceNumber?: string; amountNGN?: number; totalAmount?: number }) => {
     const amount = invoice.amountNGN ?? invoice.totalAmount ?? 0;
     setSelectedInvoiceNotice(
@@ -646,7 +600,10 @@ export const CurriculumServerApp: React.FC = () => {
     return (
       <div className="relative w-full min-h-screen bg-[#070A0F]">
         <CurriculumServerPublicHome
-          onGetStarted={() => setIsUniversalWizardOpen(true)}
+          onGetStarted={(selection) => {
+            setSelectedPublicPlan(selection ?? null);
+            setIsUniversalWizardOpen(true);
+          }}
           onExploreFlow={handleExploreFlowPublicHome}
           onOpenControlPlaneLogin={() => handleOpenControlPlaneTab('platform_overview')}
           onOpenCustomerPortalLogin={() => handleOpenControlPlaneTab('customer_portal')}
@@ -657,7 +614,11 @@ export const CurriculumServerApp: React.FC = () => {
         {isUniversalWizardOpen && (
           <SchoolRegistrationWizard
             isOpen={isUniversalWizardOpen}
-            onClose={() => setIsUniversalWizardOpen(false)}
+            initialPlanSelection={selectedPublicPlan}
+            onClose={() => {
+              setIsUniversalWizardOpen(false);
+              setSelectedPublicPlan(null);
+            }}
           />
         )}
       </div>
@@ -975,18 +936,6 @@ export const CurriculumServerApp: React.FC = () => {
                   email: authenticatedAdminEmail
                 }}
                 tenants={tenants}
-                subscriptionPlans={managedSubscriptionPlans}
-                optionalFeatures={managedOptionalFeatures}
-                flowBundles={managedFlowBundles}
-                tldPlans={managedTldPlans}
-                promoOffers={managedPromoOffers}
-                auditLogs={managedPricingAuditLogs}
-                onUpdateSubscriptionPlans={handleUpdateSubscriptionPlans}
-                onUpdateOptionalFeatures={handleUpdateOptionalFeatures}
-                onUpdateFlowBundles={handleUpdateFlowBundles}
-                onUpdateTldPlans={handleUpdateTldPlans}
-                onUpdatePromoOffers={handleUpdatePromoOffers}
-                onAddAuditLog={handleAddPricingAuditLog}
               />
             )}
 
@@ -1007,7 +956,7 @@ export const CurriculumServerApp: React.FC = () => {
                 <CustomerSelfServicePortal
                   tenants={tenants}
                   invoices={INITIAL_SAAS_INVOICES}
-                  subscriptionPlans={managedSubscriptionPlans}
+                  subscriptionPlans={publishedSubscriptionPlans}
                   onOpenPayModal={handleOpenInvoiceSettlement}
                 />
               </div>

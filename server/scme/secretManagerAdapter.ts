@@ -170,6 +170,68 @@ const SECRET_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,254}$/;
 const PAYMENT_SECRET_NAME_RE =
   /^projects\/([a-z][a-z0-9-]{4,28}[a-z0-9])\/secrets\/curriculum-payment-(?:intake-)?[0-9a-f-]{36}-(paystack|flutterwave|opay|interswitch|bank_transfer)(?:-[0-9a-f]{12})?$/;
 
+/**
+ * Secrets that SCME runtime MUST NEVER read, mutate, or manage.
+ * Enforces strict separation between SCME runtime, database migration credentials,
+ * and central audit-signing secrets.
+ */
+export const PROHIBITED_SCME_SECRET_IDS: ReadonlySet<string> = new Set([
+  'curriculum-postgres-migration-url',
+  'curriculum-audit-chain-secret'
+]);
+
+const PROHIBITED_SCME_SECRET_PATTERNS: readonly RegExp[] = [
+  /postgres-migration/i,
+  /migration-database-url/i,
+  /audit-signing-private/i,
+  /central-audit-ledger-signer/i
+];
+
+/**
+ * Explicit catalog of Secret Manager operations implemented by CS-SCME.
+ * Notice: `setIamPolicy` and `deleteSecret` are intentionally absent and prohibited.
+ */
+export const SCME_ALLOWED_SECRET_MANAGER_OPERATIONS = [
+  'registerSecret',
+  'addSecretVersion',
+  'readSecretVersion',
+  'listSecretVersions',
+  'getVersionState',
+  'disableSecretVersion',
+  'enableSecretVersion',
+  'destroySecretVersion',
+  'getSecretMetadata',
+  'getIamPolicy',
+  'verifyServiceReachability'
+] as const;
+
+export function extractSecretIdFromResourceName(resourceName: string): string {
+  const afterSecrets = resourceName.split('/secrets/')[1] || '';
+  return afterSecrets.split('/versions/')[0] || '';
+}
+
+export function assertScmeAllowedSecretResource(projectId: string, resourceName: string): void {
+  if (!resourceName.startsWith(`projects/${projectId}/secrets/`)) {
+    throw new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      'Cross-project or malformed Secret Manager resource reference rejected.',
+      403
+    );
+  }
+  const secretId = extractSecretIdFromResourceName(resourceName).toLowerCase();
+  if (
+    !secretId ||
+    PROHIBITED_SCME_SECRET_IDS.has(secretId) ||
+    PROHIBITED_SCME_SECRET_PATTERNS.some(pattern => pattern.test(secretId))
+  ) {
+    throw new ScmeError(
+      'SCME_SECRET_MANAGER_ERROR',
+      `Access to restricted non-SCME secret '${secretId || 'unknown'}' is strictly prohibited for SCME runtime.`,
+      403
+    );
+  }
+}
+
 export function buildCanonicalScmeSecretName(projectId: string, secretId: string): string {
   if (!projectId || !PROJECT_ID_RE.test(projectId)) {
     throw new ScmeError('SCME_CONFIGURATION_INVALID', 'Invalid or unconfigured GCP project ID for Secret Manager.', 400);
@@ -182,7 +244,9 @@ export function buildCanonicalScmeSecretName(projectId: string, secretId: string
       400
     );
   }
-  return `projects/${projectId}/secrets/${normalized}`;
+  const fullName = `projects/${projectId}/secrets/${normalized}`;
+  assertScmeAllowedSecretResource(projectId, fullName);
+  return fullName;
 }
 
 function mapSecretManagerHttpError(operation: string, status: number): ScmeError {
@@ -242,13 +306,7 @@ export class GoogleScmeSecretManagerAdapter implements ScmeSecretManagerClient {
   }
 
   private assertProjectScopedName(resourceName: string): void {
-    if (!resourceName.startsWith(`projects/${this.projectId}/secrets/`)) {
-      throw new ScmeError(
-        'SCME_SECRET_MANAGER_ERROR',
-        'Cross-project or malformed Secret Manager resource reference rejected.',
-        403
-      );
-    }
+    assertScmeAllowedSecretResource(this.projectId, resourceName);
   }
 
   private async executeProviderFetch(operation: string, url: string, init: RequestInit): Promise<Response> {
@@ -716,9 +774,7 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   }
 
   async addSecretVersion(secretName: string, value: string): Promise<string> {
-    if (!secretName.startsWith(`projects/${this.projectId}/secrets/`)) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cross-project secret write rejected.', 403);
-    }
+    assertScmeAllowedSecretResource(this.projectId, secretName);
     if (secretName.includes('/secrets/curriculum-payment-') && !PAYMENT_SECRET_NAME_RE.test(secretName)) {
       throw new ScmeError('SCME_INVALID_INPUT', 'Payment secret name violates tenant-scoped naming rule.', 400);
     }
@@ -745,9 +801,7 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   }
 
   async readSecretVersion(resourceName: string): Promise<string> {
-    if (!resourceName.startsWith(`projects/${this.projectId}/secrets/`)) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cross-project secret read rejected.', 403);
-    }
+    assertScmeAllowedSecretResource(this.projectId, resourceName);
     const [secretName] = resourceName.split('/versions/');
     const list = this.versions.get(secretName);
     const found = list?.find(v => v.meta.name === resourceName);
@@ -758,6 +812,7 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   }
 
   async listSecretVersions(secretName: string): Promise<SecretManagerVersionMetadata[]> {
+    assertScmeAllowedSecretResource(this.projectId, secretName);
     const list = this.versions.get(secretName);
     if (!list) {
       throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Secret not found in Secret Manager.', 404);
@@ -821,9 +876,7 @@ export class InMemoryScmeSecretManagerAdapter implements ScmeSecretManagerClient
   }
 
   async getIamPolicy(secretName: string): Promise<SecretManagerIamBinding[]> {
-    if (!secretName.startsWith(`projects/${this.projectId}/secrets/`)) {
-      throw new ScmeError('SCME_SECRET_MANAGER_ERROR', 'Cross-project IAM lookup rejected.', 403);
-    }
+    assertScmeAllowedSecretResource(this.projectId, secretName);
     if (this.iamPolicyError) {
       throw this.iamPolicyError;
     }

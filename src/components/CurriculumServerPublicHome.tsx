@@ -1,43 +1,56 @@
-import React, { useState } from 'react';
-import { 
-  Server, 
-  Cpu, 
-  Layers, 
-  ShieldCheck, 
-  Database, 
-  Cloud, 
-  Lock, 
-  KeyRound, 
-  ArrowRight, 
-  CheckCircle2, 
-  Building2, 
-  Sparkles, 
-  GraduationCap, 
-  BarChart3, 
-  Globe, 
-  ChevronDown, 
-  ChevronUp, 
-  FileCode, 
-  Terminal, 
-  HardDrive, 
-  Users, 
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Server,
+  Cpu,
+  Layers,
+  ShieldCheck,
+  Database,
+  Cloud,
+  Lock,
+  KeyRound,
+  ArrowRight,
+  CheckCircle2,
+  Building2,
+  Sparkles,
+  GraduationCap,
+  BarChart3,
+  Globe,
+  ChevronDown,
+  ChevronUp,
+  FileCode,
+  Terminal,
+  HardDrive,
+  Users,
   ExternalLink,
-  Laptop
+  Laptop,
+  RefreshCw,
+  AlertCircle
 } from 'lucide-react';
 import { LandingFooter } from './LandingFooter';
 import { homepageClient } from '../services/homepageClient';
 import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
+import { commercialBillingClient } from '../services/commercialBillingClient';
 import type { LandingFooterConfig } from '../types/homepageEngine';
+import type {
+  PublicCommercialCatalog,
+  PublicCommercialPlan,
+  PublicPlanSelectionPayload
+} from '../../packages/shared-types/src/commercialBillingArchitecture';
 
 interface CurriculumServerPublicHomeProps {
-  onGetStarted: () => void;
+  onGetStarted: (selection?: PublicPlanSelectionPayload) => void;
   onExploreFlow: () => void;
   onOpenControlPlaneLogin: () => void;
   onOpenCustomerPortalLogin?: () => void;
   onNavigateToConsole?: () => void;
   onNavigateToControlPlaneTab?: (tab: string) => void;
   initialFooter?: LandingFooterConfig;
+  /** Optional preloaded published catalog (used for deterministic SSR and testing). */
+  initialCatalog?: PublicCommercialCatalog | null;
 }
+
+const formatNgnCurrency = (amount: number): string =>
+  `₦${Math.round(amount).toLocaleString('en-NG')}`;
 
 export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProps> = ({
   onGetStarted,
@@ -46,15 +59,46 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
   onOpenCustomerPortalLogin,
   onNavigateToConsole,
   onNavigateToControlPlaneTab,
-  initialFooter
+  initialFooter,
+  initialCatalog
 }) => {
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
   const [pricingCycle, setPricingCycle] = useState<'monthly' | 'yearly' | 'lease_to_own'>('yearly');
   const [footerConfig, setFooterConfig] = useState<LandingFooterConfig>(() =>
     initialFooter || homepageClient.getCachedPlatformFooter('curriculum_server')
   );
+  const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(
+    initialCatalog !== undefined ? initialCatalog : null
+  );
+  const [isLoadingPricing, setIsLoadingPricing] = useState<boolean>(initialCatalog === undefined);
+  const [pricingLoadError, setPricingLoadError] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  const loadPublishedPricing = useCallback(async () => {
+    setIsLoadingPricing(true);
+    setPricingLoadError(null);
+    try {
+      const response = await commercialBillingClient.getActiveCatalog();
+      setPublishedCatalog(response.catalog);
+    } catch (err: any) {
+      setPublishedCatalog(null);
+      setPricingLoadError(
+        err?.message || 'Published commercial pricing could not be reached. Request a verified quotation below.'
+      );
+    } finally {
+      setIsLoadingPricing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialCatalog !== undefined) {
+      setPublishedCatalog(initialCatalog);
+      setIsLoadingPricing(false);
+      return;
+    }
+    void loadPublishedPricing();
+  }, [initialCatalog, loadPublishedPricing]);
+
+  useEffect(() => {
     if (initialFooter) {
       setFooterConfig(initialFooter);
       return;
@@ -69,6 +113,32 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       unsub();
     };
   }, [initialFooter]);
+
+  const buildPlanSelection = (plan: PublicCommercialPlan): PublicPlanSelectionPayload | undefined => {
+    if (!publishedCatalog?.available || !publishedCatalog.priceBookVersionId || !publishedCatalog.versionCode) {
+      return undefined;
+    }
+    const quotedAmountNgn = plan.isCustomQuote
+      ? null
+      : pricingCycle === 'yearly'
+        ? plan.pricing.yearlyNgn
+        : pricingCycle === 'lease_to_own'
+          ? plan.pricing.leaseToOwnMonthlyNgn
+          : plan.pricing.monthlyNgn;
+    return {
+      planId: plan.planId,
+      serviceId: plan.serviceId,
+      planName: plan.name,
+      tierKey: plan.tierKey,
+      billingCycle: pricingCycle,
+      priceBookVersionId: publishedCatalog.priceBookVersionId,
+      versionCode: publishedCatalog.versionCode,
+      currency: plan.currency,
+      quotedAmountNgn,
+      isCustomQuote: plan.isCustomQuote,
+      includedSuites: plan.includedSuites
+    };
+  };
 
   const toggleFaq = (idx: number) => {
     setActiveFaq(prev => prev === idx ? null : idx);
@@ -115,7 +185,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
     },
     {
       q: 'What is the Lease-to-Own commercial model?',
-      a: 'Our Lease-to-Own plan allows forward-thinking institutions to amortize their software licensing fees over a 24-month period into permanent institutional equity. At month 24, full sovereign handover of the deployment artifacts and database ownership is executed.'
+      a: 'Our Lease-to-Own plan allows forward-thinking institutions to amortize their software licensing fees into permanent institutional equity under the published Authoritative Price Book schedule. Upon completing the agreed schedule, full sovereign handover of the deployment artifacts and database ownership is executed.'
     },
     {
       q: 'Can we run applications other than Curriculum Flow on the platform?',
@@ -166,7 +236,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
             </button>
             <button
               type="button"
-              onClick={onGetStarted}
+              onClick={() => onGetStarted()}
               className="px-5 py-2.5 text-sm font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg shadow-purple-950/50 transition-all flex items-center gap-2 cursor-pointer"
             >
               <span>Get Started</span>
@@ -204,7 +274,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               <div className="pt-2 flex flex-wrap items-center gap-4">
                 <button
                   type="button"
-                  onClick={onGetStarted}
+                  onClick={() => onGetStarted()}
                   className="px-6 py-3.5 text-base font-bold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl shadow-xl shadow-purple-950/40 transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <span>Get Started</span>
@@ -240,8 +310,8 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                   <p className="mt-1">Schema Tenant Isolation</p>
                 </div>
                 <div>
-                  <p className="text-2xl font-bold text-white tabular-nums">24 Mo.</p>
-                  <p className="mt-1">Lease-to-Own Equity</p>
+                  <p className="text-2xl font-bold text-white tabular-nums">LTO</p>
+                  <p className="mt-1">Lease-to-Own Equity Path</p>
                 </div>
               </div>
             </div>
@@ -495,7 +565,8 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 
               <div className="pt-4">
                 <button
-                  onClick={onGetStarted}
+                  type="button"
+                  onClick={() => onGetStarted()}
                   className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-sm rounded-xl transition-all flex items-center gap-2"
                 >
                   <span>Launch Universal Onboarding Wizard</span>
@@ -542,9 +613,9 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                 <div className="p-3.5 bg-purple-950/30 border border-purple-800/40 rounded-xl flex items-center justify-between text-xs">
                   <div>
                     <p className="font-semibold text-purple-200">Predicted Infrastructure Cost</p>
-                    <p className="text-slate-400">Actual GCP Tier 1 rate-card estimation</p>
+                    <p className="text-slate-400">Calculated dynamically from published GCP rate card</p>
                   </div>
-                  <p className="text-base font-bold text-white tabular-nums">₦73,600 / mo</p>
+                  <p className="text-xs font-bold text-purple-200 uppercase tracking-wider">Live Quote</p>
                 </div>
               </div>
             </div>
@@ -622,142 +693,231 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       </section>
 
       {/* ------------------------------------------------------------- */}
-      {/* 6. PRICING & SUBSCRIPTION INFORMATION                          */}
+      {/* 6. PRICING & SUBSCRIPTION INFORMATION (AUTHORITATIVE PRICE BOOK) */}
       {/* ------------------------------------------------------------- */}
       <section id="pricing" className="scroll-mt-24 py-20 border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto">
-            <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Transparent Licensing</p>
+            <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">
+              Authoritative Published Pricing
+            </p>
             <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
               Predictable Investment. Permanent Institutional Value.
             </h2>
             <p className="mt-3 text-base text-slate-300">
-              Select between flexible annual subscriptions or build long-term institutional equity through our innovative 24-Month Lease-to-Own program.
+              All displayed tariffs are loaded live from the Finance-approved Authoritative Commercial Price Book — supporting flexible subscriptions and institutional Lease-to-Own equity.
             </p>
 
+            {publishedCatalog?.available && publishedCatalog.versionCode && (
+              <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono text-slate-400">
+                <span>Price Book: {publishedCatalog.versionCode}</span>
+                <span aria-hidden="true">·</span>
+                <span>Currency: {publishedCatalog.currency}</span>
+                <span aria-hidden="true">·</span>
+                <span>Prices excl. {publishedCatalog.standardVatRatePercent}% VAT</span>
+              </div>
+            )}
+
             {/* Cycle Switcher */}
-            <div className="mt-8 inline-flex items-center p-1 bg-slate-900 border border-slate-800 rounded-xl">
-              <button
-                onClick={() => setPricingCycle('monthly')}
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
-                  pricingCycle === 'monthly' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                onClick={() => setPricingCycle('yearly')}
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
-                  pricingCycle === 'yearly' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Yearly (20% Off)
-              </button>
-              <button
-                onClick={() => setPricingCycle('lease_to_own')}
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
-                  pricingCycle === 'lease_to_own' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Lease-to-Own Equity
-              </button>
-            </div>
+            {publishedCatalog?.available && publishedCatalog.publicPlans.length > 0 && (
+              <div className="mt-8 inline-flex items-center p-1 bg-slate-900 border border-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setPricingCycle('monthly')}
+                  className={`px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                    pricingCycle === 'monthly' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPricingCycle('yearly')}
+                  className={`px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                    pricingCycle === 'yearly' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {publishedCatalog.annualDiscountPercent > 0
+                    ? `Yearly (${publishedCatalog.annualDiscountPercent}% Off)`
+                    : 'Yearly'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPricingCycle('lease_to_own')}
+                  className={`px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                    pricingCycle === 'lease_to_own' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Lease-to-Own Equity
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8">
-            {/* Starter Academy */}
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-white">Starter Academy</h3>
-                <p className="text-xs text-slate-400 mt-1">For Single Day Schools & Growing Private Academies</p>
-                <div className="mt-6 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-white tabular-nums">
-                    {pricingCycle === 'yearly' ? '₦150,000' : pricingCycle === 'lease_to_own' ? '₦220,000' : '₦180,000'}
-                  </span>
-                  <span className="text-xs text-slate-400">/ month</span>
+          {/* State 1: Loading Published Pricing */}
+          {isLoadingPricing && (
+            <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8" data-pricing-state="loading">
+              {[0, 1, 2].map(idx => (
+                <div
+                  key={idx}
+                  className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4 animate-pulse"
+                >
+                  <div className="h-5 w-40 bg-slate-800 rounded" />
+                  <div className="h-3 w-56 bg-slate-800/70 rounded" />
+                  <div className="h-10 w-36 bg-slate-800 rounded mt-6" />
+                  <div className="space-y-2 pt-4">
+                    <div className="h-3 w-full bg-slate-800/60 rounded" />
+                    <div className="h-3 w-5/6 bg-slate-800/60 rounded" />
+                    <div className="h-3 w-4/6 bg-slate-800/60 rounded" />
+                  </div>
                 </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  {pricingCycle === 'lease_to_own' ? '24 months to 100% institutional ownership' : 'Billed annually'}
+              ))}
+              <div className="md:col-span-3 text-center">
+                <p className="text-xs text-slate-400">
+                  Loading published tariffs from the Authoritative Price Book...
                 </p>
-
-                <div className="mt-6 space-y-2.5 text-xs text-slate-300">
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Up to 800 enrolled students</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Preloaded NERDC 2026 syllabus</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Standard CBT exam kiosk</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Bursary billing & student receipts</div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onGetStarted()}
+                  className="mt-4 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                >
+                  Request Commercial Quotation
+                </button>
               </div>
-
-              <button
-                onClick={onGetStarted}
-                className="mt-8 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-all"
-              >
-                Select Starter Plan
-              </button>
             </div>
+          )}
 
-            {/* Pro College */}
-            <div className="bg-gradient-to-b from-purple-950/40 via-slate-900 to-[#0A0F1D] border-2 border-purple-500 rounded-2xl p-6 flex flex-col justify-between relative shadow-xl shadow-purple-950/20">
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-600 text-white text-[10px] font-extrabold uppercase px-3 py-0.5 rounded-full tracking-wider">
-                Most Popular
+          {/* State 2: Published Pricing Unavailable or Not Yet Published (ZERO hardcoded fallback prices) */}
+          {!isLoadingPricing && (!publishedCatalog?.available || publishedCatalog.publicPlans.length === 0) && (
+            <div
+              className="mt-12 max-w-2xl mx-auto bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center space-y-4"
+              data-pricing-state="unavailable"
+            >
+              <div className="w-12 h-12 mx-auto rounded-xl bg-amber-950/60 border border-amber-700/50 flex items-center justify-center text-amber-300">
+                <AlertCircle className="w-6 h-6" />
               </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-white">Pro College</h3>
-                <p className="text-xs text-slate-400 mt-1">For Premier Secondary Colleges & High-Density Campuses</p>
-                <div className="mt-6 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-white tabular-nums">
-                    {pricingCycle === 'yearly' ? '₦266,000' : pricingCycle === 'lease_to_own' ? '₦380,000' : '₦320,000'}
-                  </span>
-                  <span className="text-xs text-slate-400">/ month</span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  {pricingCycle === 'lease_to_own' ? '24 months to 100% institutional ownership' : 'Billed annually'}
-                </p>
-
-                <div className="mt-6 space-y-2.5 text-xs text-slate-300">
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Up to 2,000 enrolled students</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Dedicated custom .sch.ng domain + SSL</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Biometric RFID turnstile gate sync</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Paystack & OPay automated fee splits</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Adaptive remedial learning engine</div>
-                </div>
+              <h3 className="text-xl font-bold text-white">
+                Published Commercial Pricing Unavailable
+              </h3>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                {pricingLoadError ||
+                  publishedCatalog?.unavailableReason ||
+                  'Commercial pricing is currently undergoing Finance review and approval. Request an official institutional quotation to begin onboarding.'}
+              </p>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onGetStarted()}
+                  className="px-6 py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-950/40 transition-all cursor-pointer"
+                >
+                  Request Official Quotation
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadPublishedPricing()}
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-xl border border-slate-700 inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry Loading Pricing</span>
+                </button>
               </div>
-
-              <button
-                onClick={onGetStarted}
-                className="mt-8 w-full py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-950/40 transition-all"
-              >
-                Select Pro College
-              </button>
             </div>
+          )}
 
-            {/* Sovereign Fleet / University */}
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-white">Sovereign Enterprise</h3>
-                <p className="text-xs text-slate-400 mt-1">For Multi-Campus Foundations, Universities & Exam Boards</p>
-                <div className="mt-6 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-white tabular-nums">Custom</span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1">Dedicated GCP project or on-premise cloud</p>
+          {/* State 3: Approved & Published Commercial Plans */}
+          {!isLoadingPricing && publishedCatalog?.available && publishedCatalog.publicPlans.length > 0 && (
+            <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8" data-pricing-state="published">
+              {publishedCatalog.publicPlans.map(plan => {
+                const isPopular = plan.isPopular;
+                const activeAmountNgn = plan.isCustomQuote
+                  ? null
+                  : pricingCycle === 'yearly'
+                    ? plan.pricing.yearlyMonthlyEquivalentNgn ??
+                      (plan.pricing.yearlyNgn !== null ? Math.round(plan.pricing.yearlyNgn / 12) : null)
+                    : pricingCycle === 'lease_to_own'
+                      ? plan.pricing.leaseToOwnMonthlyNgn
+                      : plan.pricing.monthlyNgn;
 
-                <div className="mt-6 space-y-2.5 text-xs text-slate-300">
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Unlimited capacity & students</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Dedicated Cloud SQL PostgreSQL instances</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Customer-Managed Encryption Keys (CMEK)</div>
-                  <div className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-400" /> Full technical handover & source repository</div>
-                </div>
-              </div>
+                const cycleHasApprovedPrice = plan.isCustomQuote || (activeAmountNgn !== null && activeAmountNgn > 0);
 
-              <button
-                onClick={onGetStarted}
-                className="mt-8 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-all"
-              >
-                Request Architecture Review
-              </button>
+                const billingCaption = plan.isCustomQuote
+                  ? plan.customPriceCaption || 'Dedicated deployment & institutional contract'
+                  : !cycleHasApprovedPrice
+                    ? 'No published tariff for this billing cycle — request verified quotation'
+                    : pricingCycle === 'lease_to_own'
+                      ? `${plan.pricing.leaseToOwnDurationMonths || 24} months to 100% institutional ownership${
+                          plan.pricing.leaseToOwnTotalNgn
+                            ? ` (${formatNgnCurrency(plan.pricing.leaseToOwnTotalNgn)} total)`
+                            : ''
+                        }`
+                      : pricingCycle === 'yearly' && plan.pricing.yearlyNgn !== null
+                        ? `Billed annually (${formatNgnCurrency(plan.pricing.yearlyNgn)} / year · excl. ${publishedCatalog.standardVatRatePercent}% VAT)`
+                        : `Billed monthly · Excl. ${publishedCatalog.standardVatRatePercent}% VAT`;
+
+                return (
+                  <div
+                    key={plan.serviceId}
+                    data-plan-service-id={plan.serviceId}
+                    className={
+                      isPopular
+                        ? 'bg-gradient-to-b from-purple-950/40 via-slate-900 to-[#0A0F1D] border-2 border-purple-500 rounded-2xl p-6 flex flex-col justify-between relative shadow-xl shadow-purple-950/20'
+                        : 'bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between'
+                    }
+                  >
+                    {plan.badgeText && (
+                      <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-600 text-white text-[10px] font-extrabold uppercase px-3 py-0.5 rounded-full tracking-wider">
+                        {plan.badgeText}
+                      </div>
+                    )}
+
+                    <div>
+                      <h3 className="text-lg font-bold text-white">{plan.name}</h3>
+                      <p className="text-xs text-slate-400 mt-1">{plan.tagline}</p>
+
+                      <div className="mt-6 flex items-baseline gap-1">
+                        {plan.isCustomQuote ? (
+                          <span className="text-3xl font-extrabold text-white tabular-nums">Custom</span>
+                        ) : cycleHasApprovedPrice && activeAmountNgn !== null ? (
+                          <>
+                            <span className="text-3xl font-extrabold text-white tabular-nums">
+                              {formatNgnCurrency(activeAmountNgn)}
+                            </span>
+                            <span className="text-xs text-slate-400">/ month</span>
+                          </>
+                        ) : (
+                          <span className="text-lg font-bold text-amber-300">
+                            Unavailable on this cycle
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 mt-1">{billingCaption}</p>
+
+                      <div className="mt-6 space-y-2.5 text-xs text-slate-300">
+                        {plan.features.map((feat, i) => (
+                          <div key={i} className="flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span>{feat}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onGetStarted(buildPlanSelection(plan))}
+                      className={
+                        isPopular
+                          ? 'mt-8 w-full py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-950/40 transition-all cursor-pointer'
+                          : 'mt-8 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer'
+                      }
+                    >
+                      {cycleHasApprovedPrice ? plan.ctaLabel : `Request ${plan.name} Quotation`}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -815,8 +975,9 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             <button
-              onClick={onGetStarted}
-              className="px-8 py-3.5 text-base font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-xl shadow-purple-950/40 transition-all flex items-center gap-2"
+              type="button"
+              onClick={() => onGetStarted()}
+              className="px-8 py-3.5 text-base font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-xl shadow-purple-950/40 transition-all flex items-center gap-2 cursor-pointer"
             >
               <span>Get Started Now</span>
               <ArrowRight className="w-4 h-4" />

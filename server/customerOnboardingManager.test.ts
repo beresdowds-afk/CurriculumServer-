@@ -6,16 +6,17 @@ import path from 'node:path';
 import { ServerTenantTokenService } from './tenantTokenService';
 import { IIAPEngineService } from '../src/services/iiapEngineService';
 import { createProvisioningExecutionPlan } from './provisioningPlan';
+import { CustomerOnboardingManager } from './customerOnboardingManager';
+import { SchoolGovernanceManager } from './schoolGovernanceManager';
 
 const tempDir = mkdtempSync(path.join(os.tmpdir(), 'curriculum-onboarding-test-'));
-process.env.ONBOARDING_PERSISTENCE_FILE = path.join(tempDir, 'instances.json');
-const originalCwd = process.cwd();
-process.chdir(tempDir);
-const { customerOnboardingManager } = await import('./customerOnboardingManager');
-process.chdir(originalCwd);
+const isolatedGovernance = new SchoolGovernanceManager({ baseDir: path.join(tempDir, 'governance') });
+const customerOnboardingManager = new CustomerOnboardingManager({
+  persistenceFile: path.join(tempDir, 'instances.json'),
+  schoolGovernance: isolatedGovernance
+});
 
 after(() => {
-  delete process.env.ONBOARDING_PERSISTENCE_FILE;
   rmSync(tempDir, { recursive: true, force: true });
 });
 

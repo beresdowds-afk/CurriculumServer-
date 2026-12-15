@@ -13,18 +13,22 @@ import {
 } from '../src/types/instanceLifecycle';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { serverSchoolManager, type ServerSchoolManager } from './serverSchoolManager';
-import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
-import { IIAPEngineService } from '../src/services/iiapEngineService';
 import {
   assertDurablePersistenceAllowed,
   isProductionPersistenceMode
 } from './security/durablePersistenceGuard';
+import type { DatabasePool } from './db/postgres';
+import {
+  DurableEngineStateRepository,
+  type DurableStateScopeOptions
+} from './db/durableEngineStateRepository';
 
 const DEFAULT_DATA_DIR = path.join(process.cwd(), 'data');
 
 export interface InstanceLifecycleManagerOptions {
   baseDir?: string;
   schoolManager?: ServerSchoolManager;
+  pool?: DatabasePool;
 }
 
 export const VALID_LIFECYCLE_TRANSITIONS: Record<GovernedLifecycleState, GovernedLifecycleState[]> = {
@@ -303,6 +307,11 @@ const SEED_GOVERNED_INSTANCES: GovernedInstanceRecord[] = [
 ];
 
 export class InstanceLifecycleManager {
+  private static readonly ENGINE_NAME = 'instance_lifecycle_manager';
+  private static readonly KEY_INSTANCES = 'governed_instances';
+  private static readonly KEY_MIGRATIONS = 'architecture_migrations';
+  private static readonly KEY_CUSTOMER_REQUESTS = 'customer_self_service_requests';
+
   private static instance: InstanceLifecycleManager;
   private readonly persistenceFile: string;
   private readonly migrationsFile: string;
@@ -311,6 +320,9 @@ export class InstanceLifecycleManager {
   private governedInstances: GovernedInstanceRecord[] = [];
   private migrationJobs: ArchitectureMigrationJob[] = [];
   private customerRequests: CustomerSelfServiceRequest[] = [];
+  private postgresRepository: DurableEngineStateRepository | null = null;
+  private pendingDurableWriteChain: Promise<void> = Promise.resolve();
+  private lastDurableWriteError: Error | null = null;
 
   public constructor(options?: InstanceLifecycleManagerOptions) {
     const dataDir = options?.baseDir ? path.resolve(options.baseDir) : DEFAULT_DATA_DIR;
@@ -318,6 +330,9 @@ export class InstanceLifecycleManager {
     this.migrationsFile = path.join(dataDir, 'architecture_migrations.json');
     this.customerRequestsFile = path.join(dataDir, 'customer_self_service_requests.json');
     this.schoolManagerDep = options?.schoolManager;
+    if (options?.pool) {
+      this.postgresRepository = new DurableEngineStateRepository(options.pool);
+    }
     this.loadPersistence();
   }
 
@@ -328,9 +343,85 @@ export class InstanceLifecycleManager {
     return InstanceLifecycleManager.instance;
   }
 
+  public attachPostgresPool(pool: DatabasePool): void {
+    this.postgresRepository = new DurableEngineStateRepository(pool);
+    this.lastDurableWriteError = null;
+  }
+
+  public detachPostgresPool(): void {
+    this.postgresRepository = null;
+  }
+
+  public getStorageMode(): 'postgresql' | 'file_local_dev' {
+    return this.postgresRepository ? 'postgresql' : 'file_local_dev';
+  }
+
+  public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
+    if (!this.postgresRepository) {
+      throw new Error('InstanceLifecycleManager PostgreSQL repository is not attached.');
+    }
+    const records = await this.postgresRepository.listStates<unknown>(
+      InstanceLifecycleManager.ENGINE_NAME,
+      options
+    );
+    if (records.length === 0) return false;
+    for (const rec of records) {
+      if (rec.stateKey === InstanceLifecycleManager.KEY_INSTANCES && Array.isArray(rec.payload)) {
+        this.governedInstances = rec.payload as GovernedInstanceRecord[];
+      } else if (rec.stateKey === InstanceLifecycleManager.KEY_MIGRATIONS && Array.isArray(rec.payload)) {
+        this.migrationJobs = rec.payload as ArchitectureMigrationJob[];
+      } else if (rec.stateKey === InstanceLifecycleManager.KEY_CUSTOMER_REQUESTS && Array.isArray(rec.payload)) {
+        this.customerRequests = rec.payload as CustomerSelfServiceRequest[];
+      }
+    }
+    return true;
+  }
+
+  public async persistToPostgresNow(options?: DurableStateScopeOptions): Promise<void> {
+    if (!this.postgresRepository) {
+      throw new Error('InstanceLifecycleManager PostgreSQL repository is not attached.');
+    }
+    await this.postgresRepository.saveSnapshotsAtomic(
+      InstanceLifecycleManager.ENGINE_NAME,
+      [
+        { stateKey: InstanceLifecycleManager.KEY_INSTANCES, payload: JSON.parse(JSON.stringify(this.governedInstances)) },
+        { stateKey: InstanceLifecycleManager.KEY_MIGRATIONS, payload: JSON.parse(JSON.stringify(this.migrationJobs)) },
+        { stateKey: InstanceLifecycleManager.KEY_CUSTOMER_REQUESTS, payload: JSON.parse(JSON.stringify(this.customerRequests)) }
+      ],
+      options
+    );
+  }
+
+  public async flushPendingDurableWrites(): Promise<void> {
+    await this.pendingDurableWriteChain;
+    if (this.lastDurableWriteError) {
+      const err = this.lastDurableWriteError;
+      this.lastDurableWriteError = null;
+      throw err;
+    }
+  }
+
+  private assertPersistenceWritable(targetFile: string): void {
+    if (this.postgresRepository) return;
+    assertDurablePersistenceAllowed('InstanceLifecycleManager', targetFile);
+  }
+
+  private enqueuePostgresKeySave(stateKey: string, payload: unknown): void {
+    const repo = this.postgresRepository;
+    if (!repo) return;
+    const cloned = JSON.parse(JSON.stringify(payload));
+    this.pendingDurableWriteChain = this.pendingDurableWriteChain
+      .then(async () => {
+        await repo.upsertSnapshot(InstanceLifecycleManager.ENGINE_NAME, stateKey, cloned);
+      })
+      .catch(err => {
+        this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
+      });
+  }
+
   private loadPersistence(): void {
-    if (isProductionPersistenceMode()) {
-      // Do not load or seed ephemeral local JSON files in production containers.
+    if (this.postgresRepository || isProductionPersistenceMode()) {
+      // Do not load or seed ephemeral local JSON files in production containers or PostgreSQL mode.
       this.governedInstances = [];
       this.migrationJobs = [];
       this.customerRequests = [];
@@ -359,7 +450,11 @@ export class InstanceLifecycleManager {
   }
 
   private saveInstances(): void {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    if (this.postgresRepository) {
+      this.enqueuePostgresKeySave(InstanceLifecycleManager.KEY_INSTANCES, this.governedInstances);
+      return;
+    }
+    this.assertPersistenceWritable(this.persistenceFile);
     try {
       const dataDir = path.dirname(this.persistenceFile);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
@@ -370,6 +465,10 @@ export class InstanceLifecycleManager {
   }
 
   private saveMigrations(): void {
+    if (this.postgresRepository) {
+      this.enqueuePostgresKeySave(InstanceLifecycleManager.KEY_MIGRATIONS, this.migrationJobs);
+      return;
+    }
     assertDurablePersistenceAllowed('InstanceLifecycleManager', this.migrationsFile);
     try {
       const dataDir = path.dirname(this.migrationsFile);
@@ -381,7 +480,11 @@ export class InstanceLifecycleManager {
   }
 
   private saveCustomerRequests(): void {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.customerRequestsFile);
+    if (this.postgresRepository) {
+      this.enqueuePostgresKeySave(InstanceLifecycleManager.KEY_CUSTOMER_REQUESTS, this.customerRequests);
+      return;
+    }
+    this.assertPersistenceWritable(this.customerRequestsFile);
     try {
       const dataDir = path.dirname(this.customerRequestsFile);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
@@ -393,6 +496,18 @@ export class InstanceLifecycleManager {
 
   public getGovernedInstances(): GovernedInstanceRecord[] {
     return this.governedInstances;
+  }
+
+  public registerGovernedInstance(record: GovernedInstanceRecord): GovernedInstanceRecord {
+    this.assertPersistenceWritable(this.persistenceFile);
+    const idx = this.governedInstances.findIndex(i => i.instanceId === record.instanceId);
+    if (idx >= 0) {
+      this.governedInstances[idx] = record;
+    } else {
+      this.governedInstances.push(record);
+    }
+    this.saveInstances();
+    return record;
   }
 
   public getGovernedInstance(instanceId: string): GovernedInstanceRecord | undefined {
@@ -409,7 +524,7 @@ export class InstanceLifecycleManager {
     reason: string, 
     actor: string = 'Super Administrator'
   ): GovernedInstanceRecord {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const record = this.getGovernedInstance(instanceId);
     if (!record) {
       throw new Error(`Instance '${instanceId}' not found in governed registry.`);
@@ -489,7 +604,7 @@ export class InstanceLifecycleManager {
     },
     actor: string = 'Super Administrator'
   ): GovernedInstanceRecord {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const record = this.getGovernedInstance(instanceId);
     if (!record) throw new Error(`Instance '${instanceId}' not found.`);
 
@@ -535,7 +650,7 @@ export class InstanceLifecycleManager {
    * Version Rollback: Reverts to the previous version snapshot
    */
   public rollbackVersion(instanceId: string, actor: string = 'Super Administrator'): GovernedInstanceRecord {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const record = this.getGovernedInstance(instanceId);
     if (!record) throw new Error(`Instance '${instanceId}' not found.`);
     if (!record.versionManifest.previousVersion) {
@@ -589,8 +704,8 @@ export class InstanceLifecycleManager {
     targetTier: ArchitectureDeploymentTier, 
     actor: string = 'Cloud Solutions Architect'
   ): ArchitectureMigrationJob {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.migrationsFile);
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.migrationsFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const record = this.getGovernedInstance(instanceId);
     if (!record) throw new Error(`Instance '${instanceId}' not found.`);
 
@@ -649,8 +764,8 @@ export class InstanceLifecycleManager {
    * Creates backup snapshot, runs live cutover, updates tier, and verifies health.
    */
   public async executeMigration(migrationId: string, actor: string = 'Migration Orchestrator'): Promise<ArchitectureMigrationJob> {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.migrationsFile);
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.migrationsFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const job = this.migrationJobs.find(m => m.migrationId === migrationId);
     if (!job) throw new Error(`Migration job '${migrationId}' not found.`);
 
@@ -710,8 +825,8 @@ export class InstanceLifecycleManager {
    * Architecture Migration: Step 3 - Rollback Safety Gate
    */
   public rollbackMigration(migrationId: string, reason: string, actor: string = 'Solutions Architect'): ArchitectureMigrationJob {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.migrationsFile);
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.persistenceFile);
+    this.assertPersistenceWritable(this.migrationsFile);
+    this.assertPersistenceWritable(this.persistenceFile);
     const job = this.migrationJobs.find(m => m.migrationId === migrationId);
     if (!job) throw new Error(`Migration job '${migrationId}' not found.`);
 
@@ -810,10 +925,10 @@ export class InstanceLifecycleManager {
     requestType: CustomerSelfServiceRequest['requestType'];
     title: string;
     description: string;
-    requestedParameters?: Record<string, any>;
+    requestedParameters?: Record<string, unknown>;
     submittedBy: string;
   }): CustomerSelfServiceRequest {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.customerRequestsFile);
+    this.assertPersistenceWritable(this.customerRequestsFile);
     const record = this.getGovernedInstance(payload.instanceId);
     if (!record) throw new Error(`Instance '${payload.instanceId}' not found.`);
 
@@ -861,7 +976,7 @@ export class InstanceLifecycleManager {
     reviewerNotes: string, 
     actor: string = 'Platform Administrator'
   ): CustomerSelfServiceRequest {
-    assertDurablePersistenceAllowed('InstanceLifecycleManager', this.customerRequestsFile);
+    this.assertPersistenceWritable(this.customerRequestsFile);
     const req = this.customerRequests.find(r => r.requestId === requestId);
     if (!req) throw new Error(`Request '${requestId}' not found.`);
 

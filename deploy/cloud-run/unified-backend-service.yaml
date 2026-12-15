@@ -95,10 +95,17 @@ spec:
             - name: AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION
               value: "projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-audit-signing/cryptoKeys/central-audit-ledger-signer/cryptoKeyVersions/1"
             - name: AUDIT_SIGNING_SERVICE_IDENTITY
-              value: "audit-ledger-signer@curious-subject-477114-e4.iam.gserviceaccount.com"
+              value: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
             - name: AUDIT_SIGNING_ALLOWED_CALLERS
               value: "curriculum-server-audit-ledger,unified-backend-audit-ledger"
-            # Embedded CS-SCME runtime configuration (currently served at /api/v1/scme on unified-backend)
+            # Shared Google OIDC SSO non-secret surface allowlists (token exchange secrets mounted below; never on frontends)
+            - name: GOOGLE_OIDC_REDIRECT_URI
+              value: "https://curriculumserver.com.ng/api/v1/platform/auth/google/callback"
+            - name: GOOGLE_OIDC_ALLOWED_REDIRECT_URIS
+              value: "https://curriculumserver.com.ng/api/v1/platform/auth/google/callback,https://curriculumflow.com.ng/api/v1/platform/auth/google/callback"
+            - name: PLATFORM_ALLOWED_SURFACE_ORIGINS
+              value: "https://curriculumserver.com.ng,https://curriculumflow.com.ng"
+            # Transitional embedded CS-SCME configuration until Option A standalone `curriculum-scme` cutover (`SCME_SERVICE_URL`)
             - name: SCME_ENVIRONMENT
               value: "PRODUCTION"
             - name: SCME_GCP_PROJECT_ID
@@ -115,7 +122,7 @@ spec:
               value: "300"
             - name: SCME_MAX_LEASE_SECONDS
               value: "900"
-            # Non-secret Prembly external verification config (API key & webhook secret live exclusively in CS-SCME)
+            # Non-secret Prembly external verification config (API key & webhook secret deferred to third-party integration stage)
             - name: PREMBLY_API_BASE_URL
               value: "https://api.prembly.com"
             - name: PREMBLY_API_TIMEOUT_MS
@@ -134,6 +141,22 @@ spec:
                 secretKeyRef:
                   name: curriculum-control-plane-secret
                   key: latest
+            - name: PLATFORM_ADMIN_CREDENTIALS_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-platform-admin-credentials
+                  key: latest
+            - name: GOOGLE_OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-google-oidc-client-id
+                  key: latest
+            - name: GOOGLE_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: curriculum-google-oidc-client-secret
+                  key: latest
+            # Transitional embedded CS-SCME vault bindings (remove from unified-backend after standalone `curriculum-scme` cutover)
             - name: STORAGE_VAULT_KEYS
               valueFrom:
                 secretKeyRef:

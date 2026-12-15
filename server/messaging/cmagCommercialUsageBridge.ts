@@ -8,6 +8,12 @@ import {
   type WhatsAppBillingCategory
 } from '../billing/paygServiceBillingEngine';
 
+import {
+  isDurablePersistenceUnavailableError,
+  SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE,
+  sanitizeClientErrorMessage
+} from '../security/httpErrorMapper';
+
 export interface CmagUsageRecordParams {
   tenantId: string;
   applicationId: string;
@@ -26,12 +32,90 @@ export interface CmagUsageRecordParams {
   billableToCommercialEngine?: boolean;
 }
 
+export interface CmagCommercialPersistenceFailureContext {
+  target: 'commercial_engine' | 'payg_engine';
+  tenantId: string;
+  applicationId: string;
+  channel: string;
+  phase: 'dispatched' | 'delivered' | 'failed';
+  idempotencyKey: string;
+  errorCode: string;
+  errorMessage: string;
+  isDurablePersistenceUnavailable: boolean;
+  reconciliationRequired: true;
+}
+
+export interface CmagUsageBridgeOptions {
+  onCommercialPersistenceError?: (ctx: CmagCommercialPersistenceFailureContext) => void;
+}
+
 export interface CmagUsageRecordResult {
   insertedEvent: boolean;
   dailyAggregated: boolean;
   legacySynced: boolean;
   commercialEventId?: string;
   commercialDuplicate?: boolean;
+  commercialPersistenceFailed?: boolean;
+  commercialPersistenceErrorCode?: string;
+  commercialPersistenceErrorMessage?: string;
+  paygPersistenceFailed?: boolean;
+  paygPersistenceErrorCode?: string;
+  paygPersistenceErrorMessage?: string;
+  reconciliationRequired?: boolean;
+}
+
+function extractSafePersistenceFailure(
+  err: unknown,
+  fallbackCode: string
+): {
+  errorCode: string;
+  errorMessage: string;
+  isDurablePersistenceUnavailable: boolean;
+} {
+  if (isDurablePersistenceUnavailableError(err)) {
+    return {
+      errorCode: 'DURABLE_PERSISTENCE_UNAVAILABLE',
+      errorMessage: SAFE_DURABLE_PERSISTENCE_CLIENT_MESSAGE,
+      isDurablePersistenceUnavailable: true
+    };
+  }
+  const candidateCode =
+    typeof err === 'object' && err !== null && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code.trim()
+      : '';
+  const errorCode = /^[A-Z0-9_]{2,64}$/.test(candidateCode) ? candidateCode : fallbackCode;
+  const rawMessage = err instanceof Error ? err.message : '';
+  const redactedMessage = rawMessage
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/(?:api[_-]?key|secret|token|password)\s*[:=]\s*\S+/gi, '[REDACTED]')
+    .slice(0, 200);
+  const errorMessage = sanitizeClientErrorMessage(
+    redactedMessage,
+    'Commercial usage persistence failed; reconciliation required.'
+  );
+  return {
+    errorCode,
+    errorMessage,
+    isDurablePersistenceUnavailable: false
+  };
+}
+
+function notifyCommercialPersistenceFailure(
+  ctx: CmagCommercialPersistenceFailureContext,
+  options?: CmagUsageBridgeOptions
+): void {
+  console.warn(
+    `[CmagCommercialUsageBridge] Nonblocking ${ctx.target} persistence failure ` +
+      `code=${ctx.errorCode} tenantId=${ctx.tenantId} channel=${ctx.channel} ` +
+      `phase=${ctx.phase} idempotencyKey=${ctx.idempotencyKey} reconciliationRequired=true`
+  );
+  if (options?.onCommercialPersistenceError) {
+    try {
+      options.onCommercialPersistenceError(ctx);
+    } catch {
+      // Never allow an observability callback to block message delivery
+    }
+  }
 }
 
 function mapChannelToCommercialService(
@@ -63,12 +147,16 @@ function mapChannelToCommercialService(
  * 3. Feeds the commercial usage metering engine (`billing.commercial_usage_events`)
  *    idempotently, ensuring failed messages are explicitly recorded as
  *    `failed_non_billable` and never charged to a school wallet or invoice.
+ * 4. Commercial/PAYG persistence failures are nonblocking so message delivery
+ *    is never interrupted, while emitting structured observability metadata,
+ *    a safe warning log, and an optional reconciliation hook.
  */
 export async function recordIdempotentCmagUsage(
   client: DatabaseClient,
   params: CmagUsageRecordParams,
   commercialEngine?: CommercialPlatformEngine,
-  paygEngine?: PaygServiceBillingEngine
+  paygEngine?: PaygServiceBillingEngine,
+  options?: CmagUsageBridgeOptions
 ): Promise<CmagUsageRecordResult> {
   const eventType =
     params.phase === 'delivered'
@@ -201,10 +289,21 @@ export async function recordIdempotentCmagUsage(
     legacySynced = true;
   }
 
-  // Step 4: Feed commercial usage metering engine idempotently on dispatch/failure
+  // Step 4: Feed commercial usage metering engine & PAYG ledger idempotently on dispatch/failure.
+  // Isolated try/catch blocks ensure neither engine failure blocks message delivery or hides the other.
   let commercialEventId: string | undefined;
   let commercialDuplicate: boolean | undefined;
+  let commercialPersistenceFailed: boolean | undefined;
+  let commercialPersistenceErrorCode: string | undefined;
+  let commercialPersistenceErrorMessage: string | undefined;
+  let paygPersistenceFailed: boolean | undefined;
+  let paygPersistenceErrorCode: string | undefined;
+  let paygPersistenceErrorMessage: string | undefined;
+  let reconciliationRequired: boolean | undefined;
+
   if (params.billableToCommercialEngine !== false && params.phase !== 'delivered') {
+    const applicationId = params.applicationId || 'app_curriculum_flow';
+
     try {
       const engine = commercialEngine ?? getCommercialPlatformEngine();
       const mapped = mapChannelToCommercialService(params.channel, params.classification);
@@ -224,55 +323,101 @@ export async function recordIdempotentCmagUsage(
       });
       commercialEventId = record.id;
       commercialDuplicate = false;
-
-      // Also feed authoritative central PAYG consumption ledger for SMS & WhatsApp
-      const normalizedChannel = String(params.channel || '').toLowerCase();
-      const payg = paygEngine ?? getPaygServiceBillingEngine();
-      const usageTs = new Date().toISOString();
-      const providerRef = params.providerMessageId || params.idempotencyKey;
-      const sourceRef = params.outboxId || params.idempotencyKey;
-      if (normalizedChannel === 'sms') {
-        const destCat: SmsDestinationCategory = String(params.classification || '').toLowerCase().includes('dnd')
-          ? 'dnd_route'
-          : 'local_ng';
-        payg.ingestSmsUsageEvent({
-          tenantId: params.tenantId,
-          schoolId: params.applicationId || params.tenantId,
-          provider: params.providerId || 'termii',
-          providerMessageRef: providerRef,
-          sourceRecordRef: sourceRef,
-          destinationCategory: destCat,
-          messageUnits: 1,
-          deliveryStatus: params.phase === 'failed' ? 'failed' : 'accepted',
-          providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
-          currency: params.currency || 'NGN',
-          usageTimestamp: usageTs
-        });
-      } else if (normalizedChannel === 'whatsapp') {
-        const cls = String(params.classification || '').toLowerCase();
-        const waCat: WhatsAppBillingCategory = cls.includes('auth') || cls.includes('otp')
-          ? 'authentication'
-          : cls.includes('market')
-            ? 'marketing'
-            : cls.includes('service')
-              ? 'service'
-              : 'utility';
-        payg.ingestWhatsAppUsageEvent({
-          tenantId: params.tenantId,
-          schoolId: params.applicationId || params.tenantId,
-          provider: params.providerId || 'meta_whatsapp',
-          providerMessageRef: providerRef,
-          sourceRecordRef: sourceRef,
-          billingCategory: waCat,
-          providerBillingClassification: params.classification || 'utility',
-          deliveryStatus: params.phase === 'failed' ? 'failed' : 'sent',
-          providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
-          currency: params.currency || 'NGN',
-          usageTimestamp: usageTs
-        });
-      }
-    } catch {
+    } catch (err: unknown) {
       // Never block message delivery if commercial billing persistence is unavailable
+      const failure = extractSafePersistenceFailure(err, 'COMMERCIAL_PERSISTENCE_FAILED');
+      commercialPersistenceFailed = true;
+      commercialPersistenceErrorCode = failure.errorCode;
+      commercialPersistenceErrorMessage = failure.errorMessage;
+      reconciliationRequired = true;
+      notifyCommercialPersistenceFailure(
+        {
+          target: 'commercial_engine',
+          tenantId: params.tenantId,
+          applicationId,
+          channel: String(params.channel || ''),
+          phase: params.phase,
+          idempotencyKey: params.idempotencyKey,
+          errorCode: failure.errorCode,
+          errorMessage: failure.errorMessage,
+          isDurablePersistenceUnavailable: failure.isDurablePersistenceUnavailable,
+          reconciliationRequired: true
+        },
+        options
+      );
+    }
+
+    // Also feed authoritative central PAYG consumption ledger for SMS & WhatsApp
+    const normalizedChannel = String(params.channel || '').toLowerCase();
+    if (normalizedChannel === 'sms' || normalizedChannel === 'whatsapp') {
+      try {
+        const payg = paygEngine ?? getPaygServiceBillingEngine();
+        const usageTs = new Date().toISOString();
+        const providerRef = params.providerMessageId || params.idempotencyKey;
+        const sourceRef = params.outboxId || params.idempotencyKey;
+        if (normalizedChannel === 'sms') {
+          const destCat: SmsDestinationCategory = String(params.classification || '').toLowerCase().includes('dnd')
+            ? 'dnd_route'
+            : 'local_ng';
+          payg.ingestSmsUsageEvent({
+            tenantId: params.tenantId,
+            schoolId: params.applicationId || params.tenantId,
+            provider: params.providerId || 'termii',
+            providerMessageRef: providerRef,
+            sourceRecordRef: sourceRef,
+            destinationCategory: destCat,
+            messageUnits: 1,
+            deliveryStatus: params.phase === 'failed' ? 'failed' : 'accepted',
+            providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
+            currency: params.currency || 'NGN',
+            usageTimestamp: usageTs
+          });
+        } else {
+          const cls = String(params.classification || '').toLowerCase();
+          const waCat: WhatsAppBillingCategory = cls.includes('auth') || cls.includes('otp')
+            ? 'authentication'
+            : cls.includes('market')
+              ? 'marketing'
+              : cls.includes('service')
+                ? 'service'
+                : 'utility';
+          payg.ingestWhatsAppUsageEvent({
+            tenantId: params.tenantId,
+            schoolId: params.applicationId || params.tenantId,
+            provider: params.providerId || 'meta_whatsapp',
+            providerMessageRef: providerRef,
+            sourceRecordRef: sourceRef,
+            billingCategory: waCat,
+            providerBillingClassification: params.classification || 'utility',
+            deliveryStatus: params.phase === 'failed' ? 'failed' : 'sent',
+            providerActualCostMinor: Math.max(0, Math.round(params.providerCostMinor || 0)),
+            currency: params.currency || 'NGN',
+            usageTimestamp: usageTs
+          });
+        }
+      } catch (err: unknown) {
+        // Never block message delivery if PAYG billing persistence is unavailable
+        const failure = extractSafePersistenceFailure(err, 'PAYG_PERSISTENCE_FAILED');
+        paygPersistenceFailed = true;
+        paygPersistenceErrorCode = failure.errorCode;
+        paygPersistenceErrorMessage = failure.errorMessage;
+        reconciliationRequired = true;
+        notifyCommercialPersistenceFailure(
+          {
+            target: 'payg_engine',
+            tenantId: params.tenantId,
+            applicationId,
+            channel: normalizedChannel,
+            phase: params.phase,
+            idempotencyKey: params.idempotencyKey,
+            errorCode: failure.errorCode,
+            errorMessage: failure.errorMessage,
+            isDurablePersistenceUnavailable: failure.isDurablePersistenceUnavailable,
+            reconciliationRequired: true
+          },
+          options
+        );
+      }
     }
   }
 
@@ -281,6 +426,13 @@ export async function recordIdempotentCmagUsage(
     dailyAggregated,
     legacySynced,
     commercialEventId,
-    commercialDuplicate
+    commercialDuplicate,
+    ...(commercialPersistenceFailed !== undefined ? { commercialPersistenceFailed } : {}),
+    ...(commercialPersistenceErrorCode !== undefined ? { commercialPersistenceErrorCode } : {}),
+    ...(commercialPersistenceErrorMessage !== undefined ? { commercialPersistenceErrorMessage } : {}),
+    ...(paygPersistenceFailed !== undefined ? { paygPersistenceFailed } : {}),
+    ...(paygPersistenceErrorCode !== undefined ? { paygPersistenceErrorCode } : {}),
+    ...(paygPersistenceErrorMessage !== undefined ? { paygPersistenceErrorMessage } : {}),
+    ...(reconciliationRequired !== undefined ? { reconciliationRequired } : {})
   };
 }

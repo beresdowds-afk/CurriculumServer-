@@ -5,13 +5,17 @@ import type {
   CommercialQuoteResult,
   FinancialReportingSummary,
   PriceBookItem,
+  PriceBookVersionSummary,
   PriceChangeAuditEntry,
+  PublicCommercialBillingCycle,
+  PublicCommercialCatalog,
+  PublicCommercialPlan,
   StudentOveragePolicyConfig,
   TaxPolicyRule
 } from '../../packages/shared-types/src/commercialBillingArchitecture';
 
 export interface ActiveCommercialCatalogResponse {
-  priceBook: AuthoritativePriceBook;
+  catalog: PublicCommercialCatalog;
   paymentExecutionStatus: {
     livePaymentsEnabled: boolean;
     sandboxPaymentsEnabled: boolean;
@@ -21,11 +25,77 @@ export interface ActiveCommercialCatalogResponse {
 
 export interface AdminPriceBookBundle {
   activePriceBook: AuthoritativePriceBook;
+  publishedPriceBook: AuthoritativePriceBook | null;
+  workingDraftPriceBook: AuthoritativePriceBook | null;
+  versions: PriceBookVersionSummary[];
+  allPriceBooks: AuthoritativePriceBook[];
   auditLogs: PriceChangeAuditEntry[];
+  storageMode?: string;
+  stateVersion?: number;
   paymentExecutionStatus: {
     livePaymentsEnabled: boolean;
     sandboxPaymentsEnabled: boolean;
   };
+}
+
+export interface ValidatedPublicPlanSelection {
+  priceBookVersionId: string;
+  versionCode: string;
+  currency: 'NGN';
+  billingCycle: PublicCommercialBillingCycle;
+  plan: PublicCommercialPlan;
+  authoritativeAmountNgn: number | null;
+  vatRatePercent: number;
+  vatAmountNgn: number;
+  grossAmountNgn: number | null;
+  isCustomQuote: boolean;
+}
+
+export class CommercialApiError extends Error {
+  public readonly code?: string;
+  public readonly status?: number;
+  public readonly requiresReconfirmation?: boolean;
+  public readonly currentPriceBookVersionId?: string | null;
+  public readonly currentVersionCode?: string | null;
+
+  constructor(
+    message: string,
+    meta?: {
+      code?: string;
+      status?: number;
+      requiresReconfirmation?: boolean;
+      currentPriceBookVersionId?: string | null;
+      currentVersionCode?: string | null;
+    }
+  ) {
+    super(message);
+    this.name = 'CommercialApiError';
+    this.code = meta?.code;
+    this.status = meta?.status;
+    this.requiresReconfirmation = meta?.requiresReconfirmation;
+    this.currentPriceBookVersionId = meta?.currentPriceBookVersionId;
+    this.currentVersionCode = meta?.currentVersionCode;
+  }
+}
+
+type PriceBookSyncListener = () => void;
+const priceBookListeners = new Set<PriceBookSyncListener>();
+
+export function subscribePriceBookUpdates(listener: PriceBookSyncListener): () => void {
+  priceBookListeners.add(listener);
+  return () => {
+    priceBookListeners.delete(listener);
+  };
+}
+
+export function notifyPriceBookUpdated(): void {
+  for (const listener of priceBookListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore individual subscriber errors so all views remain synced
+    }
+  }
 }
 
 function getAuthToken(): string | null {
@@ -62,14 +132,38 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.success === false) {
-    throw new Error(payload?.error || `Commercial billing API failed (${response.status})`);
+    throw new CommercialApiError(
+      payload?.error || `Commercial billing API failed (${response.status})`,
+      {
+        code: typeof payload?.code === 'string' ? payload.code : undefined,
+        status: response.status,
+        requiresReconfirmation: Boolean(payload?.requiresReconfirmation),
+        currentPriceBookVersionId: payload?.currentPriceBookVersionId ?? null,
+        currentVersionCode: payload?.currentVersionCode ?? null
+      }
+    );
   }
   return payload.data as T;
 }
 
 export const commercialBillingClient = {
   async getActiveCatalog(): Promise<ActiveCommercialCatalogResponse> {
-    return apiRequest<ActiveCommercialCatalogResponse>('/api/v1/commercial/catalog/active');
+    return apiRequest<ActiveCommercialCatalogResponse>('/api/v1/commercial/catalog/active', {
+      cache: 'no-store'
+    });
+  },
+
+  async validatePublicPlanSelection(payload: {
+    planId?: string;
+    serviceId?: string;
+    billingCycle: PublicCommercialBillingCycle;
+    expectedPriceBookVersionId?: string;
+    clientSuppliedAmountNgn?: number;
+  }): Promise<ValidatedPublicPlanSelection> {
+    return apiRequest<ValidatedPublicPlanSelection>('/api/v1/commercial/checkout/validate-selection', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
   },
 
   async calculateQuote(request: CommercialQuoteRequest): Promise<CommercialQuoteResult> {
@@ -80,14 +174,99 @@ export const commercialBillingClient = {
   },
 
   async getAdminPriceBook(): Promise<AdminPriceBookBundle> {
-    return apiRequest<AdminPriceBookBundle>('/api/v1/admin/commercial/price-book');
+    return apiRequest<AdminPriceBookBundle>('/api/v1/admin/commercial/price-book', {
+      cache: 'no-store'
+    });
+  },
+
+  async createDraftVersion(payload: {
+    reason: string;
+    versionCode?: string;
+    baseVersionId?: string;
+  }): Promise<AuthoritativePriceBook> {
+    const created = await apiRequest<AuthoritativePriceBook>('/api/v1/admin/commercial/price-book/versions', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    notifyPriceBookUpdated();
+    return created;
+  },
+
+  async submitPriceBookVersion(versionId: string, reason: string): Promise<AuthoritativePriceBook> {
+    const submitted = await apiRequest<AuthoritativePriceBook>(
+      `/api/v1/admin/commercial/price-book/versions/${encodeURIComponent(versionId)}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }
+    );
+    notifyPriceBookUpdated();
+    return submitted;
+  },
+
+  async approvePriceBookVersion(versionId: string, reason: string): Promise<AuthoritativePriceBook> {
+    const approved = await apiRequest<AuthoritativePriceBook>(
+      `/api/v1/admin/commercial/price-book/versions/${encodeURIComponent(versionId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }
+    );
+    notifyPriceBookUpdated();
+    return approved;
+  },
+
+  async rejectPriceBookVersion(versionId: string, reason: string): Promise<AuthoritativePriceBook> {
+    const rejected = await apiRequest<AuthoritativePriceBook>(
+      `/api/v1/admin/commercial/price-book/versions/${encodeURIComponent(versionId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }
+    );
+    notifyPriceBookUpdated();
+    return rejected;
+  },
+
+  async publishPriceBookVersion(
+    versionId: string,
+    reason: string,
+    expectedVersion?: number
+  ): Promise<{ published: AuthoritativePriceBook; superseded?: AuthoritativePriceBook; stateVersion: number }> {
+    const published = await apiRequest<{
+      published: AuthoritativePriceBook;
+      superseded?: AuthoritativePriceBook;
+      stateVersion: number;
+    }>(
+      `/api/v1/admin/commercial/price-book/versions/${encodeURIComponent(versionId)}/publish`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason, expectedVersion })
+      }
+    );
+    notifyPriceBookUpdated();
+    return published;
   },
 
   async upsertPriceBookItem(item: PriceBookItem, reason: string): Promise<PriceBookItem> {
-    return apiRequest<PriceBookItem>('/api/v1/admin/commercial/price-book/items', {
+    const saved = await apiRequest<PriceBookItem>('/api/v1/admin/commercial/price-book/items', {
       method: 'PUT',
       body: JSON.stringify({ item, reason })
     });
+    notifyPriceBookUpdated();
+    return saved;
+  },
+
+  async archivePriceBookItem(serviceId: string, reason: string): Promise<PriceBookItem> {
+    const archived = await apiRequest<PriceBookItem>(
+      `/api/v1/admin/commercial/price-book/items/${encodeURIComponent(serviceId)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ reason })
+      }
+    );
+    notifyPriceBookUpdated();
+    return archived;
   },
 
   async approvePriceBookItem(
@@ -95,13 +274,15 @@ export const commercialBillingClient = {
     reason: string,
     publishImmediately = false
   ): Promise<PriceBookItem> {
-    return apiRequest<PriceBookItem>(
+    const approved = await apiRequest<PriceBookItem>(
       `/api/v1/admin/commercial/price-book/items/${encodeURIComponent(serviceId)}/approve`,
       {
         method: 'POST',
         body: JSON.stringify({ reason, publishImmediately })
       }
     );
+    notifyPriceBookUpdated();
+    return approved;
   },
 
   async updateSchedulePolicy(
@@ -113,34 +294,54 @@ export const commercialBillingClient = {
     },
     reason: string
   ): Promise<AuthoritativePriceBook> {
-    return apiRequest<AuthoritativePriceBook>('/api/v1/admin/commercial/price-book/schedule-policy', {
+    const updated = await apiRequest<AuthoritativePriceBook>('/api/v1/admin/commercial/price-book/schedule-policy', {
       method: 'PATCH',
       body: JSON.stringify({ ...patch, reason })
     });
+    notifyPriceBookUpdated();
+    return updated;
   },
 
   async upsertTaxRule(rule: TaxPolicyRule, reason: string): Promise<TaxPolicyRule> {
-    return apiRequest<TaxPolicyRule>('/api/v1/admin/commercial/tax-rules', {
+    const saved = await apiRequest<TaxPolicyRule>('/api/v1/admin/commercial/tax-rules', {
       method: 'PUT',
       body: JSON.stringify({ rule, reason })
     });
+    notifyPriceBookUpdated();
+    return saved;
   },
 
   async upsertPromoOffer(promo: CommercialPromoOffer, reason: string): Promise<CommercialPromoOffer> {
-    return apiRequest<CommercialPromoOffer>('/api/v1/admin/commercial/promos', {
+    const saved = await apiRequest<CommercialPromoOffer>('/api/v1/admin/commercial/promos', {
       method: 'PUT',
       body: JSON.stringify({ promo, reason })
     });
+    notifyPriceBookUpdated();
+    return saved;
+  },
+
+  async deletePromoOffer(promoIdOrCode: string, reason: string): Promise<CommercialPromoOffer> {
+    const removed = await apiRequest<CommercialPromoOffer>(
+      `/api/v1/admin/commercial/promos/${encodeURIComponent(promoIdOrCode)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ reason })
+      }
+    );
+    notifyPriceBookUpdated();
+    return removed;
   },
 
   async updateStudentOveragePolicy(
     policy: Partial<StudentOveragePolicyConfig>,
     reason: string
   ): Promise<StudentOveragePolicyConfig> {
-    return apiRequest<StudentOveragePolicyConfig>('/api/v1/admin/commercial/student-overage-policy', {
+    const updated = await apiRequest<StudentOveragePolicyConfig>('/api/v1/admin/commercial/student-overage-policy', {
       method: 'PATCH',
       body: JSON.stringify({ policy, reason })
     });
+    notifyPriceBookUpdated();
+    return updated;
   },
 
   async getFinancialReporting(): Promise<FinancialReportingSummary> {

@@ -1,8 +1,12 @@
 # PACKAGING STATUS:
-# CS-SCME currently runs embedded inside `unified-backend` at `/api/v1/scme`
-# (see `apps/unified-backend/Dockerfile` and `deploy/cloud-run/unified-backend-service.yaml`).
-# This manifest is the target internal-only standalone Cloud Run service template
-# reserved for future extraction once a dedicated standalone SCME entrypoint & Dockerfile are introduced.
+# Standalone internal-only Cloud Run service manifest for CS-SCME (`curriculum-scme`, Option A).
+# Built from `apps/scme/Dockerfile` -> `dist/scme/server.cjs` (`apps/scme/server.ts`).
+# Public clients MUST NEVER invoke this service directly; all traffic enters via `unified-backend`
+# (`backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com`) with Google OIDC auth.
+#
+# DEPLOYMENT INPUT REQUIRED BEFORE LIVE APPLY:
+# Replace `REPLACE_WITH_IMMUTABLE_DIGEST` with the real Artifact Registry SHA-256 digest produced
+# by `.github/workflows/deploy-curriculum-scme.yml` in `curriculum-registry/curriculum-scme`.
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
@@ -11,7 +15,7 @@ metadata:
     cloud.googleapis.com/location: europe-west1
     managed-by: cs-iime
     security-tier: control-plane-critical
-    deployment-mode: future-standalone-template
+    deployment-mode: standalone-internal
   annotations:
     # Internal-only ingress: CS-SCME is NEVER exposed directly to public browsers or frontend workloads
     run.googleapis.com/ingress: internal
@@ -23,7 +27,8 @@ spec:
         autoscaling.knative.dev/maxScale: "6"
         run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/startup-cpu-boost: "true"
-        # Central production database is Supabase PostgreSQL over TLS (no Cloud SQL attachment required).
+        # Central production database is Supabase PostgreSQL over TLS via Supavisor transaction pooling.
+        # Connection budget: maxScale (6) x PG_POOL_MAX (3) = 18 max connections. Zero Cloud SQL attachments.
     spec:
       containerConcurrency: 40
       timeoutSeconds: 120
@@ -39,11 +44,11 @@ spec:
               memory: "1024Mi"
           startupProbe:
             httpGet:
-              path: /api/v1/scme/health
+              path: /readyz
               port: 8080
-            initialDelaySeconds: 3
+            initialDelaySeconds: 5
             periodSeconds: 5
-            failureThreshold: 6
+            failureThreshold: 12
           livenessProbe:
             httpGet:
               path: /api/v1/scme/health
@@ -56,6 +61,12 @@ spec:
               value: "8080"
             - name: SCME_ENVIRONMENT
               value: "PRODUCTION"
+            - name: SCME_STANDALONE_MODE
+              value: "true"
+            - name: SCME_FAIL_FAST_ON_BOOT
+              value: "true"
+            - name: SCME_OUTBOX_WORKER_DISABLED
+              value: "false"
             - name: GCP_PROJECT_ID
               value: "curious-subject-477114-e4"
             - name: GCP_PROJECT_NUMBER
@@ -66,6 +77,10 @@ spec:
               value: "scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
             - name: SCME_SERVICE_AUDIENCE
               value: "https://curriculum-scme-797788066041.europe-west1.run.app"
+            - name: SCME_BACKEND_SERVICE_ACCOUNT
+              value: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+            - name: SCME_ALLOWED_CALLER_SERVICE_ACCOUNTS
+              value: "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
             - name: SCME_SECRET_MANAGER_ENABLED
               value: "true"
             - name: SCME_ENFORCE_IAM_VERIFICATION
@@ -101,8 +116,8 @@ spec:
                 secretKeyRef:
                   name: curriculum-scme-storage-vault-active-key-id
                   key: latest
-            - name: AUDIT_CHAIN_SECRET
+            - name: CONTROL_PLANE_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: curriculum-audit-chain-secret
+                  name: curriculum-control-plane-secret
                   key: latest
