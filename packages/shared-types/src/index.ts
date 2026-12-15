@@ -31,3 +31,4 @@ export * from './sharedServiceContracts';
 export * from './canonicalSchoolFeatureArchitecture';
 export * from './cfipre';
 export * from './institutionalVerification';
+export * from './shellScriptGovernance';

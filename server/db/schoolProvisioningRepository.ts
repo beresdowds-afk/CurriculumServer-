@@ -1409,7 +1409,9 @@ export class SchoolProvisioningRepository {
 
   /**
    * Explicit application activation by a platform administrator. Requires a
-   * completed school configuration and a verified deployment health check.
+   * completed school configuration, verified deployment health check,
+   * verified SIRAT authentication foundation, active first-administrator
+   * membership, and authorised Central IAM institutional ownership.
    */
   async activateApplication(
     instanceId: string,
@@ -1435,6 +1437,66 @@ export class SchoolProvisioningRepository {
       if (current.health_check_status !== 'verified') {
         throw new Error('APPLICATION_HEALTH_NOT_VERIFIED');
       }
+
+      // Verify SIRAT authentication foundation is provisioned & verified
+      const siratCfg = await client.query<{
+        provisioning_verified: boolean;
+        enabled_methods: string[];
+      }>(
+        `SELECT provisioning_verified, enabled_methods
+         FROM production.school_auth_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [current.tenant_id, instanceId]
+      );
+      if (
+        !siratCfg.rows[0] ||
+        !siratCfg.rows[0].provisioning_verified ||
+        !Array.isArray(siratCfg.rows[0].enabled_methods) ||
+        siratCfg.rows[0].enabled_methods.length === 0
+      ) {
+        throw new Error('SIRAT_PROVISIONING_NOT_VERIFIED');
+      }
+
+      // Verify at least one active school administrator has completed onboarding
+      const activeAdmin = await client.query<{ user_id: string }>(
+        `SELECT m.user_id
+         FROM production.memberships m
+         JOIN production.users u ON u.id = m.user_id
+         WHERE m.tenant_id = $1
+           AND m.status = 'active'
+           AND m.revoked_at IS NULL
+           AND u.account_status = 'active'
+           AND m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')
+         LIMIT 1`,
+        [current.tenant_id]
+      );
+      if (!activeAdmin.rows[0]) {
+        throw new Error('FIRST_ADMIN_NOT_ACTIVE');
+      }
+
+      // Verify Central IAM ownership mirror is not revoked/suspended/restricted
+      const ownershipMirror = await client.query<{
+        verification_status: string;
+        authorisation_status: string;
+        activation_state: string;
+      }>(
+        `SELECT verification_status, authorisation_status, activation_state
+         FROM production.school_local_ownership_mirrors
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [current.tenant_id, instanceId]
+      );
+      const mirror = ownershipMirror.rows[0];
+      if (
+        mirror &&
+        (mirror.verification_status !== 'verified' ||
+          mirror.authorisation_status !== 'authorised' ||
+          mirror.activation_state === 'suspended_ownership_revoked' ||
+          mirror.activation_state === 'restricted_ownership_review')
+      ) {
+        throw new Error('CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED');
+      }
+
       await client.query(
         `UPDATE production.application_instances
          SET status = 'active', activated_at = now(), updated_at = now()
@@ -1443,7 +1505,11 @@ export class SchoolProvisioningRepository {
       );
       await advanceLifecycle(
         client, current.tenant_id, instanceId, 'application_activated',
-        principal.email || 'platform_admin', { healthCheck: 'verified' }
+        principal.email || 'platform_admin', {
+          healthCheck: 'verified',
+          siratProvisioningVerified: true,
+          firstAdminUserId: activeAdmin.rows[0].user_id
+        }
       );
     });
   }

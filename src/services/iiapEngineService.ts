@@ -67,33 +67,47 @@ export class IIAPEngineService {
 
   static evaluateAndRecommend(request: IIAPEAssessmentRequest): InstanceArchitectureProfile {
     validateProjectCreationRequest(request);
-    // Decision logic based on concurrent users, data volume, and security tier
+    // Decision logic enforcing Shared = Supabase PostgreSQL (default) vs Dedicated = Cloud SQL PostgreSQL
     let deploymentTarget: DeploymentTargetOption = 'shared_application_infrastructure';
     let dbStrategy: InstanceArchitectureProfile['databaseStrategy'] = 'shared_schema_multitenant';
+    let databaseProvider: NonNullable<InstanceArchitectureProfile['databaseProvider']> = 'supabase_postgresql';
+    let databaseIsolationModel: NonNullable<InstanceArchitectureProfile['databaseIsolationModel']> = 'shared_database_rls';
+    let connectionBudget = Math.max(10, Math.min(40, Math.ceil((request.expectedConcurrentUsers || 50) / 10) + 10));
     let cpu = '1 vCPU';
     let memory = '2 GiB';
     let estimatedCost = 120000;
-    let rationale = 'Standard shared application container with multitenant schema isolation. Ideal for emerging community schools.';
+    let rationale = 'Standard shared application infrastructure on default central Supabase PostgreSQL with Row-Level Security tenant isolation (no Cloud SQL created).';
 
     if (request.securityTier === 'sovereign' || request.expectedStudents > 4000) {
       deploymentTarget = 'dedicated_gcp_project';
-      dbStrategy = 'sovereign_spanner_cluster';
+      dbStrategy = 'dedicated_cloud_sql_instance';
+      databaseProvider = 'cloud_sql_postgresql';
+      databaseIsolationModel = 'dedicated_cloud_sql_instance';
+      connectionBudget = Math.max(50, Math.min(250, Math.ceil((request.expectedConcurrentUsers || 250) / 4) + 30));
       cpu = '4 vCPU';
       memory = '16 GiB';
       estimatedCost = 850000;
-      rationale = 'Enterprise sovereign scale and high concurrency (over 4,000 students) require dedicated GCP project isolation and sovereign spanner replication for 99.99% availability.';
+      rationale = 'Enterprise sovereign scale and high concurrency (over 4,000 students) require an approved dedicated GCP project and dedicated Cloud SQL PostgreSQL instance under PIAM/CS-IIME governance.';
     } else if (request.requiresDedicatedDatabase || request.expectedConcurrentUsers > 150) {
       deploymentTarget = 'dedicated_cloud_run_service';
       dbStrategy = 'dedicated_postgres_schema';
+      databaseProvider = 'cloud_sql_postgresql';
+      databaseIsolationModel = request.requiresDedicatedDatabase ? 'dedicated_database' : 'dedicated_schema_isolated';
+      connectionBudget = Math.max(20, Math.min(100, Math.ceil((request.expectedConcurrentUsers || 150) / 6) + 15));
       cpu = '2 vCPU';
       memory = '8 GiB';
       estimatedCost = 350000;
-      rationale = 'Moderate-to-high concurrent workload demands dedicated Cloud Run container service and an isolated PostgreSQL schema for high-throughput continuous assessments and bursary processing.';
+      rationale = 'Moderate-to-high concurrent workload or dedicated database requirement assigned to approved dedicated Cloud SQL PostgreSQL isolation.';
     }
 
     if (request.requestedDeploymentTarget) {
       deploymentTarget = request.requestedDeploymentTarget;
-      rationale = `The customer-selected ${deploymentTarget.replace(/_/g, ' ')} target is preserved. Workload sizing does not silently change the requested deployment target.`;
+      if (deploymentTarget === 'shared_application_infrastructure' && !request.requiresDedicatedDatabase) {
+        dbStrategy = 'shared_schema_multitenant';
+        databaseProvider = 'supabase_postgresql';
+        databaseIsolationModel = 'shared_database_rls';
+      }
+      rationale = `The customer-selected ${deploymentTarget.replace(/_/g, ' ')} target is preserved with ${databaseProvider} (${databaseIsolationModel}). Workload sizing does not silently change the requested deployment target.`;
     }
 
     const newProfile: InstanceArchitectureProfile = {
@@ -104,7 +118,7 @@ export class IIAPEngineService {
       instanceType: request.instanceType,
       applicationFamily: 'app_curriculum_flow',
       enabledApplications: ['app_curriculum_flow'],
-      enabledFeatures: ['feat_student_registration', 'feat_exam_management', 'feat_results_processing', 'feat_bursary_billing'],
+      enabledFeatures: ['school_instance_iam', 'school_administration', 'student_guardian_management', 'academic_records_reporting', 'school_finance'],
       deploymentTarget,
       createProject: request.createProject === true,
       projectId: request.projectId,
@@ -112,19 +126,22 @@ export class IIAPEngineService {
       parentFolderId: request.parentFolderId,
       architectureProfileName: `IIAPE Recommended: ${deploymentTarget.replace(/_/g, ' ').toUpperCase()}`,
       databaseStrategy: dbStrategy,
+      databaseProvider,
+      databaseIsolationModel,
+      connectionBudget,
       storageStrategy: request.dataVolumeGb > 50 ? 'dedicated_regional_bucket' : 'shared_bucket_partition',
-      authModel: 'unified_iam_jwt',
+      authModel: 'sirat_school_instance_v1',
       domainStrategy: request.requiresCustomDomain ? 'custom_sch_ng_domain' : 'subdomain_multitenant',
       resourceAllocation: { cpu, memory, minInstances: 1, maxInstances: 5 },
       securityProfile: request.securityTier === 'strict' ? 'strict_pci_dss_iso27001' : 'standard_saas_tls',
       billingModel: request.budgetPreference === 'economy' ? 'monthly_recurring' : 'yearly_prepaid',
-      networkingRequirements: { vpcConnector: request.securityTier !== 'standard', staticIp: false, privateServiceConnect: request.securityTier === 'sovereign' },
+      networkingRequirements: { vpcConnector: databaseProvider !== 'supabase_postgresql' || request.securityTier !== 'standard', staticIp: false, privateServiceConnect: databaseProvider !== 'supabase_postgresql' },
       lifecycleState: 'system_recommended',
       profileVersion: 1,
       rationale,
       alternativesConsidered: [
-        { target: 'shared_application_infrastructure', reasonRejected: 'Evaluated against workload sizing; might cause resource contention during examination week.' },
-        { target: 'dedicated_cloud_run_service', reasonRejected: 'Standard recommended tier for balanced performance and cost efficiency.' }
+        { target: 'shared_application_infrastructure', reasonRejected: 'Evaluated against workload sizing; default central Supabase PostgreSQL with RLS for standard shared schools.' },
+        { target: 'dedicated_cloud_run_service', reasonRejected: 'Available for high-concurrency schools requiring approved dedicated Cloud SQL PostgreSQL isolation.' }
       ],
       estimatedMonthlyCostNGN: estimatedCost,
       createdAt: new Date().toISOString(),

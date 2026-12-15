@@ -146,7 +146,7 @@ test('member invitations hash tokens, link staff records, accept once, and rejec
         return makeResult([{ permissions: [PERMISSIONS.studentsRead] }]);
       }
       if (text.includes('INSERT INTO production.member_invitations')) {
-        storedTokenHash = values?.[8] as Buffer;
+        storedTokenHash = values?.[9] as Buffer;
         return makeResult([{
           id: INVITATION_ID,
           tenant_id: TENANT_ID,
@@ -479,13 +479,14 @@ test('Google OIDC PKCE state creation and callback verification reject tampered 
         consumedAt = new Date();
         return makeResult([], 1);
       }
-      if (text.includes('FROM production.users u')) {
+      if (text.includes('FROM production.user_external_identities uei')) {
         return makeResult([{
           user_id: ADMIN_USER_ID,
           email: 'principal@school.edu.ng',
           full_name: 'Principal Okafor',
           role: 'principal',
-          school_name: 'Greenfield Academy'
+          school_name: 'Greenfield Academy',
+          application_instance_id: null
         }]);
       }
       if (text.includes('INSERT INTO production.user_sessions')) {

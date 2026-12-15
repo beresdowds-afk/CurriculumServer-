@@ -484,5 +484,65 @@ export function createHrManagementRouter(deps: HrRouterDependencies): {
     }
   });
 
+  // Teacher & Staff Lifecycle — Resignation & Retirement Applications (Mandatory Principal Approval)
+  router.get('/hr/separations/applications', auth.activeMembership, async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().listSeparationApplications(tenant, actor, resolveInstanceId(req, tenant));
+      sendOk(req, res, data);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/separations/applications', auth.activeMembership, async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().submitSeparationApplication(tenant, actor, resolveInstanceId(req, tenant), req.body || {});
+      sendOk(req, res, data, 201);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/separations/applications/:applicationId/clearance', auth.requirePermission(PERMISSIONS.hrLifecycleManage), async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().processSeparationClearance(
+        tenant,
+        actor,
+        resolveInstanceId(req, tenant),
+        req.params.applicationId,
+        req.body || {}
+      );
+      sendOk(req, res, data);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
+  router.post('/hr/separations/applications/:applicationId/principal-decision', auth.activeMembership, async (req, res) => {
+    try {
+      const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+      const data = await getService().decideSeparationApplicationByPrincipal(
+        tenant,
+        actor,
+        resolveInstanceId(req, tenant),
+        req.params.applicationId,
+        {
+          decision: req.body?.decision === 'rejected' ? 'rejected' : 'approved',
+          decisionNotes: typeof req.body?.decisionNotes === 'string' ? req.body.decisionNotes : undefined
+        }
+      );
+      sendOk(req, res, data);
+    } catch (err) {
+      sendErr(req, res, err);
+    }
+  });
+
   return { router, getService };
 }

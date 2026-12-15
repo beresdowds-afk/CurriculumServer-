@@ -255,6 +255,49 @@ function reject(req: Request, res: Response, status: number, code: string, error
   });
 }
 
+const SIRAT_SESSION_COOKIE = 'cf_sirat_session';
+const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function readCookieToken(req: Request, name: string): string {
+  const raw = req.headers.cookie;
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function hasValidCookieCsrfProtection(req: Request): boolean {
+  if (SAFE_HTTP_METHODS.has(req.method.toUpperCase())) return true;
+  if (req.headers['x-requested-with'] || req.headers['x-csrf-token']) return true;
+  const host = (req.headers.host || '').toLowerCase();
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  const referer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+  if (origin && host) {
+    try {
+      return new URL(origin).host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+  if (referer && host) {
+    try {
+      return new URL(referer).host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function bearer(req: Request): string {
   const header = req.headers.authorization || '';
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -305,9 +348,18 @@ function internalServiceOperationForRequest(req: Request): string | undefined {
  */
 export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDependencies) {
   const authenticated: RequestHandler = (req, res, next) => {
-    const token = bearer(req);
+    let token = bearer(req);
+    let fromCookie = false;
+    if (!token) {
+      token = readCookieToken(req, SIRAT_SESSION_COOKIE);
+      fromCookie = Boolean(token);
+    }
     if (!token) {
       reject(req, res, 401, 'UNAUTHENTICATED', 'Authentication is required.');
+      return;
+    }
+    if (fromCookie && !hasValidCookieCsrfProtection(req)) {
+      reject(req, res, 403, 'CSRF_PROTECTION_REQUIRED', 'Cross-site cookie mutation rejected.');
       return;
     }
     try {
@@ -346,6 +398,25 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
       const verifiedToken = req.verifiedToken;
       if (!verifiedToken) {
         reject(req, res, 401, 'UNAUTHENTICATED', 'Authentication is invalid or expired.');
+        return;
+      }
+      // Reject client-supplied cross-school or cross-instance header spoofing
+      const claimedTenantHeader = typeof req.headers['x-tenant-id'] === 'string'
+        ? req.headers['x-tenant-id'].trim()
+        : '';
+      if (claimedTenantHeader && claimedTenantHeader !== context.tenantId) {
+        reject(req, res, 403, 'CROSS_TENANT_ACCESS_DENIED', 'Session is not authorized for the requested school.');
+        return;
+      }
+      const claimedInstanceHeader = typeof req.headers['x-application-instance-id'] === 'string'
+        ? req.headers['x-application-instance-id'].trim()
+        : '';
+      if (
+        claimedInstanceHeader &&
+        context.applicationInstanceId &&
+        claimedInstanceHeader !== context.applicationInstanceId
+      ) {
+        reject(req, res, 403, 'CROSS_INSTANCE_SESSION_DENIED', 'Session is bound to another school instance.');
         return;
       }
       try {

@@ -256,6 +256,17 @@ class UnifiedApiClient {
     }
   }
 
+  public clearSchoolFlowToken() {
+    this.schoolFlowToken = null;
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.removeItem('cf_school_flow_jwt');
+      } catch {
+        // sessionStorage unavailable; in-memory token already cleared
+      }
+    }
+  }
+
   public clearTokens() {
     this.controlPlaneToken = null;
     this.schoolFlowToken = null;
@@ -690,11 +701,20 @@ class UnifiedApiClient {
   public async loginSchoolAdministrator(
     tenantId: string,
     email: string,
-    password: string
+    password: string,
+    applicationInstanceId?: string
   ): Promise<SchoolAdministratorLoginResponse | SchoolMfaChallengeResponse> {
     const res = await this.request<{ success: boolean; data: SchoolAdministratorLoginResponse | SchoolMfaChallengeResponse }>(
       '/api/v1/schools/auth/login',
-      { method: 'POST', body: JSON.stringify({ tenantId, email, password }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          tenantId,
+          email,
+          password,
+          ...(applicationInstanceId ? { applicationInstanceId } : {})
+        })
+      },
       'none'
     );
     if ('token' in res.data && res.data.token) {
@@ -705,6 +725,7 @@ class UnifiedApiClient {
 
   public async verifySchoolMfaLogin(input: {
     tenantId: string;
+    applicationInstanceId?: string;
     challengeId: string;
     challengeToken: string;
     code: string;
@@ -721,11 +742,15 @@ class UnifiedApiClient {
   }
 
   public async logoutSchoolSession(): Promise<{ revoked: boolean }> {
-    const res = await this.requestAuthenticatedSchoolFlow<{ success: boolean; data: { revoked: boolean } }>(
-      '/api/v1/schools/auth/logout',
-      { method: 'POST', body: JSON.stringify({}) }
-    );
-    return res.data;
+    try {
+      const res = await this.requestAuthenticatedSchoolFlow<{ success: boolean; data: { revoked: boolean } }>(
+        '/api/v1/schools/auth/logout',
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      return res.data;
+    } finally {
+      this.clearSchoolFlowToken();
+    }
   }
 
   public async startGoogleOidcSignIn(
@@ -767,10 +792,21 @@ class UnifiedApiClient {
     return res.data;
   }
 
-  public async acceptMemberInvitation(token: string, password: string): Promise<AcceptMemberInvitationResponse> {
+  public async acceptMemberInvitation(
+    token: string,
+    password: string,
+    applicationInstanceId?: string
+  ): Promise<AcceptMemberInvitationResponse> {
     const res = await this.request<{ success: boolean; data: AcceptMemberInvitationResponse }>(
       '/api/v1/schools/invitations/accept',
-      { method: 'POST', body: JSON.stringify({ token, password }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          token,
+          password,
+          ...(applicationInstanceId ? { applicationInstanceId } : {})
+        })
+      },
       'none'
     );
     return res.data;
@@ -2627,6 +2663,81 @@ class UnifiedApiClient {
       { method: 'POST', body: JSON.stringify(payload) },
       'none'
     );
+    return res.data;
+  }
+
+  public async completeFirstAdminOnboarding(payload: {
+    invitationToken: string;
+    applicationInstanceId: string;
+    password: string;
+    centralOwnershipAssertionToken?: string;
+    schoolInstanceId?: string;
+  }): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratFirstAdminOnboardingResult> {
+    const res = await this.request<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratFirstAdminOnboardingResult;
+    }>(
+      '/api/v1/schools/auth/first-admin/onboard',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async startAuthenticatedGoogleLink(payload: {
+    applicationInstanceId: string;
+    redirectUri: string;
+  }): Promise<{ authorizationUrl: string; state: string; expiresAt: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { authorizationUrl: string; state: string; expiresAt: string };
+    }>('/api/v1/schools/auth/google/link/start', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async completeAuthenticatedGoogleLink(payload: {
+    applicationInstanceId: string;
+    state: string;
+    code: string;
+    redirectUri: string;
+  }): Promise<{ id: string; provider: 'google'; providerEmail: string; linkedAt: string }> {
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { id: string; provider: 'google'; providerEmail: string; linkedAt: string };
+    }>('/api/v1/schools/auth/google/link/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return res.data;
+  }
+
+  public async listExternalIdentities(
+    applicationInstanceId: string
+  ): Promise<import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratExternalIdentityRecord[]> {
+    const query = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: import('../../packages/shared-types/src/schoolInstanceAuthTemplate').SiratExternalIdentityRecord[];
+    }>(`/api/v1/schools/auth/identities?${query}`, { method: 'GET' });
+    return res.data;
+  }
+
+  public async unlinkGoogleIdentity(
+    identityId: string,
+    applicationInstanceId: string,
+    reason?: string
+  ): Promise<{ unlinked: true; identityId: string }> {
+    const query = new URLSearchParams({ applicationInstanceId }).toString();
+    const res = await this.requestAuthenticatedSchoolFlow<{
+      success: boolean;
+      data: { unlinked: true; identityId: string };
+    }>(`/api/v1/schools/auth/google/link/${encodeURIComponent(identityId)}?${query}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ applicationInstanceId, reason })
+    });
     return res.data;
   }
 

@@ -11,6 +11,7 @@ export type CapabilityState =
 export type CapabilityAuthentication =
   | 'none'
   | 'platform_administrator'
+  | 'central_customer_session'
   | 'tenant_user_session'
   | 'invitation_token';
 
@@ -1728,12 +1729,13 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/schools/auth/refresh',
           '/schools/auth/recovery/request',
           '/schools/auth/recovery/complete',
-          '/schools/auth/register'
+          '/schools/auth/register',
+          '/schools/auth/first-admin/onboard'
         )
       }
     ],
     requiredRepositories: ['SiratAuthService', 'CmagOtpService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 34, 40, 52],
+    requiredMigrations: [8, 10, 34, 40, 52, 85],
     authentication: 'none',
     authorization: { rule: 'public', permissions: [] },
     tenantContext: 'none',
@@ -1742,18 +1744,20 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'google_oidc_rs256_jwks_and_redirect_allowlist',
       'explicit_google_identity_linking_enforced',
       'refresh_token_rotation_and_reuse_family_revocation',
-      'cmag_backed_password_recovery_and_session_invalidation'
+      'cmag_backed_password_recovery_and_session_invalidation',
+      'first_admin_onboarding_gated_on_sirat_and_central_iam'
     ],
     state: 'ready'
   },
   {
     id: 'sirat_school_auth_management',
-    description: 'Authenticated school-instance authentication configuration, explicit Google identity linking, instance session binding validation, re-authentication, password change, school-scoped custom roles, and verified guardian ward isolation.',
+    description: 'Authenticated school-instance authentication configuration, explicit Google identity linking/unlinking, instance session binding validation, re-authentication, password change, school-scoped custom roles, and verified guardian ward isolation.',
     routes: [
       {
         method: 'GET',
         path: exact(
           '/schools/auth/config',
+          '/schools/auth/identities',
           '/schools/auth/custom-roles',
           '/schools/auth/guardian/wards'
         )
@@ -1763,15 +1767,21 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
         method: 'POST',
         path: exact(
           '/schools/auth/google/link',
+          '/schools/auth/google/link/start',
+          '/schools/auth/google/link/complete',
           '/schools/auth/session/validate',
           '/schools/auth/reauthenticate',
           '/schools/auth/password/change',
           '/schools/auth/custom-roles'
         )
+      },
+      {
+        method: 'DELETE',
+        path: /^\/schools\/auth\/google\/link\/[0-9a-f-]{36}$/i
       }
     ],
     requiredRepositories: ['SiratAuthService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 34, 40, 52],
+    requiredMigrations: [8, 10, 34, 40, 52, 85],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'database_permission',
@@ -1788,25 +1798,32 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     readinessEvidence: [
       'forced_rls_school_auth_configurations',
       'anti_escalation_custom_roles_and_guardian_ward_isolation',
-      'cross_instance_session_binding_enforcement'
+      'cross_instance_session_binding_enforcement',
+      'authenticated_google_pkce_linking_and_safe_unlinking'
     ],
     state: 'ready'
   },
   {
     id: 'sirat_central_iam_verification_bridge',
-    description: 'Central IAM privileged identity verification bridge that verifies control-plane privileged authority and approved school relationship without ever bypassing local school-instance authentication or issuing school sessions.',
+    description: 'Central IAM privileged identity verification bridge and SIRAT activation readiness evaluation that verify control-plane authority, ownership attestations, and school auth readiness without ever bypassing local school-instance authentication or issuing school sessions.',
     routes: [
-      { method: 'POST', path: exact('/platform/auth/central-iam/verify') }
+      { method: 'POST', path: exact('/platform/auth/central-iam/verify') },
+      {
+        method: 'GET',
+        path: /^\/platform\/auth\/sirat\/readiness\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i
+      }
     ],
     requiredRepositories: ['SiratAuthService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 10, 34, 52],
+    requiredMigrations: [8, 10, 34, 52, 85],
     authentication: 'platform_administrator',
     authorization: { rule: 'platform_administrator_central_iam_bridge', permissions: [] },
     tenantContext: 'control_plane_transaction',
     acceptanceTests: ['server/authorization/siratAuthTemplate.test.ts'],
     readinessEvidence: [
       'central_iam_requires_local_login_db_constraint',
-      'central_iam_never_issues_school_session'
+      'central_iam_never_issues_school_session',
+      'central_iam_signed_ownership_assertion_verified',
+      'sirat_activation_readiness_gate_enforced'
     ],
     state: 'ready'
   },
@@ -2002,7 +2019,8 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/directory',
           '/hr/communications/logs',
           '/hr/reports',
-          '/hr/audit'
+          '/hr/audit',
+          '/hr/separations/applications'
         )
       },
       { method: 'GET', path: new RegExp(`^/hr/documents/${uuid}/download$`, 'i') },
@@ -2023,16 +2041,18 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
           '/hr/lifecycle/appraisals',
           '/hr/lifecycle/disciplinary',
           '/hr/lifecycle/separations',
+          '/hr/separations/applications',
           '/hr/assignments',
           '/hr/communications/send'
         )
       },
       { method: 'POST', path: new RegExp(`^/hr/applications/${uuid}/stage$`, 'i') },
       { method: 'POST', path: new RegExp(`^/hr/interviews/${uuid}/assessments$`, 'i') },
-      { method: 'POST', path: new RegExp(`^/hr/offers/${uuid}/onboard$`, 'i') }
+      { method: 'POST', path: new RegExp(`^/hr/offers/${uuid}/onboard$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/hr/separations/applications/${uuid}/(?:clearance|principal-decision)$`, 'i') }
     ],
     requiredRepositories: ['HrManagementService', 'HrCommunicationService', 'AuthorizationRepository'],
-    requiredMigrations: [8, 9, 10, 34, 47, 52, 53],
+    requiredMigrations: [8, 9, 10, 34, 47, 52, 53, 86],
     authentication: 'tenant_user_session',
     authorization: {
       rule: 'school_local_hr_rbac_and_zero_central_iam_access',
@@ -2346,6 +2366,111 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       'hmac_sha256_timing_safe_webhook_signature_verification',
       'replay_window_and_idempotency_ledger_enforcement',
       'monotonic_timestamp_stale_callback_protection'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'central_iam_customer_auth',
+    description: 'Central IAM institutional customer authentication (registration, password login, and verified Google OIDC ID token sign-in) separated from platform super_admin and school-instance SIRAT.',
+    routes: [
+      {
+        method: 'POST',
+        path: exact('/customer/auth/register', '/customer/auth/login', '/customer/auth/google')
+      }
+    ],
+    requiredRepositories: ['CustomerAuthAndOnboardingService'],
+    requiredMigrations: [86],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    readinessEvidence: [
+      'migration_086_central_customer_identities_forced_rls',
+      'distinct_central_customer_jwt_scope_isolated_from_super_admin_and_sirat'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'customer_onboarding_iiape_commercial',
+    description: 'Authenticated institutional customer onboarding save/resume, durable versioned IIAPE profile evaluation/revision, and Authoritative Price Book commercial proposals and agreement acceptance.',
+    routes: [
+      { method: 'GET', path: exact('/customer/onboarding/applications') },
+      { method: 'POST', path: exact('/customer/onboarding/applications', '/customer/iiape/evaluate', '/customer/commercial/proposals') },
+      { method: 'GET', path: new RegExp(`^/customer/onboarding/applications/${uuid}$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/customer/iiape/profiles/${uuid}/(?:request|revise)$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/customer/commercial/entitlements/${uuid}/accept$`, 'i') }
+    ],
+    requiredRepositories: [
+      'CustomerAuthAndOnboardingService',
+      'DurableIiapeService',
+      'CommercialEntitlementService'
+    ],
+    requiredMigrations: [86],
+    authentication: 'central_customer_session',
+    authorization: {
+      rule: 'verified_central_customer_ownership',
+      permissions: ['customer.onboarding.manage', 'customer.iiape.manage', 'customer.commercial.accept']
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    readinessEvidence: [
+      'durable_save_and_resume_onboarding_applications',
+      'versioned_iiape_profiles_shared_supabase_vs_dedicated_cloud_sql',
+      'published_price_book_only_commercial_entitlements'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'platform_onboarding_iiape_commercial_governance',
+    description: 'Platform administrator approval gates for institutional verification outcomes, IIAPE architecture profile approvals, zero-payment commercial authorizations, and auditable CS-TAME to CS-IIME capacity recommendations.',
+    routes: [
+      { method: 'GET', path: exact('/server/admin/traffic/capacity-recommendations') },
+      { method: 'POST', path: exact('/server/admin/traffic/capacity-recommendations') },
+      { method: 'POST', path: new RegExp(`^/platform/onboarding/applications/${uuid}/verification-outcome$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/platform/iiape/profiles/${uuid}/approve$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/platform/commercial/entitlements/${uuid}/authorize-zero-payment$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/csiime/capacity-recommendations/${uuid}/review$`, 'i') }
+    ],
+    requiredRepositories: [
+      'CustomerAuthAndOnboardingService',
+      'DurableIiapeService',
+      'CommercialEntitlementService',
+      'CsTameToCsIimeCapacityHandoffService'
+    ],
+    requiredMigrations: [86],
+    authentication: 'platform_administrator',
+    authorization: { rule: 'verified_platform_administrator', permissions: [] },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    readinessEvidence: [
+      'platform_admin_only_iiape_and_zero_payment_approval_gates',
+      'auditable_cstame_to_csiime_5d_capacity_recommendation_handoff'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'student_transcript_and_transfer_boundary',
+    description: 'Principal-approved student official transcript workflow for authenticated students and verified parents/guardians, plus permanent 410 rejection of interschool student transfers.',
+    routes: [
+      { method: 'GET', path: exact('/schools/me/transcripts') },
+      { method: 'POST', path: exact('/schools/me/transcripts') },
+      { method: 'POST', path: new RegExp(`^/schools/me/transcripts/${uuid}/(?:review|principal-decision)$`, 'i') },
+      { method: 'GET', path: new RegExp(`^/schools/me/transcripts/${uuid}/download$`, 'i') },
+      { method: 'GET', path: /^\/schools\/me\/students\/transfers(?:\/.*)?$/i },
+      { method: 'POST', path: /^\/schools\/me\/students\/transfers(?:\/.*)?$/i }
+    ],
+    requiredRepositories: ['StudentTranscriptService', 'SchoolAdministrationRepository'],
+    requiredMigrations: [9, 34, 86],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'student_or_verified_guardian_applicant_and_principal_approval',
+      permissions: ['students.transcripts.apply', 'students.transcripts.approve']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    readinessEvidence: [
+      'principal_only_transcript_approval_and_signed_downloadable_output',
+      'interschool_student_transfer_permanently_rejected_with_410'
     ],
     state: 'ready'
   }

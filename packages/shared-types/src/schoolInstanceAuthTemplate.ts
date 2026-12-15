@@ -117,6 +117,65 @@ export interface CentralIamVerificationResponse {
   verifiedAt: string;
   expiresAt: string;
   auditCorrelationId: string;
+  assertionId?: string;
+  ownershipRecordId?: string;
+  ownershipRecordVersion?: number;
+  attestationVerified?: boolean;
+}
+
+export interface SiratExternalIdentityRecord {
+  id: string;
+  provider: 'google';
+  providerEmail: string;
+  emailVerified: boolean;
+  linkStatus: 'active' | 'revoked';
+  linkedAt: string;
+  revokedAt?: string | null;
+  unlinkReason?: string | null;
+}
+
+export interface SiratFirstAdminOnboardingResult {
+  onboarded: true;
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  userId: string;
+  email: string;
+  roleCode: string;
+  membershipStatus: 'active';
+  instanceStatus: 'ready_for_activation';
+  lifecycleStage: 'membership_active';
+  requiresIndependentLocalLogin: true;
+  sessionIssued: false;
+  centralIamAttestationId?: string;
+  onboardedAt: string;
+}
+
+export interface SiratActivationReadinessCheck {
+  code:
+    | 'sirat_configuration_present'
+    | 'sirat_provisioning_verified'
+    | 'auth_methods_configured'
+    | 'first_administrator_active'
+    | 'central_iam_ownership_valid';
+  passed: boolean;
+  message: string;
+}
+
+export interface SiratActivationReadinessReport {
+  ready: boolean;
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  templateId: typeof SIRAT_TEMPLATE_ID;
+  templateVersion: typeof SIRAT_TEMPLATE_VERSION;
+  provisioningVerified: boolean;
+  firstAdminActive: boolean;
+  firstAdminUserId?: string | null;
+  centralOwnershipStatus?: string | null;
+  checks: SiratActivationReadinessCheck[];
+  blockingReasons: string[];
+  evaluatedAt: string;
 }
 
 export interface RefreshTokenPair {

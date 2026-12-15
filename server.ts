@@ -148,7 +148,11 @@ import { authenticateAiRequest } from './server/ai/authAndEntitlement';
 import { PLATFORM_GCP_ENVIRONMENT, resolveGeminiRuntimeConfig } from './server/ai/modelConfig';
 import { AiGatewayError, type AuthenticatedAiCaller } from './server/ai/types';
 import { createCmagRouters, buildCmagSystemWorkerPrincipal } from './server/messaging/routes';
-import { createSiratAuthRouter } from './server/authorization/siratRoutes';
+import {
+  clearSiratAuthCookies,
+  createSiratAuthRouter,
+  setSiratAuthCookies
+} from './server/authorization/siratRoutes';
 import {
   ADMIN_SESSION_COOKIE_NAME,
   InMemoryPlatformAdminAuthStore,
@@ -174,12 +178,19 @@ import { createProvisioningReadinessRouter } from './server/features/provisionin
 import { createCentralStorageRouter } from './server/storage/routes';
 import { createCustomDomainRouter } from './server/domains/routes';
 import { createPaymentConnectivityRouter } from './server/paymentConnectivity/routes';
+import { createCustomerOnboardingRouter } from './server/onboarding/customerOnboardingRoutes';
+import { createStudentTranscriptRouter } from './server/students/studentTranscriptRoutes';
+import {
+  CsTameCapacityHandoffError,
+  CsTameToCsIimeCapacityHandoffService
+} from './server/cstame/capacityHandoffService';
 import { createSchoolFinanceAccountingRouter } from './server/schoolFinance/routes';
 import { createIndependentLogisticsRouter } from './server/logistics/independentRoutes';
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
 import { createCfipreRouter } from './server/cfipre/routes';
-import { createCsIimeRouter } from './server/csiime/routes';
+import { createCsIimeRouter, createSharedCsIimeEngineResolver } from './server/csiime/routes';
+import { ShellScriptGovernanceService } from './server/csiime/shellScriptGovernanceService';
 import {
   createAuthoritativeCsTameGatewayMiddleware,
   createCsTameRouters,
@@ -5128,7 +5139,7 @@ app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlat
   }
 });
 
-app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
+app.post('/api/v1/schools/activation', authLoginRateLimiter, async (req: Request, res: Response) => {
   const token = typeof req.body?.token === 'string' ? req.body.token : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!/^[A-Za-z0-9_-]{40,60}$/.test(token) || password.length < 12 || password.length > 256) {
@@ -5186,6 +5197,11 @@ app.post('/api/v1/schools/activation', async (req: Request, res: Response) => {
 
 app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request, res: Response) => {
   const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : '';
+  const applicationInstanceId =
+    typeof req.body?.applicationInstanceId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.body.applicationInstanceId.trim())
+      ? req.body.applicationInstanceId.trim()
+      : undefined;
   const email = typeof req.body?.email === 'string' ? normalizeEmail(req.body.email) : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId) ||
@@ -5199,6 +5215,20 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       res.status(401).json({ success: false, error: 'School, email, or password is invalid.', code: 'INVALID_CREDENTIALS' });
       return;
     }
+    // Enforce SIRAT email/password policy when applicationInstanceId is bound
+    if (applicationInstanceId) {
+      const portalCfg = await siratAuth.getService().getPublicSchoolAuthConfig(tenantId, applicationInstanceId);
+      if (!portalCfg.enabledMethods.includes('email_password')) {
+        res.status(403).json({
+          success: false,
+          error: 'Email and password sign-in is disabled for this school instance.',
+          code: 'AUTH_METHOD_DISABLED',
+          correlationId: req.correlationId,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
+    }
     // The token role claim is informational; PostgreSQL decides roles and permissions.
     const authRepo = new AuthorizationRepository(postgresRuntime.getPool());
     const challenge = await authRepo.createLoginMfaChallenge(account.tenantId, account.email, account.userId);
@@ -5211,7 +5241,39 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
           challengeToken: challenge.challengeToken,
           expiresAt: challenge.expiresAt.toISOString(),
           tenantId: account.tenantId,
+          ...(applicationInstanceId ? { applicationInstanceId } : {}),
           schoolName: account.schoolName
+        },
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    if (applicationInstanceId) {
+      const siratSession = await siratAuth.getService().authenticateEmailPasswordForInstance({
+        tenantId: account.tenantId,
+        applicationInstanceId,
+        email,
+        password,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent')
+      });
+      setSiratAuthCookies(req, res, {
+        tenantToken: siratSession.tenantToken,
+        refreshToken: siratSession.refreshToken,
+        expiresAt: siratSession.expiresAt,
+        refreshExpiresAt: siratSession.refreshExpiresAt
+      });
+      res.json({
+        success: true,
+        data: {
+          token: siratSession.tenantToken,
+          refreshToken: siratSession.refreshToken,
+          tenantId: account.tenantId,
+          applicationInstanceId: siratSession.applicationInstanceId,
+          schoolName: siratSession.schoolName,
+          user: { id: siratSession.userId, name: siratSession.fullName, email: siratSession.email, role: siratSession.role },
+          expiresIn: Math.max(60, Math.floor((Date.parse(siratSession.expiresAt) - Date.now()) / 1000))
         },
         correlationId: req.correlationId,
         timestamp: new Date().toISOString()
@@ -5234,6 +5296,10 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       subscriptionTier: 'standard',
       status: 'active'
     } as any, account.role, 12 * 60 * 60, account.email, account.userId, session.sessionId);
+    setSiratAuthCookies(req, res, {
+      tenantToken: token,
+      expiresAt: session.expiresAt.toISOString()
+    });
     res.json({
       success: true,
       data: {
@@ -5246,13 +5312,28 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
-  } catch {
+  } catch (err: any) {
+    if (err && typeof err.statusCode === 'number' && typeof err.code === 'string') {
+      res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        code: err.code,
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
     res.status(503).json({ success: false, error: 'School authentication is temporarily unavailable.', code: 'DATABASE_UNAVAILABLE' });
   }
 });
 
 app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Request, res: Response) => {
   const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : '';
+  const applicationInstanceId =
+    typeof req.body?.applicationInstanceId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.body.applicationInstanceId.trim())
+      ? req.body.applicationInstanceId.trim()
+      : undefined;
   const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
   const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
   const code = typeof req.body?.code === 'string' ? req.body.code : '';
@@ -5267,7 +5348,7 @@ app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Re
       challengeToken,
       code,
       12 * 60 * 60,
-      { ipAddress: req.ip, userAgent: req.get('user-agent') }
+      { ipAddress: req.ip, userAgent: req.get('user-agent'), applicationInstanceId }
     );
     const token = ServerTenantTokenService.issueTenantToken({
       id: tenantId,
@@ -5275,12 +5356,17 @@ app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Re
       schoolName: verified.schoolName,
       subscriptionTier: 'standard',
       status: 'active'
-    } as any, verified.role, 12 * 60 * 60, verified.email, verified.userId, verified.sessionId);
+    } as any, verified.role, 12 * 60 * 60, verified.email, verified.userId, verified.sessionId, applicationInstanceId);
+    setSiratAuthCookies(req, res, {
+      tenantToken: token,
+      expiresAt: verified.expiresAt.toISOString()
+    });
     res.json({
       success: true,
       data: {
         token,
         tenantId,
+        ...(applicationInstanceId ? { applicationInstanceId } : {}),
         schoolName: verified.schoolName,
         user: { id: verified.userId, name: verified.fullName, email: verified.email, role: verified.role },
         expiresIn: 12 * 60 * 60
@@ -5299,6 +5385,7 @@ app.post('/api/v1/schools/auth/logout', authorizationMiddleware.activeMembership
     await new AuthorizationRepository(postgresRuntime.getPool()).revokeOwnOrTenantSession(
       actor, actor.sessionId, 'User signed out'
     );
+    clearSiratAuthCookies(req, res);
     res.json({ success: true, data: { revoked: true }, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
     iamAuthorizationFailure(req, res, error);
@@ -5401,9 +5488,14 @@ app.get('/api/v1/schools/invitations/preview', async (req: Request, res: Respons
   }
 });
 
-app.post('/api/v1/schools/invitations/accept', async (req: Request, res: Response) => {
+app.post('/api/v1/schools/invitations/accept', authLoginRateLimiter, async (req: Request, res: Response) => {
   const token = typeof req.body?.token === 'string' ? req.body.token : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const applicationInstanceId =
+    typeof req.body?.applicationInstanceId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.body.applicationInstanceId.trim())
+      ? req.body.applicationInstanceId.trim()
+      : undefined;
   if (!/^[A-Za-z0-9_-]{40,80}$/.test(token) || password.length < 12 || password.length > 256) {
     res.status(400).json({ success: false, error: 'A valid invitation token and password (min 12 chars) are required.', code: 'VALIDATION_FAILED' });
     return;
@@ -5411,7 +5503,8 @@ app.post('/api/v1/schools/invitations/accept', async (req: Request, res: Respons
   try {
     const accepted = await new AuthorizationRepository(postgresRuntime.getPool()).acceptMemberInvitation(
       hashInvitationToken(token),
-      password
+      password,
+      { expectedApplicationInstanceId: applicationInstanceId }
     );
     res.json({
       success: true,
@@ -6599,7 +6692,17 @@ app.put('/api/v1/schools/me/config', authorizationMiddleware.requirePermission(P
 function iamAuthorizationFailure(req: Request, res: Response, error: unknown): void {
   const code = error instanceof Error ? error.message : 'DATABASE_UNAVAILABLE';
   const status =
-    code === 'FORBIDDEN' || code === 'MEMBERSHIP_INACTIVE' ? 403
+    [
+      'FORBIDDEN',
+      'MEMBERSHIP_INACTIVE',
+      'MEMBERSHIP_BLOCKED',
+      'GOOGLE_IDENTITY_NOT_LINKED',
+      'GOOGLE_SSO_DISABLED',
+      'OIDC_REDIRECT_URI_NOT_ALLOWED',
+      'CROSS_INSTANCE_SESSION_DENIED',
+      'INVITATION_INSTANCE_MISMATCH',
+      'PROPRIETOR_REQUIRES_CENTRAL_IAM_AUTHORISATION'
+    ].includes(code) ? 403
       : ['MEMBERSHIP_NOT_FOUND', 'ROLE_NOT_FOUND', 'ROLE_ASSIGNMENT_NOT_FOUND', 'INVITATION_NOT_FOUND', 'SESSION_NOT_FOUND', 'MFA_FACTOR_NOT_FOUND', 'TENANT_NOT_FOUND'].includes(code) ? 404
         : ['ROLE_ALREADY_ASSIGNED', 'INVALID_MEMBERSHIP_TRANSITION'].includes(code) ? 409
           : ['INVALID_MFA_CHALLENGE', 'INVALID_MFA_CODE', 'OIDC_STATE_INVALID', 'OIDC_EMAIL_UNVERIFIED'].includes(code) ? 401
@@ -6705,6 +6808,7 @@ app.use('/api/v1/schools/auth/google/instance', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/refresh', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/recovery', authLoginRateLimiter);
 app.use('/api/v1/schools/auth/register', authLoginRateLimiter);
+app.use('/api/v1/schools/auth/first-admin/onboard', authLoginRateLimiter);
 app.use('/api/v1', siratAuth.router);
 app.use('/api/v1/platform/auth/google', authLoginRateLimiter);
 app.use('/api/v1/platform/auth/handoff', authLoginRateLimiter);
@@ -6950,10 +7054,19 @@ app.post('/api/v1/schools/me/students/:studentId/lifecycle', schoolAdministratio
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
     let transition: StudentTransition | undefined;
+    if (body?.type === 'external_transfer') {
+      res.status(410).json({
+        success: false,
+        error:
+          'Curriculum Server does not handle interschool student transfers. Students complete their school cycle or apply for a Principal-approved official transcript.',
+        code: 'INTERSCHOOL_TRANSFER_NOT_SUPPORTED',
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
     if (body?.type === 'admit' || body?.type === 'enroll' || body?.type === 'activate' || body?.type === 'graduate') {
       transition = { type: body.type };
-    } else if (body?.type === 'external_transfer' && typeof body.destination === 'string') {
-      transition = { type: 'external_transfer', destination: body.destination };
     } else if ((body?.type === 'withdraw' || body?.type === 'reinstate' || body?.type === 'suspend') &&
         typeof body.reason === 'string') {
       transition = { type: body.type, reason: body.reason };
@@ -7498,6 +7611,17 @@ app.patch('/api/v1/schools/me/staff/:staffId', schoolAdministrationGuards.staffU
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
+    if (body && Object.hasOwn(body, 'status') && (body.status === 'retired' || body.status === 'departed')) {
+      res.status(409).json({
+        success: false,
+        error:
+          'Teacher and staff resignation or retirement cannot bypass the governed clearance and Principal approval workflow (/api/v1/hr/separations/applications).',
+        code: 'SEPARATION_APPROVAL_WORKFLOW_REQUIRED',
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
     const data: UpdateStaffInput = {};
     for (const [field, valid] of [
       ['staffNumber', (value: unknown) => typeof value === 'string'],
@@ -7624,6 +7748,17 @@ app.post('/api/v1/schools/me/staff/:staffId/status', schoolAdministrationGuards.
   try {
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
+    if (req.body?.toStatus === 'retired' || req.body?.toStatus === 'departed') {
+      res.status(409).json({
+        success: false,
+        error:
+          'Teacher and staff resignation or retirement must go through clearance processing and mandatory Principal final approval via /api/v1/hr/separations/applications.',
+        code: 'SEPARATION_APPROVAL_WORKFLOW_REQUIRED',
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
     const data = await getSchoolAdministrationRepository().transitionStaffStatus(
       requireAuthorizedPrincipal(req), schoolId, req.params.staffId, req.body?.toStatus, typeof req.body?.reason === 'string' ? req.body.reason : ''
     );
@@ -8310,18 +8445,14 @@ app.post('/api/v1/server/onboarding/requests/:id/activate', requireSuperAdmin, (
   });
 });
 
-// Public Activation Link Resolver
-app.get('/api/v1/server/onboarding/activate/:token', (req: Request, res: Response) => {
-  const token = req.params.token;
-  const verification = ServerTenantTokenService.verifyTenantToken(token);
-  if (!verification.valid || !verification.context) {
-    res.status(403).json({ success: false, error: 'Activation token is invalid or has expired.' });
-    return;
-  }
-  res.json({
-    success: true,
-    message: 'Activation invitation link verified successfully.',
-    context: verification.context
+// Retired Legacy Public Direct Activation Link Resolver
+// First-administrator onboarding is exclusively handled via single-use invitations
+// through SIRAT (/api/v1/schools/activation and /api/v1/schools/auth/first-admin/onboard).
+app.get('/api/v1/server/onboarding/activate/:token', (_req: Request, res: Response) => {
+  res.status(410).json({
+    success: false,
+    code: 'LEGACY_DIRECT_ACTIVATION_RETIRED',
+    error: 'Legacy direct activation links have been retired. Use the school instance first-administrator invitation onboarding flow.'
   });
 });
 
@@ -8590,6 +8721,10 @@ app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
 // REUSABLE SCHOOL FEATURES (5 INDEPENDENT PRODUCTION MODULES)
 // -------------------------------------------------------------
 const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
+const sharedShellScriptGovernance = new ShellScriptGovernanceService();
+const getSharedCsIimeEngine = createSharedCsIimeEngineResolver({
+  getPool: getOptionalPool
+});
 app.use(
   '/api/v1',
   createFeaturesRouter({ getPool: getOptionalPool, authorizationMiddleware }),
@@ -8608,14 +8743,35 @@ app.use(
   createCbtLockdownRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createBursaryRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createParentWardRouter({ getPool: getOptionalPool, authorizationMiddleware }),
-  createProvisioningReadinessRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createProvisioningReadinessRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    getCsIimeEngine: getSharedCsIimeEngine,
+    shellScriptGovernance: sharedShellScriptGovernance
+  }),
   createCentralStorageRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createCustomDomainRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createPaymentConnectivityRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createSchoolFinanceAccountingRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createIndependentLogisticsRouter({ getPool: getOptionalPool, authorizationMiddleware }),
   createHybridEdgeSyncRouter({ getPool: getOptionalPool, authorizationMiddleware }),
-  createQaRouter({ getPool: getOptionalPool, authorizationMiddleware })
+  createQaRouter({ getPool: getOptionalPool, authorizationMiddleware }),
+  createCustomerOnboardingRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    resolvePublishedPriceBook: async () => {
+      const published = getCommercialPlatformEngine().getPublishedPriceBook();
+      return {
+        versionCode: published?.versionCode || '',
+        published: Boolean(published && published.status === 'published')
+      };
+    }
+  }),
+  createStudentTranscriptRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    resolveSchoolId: getCurrentSchoolId
+  })
 );
 
 app.use(
@@ -8625,7 +8781,12 @@ app.use(
 
 app.use(
   '/api/v1/csiime',
-  createCsIimeRouter({ getPool: getOptionalPool, authorizationMiddleware })
+  createCsIimeRouter({
+    getPool: getOptionalPool,
+    authorizationMiddleware,
+    getEngine: getSharedCsIimeEngine,
+    shellScriptGovernance: sharedShellScriptGovernance
+  })
 );
 
 const csTameRouters = createCsTameRouters({
@@ -8635,6 +8796,99 @@ const csTameRouters = createCsTameRouters({
 });
 app.use('/api/v1/server/traffic', csTameRouters.tenantRouter);
 app.use('/api/v1/server/admin/traffic', csTameRouters.adminRouter);
+
+// Auditable CS-TAME -> CS-IIME Capacity Recommendation Handoff (Unit 3.7)
+app.get(
+  '/api/v1/server/admin/traffic/capacity-recommendations',
+  authorizationMiddleware.platformAdministrator,
+  async (req: Request, res: Response) => {
+    const pool = getOptionalPool();
+    if (!pool) {
+      res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is required.' });
+      return;
+    }
+    try {
+      const service = new CsTameToCsIimeCapacityHandoffService(pool);
+      const items = await service.listRecommendations({
+        tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined
+      });
+      res.json({ success: true, data: items });
+    } catch (err) {
+      if (err instanceof CsTameCapacityHandoffError) {
+        res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ success: false, code: 'CSTAME_CAPACITY_HANDOFF_ERROR', error: 'Failed to list capacity recommendations.' });
+    }
+  }
+);
+
+app.post(
+  '/api/v1/server/admin/traffic/capacity-recommendations',
+  authorizationMiddleware.platformAdministrator,
+  async (req: Request, res: Response) => {
+    const pool = getOptionalPool();
+    if (!pool) {
+      res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is required.' });
+      return;
+    }
+    try {
+      const service = new CsTameToCsIimeCapacityHandoffService(pool);
+      const rec = await service.emitCapacityRecommendation({
+        platformId: typeof req.body?.platformId === 'string' ? req.body.platformId : undefined,
+        tenantId: String(req.body?.tenantId || ''),
+        applicationInstanceId: typeof req.body?.applicationInstanceId === 'string' ? req.body.applicationInstanceId : null,
+        serviceId: String(req.body?.serviceId || ''),
+        capabilityId: String(req.body?.capabilityId || ''),
+        recommendationType: req.body?.recommendationType || 'database_pool_expansion',
+        severity: req.body?.severity || 'warning',
+        rationale: String(req.body?.rationale || ''),
+        observedMetrics: req.body?.observedMetrics && typeof req.body.observedMetrics === 'object' ? req.body.observedMetrics : {},
+        recommendedAction: req.body?.recommendedAction && typeof req.body.recommendedAction === 'object' ? req.body.recommendedAction : {}
+      });
+      res.status(201).json({ success: true, data: rec });
+    } catch (err) {
+      if (err instanceof CsTameCapacityHandoffError) {
+        res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ success: false, code: 'CSTAME_CAPACITY_HANDOFF_ERROR', error: 'Failed to emit capacity recommendation.' });
+    }
+  }
+);
+
+app.post(
+  '/api/v1/csiime/capacity-recommendations/:recommendationId/review',
+  authorizationMiddleware.platformAdministrator,
+  async (req: Request, res: Response) => {
+    const pool = getOptionalPool();
+    if (!pool) {
+      res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', error: 'PostgreSQL is required.' });
+      return;
+    }
+    try {
+      const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+      const service = new CsTameToCsIimeCapacityHandoffService(pool);
+      const updated = await service.reviewRecommendationInCsIime({
+        recommendationId: req.params.recommendationId,
+        decision: req.body?.decision === 'rejected'
+          ? 'rejected'
+          : req.body?.decision === 'planned_in_csiime'
+          ? 'planned_in_csiime'
+          : 'accepted_by_csiime',
+        reviewerIdentity: principal.email || principal.userId || 'platform-admin',
+        csiimePlanId: typeof req.body?.csiimePlanId === 'string' ? req.body.csiimePlanId : null
+      });
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      if (err instanceof CsTameCapacityHandoffError) {
+        res.status(err.httpStatus).json({ success: false, code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ success: false, code: 'CSTAME_CAPACITY_HANDOFF_ERROR', error: 'Failed to review capacity recommendation.' });
+    }
+  }
+);
 
 const scmeMode = resolveUnifiedBackendScmeMode();
 const embeddedScmeService: ScmeService | null =

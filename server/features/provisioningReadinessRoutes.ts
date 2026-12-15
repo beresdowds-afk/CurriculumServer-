@@ -14,11 +14,13 @@ import {
 } from './provisioningOrchestrator';
 
 import type { CsIimeExecutionEngine } from '../csiime/executionEngine';
+import type { ShellScriptGovernanceService } from '../csiime/shellScriptGovernanceService';
 
 export interface CreateProvisioningReadinessRouterOptions {
   getPool: () => DatabasePool | undefined;
   authorizationMiddleware: Pick<AuthorizationMiddleware, 'requirePermission' | 'platformAdministrator'>;
   getCsIimeEngine?: () => CsIimeExecutionEngine | undefined;
+  shellScriptGovernance?: ShellScriptGovernanceService;
 }
 
 function sendError(req: Request, res: Response, err: unknown): void {
@@ -46,7 +48,8 @@ export function createProvisioningReadinessRouter(
   const router = express.Router();
   const buildOrchestrator = (pool: DatabasePool) =>
     new FeatureProvisioningOrchestrator(pool, process.env, {
-      csiimeEngine: options.getCsIimeEngine?.() ?? null
+      csiimeEngine: options.getCsIimeEngine?.() ?? null,
+      shellScriptGovernance: options.shellScriptGovernance ?? null
     });
 
   router.get(
@@ -210,6 +213,44 @@ export function createProvisioningReadinessRouter(
           String(req.body?.reason || 'Rollback requested')
         );
         res.json({ success: true, run });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/provisioning-readiness/scripts/request',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.featuresLifecycleManage),
+    async (req: Request, res: Response) => {
+      try {
+        const pool = options.getPool();
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const orchestrator = new FeatureProvisioningOrchestrator(
+          pool as DatabasePool,
+          process.env,
+          {
+            csiimeEngine: options.getCsIimeEngine?.() ?? null,
+            shellScriptGovernance: options.shellScriptGovernance ?? null
+          }
+        );
+        const result = await orchestrator.requestGovernedScriptExecution(principal, {
+          operationKey: req.body?.operationKey,
+          operation: req.body?.operation ?? 'dry_run',
+          targetEnvironment: req.body?.targetEnvironment ?? 'staging',
+          targetResourceScope: String(req.body?.targetResourceScope || ''),
+          targetProjectId: typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId : undefined,
+          targetRegion: typeof req.body?.targetRegion === 'string' ? req.body.targetRegion : undefined,
+          executionIdentity: typeof req.body?.executionIdentity === 'string' ? req.body.executionIdentity : undefined,
+          databaseProvider: req.body?.databaseProvider,
+          usesSeparateMigrationCredentials: Boolean(req.body?.usesSeparateMigrationCredentials),
+          adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+          approvalRef: typeof req.body?.approvalRef === 'string' ? req.body.approvalRef : null,
+          commitSha: typeof req.body?.commitSha === 'string' ? req.body.commitSha : null,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          evaluateOnly: Boolean(req.body?.evaluateOnly)
+        });
+        res.status(result.submission ? 202 : 200).json({ success: true, ...result });
       } catch (err) {
         sendError(req, res, err);
       }

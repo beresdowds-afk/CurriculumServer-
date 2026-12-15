@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { existsSync } from 'node:fs';
 import { LandingFooter } from './LandingFooter';
 import { EditFooterModal } from './EditFooterModal';
 import { CurriculumServerPublicHome } from './CurriculumServerPublicHome';
 import { CurriculumFlowPublicHome } from './CurriculumFlowPublicHome';
-import { CurriculumServerLandingPage } from './CurriculumServerLandingPage';
 import { SchoolPublicPortal } from './SchoolPublicPortal';
 import { InstanceBrandedHomepage } from './InstanceBrandedHomepage';
 import { LandingPageGeneratorPanel } from './LandingPageGeneratorPanel';
 import { createDefaultLandingFooter, createDefaultPresetConfiguration } from '../data/homepageTemplatesData';
-import { INITIAL_PROVISIONED_TENANTS, INITIAL_SAAS_METRICS } from '../mockCurriculumServerData';
+import { INITIAL_PROVISIONED_TENANTS } from '../mockCurriculumServerData';
 
 test('LandingFooter hides Edit Footer by default and renders it only when explicitly authorized', () => {
   const defaultHtml = renderToStaticMarkup(
@@ -75,20 +75,12 @@ test('Public landing pages render live edited footer fields and NEVER expose Edi
   assert.match(serverHomeHtml, /custom-server@curriculumserver\.ng/);
   assert.match(serverHomeHtml, /\+234 700 888 1212/);
   assert.doesNotMatch(serverHomeHtml, /Edit Footer/);
+  assert.match(serverHomeHtml, /IIAPE_CAPACITY_ESTIMATOR/);
+  assert.match(serverHomeHtml, /Governed Onboarding Journey/);
 
-  const serverLegacyHtml = renderToStaticMarkup(
-    <CurriculumServerLandingPage
-      tenants={INITIAL_PROVISIONED_TENANTS}
-      metrics={INITIAL_SAAS_METRICS}
-      onLaunchTenant={() => {}}
-      onOpenConnectModal={() => {}}
-      onNavigateToMasterConsole={() => {}}
-      initialFooter={serverFooter}
-    />
-  );
-  assert.match(serverLegacyHtml, /© 2027 Custom Server Footer Copyright/);
-  assert.match(serverLegacyHtml, /Plot 55 Independence Layout, Enugu/);
-  assert.doesNotMatch(serverLegacyHtml, /Edit Footer/);
+  // Legacy overlapping public landing pages are permanently retired and deleted
+  assert.equal(existsSync('src/components/CurriculumServerLandingPage.tsx'), false);
+  assert.equal(existsSync('src/components/CurriculumServerPublicHero.tsx'), false);
 
   const flowFooter = {
     ...createDefaultLandingFooter('curriculum_flow'),
@@ -402,18 +394,5 @@ test('Curriculum Server and Curriculum Flow landing pages have zero broken ancho
   assertButtonLabel(flowHtml, 'Parent Portal Sync', 'CurriculumFlowPublicHome');
   assertButtonLabel(flowHtml, 'Sovereign Instance Deployment', 'CurriculumFlowPublicHome');
   assert.match(flowHtml, /<a[^>]*href="#security"[^>]*>Privacy &amp; NDPR Compliance<\/a>/);
-
-  const legacyServerHtml = renderToStaticMarkup(
-    <CurriculumServerLandingPage
-      tenants={INITIAL_PROVISIONED_TENANTS}
-      metrics={INITIAL_SAAS_METRICS}
-      onLaunchTenant={() => {}}
-      onOpenConnectModal={() => {}}
-      onNavigateToMasterConsole={() => {}}
-    />
-  );
-  assertAnchorsAndButtons(legacyServerHtml, 'CurriculumServerLandingPage', false);
-  assert.match(legacyServerHtml, /href="mailto:/);
-  assert.match(legacyServerHtml, /href="tel:/);
 });
 

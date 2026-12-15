@@ -158,6 +158,13 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [result, setResult] = useState<SchoolProvisioningConfirmation | null>(null);
   const [operation, setOperation] = useState<SchoolProvisioningOperationResponse | null>(null);
   const [workflowSteps, setWorkflowSteps] = useState<ProvisioningWorkflowStepRecord[]>([]);
+  const [customerSavePanelOpen, setCustomerSavePanelOpen] = useState(false);
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [customerPassword, setCustomerPassword] = useState('');
+  const [customerFullName, setCustomerFullName] = useState('');
+  const [customerToken, setCustomerToken] = useState<string>('');
+  const [savedApplicationId, setSavedApplicationId] = useState<string>('');
+  const [customerStatusNotice, setCustomerStatusNotice] = useState<string>('');
   const [templates, setTemplates] = useState<ApplicationTemplateRecord[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('school-standard');
   // Institutional Legal Verification, Educational Authorization & Deferred Individual KYC
@@ -583,6 +590,104 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     </label>
   );
 
+  const handleCustomerAuth = async (mode: 'login' | 'register') => {
+    setCustomerStatusNotice('');
+    try {
+      const endpoint = mode === 'register' ? '/api/v1/customer/auth/register' : '/api/v1/customer/auth/login';
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          mode === 'register'
+            ? { email: customerEmail, password: customerPassword, fullName: customerFullName || school.principalName || 'Institutional Representative' }
+            : { email: customerEmail, password: customerPassword }
+        )
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json?.success) {
+        setCustomerStatusNotice(json?.error || 'Customer sign-in failed.');
+        return;
+      }
+      setCustomerToken(json.data.token);
+      setCustomerStatusNotice(`Signed in as ${json.data.customer.email}. You can now save or resume your onboarding application.`);
+    } catch {
+      setCustomerStatusNotice('Unable to reach Central IAM customer authentication service.');
+    }
+  };
+
+  const handleSaveOnboardingDraft = async () => {
+    if (!customerToken) {
+      setCustomerStatusNotice('Sign in to your Central IAM customer account first to save your progress.');
+      return;
+    }
+    try {
+      const resp = await fetch('/api/v1/customer/onboarding/applications', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${customerToken}`
+        },
+        body: JSON.stringify({
+          applicationId: savedApplicationId || undefined,
+          institutionName: school.name || 'Draft Institution',
+          institutionSlug: school.slug || undefined,
+          schoolType: school.schoolType,
+          country: school.country,
+          stateProvince: school.stateProvince || null,
+          city: school.city || null,
+          officialEmail: school.officialContactEmail || customerEmail,
+          officialPhone: school.telephone || null,
+          representativeName: school.principalName || customerFullName || 'Representative',
+          representativeEmail: school.principalEmail || customerEmail,
+          applicationFamily: applicationId === 'app_curriculum_server' ? 'app_curriculum_server' : 'app_curriculum_flow',
+          selectedFeatures,
+          currentStep: step,
+          draftPayload: { school, configuration, administrator, commercialModel, planReference, priceReference }
+        })
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json?.success) {
+        setCustomerStatusNotice(json?.error || 'Could not save onboarding draft.');
+        return;
+      }
+      setSavedApplicationId(json.data.id);
+      setCustomerStatusNotice(`Onboarding draft saved (${json.data.id.slice(0, 8)}) at Step ${step}.`);
+    } catch {
+      setCustomerStatusNotice('Unable to save onboarding draft.');
+    }
+  };
+
+  const handleResumeLatestDraft = async () => {
+    if (!customerToken) {
+      setCustomerStatusNotice('Sign in to your Central IAM customer account first to resume saved applications.');
+      return;
+    }
+    try {
+      const resp = await fetch('/api/v1/customer/onboarding/applications', {
+        headers: { Authorization: `Bearer ${customerToken}` }
+      });
+      const json = await resp.json();
+      const latest = Array.isArray(json?.data) ? json.data[0] : null;
+      if (!resp.ok || !latest) {
+        setCustomerStatusNotice('No saved onboarding drafts found for this customer account.');
+        return;
+      }
+      setSavedApplicationId(latest.id);
+      if (latest.draftPayload?.school) setSchool(prev => ({ ...prev, ...latest.draftPayload.school }));
+      if (latest.draftPayload?.configuration) setConfiguration(prev => ({ ...prev, ...latest.draftPayload.configuration }));
+      if (latest.draftPayload?.administrator) setAdministrator(prev => ({ ...prev, ...latest.draftPayload.administrator }));
+      if (Array.isArray(latest.selectedFeatures) && latest.selectedFeatures.length > 0) {
+        setSelectedFeatures(latest.selectedFeatures);
+      }
+      if (typeof latest.currentStep === 'number' && latest.currentStep >= 1 && latest.currentStep <= 4) {
+        setStep(latest.currentStep);
+      }
+      setCustomerStatusNotice(`Resumed saved application "${latest.institutionName}" at Step ${latest.currentStep}.`);
+    } catch {
+      setCustomerStatusNotice('Unable to load saved onboarding drafts.');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/80 p-3 sm:p-6">
       <section className="my-auto w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl sm:p-8">
@@ -592,8 +697,69 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             <h2 className="mt-1 text-2xl font-bold">Create a school environment</h2>
             {step < 5 && <p className="mt-2 text-sm text-slate-400">Step {step} of 4</p>}
           </div>
-          <button onClick={onClose} className="rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close registration">✕</button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCustomerSavePanelOpen(open => !open)}
+              className="rounded-lg border border-purple-700/70 bg-purple-950/50 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-900/60"
+            >
+              {customerToken ? 'Save / Resume Draft' : 'Customer Sign-In (Save/Resume)'}
+            </button>
+            <button onClick={onClose} className="rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close registration">✕</button>
+          </div>
         </div>
+
+        {customerSavePanelOpen && (
+          <div className="mb-6 rounded-xl border border-purple-800/60 bg-slate-950/90 p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-purple-300 uppercase tracking-wider">Central IAM Institutional Customer Account</span>
+              {savedApplicationId && <span className="font-mono text-emerald-400">Draft ID: {savedApplicationId.slice(0, 8)}</span>}
+            </div>
+            {!customerToken ? (
+              <div className="grid gap-2 sm:grid-cols-3">
+                <input
+                  type="email"
+                  placeholder="Institutional email"
+                  value={customerEmail}
+                  onChange={e => setCustomerEmail(e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                />
+                <input
+                  type="password"
+                  placeholder="Password (10+ chars)"
+                  value={customerPassword}
+                  onChange={e => setCustomerPassword(e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Full name (for new account)"
+                  value={customerFullName}
+                  onChange={e => setCustomerFullName(e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                />
+                <div className="sm:col-span-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void handleCustomerAuth('login')} className="rounded-lg bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500">
+                    Sign In
+                  </button>
+                  <button type="button" onClick={() => void handleCustomerAuth('register')} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700">
+                    Create Customer Account
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void handleSaveOnboardingDraft()} className="rounded-lg bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500">
+                  Save Draft to Cloud
+                </button>
+                <button type="button" onClick={() => void handleResumeLatestDraft()} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700">
+                  Resume Saved Draft
+                </button>
+              </div>
+            )}
+            {customerStatusNotice && <p className="text-slate-300">{customerStatusNotice}</p>}
+          </div>
+        )}
 
         {step === 1 && (
           <form onSubmit={event => { event.preventDefault(); setStep(2); }} className="grid gap-4 sm:grid-cols-2">

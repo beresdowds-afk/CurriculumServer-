@@ -2967,4 +2967,488 @@ export class HrManagementService {
       }));
     });
   }
+
+  /**
+   * Teacher & Staff Lifecycle — Route A (Resignation) & Route B (Retirement) Application (Unit 4.3).
+   * Initiates a durable separation application requiring due clearance processing and
+   * mandatory Principal final approval before employment status or access is finalized.
+   */
+  async submitSeparationApplication(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    input: {
+      staffId: string;
+      separationRoute: 'resignation' | 'retirement';
+      proposedEffectiveDate: string;
+      reason: string;
+      noticePeriodDays?: number;
+      handoverSummary?: string | null;
+    }
+  ): Promise<Record<string, unknown>> {
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const safeStaffId = requireUuid(input.staffId, 'staffId');
+    if (input.separationRoute !== 'resignation' && input.separationRoute !== 'retirement') {
+      throw new HrManagementError(
+        'INVALID_SEPARATION_ROUTE',
+        'Teacher lifecycle separation route must be either resignation or retirement.',
+        400
+      );
+    }
+    if (!input.proposedEffectiveDate?.trim() || !input.reason?.trim() || input.reason.trim().length < 5) {
+      throw new HrManagementError(
+        'VALIDATION_FAILED',
+        'proposedEffectiveDate and a clear separation reason are required.',
+        400
+      );
+    }
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const staffRes = await client.query<Record<string, any>>(
+        `SELECT id, user_id, status, designation FROM production.staff
+         WHERE tenant_id = $1 AND school_id = $2 AND id = $3`,
+        [principal.tenantId, schoolId, safeStaffId]
+      );
+      const staff = staffRes.rows[0];
+      if (!staff) {
+        throw new HrManagementError('EMPLOYEE_NOT_FOUND', 'Teacher or staff record not found in this school.', 404);
+      }
+
+      const isSelf = Boolean(staff.user_id && String(staff.user_id) === actor.userId);
+      const canSubmitForStaff = isSelf || actor.hasPermission(PERMISSIONS.hrLifecycleManage);
+      if (!canSubmitForStaff) {
+        throw new HrManagementError(
+          'FORBIDDEN',
+          'Only the teacher/staff member or authorized school HR may initiate this separation application.',
+          403
+        );
+      }
+
+      const appId = randomUUID();
+      const inserted = await client.query<Record<string, any>>(
+        `INSERT INTO production.hr_separation_applications (
+           id, tenant_id, school_id, application_instance_id, staff_id,
+           submitted_by_user_id, separation_route, proposed_effective_date,
+           reason, notice_period_days, handover_summary, status
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'submitted')
+         RETURNING *`,
+        [
+          appId,
+          principal.tenantId,
+          schoolId,
+          instanceId,
+          safeStaffId,
+          actor.userId,
+          input.separationRoute,
+          input.proposedEffectiveDate.trim(),
+          input.reason.trim(),
+          Math.max(0, Number(input.noticePeriodDays ?? 30)),
+          input.handoverSummary?.trim() || null
+        ]
+      );
+
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: actor.roles[0] ?? null,
+        action: `hr.${input.separationRoute}.application_submitted`,
+        targetType: 'hr_separation_application',
+        targetId: appId,
+        details: {
+          staffId: safeStaffId,
+          separationRoute: input.separationRoute,
+          proposedEffectiveDate: input.proposedEffectiveDate.trim()
+        }
+      });
+
+      return this.mapSeparationApplicationRow(inserted.rows[0]);
+    });
+  }
+
+  /**
+   * Due processing step (notice period, handover, asset clearance, academic records handover,
+   * benefits/final pay review) executed by school HR prior to Principal final approval.
+   */
+  async processSeparationClearance(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    applicationId: string,
+    input: {
+      clearanceChecklist: {
+        noticeVerified: boolean;
+        handoverCompleted: boolean;
+        assetClearanceCompleted: boolean;
+        benefitsOrFinalPayReviewed: boolean;
+        academicRecordsHandedOver: boolean;
+      };
+      handoverSummary?: string;
+      benefitsSettlementNotes?: string;
+      processingNotes?: string;
+    }
+  ): Promise<Record<string, unknown>> {
+    assertAuthorized(actor, PERMISSIONS.hrLifecycleManage);
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const safeAppId = requireUuid(applicationId, 'applicationId');
+
+    const checklist = input.clearanceChecklist;
+    const allComplete = Boolean(
+      checklist?.noticeVerified &&
+      checklist?.handoverCompleted &&
+      checklist?.assetClearanceCompleted &&
+      checklist?.benefitsOrFinalPayReviewed &&
+      checklist?.academicRecordsHandedOver
+    );
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const updated = await client.query<Record<string, any>>(
+        `UPDATE production.hr_separation_applications
+         SET clearance_checklist_json = $4::jsonb,
+             handover_summary = COALESCE($5, handover_summary),
+             benefits_settlement_notes = COALESCE($6, benefits_settlement_notes),
+             hr_processed_by_user_id = $7,
+             hr_processed_at = now(),
+             hr_processing_notes = $8,
+             status = $9,
+             updated_at = now()
+         WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND id = $10
+           AND status IN ('submitted', 'in_clearance')
+         RETURNING *`,
+        [
+          principal.tenantId,
+          schoolId,
+          instanceId,
+          JSON.stringify(checklist),
+          input.handoverSummary?.trim() || null,
+          input.benefitsSettlementNotes?.trim() || null,
+          actor.userId,
+          (input.processingNotes || '').trim(),
+          allComplete ? 'clearance_completed' : 'in_clearance',
+          safeAppId
+        ]
+      );
+      if (!updated.rows[0]) {
+        throw new HrManagementError(
+          'SEPARATION_APPLICATION_NOT_FOUND',
+          'Separation application not found or already finalized.',
+          404
+        );
+      }
+
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: actor.roles[0] ?? null,
+        action: 'hr.separation.clearance_processed',
+        targetType: 'hr_separation_application',
+        targetId: safeAppId,
+        details: { allComplete, status: updated.rows[0].status }
+      });
+
+      return this.mapSeparationApplicationRow(updated.rows[0]);
+    });
+  }
+
+  /**
+   * Mandatory Principal final decision for both Resignation (Route A) and Retirement (Route B).
+   * Rejects non-principal actors (including HR officers and self-approval) with 403,
+   * and requires completed due clearance processing before approval.
+   */
+  async decideSeparationApplicationByPrincipal(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string,
+    applicationId: string,
+    input: { decision: 'approved' | 'rejected'; decisionNotes?: string }
+  ): Promise<{
+    application: Record<string, unknown>;
+    separationId: string | null;
+    employeeStatus: string;
+    schoolSessionsRevoked: number;
+    schoolMembershipRevoked: boolean;
+  }> {
+    if (!actor.roles.includes('principal')) {
+      throw new HrManagementError(
+        'PRINCIPAL_APPROVAL_REQUIRED',
+        'The school Principal is the required final approval authority for teacher resignation and retirement.',
+        403
+      );
+    }
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const safeAppId = requireUuid(applicationId, 'applicationId');
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const appRes = await client.query<Record<string, any>>(
+        `SELECT * FROM production.hr_separation_applications
+         WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND id = $4
+         FOR UPDATE`,
+        [principal.tenantId, schoolId, instanceId, safeAppId]
+      );
+      const app = appRes.rows[0];
+      if (!app) {
+        throw new HrManagementError('SEPARATION_APPLICATION_NOT_FOUND', 'Separation application not found.', 404);
+      }
+      if (['principal_approved', 'principal_rejected', 'withdrawn'].includes(String(app.status))) {
+        throw new HrManagementError(
+          'SEPARATION_ALREADY_FINALIZED',
+          `Separation application is already finalized in state '${app.status}'.`,
+          409
+        );
+      }
+
+      const staffRes = await client.query<Record<string, any>>(
+        `SELECT * FROM production.staff
+         WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
+        [principal.tenantId, schoolId, app.staff_id]
+      );
+      const staff = staffRes.rows[0];
+      if (!staff) {
+        throw new HrManagementError('EMPLOYEE_NOT_FOUND', 'Employee not found.', 404);
+      }
+      if (staff.user_id && String(staff.user_id) === actor.userId) {
+        throw new HrManagementError('SELF_APPROVAL_FORBIDDEN', 'A Principal cannot self-approve their own separation application.', 403);
+      }
+
+      if (input.decision === 'rejected') {
+        const rejected = await client.query<Record<string, any>>(
+          `UPDATE production.hr_separation_applications
+           SET status = 'principal_rejected',
+               principal_decided_by_user_id = $4,
+               principal_decided_at = now(),
+               principal_decision_notes = $5,
+               updated_at = now()
+           WHERE tenant_id = $1 AND school_id = $2 AND id = $3
+           RETURNING *`,
+          [principal.tenantId, schoolId, safeAppId, actor.userId, (input.decisionNotes || '').trim()]
+        );
+        await this.writeAuditInTx(client, {
+          tenantId: principal.tenantId,
+          schoolId,
+          applicationInstanceId: instanceId,
+          actorUserId: actor.userId,
+          actorRole: 'principal',
+          action: `hr.${app.separation_route}.principal_rejected`,
+          targetType: 'hr_separation_application',
+          targetId: safeAppId,
+          details: { staffId: app.staff_id }
+        });
+        return {
+          application: this.mapSeparationApplicationRow(rejected.rows[0]),
+          separationId: null,
+          employeeStatus: String(staff.status || 'active'),
+          schoolSessionsRevoked: 0,
+          schoolMembershipRevoked: false
+        };
+      }
+
+      if (String(app.status) !== 'clearance_completed') {
+        throw new HrManagementError(
+          'CLEARANCE_PROCESSING_REQUIRED',
+          'Due clearance, notice, handover, and administrative processing must be completed before Principal approval.',
+          409
+        );
+      }
+
+      const separationRoute = String(app.separation_route) as 'resignation' | 'retirement';
+      const targetStaffStatus = separationRoute === 'retirement' ? 'retired' : 'departed';
+      const effectiveDateStr = new Date(app.proposed_effective_date).toISOString().slice(0, 10);
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const revokeImmediately = effectiveDateStr <= todayStr;
+
+      await client.query(
+        `UPDATE production.staff
+         SET status = $4, separation_date = $5, separation_reason = $6, updated_at = now()
+         WHERE tenant_id = $1 AND school_id = $2 AND id = $3`,
+        [principal.tenantId, schoolId, app.staff_id, targetStaffStatus, effectiveDateStr, String(app.reason)]
+      );
+
+      let schoolSessionsRevoked = 0;
+      let schoolMembershipRevoked = false;
+      if (revokeImmediately && staff.user_id) {
+        const revSess = await client.query(
+          `UPDATE production.user_sessions
+           SET revoked_at = COALESCE(revoked_at, now())
+           WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+          [principal.tenantId, staff.user_id]
+        );
+        schoolSessionsRevoked = revSess.rowCount ?? 0;
+
+        await client.query(
+          `UPDATE production.session_refresh_tokens
+           SET revoked_at = COALESCE(revoked_at, now())
+           WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+          [principal.tenantId, staff.user_id]
+        );
+
+        const revMem = await client.query(
+          `UPDATE production.memberships
+           SET status = 'revoked', revoked_at = COALESCE(revoked_at, now())
+           WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+          [principal.tenantId, staff.user_id]
+        );
+        schoolMembershipRevoked = (revMem.rowCount ?? 0) > 0;
+      }
+
+      const retentionUntil = new Date(Date.now() + 2555 * 86400 * 1000);
+      const sepRes = await client.query<{ id: string }>(
+        `INSERT INTO production.hr_separation_records (
+           tenant_id, school_id, application_instance_id, staff_id,
+           separation_type, effective_date, reason, access_revoked,
+           retention_until, approved_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id`,
+        [
+          principal.tenantId,
+          schoolId,
+          instanceId,
+          app.staff_id,
+          separationRoute,
+          effectiveDateStr,
+          String(app.reason),
+          revokeImmediately,
+          retentionUntil,
+          actor.userId
+        ]
+      );
+      const separationId = String(sepRes.rows[0].id);
+
+      await this.appendEmploymentHistoryInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        staffId: String(app.staff_id),
+        eventType: separationRoute,
+        effectiveDate: effectiveDateStr,
+        previousState: { status: staff.status, designation: staff.designation },
+        newState: {
+          status: targetStaffStatus,
+          separationType: separationRoute,
+          principalApprovedBy: actor.userId,
+          accessRevokedImmediately: revokeImmediately
+        },
+        reason: String(app.reason),
+        recordedBy: actor.userId
+      });
+
+      const approvedApp = await client.query<Record<string, any>>(
+        `UPDATE production.hr_separation_applications
+         SET status = 'principal_approved',
+             principal_decided_by_user_id = $4,
+             principal_decided_at = now(),
+             principal_decision_notes = $5,
+             separation_record_id = $6,
+             access_revocation_scheduled_for = $7,
+             access_revoked_at = CASE WHEN $8 THEN now() ELSE NULL END,
+             updated_at = now()
+         WHERE tenant_id = $1 AND school_id = $2 AND id = $3
+         RETURNING *`,
+        [
+          principal.tenantId,
+          schoolId,
+          safeAppId,
+          actor.userId,
+          (input.decisionNotes || 'Approved by Principal').trim(),
+          separationId,
+          effectiveDateStr,
+          revokeImmediately
+        ]
+      );
+
+      await this.writeAuditInTx(client, {
+        tenantId: principal.tenantId,
+        schoolId,
+        applicationInstanceId: instanceId,
+        actorUserId: actor.userId,
+        actorRole: 'principal',
+        action: `hr.${separationRoute}.principal_approved`,
+        targetType: 'hr_separation_application',
+        targetId: safeAppId,
+        details: {
+          staffId: app.staff_id,
+          separationId,
+          employeeStatus: targetStaffStatus,
+          effectiveDate: effectiveDateStr,
+          revokeImmediately,
+          schoolSessionsRevoked,
+          schoolMembershipRevoked
+        }
+      });
+
+      return {
+        application: this.mapSeparationApplicationRow(approvedApp.rows[0]),
+        separationId,
+        employeeStatus: targetStaffStatus,
+        schoolSessionsRevoked,
+        schoolMembershipRevoked
+      };
+    });
+  }
+
+  async listSeparationApplications(
+    principal: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string
+  ): Promise<Record<string, unknown>[]> {
+    const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
+    const isLeadershipOrHr =
+      actor.roles.includes('principal') ||
+      actor.hasPermission(PERMISSIONS.hrLifecycleManage);
+    return withTenantTransaction(this.pool, principal, async client => {
+      const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
+      const res = isLeadershipOrHr
+        ? await client.query<Record<string, any>>(
+            `SELECT * FROM production.hr_separation_applications
+             WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
+             ORDER BY created_at DESC LIMIT 100`,
+            [principal.tenantId, schoolId, instanceId]
+          )
+        : await client.query<Record<string, any>>(
+            `SELECT * FROM production.hr_separation_applications
+             WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
+               AND submitted_by_user_id = $4
+             ORDER BY created_at DESC LIMIT 100`,
+            [principal.tenantId, schoolId, instanceId, actor.userId]
+          );
+      return res.rows.map(r => this.mapSeparationApplicationRow(r));
+    });
+  }
+
+  private mapSeparationApplicationRow(row: Record<string, any>): Record<string, unknown> {
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      schoolId: String(row.school_id),
+      applicationInstanceId: String(row.application_instance_id),
+      staffId: String(row.staff_id),
+      submittedByUserId: String(row.submitted_by_user_id),
+      separationRoute: String(row.separation_route),
+      proposedEffectiveDate: new Date(row.proposed_effective_date).toISOString().slice(0, 10),
+      reason: String(row.reason),
+      noticePeriodDays: Number(row.notice_period_days || 30),
+      clearanceChecklist: row.clearance_checklist_json || {},
+      handoverSummary: row.handover_summary ? String(row.handover_summary) : null,
+      benefitsSettlementNotes: row.benefits_settlement_notes ? String(row.benefits_settlement_notes) : null,
+      status: String(row.status),
+      hrProcessedByUserId: row.hr_processed_by_user_id ? String(row.hr_processed_by_user_id) : null,
+      hrProcessedAt: row.hr_processed_at ? new Date(row.hr_processed_at).toISOString() : null,
+      hrProcessingNotes: row.hr_processing_notes ? String(row.hr_processing_notes) : null,
+      principalDecidedByUserId: row.principal_decided_by_user_id ? String(row.principal_decided_by_user_id) : null,
+      principalDecidedAt: row.principal_decided_at ? new Date(row.principal_decided_at).toISOString() : null,
+      principalDecisionNotes: row.principal_decision_notes ? String(row.principal_decision_notes) : null,
+      separationRecordId: row.separation_record_id ? String(row.separation_record_id) : null,
+      accessRevocationScheduledFor: row.access_revocation_scheduled_for
+        ? new Date(row.access_revocation_scheduled_for).toISOString().slice(0, 10)
+        : null,
+      accessRevokedAt: row.access_revoked_at ? new Date(row.access_revoked_at).toISOString() : null,
+      createdAt: new Date(row.created_at || Date.now()).toISOString(),
+      updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    };
+  }
 }

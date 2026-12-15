@@ -36,7 +36,12 @@ import {
   capabilityActivationProblems,
   evaluateProductionCapabilityGate
 } from '../capabilities/productionCapabilityRegistry';
-import { hashPassword } from '../schoolProvisioning';
+import { createInvitationToken, hashInvitationToken, hashPassword } from '../schoolProvisioning';
+import { signCentralOwnershipAssertion } from './centralOwnershipAssertionService';
+import { AuthorizationRepository } from './authorizationRepository';
+import { createAuthorizationMiddleware } from './middleware';
+import { createSiratAuthRouter } from './siratRoutes';
+import { SchoolProvisioningRepository } from '../db/schoolProvisioningRepository';
 
 process.env.CONTROL_PLANE_SECRET = 'sirat-test-control-plane-signing-secret-2026-secure-64bytes!!';
 process.env.GOOGLE_OIDC_CLIENT_ID = 'sirat-test-google-client-id.apps.googleusercontent.com';
@@ -96,6 +101,9 @@ interface MockSiratDbState {
   refreshTokens: Array<Record<string, any>>;
   recoveryChallenges: Array<Record<string, any>>;
   centralIamVerifications: Array<Record<string, any>>;
+  ownershipMirrors: Array<Record<string, any>>;
+  adminInvitations: Array<Record<string, any>>;
+  roleAssignments: Array<Record<string, any>>;
   customRoles: Array<Record<string, any>>;
   guardians: Array<{ id: string; tenant_id: string; school_id: string; user_id: string; status: string; verification_status: string }>;
   students: Array<{ id: string; tenant_id: string; school_id: string; admission_number: string; first_name: string; last_name: string; lifecycle_status: string }>;
@@ -128,6 +136,9 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
     refreshTokens: [],
     recoveryChallenges: [],
     centralIamVerifications: [],
+    ownershipMirrors: [],
+    adminInvitations: [],
+    roleAssignments: [],
     customRoles: [],
     guardians: [],
     students: [],
@@ -288,6 +299,12 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       }
 
       // user_external_identities
+      if (sql.includes('FROM production.user_external_identities') && sql.includes('AND user_id = $3')) {
+        const rows = state.externalIdentities.filter(
+          e => e.tenant_id === params[0] && e.application_instance_id === params[1] && e.user_id === params[2]
+        );
+        return { rows, rowCount: rows.length };
+      }
       if (sql.includes('FROM production.user_external_identities')) {
         const row = state.externalIdentities.find(
           e =>
@@ -298,6 +315,20 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
             e.link_status === 'active'
         );
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE production.user_external_identities SET link_status = \'revoked\'')) {
+        const row = state.externalIdentities.find(
+          e =>
+            e.tenant_id === params[0] &&
+            e.application_instance_id === params[1] &&
+            e.user_id === params[2] &&
+            e.id === params[3] &&
+            e.link_status === 'active'
+        );
+        if (!row) return { rows: [], rowCount: 0 };
+        row.link_status = 'revoked';
+        row.revoked_at = new Date();
+        return { rows: [{ id: row.id }], rowCount: 1 };
       }
       if (sql.startsWith('INSERT INTO production.user_external_identities')) {
         const existingIdx = state.externalIdentities.findIndex(
@@ -317,12 +348,138 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
           provider: 'google',
           provider_subject: params[4],
           provider_email: params[5],
+          email_verified: true,
           link_status: 'active',
-          verified_at: new Date()
+          verified_at: new Date(),
+          revoked_at: null
         };
         if (existingIdx >= 0) state.externalIdentities[existingIdx] = row;
         else state.externalIdentities.push(row);
         return { rows: [{ id: row.id, verified_at: row.verified_at }], rowCount: 1 };
+      }
+
+      // school_local_ownership_mirrors
+      if (sql.includes('FROM production.school_local_ownership_mirrors')) {
+        const row = state.ownershipMirrors.find(
+          m => m.tenant_id === params[0] && m.application_instance_id === params[1]
+        );
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+
+      // school_admin_invitations (first-admin onboarding)
+      if (sql.includes('FROM production.school_admin_invitations WHERE token_hash = $1')) {
+        const hash = params[0] as Buffer;
+        const row = state.adminInvitations.find(i => Buffer.compare(i.token_hash, hash) === 0);
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (sql.includes('FROM production.school_admin_invitations WHERE id = $1 AND token_hash = $2')) {
+        const hash = params[1] as Buffer;
+        const row = state.adminInvitations.find(i => i.id === params[0] && Buffer.compare(i.token_hash, hash) === 0);
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE production.school_admin_invitations SET status = \'accepted\'')) {
+        const hash = params[4] as Buffer;
+        const row = state.adminInvitations.find(
+          i =>
+            i.id === params[0] &&
+            i.tenant_id === params[3] &&
+            Buffer.compare(i.token_hash, hash) === 0 &&
+            i.status === 'pending' &&
+            i.expires_at.getTime() > Date.now()
+        );
+        if (!row) return { rows: [], rowCount: 0 };
+        row.status = 'accepted';
+        row.accepted_at = new Date();
+        row.accepted_user_id = params[1];
+        row.token_hash = params[2];
+        return { rows: [{ id: row.id }], rowCount: 1 };
+      }
+
+      // membership_role_assignments
+      if (sql.startsWith('INSERT INTO production.membership_role_assignments')) {
+        state.roleAssignments.push({
+          tenant_id: params[0],
+          user_subject: params[1],
+          role_code: params[2],
+          assigned_by: params[3]
+        });
+        return { rows: [], rowCount: 1 };
+      }
+
+      // Email/password authentication join
+      if (sql.includes('SELECT m.id AS membership_id, u.id AS user_id, u.email, u.full_name, u.password_hash')) {
+        const emailLower = String(params[1]).toLowerCase();
+        const u = state.users.find(x => x.email.toLowerCase() === emailLower && x.account_status === 'active');
+        const m = u
+          ? state.memberships.find(x => x.tenant_id === params[0] && x.user_id === u.id && x.status === 'active' && !x.revoked_at)
+          : undefined;
+        const t = state.tenants.find(x => x.id === params[0] && x.status === 'approved');
+        const ai = state.instances.find(x => x.tenant_id === params[0] && x.id === params[2]);
+        if (!u || !m || !t || !ai) return { rows: [], rowCount: 0 };
+        return {
+          rows: [{
+            membership_id: m.id,
+            user_id: u.id,
+            email: u.email,
+            full_name: u.full_name,
+            password_hash: u.password_hash,
+            role: m.role,
+            school_name: t.school_name,
+            app_id: ai.application_id,
+            subscription_tier: t.subscription_tier
+          }],
+          rowCount: 1
+        };
+      }
+
+      // First admin readiness query
+      if (sql.includes("m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')")) {
+        const m = state.memberships.find(
+          x =>
+            x.tenant_id === params[0] &&
+            x.status === 'active' &&
+            !x.revoked_at &&
+            ['tenant_admin', 'proprietor', 'principal', 'ict_system_administrator'].includes(x.role) &&
+            state.users.some(u => u.id === x.user_id && u.account_status === 'active')
+        );
+        return { rows: m ? [{ user_id: m.user_id }] : [], rowCount: m ? 1 : 0 };
+      }
+
+      // Tenant approval / lifecycle updates during first-admin onboarding
+      if (sql.startsWith('UPDATE production.tenants SET status =')) {
+        const t = state.tenants.find(x => x.id === params[0]);
+        if (t) t.status = 'approved';
+        return { rows: [], rowCount: t ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE production.school_auth_configurations SET first_admin_onboarded_at')) {
+        const c = state.authConfigs.find(x => x.tenant_id === params[0] && x.application_instance_id === params[1]);
+        if (c) {
+          c.first_admin_onboarded_at = new Date();
+          c.first_admin_user_id = params[2];
+        }
+        return { rows: [], rowCount: c ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE production.application_instances SET lifecycle_stage')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO production.application_lifecycle_events')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT id, account_status FROM production.users WHERE lower(email)')) {
+        const u = state.users.find(x => x.email.toLowerCase() === String(params[0]).toLowerCase());
+        return { rows: u ? [{ id: u.id, account_status: u.account_status }] : [], rowCount: u ? 1 : 0 };
+      }
+      if (sql.startsWith('SELECT status FROM production.memberships WHERE tenant_id = $1 AND user_id = $2')) {
+        const m = state.memberships.find(x => x.tenant_id === params[0] && x.user_id === params[1]);
+        return { rows: m ? [{ status: m.status }] : [], rowCount: m ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE production.memberships SET status = \'active\'')) {
+        const m = state.memberships.find(x => x.tenant_id === params[0] && x.user_id === params[1]);
+        if (m) {
+          m.status = 'active';
+          m.role = String(params[2]);
+        }
+        return { rows: [], rowCount: m ? 1 : 0 };
       }
 
       // Central IAM membership lookup by email (must precede broader memberships+users join match)
@@ -646,12 +803,15 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
         return { rows: m ? [{ id: m.id }] : [], rowCount: m ? 1 : 0 };
       }
       if (sql.startsWith('INSERT INTO production.memberships')) {
+        const isActiveInsert = sql.includes("'active'");
+        const roleParam = sql.includes('user_subject') ? String(params[3]) : String(params[2]);
+        const userIdParam = sql.includes('user_subject') ? String(params[2]) : String(params[1]);
         state.memberships.push({
           id: randomUUID(),
           tenant_id: String(params[0]),
-          user_id: String(params[1]),
-          role: String(params[2]),
-          status: 'invited',
+          user_id: userIdParam,
+          role: roleParam,
+          status: isActiveInsert ? 'active' : 'invited',
           revoked_at: null
         });
         return { rows: [], rowCount: 1 };
@@ -708,6 +868,29 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
           }
         }
         return { rows, rowCount: rows.length };
+      }
+
+      // application_instances lifecycle queries (used by advanceLifecycle during first-admin onboarding)
+      if (sql.startsWith('SELECT lifecycle_stage FROM production.application_instances')) {
+        const inst = state.instances.find(
+          i => i.tenant_id === params[0] && i.id === params[1]
+        ) as any;
+        return {
+          rows: inst ? [{ lifecycle_stage: inst.lifecycle_stage || 'admin_invited' }] : [],
+          rowCount: inst ? 1 : 0
+        };
+      }
+      if (sql.startsWith('UPDATE production.application_instances SET lifecycle_stage =')) {
+        const inst = state.instances.find(
+          i => i.tenant_id === params[0] && i.id === params[1]
+        ) as any;
+        if (inst) {
+          inst.lifecycle_stage = String(params[2]);
+        }
+        return { rows: [], rowCount: inst ? 1 : 0 };
+      }
+      if (sql.startsWith('INSERT INTO production.application_lifecycle_events')) {
+        return { rows: [], rowCount: 1 };
       }
 
       throw new Error(`Unhandled mock SIRAT SQL: ${sql}`);
@@ -1265,7 +1448,8 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
     (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
   );
 
-  // Password recovery non-enumerating response for unknown account
+  // Password recovery non-enumerating response for unknown account:
+  // returns uniform response shape (opaque unstored challengeId) and fails closed on completion
   const { pool, state } = createMockSiratPool();
   const sirat = new SiratAuthService({ pool, otpService });
   const genericUnknown = await sirat.requestPasswordRecovery({
@@ -1275,8 +1459,20 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
     workerPrincipal: platform
   });
   assert.equal(genericUnknown.accepted, true);
-  assert.equal(genericUnknown.challengeId, undefined);
+  assert.equal(typeof genericUnknown.challengeId, 'string');
+  assert.equal(typeof genericUnknown.expiresAt, 'string');
   assert.equal(state.recoveryChallenges.length, 0);
+  await assert.rejects(
+    sirat.completePasswordRecovery({
+      tenantId: TENANT_A,
+      applicationInstanceId: INST_A1,
+      email: 'nonexistent@alpha.school.edu',
+      challengeId: genericUnknown.challengeId!,
+      code: '123456',
+      newPassword: 'UpdatedPassword#2026'
+    }),
+    (err: any) => err?.code === 'RECOVERY_CHALLENGE_INVALID'
+  );
 });
 
 test('Controlled enrollment, role escalation prevention, parent ward isolation & privacy-safe audit logs', async () => {
@@ -1469,12 +1665,597 @@ test('Migration 052 Forced RLS & Production Capability Gate registration checks'
     assert.deepEqual(capabilityActivationProblems(cap), []);
   }
 
-  // Spot-check capability gate decisions
+  // Spot-check capability gate decisions including reconciled SIRAT endpoints
   assert.equal(evaluateProductionCapabilityGate('GET', '/schools/auth/portal-config').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/google/instance/start').allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/google/link/start').allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/google/link/complete').allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('GET', '/schools/auth/identities').allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('DELETE', `/schools/auth/google/link/${USER_1}`).allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/first-admin/onboard').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/refresh').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('PATCH', '/schools/auth/config').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('POST', '/schools/auth/custom-roles').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('GET', '/schools/auth/guardian/wards').allowed, true);
   assert.equal(evaluateProductionCapabilityGate('POST', '/platform/auth/central-iam/verify').allowed, true);
+  assert.equal(evaluateProductionCapabilityGate('GET', `/platform/auth/sirat/readiness/${TENANT_A}/${INST_A1}`).allowed, true);
+
+  // Migration 085 reconciliation & hardening checks
+  const mig085 = readFileSync(
+    resolve(process.cwd(), 'src/db/migrations/085_sirat_reconciliation_and_attestation_hardening.sql'),
+    'utf8'
+  );
+  assert.ok(mig085.includes("'invited'"));
+  assert.ok(mig085.includes("'pending_verification'"));
+  assert.ok(mig085.includes('assertion_id'));
+  assert.ok(mig085.includes('first_admin_onboarded_at'));
+  assert.ok(mig085.includes('sirat_refresh_tokens_session_active_idx'));
+  assert.ok(mig085.includes('sirat_refresh_tokens_user_active_idx'));
+
+  // Legacy direct activation endpoint in server.ts is retired (410)
+  const serverSource = readFileSync(resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.ok(serverSource.includes('LEGACY_DIRECT_ACTIVATION_RETIRED'));
+});
+
+test('Email/password instance login, authenticated PKCE Google link/unlink & anti-lockout', async () => {
+  const { pool, state } = createMockSiratPool();
+  let exchangedIdToken = '';
+  const service = new SiratAuthService({
+    pool,
+    jwksLoader: async () => TEST_JWKS,
+    googleCodeExchange: async () => ({ idToken: exchangedIdToken })
+  });
+  const client = await pool.connect();
+
+  await service.provisionSiratFoundationInTransaction(client, {
+    tenantId: TENANT_A,
+    schoolId: SCHOOL_A,
+    applicationInstanceId: INST_A1,
+    applicationId: 'app_curriculum_flow',
+    schoolName: 'Alpha Grammar School',
+    allowedRedirectUris: ['https://alpha.school.edu/auth/google/callback'],
+    actorSubject: 'superadmin@curriculum-server.test'
+  });
+
+  state.users.push(
+    { id: USER_1, email: 'admin@alpha.school.edu', full_name: 'School Admin', password_hash: await hashPassword('StrongSchool#2026'), account_status: 'active' },
+    { id: USER_2, email: 'nopass@alpha.school.edu', full_name: 'Google Only User', password_hash: null, account_status: 'active' }
+  );
+  state.memberships.push(
+    { id: MEM_A1, tenant_id: TENANT_A, user_id: USER_1, role: 'tenant_admin', status: 'active', revoked_at: null },
+    { id: randomUUID(), tenant_id: TENANT_A, user_id: USER_2, role: 'teacher', status: 'active', revoked_at: null }
+  );
+
+  // 1. Valid email/password login issues instance-bound session + refresh token
+  const loginOk = await service.authenticateEmailPasswordForInstance({
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1,
+    email: 'admin@alpha.school.edu',
+    password: 'StrongSchool#2026'
+  });
+  assert.equal(loginOk.applicationInstanceId, INST_A1);
+  assert.equal(loginOk.role, 'tenant_admin');
+  assert.ok(loginOk.refreshToken.startsWith('cf_rt_'));
+
+  // 2. Wrong password rejected
+  await assert.rejects(
+    service.authenticateEmailPasswordForInstance({
+      tenantId: TENANT_A,
+      applicationInstanceId: INST_A1,
+      email: 'admin@alpha.school.edu',
+      password: 'WrongPassword#2026'
+    }),
+    (err: any) => err?.code === 'INVALID_CREDENTIALS'
+  );
+
+  // 3. Disabled email_password method rejected
+  state.authConfigs[0].enabled_methods = ['google_sso'];
+  await assert.rejects(
+    service.authenticateEmailPasswordForInstance({
+      tenantId: TENANT_A,
+      applicationInstanceId: INST_A1,
+      email: 'admin@alpha.school.edu',
+      password: 'StrongSchool#2026'
+    }),
+    (err: any) => err?.code === 'AUTH_METHOD_DISABLED'
+  );
+  state.authConfigs[0].enabled_methods = ['email_password', 'google_sso'];
+
+  // 4. Authenticated PKCE Google link flow + link_account state replay blocked on login callback
+  const principal1 = makeTenantPrincipal(TENANT_A, USER_1, loginOk.sessionId, 'tenant_admin', INST_A1, MEM_A1);
+  const actor1 = createAuthorizedPrincipal({
+    tenant: principal1,
+    userId: USER_1,
+    sessionId: loginOk.sessionId,
+    grants: [{ roleCode: 'tenant_admin', permissions: [PERMISSIONS.authGoogleLink], scopes: [] }]
+  });
+  const linkStart = await service.startAuthenticatedGoogleLink(principal1, actor1, {
+    applicationInstanceId: INST_A1,
+    redirectUri: 'https://alpha.school.edu/auth/google/callback'
+  });
+  const linkStateRow = state.oidcStates[state.oidcStates.length - 1];
+  assert.equal(linkStateRow.intent, 'link_account');
+  assert.equal(linkStateRow.linking_user_id, USER_1);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  exchangedIdToken = signRs256Jwt({
+    iss: 'https://accounts.google.com',
+    aud: process.env.GOOGLE_OIDC_CLIENT_ID!,
+    sub: 'google-sub-admin-999',
+    email: 'admin@alpha.school.edu',
+    email_verified: true,
+    nonce: linkStateRow.nonce,
+    iat: nowSec - 10,
+    exp: nowSec + 600
+  });
+
+  // Attempting to replay link_account state on public login callback MUST fail closed
+  await assert.rejects(
+    service.completeGoogleSsoForInstance({
+      tenantId: TENANT_A,
+      applicationInstanceId: INST_A1,
+      state: linkStart.state,
+      code: 'pkce-code',
+      redirectUri: 'https://alpha.school.edu/auth/google/callback'
+    }),
+    (err: any) => err?.code === 'GOOGLE_OIDC_STATE_INVALID'
+  );
+
+  // Completing on authenticated link endpoint succeeds
+  const linked = await service.completeAuthenticatedGoogleLink(principal1, actor1, {
+    applicationInstanceId: INST_A1,
+    state: linkStart.state,
+    code: 'pkce-code',
+    redirectUri: 'https://alpha.school.edu/auth/google/callback'
+  });
+  assert.equal(linked.provider, 'google');
+
+  const identities = await service.listExternalIdentities(principal1, actor1, INST_A1);
+  assert.equal(identities.length, 1);
+  assert.equal(identities[0].linkStatus, 'active');
+
+  // Unlinking succeeds for user with a password
+  const unlinked = await service.unlinkGoogleIdentity(principal1, actor1, {
+    applicationInstanceId: INST_A1,
+    identityId: linked.id,
+    reason: 'User switched Google Workspace account'
+  });
+  assert.equal(unlinked.unlinked, true);
+
+  // Anti-lockout: user without password cannot unlink their Google identity
+  const principal2 = makeTenantPrincipal(TENANT_A, USER_2, randomUUID(), 'teacher', INST_A1);
+  const actor2 = createAuthorizedPrincipal({
+    tenant: principal2,
+    userId: USER_2,
+    sessionId: principal2.sessionId!,
+    grants: [{ roleCode: 'teacher', permissions: [PERMISSIONS.authGoogleLink], scopes: [] }]
+  });
+  await assert.rejects(
+    service.unlinkGoogleIdentity(principal2, actor2, {
+      applicationInstanceId: INST_A1,
+      identityId: randomUUID()
+    }),
+    (err: any) => err?.code === 'UNLINK_WOULD_LOCK_OUT_USER'
+  );
+});
+
+test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT readiness & activation gate', async () => {
+  const { pool, state } = createMockSiratPool();
+  const service = new SiratAuthService({ pool, jwksLoader: async () => TEST_JWKS });
+  const client = await pool.connect();
+  const platformAdmin = buildPlatformPrincipal('superadmin@curriculum-server.test');
+
+  // Readiness before SIRAT config fails closed
+  const missingReport = await service.evaluateSiratActivationReadiness({
+    platformPrincipal: platformAdmin,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1
+  });
+  assert.equal(missingReport.ready, false);
+  assert.ok(missingReport.blockingReasons.includes('SIRAT_CONFIGURATION_MISSING'));
+  assert.ok(missingReport.blockingReasons.includes('FIRST_ADMIN_NOT_ACTIVE'));
+
+  // Provision SIRAT foundation
+  await service.provisionSiratFoundationInTransaction(client, {
+    tenantId: TENANT_A,
+    schoolId: SCHOOL_A,
+    applicationInstanceId: INST_A1,
+    applicationId: 'app_curriculum_flow',
+    schoolName: 'Alpha Grammar School',
+    actorSubject: 'superadmin@curriculum-server.test'
+  });
+
+  // Seed verified Central IAM ownership mirror
+  const ownershipRecordId = randomUUID();
+  state.ownershipMirrors.push({
+    tenant_id: TENANT_A,
+    application_instance_id: INST_A1,
+    school_instance_id: SCHOOL_A,
+    ownership_record_id: ownershipRecordId,
+    ownership_record_version: 2,
+    verification_status: 'verified',
+    authorisation_status: 'authorised',
+    activation_state: 'active_verified'
+  });
+
+  // Seed first-administrator single-use invitation
+  const invite = createInvitationToken();
+  state.adminInvitations.push({
+    id: randomUUID(),
+    tenant_id: TENANT_A,
+    school_id: SCHOOL_A,
+    administrator_name: 'Founding Principal',
+    administrator_email: 'founder@alpha.school.edu',
+    intended_role_code: TENANT_ROLES.tenantAdmin,
+    status: 'pending',
+    token_hash: invite.tokenHash,
+    expires_at: new Date(Date.now() + 3600_000)
+  });
+
+  const validAssertion = signCentralOwnershipAssertion({
+    schoolInstanceId: SCHOOL_A,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1,
+    ownershipRecordId,
+    ownershipRecordVersion: 2,
+    verifiedOwnerSubject: 'owner-sub-1',
+    ownershipEntityId: randomUUID(),
+    ownershipEntityName: 'Alpha Education Trust',
+    ownershipType: 'trust_foundation',
+    ownershipRelationship: 'proprietor',
+    authorisedRepresentative: {
+      representativeId: randomUUID(),
+      subject: 'owner-sub-1',
+      fullName: 'Founding Principal',
+      email: 'founder@alpha.school.edu',
+      authorityScope: ['proprietor', 'initial_school_activation']
+    },
+    verificationStatus: 'verified',
+    authorisationStatus: 'authorised',
+    verificationTransactionId: randomUUID(),
+    intendedOperation: 'complete_school_activation'
+  });
+
+  // Invalid signature rejected
+  await assert.rejects(
+    service.completeFirstAdministratorOnboarding({
+      invitationToken: invite.token,
+      applicationInstanceId: INST_A1,
+      password: 'FounderSecure#2026',
+      centralOwnershipAssertionToken: `${validAssertion.signed.assertionToken}tampered`,
+      schoolInstanceId: SCHOOL_A
+    }),
+    (err: any) => err?.statusCode === 403
+  );
+
+  // Wrong application instance in assertion rejected
+  const wrongInstanceAssertion = signCentralOwnershipAssertion({
+    schoolInstanceId: SCHOOL_A,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A2,
+    ownershipRecordId,
+    ownershipRecordVersion: 2,
+    verifiedOwnerSubject: 'owner-sub-1',
+    ownershipEntityId: randomUUID(),
+    ownershipEntityName: 'Alpha Education Trust',
+    ownershipType: 'trust_foundation',
+    ownershipRelationship: 'proprietor',
+    verificationStatus: 'verified',
+    authorisationStatus: 'authorised',
+    verificationTransactionId: randomUUID(),
+    intendedOperation: 'complete_school_activation'
+  });
+  await assert.rejects(
+    service.completeFirstAdministratorOnboarding({
+      invitationToken: invite.token,
+      applicationInstanceId: INST_A1,
+      password: 'FounderSecure#2026',
+      centralOwnershipAssertionToken: wrongInstanceAssertion.signed.assertionToken,
+      schoolInstanceId: SCHOOL_A
+    }),
+    (err: any) => err?.statusCode === 403
+  );
+
+  // Revoked ownership mirror blocks onboarding
+  state.ownershipMirrors[0].activation_state = 'suspended_ownership_revoked';
+  await assert.rejects(
+    service.completeFirstAdministratorOnboarding({
+      invitationToken: invite.token,
+      applicationInstanceId: INST_A1,
+      password: 'FounderSecure#2026',
+      centralOwnershipAssertionToken: validAssertion.signed.assertionToken,
+      schoolInstanceId: SCHOOL_A
+    }),
+    (err: any) => err?.code === 'CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED'
+  );
+  state.ownershipMirrors[0].activation_state = 'active_verified';
+
+  // Valid first-administrator onboarding succeeds without issuing a school session or activating instance
+  const onboarded = await service.completeFirstAdministratorOnboarding({
+    invitationToken: invite.token,
+    applicationInstanceId: INST_A1,
+    password: 'FounderSecure#2026',
+    centralOwnershipAssertionToken: validAssertion.signed.assertionToken,
+    schoolInstanceId: SCHOOL_A
+  });
+  assert.equal(onboarded.onboarded, true);
+  assert.equal(onboarded.membershipStatus, 'active');
+  assert.equal(onboarded.instanceStatus, 'ready_for_activation');
+  assert.equal(onboarded.lifecycleStage, 'membership_active');
+  assert.equal(onboarded.requiresIndependentLocalLogin, true);
+  assert.equal(onboarded.sessionIssued, false);
+  assert.equal(state.sessions.length, 0);
+
+  // Replaying consumed first-admin invitation fails closed
+  await assert.rejects(
+    service.completeFirstAdministratorOnboarding({
+      invitationToken: invite.token,
+      applicationInstanceId: INST_A1,
+      password: 'FounderSecure#2026'
+    }),
+    (err: any) => err?.code === 'INVITATION_INVALID_OR_EXPIRED'
+  );
+
+  // Central IAM verification with valid signed assertion records attestation and never issues a session
+  const verifiedCiam = await service.verifyCentralIamPrivilegedIdentity({
+    platformPrincipal: platformAdmin,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1,
+    targetEmail: 'founder@alpha.school.edu',
+    privilegedRole: 'proprietor',
+    centralOwnershipAssertionToken: validAssertion.signed.assertionToken,
+    schoolInstanceId: SCHOOL_A
+  });
+  assert.equal(verifiedCiam.attestationVerified, true);
+  assert.equal(verifiedCiam.requiresLocalLogin, true);
+  assert.equal(verifiedCiam.sessionIssued, false);
+  assert.equal(state.sessions.length, 0);
+
+  // Readiness report now passes all 5 checks
+  const readyReport = await service.evaluateSiratActivationReadiness({
+    platformPrincipal: platformAdmin,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1
+  });
+  assert.equal(readyReport.ready, true);
+  assert.deepEqual(readyReport.blockingReasons, []);
+  assert.equal(readyReport.firstAdminActive, true);
+
+  // Revoking ownership mirror flips readiness back to blocked
+  state.ownershipMirrors[0].authorisation_status = 'revoked';
+  const revokedReport = await service.evaluateSiratActivationReadiness({
+    platformPrincipal: platformAdmin,
+    tenantId: TENANT_A,
+    applicationInstanceId: INST_A1
+  });
+  assert.equal(revokedReport.ready, false);
+  assert.ok(revokedReport.blockingReasons.includes('CENTRAL_IAM_OWNERSHIP_INVALID'));
+});
+
+test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh revocation & middleware tampering checks', async () => {
+  const platformAdmin = buildPlatformPrincipal('superadmin@curriculum-server.test');
+
+  // 1. SchoolProvisioningRepository.activateApplication blocks direct activation when SIRAT is unverified
+  const unverifiedGatePool: DatabasePool = {
+    connect: async () => ({
+      query: async (text: string) => {
+        if (text.includes('FROM production.application_instances instance')) {
+          return {
+            rows: [{ tenant_id: TENANT_A, lifecycle_stage: 'configuration_completed', health_check_status: 'verified' }],
+            rowCount: 1
+          } as any;
+        }
+        if (text.includes('FROM production.school_auth_configurations')) {
+          return { rows: [{ provisioning_verified: false, enabled_methods: ['email_password'] }], rowCount: 1 } as any;
+        }
+        return { rows: [], rowCount: 0 } as any;
+      },
+      release: () => {}
+    }),
+    query: async () => ({ rows: [], rowCount: 0 } as any),
+    end: async () => {},
+    on: () => unverifiedGatePool
+  };
+  await assert.rejects(
+    new SchoolProvisioningRepository(unverifiedGatePool).activateApplication(INST_A1, platformAdmin),
+    /SIRAT_PROVISIONING_NOT_VERIFIED/
+  );
+
+  // 2. Legacy Google OIDC callback refuses email-only auto-match when no active user_external_identities link exists
+  const legacyOidcQueries: string[] = [];
+  const legacyOidcPool: DatabasePool = {
+    connect: async () => ({
+      query: async (text: string) => {
+        legacyOidcQueries.push(text);
+        if (text.includes('FROM production.oidc_auth_states')) {
+          // Use real encrypted verifier via Sirat / repo? Here fail before or pass minimal state
+          return { rows: [], rowCount: 0 } as any;
+        }
+        return { rows: [], rowCount: 0 } as any;
+      },
+      release: () => {}
+    }),
+    query: async () => ({ rows: [], rowCount: 0 } as any),
+    end: async () => {},
+    on: () => legacyOidcPool
+  };
+  const authRepoSource = readFileSync(
+    resolve(process.cwd(), 'server/authorization/authorizationRepository.ts'),
+    'utf8'
+  );
+  assert.ok(authRepoSource.includes('FROM production.user_external_identities uei'));
+  assert.ok(authRepoSource.includes("throw new Error('GOOGLE_IDENTITY_NOT_LINKED')"));
+  assert.ok(authRepoSource.includes("throw new Error('INVITATION_INSTANCE_MISMATCH')"));
+  assert.ok(authRepoSource.includes('UPDATE production.session_refresh_tokens SET revoked_at = now()'));
+  assert.ok(authRepoSource.includes('(idle_expires_at IS NULL OR idle_expires_at > now())'));
+
+  // 3. AuthorizationRepository.acceptMemberInvitation rejects cross-instance acceptance
+  const invToken = createInvitationToken();
+  const invPool: DatabasePool = {
+    connect: async () => ({
+      query: async (text: string) => {
+        if (text.includes('FROM production.member_invitations')) {
+          return {
+            rows: [{
+              id: randomUUID(),
+              tenant_id: TENANT_A,
+              school_id: SCHOOL_A,
+              application_instance_id: INST_A1,
+              full_name: 'Invited Teacher',
+              email: 'teacher@alpha.school.edu',
+              intended_role_code: 'teacher',
+              staff_id: null,
+              guardian_id: null,
+              status: 'pending',
+              expires_at: new Date(Date.now() + 3600_000)
+            }],
+            rowCount: 1
+          } as any;
+        }
+        return { rows: [], rowCount: 0 } as any;
+      },
+      release: () => {}
+    }),
+    query: async () => ({ rows: [], rowCount: 0 } as any),
+    end: async () => {},
+    on: () => invPool
+  };
+  await assert.rejects(
+    new AuthorizationRepository(invPool).acceptMemberInvitation(
+      hashInvitationToken(invToken.token),
+      'ValidPassword#2026',
+      { expectedApplicationInstanceId: INST_A2 }
+    ),
+    /INVITATION_INSTANCE_MISMATCH/
+  );
+
+  // 4. Middleware rejects spoofed cross-tenant / cross-instance headers and cross-site cookie mutations
+  const sessionId = randomUUID();
+  const signedToken = ServerTenantTokenService.issueTenantToken(
+    {
+      id: TENANT_A,
+      appId: 'app_curriculum_flow',
+      schoolName: 'Alpha Grammar School',
+      subscriptionTier: 'enterprise',
+      status: 'active'
+    },
+    'principal',
+    3600,
+    'principal@alpha.school.edu',
+    USER_1,
+    sessionId,
+    INST_A1,
+    MEM_A1
+  );
+  const mw = createAuthorizationMiddleware({
+    verifyToken: t => ServerTenantTokenService.verifyTenantToken(t),
+    signingConfigured: () => true,
+    authorization: () => ({
+      authorize: async (tenant, userId, sid) => ({
+        ok: true,
+        principal: createAuthorizedPrincipal({
+          tenant,
+          userId,
+          sessionId: sid!,
+          grants: [{ roleCode: 'principal', permissions: [PERMISSIONS.authConfigRead], scopes: [] }]
+        })
+      })
+    })
+  });
+
+  const runMw = async (middlewareFn: any, reqObj: any) => {
+    let statusCode = 200;
+    let body: any = null;
+    let nextCalled = false;
+    const resObj: any = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        body = payload;
+        return this;
+      }
+    };
+    await new Promise<void>(resolvePromise => {
+      middlewareFn(reqObj, resObj, () => {
+        nextCalled = true;
+        resolvePromise();
+      });
+      setTimeout(resolvePromise, 20);
+    });
+    return { statusCode, body, nextCalled };
+  };
+
+  // Spoofed x-tenant-id rejected 403
+  const spoofTenant = await runMw(mw.activeMembership, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${signedToken}`, 'x-tenant-id': TENANT_B },
+    path: '/api/v1/schools/auth/config',
+    originalUrl: '/api/v1/schools/auth/config'
+  });
+  assert.equal(spoofTenant.nextCalled, false);
+  assert.equal(spoofTenant.statusCode, 403);
+  assert.equal(spoofTenant.body?.code, 'CROSS_TENANT_ACCESS_DENIED');
+
+  // Spoofed x-application-instance-id rejected 403
+  const spoofInstance = await runMw(mw.activeMembership, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${signedToken}`, 'x-application-instance-id': INST_A2 },
+    path: '/api/v1/schools/auth/config',
+    originalUrl: '/api/v1/schools/auth/config'
+  });
+  assert.equal(spoofInstance.nextCalled, false);
+  assert.equal(spoofInstance.statusCode, 403);
+  assert.equal(spoofInstance.body?.code, 'CROSS_INSTANCE_SESSION_DENIED');
+
+  // HttpOnly cookie fallback succeeds on GET and blocks cross-site POST without CSRF/origin
+  const cookieGet = await runMw(mw.activeMembership, {
+    method: 'GET',
+    headers: { cookie: `cf_sirat_session=${encodeURIComponent(signedToken)}` },
+    path: '/api/v1/schools/auth/config',
+    originalUrl: '/api/v1/schools/auth/config'
+  });
+  assert.equal(cookieGet.nextCalled, true);
+
+  const cookieCsrfBlocked = await runMw(mw.activeMembership, {
+    method: 'POST',
+    headers: {
+      cookie: `cf_sirat_session=${encodeURIComponent(signedToken)}`,
+      host: 'alpha.school.edu',
+      origin: 'https://evil.attacker.invalid'
+    },
+    path: '/api/v1/schools/auth/password/change',
+    originalUrl: '/api/v1/schools/auth/password/change'
+  });
+  assert.equal(cookieCsrfBlocked.nextCalled, false);
+  assert.equal(cookieCsrfBlocked.statusCode, 403);
+  assert.equal(cookieCsrfBlocked.body?.code, 'CSRF_PROTECTION_REQUIRED');
+
+  // 5. Public SIRAT route rejects intent='link_account' with 401
+  const { router } = createSiratAuthRouter({
+    getPool: () => legacyOidcPool,
+    isConfigured: () => true,
+    authorizationMiddleware: mw
+  });
+  const startLayer = (router as any).stack.find(
+    (l: any) => l.route?.path === '/schools/auth/google/instance/start'
+  );
+  assert.ok(startLayer, 'Public Google SSO start route must be mounted');
+  const handler = startLayer.route.stack[startLayer.route.stack.length - 1].handle;
+  let routeStatus = 200;
+  let routeBody: any = null;
+  await handler(
+    {
+      body: { tenantId: TENANT_A, applicationInstanceId: INST_A1, redirectUri: 'https://alpha.school.edu/cb', intent: 'link_account' },
+      headers: {},
+      correlationId: 'test-corr'
+    },
+    {
+      status(code: number) { routeStatus = code; return this; },
+      json(payload: any) { routeBody = payload; return this; }
+    }
+  );
+  assert.equal(routeStatus, 401);
+  assert.equal(routeBody?.code, 'AUTHENTICATION_REQUIRED');
 });

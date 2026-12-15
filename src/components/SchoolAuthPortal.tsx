@@ -93,7 +93,54 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
     setScreen(initialScreen);
     setError('');
     setStatusMessage('');
+    if (initialScreen === 'session_expired') {
+      unifiedApiClient.clearSchoolFlowToken();
+    }
   }, [initialScreen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || !state) return;
+
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('code');
+    cleanUrl.searchParams.delete('state');
+    cleanUrl.searchParams.delete('scope');
+    cleanUrl.searchParams.delete('authuser');
+    cleanUrl.searchParams.delete('prompt');
+    window.history.replaceState({}, '', cleanUrl);
+
+    setLoading(true);
+    setError('');
+    unifiedApiClient
+      .completeInstanceGoogleSso({
+        tenantId: config.tenantId,
+        applicationInstanceId: config.applicationInstanceId,
+        state,
+        code,
+        redirectUri
+      })
+      .then(session => {
+        setStatusMessage(`Signed into ${config.branding.schoolName} with Google SSO.`);
+        onAuthenticated?.({
+          sessionId: session.sessionId,
+          role: session.role,
+          email: session.email,
+          applicationInstanceId: session.applicationInstanceId
+        });
+      })
+      .catch(err => {
+        setError(
+          (err as { error?: string; message?: string })?.error ||
+            'Google SSO sign-in could not be completed for this school instance.'
+        );
+      })
+      .finally(() => setLoading(false));
+  }, [config.tenantId, config.applicationInstanceId, config.branding.schoolName]);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -124,7 +171,8 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
       const response = await unifiedApiClient.loginSchoolAdministrator(
         config.tenantId,
         email.trim(),
-        password
+        password,
+        config.applicationInstanceId
       );
       if ('mfaRequired' in response && response.mfaRequired) {
         setMfaChallengeId(response.challengeId);
@@ -134,8 +182,8 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
       }
       setStatusMessage(`Signed into ${config.branding.schoolName}.`);
       onAuthenticated?.({
-        role: 'role' in response && typeof response.role === 'string' ? response.role : undefined,
-        email: email.trim(),
+        role: 'user' in response ? response.user?.role : undefined,
+        email: 'user' in response ? response.user?.email || email.trim() : email.trim(),
         applicationInstanceId: config.applicationInstanceId
       });
     } catch (err) {
@@ -150,7 +198,8 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
     setError('');
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const redirectUri = `${origin}/auth/google/callback`;
+      const pathname = typeof window !== 'undefined' ? window.location.pathname : '/auth/google/callback';
+      const redirectUri = `${origin}${pathname}`;
       const started = await unifiedApiClient.startInstanceGoogleSso({
         tenantId: config.tenantId,
         applicationInstanceId: config.applicationInstanceId,
@@ -230,15 +279,17 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
     setLoading(true);
     setError('');
     try {
-      await unifiedApiClient.verifySchoolMfaLogin({
+      const verified = await unifiedApiClient.verifySchoolMfaLogin({
         tenantId: config.tenantId,
+        applicationInstanceId: config.applicationInstanceId,
         challengeId: mfaChallengeId,
         challengeToken: mfaChallengeToken,
         code: mfaCode.trim()
       });
       setStatusMessage('MFA verification succeeded.');
       onAuthenticated?.({
-        email: email.trim() || undefined,
+        role: verified.user?.role,
+        email: verified.user?.email || email.trim() || undefined,
         applicationInstanceId: config.applicationInstanceId
       });
     } catch (err) {
@@ -285,7 +336,11 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
     setLoading(true);
     setError('');
     try {
-      await unifiedApiClient.acceptMemberInvitation(invitationToken.trim(), password);
+      await unifiedApiClient.acceptMemberInvitation(
+        invitationToken.trim(),
+        password,
+        config.applicationInstanceId
+      );
       setStatusMessage('Invitation accepted and school membership activated. You can now sign in.');
       setScreen('email_password_login');
     } catch (err) {
@@ -954,7 +1009,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={10}
+                      minLength={12}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className={`${INPUT_CLASS} mt-1.5`}
@@ -965,7 +1020,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={10}
+                      minLength={12}
                       value={confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
                       className={`${INPUT_CLASS} mt-1.5`}
@@ -1009,7 +1064,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={10}
+                      minLength={12}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className={`${INPUT_CLASS} mt-1.5`}
@@ -1020,7 +1075,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={10}
+                      minLength={12}
                       value={confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
                       className={`${INPUT_CLASS} mt-1.5`}

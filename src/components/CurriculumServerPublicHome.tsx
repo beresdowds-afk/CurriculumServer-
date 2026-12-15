@@ -24,7 +24,9 @@ import {
   ExternalLink,
   Laptop,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Play,
+  X
 } from 'lucide-react';
 import { LandingFooter } from './LandingFooter';
 import { homepageClient } from '../services/homepageClient';
@@ -64,6 +66,8 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
 }) => {
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
   const [pricingCycle, setPricingCycle] = useState<'monthly' | 'yearly' | 'lease_to_own'>('yearly');
+  const [estimatedStudents, setEstimatedStudents] = useState<number>(800);
+  const [isWalkthroughOpen, setIsWalkthroughOpen] = useState<boolean>(false);
   const [footerConfig, setFooterConfig] = useState<LandingFooterConfig>(() =>
     initialFooter || homepageClient.getCachedPlatformFooter('curriculum_server')
   );
@@ -72,6 +76,23 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
   );
   const [isLoadingPricing, setIsLoadingPricing] = useState<boolean>(initialCatalog === undefined);
   const [pricingLoadError, setPricingLoadError] = useState<string | null>(null);
+
+  const recommendedTopology =
+    estimatedStudents >= 3000
+      ? {
+          tier: 'Dedicated Enterprise',
+          databaseProvider: 'Google Cloud SQL (PostgreSQL 16)',
+          isolationModel: 'Dedicated Cloud SQL Instance',
+          computeProfile: '4 vCPU / 8 GiB RAM (Cloud Run)',
+          storageProfile: 'Central Storage + Optional School GCS/Drive'
+        }
+      : {
+          tier: estimatedStudents >= 1200 ? 'Pro Institutional (Shared)' : 'Standard Institutional (Shared)',
+          databaseProvider: 'Supabase PostgreSQL 16 (Shared)',
+          isolationModel: 'Forced PostgreSQL RLS Tenant Isolation',
+          computeProfile: estimatedStudents >= 1200 ? '2 vCPU / 4 GiB RAM (Cloud Run)' : '1 vCPU / 2 GiB RAM (Cloud Run)',
+          storageProfile: 'Central Storage (Prefix-Isolated)'
+        };
 
   const loadPublishedPricing = useCallback(async () => {
     setIsLoadingPricing(true);
@@ -296,6 +317,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
                 >
                   <GraduationCap className="w-4 h-4" />
                   <span>Curriculum Flow ERP</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsWalkthroughOpen(true)}
+                  className="px-5 py-3.5 text-sm font-semibold bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 text-slate-200 rounded-xl transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 text-purple-400" />
+                  <span>Platform Walkthrough</span>
                 </button>
               </div>
 
@@ -575,49 +604,130 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </div>
             </div>
 
-            {/* Architectural Profile Sizing Preview */}
+            {/* Interactive Architectural Profile & Capacity Estimator (Zero Hardcoded Prices) */}
             <div className="lg:col-span-6 bg-[#070A0F] border border-slate-800 rounded-2xl p-6 shadow-2xl">
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                <span className="text-xs font-mono text-purple-400">IIAPE_ENGINE_RECOMMENDATION</span>
-                <span className="text-xs text-slate-400">Live Synthesis</span>
+                <span className="text-xs font-mono text-purple-400">IIAPE_CAPACITY_ESTIMATOR</span>
+                <span className="text-xs text-slate-400">Shared Supabase vs Dedicated Cloud SQL</span>
               </div>
 
               <div className="mt-4 space-y-4">
+                <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="iiape-student-slider" className="font-semibold text-white">
+                      Estimated Student Population
+                    </label>
+                    <span className="font-mono font-bold text-purple-300 tabular-nums">
+                      {estimatedStudents.toLocaleString('en-NG')} students
+                    </span>
+                  </div>
+                  <input
+                    id="iiape-student-slider"
+                    type="range"
+                    min={200}
+                    max={6000}
+                    step={200}
+                    value={estimatedStudents}
+                    onChange={(e) => setEstimatedStudents(Number(e.target.value))}
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[11px] text-slate-500">
+                    <span>200 (Shared Supabase RLS)</span>
+                    <span>3,000+ (Dedicated Cloud SQL)</span>
+                    <span>6,000+</span>
+                  </div>
+                </div>
+
                 <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-semibold text-white">Institutional Archetype</p>
-                    <p className="text-xs text-slate-400">Full School Management (Curriculum Flow)</p>
+                    <p className="text-xs font-semibold text-white">Recommended Architecture</p>
+                    <p className="text-xs text-slate-400">Curriculum Flow + SIRAT Instance Auth</p>
                   </div>
-                  <span className="text-xs font-mono text-indigo-400 bg-indigo-950/60 px-2 py-0.5 rounded">Pro College Tier</span>
+                  <span className="text-xs font-mono text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded">
+                    {recommendedTopology.tier}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
-                    <p className="text-slate-400">Cloud Run Containers</p>
-                    <p className="text-sm font-bold text-white mt-1 tabular-nums">2 vCPU / 4 GiB RAM</p>
+                    <p className="text-slate-400">Cloud Run Compute</p>
+                    <p className="text-sm font-bold text-white mt-1 tabular-nums">{recommendedTopology.computeProfile}</p>
                   </div>
                   <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
-                    <p className="text-slate-400">Database Engine</p>
-                    <p className="text-sm font-bold text-white mt-1">PostgreSQL 16 LTS</p>
+                    <p className="text-slate-400">Database Provider</p>
+                    <p className="text-sm font-bold text-white mt-1">{recommendedTopology.databaseProvider}</p>
                   </div>
                   <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
                     <p className="text-slate-400">Storage Placement</p>
-                    <p className="text-sm font-bold text-white mt-1">Customer Google Drive</p>
+                    <p className="text-sm font-bold text-white mt-1">{recommendedTopology.storageProfile}</p>
                   </div>
                   <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
-                    <p className="text-slate-400">Isolation Level</p>
-                    <p className="text-sm font-bold text-emerald-400 mt-1">Schema Namespace</p>
+                    <p className="text-slate-400">Tenant Isolation</p>
+                    <p className="text-sm font-bold text-emerald-400 mt-1">{recommendedTopology.isolationModel}</p>
                   </div>
                 </div>
 
-                <div className="p-3.5 bg-purple-950/30 border border-purple-800/40 rounded-xl flex items-center justify-between text-xs">
+                <div className="p-3.5 bg-purple-950/30 border border-purple-800/40 rounded-xl flex items-center justify-between text-xs gap-3">
                   <div>
-                    <p className="font-semibold text-purple-200">Predicted Infrastructure Cost</p>
-                    <p className="text-slate-400">Calculated dynamically from published GCP rate card</p>
+                    <p className="font-semibold text-purple-200">Authoritative Commercial Pricing</p>
+                    <p className="text-slate-400">Commercial tariffs are sourced exclusively from the approved &amp; published Price Book.</p>
                   </div>
-                  <p className="text-xs font-bold text-purple-200 uppercase tracking-wider">Live Quote</p>
+                  <a
+                    href="#pricing"
+                    onClick={(e) => scrollToSection(e, 'pricing')}
+                    className="shrink-0 text-xs font-bold text-purple-200 hover:text-white underline"
+                  >
+                    View Live Tariffs
+                  </a>
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* 4-Stage Governed Customer Onboarding & Automated Provisioning Journey */}
+          <div className="mt-14 pt-10 border-t border-slate-800/80">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+              <div>
+                <p className="text-xs font-bold text-purple-400 uppercase tracking-widest">Governed Onboarding Journey</p>
+                <h3 className="mt-1 text-xl font-extrabold text-white">From Institutional Registration to Active School Instance</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onGetStarted()}
+                className="self-start sm:self-auto px-4 py-2 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white rounded-xl border border-slate-700 transition-colors cursor-pointer"
+              >
+                Start Save &amp; Resume Application
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+              {[
+                {
+                  step: '01',
+                  title: 'Central IAM Sign-In',
+                  body: 'Create or resume your institutional customer onboarding application with durable PostgreSQL save-and-resume.'
+                },
+                {
+                  step: '02',
+                  title: 'Verification & IIAPE Profile',
+                  body: 'Complete institutional verification (with 6-month representative KYC grace period) and approve your versioned IIAPE profile.'
+                },
+                {
+                  step: '03',
+                  title: 'Published Price Book & Entitlement',
+                  body: 'Review official tariffs from the published Authoritative Price Book, accept commercial terms, and complete server-verified payment.'
+                },
+                {
+                  step: '04',
+                  title: 'Automated Provisioning & SIRAT',
+                  body: 'CS-IIME provisions storage, migrations, RLS isolation, CS-TAME quotas, and SIRAT school-instance auth before activation.'
+                }
+              ].map(item => (
+                <div key={item.step} className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 space-y-2">
+                  <span className="font-mono text-purple-400 font-bold">STAGE {item.step}</span>
+                  <h4 className="text-sm font-bold text-white">{item.title}</h4>
+                  <p className="text-slate-400 leading-relaxed">{item.body}</p>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -1007,6 +1117,73 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
         onOpenCustomerPortalLogin={onOpenCustomerPortalLogin}
         onNavigateToControlPlaneTab={navigateControlPlaneTab}
       />
+
+      {/* Interactive Platform Walkthrough Modal (Migrated from retired legacy landing page) */}
+      {isWalkthroughOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Curriculum Server Platform Walkthrough"
+        >
+          <div className="bg-slate-950 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <div>
+                <p className="text-xs font-mono text-purple-400 uppercase tracking-wider">Platform Walkthrough</p>
+                <h3 className="text-lg font-extrabold text-white mt-0.5">
+                  Curriculum Server Authoritative Deployment Architecture
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsWalkthroughOpen(false)}
+                aria-label="Close platform walkthrough"
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-sm text-slate-300">
+              <p>
+                Every school deployed through Curriculum Server passes through four server-enforced authority gates before activation:
+              </p>
+              <ul className="space-y-2 text-xs text-slate-300">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>Identity &amp; Verification:</strong> Central IAM customer sign-in with durable save/resume and institutional verification (preserving the 6-month individual representative KYC grace period).</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>IIAPE &amp; Price Book Authority:</strong> Versioned architecture profiles (Shared Supabase PostgreSQL vs Dedicated Cloud SQL) bound strictly to the approved &amp; published Authoritative Price Book.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong>Governed Execution:</strong> FeatureProvisioningOrchestrator coordinates CFIPRE, PIAM, CS-IIME, PostgreSQL migrations, Forced RLS isolation, CS-TAME quotas, and SIRAT school-instance auth.</span>
+                </li>
+              </ul>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsWalkthroughOpen(false)}
+                className="px-4 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsWalkthroughOpen(false);
+                  onGetStarted();
+                }}
+                className="px-5 py-2 text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white rounded-xl cursor-pointer"
+              >
+                Launch Institutional Onboarding
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

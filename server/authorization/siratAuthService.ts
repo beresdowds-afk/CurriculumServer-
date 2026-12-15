@@ -7,14 +7,17 @@ import {
   randomUUID,
   verify as verifySignature
 } from 'node:crypto';
-import type { DatabaseClient, DatabasePool } from '../db/postgres';
+import { inTransaction, type DatabaseClient, type DatabasePool } from '../db/postgres';
 import {
   createVerifiedTenantPrincipal,
+  setInvitationTenantContext,
+  setInvitationTokenContext,
   withControlPlaneTransaction,
   withTenantLoginTransaction,
   withTenantTransaction,
   type VerifiedTenantPrincipal
 } from '../db/tenantContext';
+import { advanceLifecycle } from '../db/applicationLifecycle';
 import type { AuthorizedPrincipal } from './authorizedPrincipal';
 import {
   PERMISSIONS,
@@ -23,7 +26,10 @@ import {
   TENANT_ROLES
 } from './permissions';
 import { ServerTenantTokenService } from '../tenantTokenService';
+import { verifyCentralOwnershipAssertionToken } from './centralOwnershipAssertionService';
 import {
+  createInvitationToken,
+  hashInvitationToken,
   hashPassword,
   isPlatformAdminEmail,
   isValidEmail,
@@ -40,8 +46,12 @@ import {
   type CentralIamVerificationResponse,
   type PublicSchoolAuthPortalConfig,
   type RefreshTokenPair,
+  type SiratActivationReadinessCheck,
+  type SiratActivationReadinessReport,
   type SiratAuthConfiguration,
   type SiratAuthMethod,
+  type SiratExternalIdentityRecord,
+  type SiratFirstAdminOnboardingResult,
   type SiratOtpChannel,
   type SiratVerificationCheckResult
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
@@ -58,12 +68,14 @@ export type SiratAuditAction =
   | 'google_sso_failed'
   | 'google_identity_linked'
   | 'google_identity_link_rejected'
+  | 'google_identity_unlinked'
   | 'otp_requested'
   | 'otp_verified'
   | 'invitation_created'
   | 'invitation_accepted'
   | 'invitation_revoked'
   | 'account_activated'
+  | 'first_admin_onboarded'
   | 'self_registration_completed'
   | 'password_changed'
   | 'password_recovery_requested'
@@ -80,6 +92,8 @@ export type SiratAuditAction =
   | 'refresh_token_rotated'
   | 'refresh_token_reuse_detected'
   | 'central_iam_privileged_verified'
+  | 'central_iam_attestation_rejected'
+  | 'sirat_readiness_evaluated'
   | 'cross_instance_authorization_denied'
   | 'auth_config_updated';
 
@@ -895,6 +909,14 @@ export class SiratAuthService {
     if (!UUID_PATTERN.test(input.tenantId) || !UUID_PATTERN.test(input.applicationInstanceId)) {
       throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid school and application instance identifiers are required.', 400);
     }
+    const intent = input.intent ?? 'login';
+    if (intent === 'link_account' && (!input.linkingUserId || !UUID_PATTERN.test(input.linkingUserId))) {
+      throw new SiratAuthError(
+        'AUTHENTICATED_LINKING_REQUIRED',
+        'Google account linking requires an authenticated school-instance session.',
+        401
+      );
+    }
     const clientId = process.env.GOOGLE_OIDC_CLIENT_ID || '';
     if (!clientId) {
       throw new SiratAuthError('GOOGLE_OIDC_NOT_CONFIGURED', 'Google SSO is not configured on this server.', 503);
@@ -1016,7 +1038,8 @@ export class SiratAuthService {
         stateRow.consumed_at ||
         stateRow.expires_at.getTime() <= this.nowFn() ||
         stateRow.application_instance_id !== input.applicationInstanceId ||
-        stateRow.redirect_uri !== input.redirectUri
+        stateRow.redirect_uri !== input.redirectUri ||
+        (stateRow.intent && stateRow.intent !== 'login')
       ) {
         await this.recordAuditEvent(client, {
           tenantId: input.tenantId,
@@ -1188,6 +1211,13 @@ export class SiratAuthService {
     if (!UUID_PATTERN.test(input.applicationInstanceId)) {
       throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid application instance identifier is required.', 400);
     }
+    if (tenant.applicationInstanceId && tenant.applicationInstanceId !== input.applicationInstanceId) {
+      throw new SiratAuthError(
+        'CROSS_INSTANCE_SESSION_DENIED',
+        'Session is not authorized to link credentials for another school instance.',
+        403
+      );
+    }
     const clientId = process.env.GOOGLE_OIDC_CLIENT_ID || '';
     if (!clientId) {
       throw new SiratAuthError('GOOGLE_OIDC_NOT_CONFIGURED', 'Google SSO is not configured on this server.', 503);
@@ -1274,6 +1304,228 @@ export class SiratAuthService {
         providerEmail: claims.email,
         linkedAt: inserted.rows[0].verified_at.toISOString()
       };
+    });
+  }
+
+  /**
+   * Starts an authenticated Google OIDC authorization-code + PKCE flow strictly
+   * bound to `intent = 'link_account'` and `linking_user_id = actor.userId`.
+   */
+  async startAuthenticatedGoogleLink(
+    tenant: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    input: { applicationInstanceId: string; redirectUri: string }
+  ): Promise<{ authorizationUrl: string; state: string; expiresAt: string }> {
+    if (!actor.hasPermission(PERMISSIONS.authGoogleLink)) {
+      throw new SiratAuthError('FORBIDDEN', 'You do not have permission to link a Google identity.', 403);
+    }
+    if (!UUID_PATTERN.test(input.applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid application instance identifier is required.', 400);
+    }
+    if (tenant.applicationInstanceId && tenant.applicationInstanceId !== input.applicationInstanceId) {
+      throw new SiratAuthError('CROSS_INSTANCE_SESSION_DENIED', 'Session is bound to another school instance.', 403);
+    }
+    return this.startGoogleSsoForInstance({
+      tenantId: tenant.tenantId,
+      applicationInstanceId: input.applicationInstanceId,
+      redirectUri: input.redirectUri,
+      intent: 'link_account',
+      linkingUserId: actor.userId
+    });
+  }
+
+  /**
+   * Completes an authenticated Google OIDC linking callback by consuming the
+   * server-issued `link_account` state bound to `actor.userId`, exchanging the
+   * authorization code via PKCE, cryptographically verifying the RS256 ID token
+   * + nonce, and linking the subject without allowing account hijacking.
+   */
+  async completeAuthenticatedGoogleLink(
+    tenant: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    input: {
+      applicationInstanceId: string;
+      state: string;
+      code: string;
+      redirectUri: string;
+    }
+  ): Promise<{ id: string; provider: 'google'; providerEmail: string; linkedAt: string }> {
+    if (!actor.hasPermission(PERMISSIONS.authGoogleLink)) {
+      throw new SiratAuthError('FORBIDDEN', 'You do not have permission to link a Google identity.', 403);
+    }
+    if (!UUID_PATTERN.test(input.applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid application instance identifier is required.', 400);
+    }
+    if (tenant.applicationInstanceId && tenant.applicationInstanceId !== input.applicationInstanceId) {
+      throw new SiratAuthError('CROSS_INSTANCE_SESSION_DENIED', 'Session is bound to another school instance.', 403);
+    }
+    const clientId = process.env.GOOGLE_OIDC_CLIENT_ID || '';
+    if (!clientId) {
+      throw new SiratAuthError('GOOGLE_OIDC_NOT_CONFIGURED', 'Google SSO is not configured on this server.', 503);
+    }
+
+    const stateData = await withTenantTransaction(this.pool, tenant, async client => {
+      const stateHash = sha256Buffer(input.state || '');
+      const stateRes = await client.query<{
+        id: string;
+        application_instance_id: string | null;
+        pkce_verifier_encrypted: string;
+        nonce: string;
+        redirect_uri: string;
+        intent: string;
+        linking_user_id: string | null;
+        consumed_at: Date | null;
+        expires_at: Date;
+      }>(
+        `SELECT id, application_instance_id, pkce_verifier_encrypted, nonce, redirect_uri,
+                intent, linking_user_id, consumed_at, expires_at
+         FROM production.oidc_auth_states
+         WHERE tenant_id = $1 AND state_hash = $2
+         FOR UPDATE`,
+        [tenant.tenantId, stateHash]
+      );
+      const row = stateRes.rows[0];
+      if (
+        !row ||
+        row.consumed_at ||
+        row.expires_at.getTime() <= this.nowFn() ||
+        row.application_instance_id !== input.applicationInstanceId ||
+        row.redirect_uri !== input.redirectUri ||
+        row.intent !== 'link_account' ||
+        row.linking_user_id !== actor.userId
+      ) {
+        await this.recordAuditEvent(client, {
+          tenantId: tenant.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          actorSubject: actor.userId,
+          action: 'google_identity_link_rejected',
+          details: { reason: 'invalid_or_mismatched_link_state' }
+        });
+        throw new SiratAuthError(
+          'GOOGLE_OIDC_STATE_INVALID',
+          'Google linking state is invalid, expired, or bound to another user or school instance.',
+          401
+        );
+      }
+      await client.query(
+        `UPDATE production.oidc_auth_states SET consumed_at = now() WHERE tenant_id = $1 AND id = $2`,
+        [tenant.tenantId, row.id]
+      );
+      return {
+        codeVerifier: decryptValue(row.pkce_verifier_encrypted),
+        nonce: row.nonce
+      };
+    });
+
+    const { idToken } = await this.googleCodeExchange({
+      code: input.code,
+      codeVerifier: stateData.codeVerifier,
+      redirectUri: input.redirectUri,
+      clientId
+    });
+
+    return this.linkGoogleIdentity(tenant, actor, {
+      applicationInstanceId: input.applicationInstanceId,
+      idToken,
+      expectedNonce: stateData.nonce
+    });
+  }
+
+  /**
+   * Lists external identities (active and revoked linking history) for the
+   * authenticated user within this school instance.
+   */
+  async listExternalIdentities(
+    tenant: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    applicationInstanceId: string
+  ): Promise<SiratExternalIdentityRecord[]> {
+    if (!UUID_PATTERN.test(applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid application instance identifier is required.', 400);
+    }
+    if (tenant.applicationInstanceId && tenant.applicationInstanceId !== applicationInstanceId) {
+      throw new SiratAuthError('CROSS_INSTANCE_SESSION_DENIED', 'Session is bound to another school instance.', 403);
+    }
+    return withTenantTransaction(this.pool, tenant, async client => {
+      const res = await client.query<{
+        id: string;
+        provider: 'google';
+        provider_email: string;
+        email_verified: boolean;
+        link_status: 'active' | 'revoked';
+        verified_at: Date;
+        revoked_at: Date | null;
+        unlink_reason?: string | null;
+      }>(
+        `SELECT id, provider, provider_email, email_verified, link_status, verified_at, revoked_at
+         FROM production.user_external_identities
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND user_id = $3
+         ORDER BY verified_at DESC`,
+        [tenant.tenantId, applicationInstanceId, actor.userId]
+      );
+      return res.rows.map(row => ({
+        id: row.id,
+        provider: row.provider,
+        providerEmail: row.provider_email,
+        emailVerified: Boolean(row.email_verified),
+        linkStatus: row.link_status,
+        linkedAt: row.verified_at.toISOString(),
+        revokedAt: row.revoked_at ? row.revoked_at.toISOString() : null,
+        unlinkReason: row.unlink_reason ?? null
+      }));
+    });
+  }
+
+  /**
+   * Unlinks an active Google identity for the authenticated user within this
+   * school instance while preventing total authentication lockout.
+   */
+  async unlinkGoogleIdentity(
+    tenant: VerifiedTenantPrincipal,
+    actor: AuthorizedPrincipal,
+    input: { applicationInstanceId: string; identityId: string; reason?: string }
+  ): Promise<{ unlinked: true; identityId: string }> {
+    if (!actor.hasPermission(PERMISSIONS.authGoogleLink)) {
+      throw new SiratAuthError('FORBIDDEN', 'You do not have permission to unlink a Google identity.', 403);
+    }
+    if (!UUID_PATTERN.test(input.applicationInstanceId) || !UUID_PATTERN.test(input.identityId)) {
+      throw new SiratAuthError('INVALID_IDENTIFIER', 'Valid application instance and identity identifiers are required.', 400);
+    }
+    if (tenant.applicationInstanceId && tenant.applicationInstanceId !== input.applicationInstanceId) {
+      throw new SiratAuthError('CROSS_INSTANCE_SESSION_DENIED', 'Session is bound to another school instance.', 403);
+    }
+    const reason = (input.reason || 'User unlinked Google identity').trim().slice(0, 200);
+    return withTenantTransaction(this.pool, tenant, async client => {
+      const userRes = await client.query<{ password_hash: string | null }>(
+        `SELECT password_hash FROM production.users WHERE id = $1 AND account_status = 'active'`,
+        [actor.userId]
+      );
+      if (!userRes.rows[0]?.password_hash) {
+        throw new SiratAuthError(
+          'UNLINK_WOULD_LOCK_OUT_USER',
+          'Set a school password before unlinking your only sign-in method.',
+          409
+        );
+      }
+      const updated = await client.query<{ id: string }>(
+        `UPDATE production.user_external_identities
+         SET link_status = 'revoked', revoked_at = now(), updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2 AND user_id = $3
+           AND id = $4 AND link_status = 'active'
+         RETURNING id`,
+        [tenant.tenantId, input.applicationInstanceId, actor.userId, input.identityId]
+      );
+      if (updated.rowCount !== 1) {
+        throw new SiratAuthError('EXTERNAL_IDENTITY_NOT_FOUND', 'Active linked Google identity was not found.', 404);
+      }
+      await this.recordAuditEvent(client, {
+        tenantId: tenant.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        actorSubject: actor.userId,
+        action: 'google_identity_unlinked',
+        details: { identityId: input.identityId, reason }
+      });
+      return { unlinked: true as const, identityId: input.identityId };
     });
   }
 
@@ -1529,6 +1781,13 @@ export class SiratAuthService {
         sess.expires_at.getTime() <= nowMs ||
         (sess.idle_expires_at && sess.idle_expires_at.getTime() <= nowMs)
       ) {
+        await client.query(
+          `UPDATE production.session_refresh_tokens
+           SET revoked_at = COALESCE(revoked_at, now()),
+               revoked_reason = COALESCE(revoked_reason, 'parent_session_inactive')
+           WHERE tenant_id = $1 AND token_family_id = $2`,
+          [input.tenantId, row.token_family_id]
+        );
         throw new SiratAuthError('SESSION_EXPIRED_OR_REVOKED', 'School session is expired or revoked.', 401);
       }
 
@@ -1742,6 +2001,10 @@ export class SiratAuthService {
 
     const genericMessage = 'If an active account exists for this school instance, a recovery verification code has been dispatched.';
 
+    if (!this.otpService || !input.workerPrincipal) {
+      throw new SiratAuthError('CMAG_UNAVAILABLE', 'Central Messaging Gateway is unavailable for password recovery.', 503);
+    }
+
     const lookup = await withTenantLoginTransaction(this.pool, input.tenantId, email, async client => {
       const res = await client.query<{
         user_id: string;
@@ -1763,11 +2026,14 @@ export class SiratAuthService {
     });
 
     if (!lookup) {
-      return { accepted: true, message: genericMessage };
-    }
-
-    if (!this.otpService || !input.workerPrincipal) {
-      throw new SiratAuthError('CMAG_UNAVAILABLE', 'Central Messaging Gateway is unavailable for password recovery.', 503);
+      // Uniform non-enumerating response shape: identical keys to an active account,
+      // with an opaque unstored reference that fails closed in completePasswordRecovery.
+      return {
+        accepted: true,
+        message: genericMessage,
+        challengeId: randomUUID(),
+        expiresAt: new Date(this.nowFn() + 10 * 60_000).toISOString()
+      };
     }
 
     const receipt = await this.otpService.requestTenantOtp(input.workerPrincipal, {
@@ -2254,9 +2520,11 @@ export class SiratAuthService {
   /**
    * Central IAM Privileged Identity Verification Bridge.
    *
-   * Strictly separated: verifies Central IAM identity and approved school
-   * relationship, records attestation with requires_local_login = true, and
-   * NEVER creates a school session or issues a school access token.
+   * Strictly separated: verifies Central IAM identity, signed Central IAM
+   * ownership assertion (when provided), non-revoked ownership mirror state,
+   * and approved school relationship, records attestation with
+   * requires_local_login = true, and NEVER creates a school session or issues
+   * a school access token.
    */
   async verifyCentralIamPrivilegedIdentity(input: {
     platformPrincipal: VerifiedTenantPrincipal;
@@ -2264,6 +2532,8 @@ export class SiratAuthService {
     applicationInstanceId: string;
     targetEmail: string;
     privilegedRole: 'super_admin' | 'proprietor' | 'principal' | 'ict_system_administrator';
+    centralOwnershipAssertionToken?: string;
+    schoolInstanceId?: string;
   }): Promise<CentralIamVerificationResponse> {
     if (input.platformPrincipal.role !== PLATFORM_ADMIN_ROLE) {
       throw new SiratAuthError('CENTRAL_IAM_REQUIRED', 'Central IAM verification requires a verified control-plane identity.', 403);
@@ -2292,6 +2562,107 @@ export class SiratAuthService {
         throw new SiratAuthError('INSTANCE_NOT_FOUND', 'Target school application instance was not found.', 404);
       }
 
+      // Check local ownership mirror (if reconciled for this instance) so revoked/suspended
+      // institutional ownership is blocked immediately.
+      const mirrorRes = await client.query<{
+        school_instance_id: string;
+        ownership_record_id: string;
+        ownership_record_version: number;
+        verification_status: string;
+        authorisation_status: string;
+        activation_state: string;
+      }>(
+        `SELECT school_instance_id, ownership_record_id, ownership_record_version,
+                verification_status, authorisation_status, activation_state
+         FROM production.school_local_ownership_mirrors
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const mirror = mirrorRes.rows[0];
+      if (
+        mirror &&
+        (mirror.verification_status === 'revoked' ||
+          mirror.verification_status === 'suspended' ||
+          mirror.verification_status === 'disputed' ||
+          mirror.authorisation_status === 'revoked' ||
+          mirror.authorisation_status === 'suspended' ||
+          mirror.activation_state === 'suspended_ownership_revoked' ||
+          mirror.activation_state === 'restricted_ownership_review')
+      ) {
+        await this.recordAuditEvent(client, {
+          tenantId: input.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          actorSubject: email,
+          action: 'central_iam_attestation_rejected',
+          details: {
+            reason: 'institutional_ownership_revoked_or_suspended',
+            verificationStatus: mirror.verification_status,
+            authorisationStatus: mirror.authorisation_status,
+            activationState: mirror.activation_state
+          }
+        });
+        throw new SiratAuthError(
+          'CENTRAL_IAM_OWNERSHIP_REVOKED_OR_SUSPENDED',
+          'Central IAM institutional ownership is revoked, suspended, or under review for this school instance.',
+          403
+        );
+      }
+
+      let verifiedAssertionId: string | undefined;
+      let verifiedOwnershipRecordId: string | undefined = mirror?.ownership_record_id;
+      let verifiedOwnershipRecordVersion: number | undefined = mirror ? Number(mirror.ownership_record_version) : undefined;
+      let attestationVerified = false;
+
+      if (input.centralOwnershipAssertionToken) {
+        const targetSchoolInstanceId = input.schoolInstanceId || mirror?.school_instance_id || instRes.rows[0].school_id;
+        const assertionCheck = verifyCentralOwnershipAssertionToken(input.centralOwnershipAssertionToken, {
+          tenantId: input.tenantId,
+          schoolInstanceId: targetSchoolInstanceId,
+          applicationInstanceId: input.applicationInstanceId,
+          nowMs
+        });
+        if (assertionCheck.valid === false) {
+          await this.recordAuditEvent(client, {
+            tenantId: input.tenantId,
+            applicationInstanceId: input.applicationInstanceId,
+            actorSubject: email,
+            action: 'central_iam_attestation_rejected',
+            details: { reason: assertionCheck.code }
+          });
+          throw new SiratAuthError(assertionCheck.code, assertionCheck.error, 403);
+        }
+        if (
+          assertionCheck.payload.authorisedRepresentative?.email &&
+          normalizeEmail(assertionCheck.payload.authorisedRepresentative.email) !== email &&
+          input.privilegedRole === 'proprietor'
+        ) {
+          await this.recordAuditEvent(client, {
+            tenantId: input.tenantId,
+            applicationInstanceId: input.applicationInstanceId,
+            actorSubject: email,
+            action: 'central_iam_attestation_rejected',
+            details: { reason: 'central_iam_email_mismatch' }
+          });
+          throw new SiratAuthError(
+            'CENTRAL_IAM_IDENTITY_MISMATCH',
+            'Central IAM ownership attestation representative does not match the target email.',
+            403
+          );
+        }
+        if (mirror && assertionCheck.payload.ownershipRecordVersion < Number(mirror.ownership_record_version)) {
+          throw new SiratAuthError(
+            'STALE_OWNERSHIP_ASSERTION',
+            'Central IAM ownership attestation references a superseded ownership record version.',
+            403
+          );
+        }
+        verifiedAssertionId = assertionCheck.payload.assertionId;
+        verifiedOwnershipRecordId = assertionCheck.payload.ownershipRecordId;
+        verifiedOwnershipRecordVersion = assertionCheck.payload.ownershipRecordVersion;
+        attestationVerified = true;
+      }
+
       // Check whether the person has an active membership or pending invitation for THIS school only
       const membershipRes = await client.query<{ status: string; role: string }>(
         `SELECT m.status, m.role
@@ -2305,8 +2676,9 @@ export class SiratAuthService {
         `SELECT id FROM production.member_invitations
          WHERE tenant_id = $1 AND lower(email) = lower($2)
            AND status = 'pending' AND expires_at > now()
+           AND (application_instance_id IS NULL OR application_instance_id = $3)
          LIMIT 1`,
-        [input.tenantId, email]
+        [input.tenantId, email, input.applicationInstanceId]
       );
 
       let relationshipStatus: CentralIamVerificationResponse['relationshipStatus'];
@@ -2314,7 +2686,7 @@ export class SiratAuthService {
         relationshipStatus = 'active_membership';
       } else if (inviteRes.rows[0]) {
         relationshipStatus = 'pending_invitation';
-      } else if (input.privilegedRole === 'super_admin') {
+      } else if (input.privilegedRole === 'super_admin' || attestationVerified) {
         relationshipStatus = 'approved';
       } else {
         throw new SiratAuthError(
@@ -2355,6 +2727,9 @@ export class SiratAuthService {
           relationshipStatus,
           requiresLocalLogin: true,
           sessionIssued: false,
+          attestationVerified,
+          assertionId: verifiedAssertionId ?? null,
+          ownershipRecordId: verifiedOwnershipRecordId ?? null,
           auditCorrelationId
         }
       });
@@ -2375,7 +2750,557 @@ export class SiratAuthService {
             : ('accept_invitation' as const),
         verifiedAt: inserted.rows[0].verified_at.toISOString(),
         expiresAt: inserted.rows[0].expires_at.toISOString(),
-        auditCorrelationId
+        auditCorrelationId,
+        ...(verifiedAssertionId ? { assertionId: verifiedAssertionId } : {}),
+        ...(verifiedOwnershipRecordId ? { ownershipRecordId: verifiedOwnershipRecordId } : {}),
+        ...(verifiedOwnershipRecordVersion !== undefined
+          ? { ownershipRecordVersion: verifiedOwnershipRecordVersion }
+          : {}),
+        attestationVerified
+      };
+    });
+  }
+
+  /**
+   * Instance-bound email/password authentication enforcing SIRAT enabledMethods,
+   * active school membership, verified user status, and issuing a school-bound
+   * session + rotating refresh token pair.
+   */
+  async authenticateEmailPasswordForInstance(input: {
+    tenantId: string;
+    applicationInstanceId: string;
+    email: string;
+    password: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<
+    RefreshTokenPair & {
+      userId: string;
+      email: string;
+      fullName: string;
+      role: string;
+      schoolName: string;
+      mfaRecommended?: boolean;
+    }
+  > {
+    if (!UUID_PATTERN.test(input.tenantId) || !UUID_PATTERN.test(input.applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid school and application instance identifiers are required.', 400);
+    }
+    const email = normalizeEmail(input.email || '');
+    if (!isValidEmail(email) || !input.password) {
+      throw new SiratAuthError('INVALID_CREDENTIALS', 'School, email, or password is invalid.', 401);
+    }
+
+    return withTenantLoginTransaction(this.pool, input.tenantId, email, async client => {
+      const cfgRes = await client.query<AuthConfigRow>(
+        `SELECT * FROM production.school_auth_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const cfg = cfgRes.rows[0];
+      if (cfg && !cfg.enabled_methods.includes('email_password')) {
+        await this.recordAuditEvent(client, {
+          tenantId: input.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          actorSubject: email,
+          action: 'login_failed',
+          details: { reason: 'email_password_method_disabled' }
+        });
+        throw new SiratAuthError(
+          'AUTH_METHOD_DISABLED',
+          'Email and password sign-in is disabled for this school instance.',
+          403
+        );
+      }
+
+      const accountRes = await client.query<{
+        membership_id: string;
+        user_id: string;
+        email: string;
+        full_name: string;
+        password_hash: string | null;
+        role: string;
+        school_name: string;
+        app_id: string;
+        subscription_tier: string;
+      }>(
+        `SELECT m.id AS membership_id, u.id AS user_id, u.email, u.full_name, u.password_hash,
+                m.role, org.name AS school_name, ai.application_id AS app_id, t.subscription_tier
+         FROM production.users u
+         JOIN production.memberships m ON m.user_id = u.id
+         JOIN production.tenants t ON t.id = m.tenant_id
+         JOIN production.organizations org ON org.tenant_id = t.id
+         JOIN production.application_instances ai ON ai.tenant_id = m.tenant_id AND ai.id = $3
+         WHERE m.tenant_id = $1
+           AND lower(u.email) = lower($2)
+           AND u.account_status = 'active'
+           AND m.status = 'active'
+           AND m.revoked_at IS NULL
+           AND t.status = 'approved'
+         LIMIT 1`,
+        [input.tenantId, email, input.applicationInstanceId]
+      );
+      const member = accountRes.rows[0];
+      if (!member || !member.password_hash || !(await verifyPassword(input.password, member.password_hash))) {
+        await this.recordAuditEvent(client, {
+          tenantId: input.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          actorSubject: email,
+          action: 'login_failed',
+          details: { reason: 'invalid_credentials' }
+        });
+        throw new SiratAuthError('INVALID_CREDENTIALS', 'School, email, or password is invalid.', 401);
+      }
+
+      const sessionPair = await this.createInstanceSessionWithRefreshInTransaction(client, {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        userId: member.user_id,
+        membershipId: member.membership_id,
+        role: member.role,
+        email: member.email,
+        schoolName: member.school_name,
+        appId: member.app_id,
+        subscriptionTier: member.subscription_tier || 'standard',
+        authMethod: 'password',
+        mfaVerified: false,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent
+      });
+
+      const mfaRecommended = Boolean(
+        cfg &&
+          (cfg.login_policy === 'mfa_all' ||
+            (cfg.login_policy === 'mfa_privileged' && cfg.mfa_required_roles.includes(member.role)))
+      );
+
+      await this.recordAuditEvent(client, {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        actorSubject: member.user_id,
+        action: 'login_succeeded',
+        details: { authMethod: 'email_password', sessionId: sessionPair.sessionId, role: member.role }
+      });
+
+      return {
+        ...sessionPair,
+        userId: member.user_id,
+        email: member.email,
+        fullName: member.full_name,
+        role: member.role,
+        schoolName: member.school_name,
+        mfaRecommended
+      };
+    });
+  }
+
+  /**
+   * Completes controlled first-administrator onboarding inside SIRAT:
+   *  - Requires a valid, single-use, unexpired administrator invitation token.
+   *  - Requires SIRAT foundation to be provisioned and verified for the instance.
+   *  - Validates Central IAM institutional ownership attestation when supplied
+   *    (and rejects immediately if ownership is revoked/suspended).
+   *  - Establishes local password credentials, activates first-admin membership
+   *    and `tenant_admin` role, advances lifecycle to `membership_active`,
+   *    and NEVER directly marks the school instance `active` or issues a session.
+   */
+  async completeFirstAdministratorOnboarding(input: {
+    invitationToken: string;
+    applicationInstanceId: string;
+    password: string;
+    centralOwnershipAssertionToken?: string;
+    schoolInstanceId?: string;
+  }): Promise<SiratFirstAdminOnboardingResult> {
+    if (!/^[A-Za-z0-9_-]{32,80}$/.test(input.invitationToken || '')) {
+      throw new SiratAuthError('INVITATION_INVALID', 'A valid first-administrator invitation token is required.', 400);
+    }
+    if (!UUID_PATTERN.test(input.applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid application instance identifier is required.', 400);
+    }
+    if (!validatePasswordStrength(input.password) || input.password.length < 12) {
+      throw new SiratAuthError(
+        'WEAK_PASSWORD',
+        'Administrator password must be at least 12 characters with uppercase, lowercase, and numeric characters.',
+        400
+      );
+    }
+
+    const tokenHash = hashInvitationToken(input.invitationToken);
+    const passwordHash = await hashPassword(input.password);
+    const nowMs = this.nowFn();
+
+    return inTransaction(this.pool, async client => {
+      await setInvitationTokenContext(client, tokenHash);
+      const candidateRes = await client.query<{
+        id: string;
+        tenant_id: string;
+        school_id: string;
+      }>(
+        `SELECT id, tenant_id, school_id
+         FROM production.school_admin_invitations
+         WHERE token_hash = $1`,
+        [tokenHash]
+      );
+      const candidate = candidateRes.rows[0];
+      if (!candidate) {
+        throw new SiratAuthError('INVITATION_INVALID_OR_EXPIRED', 'Invitation token is invalid, expired, or already used.', 400);
+      }
+
+      await setInvitationTenantContext(client, candidate.tenant_id, tokenHash);
+
+      const lockedRes = await client.query<{
+        id: string;
+        tenant_id: string;
+        school_id: string;
+        administrator_name: string;
+        administrator_email: string;
+        intended_role_code: string;
+        status: string;
+        expires_at: Date;
+      }>(
+        `SELECT id, tenant_id, school_id, administrator_name, administrator_email,
+                intended_role_code, status, expires_at
+         FROM production.school_admin_invitations
+         WHERE id = $1 AND token_hash = $2
+         FOR UPDATE`,
+        [candidate.id, tokenHash]
+      );
+      const invitation = lockedRes.rows[0];
+      if (
+        !invitation ||
+        invitation.status !== 'pending' ||
+        invitation.expires_at.getTime() <= nowMs ||
+        invitation.intended_role_code !== TENANT_ROLES.tenantAdmin
+      ) {
+        throw new SiratAuthError('INVITATION_INVALID_OR_EXPIRED', 'Invitation token is invalid, expired, or already used.', 400);
+      }
+
+      // Verify SIRAT foundation is provisioned & verified for this specific application instance
+      const cfgRes = await client.query<{
+        school_id: string;
+        provisioning_verified: boolean;
+      }>(
+        `SELECT school_id, provisioning_verified
+         FROM production.school_auth_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [invitation.tenant_id, input.applicationInstanceId]
+      );
+      const cfg = cfgRes.rows[0];
+      if (!cfg || cfg.school_id !== invitation.school_id || !cfg.provisioning_verified) {
+        throw new SiratAuthError(
+          'SIRAT_PROVISIONING_NOT_VERIFIED',
+          'SIRAT authentication foundation must be provisioned and verified before first-administrator onboarding.',
+          409
+        );
+      }
+
+      // Check ownership mirror & optional signed Central IAM attestation
+      const mirrorRes = await client.query<{
+        school_instance_id: string;
+        verification_status: string;
+        authorisation_status: string;
+        activation_state: string;
+      }>(
+        `SELECT school_instance_id, verification_status, authorisation_status, activation_state
+         FROM production.school_local_ownership_mirrors
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [invitation.tenant_id, input.applicationInstanceId]
+      );
+      const mirror = mirrorRes.rows[0];
+      if (
+        mirror &&
+        (mirror.verification_status !== 'verified' ||
+          mirror.authorisation_status !== 'authorised' ||
+          mirror.activation_state === 'suspended_ownership_revoked' ||
+          mirror.activation_state === 'restricted_ownership_review')
+      ) {
+        throw new SiratAuthError(
+          'CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED',
+          'First-administrator onboarding is blocked until Central IAM institutional ownership is verified and authorised.',
+          403
+        );
+      }
+
+      let centralIamAttestationId: string | undefined;
+      if (input.centralOwnershipAssertionToken) {
+        const targetSchoolInstanceId = input.schoolInstanceId || mirror?.school_instance_id || invitation.school_id;
+        const assertion = verifyCentralOwnershipAssertionToken(input.centralOwnershipAssertionToken, {
+          tenantId: invitation.tenant_id,
+          schoolInstanceId: targetSchoolInstanceId,
+          applicationInstanceId: input.applicationInstanceId,
+          nowMs
+        });
+        if (assertion.valid === false) {
+          throw new SiratAuthError(assertion.code, assertion.error, 403);
+        }
+        centralIamAttestationId = assertion.payload.assertionId;
+      }
+
+      const existingUser = await client.query<{ id: string; account_status: string }>(
+        `SELECT id, account_status FROM production.users WHERE lower(email) = lower($1) FOR UPDATE`,
+        [invitation.administrator_email]
+      );
+      let userId: string;
+      if (existingUser.rows[0]) {
+        if (existingUser.rows[0].account_status !== 'active') {
+          throw new SiratAuthError('ACCOUNT_INACTIVE', 'Target administrator account is inactive.', 403);
+        }
+        userId = existingUser.rows[0].id;
+      } else {
+        const created = await client.query<{ id: string }>(
+          `INSERT INTO production.users (email, full_name, password_hash, email_verified_at)
+           VALUES ($1, $2, $3, now())
+           RETURNING id`,
+          [invitation.administrator_email, invitation.administrator_name, passwordHash]
+        );
+        userId = created.rows[0].id;
+      }
+
+      const existingMem = await client.query<{ status: string }>(
+        `SELECT status FROM production.memberships
+         WHERE tenant_id = $1 AND user_id = $2
+         FOR UPDATE`,
+        [invitation.tenant_id, userId]
+      );
+      if (existingMem.rows[0]) {
+        if (existingMem.rows[0].status === 'revoked' || existingMem.rows[0].status === 'suspended') {
+          throw new SiratAuthError('MEMBERSHIP_BLOCKED', 'Existing membership is suspended or revoked.', 403);
+        }
+        if (existingMem.rows[0].status !== 'active') {
+          await client.query(
+            `UPDATE production.memberships
+             SET status = 'active', role = $3, status_changed_at = now()
+             WHERE tenant_id = $1 AND user_id = $2`,
+            [invitation.tenant_id, userId, invitation.intended_role_code]
+          );
+        }
+      } else {
+        await client.query(
+          `INSERT INTO production.memberships (tenant_id, user_subject, user_id, role, status)
+           VALUES ($1, $2, $3, $4, 'active')`,
+          [invitation.tenant_id, userId, userId, invitation.intended_role_code]
+        );
+      }
+
+      await client.query(
+        `INSERT INTO production.membership_role_assignments
+           (tenant_id, user_subject, role_code, assigned_by)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (tenant_id, user_subject, role_code) WHERE revoked_at IS NULL DO NOTHING`,
+        [invitation.tenant_id, userId, invitation.intended_role_code, `first_admin_invitation:${invitation.id}`]
+      );
+
+      // Single-use invitation consumption + token rotation
+      const accepted = await client.query<{ id: string }>(
+        `UPDATE production.school_admin_invitations
+         SET status = 'accepted', accepted_at = now(), accepted_user_id = $2,
+             token_hash = $3, updated_at = now()
+         WHERE id = $1 AND tenant_id = $4 AND token_hash = $5 AND status = 'pending' AND expires_at > now()
+         RETURNING id`,
+        [invitation.id, userId, createInvitationToken().tokenHash, invitation.tenant_id, tokenHash]
+      );
+      if (accepted.rowCount !== 1) {
+        throw new SiratAuthError('INVITATION_INVALID_OR_EXPIRED', 'Invitation token is invalid, expired, or already used.', 400);
+      }
+
+      await client.query(
+        `UPDATE production.tenants SET status = 'approved', updated_at = now() WHERE id = $1`,
+        [invitation.tenant_id]
+      );
+
+      await client.query(
+        `UPDATE production.school_auth_configurations
+         SET first_admin_onboarded_at = now(), first_admin_user_id = $3, updated_at = now()
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [invitation.tenant_id, input.applicationInstanceId, userId]
+      );
+
+      // Advance lifecycle to membership_active ONLY; SIRAT never marks the instance `active`.
+      await advanceLifecycle(
+        client,
+        invitation.tenant_id,
+        input.applicationInstanceId,
+        'membership_active',
+        userId,
+        { invitationId: invitation.id, siratOnboarding: true, centralIamAttestationId: centralIamAttestationId ?? null }
+      );
+
+      await this.recordAuditEvent(client, {
+        tenantId: invitation.tenant_id,
+        applicationInstanceId: input.applicationInstanceId,
+        actorSubject: userId,
+        action: 'first_admin_onboarded',
+        details: {
+          invitationId: invitation.id,
+          roleCode: invitation.intended_role_code,
+          centralIamAttestationId: centralIamAttestationId ?? null,
+          requiresIndependentLocalLogin: true,
+          sessionIssued: false
+        }
+      });
+
+      return {
+        onboarded: true as const,
+        tenantId: invitation.tenant_id,
+        schoolId: invitation.school_id,
+        applicationInstanceId: input.applicationInstanceId,
+        userId,
+        email: invitation.administrator_email,
+        roleCode: invitation.intended_role_code,
+        membershipStatus: 'active' as const,
+        instanceStatus: 'ready_for_activation' as const,
+        lifecycleStage: 'membership_active' as const,
+        requiresIndependentLocalLogin: true as const,
+        sessionIssued: false as const,
+        ...(centralIamAttestationId ? { centralIamAttestationId } : {}),
+        onboardedAt: new Date(nowMs).toISOString()
+      };
+    });
+  }
+
+  /**
+   * Evaluates authoritative SIRAT activation readiness for a school application
+   * instance without mutating `application_instances.status` to `active`.
+   * Consumed by provisioning / activation orchestration gates.
+   */
+  async evaluateSiratActivationReadiness(input: {
+    platformPrincipal: VerifiedTenantPrincipal;
+    tenantId: string;
+    applicationInstanceId: string;
+  }): Promise<SiratActivationReadinessReport> {
+    if (input.platformPrincipal.role !== PLATFORM_ADMIN_ROLE) {
+      throw new SiratAuthError('CENTRAL_IAM_REQUIRED', 'Platform administrator authority is required to inspect SIRAT readiness.', 403);
+    }
+    if (!UUID_PATTERN.test(input.tenantId) || !UUID_PATTERN.test(input.applicationInstanceId)) {
+      throw new SiratAuthError('INVALID_INSTANCE_IDENTIFIER', 'Valid school and application instance identifiers are required.', 400);
+    }
+
+    return withControlPlaneTransaction(this.pool, input.platformPrincipal, async client => {
+      const checks: SiratActivationReadinessCheck[] = [];
+      const blockingReasons: string[] = [];
+
+      const cfgRes = await client.query<{
+        school_id: string;
+        template_id: string;
+        template_version: string;
+        enabled_methods: string[];
+        provisioning_verified: boolean;
+        first_admin_user_id?: string | null;
+      }>(
+        `SELECT school_id, template_id, template_version, enabled_methods, provisioning_verified
+         FROM production.school_auth_configurations
+         WHERE tenant_id = $1 AND application_instance_id = $2`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const cfg = cfgRes.rows[0];
+      const hasConfig = Boolean(cfg && cfg.template_id === SIRAT_TEMPLATE_ID);
+      checks.push({
+        code: 'sirat_configuration_present',
+        passed: hasConfig,
+        message: hasConfig
+          ? `SIRAT ${cfg.template_id}@${cfg.template_version} configuration is bound to the school instance.`
+          : 'SIRAT authentication configuration is missing for this school application instance.'
+      });
+      if (!hasConfig) blockingReasons.push('SIRAT_CONFIGURATION_MISSING');
+
+      const provVerified = Boolean(cfg?.provisioning_verified);
+      checks.push({
+        code: 'sirat_provisioning_verified',
+        passed: provVerified,
+        message: provVerified
+          ? 'SIRAT provisioning verification checks passed.'
+          : 'SIRAT provisioning verification has not passed.'
+      });
+      if (!provVerified) blockingReasons.push('SIRAT_PROVISIONING_NOT_VERIFIED');
+
+      const methodsConfigured = Boolean(cfg && Array.isArray(cfg.enabled_methods) && cfg.enabled_methods.length > 0);
+      checks.push({
+        code: 'auth_methods_configured',
+        passed: methodsConfigured,
+        message: methodsConfigured
+          ? `Configured authentication methods: ${cfg.enabled_methods.join(', ')}.`
+          : 'At least one authentication method must be configured.'
+      });
+      if (!methodsConfigured) blockingReasons.push('SIRAT_AUTH_METHODS_UNCONFIGURED');
+
+      const adminRes = await client.query<{ user_id: string }>(
+        `SELECT m.user_id
+         FROM production.memberships m
+         JOIN production.users u ON u.id = m.user_id
+         WHERE m.tenant_id = $1
+           AND m.status = 'active'
+           AND m.revoked_at IS NULL
+           AND u.account_status = 'active'
+           AND m.role IN ('tenant_admin', 'proprietor', 'principal', 'ict_system_administrator')
+         ORDER BY m.created_at ASC
+         LIMIT 1`,
+        [input.tenantId]
+      );
+      const firstAdminActive = Boolean(adminRes.rows[0]);
+      checks.push({
+        code: 'first_administrator_active',
+        passed: firstAdminActive,
+        message: firstAdminActive
+          ? 'At least one active school administrator membership is onboarded.'
+          : 'First school administrator onboarding has not been completed.'
+      });
+      if (!firstAdminActive) blockingReasons.push('FIRST_ADMIN_NOT_ACTIVE');
+
+      const mirrorRes = await client.query<{
+        verification_status: string;
+        authorisation_status: string;
+        activation_state: string;
+      }>(
+        `SELECT verification_status, authorisation_status, activation_state
+         FROM production.school_local_ownership_mirrors
+         WHERE tenant_id = $1 AND application_instance_id = $2
+         LIMIT 1`,
+        [input.tenantId, input.applicationInstanceId]
+      );
+      const mirror = mirrorRes.rows[0];
+      const ownershipValid =
+        !mirror ||
+        (mirror.verification_status === 'verified' &&
+          mirror.authorisation_status === 'authorised' &&
+          mirror.activation_state !== 'suspended_ownership_revoked' &&
+          mirror.activation_state !== 'restricted_ownership_review');
+      checks.push({
+        code: 'central_iam_ownership_valid',
+        passed: ownershipValid,
+        message: !mirror
+          ? 'No Central IAM ownership restriction present.'
+          : ownershipValid
+            ? `Central IAM ownership is ${mirror.verification_status}/${mirror.authorisation_status} (${mirror.activation_state}).`
+            : `Central IAM ownership blocks activation (${mirror.verification_status}/${mirror.authorisation_status}/${mirror.activation_state}).`
+      });
+      if (!ownershipValid) blockingReasons.push('CENTRAL_IAM_OWNERSHIP_INVALID');
+
+      const ready = blockingReasons.length === 0;
+      const evaluatedAt = new Date(this.nowFn()).toISOString();
+
+      await this.recordAuditEvent(client, {
+        tenantId: input.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        actorSubject: input.platformPrincipal.email || input.platformPrincipal.userId || 'platform-admin',
+        action: 'sirat_readiness_evaluated',
+        details: { ready, blockingReasons }
+      });
+
+      return {
+        ready,
+        tenantId: input.tenantId,
+        schoolId: cfg?.school_id || '',
+        applicationInstanceId: input.applicationInstanceId,
+        templateId: SIRAT_TEMPLATE_ID,
+        templateVersion: SIRAT_TEMPLATE_VERSION,
+        provisioningVerified: provVerified,
+        firstAdminActive,
+        firstAdminUserId: adminRes.rows[0]?.user_id ?? null,
+        centralOwnershipStatus: mirror ? `${mirror.verification_status}:${mirror.authorisation_status}` : null,
+        checks,
+        blockingReasons,
+        evaluatedAt
       };
     });
   }

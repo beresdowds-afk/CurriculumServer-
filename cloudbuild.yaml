@@ -153,11 +153,14 @@ steps:
         npm ci
         npm run typecheck
         npm run lint:eslint
+        bash scripts/governance/shell-script-governance.sh check \
+          --baseline scripts/governance/reviewed-script-baseline.json
         if [ "${_DEPLOY_TARGET}" = "unified-backend" ]; then
           npm run test:migrations:static
           CONTROL_PLANE_SECRET=cloud-build-validation-only-secret-32chars NODE_ENV=test npx tsx --test \
             server/p3SecurityIntegrity.test.ts \
             server/releasePipelineGovernance.test.ts \
+            server/csiime/shellScriptGovernance.test.ts \
             server/wp5PersistenceAndHttpErrors.test.ts \
             server/wp6DurablePersistence.test.ts
         else

@@ -68,6 +68,93 @@ function extractClientIp(req: Request): string {
   return req.ip || 'unknown';
 }
 
+export const SIRAT_SESSION_COOKIE_NAME = 'cf_sirat_session';
+export const SIRAT_REFRESH_COOKIE_NAME = 'cf_sirat_refresh';
+
+function isSecureCookieRequest(req: Request): boolean {
+  if (process.env.NODE_ENV === 'production') return true;
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https') {
+    return true;
+  }
+  return false;
+}
+
+export function readCookieValue(cookieHeader: string | undefined, name: string): string {
+  if (!cookieHeader) return '';
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return part.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+export function setSiratAuthCookies(
+  req: Request,
+  res: Response,
+  tokens: {
+    tenantToken?: string;
+    refreshToken?: string;
+    expiresAt?: string;
+    refreshExpiresAt?: string;
+  }
+): void {
+  const secure = isSecureCookieRequest(req);
+  const cookies: string[] = [];
+  if (tokens.tenantToken) {
+    const maxAge = tokens.expiresAt
+      ? Math.max(60, Math.floor((Date.parse(tokens.expiresAt) - Date.now()) / 1000))
+      : 3600;
+    cookies.push(
+      `${SIRAT_SESSION_COOKIE_NAME}=${encodeURIComponent(tokens.tenantToken)}; Path=/api/v1; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
+    );
+  }
+  if (tokens.refreshToken) {
+    const refreshMaxAge = tokens.refreshExpiresAt
+      ? Math.max(60, Math.floor((Date.parse(tokens.refreshExpiresAt) - Date.now()) / 1000))
+      : 604800;
+    cookies.push(
+      `${SIRAT_REFRESH_COOKIE_NAME}=${encodeURIComponent(tokens.refreshToken)}; Path=/api/v1/schools/auth; HttpOnly; SameSite=Lax; Max-Age=${refreshMaxAge}${secure ? '; Secure' : ''}`
+    );
+  }
+  if (cookies.length > 0) {
+    res.append('Set-Cookie', cookies);
+  }
+}
+
+export function clearSiratAuthCookies(req: Request, res: Response): void {
+  const secure = isSecureCookieRequest(req);
+  res.append('Set-Cookie', [
+    `${SIRAT_SESSION_COOKIE_NAME}=; Path=/api/v1; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`,
+    `${SIRAT_REFRESH_COOKIE_NAME}=; Path=/api/v1/schools/auth; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
+  ]);
+}
+
+function resolveStrictInstanceId(
+  tenant: VerifiedTenantPrincipal,
+  requestedInstanceId: string | undefined
+): string {
+  const requested = typeof requestedInstanceId === 'string' ? requestedInstanceId.trim() : '';
+  if (tenant.applicationInstanceId && requested && requested !== tenant.applicationInstanceId) {
+    throw new SiratAuthError(
+      'CROSS_INSTANCE_SESSION_DENIED',
+      'Session is bound to another school application instance.',
+      403
+    );
+  }
+  return requested || tenant.applicationInstanceId || '';
+}
+
 export function createSiratAuthRouter(deps: SiratRouterDependencies): {
   router: Router;
   getService: () => SiratAuthService;
@@ -121,11 +208,18 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
   router.post('/schools/auth/google/instance/start', requireDb, async (req, res) => {
     try {
       const { tenantId, applicationInstanceId, redirectUri, intent } = req.body || {};
+      if (intent === 'link_account') {
+        throw new SiratAuthError(
+          'AUTHENTICATION_REQUIRED',
+          'Account linking requires an authenticated school session via /api/v1/schools/auth/google/link/start.',
+          401
+        );
+      }
       const data = await getService().startGoogleSsoForInstance({
         tenantId: String(tenantId || ''),
         applicationInstanceId: String(applicationInstanceId || ''),
         redirectUri: String(redirectUri || ''),
-        intent: intent === 'link_account' ? 'link_account' : 'login'
+        intent: 'login'
       });
       sendOk(req, res, data);
     } catch (err) {
@@ -145,6 +239,12 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         ipAddress: extractClientIp(req),
         userAgent: req.headers['user-agent']
       });
+      setSiratAuthCookies(req, res, {
+        tenantToken: data.tenantToken,
+        refreshToken: data.refreshToken,
+        expiresAt: data.expiresAt,
+        refreshExpiresAt: data.refreshExpiresAt
+      });
       sendOk(req, res, data);
     } catch (err) {
       sendError(req, res, err);
@@ -154,12 +254,21 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
   router.post('/schools/auth/refresh', requireDb, async (req, res) => {
     try {
       const { tenantId, applicationInstanceId, refreshToken } = req.body || {};
+      const effectiveRefreshToken =
+        (typeof refreshToken === 'string' && refreshToken.trim()) ||
+        readCookieValue(req.headers.cookie, SIRAT_REFRESH_COOKIE_NAME);
       const data = await getService().rotateRefreshToken({
         tenantId: String(tenantId || ''),
         applicationInstanceId: String(applicationInstanceId || ''),
-        refreshToken: String(refreshToken || ''),
+        refreshToken: effectiveRefreshToken,
         ipAddress: extractClientIp(req),
         userAgent: req.headers['user-agent']
+      });
+      setSiratAuthCookies(req, res, {
+        tenantToken: data.tenantToken,
+        refreshToken: data.refreshToken,
+        expiresAt: data.expiresAt,
+        refreshExpiresAt: data.refreshExpiresAt
       });
       sendOk(req, res, data);
     } catch (err) {
@@ -195,6 +304,7 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         code: String(code || ''),
         newPassword: String(newPassword || '')
       });
+      clearSiratAuthCookies(req, res);
       sendOk(req, res, data);
     } catch (err) {
       sendError(req, res, err);
@@ -220,6 +330,30 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     }
   });
 
+  router.post('/schools/auth/first-admin/onboard', requireDb, async (req, res) => {
+    try {
+      const {
+        invitationToken,
+        applicationInstanceId,
+        password,
+        centralOwnershipAssertionToken,
+        schoolInstanceId
+      } = req.body || {};
+      const data = await getService().completeFirstAdministratorOnboarding({
+        invitationToken: String(invitationToken || ''),
+        applicationInstanceId: String(applicationInstanceId || ''),
+        password: String(password || ''),
+        centralOwnershipAssertionToken:
+          typeof centralOwnershipAssertionToken === 'string' ? centralOwnershipAssertionToken : undefined,
+        schoolInstanceId: typeof schoolInstanceId === 'string' ? schoolInstanceId : undefined
+      });
+      // First-administrator onboarding NEVER issues a school session or activates the instance.
+      sendOk(req, res, data, 201);
+    } catch (err) {
+      sendError(req, res, err);
+    }
+  });
+
   // =========================================================================
   // 2. AUTHENTICATED SCHOOL-INSTANCE AUTH MANAGEMENT ENDPOINTS
   // =========================================================================
@@ -232,10 +366,10 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
       try {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
-        const applicationInstanceId =
-          typeof req.query.applicationInstanceId === 'string'
-            ? req.query.applicationInstanceId.trim()
-            : tenant.applicationInstanceId || '';
+        const applicationInstanceId = resolveStrictInstanceId(
+          tenant,
+          typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
+        );
         const data = await getService().getSchoolAuthConfig(tenant, actor, applicationInstanceId);
         sendOk(req, res, data);
       } catch (err) {
@@ -253,7 +387,10 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, ...patch } = req.body || {};
-        const instanceId = String(applicationInstanceId || tenant.applicationInstanceId || '');
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
         const data = await getService().updateSchoolAuthConfig(tenant, actor, instanceId, patch);
         sendOk(req, res, data);
       } catch (err) {
@@ -271,10 +408,111 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, idToken, expectedNonce } = req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
         const data = await getService().linkGoogleIdentity(tenant, actor, {
-          applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
+          applicationInstanceId: instanceId,
           idToken: String(idToken || ''),
           expectedNonce: String(expectedNonce || '')
+        });
+        sendOk(req, res, data);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/schools/auth/google/link/start',
+    requireDb,
+    deps.authorizationMiddleware.requirePermission(PERMISSIONS.authGoogleLink),
+    async (req, res) => {
+      try {
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+        const { applicationInstanceId, redirectUri } = req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
+        const data = await getService().startAuthenticatedGoogleLink(tenant, actor, {
+          applicationInstanceId: instanceId,
+          redirectUri: String(redirectUri || '')
+        });
+        sendOk(req, res, data);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/schools/auth/google/link/complete',
+    requireDb,
+    deps.authorizationMiddleware.requirePermission(PERMISSIONS.authGoogleLink),
+    async (req, res) => {
+      try {
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+        const { applicationInstanceId, state, code, redirectUri } = req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
+        const data = await getService().completeAuthenticatedGoogleLink(tenant, actor, {
+          applicationInstanceId: instanceId,
+          state: String(state || ''),
+          code: String(code || ''),
+          redirectUri: String(redirectUri || '')
+        });
+        sendOk(req, res, data);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/schools/auth/identities',
+    requireDb,
+    deps.authorizationMiddleware.activeMembership,
+    async (req, res) => {
+      try {
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
+        );
+        const data = await getService().listExternalIdentities(tenant, actor, instanceId);
+        sendOk(req, res, data);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.delete(
+    '/schools/auth/google/link/:identityId',
+    requireDb,
+    deps.authorizationMiddleware.requirePermission(PERMISSIONS.authGoogleLink),
+    async (req, res) => {
+      try {
+        const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actor = req.authorizedPrincipal as AuthorizedPrincipal;
+        const requestedInstanceId =
+          typeof req.query.applicationInstanceId === 'string'
+            ? req.query.applicationInstanceId
+            : typeof req.body?.applicationInstanceId === 'string'
+              ? req.body.applicationInstanceId
+              : undefined;
+        const instanceId = resolveStrictInstanceId(tenant, requestedInstanceId);
+        const data = await getService().unlinkGoogleIdentity(tenant, actor, {
+          applicationInstanceId: instanceId,
+          identityId: String(req.params.identityId || ''),
+          reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined
         });
         sendOk(req, res, data);
       } catch (err) {
@@ -313,8 +551,12 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, password } = req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
         const data = await getService().reauthenticateSession(tenant, actor, {
-          applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
+          applicationInstanceId: instanceId,
           password: String(password || '')
         });
         sendOk(req, res, data);
@@ -333,8 +575,12 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, currentPassword, newPassword } = req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
         const data = await getService().changePassword(tenant, actor, {
-          applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
+          applicationInstanceId: instanceId,
           currentPassword: String(currentPassword || ''),
           newPassword: String(newPassword || '')
         });
@@ -353,10 +599,10 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
       try {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
-        const applicationInstanceId =
-          typeof req.query.applicationInstanceId === 'string'
-            ? req.query.applicationInstanceId.trim()
-            : tenant.applicationInstanceId || '';
+        const applicationInstanceId = resolveStrictInstanceId(
+          tenant,
+          typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
+        );
         const data = await getService().listCustomRoles(tenant, actor, applicationInstanceId);
         sendOk(req, res, data);
       } catch (err) {
@@ -375,8 +621,12 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
         const { applicationInstanceId, roleCode, displayName, description, baseRoleCode, grantedPermissions } =
           req.body || {};
+        const instanceId = resolveStrictInstanceId(
+          tenant,
+          typeof applicationInstanceId === 'string' ? applicationInstanceId : undefined
+        );
         const data = await getService().createCustomRole(tenant, actor, {
-          applicationInstanceId: String(applicationInstanceId || tenant.applicationInstanceId || ''),
+          applicationInstanceId: instanceId,
           roleCode: String(roleCode || ''),
           displayName: String(displayName || ''),
           description: typeof description === 'string' ? description : undefined,
@@ -398,10 +648,10 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
       try {
         const tenant = req.trustedTenantContext as VerifiedTenantPrincipal;
         const actor = req.authorizedPrincipal as AuthorizedPrincipal;
-        const applicationInstanceId =
-          typeof req.query.applicationInstanceId === 'string'
-            ? req.query.applicationInstanceId.trim()
-            : tenant.applicationInstanceId || '';
+        const applicationInstanceId = resolveStrictInstanceId(
+          tenant,
+          typeof req.query.applicationInstanceId === 'string' ? req.query.applicationInstanceId : undefined
+        );
         const data = await getService().getAuthorizedGuardianWards(tenant, actor, applicationInstanceId);
         sendOk(req, res, data);
       } catch (err) {
@@ -411,8 +661,8 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
   );
 
   // =========================================================================
-  // 3. CENTRAL IAM PRIVILEGED IDENTITY VERIFICATION BRIDGE (CONTROL PLANE)
-  //    Strictly records Central IAM attestation — NEVER issues a school session.
+  // 3. CENTRAL IAM PRIVILEGED IDENTITY VERIFICATION & SIRAT READINESS (CONTROL PLANE)
+  //    Strictly records Central IAM attestation / evaluates readiness — NEVER issues a school session.
   // =========================================================================
 
   router.post(
@@ -422,13 +672,42 @@ export function createSiratAuthRouter(deps: SiratRouterDependencies): {
     async (req, res) => {
       try {
         const platformPrincipal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const { tenantId, applicationInstanceId, targetEmail, privilegedRole } = req.body || {};
+        const {
+          tenantId,
+          applicationInstanceId,
+          targetEmail,
+          privilegedRole,
+          centralOwnershipAssertionToken,
+          schoolInstanceId
+        } = req.body || {};
         const data = await getService().verifyCentralIamPrivilegedIdentity({
           platformPrincipal,
           tenantId: String(tenantId || ''),
           applicationInstanceId: String(applicationInstanceId || ''),
           targetEmail: String(targetEmail || ''),
-          privilegedRole
+          privilegedRole,
+          centralOwnershipAssertionToken:
+            typeof centralOwnershipAssertionToken === 'string' ? centralOwnershipAssertionToken : undefined,
+          schoolInstanceId: typeof schoolInstanceId === 'string' ? schoolInstanceId : undefined
+        });
+        sendOk(req, res, data);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/platform/auth/sirat/readiness/:tenantId/:applicationInstanceId',
+    requireDb,
+    deps.authorizationMiddleware.platformAdministrator,
+    async (req, res) => {
+      try {
+        const platformPrincipal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const data = await getService().evaluateSiratActivationReadiness({
+          platformPrincipal,
+          tenantId: String(req.params.tenantId || ''),
+          applicationInstanceId: String(req.params.applicationInstanceId || '')
         });
         sendOk(req, res, data);
       } catch (err) {

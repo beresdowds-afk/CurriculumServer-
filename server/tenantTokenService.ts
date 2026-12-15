@@ -136,6 +136,88 @@ export class ServerTenantTokenService {
     return `${encoded}.${sign(encoded)}`;
   }
 
+  static issueCustomerSessionToken(
+    customer: { id: string; email: string; fullName?: string },
+    ttlSeconds = 3600 * 8
+  ): string {
+    const normalizedEmail = typeof customer.email === 'string' ? customer.email.trim().toLowerCase() : '';
+    if (!customer.id?.trim() || !normalizedEmail) {
+      throw new Error('Central customer session tokens require a customer identity and email.');
+    }
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 86400) {
+      throw new Error('Customer session token lifetime is invalid.');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      tokenKind: 'central_customer_session',
+      notASchoolSessionToken: true,
+      notAPlatformAdminToken: true,
+      tenantId: 'central_customer_onboarding',
+      issuer: 'CurriculumServer-CentralCustomerIAM',
+      audience: 'central_customer_onboarding',
+      role: 'customer_owner',
+      userId: customer.id,
+      email: normalizedEmail,
+      fullName: customer.fullName || '',
+      issuedAt: now,
+      expiresAt: now + ttlSeconds
+    };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64');
+    return `cs_cust_v1.${encoded}.${sign(`cs_cust_v1.${encoded}`)}`;
+  }
+
+  static verifyCustomerSessionToken(token: string): {
+    valid: boolean;
+    customerId?: string;
+    email?: string;
+    role?: 'customer_owner';
+    error?: string;
+  } {
+    if (typeof token !== 'string' || !token.startsWith('cs_cust_v1.')) {
+      return { valid: false, error: 'Malformed Central IAM customer session token.' };
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      return { valid: false, error: 'Malformed Central IAM customer session token.' };
+    }
+    const [, encoded, suppliedSignature] = parts;
+    if (!encoded || !suppliedSignature || !/^[a-f0-9]{64}$/i.test(suppliedSignature)) {
+      return { valid: false, error: 'Malformed Central IAM customer session token.' };
+    }
+    try {
+      const expectedSignature = Buffer.from(sign(`cs_cust_v1.${encoded}`), 'hex');
+      const supplied = Buffer.from(suppliedSignature, 'hex');
+      if (supplied.length !== expectedSignature.length || !timingSafeEqual(supplied, expectedSignature)) {
+        return { valid: false, error: 'Invalid Central IAM customer session token.' };
+      }
+      const payload = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+      const now = Math.floor(Date.now() / 1000);
+      if (
+        !payload ||
+        payload.tokenKind !== 'central_customer_session' ||
+        payload.issuer !== 'CurriculumServer-CentralCustomerIAM' ||
+        payload.audience !== 'central_customer_onboarding' ||
+        payload.role !== 'customer_owner' ||
+        typeof payload.userId !== 'string' ||
+        !payload.userId ||
+        typeof payload.email !== 'string' ||
+        !payload.email ||
+        typeof payload.expiresAt !== 'number' ||
+        payload.expiresAt <= now
+      ) {
+        return { valid: false, error: 'Invalid or expired Central IAM customer session token.' };
+      }
+      return {
+        valid: true,
+        customerId: payload.userId,
+        email: payload.email,
+        role: 'customer_owner'
+      };
+    } catch {
+      return { valid: false, error: 'Central IAM customer session verification is unavailable.' };
+    }
+  }
+
   static verifyTenantToken(token: string): {
     valid: boolean;
     context?: TenantSecurityContext;
@@ -144,6 +226,9 @@ export class ServerTenantTokenService {
     if (typeof token !== 'string') return { valid: false, error: 'Malformed tenant security token.' };
     if (token.startsWith('cs_own_v1.')) {
       return { valid: false, error: 'Central IAM ownership assertions cannot be used as school authentication session tokens.' };
+    }
+    if (token.startsWith('cs_cust_v1.')) {
+      return { valid: false, error: 'Central IAM customer session tokens cannot be used as school or platform administrator tokens.' };
     }
     const [encoded, suppliedSignature, extra] = token.split('.');
     if (!encoded || !suppliedSignature || extra !== undefined || !/^[a-f0-9]{64}$/i.test(suppliedSignature)) {

@@ -421,6 +421,7 @@ export class SchoolAdministrationError extends Error {
       | 'ALLOCATION_NOT_FOUND'
       | 'INVALID_STUDENT_TRANSITION'
       | 'INVALID_STATUS_TRANSITION'
+      | 'INTERSCHOOL_TRANSFER_NOT_SUPPORTED'
       | 'INVALID_INPUT',
     message: string = code
   ) {
@@ -1957,11 +1958,13 @@ export class SchoolAdministrationRepository {
     studentId: string,
     transition: StudentTransition
   ): Promise<StudentRecord> {
+    if (transition.type === 'external_transfer') {
+      throw new SchoolAdministrationError('INTERSCHOOL_TRANSFER_NOT_SUPPORTED');
+    }
     const permission = transition.type === 'admit' || transition.type === 'enroll' || transition.type === 'activate'
       ? PERMISSIONS.studentsAdmit
-      : transition.type === 'external_transfer' ? PERMISSIONS.studentsTransfer
-        : transition.type === 'graduate' ? PERMISSIONS.studentsGraduate
-          : PERMISSIONS.studentsUpdate;
+      : transition.type === 'graduate' ? PERMISSIONS.studentsGraduate
+        : PERMISSIONS.studentsUpdate;
     assertResourceAuthorized(actor, PERMISSIONS.studentLifecycleManage, 'student', studentId);
     assertResourceAuthorized(actor, permission, 'student', studentId);
 
@@ -1995,13 +1998,11 @@ export class SchoolAdministrationRepository {
       if (!target.allowedFrom.includes(student.lifecycle_status)) {
         throw new SchoolAdministrationError('INVALID_STUDENT_TRANSITION');
       }
-      if (transition.type === 'external_transfer') normalizeText(transition.destination, 255);
       if (transition.type === 'withdraw' || transition.type === 'reinstate' || transition.type === 'suspend') {
         normalizeText(transition.reason, 500);
       }
-      const details = transition.type === 'external_transfer'
-        ? { destination: normalizeText(transition.destination, 255) }
-        : transition.type === 'withdraw' || transition.type === 'reinstate' || transition.type === 'suspend'
+      const details =
+        transition.type === 'withdraw' || transition.type === 'reinstate' || transition.type === 'suspend'
           ? { reason: normalizeText(transition.reason, 500) }
           : {};
       const updated = await client.query<StudentRecord>(

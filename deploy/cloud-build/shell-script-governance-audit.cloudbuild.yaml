@@ -1,0 +1,77 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build Shell Script Governance Audit Pipeline
+# ==============================================================================
+# Trigger Modes:
+#   1. Pull Request / Source-Change Trigger (blocks unclassified or drifted .sh)
+#   2. Scheduled Governance Audit Trigger (daily Cloud Scheduler invocation)
+#
+# Governance Invariants:
+#   - NEVER executes any target provisioning or operational shell script.
+#   - Generated inventory/registry is ASSESSMENT METADATA ONLY, never an
+#     unrestricted execution allow-list.
+#   - Google Cloud Build is the exclusive automation & audit control plane.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _AUDIT_MODE: pr_gate
+  _BASELINE_PATH: scripts/governance/reviewed-script-baseline.json
+  _OUT_DIR: /workspace/artifacts/shell-script-governance
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+steps:
+  - id: shell-script-governance-audit
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        echo "Running Curriculum Server Shell Script Governance Audit (mode=${_AUDIT_MODE}, build=${BUILD_ID}, commit=${COMMIT_SHA:-MANUAL})"
+        mkdir -p "${_OUT_DIR}"
+
+        # Execute read-only inventory, classification, SHA-256 hash, and baseline drift audit.
+        # Fails closed (exit 2) if any unclassified script or modified/drifted script is detected.
+        bash scripts/governance/shell-script-governance.sh audit \
+          --repo-root /workspace \
+          --baseline "${_BASELINE_PATH}" \
+          --out-dir "${_OUT_DIR}"
+
+        # Secondary strict check confirming zero unclassified scripts and zero drift.
+        bash scripts/governance/shell-script-governance.sh check \
+          --repo-root /workspace \
+          --baseline "${_BASELINE_PATH}"
+
+  - id: emit-governance-audit-evidence
+    name: node:22-slim
+    entrypoint: node
+    args:
+      - -e
+      - |
+        const fs = require('node:fs');
+        const registryPath = '${_OUT_DIR}/shell-script-control-registry.json';
+        const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+        if (registry.isExecutionAllowList !== false) {
+          throw new Error('Governance violation: registry must never act as an execution allow-list.');
+        }
+        const record = {
+          event: 'SHELL_SCRIPT_GOVERNANCE_AUDIT',
+          severity: registry.summary.unclassifiedBlocked > 0 || registry.summary.driftedOrChanged > 0 ? 'ERROR' : 'INFO',
+          timestamp: new Date().toISOString(),
+          auditMode: '${_AUDIT_MODE}',
+          cloudBuildId: '${BUILD_ID}',
+          commitSha: '${COMMIT_SHA}' || 'SCHEDULED_OR_MANUAL',
+          projectId: '${_PROJECT_ID}',
+          region: '${_REGION}',
+          executionControlPlane: 'GOOGLE_CLOUD_BUILD',
+          executionAuthority: 'CS-IIME',
+          readinessAuthority: 'CFIPRE',
+          isExecutionAllowList: false,
+          summary: registry.summary
+        };
+        console.log(JSON.stringify(record));

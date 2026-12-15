@@ -63,14 +63,20 @@ import {
   CsIimeOperationError
 } from './operationAdapters';
 import { CsIimeGovernedProjectProvisioningWorkflow } from './projectProvisioningWorkflow';
+import {
+  ShellScriptGovernanceError,
+  ShellScriptGovernanceService
+} from './shellScriptGovernanceService';
 
 export interface CreateCsIimeRouterOptions {
   readonly getPool?: () => DatabasePool | undefined;
   readonly authorizationMiddleware?: Pick<AuthorizationMiddleware, 'platformAdministrator'>;
   readonly engine?: CsIimeExecutionEngine;
+  readonly getEngine?: () => CsIimeExecutionEngine | undefined;
   readonly capacityEngine?: CsIimeCapacityAndPlacementEngine;
   readonly capacityEngineOptions?: CsIimeCapacityEngineOptions;
   readonly scriptEngine?: CfipreScriptExecutionEngine;
+  readonly shellScriptGovernance?: ShellScriptGovernanceService;
   readonly workerAuthSecret?: string;
   readonly resolveCaller?: (req: Request) => {
     authenticated: boolean;
@@ -78,6 +84,52 @@ export interface CreateCsIimeRouterOptions {
     role: string;
     isPlatformAdmin: boolean;
     principal?: VerifiedTenantPrincipal;
+  };
+}
+
+/**
+ * Shared fail-closed CS-IIME execution engine resolver for `server.ts`.
+ * Ensures `FeatureProvisioningOrchestrator` and `/api/v1/csiime/*` share the same
+ * authoritative execution engine, durable PostgreSQL ledger, PIAM verification adapter,
+ * and provider adapters instead of running with `csiimeEngine: null`.
+ */
+export function createSharedCsIimeEngineResolver(options: {
+  readonly getPool?: () => DatabasePool | undefined;
+  readonly scriptEngine?: CfipreScriptExecutionEngine;
+} = {}): () => CsIimeExecutionEngine | undefined {
+  const sharedScriptEngine = options.scriptEngine ?? new CfipreScriptExecutionEngine();
+  let fallbackDevEngine: CsIimeExecutionEngine | null = null;
+
+  const build = (pool: DatabasePool | undefined): CsIimeExecutionEngine => {
+    const ledger = pool ? new PostgresCsIimeLedgerRepository(pool) : new InMemoryCsIimeLedgerStore();
+    const governance = new CsIimeAuthorizationGovernance(ledger, {
+      piamAdapter: createProductionPiamVerificationAdapter(),
+      ...(pool ? { consumptionStore: new PostgresPiamApprovalConsumptionStore(pool) } : {})
+    });
+    const adapters = CsIimeProviderAdapterRegistry.createDefault({
+      pool: pool ?? null,
+      scriptEngine: sharedScriptEngine
+    });
+    const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance);
+    adapters.register(githubAdapter);
+    return new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+  };
+
+  return () => {
+    const pool = options.getPool?.();
+    const requireDurableLedger =
+      process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_DURABLE_LEDGER === 'true';
+    if (!pool && requireDurableLedger) {
+      // Fail closed in production when durable PostgreSQL ledger is unavailable
+      return undefined;
+    }
+    if (pool) {
+      return build(pool);
+    }
+    if (!fallbackDevEngine) {
+      fallbackDevEngine = build(undefined);
+    }
+    return fallbackDevEngine;
   };
 }
 
@@ -112,7 +164,8 @@ function handleCsIimeError(res: Response, err: unknown): void {
     err instanceof CsIimePolicyError ||
     err instanceof CsIimeGitHubError ||
     err instanceof CsIimeCapacityError ||
-    err instanceof ScriptOrchestrationError
+    err instanceof ScriptOrchestrationError ||
+    err instanceof ShellScriptGovernanceError
   ) {
     res.status(err.httpStatus).json({
       success: false,
@@ -133,6 +186,16 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   const router = Router();
   const resolveCaller = options.resolveCaller ?? defaultResolveCaller;
   const sharedScriptEngine = options.scriptEngine ?? new CfipreScriptExecutionEngine();
+  let fallbackShellGovernance: ShellScriptGovernanceService | null = null;
+  const getShellScriptGovernance = (): ShellScriptGovernanceService => {
+    if (options.shellScriptGovernance) return options.shellScriptGovernance;
+    if (!fallbackShellGovernance) {
+      fallbackShellGovernance = new ShellScriptGovernanceService({
+        ledger: getEngine().ledger
+      });
+    }
+    return fallbackShellGovernance;
+  };
 
   const buildEngine = (): CsIimeExecutionEngine => {
     if (options.engine) return options.engine;
@@ -169,6 +232,15 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   let fallbackEngine: CsIimeExecutionEngine | null = null;
   const getEngine = (): CsIimeExecutionEngine => {
     if (options.engine) return options.engine;
+    if (options.getEngine) {
+      const resolved = options.getEngine();
+      if (resolved) return resolved;
+      throw new CsIimeLedgerError(
+        'DURABLE_LEDGER_REQUIRED',
+        'CS-IIME durable PostgreSQL execution ledger is required in production; database pool is unavailable.',
+        503
+      );
+    }
     if (options.getPool?.()) return buildEngine();
     if (process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_DURABLE_LEDGER === 'true') {
       // Never reuse a cached non-durable engine when production durable ledger is enforced
@@ -417,6 +489,137 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
       const args = Array.isArray(req.body?.args) ? req.body.args : [];
       const validation = se.validateArguments(script, args);
       res.status(validation.valid ? 200 : 400).json({ success: validation.valid, validation });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2b. Shell Script Governance, Eligibility & Cloud Build Control Plane
+  // ---------------------------------------------------------------------------
+  router.get('/scripts/governance/inventory', (_req: Request, res: Response) => {
+    try {
+      const inspection = getShellScriptGovernance().inspectInventory();
+      res.json({ success: true, inventory: inspection });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/scripts/governance/approvals', (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = getShellScriptGovernance().registerReviewedApproval({
+        approvalRef: String(req.body?.approvalRef || ''),
+        scriptPath: String(req.body?.scriptPath || ''),
+        approvedSha256: String(req.body?.approvedSha256 || ''),
+        approvedCommitSha: typeof req.body?.approvedCommitSha === 'string' ? req.body.approvedCommitSha : null,
+        approvedOperations: Array.isArray(req.body?.approvedOperations) ? req.body.approvedOperations : [],
+        allowedEnvironments: Array.isArray(req.body?.allowedEnvironments) ? req.body.allowedEnvironments : [],
+        allowedExecutionIdentity: String(req.body?.allowedExecutionIdentity || ''),
+        allowedDatabaseProvider: req.body?.allowedDatabaseProvider ?? 'supabase_postgres',
+        approvedTargetScope: String(req.body?.approvedTargetScope || ''),
+        approvedBy: String(req.body?.approvedBy || caller.userId),
+        expiresAt: String(req.body?.expiresAt || ''),
+        piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+        adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+        notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined
+      });
+      res.status(201).json({ success: true, approval: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/scripts/governance/approvals/:approvalRef/revoke', (req: Request, res: Response) => {
+    try {
+      const revoked = getShellScriptGovernance().revokeReviewedApproval(req.params.approvalRef);
+      if (!revoked) {
+        res.status(404).json({
+          success: false,
+          code: 'APPROVAL_RECORD_NOT_FOUND',
+          error: `Approval '${req.params.approvalRef}' not found.`
+        });
+        return;
+      }
+      res.json({ success: true, approval: revoked });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/scripts/governance/eligibility', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getShellScriptGovernance().evaluateExecutionEligibility(
+        {
+          scriptPath: String(req.body?.scriptPath || ''),
+          operation: req.body?.operation ?? 'verify',
+          targetEnvironment: req.body?.targetEnvironment ?? 'staging',
+          executionIdentity: String(req.body?.executionIdentity || ''),
+          requestedBy: caller.userId,
+          requestingWorkflow: typeof req.body?.requestingWorkflow === 'string' ? req.body.requestingWorkflow : 'csiime_api',
+          targetProjectId: String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+          targetRegion: typeof req.body?.targetRegion === 'string' ? req.body.targetRegion : 'europe-west1',
+          targetResourceScope: String(req.body?.targetResourceScope || ''),
+          databaseProvider: req.body?.databaseProvider,
+          usesSeparateMigrationCredentials: Boolean(req.body?.usesSeparateMigrationCredentials),
+          adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+          approvalRef: typeof req.body?.approvalRef === 'string' ? req.body.approvalRef : null,
+          commitSha: typeof req.body?.commitSha === 'string' ? req.body.commitSha : null,
+          cfipreReadiness: req.body?.cfipreReadiness ?? null,
+          args: Array.isArray(req.body?.args) ? req.body.args.map(String) : undefined
+        },
+        caller.principal
+      );
+      res.status(result.decision.eligible ? 200 : 403).json({
+        success: result.decision.eligible,
+        ...result
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/scripts/governance/cloudbuild-requests', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const result = await getShellScriptGovernance().submitControlledCloudBuildExecution(
+        {
+          scriptPath: String(req.body?.scriptPath || ''),
+          operation: req.body?.operation ?? 'verify',
+          targetEnvironment: req.body?.targetEnvironment ?? 'staging',
+          executionIdentity: String(req.body?.executionIdentity || ''),
+          requestedBy: caller.userId,
+          requestingWorkflow: typeof req.body?.requestingWorkflow === 'string' ? req.body.requestingWorkflow : 'csiime_api',
+          targetProjectId: String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+          targetRegion: typeof req.body?.targetRegion === 'string' ? req.body.targetRegion : 'europe-west1',
+          targetResourceScope: String(req.body?.targetResourceScope || ''),
+          databaseProvider: req.body?.databaseProvider,
+          usesSeparateMigrationCredentials: Boolean(req.body?.usesSeparateMigrationCredentials),
+          adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+          approvalRef: typeof req.body?.approvalRef === 'string' ? req.body.approvalRef : null,
+          commitSha: typeof req.body?.commitSha === 'string' ? req.body.commitSha : null,
+          cfipreReadiness: req.body?.cfipreReadiness ?? null,
+          args: Array.isArray(req.body?.args) ? req.body.args.map(String) : undefined
+        },
+        caller.principal
+      );
+      res.status(202).json({ success: true, ...result });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/scripts/governance/evidence', (req: Request, res: Response) => {
+    try {
+      const evidence = getShellScriptGovernance().listEvidence({
+        scriptPath: typeof req.query.scriptPath === 'string' ? req.query.scriptPath : undefined,
+        outcome: typeof req.query.outcome === 'string'
+          ? (req.query.outcome as 'ELIGIBLE' | 'DENIED' | 'SUBMITTED' | 'FAILED')
+          : undefined
+      });
+      res.json({ success: true, evidence });
     } catch (err) {
       handleCsIimeError(res, err);
     }

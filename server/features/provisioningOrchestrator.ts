@@ -29,6 +29,21 @@ import {
   type PiamVerificationAdapter
 } from '../piamVerificationAdapter';
 import type { TenantProvisioningContract } from '../tenantDatabaseProvisioner';
+import type {
+  CfipreReadinessAttestation,
+  CloudBuildSubmissionResult,
+  GovernedProvisioningOperationKey,
+  ShellScriptDatabaseProvider,
+  ShellScriptEligibilityDecision,
+  ShellScriptExecutionAuditEvidence,
+  ShellScriptOperation,
+  ShellScriptTargetEnvironment
+} from '../../packages/shared-types/src/shellScriptGovernance';
+import {
+  ShellScriptGovernanceError,
+  ShellScriptGovernanceService
+} from '../csiime/shellScriptGovernanceService';
+import { evaluateCfipreReadiness } from '../cfipre/readinessAndConfigService';
 
 export class ProvisioningOrchestrationError extends Error {
   constructor(
@@ -93,8 +108,112 @@ function mapRunRow(row: Record<string, any>): ProvisioningExecutionRun {
  * - Privileged financial / payment provider onboarding
  * Ordinary school-instance feature provisioning runs autonomously without artificial human gates.
  */
+export interface GovernedProvisioningScriptDescriptor {
+  readonly operationKey: GovernedProvisioningOperationKey;
+  readonly scriptPath: string;
+  readonly canonicalExecutionIdentity: string;
+  readonly cfipreFeatureId: string;
+  readonly cfipreTargetApplication: 'app_curriculum_flow' | 'app_curriculum_server';
+  readonly databaseGoverned: boolean;
+}
+
+export const GOVERNED_PROVISIONING_SCRIPT_CATALOG: Readonly<
+  Record<GovernedProvisioningOperationKey, GovernedProvisioningScriptDescriptor>
+> = {
+  sirat_auth_provisioning: {
+    operationKey: 'sirat_auth_provisioning',
+    scriptPath: 'scripts/provision-sirat-auth.sh',
+    canonicalExecutionIdentity: 'curriculum-migration-worker',
+    cfipreFeatureId: 'school_administration',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  cf_hr_provisioning: {
+    operationKey: 'cf_hr_provisioning',
+    scriptPath: 'scripts/provision-cf-hr.sh',
+    canonicalExecutionIdentity: 'curriculum-migration-worker',
+    cfipreFeatureId: 'hr_management',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  tenant_db_readiness: {
+    operationKey: 'tenant_db_readiness',
+    scriptPath: 'scripts/provision-tenant-db.sh',
+    canonicalExecutionIdentity: 'curriculum-migration-worker',
+    cfipreFeatureId: 'school_administration',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  textbook_db_provisioning: {
+    operationKey: 'textbook_db_provisioning',
+    scriptPath: 'scripts/textbook-db/textbook-db-provision.sh',
+    canonicalExecutionIdentity: 'curriculum-migration-worker',
+    cfipreFeatureId: 'textbooks_learning_resources',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  textbook_db_migration: {
+    operationKey: 'textbook_db_migration',
+    scriptPath: 'scripts/textbook-db/textbook-db-migrate.sh',
+    canonicalExecutionIdentity: 'curriculum-migration-worker',
+    cfipreFeatureId: 'textbooks_learning_resources',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  textbook_db_verification: {
+    operationKey: 'textbook_db_verification',
+    scriptPath: 'scripts/textbook-db/textbook-db-verify.sh',
+    canonicalExecutionIdentity: 'cloudbuild-verification-sa',
+    cfipreFeatureId: 'textbooks_learning_resources',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: true
+  },
+  central_storage_provisioning: {
+    operationKey: 'central_storage_provisioning',
+    scriptPath: 'scripts/provision-central-storage.sh',
+    canonicalExecutionIdentity: 'curriculum-infra-provisioner',
+    cfipreFeatureId: 'textbooks_learning_resources',
+    cfipreTargetApplication: 'app_curriculum_flow',
+    databaseGoverned: false
+  }
+};
+
+export interface RequestGovernedScriptExecutionInput {
+  readonly operationKey: GovernedProvisioningOperationKey;
+  readonly operation: ShellScriptOperation;
+  readonly targetEnvironment: ShellScriptTargetEnvironment;
+  readonly targetResourceScope: string;
+  readonly targetProjectId?: string;
+  readonly targetRegion?: string;
+  readonly executionIdentity?: string;
+  readonly databaseProvider?: ShellScriptDatabaseProvider;
+  readonly usesSeparateMigrationCredentials?: boolean;
+  readonly adoptBeforeCreateVerified?: boolean;
+  readonly approvalRef?: string | null;
+  readonly commitSha?: string | null;
+  readonly schoolId?: string | null;
+  readonly evaluateOnly?: boolean;
+}
+
+export interface RequestGovernedScriptExecutionResult {
+  readonly operationKey: GovernedProvisioningOperationKey;
+  readonly scriptPath: string;
+  readonly cfipreReadiness: CfipreReadinessAttestation;
+  readonly decision: ShellScriptEligibilityDecision;
+  readonly submission: CloudBuildSubmissionResult | null;
+  readonly evidence: ShellScriptExecutionAuditEvidence;
+}
+
+export type CfipreReadinessEvaluatorFn = (params: {
+  descriptor: GovernedProvisioningScriptDescriptor;
+  tenantId: string;
+  schoolId?: string | null;
+}) => Promise<CfipreReadinessAttestation>;
+
 export interface FeatureProvisioningOrchestratorOptions {
   csiimeEngine?: CsIimeExecutionEngine | null;
+  shellScriptGovernance?: ShellScriptGovernanceService | null;
+  cfipreReadinessEvaluator?: CfipreReadinessEvaluatorFn | null;
   piamAdapter?: PiamVerificationAdapter | null;
   defaultProjectId?: string;
   defaultRegion?: string;
@@ -103,6 +222,8 @@ export interface FeatureProvisioningOrchestratorOptions {
 
 export class FeatureProvisioningOrchestrator {
   private readonly csiimeEngine: CsIimeExecutionEngine | null;
+  private readonly shellScriptGovernance: ShellScriptGovernanceService | null;
+  private readonly cfipreReadinessEvaluator: CfipreReadinessEvaluatorFn | null;
   private readonly piamAdapter: PiamVerificationAdapter | null;
   private readonly defaultProjectId: string;
   private readonly defaultRegion: string;
@@ -114,6 +235,8 @@ export class FeatureProvisioningOrchestrator {
     options?: FeatureProvisioningOrchestratorOptions
   ) {
     this.csiimeEngine = options?.csiimeEngine ?? null;
+    this.shellScriptGovernance = options?.shellScriptGovernance ?? null;
+    this.cfipreReadinessEvaluator = options?.cfipreReadinessEvaluator ?? null;
     this.piamAdapter = options?.piamAdapter ?? null;
     this.defaultProjectId = options?.defaultProjectId ?? env.GCP_PROJECT_ID ?? 'curious-subject-477114-e4';
     this.defaultRegion = options?.defaultRegion ?? env.GCP_REGION ?? 'europe-west1';
@@ -790,5 +913,693 @@ export class FeatureProvisioningOrchestrator {
     return principal.role === 'super_admin'
       ? withControlPlaneTransaction(this.pool, principal, runTx)
       : withTenantTransaction(this.pool, principal, runTx);
+  }
+
+  /**
+   * Governed shell-script execution request workflow:
+   *   1. Resolves canonical script from GOVERNED_PROVISIONING_SCRIPT_CATALOG (single script only).
+   *   2. Establishes provisioning readiness strictly through CFIPRE (never duplicated here).
+   *   3. Obtains execution eligibility and submits controlled Cloud Build execution strictly
+   *      through CS-IIME (`ShellScriptGovernanceService`).
+   *
+   * Security Invariants:
+   *   - Orchestrator NEVER self-approves scripts or registers approvals on behalf of callers.
+   *   - Orchestrator NEVER elevates execution identity or bypasses CS-IIME / CFIPRE.
+   *   - Orchestrator NEVER executes shell scripts locally.
+   */
+  async requestGovernedScriptExecution(
+    principal: VerifiedTenantPrincipal,
+    input: RequestGovernedScriptExecutionInput
+  ): Promise<RequestGovernedScriptExecutionResult> {
+    const descriptor = GOVERNED_PROVISIONING_SCRIPT_CATALOG[input.operationKey];
+    if (!descriptor) {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        `Unsupported or unauthorized governed provisioning script operation '${String(input.operationKey)}'.`,
+        400
+      );
+    }
+
+    if (!input.targetResourceScope?.trim()) {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        'targetResourceScope is required when requesting governed script execution.',
+        400
+      );
+    }
+
+    const governance = this.shellScriptGovernance;
+    if (!governance) {
+      throw new ProvisioningOrchestrationError(
+        'BLOCKED',
+        'CS-IIME ShellScriptGovernanceService is not wired into Provisioning Orchestrator; execution failed closed.',
+        503
+      );
+    }
+
+    // Step 1: Establish provisioning readiness strictly through CFIPRE
+    const cfipreReadiness: CfipreReadinessAttestation = this.cfipreReadinessEvaluator
+      ? await this.cfipreReadinessEvaluator({
+          descriptor,
+          tenantId: principal.tenantId,
+          schoolId: input.schoolId ?? null
+        })
+      : await this.evaluateDefaultCfipreReadiness(descriptor, principal.tenantId, input.schoolId ?? null);
+
+    if (!cfipreReadiness.ready) {
+      throw new ProvisioningOrchestrationError(
+        'BLOCKED',
+        `CFIPRE readiness check blocked '${input.operationKey}' (${descriptor.scriptPath}): ${
+          cfipreReadiness.blockingReasons.join('; ') || cfipreReadiness.status
+        }`,
+        422,
+        {
+          operationKey: input.operationKey,
+          scriptPath: descriptor.scriptPath,
+          cfipreReadiness
+        }
+      );
+    }
+
+    // Step 2 & 3: Request CS-IIME eligibility decision and (unless evaluateOnly) Cloud Build submission.
+    // The Orchestrator NEVER self-approves — any caller-provided approvalRef is validated by CS-IIME.
+    const eligibilityRequest = {
+      scriptPath: descriptor.scriptPath,
+      operation: input.operation,
+      targetEnvironment: input.targetEnvironment,
+      executionIdentity: input.executionIdentity ?? descriptor.canonicalExecutionIdentity,
+      requestedBy: principal.email || principal.userId,
+      requestingWorkflow: `provisioning_orchestrator:${input.operationKey}`,
+      targetProjectId: input.targetProjectId ?? this.defaultProjectId,
+      targetRegion: input.targetRegion ?? this.defaultRegion,
+      targetResourceScope: input.targetResourceScope.trim(),
+      databaseProvider: descriptor.databaseGoverned
+        ? (input.databaseProvider ?? 'supabase_postgres')
+        : 'none',
+      usesSeparateMigrationCredentials: Boolean(input.usesSeparateMigrationCredentials),
+      adoptBeforeCreateVerified: Boolean(input.adoptBeforeCreateVerified),
+      approvalRef: input.approvalRef ?? null,
+      commitSha: input.commitSha ?? null,
+      cfipreReadiness
+    } as const;
+
+    try {
+      if (input.evaluateOnly) {
+        const { decision, evidence } = await governance.evaluateExecutionEligibility(
+          eligibilityRequest,
+          principal
+        );
+        return {
+          operationKey: input.operationKey,
+          scriptPath: descriptor.scriptPath,
+          cfipreReadiness,
+          decision,
+          submission: null,
+          evidence
+        };
+      }
+
+      const { decision, submission, evidence } =
+        await governance.submitControlledCloudBuildExecution(eligibilityRequest, principal);
+      return {
+        operationKey: input.operationKey,
+        scriptPath: descriptor.scriptPath,
+        cfipreReadiness,
+        decision,
+        submission,
+        evidence
+      };
+    } catch (err) {
+      if (err instanceof ShellScriptGovernanceError) {
+        const mappedCode =
+          err.code === 'APPROVAL_ENFORCEMENT_FAILED' || err.code === 'TENANT_DB_MUTATING_APPROVAL_REQUIRED'
+            ? 'APPROVAL_REQUIRED'
+            : err.httpStatus === 403
+              ? 'FORBIDDEN'
+              : 'BLOCKED';
+        throw new ProvisioningOrchestrationError(mappedCode, err.message, err.httpStatus, {
+          governanceCode: err.code,
+          ...(err.details ?? {})
+        });
+      }
+      throw err;
+    }
+  }
+
+  private async evaluateDefaultCfipreReadiness(
+    descriptor: GovernedProvisioningScriptDescriptor,
+    tenantId: string,
+    _schoolId: string | null
+  ): Promise<CfipreReadinessAttestation> {
+    const assessment = await evaluateCfipreReadiness(
+      {
+        applicationId: descriptor.cfipreTargetApplication,
+        features: [descriptor.cfipreFeatureId]
+      },
+      { workspaceRoot: this.shellScriptGovernance?.workspaceRoot }
+    );
+    const ready =
+      assessment.provisionable ||
+      assessment.status === 'ready' ||
+      assessment.status === 'ready_with_degraded_optional' ||
+      assessment.status === 'partial_subset_ready';
+    return {
+      assessmentId: assessment.assessmentId,
+      featureId: descriptor.cfipreFeatureId,
+      tenantId,
+      ready,
+      status: assessment.status,
+      blockingReasons: assessment.blockers.map((b) => `${b.code}: ${b.message}`),
+      evaluatedAt: assessment.evaluatedAt
+    };
+  }
+
+  /**
+   * Authoritative End-to-End School Instance Provisioning Coordinator (Unit 3.1–3.10).
+   *
+   * Coordinates all specialist authorities inside the existing FeatureProvisioningOrchestrator
+   * without introducing any competing orchestrator:
+   *   1. Verifies approved IIAPE profile ID + version and Shared-Supabase vs Dedicated-Cloud-SQL invariant.
+   *   2. Verifies immutable Commercial Entitlement (agreement accepted, payment verified or authorized zero-payment).
+   *   3. Evaluates CFIPRE readiness attestation.
+   *   4. Enforces PIAM authorization for privileged operations (GCP project / billing / PSP).
+   *   5. Executes infrastructure plan through CS-IIME (strictly fails closed when unavailable — zero simulation).
+   *   6. Separately verifies Database Provisioning, PostgreSQL Migration Engine execution, and Tenant Isolation (RLS).
+   *   7. Verifies Central Storage isolation & Custom Domain readiness (manual DNS remains pending until verified).
+   *   8. Establishes CS-TAME 5-dimensional allocation & DB connection budget.
+   *   9. Runs independent Health & SIRAT authentication readiness checks.
+   *  10. Emits CMAG operational notifications (Resend email / Sendchamp SMS-WhatsApp) without falsifying state on error.
+   */
+  async executeCoordinatedSchoolProvisioning(
+    principal: VerifiedTenantPrincipal,
+    input: {
+      onboardingApplicationId: string;
+      customerId: string;
+      applicationInstanceId: string;
+      schoolId: string;
+      idempotencyKey: string;
+      iiapeProfile: {
+        id: string;
+        version: number;
+        lifecycleState: string;
+        deploymentTarget: string;
+        databaseProvider: 'supabase_postgresql' | 'cloud_sql_postgresql' | 'customer_owned_postgresql';
+        databaseIsolationModel: string;
+        connectionBudget: number;
+        compositionHash: string;
+        createProject?: boolean;
+      };
+      commercialEntitlement: {
+        id: string;
+        customerId: string;
+        onboardingApplicationId: string;
+        iiapeProfileId: string;
+        iiapeProfileVersion: number;
+        compositionHash: string;
+        agreementStatus: string;
+        entitlementStatus: string;
+        settlementStatus: string;
+        paymentReference: string | null;
+        zeroPaymentAuthorizedBy?: string | null;
+      };
+      institutionalVerificationStatus: string;
+      requestedFeatures: string[];
+      requiresPiamApproval?: boolean;
+      piamApprovalId?: string | null;
+      callbacks: {
+        verifyCfipreReadiness: () => Promise<{ ready: boolean; blockingReasons?: string[] }>;
+        verifyPiamApproval?: (approvalId: string) => Promise<{ valid: boolean; reason?: string }>;
+        provisionDatabaseResource: (spec: {
+          databaseProvider: 'supabase_postgresql' | 'cloud_sql_postgresql' | 'customer_owned_postgresql';
+          databaseIsolationModel: string;
+          connectionBudget: number;
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ provisioned: boolean; provider: string; error?: string }>;
+        runPostgresMigrations: (spec: {
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ migrated: boolean; highestVersion: number; error?: string }>;
+        verifyTenantIsolation: (spec: {
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ isolated: boolean; error?: string }>;
+        verifyCentralStorage: (spec: {
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ ready: boolean; error?: string }>;
+        verifyCustomDomain: (spec: {
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ status: 'verified' | 'pending_manual_dns' | 'failed'; error?: string }>;
+        allocateCsTameQuotas: (spec: {
+          platformId: string;
+          tenantId: string;
+          applicationInstanceId: string;
+          serviceId: string;
+          capabilityId: string;
+          connectionBudget: number;
+        }) => Promise<{ allocated: boolean; enforcementKey: string; error?: string }>;
+        verifySiratAndHealth: (spec: {
+          tenantId: string;
+          applicationInstanceId: string;
+        }) => Promise<{ healthy: boolean; siratReady: boolean; adminInvitationAccepted: boolean; error?: string }>;
+        sendCmagNotification?: (event: {
+          eventType: string;
+          emailProvider: 'resend';
+          smsWhatsappProvider: 'sendchamp';
+          details: Record<string, unknown>;
+        }) => Promise<void>;
+      };
+    }
+  ): Promise<{
+    runId: string;
+    idempotencyKey: string;
+    lifecycleState: ProvisioningLifecycleState;
+    activationStatus: 'active' | 'admin_invitation_pending' | 'ready_for_activation' | 'failed_intervention_required';
+    databaseProvider: string;
+    csTameEnforcementKey: string | null;
+    verificationSummary: Record<string, boolean | string>;
+    messagingWarning: string | null;
+    failureReason: string | null;
+  }> {
+    if (!input.idempotencyKey?.trim()) {
+      throw new ProvisioningOrchestrationError('VALIDATION_FAILED', 'idempotencyKey is required.', 400);
+    }
+
+    // 1. Institutional verification gate
+    if (!['approved', 'approved_with_kyc_grace'].includes(input.institutionalVerificationStatus)) {
+      throw new ProvisioningOrchestrationError(
+        'FORBIDDEN',
+        'Institutional verification approval is required before provisioning.',
+        403
+      );
+    }
+
+    // 2. IIAPE profile approval & database policy invariant gate
+    if (input.iiapeProfile.lifecycleState !== 'admin_approved') {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        'An admin_approved IIAPE architecture profile is required before provisioning.',
+        409
+      );
+    }
+    if (
+      input.iiapeProfile.deploymentTarget === 'shared_application_infrastructure' &&
+      (input.iiapeProfile.databaseProvider === 'cloud_sql_postgresql' || input.iiapeProfile.createProject)
+    ) {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        'Shared school deployments must use Supabase PostgreSQL and must never create Cloud SQL or a separate GCP project.',
+        400
+      );
+    }
+
+    // 3. Immutable Commercial Entitlement & Payment gate
+    const ent = input.commercialEntitlement;
+    const validSettlement =
+      ent.settlementStatus === 'verified' ||
+      (ent.settlementStatus === 'zero_payment_authorized' && Boolean(ent.zeroPaymentAuthorizedBy));
+
+    if (
+      ent.customerId !== input.customerId ||
+      ent.onboardingApplicationId !== input.onboardingApplicationId ||
+      ent.iiapeProfileId !== input.iiapeProfile.id ||
+      ent.iiapeProfileVersion !== input.iiapeProfile.version ||
+      ent.compositionHash !== input.iiapeProfile.compositionHash ||
+      ent.agreementStatus !== 'accepted' ||
+      ent.entitlementStatus !== 'active' ||
+      !validSettlement
+    ) {
+      throw new ProvisioningOrchestrationError(
+        'FORBIDDEN',
+        'Commercial entitlement validation failed: agreement acceptance, verified settlement, customer/institution binding, IIAPE profile version, and feature composition hash must all match.',
+        402
+      );
+    }
+
+    // 4. CFIPRE readiness gate
+    const cfipre = await input.callbacks.verifyCfipreReadiness();
+    if (!cfipre.ready) {
+      throw new ProvisioningOrchestrationError(
+        'BLOCKED',
+        `CFIPRE readiness check failed: ${(cfipre.blockingReasons ?? []).join('; ') || 'not_ready'}`,
+        422
+      );
+    }
+
+    // 5. PIAM privileged approval gate
+    const requiresPiam = Boolean(
+      input.requiresPiamApproval ||
+      input.iiapeProfile.createProject ||
+      input.iiapeProfile.databaseProvider === 'cloud_sql_postgresql'
+    );
+    if (requiresPiam) {
+      if (!input.piamApprovalId?.trim()) {
+        throw new ProvisioningOrchestrationError(
+          'APPROVAL_REQUIRED',
+          'Privileged provisioning (dedicated Cloud SQL / GCP project / billing) requires an independent PIAM approval.',
+          403
+        );
+      }
+      if (input.callbacks.verifyPiamApproval) {
+        const piamRes = await input.callbacks.verifyPiamApproval(input.piamApprovalId.trim());
+        if (!piamRes.valid) {
+          throw new ProvisioningOrchestrationError(
+            'FORBIDDEN',
+            `PIAM approval verification failed: ${piamRes.reason || 'PIAM_INVALID'}`,
+            403
+          );
+        }
+      }
+    }
+
+    // 6. CS-IIME execution engine MUST be present (never simulate infrastructure!)
+    if (!this.csiimeEngine) {
+      throw new ProvisioningOrchestrationError(
+        'BLOCKED',
+        'CS_IIME_UNAVAILABLE: Infrastructure execution engine is not configured; refusing to simulate school provisioning.',
+        503
+      );
+    }
+
+    // Check idempotent existing run first
+    const existing = await withControlPlaneTransaction(this.pool, principal, async client => {
+      const res = await client.query<Record<string, any>>(
+        `SELECT * FROM production.feature_provisioning_runs
+         WHERE tenant_id = $1 AND idempotency_key = $2`,
+        [principal.tenantId, input.idempotencyKey]
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (existing && existing.lifecycle_state === 'ACTIVATE') {
+      const checks = (existing.verification_checks_json || {}) as Record<string, boolean | string>;
+      return {
+        runId: String(existing.id),
+        idempotencyKey: input.idempotencyKey,
+        lifecycleState: 'ACTIVATE',
+        activationStatus: checks.adminInvitationAccepted === true ? 'active' : 'admin_invitation_pending',
+        databaseProvider: String(existing.database_provider || input.iiapeProfile.databaseProvider),
+        csTameEnforcementKey: typeof checks.csTameEnforcementKey === 'string' ? checks.csTameEnforcementKey : null,
+        verificationSummary: checks,
+        messagingWarning: null,
+        failureReason: null
+      };
+    }
+
+    const runId = existing ? String(existing.id) : randomUUID();
+    const checks: Record<string, boolean | string> = {
+      institutionalVerification: true,
+      iiapeApproved: true,
+      commercialEntitlementVerified: true,
+      cfipreReady: true,
+      piamAuthorized: !requiresPiam || Boolean(input.piamApprovalId),
+      csiimeExecuted: false,
+      databaseProvisioned: false,
+      migrationsCompleted: false,
+      tenantIsolationVerified: false,
+      storageVerified: false,
+      domainStatus: 'pending',
+      csTameAllocated: false,
+      healthCheckPassed: false,
+      siratReady: false,
+      adminInvitationAccepted: false
+    };
+
+    const persistRunState = async (
+      lifecycleState: ProvisioningLifecycleState,
+      failureReason: string | null
+    ) => {
+      await withControlPlaneTransaction(this.pool, principal, async client => {
+        if (!existing) {
+          await client.query(
+            `INSERT INTO production.feature_provisioning_runs (
+               tenant_id, id, application_instance_id, school_id, idempotency_key,
+               requested_features, resolved_install_order, lifecycle_state,
+               requires_human_approval, approval_status, failure_reason, steps_json,
+               onboarding_application_id, iiape_profile_id, iiape_profile_version,
+               commercial_entitlement_id, payment_reference, database_provider,
+               database_isolation_model, canonical_composition_json, verification_checks_json,
+               created_by
+             ) VALUES (
+               $1, $2, $3, $4, $5,
+               $6::text[], $6::text[], $7,
+               $8, $9, $10, '[]'::jsonb,
+               $11, $12, $13,
+               $14, $15, $16,
+               $17, $18::jsonb, $19::jsonb,
+               $20
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+               lifecycle_state = EXCLUDED.lifecycle_state,
+               failure_reason = EXCLUDED.failure_reason,
+               verification_checks_json = EXCLUDED.verification_checks_json,
+               retry_count = production.feature_provisioning_runs.retry_count + 1,
+               updated_at = now()`,
+            [
+              principal.tenantId,
+              runId,
+              input.applicationInstanceId,
+              input.schoolId,
+              input.idempotencyKey,
+              input.requestedFeatures,
+              lifecycleState,
+              requiresPiam,
+              requiresPiam ? 'approved' : 'not_required',
+              failureReason,
+              input.onboardingApplicationId,
+              input.iiapeProfile.id,
+              input.iiapeProfile.version,
+              input.commercialEntitlement.id,
+              input.commercialEntitlement.paymentReference,
+              input.iiapeProfile.databaseProvider,
+              input.iiapeProfile.databaseIsolationModel,
+              JSON.stringify({ compositionHash: input.iiapeProfile.compositionHash, features: input.requestedFeatures }),
+              JSON.stringify(checks),
+              principal.userId ?? null
+            ]
+          );
+        } else {
+          await client.query(
+            `UPDATE production.feature_provisioning_runs
+             SET lifecycle_state = $3,
+                 failure_reason = $4,
+                 verification_checks_json = $5::jsonb,
+                 retry_count = retry_count + 1,
+                 updated_at = now()
+             WHERE tenant_id = $1 AND id = $2`,
+            [principal.tenantId, runId, lifecycleState, failureReason, JSON.stringify(checks)]
+          );
+        }
+      });
+    };
+
+    try {
+      // 7. Execute infrastructure plan via CS-IIME (strictly authoritative)
+      const planPrincipal = principal.role === 'super_admin' ? principal : undefined;
+      const actor = principal.email || principal.userId || 'feature-provisioning-orchestrator';
+      const csiimePlan = await this.csiimeEngine.planner.createPlan(
+        {
+          parentProvisioningRunId: runId,
+          tenantId: principal.tenantId,
+          applicationInstanceId: input.applicationInstanceId,
+          schoolId: input.schoolId,
+          projectId: this.defaultProjectId,
+          environment: this.env.NODE_ENV === 'production' ? 'production' : 'staging',
+          createdBy: actor,
+          steps: [
+            {
+              stepKey: 'provision_school_runtime',
+              provider: 'gcp',
+              resourceType: 'cloud_run_service',
+              resourceIdentifier: `cf-school-${input.applicationInstanceId.slice(0, 8)}`,
+              operation: 'configure',
+              dependsOn: [],
+              adapterOrScriptRef: `iiape:${input.iiapeProfile.id}@v${input.iiapeProfile.version}`,
+              requiredPermissions: ['csiime.execute'],
+              requiresHumanApproval: requiresPiam,
+              requiresPiam,
+              destructive: false,
+              expectedConfiguration: {
+                deploymentTarget: input.iiapeProfile.deploymentTarget,
+                databaseProvider: input.iiapeProfile.databaseProvider,
+                databaseIsolationModel: input.iiapeProfile.databaseIsolationModel
+              },
+              verificationProcedure: 'Verify school runtime configuration and placement.',
+              recoveryStrategy: 'Idempotent reconcile via CS-IIME.',
+              rollbackSupported: true
+            }
+          ]
+        },
+        planPrincipal
+      );
+      const { validation } = await this.csiimeEngine.planner.validatePlan(
+        csiimePlan.planId,
+        { authorizationId: null },
+        planPrincipal
+      );
+      if (!validation.valid) {
+        throw new Error(`CS_IIME_PLAN_VALIDATION_FAILED:${validation.errors.join('; ')}`);
+      }
+      await this.csiimeEngine.planner.approvePlan(
+        csiimePlan.planId,
+        actor,
+        { authorizationId: null },
+        planPrincipal
+      );
+      const csiimeExec = await this.csiimeEngine.executePlan(
+        {
+          planId: csiimePlan.planId,
+          idempotencyKey: `csiime:${input.idempotencyKey}`,
+          executionIdentity: this.defaultExecutionIdentity,
+          requestedBy: actor,
+          region: this.defaultRegion,
+          piamApprovalId: input.piamApprovalId ?? null,
+          dryRun: false
+        },
+        planPrincipal
+      );
+      if (csiimeExec.lifecycleStatus !== 'COMPLETED') {
+        throw new Error(`CS_IIME_EXECUTION_FAILED:${csiimeExec.lifecycleStatus}`);
+      }
+      checks.csiimeExecuted = true;
+
+      // 8. Database Provisioning (distinct from SQL migrations!)
+      const dbProv = await input.callbacks.provisionDatabaseResource({
+        databaseProvider: input.iiapeProfile.databaseProvider,
+        databaseIsolationModel: input.iiapeProfile.databaseIsolationModel,
+        connectionBudget: input.iiapeProfile.connectionBudget,
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      if (!dbProv.provisioned) {
+        throw new Error(`DATABASE_PROVISIONING_FAILED:${dbProv.error || 'unknown'}`);
+      }
+      checks.databaseProvisioned = true;
+
+      // 9. PostgreSQL Migration Engine execution (distinct from DB provisioning!)
+      const mig = await input.callbacks.runPostgresMigrations({
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      if (!mig.migrated) {
+        throw new Error(`POSTGRES_MIGRATION_FAILED:${mig.error || 'unknown'}`);
+      }
+      checks.migrationsCompleted = true;
+      checks.migrationVersion = String(mig.highestVersion);
+
+      // 10. Tenant Isolation verification (RLS / boundary test)
+      const iso = await input.callbacks.verifyTenantIsolation({
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      if (!iso.isolated) {
+        throw new Error(`TENANT_ISOLATION_VERIFICATION_FAILED:${iso.error || 'isolation_breach'}`);
+      }
+      checks.tenantIsolationVerified = true;
+
+      // 11. Central Storage verification
+      const storage = await input.callbacks.verifyCentralStorage({
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      if (!storage.ready) {
+        throw new Error(`CENTRAL_STORAGE_VERIFICATION_FAILED:${storage.error || 'storage_unready'}`);
+      }
+      checks.storageVerified = true;
+
+      // 12. Custom Domain verification (manual DNS stays explicitly pending; failure blocks)
+      const domain = await input.callbacks.verifyCustomDomain({
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      checks.domainStatus = domain.status;
+      if (domain.status === 'failed') {
+        throw new Error(`CUSTOM_DOMAIN_VERIFICATION_FAILED:${domain.error || 'domain_invalid'}`);
+      }
+
+      // 13. CS-TAME 5-dimensional allocation & DB connection budget
+      const csTame = await input.callbacks.allocateCsTameQuotas({
+        platformId: 'curriculum_server',
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId,
+        serviceId: 'curriculum-flow-school',
+        capabilityId: 'school.instance.runtime',
+        connectionBudget: input.iiapeProfile.connectionBudget
+      });
+      if (!csTame.allocated) {
+        throw new Error(`CSTAME_ALLOCATION_FAILED:${csTame.error || 'allocation_denied'}`);
+      }
+      checks.csTameAllocated = true;
+      checks.csTameEnforcementKey = csTame.enforcementKey;
+
+      // 14. Independent Health & SIRAT Readiness verification
+      const health = await input.callbacks.verifySiratAndHealth({
+        tenantId: principal.tenantId,
+        applicationInstanceId: input.applicationInstanceId
+      });
+      checks.healthCheckPassed = health.healthy;
+      checks.siratReady = health.siratReady;
+      checks.adminInvitationAccepted = health.adminInvitationAccepted;
+      if (!health.healthy || !health.siratReady) {
+        throw new Error(`HEALTH_OR_SIRAT_CHECK_FAILED:${health.error || 'not_ready'}`);
+      }
+
+      await persistRunState('ACTIVATE', null);
+
+      // 15. CMAG notification (failures NEVER falsify valid provisioning state)
+      let messagingWarning: string | null = null;
+      if (input.callbacks.sendCmagNotification) {
+        try {
+          await input.callbacks.sendCmagNotification({
+            eventType: health.adminInvitationAccepted ? 'school_activated' : 'provisioning_ready',
+            emailProvider: 'resend',
+            smsWhatsappProvider: 'sendchamp',
+            details: {
+              runId,
+              tenantId: principal.tenantId,
+              applicationInstanceId: input.applicationInstanceId,
+              databaseProvider: input.iiapeProfile.databaseProvider
+            }
+          });
+        } catch (msgErr) {
+          messagingWarning = msgErr instanceof Error ? msgErr.message : 'CMAG_DELIVERY_DEFERRED';
+        }
+      }
+
+      const activationStatus =
+        domain.status === 'pending_manual_dns'
+          ? 'ready_for_activation'
+          : health.adminInvitationAccepted
+            ? 'active'
+            : 'admin_invitation_pending';
+
+      return {
+        runId,
+        idempotencyKey: input.idempotencyKey,
+        lifecycleState: 'ACTIVATE',
+        activationStatus,
+        databaseProvider: input.iiapeProfile.databaseProvider,
+        csTameEnforcementKey: csTame.enforcementKey,
+        verificationSummary: checks,
+        messagingWarning,
+        failureReason: null
+      };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'PROVISIONING_EXECUTION_FAILED';
+      await persistRunState('FAILED', reason);
+      return {
+        runId,
+        idempotencyKey: input.idempotencyKey,
+        lifecycleState: 'FAILED',
+        activationStatus: 'failed_intervention_required',
+        databaseProvider: input.iiapeProfile.databaseProvider,
+        csTameEnforcementKey: typeof checks.csTameEnforcementKey === 'string' ? checks.csTameEnforcementKey : null,
+        verificationSummary: checks,
+        messagingWarning: null,
+        failureReason: reason
+      };
+    }
   }
 }

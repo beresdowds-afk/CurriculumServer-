@@ -58,6 +58,7 @@ export interface SessionCreationOptions {
   mfaVerified?: boolean;
   ipAddress?: string;
   userAgent?: string;
+  applicationInstanceId?: string;
 }
 
 export interface RoleDefinitionRecord {
@@ -301,8 +302,11 @@ export class AuthorizationRepository implements AuthorizationSource {
       const session = await client.query(
         `SELECT 1 FROM production.user_sessions
          WHERE id = $1 AND tenant_id = $2 AND user_id = $3
-           AND revoked_at IS NULL AND expires_at > now()`,
-        [sessionId, tenant.tenantId, userId]
+           AND revoked_at IS NULL
+           AND expires_at > now()
+           AND (idle_expires_at IS NULL OR idle_expires_at > now())
+           AND ($4::uuid IS NULL OR application_instance_id IS NULL OR application_instance_id = $4::uuid)`,
+        [sessionId, tenant.tenantId, userId, tenant.applicationInstanceId ?? null]
       );
       if (session.rowCount !== 1) return { ok: false as const, reason: 'SESSION_REVOKED' as const };
 
@@ -387,16 +391,18 @@ export class AuthorizationRepository implements AuthorizationSource {
       if (membership.rowCount !== 1) throw new Error('MEMBERSHIP_INACTIVE');
 
       const authMethod = options.authMethod ?? 'password';
+      const instanceId = options.applicationInstanceId ?? tenant.applicationInstanceId ?? null;
       const hasRichOptions = options.authMethod !== undefined || options.mfaVerified !== undefined ||
-        options.ipAddress !== undefined || options.userAgent !== undefined;
+        options.ipAddress !== undefined || options.userAgent !== undefined || instanceId !== null;
       const result = hasRichOptions
         ? await client.query<{ id: string; expires_at: Date }>(
             `INSERT INTO production.user_sessions
-               (tenant_id, user_id, expires_at, auth_method, mfa_verified_at, ip_address, user_agent)
-             VALUES ($1, $2, now() + make_interval(secs => $3), $4, CASE WHEN $5 THEN now() ELSE NULL END, $6, $7)
+               (tenant_id, application_instance_id, user_id, expires_at, auth_method, mfa_verified_at, ip_address, user_agent)
+             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, CASE WHEN $6 THEN now() ELSE NULL END, $7, $8)
              RETURNING id, expires_at`,
             [
               tenant.tenantId,
+              instanceId,
               userId,
               ttlSeconds,
               authMethod,
@@ -431,6 +437,11 @@ export class AuthorizationRepository implements AuthorizationSource {
 
       await client.query(
         `UPDATE production.user_sessions SET revoked_at = now(), revoked_reason = $3
+         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [actor.tenantId, userId, reason]
+      );
+      await client.query(
+        `UPDATE production.session_refresh_tokens SET revoked_at = now(), revoked_reason = $3
          WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
         [actor.tenantId, userId, reason]
       );
@@ -479,6 +490,11 @@ export class AuthorizationRepository implements AuthorizationSource {
       );
       if (revoked.rowCount !== 1) throw new Error('SESSION_NOT_FOUND');
       await client.query(
+        `UPDATE production.session_refresh_tokens SET revoked_at = now(), revoked_reason = $3
+         WHERE session_id = $1 AND tenant_id = $2 AND revoked_at IS NULL`,
+        [sessionId, actor.tenantId, reason]
+      );
+      await client.query(
         `INSERT INTO production.audit_events (tenant_id, actor_subject, action, details)
          VALUES ($1, $2, 'session_revoked', $3::jsonb)`,
         [actor.tenantId, actor.userId, JSON.stringify({ sessionId, reason })]
@@ -509,6 +525,11 @@ export class AuthorizationRepository implements AuthorizationSource {
         [sessionId, actor.tenantId, reason.trim().slice(0, 200), !isOwnSession, actor.userId]
       );
       if (revoked.rowCount !== 1) throw new Error('SESSION_NOT_FOUND');
+      await client.query(
+        `UPDATE production.session_refresh_tokens SET revoked_at = now(), revoked_reason = $3
+         WHERE session_id = $1 AND tenant_id = $2 AND revoked_at IS NULL`,
+        [sessionId, actor.tenantId, reason.trim().slice(0, 200)]
+      );
       await client.query(
         `INSERT INTO production.audit_events (tenant_id, actor_subject, action, details)
          VALUES ($1, $2, 'session_revoked', $3::jsonb)`,
@@ -617,6 +638,11 @@ export class AuthorizationRepository implements AuthorizationSource {
         [actor.tenantId, userId, reason]
       );
       await client.query(
+        `UPDATE production.session_refresh_tokens SET revoked_at = now(), revoked_reason = $3
+         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [actor.tenantId, userId, reason]
+      );
+      await client.query(
         `INSERT INTO production.audit_events (tenant_id, actor_subject, action, details)
          VALUES ($1, $2, 'membership_revoked', $3::jsonb)`,
         [actor.tenantId, actor.userId, JSON.stringify({ userId, reason })]
@@ -709,6 +735,17 @@ export class AuthorizationRepository implements AuthorizationSource {
         [actor.tenantId, membership.rows[0].user_subject, roleCode, actor.userId]
       );
       if (assignment.rowCount !== 1) throw new Error('ROLE_ASSIGNMENT_NOT_FOUND');
+      const roleRevocationReason = `Role revoked (${roleCode}): ${reason.trim().slice(0, 140)}`;
+      await client.query(
+        `UPDATE production.user_sessions SET revoked_at = now(), revoked_reason = $3
+         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [actor.tenantId, userId, roleRevocationReason]
+      );
+      await client.query(
+        `UPDATE production.session_refresh_tokens SET revoked_at = now(), revoked_reason = $3
+         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [actor.tenantId, userId, roleRevocationReason]
+      );
       await client.query(
         `INSERT INTO production.audit_events (tenant_id, actor_subject, action, details)
          VALUES ($1, $2, 'membership_role_revoked', $3::jsonb)`,
@@ -848,6 +885,7 @@ export class AuthorizationRepository implements AuthorizationSource {
     actor: AuthorizedPrincipal,
     input: {
       schoolId: string;
+      applicationInstanceId?: string | null;
       fullName: string;
       email: string;
       intendedRoleCode: string;
@@ -867,6 +905,14 @@ export class AuthorizationRepository implements AuthorizationSource {
     }
     if (!SCHOOL_ROLE_SET.has(input.intendedRoleCode) || input.intendedRoleCode === PLATFORM_ADMIN_ROLE) {
       throw new Error('TENANT_ROLE_INVALID');
+    }
+    const applicationInstanceId = input.applicationInstanceId ?? actor.tenant.applicationInstanceId ?? null;
+    if (
+      actor.tenant.applicationInstanceId &&
+      applicationInstanceId &&
+      applicationInstanceId !== actor.tenant.applicationInstanceId
+    ) {
+      throw new Error('CROSS_INSTANCE_SESSION_DENIED');
     }
     const ttlHours = Math.min(168, Math.max(1, Math.floor(input.expiresInHours ?? 72)));
     const { token, tokenHash } = createInvitationToken();
@@ -905,15 +951,16 @@ export class AuthorizationRepository implements AuthorizationSource {
         created_at: Date;
       }>(
         `INSERT INTO production.member_invitations
-           (tenant_id, school_id, full_name, email, intended_role_code,
+           (tenant_id, school_id, application_instance_id, full_name, email, intended_role_code,
             department_id, staff_id, guardian_id, token_hash, expires_at, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING id, tenant_id, school_id, full_name, email, intended_role_code,
                    department_id, staff_id, guardian_id, status, expires_at,
                    accepted_at, revoked_at, created_at`,
         [
           actor.tenantId,
           input.schoolId,
+          applicationInstanceId,
           fullName,
           email,
           input.intendedRoleCode,
@@ -1036,7 +1083,8 @@ export class AuthorizationRepository implements AuthorizationSource {
 
   async acceptMemberInvitation(
     tokenHash: Buffer,
-    password: string
+    password: string,
+    options: { expectedApplicationInstanceId?: string } = {}
   ): Promise<{ tenantId: string; schoolId: string; userId: string; roleCode: string; email: string; fullName: string }> {
     const passwordHash = await hashPassword(password);
     return inTransaction(this.pool, async client => {
@@ -1045,6 +1093,7 @@ export class AuthorizationRepository implements AuthorizationSource {
         id: string;
         tenant_id: string;
         school_id: string;
+        application_instance_id: string | null;
         full_name: string;
         email: string;
         intended_role_code: string;
@@ -1053,7 +1102,7 @@ export class AuthorizationRepository implements AuthorizationSource {
         status: string;
         expires_at: Date;
       }>(
-        `SELECT id, tenant_id, school_id, full_name, email, intended_role_code,
+        `SELECT id, tenant_id, school_id, application_instance_id, full_name, email, intended_role_code,
                 staff_id, guardian_id, status, expires_at
          FROM production.member_invitations
          WHERE token_hash = $1`,
@@ -1064,7 +1113,7 @@ export class AuthorizationRepository implements AuthorizationSource {
 
       await setInvitationTenantContext(client, candidate.tenant_id, tokenHash);
       const locked = await client.query<typeof candidate>(
-        `SELECT id, tenant_id, school_id, full_name, email, intended_role_code,
+        `SELECT id, tenant_id, school_id, application_instance_id, full_name, email, intended_role_code,
                 staff_id, guardian_id, status, expires_at
          FROM production.member_invitations
          WHERE id = $1 AND token_hash = $2
@@ -1077,6 +1126,13 @@ export class AuthorizationRepository implements AuthorizationSource {
           !SCHOOL_ROLE_SET.has(invitation.intended_role_code) ||
           invitation.intended_role_code === PLATFORM_ADMIN_ROLE) {
         throw new Error('INVITATION_INVALID_OR_EXPIRED');
+      }
+      if (
+        options.expectedApplicationInstanceId &&
+        invitation.application_instance_id &&
+        invitation.application_instance_id !== options.expectedApplicationInstanceId
+      ) {
+        throw new Error('INVITATION_INSTANCE_MISMATCH');
       }
 
       const existingUser = await client.query<{ id: string; account_status: string }>(
@@ -1100,9 +1156,10 @@ export class AuthorizationRepository implements AuthorizationSource {
         userId = created.rows[0].id;
       }
 
-      const existingMembership = await client.query(
-        `SELECT 1 FROM production.memberships
-         WHERE tenant_id = $1 AND user_id = $2`,
+      const existingMembership = await client.query<{ status: string }>(
+        `SELECT status FROM production.memberships
+         WHERE tenant_id = $1 AND user_id = $2
+         FOR UPDATE`,
         [invitation.tenant_id, userId]
       );
       if (existingMembership.rowCount === 0) {
@@ -1111,6 +1168,19 @@ export class AuthorizationRepository implements AuthorizationSource {
            VALUES ($1, $2, $3, $4, 'active')`,
           [invitation.tenant_id, userId, userId, invitation.intended_role_code]
         );
+      } else {
+        const currentStatus = existingMembership.rows[0].status;
+        if (currentStatus === 'suspended' || currentStatus === 'revoked') {
+          throw new Error('MEMBERSHIP_BLOCKED');
+        }
+        if (currentStatus === 'invited' || currentStatus === 'pending_verification') {
+          await client.query(
+            `UPDATE production.memberships
+             SET status = 'active', role = $3, status_changed_at = now()
+             WHERE tenant_id = $1 AND user_id = $2`,
+            [invitation.tenant_id, userId, invitation.intended_role_code]
+          );
+        }
       }
       await client.query(
         `INSERT INTO production.membership_role_assignments
@@ -1355,7 +1425,7 @@ export class AuthorizationRepository implements AuthorizationSource {
     challengeToken: string,
     code: string,
     ttlSeconds: number,
-    meta: { ipAddress?: string; userAgent?: string } = {}
+    meta: { ipAddress?: string; userAgent?: string; applicationInstanceId?: string } = {}
   ): Promise<{
     sessionId: string;
     expiresAt: Date;
@@ -1435,10 +1505,17 @@ export class AuthorizationRepository implements AuthorizationSource {
       );
       const session = await client.query<{ id: string; expires_at: Date }>(
         `INSERT INTO production.user_sessions
-           (tenant_id, user_id, expires_at, auth_method, mfa_verified_at, ip_address, user_agent)
-         VALUES ($1, $2, now() + make_interval(secs => $3), 'mfa_verified', now(), $4, $5)
+           (tenant_id, application_instance_id, user_id, expires_at, auth_method, mfa_verified_at, ip_address, user_agent)
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4), 'mfa_verified', now(), $5, $6)
          RETURNING id, expires_at`,
-        [tenantId, row.user_id, ttlSeconds, meta.ipAddress?.slice(0, 120) ?? null, meta.userAgent?.slice(0, 255) ?? null]
+        [
+          tenantId,
+          meta.applicationInstanceId ?? null,
+          row.user_id,
+          ttlSeconds,
+          meta.ipAddress?.slice(0, 120) ?? null,
+          meta.userAgent?.slice(0, 255) ?? null
+        ]
       );
       return {
         sessionId: session.rows[0].id,
@@ -1619,19 +1696,53 @@ export class AuthorizationRepository implements AuthorizationSource {
     }
 
     return withTenantTransaction(this.pool, tenantPrincipal, async client => {
+      // Enforce SIRAT school_auth_configurations when provisioned for this tenant
+      const siratCfg = await client.query<{
+        application_instance_id: string;
+        google_sso_enabled: boolean;
+        allowed_redirect_uris: string[];
+      }>(
+        `SELECT application_instance_id, google_sso_enabled, allowed_redirect_uris
+         FROM production.school_auth_configurations
+         WHERE tenant_id = $1
+         LIMIT 1`,
+        [input.tenantId]
+      );
+      const cfg = siratCfg.rows[0];
+      if (cfg) {
+        if (!cfg.google_sso_enabled) {
+          throw new Error('GOOGLE_SSO_DISABLED');
+        }
+        if (
+          Array.isArray(cfg.allowed_redirect_uris) &&
+          cfg.allowed_redirect_uris.length > 0 &&
+          !cfg.allowed_redirect_uris.includes(stateRecord.redirectUri)
+        ) {
+          throw new Error('OIDC_REDIRECT_URI_NOT_ALLOWED');
+        }
+      }
+
+      // SIRAT invariant: NEVER auto-match a Google identity by email alone.
+      // Require an explicit active link in production.user_external_identities.
       const account = await client.query<{
         user_id: string;
         email: string;
         full_name: string;
         role: string;
         school_name: string;
+        application_instance_id: string | null;
       }>(
-        `SELECT u.id AS user_id, u.email, u.full_name, m.role, org.name AS school_name
-         FROM production.users u
-         JOIN production.memberships m ON m.user_id = u.id
+        `SELECT u.id AS user_id, u.email, u.full_name, m.role, org.name AS school_name,
+                uei.application_instance_id
+         FROM production.user_external_identities uei
+         JOIN production.users u ON u.id = uei.user_id
+         JOIN production.memberships m ON m.tenant_id = uei.tenant_id AND m.user_id = u.id
          JOIN production.tenants t ON t.id = m.tenant_id
          JOIN production.organizations org ON org.tenant_id = t.id
-         WHERE m.tenant_id = $1 AND lower(u.email) = lower($2)
+         WHERE uei.tenant_id = $1
+           AND uei.provider = 'google'
+           AND uei.link_status = 'active'
+           AND lower(uei.provider_email) = lower($2)
            AND u.account_status = 'active'
            AND m.status = 'active' AND m.revoked_at IS NULL
            AND t.status = 'approved'
@@ -1639,14 +1750,15 @@ export class AuthorizationRepository implements AuthorizationSource {
         [input.tenantId, verified.email]
       );
       const row = account.rows[0];
-      if (!row) throw new Error('MEMBERSHIP_INACTIVE');
+      if (!row) throw new Error('GOOGLE_IDENTITY_NOT_LINKED');
       const session = await client.query<{ id: string; expires_at: Date }>(
         `INSERT INTO production.user_sessions
-           (tenant_id, user_id, expires_at, auth_method, ip_address, user_agent)
-         VALUES ($1, $2, now() + make_interval(secs => $3), 'google_oidc', $4, $5)
+           (tenant_id, application_instance_id, user_id, expires_at, auth_method, ip_address, user_agent)
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4), 'google_oidc', $5, $6)
          RETURNING id, expires_at`,
         [
           input.tenantId,
+          row.application_instance_id ?? cfg?.application_instance_id ?? null,
           row.user_id,
           ttlSeconds,
           input.ipAddress?.slice(0, 120) ?? null,

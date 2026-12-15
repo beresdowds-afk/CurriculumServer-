@@ -120,19 +120,28 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     setTenantId(pendingTenant);
     setLoading(true);
     setError('');
-    unifiedApiClient.completeGoogleOidcSignIn({
-      tenantId: pendingTenant,
-      state,
-      code,
-      redirectUri: pendingRedirect
-    })
+    const completePromise = applicationInstanceId
+      ? unifiedApiClient.completeInstanceGoogleSso({
+          tenantId: pendingTenant,
+          applicationInstanceId,
+          state,
+          code,
+          redirectUri: pendingRedirect
+        })
+      : unifiedApiClient.completeGoogleOidcSignIn({
+          tenantId: pendingTenant,
+          state,
+          code,
+          redirectUri: pendingRedirect
+        });
+    completePromise
       .then(() => unifiedApiClient.getMySchool())
       .then(currentSchool => setSchool(currentSchool))
       .catch((requestError) => {
         setError((requestError as { error?: string })?.error || 'Google sign-in could not be completed.');
       })
       .finally(() => setLoading(false));
-  }, [initialTenantId]);
+  }, [initialTenantId, applicationInstanceId]);
 
   const activate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -164,7 +173,11 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     }
     setLoading(true);
     try {
-      const result = await unifiedApiClient.acceptMemberInvitation(invitationToken || '', password);
+      const result = await unifiedApiClient.acceptMemberInvitation(
+        invitationToken || '',
+        password,
+        applicationInstanceId || undefined
+      );
       setTenantId(result.tenantId);
       setEmail(result.email);
       setActivationComplete(true);
@@ -183,7 +196,12 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     setError('');
     setLoading(true);
     try {
-      const response = await unifiedApiClient.loginSchoolAdministrator(tenantId, email, password);
+      const response = await unifiedApiClient.loginSchoolAdministrator(
+        tenantId,
+        email,
+        password,
+        applicationInstanceId || undefined
+      );
       if ('mfaRequired' in response && response.mfaRequired) {
         setMfaChallenge(response);
         setPassword('');
@@ -207,6 +225,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     try {
       await unifiedApiClient.verifySchoolMfaLogin({
         tenantId: mfaChallenge.tenantId,
+        applicationInstanceId: applicationInstanceId || undefined,
         challengeId: mfaChallenge.challengeId,
         challengeToken: mfaChallenge.challengeToken,
         code: mfaCode.trim()
@@ -237,7 +256,14 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       } catch {
         // sessionStorage may be unavailable in restricted browser contexts; proceed with OIDC redirect
       }
-      const oidc = await unifiedApiClient.startGoogleOidcSignIn(tenantId.trim(), redirectUri);
+      const oidc = applicationInstanceId
+        ? await unifiedApiClient.startInstanceGoogleSso({
+            tenantId: tenantId.trim(),
+            applicationInstanceId,
+            redirectUri,
+            intent: 'login'
+          })
+        : await unifiedApiClient.startGoogleOidcSignIn(tenantId.trim(), redirectUri);
       window.location.assign(oidc.authorizationUrl);
     } catch (requestError) {
       setError((requestError as { error?: string })?.error || 'Google sign-in could not be started for this tenant.');

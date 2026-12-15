@@ -26,8 +26,12 @@ export interface InstanceArchitectureProfile {
   parentFolderId?: string;
   architectureProfileName: string;
   databaseStrategy: 'shared_schema_multitenant' | 'dedicated_postgres_schema' | 'dedicated_cloud_sql_instance' | 'sovereign_spanner_cluster';
+  databaseProvider?: 'supabase_postgresql' | 'cloud_sql_postgresql' | 'customer_owned_postgresql';
+  databaseIsolationModel?: 'shared_database_rls' | 'dedicated_schema_isolated' | 'dedicated_database' | 'dedicated_cloud_sql_instance' | 'customer_owned_database';
+  connectionBudget?: number;
+  compositionHash?: string;
   storageStrategy: 'shared_bucket_partition' | 'dedicated_regional_bucket' | 'encrypted_customer_managed_bucket';
-  authModel: 'unified_iam_jwt' | 'oauth_sso_federation' | 'sovereign_keycloak_idp';
+  authModel: 'unified_iam_jwt' | 'oauth_sso_federation' | 'sovereign_keycloak_idp' | 'sirat_school_instance_v1';
   domainStrategy: 'subdomain_multitenant' | 'custom_sch_ng_domain' | 'fully_sovereign_custom_tld';
   resourceAllocation: {
     cpu: string;

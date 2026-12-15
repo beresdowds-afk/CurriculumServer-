@@ -32,7 +32,14 @@ export interface InterSchoolTransferApplication {
   reviewerNotes?: string;
 }
 
+/**
+ * @deprecated RETIRED — Curriculum Server does NOT handle interschool student transfers.
+ * Student school lifecycles end strictly via (Route A) full school cycle completion or
+ * (Route B) Principal-approved official transcript (server/students/studentTranscriptService.ts).
+ * Retained unmounted solely for legacy WP5 filesystem-persistence guard unit tests.
+ */
 export class InterSchoolTransferManager {
+  public static readonly RETIRED_PRODUCT_BOUNDARY = 'INTERSCHOOL_TRANSFER_NOT_SUPPORTED';
   private static instance: InterSchoolTransferManager;
   private readonly transferDir: string;
   private readonly transferStoreFile: string;

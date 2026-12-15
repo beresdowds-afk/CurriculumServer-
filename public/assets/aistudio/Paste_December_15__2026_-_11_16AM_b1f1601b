@@ -1,0 +1,1424 @@
+CURRICULUM SERVER
+
+FOUR-UNIT IMPLEMENTATION PROGRAMME
+
+Unified Customer Onboarding, Automated School Instance Provisioning and Production Platform Integration
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Primary branch for investigation: "main"
+Implementation approach: Four sequential units, each completed and verified before the next begins.
+
+---
+
+GOVERNING INSTRUCTIONS FOR ALL FOUR UNITS
+
+You are working on the existing Curriculum Server platform. Your responsibility is to consolidate, integrate, complete and production-harden its existing architecture into one coherent automated school-instance provisioning and management platform.
+
+This is not a greenfield development exercise.
+
+A. Mandatory engineering rules
+
+1. Investigate the existing repository before changing code.
+2. Reconcile repository evidence with the architectural decisions and inventory in this programme.
+3. Do not assume that an engine is production-ready merely because its directory, class, interface or documentation exists.
+4. Distinguish clearly between:
+   - Implemented and integrated.
+   - Implemented but disconnected.
+   - Partially implemented.
+   - Legacy or superseded.
+   - Documented but not implemented.
+   - Implemented but not production-qualified.
+5. Reuse existing engines, services, repositories, adapters, APIs, migrations and components wherever appropriate.
+6. Do not introduce duplicate or competing orchestrators, migration engines, traffic-governance authorities, billing systems, authentication systems or infrastructure execution engines.
+7. Preserve established ownership boundaries between specialist engines.
+8. Preserve existing working infrastructure and configurations. Do not replace a provider or runtime identity without evidence and an approved migration plan.
+9. Work on a dedicated feature branch. Do not commit directly to "main" or merge without approval.
+10. Do not deploy to production, modify live GCP resources, change IAM permissions, create infrastructure, alter production secrets or execute destructive database operations without explicit approval.
+11. Use Cloud Build as the authoritative build, validation, infrastructure provisioning and deployment automation/control plane. GitHub remains the source repository and may initiate source-change events. Do not introduce GitHub Actions as a competing production deployment authority.
+12. Preserve Supabase as the default central PostgreSQL provider for shared deployments. Cloud SQL is an alternative for approved dedicated or standalone deployments.
+13. Resend must remain the email provider. Sendchamp remains available through CMAG for SMS and WhatsApp.
+14. Every important business and provisioning operation must be durable, auditable, idempotent and recoverable.
+15. Do not claim production readiness based only on successful compilation or unit tests.
+
+B. Authoritative engine ownership
+
+Use the following ownership model as the governing architecture. Verify each implementation and its actual integration before relying on it.
+
+Engine / service| Authoritative responsibility
+Central IAM| Platform identity, customer authentication, ownership and platform-level authorization
+SIRAT| School-instance authentication and authorization
+Institutional Verification Engine| Institutional and representative verification
+IIAPE| Intelligent Instance Architecture and Provisioning Engine; evaluates and versions instance architecture
+Canonical 15-Feature Manifest| Canonical school feature definitions and identifiers
+Provisioning Composition Engine| Converts selected suites/features into a valid deployment composition
+CFIPRE| Curriculum Feature Intelligence and Provisioning Readiness Engine; determines feature requirements, readiness and configuration
+Provisioning Readiness Engine| Supports provisioning validation and readiness assessment; must not become a competing CFIPRE authority
+FeatureProvisioningOrchestrator| Primary feature-provisioning lifecycle coordinator
+CIPA| Curriculum Infrastructure Provisioning Agent; assists with provisioning intelligence and natural-language workflows within approved boundaries
+PIAM| Privileged Infrastructure Authorisation Manager; governs privileged approvals
+CS-IIME| Infrastructure discovery, planning, authorization governance and infrastructure execution
+PostgreSQL Migration Engine| Authoritative SQL migration execution
+CFIPRE Migration Orchestration Service| Coordinates applicable CFIPRE migration activities without duplicating the migration executor
+CS-TAME| Platform-wide traffic allocation, management, fairness and enforcement
+CS-SCME| Central Secrets and Credentials Management Engine, distinct from CS-IIME and the PostgreSQL Migration Engine
+CMAG| Central Messaging Gateway
+Central Storage| Authoritative tenant-aware storage service
+Payment and Billing Services| Commercial agreements, payment verification, entitlements and billing
+Custom Domain Service| Domain verification, routing and lifecycle
+Disaster Recovery Engine| Backup, recovery and resilience
+Production Hardening Engine| Production-readiness controls and operational hardening
+
+Important: FeatureProvisioningOrchestrator remains the primary feature-provisioning orchestrator. Do not create a new universal orchestrator to compete with it. If a higher-level coordination boundary is required, first establish whether an existing platform-level controller or service already fulfils that responsibility. Any proposed addition must be justified by an identified integration gap and must delegate to existing specialist authorities.
+
+C. Global commercial and infrastructure rules
+
+- A school must not become active merely because its registration record exists.
+- Institutional verification, approved commercial terms, verified payment or an authorized zero-payment arrangement, infrastructure readiness, feature readiness and activation checks must be enforced.
+- The approved IIAPE profile version must be linked to the commercial agreement, payment entitlement and provisioning run.
+- A change to selected features or architecture after commercial acceptance must trigger the appropriate revision and approval process.
+- Do not create Cloud SQL for a deployment assigned to Supabase.
+- Do not create a separate GCP project for a shared school instance.
+- Standalone or customer-owned GCP project provisioning must follow the approved architecture and human-approval governance.
+- The six-month grace period for individual representative KYC after institutional onboarding approval must be preserved. It must not unnecessarily block ordinary school operations.
+- No customer-facing process may expose service credentials, database credentials, provider secrets, private keys or infrastructure execution privileges.
+
+---
+
+UNIT 1 — ARCHITECTURE RECONCILIATION, AUTHENTICATION AND CUSTOMER ONBOARDING FOUNDATION
+
+Objective
+
+Establish one authoritative customer-entry and onboarding architecture, reconcile the existing engines and services, and implement the foundations required for a customer to authenticate, register an institution and configure a proposed school instance securely.
+
+This unit must prevent the subsequent units from building on duplicate or disconnected components.
+
+1.1 Repository-wide architecture investigation
+
+Begin with a read-only investigation of the current "main" branch.
+
+Inspect, at minimum, the following inventory.
+
+Core provisioning and intelligence
+
+- "server/cfipre/"
+- "server/cfipre/canonical15FeatureManifest.ts"
+- "server/cfipre/provisioningEngine.ts"
+- "server/cfipre/readinessAndConfigService.ts"
+- "server/cfipre/migrationOrchestrationService.ts"
+- "server/cfipre/scriptExecutionRegistry.ts"
+- "server/features/provisioningReadinessEngine.ts"
+- "server/features/provisioningOrchestrator.ts"
+- "src/data/provisioningCompositionEngine.ts"
+- "src/services/iiapEngineService.ts"
+- "server/cipaAgentService.ts"
+- "server/gcpProvisioningEngine.ts"
+- "server/piamVerificationAdapter.ts"
+
+Infrastructure execution
+
+Inspect the complete "server/csiime/" directory, including:
+
+- Execution engine.
+- Execution planner.
+- Discovery service.
+- Execution policy engine.
+- Authorization governance.
+- Provider adapter registry.
+- Operation adapters.
+- Capacity and placement engine.
+- Infrastructure requirements contract.
+- Ledger repository.
+- GitHub Actions execution adapter.
+
+Determine which adapters and execution paths are actually active. The presence of a GitHub Actions adapter must not cause GitHub Actions to become the production deployment authority.
+
+Database and migration architecture
+
+Inspect:
+
+- "server/db/"
+- "server/db/migrations.ts"
+- All database adapters.
+- Supabase PostgreSQL adapter.
+- Cloud SQL PostgreSQL adapter.
+- Standard PostgreSQL adapter.
+- Database provisioning and configuration services.
+- Schema migration and migration orchestration services.
+- Database connection and tenant-isolation controls.
+
+Traffic governance
+
+Inspect the complete "server/cstame/" directory, including:
+
+- "trafficGovernanceManager.ts"
+- "policyEngine.ts"
+- "distributedCoordinator.ts"
+- "applicationRouter.ts"
+- "workloadScheduler.ts"
+- "noisyNeighbourEngine.ts"
+- "trafficIntelligence.ts"
+- "repository.ts"
+- "cloudSqlTelemetry.ts"
+- "billingIntegration.ts"
+- "config.ts"
+- "requestPathMiddleware.ts"
+
+Do not treat CS-TAME as an optional rate limiter. It is a central platform governance and enforcement engine. Establish its current integration points and gaps.
+
+Other functional services
+
+Inspect the actual implementation and integration status of:
+
+- Central IAM.
+- SIRAT.
+- Central ownership assertion and ownership services.
+- Institutional verification.
+- School administration.
+- Student lifecycle.
+- HR management and CF-HR.
+- Central AI Gateway and AI usage metering.
+- CMAG.
+- Payment provider provisioning.
+- Central Storage.
+- Custom Domain Service.
+- Disaster Recovery.
+- Production Hardening.
+- NERDC Update Manager.
+- Backup Packaging Engine.
+- Homepage Engine Manager.
+
+Orchestrator and controller inventory
+
+Reconcile the following:
+
+1. FeatureProvisioningOrchestrator.
+2. CFIPRE Provisioning Engine.
+3. CIPA.
+4. IIAPE.
+5. CFIPRE Migration Orchestration Service.
+6. GCPProvisioningOrchestrationEngine.
+7. CS-IIME.
+8. CS-TAME.
+9. SchoolProvisioningRepository.
+10. Legacy TenantProvisioningEngine.
+11. Documented "curriculum-provisioning-orchestrator" Cloud Workflows concept.
+12. Previously designed Provisioning Controller.
+13. Provisioning Agent Runtime.
+14. Project Factory.
+15. Infrastructure Deployer.
+16. Domain Manager.
+17. Payment Provider Provisioner.
+
+Classify each by actual repository implementation, integration, authority, limitations and production qualification.
+
+Historical concepts such as Central Engine Orchestrator, CFIE and domain-specific orchestrators must not automatically become new implementations.
+
+1.2 Produce an authoritative architecture reconciliation
+
+Before implementation, produce:
+
+- A complete engine and orchestrator inventory.
+- An ownership and dependency map.
+- A current-state onboarding and provisioning sequence.
+- A list of disconnected or competing components.
+- A list of missing integration contracts.
+- A migration and deprecation plan for legacy paths.
+- A target-state architecture showing how the existing specialist engines cooperate.
+
+Use the supplied engine inventory as a discovery guide, not as proof that every component is fully operational.
+
+Do not proceed to implementation until the architecture findings identify the authoritative components and the intended integration boundaries.
+
+1.3 Establish the authoritative public entry points
+
+The public platform must have two distinct entry points.
+
+Curriculum Server
+
+- Authoritative component: "src/components/CurriculumServerPublicHome.tsx"
+- Application entry: "apps/curriculum-server/src/App.tsx"
+- Public domain: "curriculumserver.com.ng"
+
+This is the corporate platform homepage and customer entry point for Curriculum Server.
+
+Curriculum Flow
+
+- Authoritative component: "src/components/CurriculumFlowPublicHome.tsx"
+- Application entry: "apps/curriculum-flow/src/App.tsx"
+- Public domain: "curriculumflow.com.ng"
+
+This is the provisioning and configuration experience.
+
+Maintain clear cross-navigation between the two platforms.
+
+School-instance domains and subdomains must route to the relevant school application, not to either corporate landing page.
+
+Investigate the previous landing-page components:
+
+- "CurriculumServerLandingPage.tsx"
+- "CurriculumServerPublicHero.tsx"
+
+Retire them only after confirming their dependencies and migrating useful, verified capabilities into the authoritative homepage.
+
+Preserve useful existing assets and functionality such as:
+
+- Product demonstration video.
+- Dashboard preview.
+- Capacity calculator.
+- Accurate customer journey explanation.
+- Useful educational resources.
+
+Do not migrate duplicate pricing, inaccurate infrastructure claims, simulated activation or browser-generated tenant records.
+
+1.4 Consolidate customer authentication
+
+Establish one customer-facing authentication path through Central IAM.
+
+Requirements:
+
+1. Support Google authentication.
+2. Support Firebase authentication where the existing architecture permits it.
+3. Resolve authenticated identities to one canonical Central IAM customer identity.
+4. Maintain institutional ownership and authorized representative relationships.
+5. Support authentication continuity between Curriculum Server and Curriculum Flow.
+6. Distinguish customer authentication from platform administrator authentication.
+7. Preserve school-instance authentication through SIRAT.
+8. Prevent platform administrator credentials from being required for ordinary customer registration.
+
+Investigate the existing Google SSO, Firebase adapters, authentication routes, token verification and identity-linking services.
+
+Do not treat an unconfigured or placeholder Firebase adapter as a working authentication provider.
+
+Do not expose school-instance authentication as a substitute for Central IAM.
+
+1.5 Restore one authoritative customer onboarding wizard
+
+Investigate:
+
+- "src/components/SchoolRegistrationWizard.tsx"
+- "src/components/UniversalCustomerOnboardingWizard.tsx"
+- "src/components/ProvisionSchoolModal.tsx"
+- Existing customer onboarding APIs and services.
+
+The active customer journey must be one coherent experience.
+
+Reuse the useful stages of the Universal Customer Onboarding Wizard inside the active customer-facing journey. Do not simply reactivate legacy APIs that remain protected by "requireSuperAdmin".
+
+The customer must be able to:
+
+1. Authenticate.
+2. Register the institution.
+3. Identify its authorized representative.
+4. Submit institutional information.
+5. Select the relevant application or school type.
+6. Select desired suites and individual features.
+7. Provide architecture and deployment requirements.
+8. Receive the IIAPE architecture assessment.
+9. Review the recommended configuration.
+10. Save and resume the onboarding process.
+
+The customer must be able to return to an incomplete onboarding application without losing submitted information.
+
+"ProvisionSchoolModal" remains an administrative tool unless investigation establishes a specific approved purpose for changing that boundary. Do not use its simulated browser-side provisioning behaviour as a production provisioning mechanism.
+
+1.6 Institutional verification foundation
+
+Integrate the existing institutional verification services:
+
+- InstitutionLegalVerificationService.
+- EducationalAuthorizationVerificationService.
+- RepresentativeIdentityVerificationService.
+- InstitutionVerificationOrchestrator.
+- InstitutionalCompliancePolicyService.
+- PremblyVerificationAdapter.
+- PostgresInstitutionalVerificationRepository.
+- VerificationAuditService.
+
+Establish durable verification records and clear approval states.
+
+The institution must satisfy its required verification gates before commercial acceptance and provisioning.
+
+Preserve the six-month grace period for individual representative KYC after institutional onboarding approval, subject to the existing approved compliance policy.
+
+Verification documents, decisions, evidence references and audit events must be securely stored.
+
+1.7 Unit 1 acceptance criteria
+
+Unit 1 is complete only when:
+
+- The architecture inventory and ownership map are documented.
+- The two authoritative public entry points are unambiguous.
+- Customer authentication is separated from platform administrator authentication.
+- Central IAM and SIRAT have distinct responsibilities.
+- The active customer onboarding journey is identified and consolidated.
+- Institutional verification is durably connected to onboarding.
+- IIAPE is identified as the architecture assessment authority.
+- Legacy and disconnected components have an explicit treatment plan.
+- The implementation is tested without breaking existing school-instance authentication or administrator workflows.
+
+Unit 1 handoff
+
+Produce a concise implementation report identifying:
+
+1. Files created or changed.
+2. Existing services reused.
+3. Legacy components retained or retired.
+4. Tests performed and results.
+5. Outstanding external dependencies.
+6. Any architectural decision requiring approval.
+
+Do not begin Unit 2 until Unit 1 passes its acceptance criteria.
+
+---
+
+UNIT 2 — IIAPE, SCHOOL CONFIGURATION, COMMERCIAL AGREEMENT, BILLING AND PAYMENT
+
+Objective
+
+Convert the authenticated customer onboarding process into a complete, durable and commercially valid school-instance configuration.
+
+At the end of this unit, the customer must have an approved and versioned school architecture profile, an agreed commercial configuration and a verifiable payment or authorized zero-payment entitlement.
+
+No infrastructure provisioning should begin merely because a customer has completed a form.
+
+2.1 Complete IIAPE integration
+
+Use the existing:
+
+- "src/services/iiapEngineService.ts"
+- "src/types/iiapEngine.ts"
+- "src/components/IIAPEControlPortal.tsx"
+- "docs/architecture/IIAPE_AND_ARCHITECTURE_PROFILES.md"
+
+IIAPE must remain the architecture evaluation and recommendation authority.
+
+It must evaluate and produce a versioned profile covering, as applicable:
+
+- Institution and ownership identity.
+- School type and application family.
+- Selected suites and individual features.
+- Deployment target.
+- Shared or dedicated architecture.
+- Database provider and isolation strategy.
+- Storage strategy.
+- Authentication requirements.
+- Domain and integration requirements.
+- CPU and memory allocation.
+- Instance capacity.
+- Security requirements.
+- Networking requirements.
+- Billing and operational requirements.
+- Recommendations, rationale and estimated resource requirements.
+
+The profile lifecycle must support the established states:
+
+"draft → system_recommended → customer_requested → admin_approved → provisioned"
+
+Use "revised" for material changes requiring a new version.
+
+Investigate whether the existing IIAPE implementation is in-memory or static. Replace non-durable profile persistence with an appropriate durable repository using existing database conventions.
+
+Do not introduce a second architecture evaluation engine.
+
+2.2 Feature selection and composition
+
+Use the canonical 15-feature manifest and existing Provisioning Composition Engine.
+
+The system must:
+
+1. Present the correct canonical suites and features.
+2. Identify dependencies between features.
+3. Resolve suite and individual feature overlaps.
+4. Prevent duplicate provisioning.
+5. Identify incompatible selections.
+6. Calculate the final deployment composition.
+7. Preserve the exact composition in the approved IIAPE profile.
+
+The composition engine must not be replaced by a second feature-selection or dependency engine.
+
+The resulting composition must be passed to CFIPRE and the FeatureProvisioningOrchestrator in subsequent provisioning stages.
+
+2.3 Commercial agreement and billing integration
+
+Investigate and reuse existing:
+
+- Commercial agreement repository.
+- Pricing and price-book services.
+- Billing services.
+- Payment services.
+- Payment Provider Provisioning.
+- Paystack and Flutterwave integrations.
+- Existing payment verification routes.
+- Invoice, receipt and entitlement services.
+
+Do not create another billing system.
+
+The customer must receive a transparent commercial proposal based on the exact approved IIAPE profile version.
+
+The proposal must identify:
+
+- Selected suites and features.
+- Deployment architecture.
+- Database and storage strategy.
+- Applicable setup charges.
+- Subscription or recurring charges.
+- Usage-based charges where applicable.
+- Currency.
+- Billing period.
+- Applicable taxes and terms.
+- Any approved discounts or zero-payment arrangements.
+
+Indicative or unapproved prices must not be represented as final approved prices.
+
+The customer must explicitly accept the applicable commercial agreement.
+
+2.4 Payment and entitlement enforcement
+
+Bind the following to the same immutable commercial transaction:
+
+- Customer and institution identity.
+- Approved IIAPE profile ID and version.
+- Feature composition.
+- Commercial agreement.
+- Invoice or payment reference.
+- Verified settlement status.
+- Entitlement.
+- Provisioning operation.
+
+Payment verification must be server-side and based on trusted provider verification, not a browser success message.
+
+A zero-payment arrangement must be explicitly authorized and recorded.
+
+The provisioning system must reject:
+
+- Unverified payment.
+- Expired payment.
+- Payment for a different profile version.
+- Payment for a different customer or institution.
+- A modified feature composition not covered by the agreement.
+- A commercial agreement that has not been accepted.
+- A profile that has not received the required approval.
+
+Investigate the actual status of provider initialization, verification, refunds and webhooks. Do not claim that a provider integration is production-ready when its transaction lifecycle is disabled or incomplete.
+
+2.5 Database architecture selection
+
+IIAPE and the database management architecture must agree on the database deployment model before provisioning.
+
+The governing policy is:
+
+Shared deployments: Supabase is the default central PostgreSQL provider.
+
+Dedicated or standalone deployments: Cloud SQL may be selected when the approved architecture requires it.
+
+The platform must distinguish:
+
+1. Shared database with tenant isolation.
+2. Separate schema or logical tenant isolation where supported by the approved design.
+3. Dedicated PostgreSQL database.
+4. Dedicated Cloud SQL instance.
+5. Customer-owned database infrastructure.
+
+Do not treat these as interchangeable deployment options.
+
+The architecture profile must identify:
+
+- Selected provider.
+- Database isolation model.
+- Tenant or instance identity.
+- Database allocation.
+- Migration strategy.
+- Connection and credential strategy.
+- Backup and recovery requirements.
+- Expected database connection budget.
+
+Never provision Cloud SQL for a school assigned to the shared Supabase architecture.
+
+2.6 CMAG commercial and onboarding notifications
+
+Use the existing Central Messaging Gateway.
+
+The customer should receive appropriate messages for:
+
+- Registration received.
+- Authentication and OTP.
+- Saved onboarding progress.
+- Verification requirements.
+- Verification results.
+- IIAPE recommendation.
+- Commercial proposal.
+- Agreement acceptance.
+- Invoice issuance.
+- Payment instructions.
+- Payment confirmation.
+- Provisioning readiness.
+
+Preserve the provider allocation:
+
+- Resend: email.
+- Sendchamp through CMAG: SMS and WhatsApp.
+
+Do not move email delivery to Sendchamp.
+
+Messaging must not be allowed to falsify, authorize or block the underlying commercial transaction.
+
+2.7 Unit 2 acceptance criteria
+
+Unit 2 is complete only when:
+
+- IIAPE profiles are durable and versioned.
+- Feature composition is canonical and dependency-aware.
+- The customer can review and approve an architecture recommendation.
+- The commercial agreement references the exact profile version.
+- Billing and payment records are linked to the correct customer and configuration.
+- Payment settlement or authorized zero-payment entitlement is independently verified.
+- Database provider selection follows the shared-versus-dedicated policy.
+- Customer notifications use CMAG, Sendchamp for SMS/WhatsApp and Resend for email.
+- Provisioning cannot start with an unapproved, unpaid or mismatched commercial configuration.
+
+Unit 2 handoff
+
+Produce:
+
+1. The final customer onboarding sequence.
+2. IIAPE profile and versioning implementation details.
+3. Commercial and payment state transitions.
+4. Database architecture selection contract.
+5. Tests proving that invalid payment or profile mismatches cannot initiate provisioning.
+6. Outstanding provider or compliance dependencies.
+
+Do not begin Unit 3 until Unit 2 passes its acceptance criteria.
+
+---
+
+UNIT 3 — AUTOMATED SCHOOL INSTANCE PROVISIONING, DATABASE MANAGEMENT, CS-SCME, CS-IIME AND CS-TAME
+
+Objective
+
+Integrate the approved customer configuration with the existing provisioning engines to deliver a real, verified, isolated and operational school instance.
+
+This unit is the core automation stage.
+
+It must establish one coordinated provisioning lifecycle without introducing a competing orchestrator.
+
+3.1 Establish the authoritative provisioning sequence
+
+Use the existing FeatureProvisioningOrchestrator as the primary feature-provisioning lifecycle coordinator.
+
+Its existing lifecycle includes:
+
+"DISCOVER → SELECT → COMPATIBILITY_CHECK → VALIDATE → PLAN → APPROVAL → PROVISION → MIGRATE → CONFIGURE → VERIFY → ACTIVATE"
+
+Integrate the customer onboarding and commercial lifecycle into this existing architecture.
+
+The intended sequence is:
+
+1. Central IAM authenticates the customer.
+2. Institutional verification establishes the institution's approval status.
+3. The customer completes the onboarding configuration.
+4. IIAPE produces the approved architecture profile.
+5. The customer accepts the commercial agreement.
+6. Payment or authorized zero-payment entitlement is verified.
+7. The Provisioning Composition Engine resolves the final feature composition.
+8. CFIPRE evaluates feature requirements and provisioning readiness.
+9. PIAM authorizes privileged operations where required.
+10. FeatureProvisioningOrchestrator creates and coordinates the durable provisioning run.
+11. SchoolProvisioningRepository persists and manages the school, tenant, application instance and related records.
+12. CS-IIME executes approved infrastructure operations.
+13. The database management and migration architecture provisions and verifies the database.
+14. Feature provisioning executes through the appropriate feature services.
+15. Central Storage and Custom Domain Service complete their approved operations.
+16. CS-TAME establishes and enforces the relevant traffic allocations.
+17. Independent health and readiness verification is performed.
+18. SIRAT and the school administrator invitation/activation process are completed.
+19. The school instance becomes active only after all mandatory gates pass.
+
+This is the target integration sequence. Adapt the actual implementation to existing repository contracts and document any necessary changes.
+
+3.2 Reconcile existing provisioning paths
+
+Inspect and integrate:
+
+- "server/features/provisioningOrchestrator.ts"
+- "server/features/provisioningReadinessRoutes.ts"
+- "server/features/provisioningReadinessEngine.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- "server/cipaAgentService.ts"
+- "server/csiime/"
+- "server/gcpProvisioningEngine.ts"
+- "src/services/tenantProvisioningEngine.ts"
+- Existing school registration and provisioning routes.
+
+The active registration path and feature-provisioning path must not remain disconnected.
+
+SchoolProvisioningRepository must continue to own its established persistence responsibilities. FeatureProvisioningOrchestrator must coordinate the lifecycle rather than duplicate school, tenant, invitation or commercial-agreement repositories.
+
+Treat TenantProvisioningEngine as legacy unless repository evidence establishes a current authoritative responsibility.
+
+Do not create another school provisioning repository or feature orchestrator.
+
+3.3 Repair actual orchestrator dependencies
+
+Investigate and resolve the known integration gaps.
+
+At minimum, establish:
+
+- A real CFIPRE readiness decision and handoff.
+- Durable IIAPE profile ID and approved version in the provisioning run.
+- Verified commercial entitlement and payment reference in the provisioning run.
+- A complete infrastructure requirements contract derived from the approved architecture.
+- Proper PIAM authorization integration.
+- A properly configured CS-IIME execution-engine dependency.
+- Provider-specific infrastructure plans.
+- Durable provisioning state and idempotency.
+- Independent verification of completed operations.
+- Retry, rollback and reconciliation behaviour.
+- Appropriate CMAG lifecycle events.
+
+The orchestrator must fail closed when a mandatory authority, approval or execution dependency is unavailable.
+
+Do not allow a null CS-IIME engine to be silently replaced by simulated execution.
+
+Do not treat a persisted provisioning record as proof that the school infrastructure exists.
+
+3.4 Database provisioning and management engine
+
+This is a mandatory part of Unit 3, not an optional future enhancement.
+
+Investigate and integrate the existing PostgreSQL Migration Engine, database adapters, database provisioning services and CFIPRE migration orchestration.
+
+Maintain distinct responsibilities:
+
+- IIAPE chooses the approved database architecture.
+- FeatureProvisioningOrchestrator coordinates the provisioning lifecycle.
+- CFIPRE determines relevant feature and readiness requirements.
+- CS-IIME executes approved infrastructure operations.
+- The database provisioning service provisions or configures the selected database resources.
+- PostgreSQL Migration Engine executes SQL migrations.
+- CFIPRE Migration Orchestration Service coordinates applicable migration workflows.
+- Database health and tenant-isolation verification determine whether the database is ready.
+
+Do not create another SQL migration runner.
+
+Required database capabilities
+
+Implement or complete the following using existing components:
+
+1. Provider selection and validation.
+2. Database or tenant allocation.
+3. Database/schema initialization where required.
+4. Tenant identity and isolation enforcement.
+5. Migration planning and execution.
+6. Migration version tracking.
+7. Idempotent migration behaviour.
+8. Migration failure handling and recovery.
+9. Database connection configuration.
+10. Secure credential retrieval.
+11. Connection pooling and connection-budget enforcement.
+12. Database health verification.
+13. Backup and recovery integration.
+14. Database audit records.
+15. Post-provisioning integrity checks.
+
+Supabase shared deployment
+
+- Preserve Supabase as the default shared provider.
+- Use the approved tenant-isolation architecture.
+- Enforce Row-Level Security and tenant-aware access controls.
+- Verify that school data cannot cross tenant boundaries.
+- Do not create a separate Supabase project for every shared school instance unless the approved architecture specifically requires it.
+
+Cloud SQL dedicated deployment
+
+- Use Cloud SQL only when the approved architecture requires a dedicated or standalone database.
+- Respect the approved GCP project, region, networking and identity configuration.
+- Use the existing VPC and Private Service Access where applicable.
+- Do not create new VPCs, database instances or other costly resources without approval.
+- Keep database provisioning separate from SQL migration execution.
+
+Database acceptance
+
+A database must not be declared ready merely because a connection succeeds.
+
+Verify:
+
+- Correct provider and instance.
+- Correct tenant or database allocation.
+- Correct migration version.
+- Correct schema.
+- Required indexes and constraints.
+- Required RLS policies and isolation.
+- Correct application connectivity.
+- Connection budget.
+- Backup/recovery configuration where required.
+- Independent readiness checks.
+
+3.5 CS-SCME — Central Secrets and Credentials Management Engine
+
+Integrate the existing or approved CS-SCME architecture as a distinct specialist authority.
+
+For this programme, CS-SCME means Central Secrets and Credentials Management Engine.
+
+It must not be confused with:
+
+- CS-IIME infrastructure execution.
+- PostgreSQL Migration Engine.
+- Database provisioning.
+- CMAG.
+- Central IAM.
+
+CS-SCME is responsible for the controlled lifecycle of platform secrets and credentials.
+
+Dedicated GCP infrastructure target
+
+The previously discussed dedicated deployment target is:
+
+- GCP project: "curious-subject-477114-e4"
+- Project number: "797788066041"
+- Region: "europe-west1"
+- Dedicated Cloud Run service: "curriculum-scme"
+- Dedicated runtime identity: "scme-runtime"
+- Initial service allocation: 1 vCPU and 1 GiB memory.
+- Internal ingress.
+- IAM-authenticated invocation.
+- Suggested scaling range: minimum 1, maximum 5, subject to cost and operational review.
+- Dedicated Artifact Registry repository: "curriculum-scme".
+- Dedicated KMS key ring and key.
+
+Reuse the approved existing:
+
+- Secret Manager.
+- PostgreSQL/control-plane infrastructure.
+- "curriculum-server-vpc".
+- Existing Private Service Access configuration where needed.
+
+Do not create a new VPC, Cloud SQL instance, audit database or runtime identity merely to implement CS-SCME.
+
+Security requirements
+
+- Use least-privilege secret-level access.
+- Restrict KMS permissions to the actual required operations.
+- Explicitly identify authorized callers.
+- Keep CS-SCME private and IAM-authenticated.
+- Do not grant project-wide Secret Manager administration to its runtime.
+- Do not expose secret values to frontend applications or school users.
+- Maintain auditable access and rotation records.
+- Do not use CS-SCME as an arbitrary command-execution service.
+- Do not replace existing runtime identities without evidence and approval.
+
+Cloud Build must own the service build and deployment process.
+
+Infrastructure approval gate: First produce the exact GCP resource plan, IAM principals, permissions, scope, costs and verification steps. Do not create or modify live GCP resources until explicitly approved.
+
+If repository evidence reveals that the established CS-SCME identifier has a different canonical meaning, stop and reconcile the naming with the existing architecture before implementing. Do not merge credential management with the schema migration engine.
+
+3.6 CS-IIME integration
+
+CS-IIME must remain the authoritative infrastructure discovery, planning, authorization-governance and execution engine.
+
+Use its existing modular architecture:
+
+- Execution Engine.
+- Execution Planner.
+- Discovery Service.
+- Execution Policy Engine.
+- Authorization Governance.
+- Provider Adapter Registry.
+- Operation Adapters.
+- Capacity and Placement Engine.
+- Infrastructure Requirements Contract.
+- Ledger Repository.
+
+Integrate provider-specific plans derived from the approved IIAPE profile.
+
+The execution system must support:
+
+- Immutable execution plans.
+- Idempotency.
+- Durable leases.
+- Auditable execution records.
+- Independent verification.
+- Reconciliation.
+- Retry and failure handling.
+- Approval enforcement.
+- Appropriate rollback or compensating operations.
+
+Do not create a second infrastructure executor or SQL migration runner.
+
+Cloud Run Jobs, Workflows, project creation and other infrastructure capabilities must be classified according to actual adapter availability. Do not claim that a documented interface proves live execution.
+
+3.7 CS-TAME — central traffic governance and enforcement
+
+Integrate CS-TAME as a platform-wide operational authority.
+
+Its full name is:
+
+Curriculum Server Traffic Allocation, Management and Enforcement Engine.
+
+Use the existing "server/cstame/" implementation.
+
+Do not reduce CS-TAME to a simple request rate limiter.
+
+Required enforcement identity
+
+Preserve the five-dimensional enforcement identity:
+
+"platform_id : tenant_id : application_instance_id : service_id : capability_id"
+
+All relevant traffic and resource allocations must be attributable to the correct platform, tenant, school application instance, service and capability.
+
+Required governance coverage
+
+Integrate CS-TAME with:
+
+- Platform-wide traffic allocation.
+- School traffic quotas.
+- Application-instance quotas.
+- Service and capability quotas.
+- Concurrent request limits.
+- Background-job scheduling.
+- Noisy-neighbour protection.
+- AI traffic allocation.
+- Database connection budgets.
+- Shared and dedicated deployments.
+- Usage and billing integration.
+- Traffic intelligence and forecasting.
+- Capacity-expansion recommendations.
+
+Required integration points
+
+1. Authenticate and resolve the tenant/application-instance context before enforcing tenant-specific allocations.
+2. Integrate request-path middleware into the relevant application and API request paths.
+3. Integrate AI Gateway authorization and usage metering with CS-TAME traffic allocation.
+4. Integrate database pools and connection budgets with CS-TAME governance.
+5. Integrate background jobs and asynchronous provisioning workloads with the workload scheduler.
+6. Integrate billing and usage records without duplicating billing authority.
+7. Ensure a school's traffic cannot consume another school's allocation.
+8. Ensure shared infrastructure protects every tenant from noisy neighbours.
+9. Support different policies for shared and dedicated deployments.
+10. Feed capacity forecasts and expansion recommendations to CS-IIME through an explicit, auditable contract.
+
+CS-TAME must not independently provision infrastructure. It recommends and governs capacity; CS-IIME remains responsible for approved infrastructure execution.
+
+Retire competing traffic authorities
+
+Investigate older independent rate limiters and quota implementations.
+
+Where they duplicate CS-TAME responsibilities, migrate their useful enforcement points into CS-TAME or make them controlled adapters.
+
+Do not leave multiple independent systems making conflicting quota, fairness or traffic-allocation decisions.
+
+Preserve the existing CS-TAME acceptance report as repository-level evidence only. Repeat relevant integration and regression tests. Do not infer live infrastructure acceptance from earlier test results.
+
+3.8 Storage, domains and application resources
+
+Integrate:
+
+- Central Storage.
+- Custom Domain Service.
+- Existing application deployment adapters.
+- Relevant networking and infrastructure services.
+
+The approved IIAPE profile must determine the applicable deployment and resource requirements.
+
+Verify storage isolation, domain ownership, DNS readiness, TLS readiness, routing and application health.
+
+A manual domain action must remain explicitly pending until independently verified.
+
+3.9 Provisioning state, recovery and notifications
+
+The full provisioning lifecycle must be durable.
+
+Support:
+
+- Unique provisioning-run IDs.
+- Idempotency keys.
+- Immutable approved configuration references.
+- Step-level status and audit records.
+- Retries with bounded backoff.
+- Failed-step diagnostics.
+- Safe resumption.
+- Rollback or compensating actions.
+- Reconciliation of incomplete operations.
+- Independent verification before activation.
+
+CMAG must send appropriate provisioning messages through:
+
+- Resend for email.
+- Sendchamp for SMS and WhatsApp.
+
+Messaging failures must not falsify provisioning state or prevent a valid operation from being recovered.
+
+3.10 Unit 3 acceptance criteria
+
+Unit 3 is complete only when:
+
+- The active customer journey invokes one coordinated provisioning lifecycle.
+- FeatureProvisioningOrchestrator is the primary feature-provisioning coordinator.
+- CFIPRE, PIAM and CS-IIME are connected through real contracts.
+- SchoolProvisioningRepository retains its persistence responsibilities without duplication.
+- The approved IIAPE profile and commercial entitlement are bound to the provisioning run.
+- Database provider selection follows the approved architecture.
+- Database provisioning and SQL migration responsibilities remain distinct.
+- Database readiness includes tenant-isolation verification.
+- CS-SCME has a reviewed dedicated infrastructure plan and its implementation is governed by explicit GCP approval.
+- CS-TAME is integrated into actual request, workload, AI and database resource paths.
+- Capacity recommendations can reach CS-IIME through an auditable process.
+- No competing orchestrator, migration runner or traffic-governance authority has been introduced.
+- A provisioning run cannot activate a school when mandatory infrastructure or verification dependencies fail.
+
+Unit 3 handoff
+
+Produce:
+
+1. An end-to-end provisioning sequence diagram.
+2. An engine-to-engine integration map.
+3. Database provider and migration lifecycle documentation.
+4. CS-SCME infrastructure and IAM plan.
+5. CS-TAME integration and enforcement map.
+6. Tests proving isolation, idempotency, failure handling and readiness enforcement.
+7. A clear list of live infrastructure operations still awaiting approval.
+
+Do not begin Unit 4 until Unit 3 passes its acceptance criteria.
+
+---
+
+UNIT 4 — SCHOOL INSTANCE ACTIVATION, FUNCTIONAL LIFECYCLES, LANDING-PAGE CONSOLIDATION AND PRODUCTION ACCEPTANCE
+
+Objective
+
+Complete the operational lifecycle after infrastructure provisioning, ensure the school receives a genuinely usable application, consolidate the public experience, and verify that the complete platform operates as one coherent system.
+
+This unit also establishes the correct boundaries for student and teacher lifecycles.
+
+4.1 School-instance activation
+
+A school instance must only become active after all required checks have passed.
+
+Verify:
+
+- Institution approval.
+- Customer and ownership identity.
+- Approved commercial agreement.
+- Verified payment or authorized zero-payment entitlement.
+- Approved IIAPE profile.
+- Correct feature composition.
+- Database readiness.
+- Database migration completion.
+- Tenant isolation.
+- Storage readiness.
+- Application deployment and health.
+- Domain and TLS readiness where applicable.
+- CS-TAME traffic allocation and enforcement configuration.
+- SIRAT authentication readiness.
+- Required administrator invitation and acceptance.
+- Independent application-level health checks.
+
+Distinguish between:
+
+- Registration received.
+- Configuration approved.
+- Provisioning in progress.
+- Infrastructure provisioned.
+- Ready for activation.
+- Administrator invitation pending.
+- Active.
+- Suspended.
+- Failed or requiring intervention.
+
+Do not equate a successful invitation with a fully operational school application.
+
+The school administrator must enter through the correct school-instance URL and authenticate through SIRAT.
+
+4.2 Student lifecycle — no interschool transfer
+
+Curriculum Server does not handle interschool student transfers.
+
+This is a mandatory product and architecture boundary.
+
+The student lifecycle within a school instance must support the applicable admission, enrolment, academic progression and completion processes, but it must not create or claim an interschool transfer workflow.
+
+The student's school lifecycle ends through either of two approved routes:
+
+Route A — Completion of the entire school cycle
+
+The student's lifecycle reaches completion when the student has completed the entire applicable school cycle in accordance with the school's academic and administrative requirements.
+
+The system must preserve:
+
+- Final student status.
+- Academic history.
+- Completion records.
+- Applicable results.
+- Graduation or completion approval records.
+- Relevant audit history.
+
+Route B — Principal-approved transcript
+
+A student who requires a transcript before completing the entire school cycle must be able to apply through either:
+
+1. The student's own authenticated school portal; or
+2. The portal of the student's associated parent or guardian, where the relationship and authority have been verified.
+
+The workflow must support:
+
+1. Transcript application.
+2. Verification of the student's identity and school records.
+3. Verification of the associated parent or guardian's authority where applicable.
+4. Application tracking.
+5. Review by the appropriate school authority.
+6. Principal approval or rejection.
+7. Generation of the approved transcript.
+8. Secure downloadable transcript delivery.
+9. Durable application and approval records.
+10. Audit of the complete process.
+
+The downloadable transcript must be generated only after principal approval.
+
+A parent or guardian must not be able to approve the transcript on behalf of the principal.
+
+The student lifecycle must not be closed merely because a transcript was requested. Closure must follow the appropriate approved school-record status.
+
+Explicit exclusion
+
+Do not implement:
+
+- Interschool transfer applications.
+- Transfer acceptance by another school.
+- Transfer-out/transfer-in coordination.
+- Cross-school student migration.
+- Automatic student movement between school instances.
+
+If a student leaves without completing the entire school cycle, the platform must preserve the school's approved records and transcript process without representing this as an interschool transfer.
+
+4.3 Teacher and staff lifecycle
+
+Use the existing HR Management Service and CF-HR capabilities.
+
+A teacher's lifecycle must support the applicable employment, assignment, attendance, performance, leave and administrative processes.
+
+The teacher's employment lifecycle ends through either:
+
+Route A — Resignation
+
+1. Teacher submits a resignation application through the appropriate authorized workflow.
+2. The school processes the application.
+3. Applicable notice, clearance, handover and outstanding administrative requirements are handled.
+4. The principal reviews the completed process.
+5. The principal approves or rejects the resignation.
+6. The approved outcome is recorded durably.
+7. The teacher's employment status is updated.
+8. Applicable school-instance access and responsibilities are updated in accordance with the approved effective date.
+9. Relevant records and audit history are retained.
+
+Route B — Retirement
+
+1. Retirement eligibility or the applicable retirement request is established.
+2. The required administrative process is completed.
+3. Applicable clearance, benefits and handover requirements are processed.
+4. The principal reviews the case.
+5. The principal approves or rejects the retirement.
+6. The approved outcome is recorded durably.
+7. Employment status and access are updated appropriately.
+8. Relevant records and audit history are retained.
+
+The principal is the required final school-level approval authority for both resignation and retirement, following due processing.
+
+Do not permit an ordinary HR record update to bypass the required approval workflow.
+
+Do not confuse employment termination, resignation and retirement with student lifecycle operations.
+
+4.4 School administration and functional suite integration
+
+Verify that the school instance receives the correct selected suites and features from the approved canonical composition.
+
+Use the existing feature-to-engine integration matrix and the canonical 15-feature manifest.
+
+Verify the relevant functional ownership across:
+
+- Administration.
+- Teaching and learning.
+- Assessment and examinations.
+- CBT and question-bank capabilities.
+- Accounts and billing.
+- Campus logistics.
+- Student administration.
+- HR and staff administration.
+- Central curriculum and textbook services.
+- AI services.
+- Messaging.
+- Storage.
+- Vehicle tracking where selected and available.
+
+Do not enable unselected features or expose capabilities not covered by the school's approved entitlement.
+
+Verify dependencies between suites and their underlying services.
+
+Do not create duplicate school-local copies of services that are intended to remain centrally managed.
+
+4.5 AI, curriculum and textbook services
+
+Integrate the existing Central AI Gateway, prompt orchestration, AI authentication and entitlement, usage metering, Central Curriculum and Central Textbooks services.
+
+Requirements:
+
+- AI access must be authenticated and entitlement-aware.
+- School and capability quotas must be enforced through CS-TAME.
+- AI consumption must be attributable to the correct tenant and capability.
+- Database and AI usage must respect the approved commercial configuration.
+- Textbook-grounded question generation must use the appropriate approved curriculum and textbook sources.
+- Generated assessments and marking schemes must preserve the applicable school and subject context.
+- Do not bypass the central AI gateway with independent ungoverned provider calls.
+
+4.6 Final landing-page consolidation
+
+Complete the separation and consolidation of the two corporate public experiences.
+
+Curriculum Server public homepage
+
+Retain:
+
+"src/components/CurriculumServerPublicHome.tsx"
+
+Mounted through:
+
+"apps/curriculum-server/src/App.tsx"
+
+Domain:
+
+"curriculumserver.com.ng"
+
+This is the authoritative corporate platform homepage.
+
+Curriculum Flow public homepage
+
+Retain:
+
+"src/components/CurriculumFlowPublicHome.tsx"
+
+Mounted through:
+
+"apps/curriculum-flow/src/App.tsx"
+
+Domain:
+
+"curriculumflow.com.ng"
+
+This is the authoritative customer configuration and provisioning experience.
+
+Previous landing-page components
+
+After dependency verification, retire:
+
+- "CurriculumServerLandingPage.tsx"
+- "CurriculumServerPublicHero.tsx"
+
+Migrate only useful and verified capabilities into the authoritative Curriculum Server homepage.
+
+Preserve the SchoolRegistrationWizard and its consolidated customer journey.
+
+Do not introduce a third corporate homepage or merge the two applications into one ambiguous landing page.
+
+School-instance homepage
+
+Preserve the shared school-instance homepage architecture using:
+
+- "InstanceHomepageContainer.tsx"
+- "InstanceBrandedHomepage.tsx"
+- Existing domain routing.
+- Existing Curriculum Flow bootstrap and preview handoff.
+
+The school-instance homepage must be tenant-aware and branded for the correct school.
+
+School subdomains and custom domains must not display the corporate Curriculum Server or Curriculum Flow homepages.
+
+4.7 CMAG and operational communications
+
+Complete the operational messaging lifecycle through CMAG.
+
+Required customer and school notifications include:
+
+- Onboarding and verification.
+- Commercial agreement and payment.
+- Provisioning progress.
+- Provisioning failure and recovery.
+- Administrator invitation.
+- School activation.
+- Domain and configuration status.
+- Important account and security events.
+
+Preserve:
+
+- Resend for all email delivery.
+- Sendchamp through CMAG for SMS and WhatsApp.
+
+Use durable messaging outbox records, delivery attempts, provider receipts, webhooks and retries.
+
+Respect consent, communication preferences and quiet-hour policies where applicable.
+
+Do not put passwords, access tokens, provider secrets or sensitive OTP values in ordinary notifications or logs.
+
+4.8 CS-TAME operational acceptance
+
+Verify CS-TAME in the running application architecture, not just in isolated tests.
+
+Confirm that:
+
+- Tenant and application-instance identities are correctly resolved.
+- Requests are attributed to the correct five-dimensional enforcement identity.
+- School quotas are actually enforced.
+- Concurrent request limits are enforced.
+- Background workloads are scheduled appropriately.
+- Noisy-neighbour protection works.
+- AI traffic allocation is effective.
+- Database connection budgets are enforced.
+- Usage records reach the appropriate billing integration.
+- Forecasting and capacity recommendations are available.
+- CS-IIME can receive and process authorized capacity-expansion recommendations.
+
+Verify that older independent rate limiters cannot override or conflict with CS-TAME.
+
+4.9 Security, recovery and production hardening
+
+Use existing Disaster Recovery and Production Hardening services.
+
+Verify:
+
+- Tenant isolation.
+- Authorization boundaries.
+- Secret management.
+- Audit completeness.
+- Database backup and recovery.
+- Provisioning-run recovery.
+- Failed-job recovery.
+- Domain and certificate monitoring.
+- Application health monitoring.
+- Traffic and quota monitoring.
+- Resource capacity.
+- Alerting and operational visibility.
+- Data retention and access controls.
+
+Do not expose privileged infrastructure operations through customer-facing interfaces.
+
+Do not use a successful deployment as a substitute for independent operational verification.
+
+4.10 Complete end-to-end acceptance testing
+
+Build a complete automated acceptance scenario covering the actual customer journey.
+
+Scenario A — Shared school deployment
+
+1. A customer authenticates through Central IAM.
+2. The customer registers an institution.
+3. Institutional verification is completed to the required approval level.
+4. The customer selects suites and features.
+5. IIAPE produces a versioned shared architecture recommendation.
+6. The customer accepts the commercial agreement.
+7. Payment is verified or an authorized zero-payment arrangement is recorded.
+8. The provisioning run is created.
+9. CFIPRE evaluates readiness.
+10. PIAM approves required privileged operations.
+11. FeatureProvisioningOrchestrator coordinates provisioning.
+12. SchoolProvisioningRepository persists the correct school and tenant records.
+13. Supabase shared database allocation and migration are completed.
+14. Tenant isolation is verified.
+15. Required application and feature services are provisioned.
+16. Storage and domain operations are completed.
+17. CS-TAME allocations are established and enforced.
+18. Health checks pass.
+19. The school administrator accepts the invitation.
+20. SIRAT authenticates the administrator.
+21. The school instance becomes active.
+
+Scenario B — Dedicated deployment
+
+Repeat the applicable customer journey using an approved dedicated architecture.
+
+Verify that the correct dedicated provider is selected and that no shared-deployment assumptions or unintended Cloud SQL resources are introduced.
+
+Where live GCP resource creation requires approval, use an appropriately controlled staging or mocked integration test and report the outstanding approval separately.
+
+Scenario C — Student transcript
+
+1. A student applies through the student portal.
+2. A parent or guardian applies through the associated parent portal in a separate test.
+3. The application is recorded.
+4. The principal reviews and approves the application.
+5. The approved transcript is generated.
+6. The authorized applicant receives a secure downloadable copy.
+7. The application, approval and download events are auditable.
+
+Verify that no interschool transfer functionality is introduced.
+
+Scenario D — Teacher resignation and retirement
+
+Test both resignation and retirement independently.
+
+Verify that due processing occurs, principal approval is mandatory, approved employment status is updated, access is handled appropriately and all decisions are auditable.
+
+Scenario E — Failure and recovery
+
+Test:
+
+- Invalid customer authentication.
+- Failed institutional verification.
+- Unapproved IIAPE profile.
+- Payment failure.
+- Payment/profile mismatch.
+- PIAM approval failure.
+- CS-IIME unavailable.
+- Database provisioning failure.
+- Migration failure.
+- Tenant-isolation failure.
+- Storage failure.
+- Domain verification failure.
+- CS-TAME allocation or enforcement failure.
+- Administrator invitation failure.
+- Messaging provider failure.
+- Interrupted provisioning and recovery.
+
+No failed mandatory gate may result in a falsely active school instance.
+
+4.11 Final acceptance and delivery report
+
+At completion, provide:
+
+1. The final architecture diagram.
+2. The complete customer-to-school activation sequence.
+3. The engine and orchestrator integration matrix.
+4. The database provider and migration architecture.
+5. CS-SCME implementation status and separately approved GCP infrastructure status.
+6. CS-TAME integration and enforcement status.
+7. The student lifecycle and transcript workflow.
+8. The teacher resignation and retirement workflows.
+9. The two authoritative public entry points and school-instance routing.
+10. The list of legacy components retired or retained.
+11. Test results, including failures and unresolved tests.
+12. External provider dependencies.
+13. Security and production-hardening findings.
+14. Outstanding approval requirements.
+15. A clear distinction between implemented, tested, staging-qualified and production-qualified capabilities.
+
+Final definition of success
+
+Curriculum Server must operate as one coherent platform in which:
+
+- A customer authenticates through Central IAM.
+- An institution completes the appropriate verification.
+- The customer configures a school through one authoritative onboarding journey.
+- IIAPE evaluates and versions the school architecture.
+- The commercial agreement and payment entitlement are verified.
+- CFIPRE establishes provisioning readiness.
+- FeatureProvisioningOrchestrator coordinates the provisioning lifecycle.
+- PIAM authorizes privileged operations.
+- CS-IIME executes approved infrastructure operations.
+- The database provisioning and PostgreSQL Migration Engine establish the correct database architecture.
+- CS-SCME securely manages platform secrets and credentials through its approved dedicated infrastructure.
+- CS-TAME governs and enforces platform and tenant traffic fairly.
+- CMAG delivers operational messages using Sendchamp for SMS/WhatsApp and Resend for email.
+- The school receives a verified, isolated and operational application.
+- SIRAT secures the school-instance experience.
+- Student and teacher lifecycles follow the defined school-level rules.
+- The public Curriculum Server and Curriculum Flow experiences remain distinct and correctly connected.
+
+Do not declare the programme complete because the components exist. Declare it complete only when the integrated workflows have been implemented, tested and independently verified to the applicable acceptance criteria.
