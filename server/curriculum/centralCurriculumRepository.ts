@@ -47,27 +47,27 @@ export function normalizePagination(page?: number, limit?: number): { page: numb
   return { page: safePage, limit: safeLimit, offset: (safePage - 1) * safeLimit };
 }
 
-function mapVersionRow(row: any): CurriculumVersionRecord {
+function mapVersionRow(row: Record<string, unknown>): CurriculumVersionRecord {
   return {
-    id: row.id,
-    frameworkId: row.framework_id,
-    frameworkCode: row.framework_code || undefined,
-    versionTag: row.version_tag,
-    title: row.title,
-    academicApplicability: row.academic_applicability || {},
+    id: String(row.id),
+    frameworkId: String(row.framework_id),
+    frameworkCode: row.framework_code ? String(row.framework_code) : undefined,
+    versionTag: String(row.version_tag),
+    title: String(row.title),
+    academicApplicability: (row.academic_applicability && typeof row.academic_applicability === 'object' ? row.academic_applicability : {}) as CurriculumVersionRecord['academicApplicability'],
     releaseDate: row.release_date instanceof Date ? row.release_date.toISOString() : String(row.release_date),
-    effectiveFrom: row.effective_from instanceof Date ? row.effective_from.toISOString() : row.effective_from || null,
-    effectiveTo: row.effective_to instanceof Date ? row.effective_to.toISOString() : row.effective_to || null,
-    supersedesVersionId: row.supersedes_version_id || null,
-    supersededByVersionId: row.superseded_by_version_id || null,
+    effectiveFrom: row.effective_from instanceof Date ? row.effective_from.toISOString() : (row.effective_from ? String(row.effective_from) : null),
+    effectiveTo: row.effective_to instanceof Date ? row.effective_to.toISOString() : (row.effective_to ? String(row.effective_to) : null),
+    supersedesVersionId: row.supersedes_version_id ? String(row.supersedes_version_id) : null,
+    supersededByVersionId: row.superseded_by_version_id ? String(row.superseded_by_version_id) : null,
     isSuperseded: row.status === 'superseded' || Boolean(row.superseded_by_version_id),
-    status: row.status,
-    editorialApprovalStatus: row.editorial_approval_status,
-    approvedBy: row.approved_by || null,
-    approvedAt: row.approved_at instanceof Date ? row.approved_at.toISOString() : row.approved_at || null,
+    status: String(row.status) as CurriculumVersionRecord['status'],
+    editorialApprovalStatus: String(row.editorial_approval_status) as CurriculumVersionRecord['editorialApprovalStatus'],
+    approvedBy: row.approved_by ? String(row.approved_by) : null,
+    approvedAt: row.approved_at instanceof Date ? row.approved_at.toISOString() : (row.approved_at ? String(row.approved_at) : null),
     isOfficialVerified: Boolean(row.is_official_verified),
-    sourceProvenance: row.source_provenance || {},
-    createdBy: row.created_by,
+    sourceProvenance: (row.source_provenance && typeof row.source_provenance === 'object' ? row.source_provenance : {}) as CurriculumVersionRecord['sourceProvenance'],
+    createdBy: String(row.created_by),
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at)
   };

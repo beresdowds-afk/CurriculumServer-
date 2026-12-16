@@ -6,27 +6,19 @@ import {
   SuperAdminAccessLog,
   UserProfile 
 } from '../types';
-import { 
-  ShieldAlert, 
-  ShieldCheck, 
-  Lock, 
-  Clock, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Send, 
-  UserCheck, 
-  Building2, 
-  Key, 
-  FileText, 
-  Calendar, 
-  Check, 
-  X, 
-  ArrowRight,
+import {
+  ShieldAlert,
+  ShieldCheck,
+  Lock,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Send,
+  UserCheck,
+  FileText,
+  X,
   Info,
-  Layers,
-  Sparkles,
-  ExternalLink
+  Sparkles
 } from 'lucide-react';
 
 interface SuperAdminAccessGateModalProps {
@@ -360,7 +352,7 @@ const SuperAdminAccessGateContent: React.FC<SuperAdminAccessGateContentProps> = 
                     </label>
                     <select
                       value={accessScope}
-                      onChange={(e) => setAccessScope(e.target.value as any)}
+                      onChange={(e) => setAccessScope(e.target.value as typeof accessScope)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                       disabled={grant.status === 'pending_approval' && !requestSubmittedSuccess}
                     >
@@ -376,7 +368,7 @@ const SuperAdminAccessGateContent: React.FC<SuperAdminAccessGateContentProps> = 
                     </label>
                     <select
                       value={durationOption}
-                      onChange={(e) => setDurationOption(e.target.value as any)}
+                      onChange={(e) => setDurationOption(e.target.value as typeof durationOption)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                       disabled={grant.status === 'pending_approval' && !requestSubmittedSuccess}
                     >

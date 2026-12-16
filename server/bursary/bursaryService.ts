@@ -41,7 +41,7 @@ function recordPaymentAudit(params: {
     TamperEvidentAuditService.logPlatformAction({
       actor: params.actor,
       actorRole: params.actorRole || 'system',
-      action: params.action as any,
+      action: params.action as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
       target: params.target,
       tenantId: params.tenantId,
       result: params.result === 'DENIED' ? 'BLOCKED' : params.result,
@@ -406,7 +406,7 @@ export class BursaryPspMultiSplitService {
   ) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const ruleRes = await client.query<Record<string, any>>(
+      const ruleRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.allocation_rules WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
         [principal.tenantId, input.schoolId, input.ruleId]
       );
@@ -461,7 +461,7 @@ export class BursaryPspMultiSplitService {
     const prep = await withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
-      const dupRes = await client.query<Record<string, any>>(
+      const dupRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND school_id = $2 AND idempotency_key = $3`,
         [principal.tenantId, input.schoolId, input.idempotencyKey]
@@ -470,7 +470,7 @@ export class BursaryPspMultiSplitService {
         return { existing: dupRes.rows[0], cfg };
       }
 
-      const invRes = await client.query<Record<string, any>>(
+      const invRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.student_invoices WHERE tenant_id = $1 AND school_id = $2 AND id = $3`,
         [principal.tenantId, input.schoolId, input.invoiceId]
       );
@@ -484,7 +484,7 @@ export class BursaryPspMultiSplitService {
         throw new BursaryEngineError('VALIDATION_ERROR', 'Partial payments are disabled by bursary configuration.', 400);
       }
 
-      const ruleRes = await client.query<Record<string, any>>(
+      const ruleRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.allocation_rules WHERE tenant_id = $1 AND school_id = $2 AND id = $3`,
         [principal.tenantId, input.schoolId, input.allocationRuleId]
       );
@@ -496,7 +496,7 @@ export class BursaryPspMultiSplitService {
 
       const splitLines = computeDeterministicSplitDistribution(
         input.amountMinor,
-        rule.split_mode,
+        String(rule.split_mode) as Parameters<typeof computeDeterministicSplitDistribution>[1],
         rule.beneficiaries as AllocationBeneficiarySpec[]
       );
 
@@ -797,7 +797,7 @@ export class BursaryPspMultiSplitService {
       );
       const webhookEventId = evRes.rows[0].id;
 
-      const txRes = await client.query<Record<string, any>>(
+      const txRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND reference = $2 FOR UPDATE`,
         [principal.tenantId, reference]
@@ -933,11 +933,12 @@ export class BursaryPspMultiSplitService {
           amountMinor: Number(tx.amount_minor),
           currency: String(tx.currency),
           invoiceId: String(tx.invoice_id),
-          alreadySettled: Boolean((settled as any).alreadySettled)
+          alreadySettled: Boolean('alreadySettled' in settled && settled.alreadySettled)
         }
       });
 
-      return { webhookEventId, status: (settled as any).alreadySettled ? 'already_settled' : 'processed', ...settled };
+      const isAlreadySettled = 'alreadySettled' in settled && Boolean(settled.alreadySettled);
+      return { webhookEventId, status: isAlreadySettled ? 'already_settled' : 'processed', ...settled };
     });
   }
 
@@ -1204,7 +1205,7 @@ export class BursaryPspMultiSplitService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const txRes = await client.query<Record<string, any>>(
+      const txRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
         [principal.tenantId, input.schoolId, input.transactionId]
@@ -1337,7 +1338,7 @@ export class BursaryPspMultiSplitService {
   async listDeadLetters(principal: VerifiedTenantPrincipal, applicationInstanceId: string, schoolId?: string) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT dl.id, dl.school_id, dl.webhook_event_id, dl.provider, dl.failure_reason,
                 dl.retry_count, dl.resolved, dl.resolved_at, dl.created_at,
                 we.reference, we.external_event_id, we.event_type
@@ -1358,7 +1359,7 @@ export class BursaryPspMultiSplitService {
   ) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const dlRes = await client.query<Record<string, any>>(
+      const dlRes = await client.query<Record<string, unknown>>(
         `SELECT dl.*, we.reference
          FROM school_finance.webhook_dead_letters dl
          JOIN school_finance.webhook_events we
@@ -1374,7 +1375,7 @@ export class BursaryPspMultiSplitService {
         return { deadLetterId: dl.id, status: 'already_resolved' };
       }
 
-      const txRes = await client.query<Record<string, any>>(
+      const txRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND reference = $2 FOR UPDATE`,
         [principal.tenantId, dl.reference]
@@ -1421,42 +1422,42 @@ export class BursaryPspMultiSplitService {
   async listOverview(principal: VerifiedTenantPrincipal, applicationInstanceId: string, schoolId?: string) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const invoices = await client.query<Record<string, any>>(
+      const invoices = await client.query<Record<string, unknown>>(
         `SELECT id, invoice_number, student_id, currency, net_amount_minor, paid_amount_minor, status, due_date
          FROM school_finance.student_invoices
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)
          ORDER BY issued_at DESC LIMIT 50`,
         [principal.tenantId, schoolId ?? null]
       );
-      const rules = await client.query<Record<string, any>>(
+      const rules = await client.query<Record<string, unknown>>(
         `SELECT id, rule_name, provider, split_mode, beneficiaries, external_split_supported, status
          FROM school_finance.allocation_rules
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)
          ORDER BY created_at DESC LIMIT 50`,
         [principal.tenantId, schoolId ?? null]
       );
-      const journals = await client.query<Record<string, any>>(
+      const journals = await client.query<Record<string, unknown>>(
         `SELECT id, source_type, description, currency, total_debit_minor, total_credit_minor, posted_at
          FROM school_finance.ledger_journals
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)
          ORDER BY posted_at DESC LIMIT 50`,
         [principal.tenantId, schoolId ?? null]
       );
-      const receipts = await client.query<Record<string, any>>(
+      const receipts = await client.query<Record<string, unknown>>(
         `SELECT id, receipt_number, student_id, amount_minor, currency, verification_hash, issued_at
          FROM school_finance.official_receipts
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)
          ORDER BY issued_at DESC LIMIT 50`,
         [principal.tenantId, schoolId ?? null]
       );
-      const transactions = await client.query<Record<string, any>>(
+      const transactions = await client.query<Record<string, unknown>>(
         `SELECT id, invoice_id, provider, reference, currency, amount_minor, split_execution_mode, status, created_at
          FROM school_finance.psp_transactions
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)
          ORDER BY created_at DESC LIMIT 50`,
         [principal.tenantId, schoolId ?? null]
       );
-      const deadLetters = await client.query<Record<string, any>>(
+      const deadLetters = await client.query<Record<string, unknown>>(
         `SELECT id, webhook_event_id, provider, failure_reason, retry_count, resolved, created_at
          FROM school_finance.webhook_dead_letters
          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR school_id = $2)

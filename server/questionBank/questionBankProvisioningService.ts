@@ -213,58 +213,58 @@ function buildDisabledDefaultConfig(tenantId: string, applicationInstanceId: str
   };
 }
 
-function mapConfigRow(row: Record<string, any>): QuestionBankProvisioningConfigDto {
+function mapConfigRow(row: Record<string, unknown>): QuestionBankProvisioningConfigDto {
   const storageArrangement = (row.storage_arrangement || 'none') as TextbookStorageArrangement;
   return {
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
     featureId: QUESTION_BANK_PROVISIONING_FEATURE_ID,
     enabled: Boolean(row.enabled),
-    sourceMode: row.source_mode as QuestionBankContentSourceMode,
-    enabledSubjects: Array.isArray(row.enabled_subjects) ? row.enabled_subjects : [],
-    enabledClassLevels: Array.isArray(row.enabled_class_levels) ? row.enabled_class_levels : [],
-    curriculumVersionId: row.curriculum_version_id || 'NERDC-9YEAR-BASIC-2024',
-    starterPackageConfig: defaultStarterConfig(row.starter_package_config || {}),
-    bulkImportPermissions: defaultBulkImportConfig(row.bulk_import_permissions || {}),
-    blueprintConfig: defaultBlueprintConfig(row.blueprint_config || {}),
-    reviewApprovalPolicy: defaultReviewPolicy(row.review_approval_policy || {}),
+    sourceMode: String(row.source_mode) as QuestionBankContentSourceMode,
+    enabledSubjects: Array.isArray(row.enabled_subjects) ? row.enabled_subjects.map(String) : [],
+    enabledClassLevels: Array.isArray(row.enabled_class_levels) ? row.enabled_class_levels.map(String) : [],
+    curriculumVersionId: row.curriculum_version_id ? String(row.curriculum_version_id) : 'NERDC-9YEAR-BASIC-2024',
+    starterPackageConfig: defaultStarterConfig((row.starter_package_config || {}) as Record<string, unknown>),
+    bulkImportPermissions: defaultBulkImportConfig((row.bulk_import_permissions || {}) as Record<string, unknown>),
+    blueprintConfig: defaultBlueprintConfig((row.blueprint_config || {}) as Record<string, unknown>),
+    reviewApprovalPolicy: defaultReviewPolicy((row.review_approval_policy || {}) as Record<string, unknown>),
     storageArrangement,
     managedStorageEntitlement: defaultManagedStorageConfig(
-      row.managed_storage_entitlement || {},
-      row.storage_cost_approved_by || null,
+      (row.managed_storage_entitlement || {}) as Record<string, unknown>,
+      row.storage_cost_approved_by ? String(row.storage_cost_approved_by) : null,
       row.storage_cost_approved_at ? toIso(row.storage_cost_approved_at) : null
     ),
     externalBackupConfig: {
       enabled: storageArrangement === 'school_owned_external_backup' && Boolean(row.backup_destination_ref),
       destinationType: (row.backup_destination_type as ExternalBackupDestinationType) || null,
-      destinationRef: row.backup_destination_ref || null,
+      destinationRef: row.backup_destination_ref ? String(row.backup_destination_ref) : null,
       hasEncryptedCredentials: Boolean(row.backup_credential_envelope && String(row.backup_credential_envelope).length > 0),
       authoritativeNote: 'postgresql_remains_authoritative_primary_store'
     },
     aiEntitlement: defaultAiEntitlementConfig(
-      row.ai_entitlement || {},
-      row.ai_cost_approved_by || null,
+      (row.ai_entitlement || {}) as Record<string, unknown>,
+      row.ai_cost_approved_by ? String(row.ai_cost_approved_by) : null,
       row.ai_cost_approved_at ? toIso(row.ai_cost_approved_at) : null
     ),
-    initializationStatus: row.initialization_status || (row.enabled ? 'not_started' : 'disabled'),
-    modeSwitchHistory: Array.isArray(row.mode_switch_history) ? row.mode_switch_history : [],
-    updatedBy: row.updated_by || null,
+    initializationStatus: (row.initialization_status ? String(row.initialization_status) : (row.enabled ? 'not_started' : 'disabled')) as QuestionBankProvisioningConfigDto['initializationStatus'],
+    modeSwitchHistory: Array.isArray(row.mode_switch_history) ? (row.mode_switch_history as QuestionBankProvisioningConfigDto['modeSwitchHistory']) : [],
+    updatedBy: row.updated_by ? String(row.updated_by) : null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
   };
 }
 
-function mapJobRow(row: Record<string, any>): QuestionBankInitializationJobDto {
+function mapJobRow(row: Record<string, unknown>): QuestionBankInitializationJobDto {
   const checkpoint = (row.checkpoint_json && typeof row.checkpoint_json === 'object' ? row.checkpoint_json : {}) as Partial<QuestionBankInitializationJobCheckpoint>;
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id || null,
-    applicationInstanceId: row.application_instance_id,
-    idempotencyKey: row.idempotency_key,
-    sourceMode: row.source_mode as QuestionBankContentSourceMode,
-    status: row.status,
-    scopeConfig: row.scope_config || { subjects: [], classLevels: [], curriculumVersionId: 'NERDC-9YEAR-BASIC-2024' },
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: row.school_id ? String(row.school_id) : null,
+    applicationInstanceId: String(row.application_instance_id),
+    idempotencyKey: String(row.idempotency_key),
+    sourceMode: String(row.source_mode) as QuestionBankContentSourceMode,
+    status: String(row.status) as QuestionBankInitializationJobDto['status'],
+    scopeConfig: (row.scope_config || { subjects: [], classLevels: [], curriculumVersionId: 'NERDC-9YEAR-BASIC-2024' }) as QuestionBankInitializationJobDto['scopeConfig'],
     maxQuestionsCap: Number(row.max_questions_cap ?? 100),
     targetItemsCount: Number(row.target_items_count ?? 0),
     processedItemsCount: Number(row.processed_items_count ?? 0),
@@ -279,9 +279,9 @@ function mapJobRow(row: Record<string, any>): QuestionBankInitializationJobDto {
     },
     retryCount: Number(row.retry_count ?? 0),
     maxRetries: Number(row.max_retries ?? 3),
-    errorCode: row.error_code || null,
-    errorMessage: row.error_message || null,
-    requestedBy: row.requested_by,
+    errorCode: row.error_code ? String(row.error_code) : null,
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    requestedBy: String(row.requested_by),
     startedAt: row.started_at ? toIso(row.started_at) : null,
     completedAt: row.completed_at ? toIso(row.completed_at) : null,
     createdAt: toIso(row.created_at),
@@ -647,7 +647,7 @@ export class QuestionBankProvisioningService {
           quotaBytes: managedStorage.quotaBytes,
           maxSingleFileBytes: managedStorage.maxSingleFileBytes,
           retentionDays: managedStorage.retentionDays,
-          allowedConsumerModules: [...mergedModules] as any
+          allowedConsumerModules: [...mergedModules] as Parameters<typeof this.deps.centralStorageService.upsertEntitlement>[1]['allowedConsumerModules']
         });
       }
 
@@ -1118,7 +1118,7 @@ export class QuestionBankProvisioningService {
             subjectReferenceId: pair.subjectReferenceId,
             classGradeName: pair.classGradeName,
             curriculumVersionId: job.scopeConfig.curriculumVersionId,
-            questionType: (job.scopeConfig.questionTypes?.[0] || 'objective') as any,
+            questionType: (job.scopeConfig.questionTypes?.[0] || 'objective') as Parameters<typeof runtime.service.generateSchoolQuestions>[1]['questionType'],
             count: batchCount,
             idempotencyKey: `qb-init:${job.id}:pair:${idx}:${pair.subjectReferenceId}:${pair.classGradeName}`
           }
@@ -1157,7 +1157,7 @@ export class QuestionBankProvisioningService {
             nextPairIndex: idx,
             lastError: message
           },
-          errorCode: (err as any)?.code || 'AI_BATCH_GENERATION_FAILED',
+          errorCode: (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : 'AI_BATCH_GENERATION_FAILED'),
           errorMessage: message
         });
         await this.updateConfigInitializationStatus(tenant, applicationInstanceId, 'failed');

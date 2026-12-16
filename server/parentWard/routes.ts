@@ -68,13 +68,13 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const binding = await getService().bindGuardianIdentity(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
           guardianId: String(body.guardianId || ''),
           userId: String(body.userId || ''),
-          verificationMethod: body.verificationMethod || 'school_admin_verified'
+          verificationMethod: String(body.verificationMethod || 'school_admin_verified') as Parameters<ReturnType<typeof getService>['bindGuardianIdentity']>[1]['verificationMethod']
         });
         res.status(201).json({ success: true, binding });
       } catch (err) {
@@ -106,7 +106,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const m = (body.matrix || body) as Record<string, unknown>;
         const record = await getService().upsertWardPermissions(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -123,7 +123,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
             canAuthorizePickup: m.canAuthorizePickup !== false,
             canTriggerEmergencyContact: m.canTriggerEmergencyContact !== false
           },
-          relationshipStatus: body.relationshipStatus || 'active',
+          relationshipStatus: String(body.relationshipStatus || 'active') as Parameters<ReturnType<typeof getService>['upsertWardPermissions']>[1]['relationshipStatus'],
           validUntil: typeof body.validUntil === 'string' ? body.validUntil : null
         });
         res.json({ success: true, permissionMatrix: record });
@@ -139,7 +139,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const delegate = await getService().registerAuthorizedPickupDelegate(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -165,7 +165,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
             ? body.idempotencyKey
@@ -212,7 +212,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().redeemPickupPassAtGate(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -233,7 +233,7 @@ export function createParentWardRouter(options: CreateParentWardRouterOptions): 
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const release = await getService().executeEmergencyRelease(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),

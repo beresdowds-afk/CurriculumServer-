@@ -47,7 +47,7 @@ function makeToken(input: {
         schoolName: `School ${input.tenantId.slice(0, 4)}`,
         subscriptionTier: 'enterprise',
         status: 'active'
-      } as any,
+      } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0],
       input.role,
       3600,
       input.email,
@@ -330,7 +330,7 @@ test('AI gateway idempotency prevents duplicate provider calls and output limits
       AI_GATEWAY_MAX_RESPONSE_CHARS: '1000'
     },
     transport: {
-      async generateContent(_cfg, params) {
+      async generateContent(_cfg, _params) {
         providerCalls += 1;
         return {
           text: providerCalls === 1
@@ -528,7 +528,7 @@ test('2. Curriculum Server central textbook outline/chapter generation via Gatew
       code: 'PHY',
       educationLevelCode: 'sss',
       version: { id: 'ver-1', title: 'NERDC 2026', versionTag: '2026.1', isOfficialVerified: true }
-    } as any,
+    } as unknown as Parameters<typeof adapter.generateOutline>[0]['subject'],
     classGrade: 'SS 1',
     topics: [
       {
@@ -540,7 +540,7 @@ test('2. Curriculum Server central textbook outline/chapter generation via Gatew
         objectives: [{ id: 'obj-1', description: 'Define velocity' }],
         contentDetails: 'Kinematics',
         teachingMaterials: ['Ticker timer']
-      } as any
+      } as unknown as Parameters<typeof adapter.generateOutline>[0]['topics'][number]
     ]
   });
   assert.equal(outline.title, 'Central Physics SS 1');
@@ -548,8 +548,8 @@ test('2. Curriculum Server central textbook outline/chapter generation via Gatew
 
   const chapter = await adapter.generateChapterSections({
     actor,
-    textbook: { id: 'tb-1', subjectName: 'Physics', classGradeName: 'SS 1', curriculumVersionId: 'ver-1' } as any,
-    chapter: { chapterNumber: 1, title: 'Motion', summary: 'Motion', learningObjectives: ['Define velocity'] } as any,
+    textbook: { id: 'tb-1', subjectName: 'Physics', classGradeName: 'SS 1', curriculumVersionId: 'ver-1' } as unknown as Parameters<typeof adapter.generateChapterSections>[0]['textbook'],
+    chapter: { chapterNumber: 1, title: 'Motion', summary: 'Motion', learningObjectives: ['Define velocity'] } as unknown as Parameters<typeof adapter.generateChapterSections>[0]['chapter'],
     topics: []
   });
   assert.equal(chapter.sections[0].title, 'Speed and Velocity');
@@ -565,7 +565,7 @@ test('2. Curriculum Server central textbook outline/chapter generation via Gatew
     () =>
       unconfiguredAdapter.generateOutline({
         actor,
-        subject: { id: 's1', name: 'Math', code: 'MTH', educationLevelCode: 'jss', version: { id: 'v1', title: 'v1', versionTag: '1', isOfficialVerified: false } } as any,
+        subject: { id: 's1', name: 'Math', code: 'MTH', educationLevelCode: 'jss', version: { id: 'v1', title: 'v1', versionTag: '1', isOfficialVerified: false } } as unknown as Parameters<typeof adapter.generateOutline>[0]['subject'],
         classGrade: 'JSS 1',
         topics: []
       }),

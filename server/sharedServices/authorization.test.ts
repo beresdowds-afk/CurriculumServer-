@@ -152,6 +152,7 @@ test('provisioned curriculum and textbook services authorize consumption while d
     row: curriculumApplication,
     hasPermissions: () => true
   });
+  assert.ok(curriculumApplication.entitlement_expires_at);
   assert.deepEqual(curriculum, {
     allowed: true,
     entitlementId: curriculumApplication.entitlement_id,
@@ -376,7 +377,7 @@ test('invalid signed tenant identity and internal service credentials fail close
   const internal = middleware.internalService;
   const internalResponse: { status?: number; nexted: boolean } = { nexted: false };
   const internalReq = { headers: { 'x-internal-service-key': 'wrong' } } as never;
-  const internalRes = {
+  const _internalRes = {
     status(code: number) { internalResponse.status = code; return this; },
     json() { return this; }
   } as never;

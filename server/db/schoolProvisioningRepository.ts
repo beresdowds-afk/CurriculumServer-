@@ -19,11 +19,7 @@ import {
 import { INITIAL_REGISTERED_APPLICATIONS } from '../../src/data/applicationRegistryData';
 import { buildApplicationInstanceConfiguration } from '../../src/data/applicationInstanceConfiguration';
 import { CENTRAL_SHARED_SERVICE_IDS, type CentralSharedServiceId } from '../../packages/shared-types/src/sharedServiceContracts';
-import {
-  createInvitationToken,
-  hashInvitationToken,
-  validateSchoolProvisioningRequest
-} from '../schoolProvisioning';
+import { createInvitationToken, validateSchoolProvisioningRequest } from '../schoolProvisioning';
 import { advanceLifecycle } from './applicationLifecycle';
 import { assertAuthorized, type AuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
@@ -480,7 +476,7 @@ export class SchoolProvisioningRepository {
           supportEmail: input.school.officialContactEmail,
           supportPhone: input.school.telephone,
           allowedRedirectUris: siratAuthSpec?.allowedRedirectUris,
-          enabledMethods: siratAuthSpec?.enabledMethods as any,
+          enabledMethods: siratAuthSpec?.enabledMethods as Parameters<SiratAuthService['provisionSiratFoundationInTransaction']>[1]['enabledMethods'],
           registrationPolicy: siratAuthSpec?.registrationPolicy,
           loginPolicy: siratAuthSpec?.loginPolicy,
           actorSubject: initiatedBy

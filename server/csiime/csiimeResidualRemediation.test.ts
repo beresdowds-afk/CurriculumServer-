@@ -33,7 +33,7 @@ import {
   GcpMonitoringTelemetryAdapter
 } from './capacityAndPlacementEngine';
 import { computeExecutionContractHash } from './executionPolicyEngine';
-import { InMemoryCsIimeLedgerStore, sha256Hex } from './ledgerRepository';
+import { InMemoryCsIimeLedgerStore } from './ledgerRepository';
 import {
   executeAndVerifyContractStep,
   executeContractPlan,

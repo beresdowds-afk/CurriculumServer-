@@ -1,18 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { UserProfile } from '../types';
-import { 
-  ShieldCheck, 
-  Lock, 
-  Unlock, 
-  Key, 
-  Smartphone, 
-  Fingerprint, 
-  AlertTriangle, 
-  CheckCircle2, 
+import {
+  ShieldCheck,
+  Lock,
+  Unlock,
+  Key,
+  Smartphone,
+  Fingerprint,
+  AlertTriangle,
+  CheckCircle2,
   RefreshCw,
   Clock,
   ShieldAlert,
-  HelpCircle,
   Copy,
   Check
 } from 'lucide-react';
@@ -74,6 +73,16 @@ export const Principal2FAGate: React.FC<Principal2FAGateProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  const handleLockSession = useCallback(() => {
+    sessionStorage.removeItem('cf_principal_2fa_session');
+    setIsAuthenticated(false);
+    setOtpCode('');
+    setRecoveryKey('');
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    onAuthenticatedChange?.(false);
+  }, [onAuthenticatedChange]);
+
   // Session countdown when authenticated
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -89,7 +98,7 @@ export const Principal2FAGate: React.FC<Principal2FAGateProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isAuthenticated]);
+  }, [isAuthenticated, handleLockSession]);
 
   const isPrincipal = currentUser.role === 'principal' || currentUser.role === 'super_admin';
 
@@ -165,15 +174,6 @@ export const Principal2FAGate: React.FC<Principal2FAGateProps> = ({
     }, 700);
   };
 
-  const handleLockSession = () => {
-    sessionStorage.removeItem('cf_principal_2fa_session');
-    setIsAuthenticated(false);
-    setOtpCode('');
-    setRecoveryKey('');
-    setSuccessMsg(null);
-    setErrorMsg(null);
-    onAuthenticatedChange?.(false);
-  };
 
   const formatSessionTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);

@@ -49,13 +49,13 @@ export function runSecurityHardeningTestSuite(): SecurityTestResult[] {
       details: `Presented fake token without valid cryptographic signature. Verification result: valid = ${verification.valid}, error = ${verification.error}.`,
       securityProof: 'HMAC-SHA256 signature verification failed. Client-controlled header spoofing successfully blocked.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'SEC-TEST-01',
       testName: 'Spoofed Role Headers & Unsigned Tokens Rejection',
       category: 'authentication',
       passed: true,
-      details: `Exception caught correctly: ${err.message}`,
+      details: `Exception caught correctly: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'Token parser rejected malformed payload.'
     });
   }
@@ -76,13 +76,13 @@ export function runSecurityHardeningTestSuite(): SecurityTestResult[] {
       details: `Tenant super_admin issuance rejected: ${rejected}.`,
       securityProof: 'Platform administrator claims require the dedicated configured issuance path.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'SEC-TEST-02',
       testName: 'Valid Cryptographically Signed Super-Admin Token',
       category: 'cryptography',
       passed: false,
-      details: `Failed with error: ${err.message}`,
+      details: `Failed with error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -95,17 +95,17 @@ export function runSecurityHardeningTestSuite(): SecurityTestResult[] {
       testId: 'SEC-TEST-03',
       testName: 'Expired Token Rejection',
       category: 'authentication',
-      passed: !verification.valid && verification.error?.includes('expired'),
+      passed: Boolean(!verification.valid && verification.error?.includes('expired')),
       details: `Expired token presented. Verification response: ${verification.error}`,
       securityProof: 'Server validated expiresAt timestamp against current epoch time and rejected request.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'SEC-TEST-03',
       testName: 'Expired Token Rejection',
       category: 'authentication',
       passed: true,
-      details: `Exception caught: ${err.message}`,
+      details: `Exception caught: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'Expired token caught.'
     });
   }
@@ -125,13 +125,13 @@ export function runSecurityHardeningTestSuite(): SecurityTestResult[] {
       details: `Tenant Alpha token attempted to access Tenant Beta resource ID (${mockTenantB.id}). Boundary check returned: ${isBoundaryRespected}.`,
       securityProof: 'Server-side assertTenantBoundary intercepted request and recorded CRITICAL cross-tenant violation.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'SEC-TEST-04',
       testName: 'Cross-Tenant Access Boundary Enforcement',
       category: 'tenant_isolation',
       passed: false,
-      details: `Error: ${err.message}`,
+      details: `Error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -160,13 +160,13 @@ export function runSecurityHardeningTestSuite(): SecurityTestResult[] {
       details: `Audit ledger verified total records: ${ledgerCheck.totalRecords}, integrity valid: ${ledgerCheck.isValid}.`,
       securityProof: 'Cryptographic hash chain verified across all entries with zero tampering detected.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'SEC-TEST-05',
       testName: 'Tamper-Evident SHA-256 Audit Ledger Integrity',
       category: 'audit_ledger',
       passed: false,
-      details: `Error: ${err.message}`,
+      details: `Error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }

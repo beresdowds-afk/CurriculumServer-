@@ -347,7 +347,6 @@ test('PIAM rejects reused, expired, revoked, rejected, and scope-mismatched appr
     assert.equal(repository.databaseRecords, 0);
   }
 
-  const repository = new TestRepository();
   for (const mismatch of [
     { tenantId: '99999999-89ab-4cde-8fab-0123456789ab' },
     { targetProjectId: 'unapproved-project-123' },

@@ -20,8 +20,8 @@ function context(overrides: Record<string, unknown> = {}): TenantSecurityContext
 }
 
 function build(options: {
-  token?: { valid: boolean; context?: any };
-  result?: any;
+  token?: ReturnType<Parameters<typeof createAuthorizationMiddleware>[0]['verifyToken']>;
+  result?: Awaited<ReturnType<ReturnType<Parameters<typeof createAuthorizationMiddleware>[0]['authorization']>['authorize']>>;
   key?: string;
   platformAdministratorAllowed?: (email: string) => boolean;
 } = {}) {
@@ -43,20 +43,20 @@ function build(options: {
 }
 
 async function run(
-  handler: any,
+  handler: (req: never, res: never, next: () => void) => unknown,
   headers: Record<string, string> = { authorization: 'Bearer t' },
   request: Record<string, unknown> = {}
 ) {
-  const out: { status?: number; body?: any; nexted: boolean } = { nexted: false };
-  const req: any = { headers, ...request };
-  const res: any = {
+  const out: { status?: number; body?: Record<string, unknown>; nexted: boolean } = { nexted: false };
+  const req: Record<string, unknown> = { headers, ...request };
+  const res: { status: (code: number) => typeof res; json: (body: Record<string, unknown>) => typeof res } = {
     status(code: number) { out.status = code; return this; },
-    json(body: unknown) { out.body = body; return this; }
+    json(body: Record<string, unknown>) { out.body = body; return this; }
   };
   await new Promise<void>(resolve => {
     const done = () => resolve();
-    res.json = (body: unknown) => { out.body = body; done(); return res; };
-    handler(req, res, () => { out.nexted = true; done(); });
+    res.json = (body: Record<string, unknown>) => { out.body = body; done(); return res; };
+    handler(req as never, res as never, () => { out.nexted = true; done(); });
   });
   return out;
 }
@@ -75,13 +75,13 @@ test('expired or invalid tokens are rejected', async () => {
 test('revoked sessions are rejected even with a valid token', async () => {
   const out = await run(build({ result: { ok: false, reason: 'SESSION_REVOKED' } }).activeMembership);
   assert.equal(out.status, 403);
-  assert.equal(out.body.code, 'SESSION_REVOKED');
+  assert.equal(out.body?.code, 'SESSION_REVOKED');
 });
 
 test('revoked memberships are rejected', async () => {
   const out = await run(build({ result: { ok: false, reason: 'MEMBERSHIP_INACTIVE' } }).activeMembership);
   assert.equal(out.status, 403);
-  assert.equal(out.body.code, 'MEMBERSHIP_INACTIVE');
+  assert.equal(out.body?.code, 'MEMBERSHIP_INACTIVE');
 });
 
 test('token role claims are not the permission source', async () => {

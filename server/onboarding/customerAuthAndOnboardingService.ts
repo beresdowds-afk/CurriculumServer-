@@ -71,7 +71,7 @@ export interface CustomerOnboardingCmagNotifier {
   }): Promise<void>;
 }
 
-function mapCustomerRow(row: Record<string, any>): CentralCustomerIdentity {
+function mapCustomerRow(row: Record<string, unknown>): CentralCustomerIdentity {
   return {
     id: String(row.id),
     email: String(row.email),
@@ -81,11 +81,11 @@ function mapCustomerRow(row: Record<string, any>): CentralCustomerIdentity {
     emailVerified: Boolean(row.email_verified),
     status: row.status as CentralCustomerIdentity['status'],
     organizationRole: String(row.organization_role || 'authorized_representative'),
-    createdAt: new Date(row.created_at || Date.now()).toISOString()
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString()
   };
 }
 
-function mapApplicationRow(row: Record<string, any>): CustomerOnboardingApplicationRecord {
+function mapApplicationRow(row: Record<string, unknown>): CustomerOnboardingApplicationRecord {
   return {
     id: String(row.id),
     customerId: String(row.customer_id),
@@ -116,7 +116,7 @@ function mapApplicationRow(row: Record<string, any>): CustomerOnboardingApplicat
     verificationCaseId: row.verification_case_id ? String(row.verification_case_id) : null,
     verificationStatus: row.verification_status as CustomerOnboardingApplicationRecord['verificationStatus'],
     representativeKycGraceUntil: row.representative_kyc_grace_until
-      ? new Date(row.representative_kyc_grace_until).toISOString()
+      ? new Date(String(row.representative_kyc_grace_until)).toISOString()
       : null,
     iiapeProfileId: row.iiape_profile_id ? String(row.iiape_profile_id) : null,
     iiapeProfileVersion: row.iiape_profile_version != null ? Number(row.iiape_profile_version) : null,
@@ -129,8 +129,8 @@ function mapApplicationRow(row: Record<string, any>): CustomerOnboardingApplicat
     draftPayload: (row.draft_payload_json && typeof row.draft_payload_json === 'object'
       ? row.draft_payload_json
       : {}) as Record<string, unknown>,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString()
   };
 }
 
@@ -252,7 +252,7 @@ export class CustomerAuthAndOnboardingService {
         );
       }
 
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.central_customer_identities (
            id, email, full_name, phone, password_hash, auth_provider, email_verified, status, organization_role
          ) VALUES ($1, $2, $3, $4, $5, 'central_iam_password', true, 'active', $6)
@@ -283,7 +283,7 @@ export class CustomerAuthAndOnboardingService {
 
     const customer = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, `customer-login:${email}`);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.central_customer_identities WHERE lower(email) = lower($1)`,
         [email]
       );
@@ -332,7 +332,7 @@ export class CustomerAuthAndOnboardingService {
     const email = normalizeEmail(verified.email);
     const customer = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, `customer-google:${email}`);
-      const bySub = await client.query<Record<string, any>>(
+      const bySub = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.central_customer_identities WHERE google_sub = $1`,
         [verified.sub]
       );
@@ -348,7 +348,7 @@ export class CustomerAuthAndOnboardingService {
         return mapCustomerRow(row);
       }
 
-      const byEmail = await client.query<Record<string, any>>(
+      const byEmail = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.central_customer_identities WHERE lower(email) = lower($1)`,
         [email]
       );
@@ -357,7 +357,7 @@ export class CustomerAuthAndOnboardingService {
         if (row.status !== 'active') {
           throw new CustomerOnboardingError('CUSTOMER_ACCOUNT_INACTIVE', 'Customer account is inactive.', 403);
         }
-        const linked = await client.query<Record<string, any>>(
+        const linked = await client.query<Record<string, unknown>>(
           `UPDATE production.central_customer_identities
            SET google_sub = COALESCE(google_sub, $2),
                email_verified = true,
@@ -370,7 +370,7 @@ export class CustomerAuthAndOnboardingService {
         return mapCustomerRow(linked.rows[0]);
       }
 
-      const created = await client.query<Record<string, any>>(
+      const created = await client.query<Record<string, unknown>>(
         `INSERT INTO production.central_customer_identities (
            id, email, full_name, google_sub, auth_provider, email_verified, status, last_login_at
          ) VALUES ($1, $2, $3, $4, 'google_oidc', true, 'active', now())
@@ -465,7 +465,7 @@ export class CustomerAuthAndOnboardingService {
       await applyControlPlaneContextIfConfigured(client, customerId);
 
       if (input.applicationId) {
-        const existing = await client.query<Record<string, any>>(
+        const existing = await client.query<Record<string, unknown>>(
           `SELECT * FROM production.customer_onboarding_applications WHERE id = $1 FOR UPDATE`,
           [input.applicationId]
         );
@@ -476,7 +476,7 @@ export class CustomerAuthAndOnboardingService {
           throw new CustomerOnboardingError('FORBIDDEN', 'Onboarding application belongs to another customer.', 403);
         }
 
-        const updated = await client.query<Record<string, any>>(
+        const updated = await client.query<Record<string, unknown>>(
           `UPDATE production.customer_onboarding_applications
            SET institution_name = $2,
                institution_slug = $3,
@@ -532,7 +532,7 @@ export class CustomerAuthAndOnboardingService {
         return mapApplicationRow(updated.rows[0]);
       }
 
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.customer_onboarding_applications (
            id, customer_id, institution_name, institution_slug, school_type, country,
            state_province, city, official_email, official_phone,
@@ -601,7 +601,7 @@ export class CustomerAuthAndOnboardingService {
   ): Promise<CustomerOnboardingApplicationRecord> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, customerId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.customer_onboarding_applications WHERE id = $1`,
         [applicationId]
       );
@@ -621,7 +621,7 @@ export class CustomerAuthAndOnboardingService {
   ): Promise<CustomerOnboardingApplicationRecord[]> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, customerId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.customer_onboarding_applications
          WHERE customer_id = $1
          ORDER BY updated_at DESC`,
@@ -657,7 +657,7 @@ export class CustomerAuthAndOnboardingService {
 
     const updated = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.actorIdentity);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.customer_onboarding_applications
          SET verification_case_id = $2,
              verification_status = $3,
@@ -698,7 +698,7 @@ export class CustomerAuthAndOnboardingService {
   ): Promise<CustomerOnboardingApplicationRecord> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, 'activation-lifecycle');
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.customer_onboarding_applications
          SET activation_status = $2,
              provisioning_run_id = COALESCE($3, provisioning_run_id),

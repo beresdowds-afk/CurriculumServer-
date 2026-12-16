@@ -45,10 +45,10 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockLogisticsPool(): DatabasePool {
-  const rollCalls = new Map<string, Record<string, any>>();
+  const rollCalls = new Map<string, Record<string, unknown>>();
   const nonces = new Set<string>();
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -101,8 +101,8 @@ function createMockLogisticsPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

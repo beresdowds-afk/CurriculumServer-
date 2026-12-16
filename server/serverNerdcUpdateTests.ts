@@ -27,7 +27,6 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
     manager.resetForTesting();
 
     let testDocId = '';
-    let testManualDocId = '';
     let calculatedSha256 = '';
 
   // -------------------------------------------------------------
@@ -63,13 +62,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Ingested document ${evidence.documentId} (${evidence.fileSizeBytes} bytes). Preserved in evidence directory with mode 0o600.`,
       evidence: `Storage path: ${evidence.storagePath}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-01',
       name: 'Official-Source Document Ingestion & Preservation',
       category: 'ingestion',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -89,8 +88,6 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       actor: 'director_curriculum@education.gov.ng'
     });
 
-    testManualDocId = manualEvidence.documentId;
-
     results.push({
       testId: 'TEST-NERDC-02',
       name: 'Manual Source Document Upload & Provenance Tracking',
@@ -99,13 +96,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Accepted manual upload ${manualEvidence.documentId}. Recorded provenance origin: ${manualEvidence.sourceUrlOrOrigin}.`,
       evidence: `SHA-256: ${manualEvidence.sha256Checksum.substring(0, 16)}...`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-02',
       name: 'Manual Source Document Upload & Provenance Tracking',
       category: 'ingestion',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -123,13 +120,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Computed SHA-256 (${verification.actualChecksum}) matches recorded digest. Zero file alteration detected.`,
       evidence: `Digest: ${verification.actualChecksum}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-03',
       name: 'Cryptographic SHA-256 Byte Verification',
       category: 'integrity',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -159,13 +156,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: 'Rejected zero-byte payload. Prevented storage corruption and aborted ingestion.',
       evidence: 'Threw INVALID_DOCUMENT error as expected.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-04',
       name: 'Invalid & Empty Document Rejection',
       category: 'integrity',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -223,13 +220,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Extracted ${baselineSubject.themes[0].topics.length} topics with performance objectives and document provenance link.`,
       evidence: `Provenance reference: ${baselineSubject.themes[0].topics[0].provenance.sectionReference}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-05',
       name: 'Structured Curriculum Extraction & Section Provenance',
       category: 'extraction',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -296,13 +293,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: 'Detected newly added performance objective in Logarithms without altering unrelated topics.',
       evidence: `Found ${diffs.filter(d => d.category === 'MODIFIED_OBJECTIVE').length} modified objective change record(s).`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-06',
       name: 'Objective-Level Granular Comparison',
       category: 'comparison',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -326,13 +323,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Computed genuine diff: ADDED_TOPIC ('Spherical Trigonometry') and REMOVED_TOPIC ('Plane Geometry & Bearings'). Zero hardcoded diffs used.`,
       evidence: `Total genuine changes detected: ${diffs.length}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-07',
       name: 'Genuine Source-Backed Change Detection (No Simulated Diffs)',
       category: 'comparison',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -373,13 +370,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: 'Blocked unauthorized approval by teacher role. Accepted valid approval by editorial_director.',
       evidence: `Reviewer: ${approved.reviewedBy}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-08',
       name: 'Human Editorial Approval Role Enforcement',
       category: 'governance',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -399,13 +396,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Found baseline version 'NERDC-2024-V1' with intact integrity checksum. Historical versions are never overwritten.`,
       evidence: `Versions in catalog: ${versions.map(v => v.versionId).join(', ')}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-09',
       name: 'Historical Version Preservation & Immutability',
       category: 'governance',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -434,13 +431,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Identified downstream impact (Severity: ${impactReport.overallSeverity}). Bound ${impactReport.affectedTextbooks.length} textbooks and ${impactReport.affectedTenants.length} tenants without destructive overwriting.`,
       evidence: `Remediation checklist items: ${impactReport.remediationChecklist.length}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-10',
       name: 'Downstream Impact Analysis on Textbooks, Questions & Tenants',
       category: 'impact',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -491,13 +488,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: 'Unreachable external source aborted sync job. Prohibited false success reporting.',
       evidence: `Job status: ${updatedJob?.status}, reason: ${updatedJob?.failureReason}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-11',
       name: 'Unreachable Source Failure Handling (Fail-Closed)',
       category: 'jobs',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -523,13 +520,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Job ${validJob.jobId} completed with ${completed.checkpoints.length} durable progress checkpoints.`,
       evidence: `Checkpoints: ${completed.checkpoints.join(' -> ')}`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-12',
       name: 'Durable Update Job Checkpointing & State Persistence',
       category: 'jobs',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }
@@ -572,13 +569,13 @@ export async function runNerdcUpdateTestSuite(options?: { baseDir?: string }): P
       details: `Published governed release '${release.versionId}' with 64-char SHA-256 seal. Previous version transitioned to SUPERSEDED.`,
       evidence: `Checksum: ${release.integrityChecksum.substring(0, 16)}...`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-NERDC-13',
       name: 'Official Curriculum Publication Governance & Integrity Seal',
       category: 'governance',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       evidence: 'FAILED'
     });
   }

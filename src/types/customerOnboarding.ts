@@ -132,7 +132,7 @@ export interface CommercialPaymentVerification {
   amountNGN: number;
   paymentStatus: 'pending' | 'verified' | 'failed';
   verifiedAt?: string;
-  gatewayResponse?: any;
+  gatewayResponse?: unknown;
   billingModel: 'monthly' | 'yearly' | 'lease_to_own';
   invoiceNumber?: string;
   invoiceUrl?: string;

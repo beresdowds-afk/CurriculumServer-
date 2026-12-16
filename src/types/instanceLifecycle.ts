@@ -130,13 +130,13 @@ export interface CustomerSelfServiceRequest {
     | 'data_export_backup';
   title: string;
   description: string;
-  requestedParameters: Record<string, any>;
+  requestedParameters: Record<string, unknown>;
   status: 'pending' | 'reviewing' | 'approved' | 'executing' | 'fulfilled' | 'rejected';
   submittedBy: string;
   submittedAt: string;
   resolvedAt?: string;
   reviewerNotes?: string;
-  resultPayload?: Record<string, any>;
+  resultPayload?: Record<string, unknown>;
 }
 
 export interface GovernedInstanceRecord {

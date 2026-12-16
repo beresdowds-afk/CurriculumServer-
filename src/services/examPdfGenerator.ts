@@ -91,7 +91,7 @@ export function generateExamPdf(
   const schoolMotto = options.schoolMotto || exam.schoolMotto || 'Pro Deo et Patria • Knowledge, Discipline & Character';
   const principalName = options.principalName || exam.principalName || 'Dr. Mustapha Adeleke, PhD, FSTAN (Principal)';
   const subjectTeacherName = options.subjectTeacherName || exam.subjectTeacherName || 'Mr. O. S. Oladipo, M.Sc. (Subject Teacher)';
-  const centerNumber = options.centerNumber || exam.centerNumber || 'WAEC/NECO/LAG-4089';
+  const _centerNumber = options.centerNumber || exam.centerNumber || 'WAEC/NECO/LAG-4089';
   const academicSession = options.academicSession || exam.academicSession || '2026/2027 Academic Session';
   const variant = options.paperVariant || 'A';
   const logoType = options.schoolLogoType || exam.schoolLogoType || 'crest';
@@ -127,7 +127,7 @@ export function generateExamPdf(
   };
 
   const addFooter = () => {
-    const pageNum = (doc as any).internal.getCurrentPageInfo().pageNumber;
+    const pageNum = (doc as unknown as { internal: { getCurrentPageInfo: () => { pageNumber: number } } }).internal.getCurrentPageInfo().pageNumber;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(140, 140, 140);
@@ -278,7 +278,7 @@ export function generateExamPdf(
 
   currentY += 9;
 
-  secAQuestions.forEach((q: any, index: number) => {
+  secAQuestions.forEach((q: { prompt?: string; questionText?: string; options?: Array<string | { key?: string; text?: string; label?: string }> }, index: number) => {
     checkPageBreak(24);
 
     const qNum = index + 1;
@@ -299,7 +299,7 @@ export function generateExamPdf(
 
     // Options rendering
     const rawOptions = q.options || [];
-    const formattedOptions = rawOptions.map((opt: any, optIdx: number) => {
+    const formattedOptions = rawOptions.map((opt, optIdx: number) => {
       if (typeof opt === 'string') {
         const letters = ['A', 'B', 'C', 'D', 'E'];
         return { key: letters[optIdx] || 'A', text: opt };
@@ -309,7 +309,7 @@ export function generateExamPdf(
 
     if (formattedOptions.length > 0) {
       const colWidth = (contentWidth - 8) / 2;
-      formattedOptions.forEach((opt: any, optIdx: number) => {
+      formattedOptions.forEach((opt: { key: string; text: string }, optIdx: number) => {
         const isRightCol = optIdx % 2 === 1;
         const optX = margin + 6 + (isRightCol ? colWidth : 0);
         const optY = isRightCol ? currentY - 4.5 : currentY;
@@ -352,7 +352,7 @@ export function generateExamPdf(
 
     currentY += 9;
 
-    secBQuestions.forEach((q: any, index: number) => {
+    secBQuestions.forEach((q: { prompt?: string; questionText?: string; marks?: number; subQuestions?: Array<{ label?: string; text?: string; marks?: number }> }, index: number) => {
       checkPageBreak(32);
 
       const qNum = index + 1;

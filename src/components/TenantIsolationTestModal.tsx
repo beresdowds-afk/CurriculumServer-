@@ -1,20 +1,12 @@
 import React, { useState } from 'react';
 import { TenantSchoolApp, TenantIsolationTestResult } from '../types';
 import { runAllTenantIsolationTests } from '../services/tenantIsolationTests';
-import { 
-  ShieldCheck, 
-  X, 
-  Play, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  RotateCw, 
-  Lock,
-  Database,
-  HardDrive,
-  Cpu,
-  Globe,
-  FileText
+import {
+  ShieldCheck,
+  X,
+  Play,
+  CheckCircle2,
+  RotateCw
 } from 'lucide-react';
 
 interface TenantIsolationTestModalProps {

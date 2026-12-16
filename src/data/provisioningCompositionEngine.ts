@@ -607,14 +607,14 @@ export function composeSchoolApplicationProvisioning(
       let active = cdep.mode === 'mandatory';
       if (cdep.mode === 'conditional') {
         const optCaps = enabledOptionalCapabilities[fid] ?? [];
-        const cfg = (request.featureConfigurations?.[fid] ?? def.defaultConfiguration) as Record<string, any>;
+        const cfg = (request.featureConfigurations?.[fid] ?? def.defaultConfiguration) as Record<string, unknown>;
         if (fid === 'school_finance' && cdep.serviceId === 'central_payment_connectivity') {
           active = optCaps.includes('bursary_psp_multi_split');
         } else if (fid === 'question_bank_assessment') {
           const qbProvCfg =
-            (cfg?.questionBankContentProvisioning as Record<string, any> | undefined) ??
-            ((request.featureConfigurations as Record<string, any> | undefined)?.school_question_bank_content_provisioning as
-              | Record<string, any>
+            (cfg?.questionBankContentProvisioning as Record<string, unknown> | undefined) ??
+            ((request.featureConfigurations as Record<string, unknown> | undefined)?.school_question_bank_content_provisioning as
+              | Record<string, unknown>
               | undefined);
           const qbProvEnabled =
             optCaps.includes('school_question_bank_content_provisioning') || qbProvCfg?.enabled === true;

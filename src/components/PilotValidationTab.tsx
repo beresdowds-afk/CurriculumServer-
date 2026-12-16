@@ -1,27 +1,23 @@
 import React, { useState } from 'react';
-import { 
-  CheckCircle2, 
-  ShieldCheck, 
-  Play, 
-  RotateCw, 
-  Download, 
-  FileText, 
-  Layers, 
-  Cpu, 
-  Database, 
-  Award, 
-  Check, 
-  Sparkles, 
-  BarChart3, 
-  Clock, 
-  DollarSign, 
-  BookOpen, 
-  CheckSquare, 
-  AlertTriangle,
-  ArrowRight
+import {
+  CheckCircle2,
+  ShieldCheck,
+  Play,
+  RotateCw,
+  Download,
+  Layers,
+  Cpu,
+  Award,
+  Check,
+  Sparkles,
+  BarChart3,
+  Clock,
+  DollarSign,
+  BookOpen,
+  CheckSquare
 } from 'lucide-react';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
-import { MOCK_QUESTION_BANK, MOCK_SECURE_EXAMS } from '../data/curriculumFlowData';
+import { MOCK_QUESTION_BANK } from '../data/curriculumFlowData';
 
 interface PilotStepLog {
   stepNumber: number;
@@ -224,7 +220,7 @@ export const PilotValidationTab: React.FC = () => {
           <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Evaluation Scope</label>
           <select
             value={evaluationMode}
-            onChange={(e: any) => setEvaluationMode(e.target.value)}
+            onChange={(e) => setEvaluationMode(e.target.value as typeof evaluationMode)}
             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-purple-500"
           >
             <option value="comprehensive">Comprehensive (Full End-to-End)</option>

@@ -118,8 +118,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       setIamRoles(rolesRes);
       setMemberships(membershipsRes);
       setSelectedStaffId(prev => (prev && staffRes.records.some(s => s.id === prev) ? prev : staffRes.records[0]?.id || ''));
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load school staff directory.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load school staff directory.');
     } finally {
       setLoading(false);
     }
@@ -143,8 +144,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
     try {
       const list = await unifiedApiClient.listStaffSubjectAllocations(staffId);
       setAllocations(list);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load subject allocations.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load subject allocations.');
     } finally {
       setLoadingAllocations(false);
     }
@@ -278,8 +280,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       }
       setIsStaffModalOpen(false);
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to save staff record.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to save staff record.');
     }
   };
 
@@ -293,8 +296,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       setLinkUserId('');
       setNotice('User account linked to staff profile.');
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to link user account.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to link user account.');
     }
   };
 
@@ -307,8 +311,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       setUnlinkReason('');
       setNotice('User account unlinked from staff record.');
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to unlink user account.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to unlink user account.');
     }
   };
 
@@ -322,8 +327,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       setNotice(`Appointed role "${appointRoleCode}" for ${activeStaff.first_name} ${activeStaff.last_name}.`);
       setAppointRoleCode('');
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to appoint staff role.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to appoint staff role.');
     }
   };
 
@@ -345,8 +351,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       });
       setNotice(`Subject "${allocSubjectName}" allocated to ${activeStaff.first_name} ${activeStaff.last_name}.`);
       await loadAllocations(activeStaff.id);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to allocate subject.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to allocate subject.');
     }
   };
 
@@ -358,8 +365,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       await unifiedApiClient.revokeStaffSubjectAllocation(activeStaff.id, allocationId);
       setNotice('Subject allocation ended.');
       await loadAllocations(activeStaff.id);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to revoke subject allocation.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to revoke subject allocation.');
     }
   };
 
@@ -380,8 +388,9 @@ export const TeacherPoolTab: React.FC<TeacherPoolTabProps> = ({
       setStatusReason('');
       setNotice(`Staff lifecycle transitioned to "${nextStatus}".`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to update staff status.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to update staff status.');
     }
   };
 

@@ -1,38 +1,23 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  SchoolCustomDomain, 
+import {
+  SchoolCustomDomain,
   DnsRecordType,
-  DnsPropagationCheckSummary,
-  DnsPropagationNodeResult 
+  DnsPropagationCheckSummary
 } from '../types';
-import { 
-  runDnsPropagationCheck, 
-  GLOBAL_DNS_POP_NODES 
-} from '../mockDomainRegistrarData';
-import { 
-  Globe, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  XCircle, 
-  RefreshCw, 
-  RotateCw, 
-  Zap, 
-  Server, 
-  Copy, 
-  Check, 
-  Terminal, 
-  Layers, 
-  ShieldCheck, 
-  Radio, 
-  Download, 
-  ExternalLink,
-  ChevronDown,
-  ChevronUp,
+import { runDnsPropagationCheck } from '../mockDomainRegistrarData';
+import {
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  RefreshCw,
+  Zap,
+  Copy,
+  Check,
+  Terminal,
+  ShieldCheck,
+  Radio,
   Filter,
-  Flame,
-  Activity,
-  Cpu
+  Flame
 } from 'lucide-react';
 
 interface DnsPropagationCheckerModalProps {
@@ -301,7 +286,7 @@ Registry: ${domain.registrar} | Tenant: ${domain.tenantSchoolName}`;
               ].map(tab => (
                 <button
                   key={tab.id}
-                  onClick={() => setFilterRegion(tab.id as any)}
+                  onClick={() => setFilterRegion(tab.id as typeof filterRegion)}
                   className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
                     filterRegion === tab.id
                       ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'

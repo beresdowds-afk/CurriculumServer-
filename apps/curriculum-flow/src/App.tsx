@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { CurriculumFlowSidebar, FlowNavTab } from './components/CurriculumFlowSidebar';
 import { CurriculumFlowHeader } from './components/CurriculumFlowHeader';
 import { getResolvedInstanceParam, setActiveApplication } from '../../../src/services/domainRouter';
+import type { TenantSchoolApp } from '../../../src/types';
 
 // School ERP Modular Tab Components
 import { CommandCenterTab } from '../../../src/components/CommandCenterTab';
@@ -59,7 +60,7 @@ import {
   INITIAL_CLASS_GROUPS
 } from '../../../src/data/schoolManagementData';
 import { INITIAL_SCHOOL_BRAND } from '../../../src/data/brandManagementData';
-import { UserProfile, SubjectCurriculum, UserRole, TimetableSlot } from '../../../src/types';
+import { UserProfile, SubjectCurriculum, TimetableSlot } from '../../../src/types';
 import { NERDC_SUBJECTS_DATABASE } from '../../../src/data/nerdcDatabase';
 import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAuthSessionResponse } from '../../../src/services/unifiedApiClient';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
@@ -305,10 +306,11 @@ const handleHash = () => {
         const session = await unifiedApiClient.getPlatformAuthSession('curriculum_flow');
         if (!isMounted) return;
         setFlowAdminSession(session);
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { code?: string };
         if (!isMounted) return;
-        if (err?.code) {
-          setFlowAuthErrorCode(err.code);
+        if (errObj?.code) {
+          setFlowAuthErrorCode(errObj.code);
         }
         setFlowAdminSession({
           authenticated: false,
@@ -542,7 +544,7 @@ const handleHash = () => {
               <CommandCenterTab
                 onLaunchLessonModal={() => setIsLessonModalOpen(true)}
                 onLaunchExamModal={() => handleSelectTab('secure_examination')}
-                onNavigateTab={(tab) => handleSelectTab(tab as any)}
+                onNavigateTab={(tab) => handleSelectTab(tab as FlowNavTab)}
                 currentUser={currentUser}
               />
             )}
@@ -551,7 +553,7 @@ const handleHash = () => {
               <CurriculumExplorerTab
                 subjects={NERDC_SUBJECTS_DATABASE}
                 onSelectSubject={(subject) => setSelectedSubjectDetail(subject)}
-                onOpenLessonPlan={(subject, topic) => {
+                onOpenLessonPlan={(subject, _topic) => {
                   setSelectedSubjectDetail(subject);
                   setIsLessonModalOpen(true);
                 }}
@@ -790,7 +792,7 @@ const handleHash = () => {
                     logistics_support: true
                   },
                   inAppFeatureOverrides: {}
-                } as any}
+                } as unknown as TenantSchoolApp}
                 onNavigateTab={handleSelectTab}
               />
             )}

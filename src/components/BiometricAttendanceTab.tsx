@@ -160,7 +160,7 @@ interface BiometricAttendanceTabProps {
   onUpdateMovementPass?: (pass: MovementPass) => void;
   onUpdateBiometricProfile?: (profile: BiometricEnrollmentProfile) => void;
   onSyncClassRegisterFromBiometrics?: (classGroupId: string, date: string) => void;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
   initialSchoolId?: string;
   permissions?: string[];
   initialCapability?: AttendanceCapabilityState | null;
@@ -287,12 +287,13 @@ export const BiometricAttendanceTab: React.FC<BiometricAttendanceTabProps> = ({
 
   const effectiveSchoolId = schoolIdInput.trim() || undefined;
 
-  const handleApiError = useCallback((err: any, fallback: string) => {
-    const code = err?.code || '';
-    const status = err?.status;
+  const handleApiError = useCallback((err: unknown, fallback: string) => {
+    const errObj = (err ?? {}) as { code?: string; status?: number; error?: string; message?: string };
+    const code = errObj.code || '';
+    const status = errObj.status;
     if (status === 503 || code === 'PRODUCTION_PERSISTENCE_UNAVAILABLE') {
       setBlockedMessage(
-        err?.error ||
+        errObj.error ||
           'Attendance capability endpoints remain blocked (503) pending Central IAM baseline resolution and verified physical hardware adapter certification.'
       );
       setErrorMessage(null);
@@ -303,10 +304,10 @@ export const BiometricAttendanceTab: React.FC<BiometricAttendanceTabProps> = ({
       return;
     }
     if (status === 403 || code === 'FORBIDDEN') {
-      setErrorMessage(err?.error || 'Your role does not have permission to access this attendance operation.');
+      setErrorMessage(errObj.error || 'Your role does not have permission to access this attendance operation.');
       return;
     }
-    setErrorMessage(err?.error || fallback);
+    setErrorMessage(errObj.error || (err instanceof Error ? err.message : fallback));
   }, []);
 
   const loadDevicesAndCapability = useCallback(async () => {

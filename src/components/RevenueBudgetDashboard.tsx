@@ -9,46 +9,37 @@ import {
   calculateTermFinancials, 
   numberToWordsNaira 
 } from '../data/bursaryAccountsData';
-import { 
-  ResponsiveContainer, 
-  ComposedChart, 
-  BarChart, 
-  Bar, 
-  LineChart, 
-  Line, 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip as RechartsTooltip, 
-  Legend, 
-  Cell, 
-  ReferenceLine 
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Bar,
+  Line,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RechartsTooltip,
+  Legend
 } from 'recharts';
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  DollarSign, 
-  PieChart as PieChartIcon, 
-  BarChart3, 
-  Calendar, 
-  ShieldCheck, 
-  CheckCircle2, 
-  AlertTriangle, 
-  ArrowUpRight, 
-  ArrowDownRight, 
-  Layers, 
-  Sliders, 
-  Printer, 
-  Download, 
-  RefreshCw, 
-  FileText, 
-  CreditCard, 
-  Sparkles, 
-  Building2, 
-  Zap, 
-  Coins 
+import {
+  TrendingUp,
+  DollarSign,
+  PieChart as PieChartIcon,
+  BarChart3,
+  Calendar,
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowUpRight,
+  ArrowDownRight,
+  Sliders,
+  Printer,
+  FileText,
+  CreditCard,
+  Sparkles,
+  Building2,
+  Coins
 } from 'lucide-react';
 
 interface RevenueBudgetDashboardProps {
@@ -80,7 +71,7 @@ export const RevenueBudgetDashboard: React.FC<RevenueBudgetDashboardProps> = ({
   }, [monthlyRecords, selectedTerm]);
 
   // Current active term summary
-  const activeTermSummary = useMemo(() => {
+  const _activeTermSummary = useMemo(() => {
     if (selectedTerm === 'All') return null;
     return termSummaries.find(t => t.term === selectedTerm) || null;
   }, [termSummaries, selectedTerm]);
@@ -122,8 +113,28 @@ export const RevenueBudgetDashboard: React.FC<RevenueBudgetDashboardProps> = ({
   };
 
   // Custom Recharts Tooltip for Main Charts
-  const CustomRechartsTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
+  const CustomRechartsTooltip = ({ active, payload, label }: {
+    active?: boolean;
+    payload?: Array<{
+      color?: string;
+      name?: string;
+      value?: number | string;
+      payload?: {
+        term?: string;
+        attainment?: number;
+        phase?: string;
+        target?: number;
+        collected?: number;
+        spent?: number;
+        variance?: number;
+        surplus?: number;
+        netSurplus?: number;
+        [k: string]: unknown;
+      };
+    }>;
+    label?: string | number;
+  }) => {
+    if (active && payload && payload.length && payload[0].payload) {
       const data = payload[0].payload;
       return (
         <div className="bg-slate-900/95 backdrop-blur-md border border-slate-700 p-4 rounded-xl shadow-2xl text-xs space-y-2 min-w-[240px] z-50">
@@ -133,7 +144,7 @@ export const RevenueBudgetDashboard: React.FC<RevenueBudgetDashboardProps> = ({
               {label} ({data.term || selectedTerm})
             </span>
             <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-              data.attainment >= 100 ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-amber-950 text-amber-300 border border-amber-800'
+              (data.attainment ?? 0) >= 100 ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-amber-950 text-amber-300 border border-amber-800'
             }`}>
               {data.attainment}% Target
             </span>
@@ -172,8 +183,8 @@ export const RevenueBudgetDashboard: React.FC<RevenueBudgetDashboardProps> = ({
 
             <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between font-bold">
               <span className="text-slate-400">Net Operating Surplus:</span>
-              <span className={data.surplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                {data.surplus >= 0 ? '+' : ''}₦{data.surplus?.toLocaleString()}
+              <span className={(data.surplus ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                {(data.surplus ?? 0) >= 0 ? '+' : ''}₦{data.surplus?.toLocaleString()}
               </span>
             </div>
           </div>
@@ -587,7 +598,7 @@ export const RevenueBudgetDashboard: React.FC<RevenueBudgetDashboardProps> = ({
                     <XAxis dataKey="month" stroke="#94a3b8" fontSize={10} />
                     <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={formatNairaAxis} />
                     <RechartsTooltip 
-                      formatter={(val: any, name: any) => [`₦${Number(val).toLocaleString()}`, name]}
+                      formatter={(val, name) => [`₦${Number(val ?? 0).toLocaleString()}`, String(name ?? '')]}
                       contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '11px' }}
                     />
                     <Legend 

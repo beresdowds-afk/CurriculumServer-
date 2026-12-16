@@ -229,7 +229,7 @@ describe('customer onboarding fail-closed behavior', () => {
         schoolName: 'Tenant A',
         subscriptionTier: 'standard',
         status: 'active'
-      } as any, 'tenant_admin');
+      } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0], 'tenant_admin');
       const verified = ServerTenantTokenService.verifyTenantToken(token);
       assert.equal(verified.valid, true);
       assert.equal(verified.context?.tenantId, 'tenant-a');

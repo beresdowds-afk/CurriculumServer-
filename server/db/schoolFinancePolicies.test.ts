@@ -54,7 +54,7 @@ test('selectEffectivePolicyId excludes unapproved, future-dated, and superseded/
     academic_session: '2026/2027',
     term: 'First term',
     currency: 'NGN',
-    items: [policy.items[0] as any],
+    items: [policy.items[0] as unknown as FeePolicyRecord['items'][number]],
     created_by: randomUUID(),
     created_at: '2026-08-01T00:00:00Z',
     approved_by: null

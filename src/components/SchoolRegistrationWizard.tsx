@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   ApplicationTemplateRecord,
   ProvisioningWorkflowStepRecord,
@@ -196,6 +196,10 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [lessonPlanAiDraftingEnabled, setLessonPlanAiDraftingEnabled] = useState(false);
   const [analyticsCsvExportEnabled, setAnalyticsCsvExportEnabled] = useState(true);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+  const planReferenceRef = useRef(planReference);
+  useEffect(() => {
+    planReferenceRef.current = planReference;
+  }, [planReference]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -217,7 +221,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                   ? 'lease_to_own'
                   : 'annual'
             );
-          } else if (planReference === 'school-standard' && catalog.publicPlans.length > 0) {
+          } else if (planReferenceRef.current === 'school-standard' && catalog.publicPlans.length > 0) {
             const preferred = catalog.publicPlans.find(p => p.isPopular) || catalog.publicPlans[0];
             setPlanReference(preferred.serviceId);
             setPriceReference(catalog.versionCode);
@@ -281,8 +285,8 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     unifiedApiClient.getApplicationTemplates({ provisionable: true })
       .then(list => {
         setTemplates(list);
-        if (list.length > 0 && !list.some(t => t.templateId === selectedTemplateId)) {
-          setSelectedTemplateId(list[0].templateId);
+        if (list.length > 0) {
+          setSelectedTemplateId(prev => (list.some(t => t.templateId === prev) ? prev : list[0].templateId));
         }
       })
       .catch(() => {});
@@ -369,7 +373,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   for (const fid of selectedFeatures) {
     const sevenTpl = getSevenFeatureTemplate(fid);
     if (!sevenTpl || sevenTpl.featureId === 'central_ai_gateway') continue;
-    const settings: Record<string, unknown> = { ...sevenTpl.defaultSettings };
+    const settings: Record<string, unknown> = { ...(sevenTpl.defaultSettings as Record<string, unknown>) };
     if (fid === 'feat_question_bank') {
       settings.enableAiQuestionGeneration = questionBankAiEnabled;
       settings.enableCbtIntegration = questionBankCbtEnabled;
@@ -385,7 +389,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       sevenFeatureConfigEntries[fid] = {
         templateId: sevenTpl.templateId,
         templateVersion: sevenTpl.templateVersion,
-        settings: validation.settings ?? settings
+        settings: (validation.settings as Record<string, unknown> | undefined) ?? settings
       };
     }
   }

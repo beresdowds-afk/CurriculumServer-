@@ -193,7 +193,7 @@ function createIngestionMemoryPool() {
         firmware_version: null,
         created_at: new Date()
       }
-    ] as any[],
+    ] as Record<string, unknown>[],
     controlPlaneCreds: [
       {
         device_identity: 'gate-a-01',
@@ -235,30 +235,30 @@ function createIngestionMemoryPool() {
         staff_id: staffA,
         revoked_at: null as Date | null
       }
-    ] as any[],
+    ] as Record<string, unknown>[],
     nonces: new Set<string>(),
-    deviceEvents: [] as any[],
-    eventProcessing: [] as any[],
-    records: [] as any[],
-    adjustments: [] as any[],
-    notificationIntents: [] as any[],
-    notificationOutbox: [] as any[],
-    healthChecks: [] as any[],
-    auditEvents: [] as any[],
-    locations: [] as any[]
+    deviceEvents: [] as Record<string, unknown>[],
+    eventProcessing: [] as Record<string, unknown>[],
+    records: [] as Record<string, unknown>[],
+    adjustments: [] as Record<string, unknown>[],
+    notificationIntents: [] as Record<string, unknown>[],
+    notificationOutbox: [] as Record<string, unknown>[],
+    healthChecks: [] as Record<string, unknown>[],
+    auditEvents: [] as Record<string, unknown>[],
+    locations: [] as Record<string, unknown>[]
   };
 
   let txSnapshot: {
     nonces: Set<string>;
-    deviceEvents: any[];
-    eventProcessing: any[];
-    records: any[];
-    adjustments: any[];
-    notificationIntents: any[];
-    notificationOutbox: any[];
-    credentials: any[];
-    devices: any[];
-    auditEvents: any[];
+    deviceEvents: Record<string, unknown>[];
+    eventProcessing: Record<string, unknown>[];
+    records: Record<string, unknown>[];
+    adjustments: Record<string, unknown>[];
+    notificationIntents: Record<string, unknown>[];
+    notificationOutbox: Record<string, unknown>[];
+    credentials: Record<string, unknown>[];
+    devices: Record<string, unknown>[];
+    auditEvents: Record<string, unknown>[];
   } | null = null;
   const takeSnapshot = () => structuredClone({
     nonces: db.nonces,
@@ -286,7 +286,7 @@ function createIngestionMemoryPool() {
   };
 
   const client: DatabaseClient = {
-    async query<R = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
+    async query<R extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const s = sql.replace(/\s+/g, ' ').trim();
       if (s === 'BEGIN') {
         txSnapshot = takeSnapshot();
@@ -561,7 +561,7 @@ function createIngestionMemoryPool() {
           dev.connectivity_status = 'online';
           if (params[3]) dev.firmware_version = String(params[3]);
           if (params[4] !== null && params[4] !== undefined) {
-            dev.last_sequence_number = Math.max(dev.last_sequence_number ?? -1, Number(params[4]));
+            dev.last_sequence_number = Math.max(Number(dev.last_sequence_number ?? -1), Number(params[4]));
           }
           return ok([{
             last_heartbeat_at: dev.last_heartbeat_at,
@@ -581,7 +581,7 @@ function createIngestionMemoryPool() {
           const dt = new Date(String(params[3]));
           if (!dev.last_event_at || dt > dev.last_event_at) dev.last_event_at = dt;
           if (params[4] !== null && params[4] !== undefined) {
-            dev.last_sequence_number = Math.max(dev.last_sequence_number ?? -1, Number(params[4]));
+            dev.last_sequence_number = Math.max(Number(dev.last_sequence_number ?? -1), Number(params[4]));
           }
         }
         return ok<R>();
@@ -623,7 +623,7 @@ function createIngestionMemoryPool() {
           c.tenant_id === params[0] && c.school_id === params[1] && c.credential_digest === params[2] && c.revoked_at === null
         );
         if (dup) {
-          const err: any = new Error('duplicate key');
+          const err: Error & { code?: string } = new Error('duplicate key');
           err.code = '23505';
           throw err;
         }
@@ -704,8 +704,8 @@ function createIngestionMemoryPool() {
         const latestByEvent = new Map<string, string>();
         for (const row of db.eventProcessing) {
           if (row.tenant_id === params[0] && row.school_id === params[1]) {
-            if (row.state !== 'duplicate' || !latestByEvent.has(row.device_event_id)) {
-              latestByEvent.set(row.device_event_id, row.state);
+            if (row.state !== 'duplicate' || !latestByEvent.has(String(row.device_event_id))) {
+              latestByEvent.set(String(row.device_event_id), String(row.state));
             }
           }
         }

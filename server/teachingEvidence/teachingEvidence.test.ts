@@ -116,14 +116,14 @@ function makePrincipalCtx(tenantId = TENANT_A, applicationInstanceId = INSTANCE_
 }
 
 function createStatefulTeachingPool() {
-  const curriculumVersions: Array<Record<string, any>> = [
+  const curriculumVersions: Array<Record<string, unknown>> = [
     { id: VER_V1, version_tag: '2024.1', status: 'superseded' },
     { id: VER_V2, version_tag: '2026.1', status: 'active' }
   ];
-  const curriculumSubjects: Array<Record<string, any>> = [
+  const curriculumSubjects: Array<Record<string, unknown>> = [
     { id: SUBJ_MATH, name: 'Mathematics', code: 'MTH' }
   ];
-  const curriculumTopics: Array<Record<string, any>> = [
+  const curriculumTopics: Array<Record<string, unknown>> = [
     {
       id: TOPIC_FRACTIONS_V1,
       curriculum_version_id: VER_V1,
@@ -161,42 +161,42 @@ function createStatefulTeachingPool() {
       week: 1
     }
   ];
-  const curriculumObjectives: Array<Record<string, any>> = [
+  const curriculumObjectives: Array<Record<string, unknown>> = [
     { id: OBJ_FRAC_1, curriculum_version_id: VER_V1, topic_id: TOPIC_FRACTIONS_V1, description: 'Convert fractions to decimals', objective_type: 'performance', bloom_level: 'Apply', sort_order: 1 },
     { id: OBJ_FRAC_2, curriculum_version_id: VER_V1, topic_id: TOPIC_FRACTIONS_V1, description: 'Add and subtract unlike fractions', objective_type: 'performance', bloom_level: 'Understand', sort_order: 2 },
     { id: OBJ_ALG_1, curriculum_version_id: VER_V1, topic_id: TOPIC_ALGEBRA_V1, description: 'Solve one-variable equations', objective_type: 'performance', bloom_level: 'Apply', sort_order: 1 },
     { id: OBJ_GEO_1, curriculum_version_id: VER_V1, topic_id: TOPIC_GEOMETRY_V1, description: 'Measure interior angles of polygons', objective_type: 'performance', bloom_level: 'Analyze', sort_order: 1 },
     { id: OBJ_FRAC_V2_1, curriculum_version_id: VER_V2, topic_id: TOPIC_FRACTIONS_V2, description: 'Express ratios as simplified fractions', objective_type: 'performance', bloom_level: 'Apply', sort_order: 1 }
   ];
-  const curriculumSubtopics: Array<Record<string, any>> = [
+  const curriculumSubtopics: Array<Record<string, unknown>> = [
     { id: 'sub_frac_1', curriculum_version_id: VER_V1, topic_id: TOPIC_FRACTIONS_V1, title: 'Proper and Improper Fractions', sort_order: 1 }
   ];
 
-  const classes: Array<Record<string, any>> = [
+  const classes: Array<Record<string, unknown>> = [
     { id: CLASS_JSS1, tenant_id: TENANT_A, school_id: SCHOOL_A, name: 'JSS 1', section: 'A', status: 'active' }
   ];
-  const staff: Array<Record<string, any>> = [
+  const staff: Array<Record<string, unknown>> = [
     { id: STAFF_1, tenant_id: TENANT_A, school_id: SCHOOL_A, user_id: TEACHER_1, status: 'active' },
     { id: STAFF_2, tenant_id: TENANT_A, school_id: SCHOOL_A, user_id: TEACHER_2, status: 'active' }
   ];
-  const memberships: Array<Record<string, any>> = [
+  const memberships: Array<Record<string, unknown>> = [
     { tenant_id: TENANT_A, user_id: TEACHER_1, status: 'active' },
     { tenant_id: TENANT_A, user_id: TEACHER_2, status: 'active' }
   ];
 
-  const assignments: Array<Record<string, any>> = [];
-  const lessonNotes: Array<Record<string, any>> = [];
-  const deliveries: Array<Record<string, any>> = [];
-  const auditHistory: Array<Record<string, any>> = [];
-  const scopeAuthorizations: Array<Record<string, any>> = [];
-  const provenanceRecords: Array<Record<string, any>> = [];
-  const qbQuestions: Array<Record<string, any>> = [];
-  const qbBlueprints: Array<Record<string, any>> = [];
-  const qbExamConfigs: Array<Record<string, any>> = [];
+  const assignments: Array<Record<string, unknown>> = [];
+  const lessonNotes: Array<Record<string, unknown>> = [];
+  const deliveries: Array<Record<string, unknown>> = [];
+  const auditHistory: Array<Record<string, unknown>> = [];
+  const scopeAuthorizations: Array<Record<string, unknown>> = [];
+  const provenanceRecords: Array<Record<string, unknown>> = [];
+  const qbQuestions: Array<Record<string, unknown>> = [];
+  const qbBlueprints: Array<Record<string, unknown>> = [];
+  const qbExamConfigs: Array<Record<string, unknown>> = [];
 
   let activeTenantId: string | null = null;
 
-  const ok = <R extends QueryResultRow>(rows: any[], command = 'SELECT'): QueryResult<R> => ({
+  const ok = <R extends QueryResultRow>(rows: unknown[], command = 'SELECT'): QueryResult<R> => ({
     rows: rows as R[],
     rowCount: rows.length,
     command,
@@ -236,7 +236,7 @@ function createStatefulTeachingPool() {
       const subj = values[1];
       const grade = typeof values[2] === 'string' ? values[2].toLowerCase() : null;
       const total = curriculumTopics.filter(
-        t => t.curriculum_version_id === ver && t.subject_id === subj && (!grade || t.class_grade_name.toLowerCase() === grade)
+        t => t.curriculum_version_id === ver && t.subject_id === subj && (!grade || String(t.class_grade_name).toLowerCase() === grade)
       ).length;
       return ok<R>([{ total }]);
     }
@@ -252,7 +252,7 @@ function createStatefulTeachingPool() {
           t =>
             t.curriculum_version_id === ver &&
             t.subject_id === subj &&
-            (!grade || t.class_grade_name.toLowerCase() === grade)
+            (!grade || String(t.class_grade_name).toLowerCase() === grade)
         )
       );
     }
@@ -485,12 +485,10 @@ function createStatefulTeachingPool() {
     if (trimmed.startsWith('UPDATE production.teaching_delivery_records')) {
       if (trimmed.includes('used_in_assessment_count = used_in_assessment_count + 1')) {
         const ids = Array.isArray(values[2]) ? values[2] : [];
-        let updated = 0;
         for (const d of deliveries) {
           if (d.tenant_id === values[0] && d.application_instance_id === values[1] && ids.includes(d.id)) {
-            d.used_in_assessment_count += 1;
+            d.used_in_assessment_count = Number(d.used_in_assessment_count) + 1;
             d.updated_at = new Date();
-            updated += 1;
           }
         }
         return ok<R>([], 'UPDATE');
@@ -660,7 +658,7 @@ function createStatefulTeachingPool() {
       if (trimmed.includes("AND status = 'authorized'") && trimmed.includes('ORDER BY scope_version DESC')) {
         filtered = filtered
           .filter(s => s.assignment_id === values[2] && s.assessment_type === values[3] && s.status === 'authorized')
-          .sort((a, b) => b.scope_version - a.scope_version)
+          .sort((a, b) => Number(b.scope_version) - Number(a.scope_version))
           .slice(0, 1);
       } else if (trimmed.includes('AND id = $3')) {
         filtered = filtered.filter(s => s.id === values[2]);
@@ -1589,7 +1587,7 @@ test('24-30. Central AI Gateway enforces server-side evidence/scope, rejects spo
   );
 
   // Scenario 24, 26, 27, 28: Execute with valid scopeAuthorizationId + injected spoofed completedTopics (must be stripped)
-  const gatewayResult = await gateway.execute<any>({
+  const gatewayResult = await gateway.execute<{ questions?: unknown[] }>({
     caller,
     envelope: {
       applicationId: 'SCHOOL_INSTANCE',
@@ -1613,8 +1611,17 @@ test('24-30. Central AI Gateway enforces server-side evidence/scope, rejects spo
   assert.equal(capturedPromptContents.includes(OBJ_FRAC_2), false); // teacher scoped only OBJ_FRAC_1
 
   // Scenario 30: Persist questions as pending_review + extended blueprint + provenance + usage counter
-  const savedQuestions = [];
-  for (const q of gatewayResult.data.questions) {
+  interface GeneratedQuestionItem {
+    topicId?: string;
+    learningObjectiveIds?: string[];
+    questionType: Parameters<typeof qbService.createQuestion>[2]['questionType'];
+    questionText: string;
+    options?: Parameters<typeof qbService.createQuestion>[2]['options'];
+    marks: number;
+    difficulty: Parameters<typeof qbService.createQuestion>[2]['difficulty'];
+  }
+  const savedQuestions: Array<Awaited<ReturnType<typeof qbService.createQuestion>>> = [];
+  for (const q of (gatewayResult.data.questions ?? []) as GeneratedQuestionItem[]) {
     savedQuestions.push(
       await qbService.createQuestion(teacherCtx.tenant, INSTANCE_A, {
         subjectReferenceId: assignment.subjectId,

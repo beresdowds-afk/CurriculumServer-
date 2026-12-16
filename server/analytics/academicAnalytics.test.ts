@@ -1,8 +1,8 @@
 import test from 'node:test';
+import type { QueryResult } from 'pg';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
-import { createVerifiedTenantPrincipal } from '../db/tenantContext';
 import { createAuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import {
@@ -45,102 +45,104 @@ function createAnalyticsMockPool(options: {
   enabledByInstance: Record<string, string[]>;
   tenantAData: {
     classes: Array<{ class_id: string; class_name: string; student_count: string }>;
-    coverage: Array<Record<string, any>>;
-    teachers: Array<Record<string, any>>;
-    questionBank: Record<string, any>;
-    assessmentAvg: Record<string, any>;
-    resultsTerms: Array<Record<string, any>>;
+    coverage: Array<Record<string, unknown>>;
+    teachers: Array<Record<string, unknown>>;
+    questionBank: Record<string, unknown>;
+    assessmentAvg: Record<string, unknown>;
+    resultsTerms: Array<Record<string, unknown>>;
   };
 }) {
-  const snapshots: Array<Record<string, any>> = [];
-  const exportsLog: Array<Record<string, any>> = [];
+  const snapshots: Array<Record<string, unknown>> = [];
+  const exportsLog: Array<Record<string, unknown>> = [];
   let activeTenantId: string | null = null;
   let lastDeliveryParams: unknown[] = [];
 
+  const ok = <R extends Record<string, unknown>>(rows: unknown[], rowCount = rows.length): QueryResult<R> =>
+    ({ rows: rows as R[], rowCount, command: 'SELECT', oid: 0, fields: [] });
   const client: DatabaseClient = {
-    async query(sql: string, params: unknown[] = []) {
+    async query<R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
         if (normalized !== 'BEGIN') activeTenantId = null;
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (normalized.includes("set_config('app.tenant_id'")) {
         activeTenantId = String(params[0] || '');
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (normalized.includes('set_config(')) {
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
 
       if (normalized.includes('FROM production.application_instances')) {
         const instanceId = String(params[1]);
         const enabled = options.enabledByInstance[instanceId];
-        return {
-          rows: enabled ? [{ configuration: { enabledCapabilities: enabled } }] : [],
-          rowCount: enabled ? 1 : 0
-        } as any;
+        return ok<R>(
+          enabled ? [{ configuration: { enabledCapabilities: enabled } }] : [],
+          enabled ? 1 : 0
+        );
       }
 
       if (normalized.includes('FROM production.students s')) {
         assert.equal(params[0], activeTenantId);
         if (params[0] === TENANT_A) {
-          return { rows: options.tenantAData.classes, rowCount: options.tenantAData.classes.length } as any;
+          return ok<R>(options.tenantAData.classes, options.tenantAData.classes.length);
         }
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
 
       if (normalized.includes('FROM production.teaching_delivery_records d') && normalized.includes('GROUP BY d.subject_id')) {
         lastDeliveryParams = params;
-        if (params[0] !== TENANT_A) return { rows: [], rowCount: 0 } as any;
+        if (params[0] !== TENANT_A) return ok<R>([], 0);
         const rows = params.includes(TEACHER_A)
           ? options.tenantAData.coverage.filter(r => r.teacher_user_id === TEACHER_A)
           : options.tenantAData.coverage;
-        return { rows, rowCount: rows.length } as any;
+        return ok<R>(rows, rows.length);
       }
 
       if (normalized.includes('FROM production.teacher_subject_assignments a')) {
-        if (params[0] !== TENANT_A) return { rows: [], rowCount: 0 } as any;
+        if (params[0] !== TENANT_A) return ok<R>([], 0);
         const rows = params.includes(TEACHER_A)
           ? options.tenantAData.teachers.filter(r => r.teacher_user_id === TEACHER_A)
           : options.tenantAData.teachers;
-        return { rows, rowCount: rows.length } as any;
+        return ok<R>(rows, rows.length);
       }
 
       if (normalized.includes('FROM production.instance_question_items')) {
-        if (params[0] !== TENANT_A) return { rows: [{ total_questions: '0', approved_questions: '0', pending_questions: '0' }], rowCount: 1 } as any;
-        return { rows: [options.tenantAData.questionBank], rowCount: 1 } as any;
+        if (params[0] !== TENANT_A) return ok<R>([{ total_questions: '0', approved_questions: '0', pending_questions: '0' }], 1);
+        return ok<R>([options.tenantAData.questionBank], 1);
       }
 
       if (normalized.includes('FROM production.instance_assessment_records')) {
-        if (params[0] !== TENANT_A) return { rows: [{ total_records: '0', avg_percent: null }], rowCount: 1 } as any;
-        return { rows: [{ total_records: options.tenantAData.assessmentAvg.total_records, avg_percent: options.tenantAData.assessmentAvg.avg_score }], rowCount: 1 } as any;
+        if (params[0] !== TENANT_A) return ok<R>([{ total_records: '0', avg_percent: null }], 1);
+        return ok<R>([{ total_records: options.tenantAData.assessmentAvg.total_records, avg_percent: options.tenantAData.assessmentAvg.avg_score }], 1);
       }
 
       if (normalized.includes('FROM production.academic_term_results')) {
-        if (params[0] !== TENANT_A) return { rows: [], rowCount: 0 } as any;
-        return {
-          rows: options.tenantAData.resultsTerms.map(r => ({
+        if (params[0] !== TENANT_A) return ok<R>([], 0);
+        return ok<R>(
+          options.tenantAData.resultsTerms.map(r => ({
             term: r.term,
             avg_score: r.average_score,
             student_count: r.student_count
           })),
-          rowCount: options.tenantAData.resultsTerms.length
-        } as any;
+          options.tenantAData.resultsTerms.length
+        );
       }
 
       if (normalized.startsWith('INSERT INTO production.academic_analytics_snapshots')) {
         const id = randomUUID();
         snapshots.push({ id, tenantId: params[0], instanceId: params[1] });
-        return { rows: [{ id }], rowCount: 1 } as any;
+        return ok<R>([{ id }], 1);
       }
 
       if (normalized.startsWith('INSERT INTO production.academic_analytics_exports')) {
         const id = randomUUID();
         exportsLog.push({ id, tenantId: params[0], format: params[2], reportType: params[3], rowCount: params[5] });
-        return { rows: [{ id }], rowCount: 1 } as any;
+        return ok<R>([{ id }], 1);
       }
 
-      return { rows: [], rowCount: 0 } as any;
+      return ok<R>([], 0);
     },
     release() {}
   };

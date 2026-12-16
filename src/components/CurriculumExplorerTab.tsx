@@ -6,25 +6,17 @@ import {
   SubjectField, 
   ClassGrade 
 } from '../types';
-import { 
-  BookOpen, 
-  Search, 
-  GraduationCap, 
-  FileText, 
-  Layers, 
-  CheckCircle2, 
-  Sparkles, 
-  ExternalLink, 
-  ChevronDown, 
-  ChevronRight, 
-  Filter, 
-  Award, 
-  HelpCircle, 
-  Tag,
+import {
+  BookOpen,
+  Search,
+  GraduationCap,
+  FileText,
+  Layers,
+  CheckCircle2,
+  ExternalLink,
+  ChevronDown,
+  ChevronRight,
   Calendar,
-  RefreshCw,
-  Clock,
-  ShieldCheck,
   History
 } from 'lucide-react';
 import { NerdcAnnualWorkerModal } from './NerdcAnnualWorkerModal';
@@ -43,11 +35,11 @@ interface CurriculumExplorerTabProps {
 
 export const CurriculumExplorerTab: React.FC<CurriculumExplorerTabProps> = ({
   subjects = NERDC_SUBJECTS_DATABASE,
-  onOpenLessonPlan = (_subj: any, _top?: any) => {},
-  onOpenScheme = (_subj: any) => {},
-  onOpenVariableQuestions = (_subj: any, _top?: any) => {},
-  onOpenTaughtAssessment = (_subj: any) => {},
-  onSelectSubject = (_subj: any) => {},
+  onOpenLessonPlan = (_subj: unknown, _top?: unknown) => {},
+  onOpenScheme = (_subj: unknown) => {},
+  onOpenVariableQuestions = (_subj: unknown, _top?: unknown) => {},
+  onOpenTaughtAssessment = (_subj: unknown) => {},
+  onSelectSubject: _onSelectSubject = (_subj: unknown) => {},
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'explorer' | 'changes_audit'>('explorer');
   const [selectedLevel, setSelectedLevel] = useState<EducationLevel>('all');

@@ -1,11 +1,10 @@
 import fs from 'fs';
 import path from 'path';
-import { 
-  UniversalInstanceRecord, 
-  UniversalInstanceType, 
+import {
+  UniversalInstanceRecord,
+  UniversalInstanceType,
   CustomerOrganizationInfo,
-  FeatureDependencyRule,
-  CommercialPaymentVerification 
+  FeatureDependencyRule
 } from '../src/types/customerOnboarding';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { GCPProvisioningOrchestrationEngine } from './gcpProvisioningEngine';
@@ -407,13 +406,13 @@ export class CustomerOnboardingManager {
   public createInstanceRequest(payload: {
     instanceType: UniversalInstanceType;
     organization: CustomerOrganizationInfo;
-    schoolCategory?: any;
-    customArchitecture?: any;
-    featureCollection?: any;
+    schoolCategory?: UniversalInstanceRecord['schoolCategory'];
+    customArchitecture?: UniversalInstanceRecord['customArchitecture'];
+    featureCollection?: UniversalInstanceRecord['featureCollection'];
     selectedModules: string[];
-    databaseStrategy?: any;
-    storageStrategy?: any;
-    storageProvider?: any;
+    databaseStrategy?: UniversalInstanceRecord['databaseStrategy'];
+    storageStrategy?: UniversalInstanceRecord['storageStrategy'];
+    storageProvider?: UniversalInstanceRecord['storageProvider'];
     deploymentTarget: DeploymentTargetOption;
     createProject?: boolean;
     projectId?: string;

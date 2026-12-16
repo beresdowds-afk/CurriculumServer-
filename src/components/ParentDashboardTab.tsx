@@ -31,9 +31,7 @@ import {
 import {
   LayoutDashboard,
   Calendar,
-  BookOpen,
   FileText,
-  FileCheck2,
   BarChart3,
   CreditCard,
   QrCode,
@@ -41,18 +39,11 @@ import {
   MessageSquare,
   Bell,
   User,
-  ChevronDown,
   Building2,
   CheckCircle2,
   Check,
-  Award,
-  Clock,
-  Send,
   HelpCircle,
-  Download,
-  AlertCircle,
   FileSignature,
-  Printer,
   Users
 } from 'lucide-react';
 
@@ -60,14 +51,14 @@ interface ParentDashboardTabProps {
   currentUser: UserProfile;
   brandProfile: SchoolBrandProfile;
   activeTenant?: TenantSchoolApp;
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: string) => void;
 }
 
 export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
-  currentUser,
+  currentUser: _currentUser,
   brandProfile,
-  activeTenant,
-  onNavigateTab
+  activeTenant: _activeTenant,
+  onNavigateTab: _onNavigateTab
 }) => {
   // Available wards linked under RLS policy
   const registeredWards: StudentWardMapping[] = [
@@ -110,11 +101,11 @@ export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
   // Interactive state
   const [invoices, setInvoices] = useState<ParentFeeInvoice[]>(INITIAL_PARENT_FEE_INVOICES);
   const [consentSlips, setConsentSlips] = useState<ParentConsentSlip[]>(INITIAL_PARENT_CONSENT_SLIPS);
-  const [pickupPasses, setPickupPasses] = useState<ParentPickupPassData[]>(INITIAL_PARENT_PICKUP_PASSES);
-  const [assignments, setAssignments] = useState<StudentAssignmentItem[]>(INITIAL_STUDENT_ASSIGNMENTS);
-  const [performance, setPerformance] = useState<StudentPerformanceEntry[]>(INITIAL_STUDENT_PERFORMANCE);
-  const [timetable, setTimetable] = useState<StudentTimetableSlot[]>(INITIAL_STUDENT_TIMETABLE);
-  const [announcements, setAnnouncements] = useState<PortalAnnouncementItem[]>(INITIAL_PORTAL_ANNOUNCEMENTS);
+  const [pickupPasses, _setPickupPasses] = useState<ParentPickupPassData[]>(INITIAL_PARENT_PICKUP_PASSES);
+  const [assignments, _setAssignments] = useState<StudentAssignmentItem[]>(INITIAL_STUDENT_ASSIGNMENTS);
+  const [performance, _setPerformance] = useState<StudentPerformanceEntry[]>(INITIAL_STUDENT_PERFORMANCE);
+  const [timetable, _setTimetable] = useState<StudentTimetableSlot[]>(INITIAL_STUDENT_TIMETABLE);
+  const [announcements, _setAnnouncements] = useState<PortalAnnouncementItem[]>(INITIAL_PORTAL_ANNOUNCEMENTS);
   const [messages, setMessages] = useState<PortalMessageItem[]>(INITIAL_PORTAL_MESSAGES);
 
   // Modals state
@@ -263,7 +254,7 @@ export const ParentDashboardTab: React.FC<ParentDashboardTabProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveNav(item.id as any)}
+                  onClick={() => setActiveNav(item.id as typeof activeNav)}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                     isActive
                       ? 'bg-[#135454] text-white shadow-sm font-bold ring-1 ring-teal-400/30'

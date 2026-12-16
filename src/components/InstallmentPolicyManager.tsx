@@ -9,46 +9,34 @@ import {
   StudentInvoice,
   ClassGrade
 } from '../types';
-import { 
-  DEFAULT_INSTALLMENT_POLICY, 
-  PRESET_TRANCHE_TEMPLATES, 
-  INITIAL_STUDENT_AGREEMENTS,
+import {
+  PRESET_TRANCHE_TEMPLATES,
   calculateInstallmentSplit,
-  validatePolicyTranches,
-  numberToWordsNaira
+  validatePolicyTranches
 } from '../data/bursaryAccountsData';
-import { 
-  ShieldCheck, 
-  Edit3, 
-  Save, 
-  RotateCcw, 
-  Plus, 
-  Trash2, 
-  Clock, 
-  Sparkles, 
-  FileText, 
-  Printer, 
-  UserCheck, 
-  Lock, 
-  Unlock, 
-  Sliders, 
-  CheckCircle2, 
-  AlertTriangle, 
-  AlertCircle, 
-  Calendar, 
-  Percent, 
-  DollarSign, 
-  Layers, 
-  Send, 
-  Eye, 
-  Check, 
-  ChevronRight, 
+import {
+  ShieldCheck,
+  Save,
+  RotateCcw,
+  Plus,
+  Trash2,
+  Clock,
+  Sparkles,
+  FileText,
+  Printer,
+  UserCheck,
+  Lock,
+  Unlock,
+  Sliders,
+  CheckCircle2,
+  AlertTriangle,
+  DollarSign,
+  Layers,
+  Check,
   Info,
   Building2,
   Award,
-  Users,
-  CreditCard,
-  QrCode
+  Users
 } from 'lucide-react';
 
 interface InstallmentPolicyManagerProps {
@@ -1425,7 +1413,7 @@ export const InstallmentPolicyManager: React.FC<InstallmentPolicyManagerProps> =
                   <label className="text-xs font-semibold text-slate-300 block mb-1">Agreement Classification</label>
                   <select
                     value={agrPlanType}
-                    onChange={e => setAgrPlanType(e.target.value as any)}
+                    onChange={e => setAgrPlanType(e.target.value as typeof agrPlanType)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
                   >
                     <option value="custom_hardship_plan">Indigent Hardship Concession</option>

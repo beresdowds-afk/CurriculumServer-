@@ -15,8 +15,7 @@ import type {
   SchoolAssessmentCategory,
   SchoolAssessmentQuestionType,
   SchoolExamConfigurationDto,
-  StudentSafeSnapshotQuestionDto,
-  TextbookGroundingReference
+  StudentSafeSnapshotQuestionDto
 } from '../../packages/shared-types/src/assessmentGeneration';
 import {
   SchoolAssessmentError,

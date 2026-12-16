@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { MainTabType } from './Navbar';
 import { UserProfile, SchoolBrandProfile, TenantSchoolApp } from '../types';
-import { navigateToTab, ROUTE_BY_ID } from '../services/internalRouter';
+import { navigateToTab } from '../services/internalRouter';
 import {
   Search,
   Compass,
@@ -9,7 +9,6 @@ import {
   ArrowRight,
   ChevronRight,
   Sparkles,
-  Command,
   Grid,
   Layers,
   Server,
@@ -392,13 +391,29 @@ export const GlobalPageNavigator: React.FC<GlobalPageNavigatorProps> = ({
   activeTab,
   onSelectTab,
   currentUser,
-  brandProfile,
-  activeTenant
+  brandProfile: _brandProfile,
+  activeTenant: _activeTenant
 }) => {
   const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false);
   const [historyTrail, setHistoryTrail] = useState<MainTabType[]>([activeTab]);
   const [historyIndex, setHistoryIndex] = useState(0);
+
+  const handleHistoryBack = useCallback(() => {
+    if (historyIndex > 0) {
+      const prevTab = historyTrail[historyIndex - 1];
+      setHistoryIndex(historyIndex - 1);
+      onSelectTab(prevTab);
+    }
+  }, [historyIndex, historyTrail, onSelectTab]);
+
+  const handleHistoryForward = useCallback(() => {
+    if (historyIndex < historyTrail.length - 1) {
+      const nextTab = historyTrail[historyIndex + 1];
+      setHistoryIndex(historyIndex + 1);
+      onSelectTab(nextTab);
+    }
+  }, [historyIndex, historyTrail, onSelectTab]);
 
   // Sync navigation history
   useEffect(() => {
@@ -410,7 +425,7 @@ export const GlobalPageNavigator: React.FC<GlobalPageNavigatorProps> = ({
     }
     // Sync browser URL hash with internal router
     navigateToTab(activeTab);
-  }, [activeTab]);
+  }, [activeTab, historyIndex, historyTrail]);
 
   // Global Keyboard shortcuts: Ctrl+K / Cmd+K for Command Palette, Alt+Left/Right for history
   useEffect(() => {
@@ -430,23 +445,7 @@ export const GlobalPageNavigator: React.FC<GlobalPageNavigatorProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [historyIndex, historyTrail]);
-
-  const handleHistoryBack = () => {
-    if (historyIndex > 0) {
-      const prevTab = historyTrail[historyIndex - 1];
-      setHistoryIndex(historyIndex - 1);
-      onSelectTab(prevTab);
-    }
-  };
-
-  const handleHistoryForward = () => {
-    if (historyIndex < historyTrail.length - 1) {
-      const nextTab = historyTrail[historyIndex + 1];
-      setHistoryIndex(historyIndex + 1);
-      onSelectTab(nextTab);
-    }
-  };
+  }, [handleHistoryBack, handleHistoryForward]);
 
   // Find active page & domain
   const activePageInfo = useMemo(() => {
@@ -612,7 +611,7 @@ export const GlobalPageNavigator: React.FC<GlobalPageNavigatorProps> = ({
           return (
             <button
               key={item.id}
-              onClick={() => onSelectTab(item.id as any)}
+              onClick={() => onSelectTab(item.id as Parameters<typeof onSelectTab>[0])}
               className={`flex flex-col items-center gap-1 py-1 px-2 rounded-lg text-[10px] font-bold transition-all ${
                 isActive
                   ? 'text-emerald-400 font-extrabold scale-105'
@@ -649,7 +648,7 @@ interface CommandPaletteModalProps {
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   isOpen,
-  onClose,
+  onClose: _onClose,
   onSelectPage,
   activeTab,
   currentUser

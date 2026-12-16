@@ -11,25 +11,17 @@ import { CBTExamKiosk } from './CBTExamKiosk';
 import { MOCK_SECURE_EXAMS, MOCK_MARKING_SCHEMES } from '../data/curriculumFlowData';
 import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
 import { unifiedApiClient } from '../services/unifiedApiClient';
-import { 
-  Lock, 
-  Unlock, 
-  ShieldCheck, 
-  FileText, 
-  Sparkles, 
-  Eye, 
-  Printer, 
-  Clock, 
-  CheckCircle2, 
-  Key, 
+import {
+  Lock,
+  ShieldCheck,
+  FileText,
+  Sparkles,
+  Printer,
+  Key,
   AlertTriangle,
   History,
-  Copy,
-  Check,
-  Award,
   RefreshCw,
   Monitor,
-  Layers,
   ShieldAlert
 } from 'lucide-react';
 
@@ -52,7 +44,7 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   onUnlockMarkingScheme = (_schemeId: string) => {},
   onAddExam = (_exam: SecureExaminationPaper, _scheme: SecureMarkingScheme) => {},
   onAuthorizeExam = (_examId: string) => {},
-  onOpenExamBuilder = () => {}
+  onOpenExamBuilder: _onOpenExamBuilder = () => {}
 }) => {
   const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
   const [serverExams, setServerExams] = useState<SecureExaminationPaper[]>([]);
@@ -75,8 +67,8 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
           durationMinutes: ex.durationMinutes,
           totalMarks: ex.totalMarks,
           generalInstructions: ex.instructions,
-          sectionA: { title: 'Section A (Objective)', instructions: 'Answer all questions.', marks: 0, questions: [] } as any,
-          sectionB: { title: 'Section B (Theory)', instructions: 'Answer all questions.', marks: 0, questions: [] } as any,
+          sectionA: { title: 'Section A (Objective)', instructions: 'Answer all questions.', marks: 0, questions: [] },
+          sectionB: { title: 'Section B (Theory)', instructions: 'Answer all questions.', marks: 0, questions: [] },
           generationHash: ex.generationHash,
           markingSchemeId: `scheme-${ex.id}`,
           isLocked: ex.isLocked,
@@ -104,7 +96,7 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
   // Vault Sub-tab state
   const [activeExamId, setActiveExamId] = useState<string>(exams[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'paper' | 'marking_scheme' | 'security_audit'>('paper');
-  const [copiedHash, setCopiedHash] = useState(false);
+  const [_copiedHash, _setCopiedHash] = useState(false);
   const [isGeneratingExam, setIsGeneratingExam] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [showGenModal, setShowGenModal] = useState(false);
@@ -181,8 +173,8 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
         durationMinutes: response.exam.durationMinutes,
         totalMarks: response.exam.totalMarks,
         generalInstructions: response.exam.instructions,
-        sectionA: sectionA as any,
-        sectionB: sectionB as any,
+        sectionA: sectionA as unknown as SecureExaminationPaper['sectionA'],
+        sectionB: sectionB as unknown as SecureExaminationPaper['sectionB'],
         generationHash: response.exam.generationHash,
         markingSchemeId: `scheme-${response.exam.id}`,
         isLocked: response.exam.isLocked,
@@ -208,8 +200,8 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
         isConfidential: true,
         unlockedAt: undefined,
         unlockedBy: undefined,
-        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as any,
-        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as any,
+        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as unknown as SecureMarkingScheme['sectionARubric'],
+        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as unknown as SecureMarkingScheme['sectionBRubric'],
         generalExaminerNotes: [
           `Grounded in approved textbook: ${response.textbookGrounding.textbookTitle}`,
           `Uniqueness verified (${response.uniquenessReport.duplicateRejections} duplicate(s) filtered).`
@@ -219,8 +211,9 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
       onAddExam(newExam, newScheme);
       setActiveExamId(newExam.id);
       setShowGenModal(false);
-    } catch (err: any) {
-      setGenError(err?.error || err?.message || 'Failed to generate textbook-grounded secure examination.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setGenError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to generate textbook-grounded secure examination.');
     } finally {
       setIsGeneratingExam(false);
     }
@@ -557,17 +550,17 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
                         </div>
 
                         <div className="space-y-3">
-                          {activeExam.sectionA.questions?.map((q: any, idx: number) => (
+                          {activeExam.sectionA.questions?.map((q, idx) => (
                             <div key={idx} className="bg-slate-850 p-4 rounded-2xl border border-slate-800 space-y-2">
                               <div className="flex items-start gap-2">
                                 <span className="font-bold text-emerald-400 min-w-[20px]">{idx + 1}.</span>
-                                <p className="text-slate-100 font-medium leading-relaxed">{q.prompt}</p>
+                                <p className="text-slate-100 font-medium leading-relaxed">{q.prompt || q.questionText}</p>
                               </div>
                               {q.options && (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-6 pt-1">
-                                  {q.options.map((opt: string, oi: number) => (
+                                  {q.options.map((opt, oi) => (
                                     <div key={oi} className="p-2 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300">
-                                      {opt}
+                                      {typeof opt === 'string' ? opt : `${opt.key ?? opt.label ?? ''}. ${opt.text ?? ''}`}
                                     </div>
                                   ))}
                                 </div>
@@ -592,7 +585,7 @@ export const SecureExaminationTab: React.FC<SecureExaminationTabProps> = ({
                         </div>
 
                         <div className="space-y-4">
-                          {activeExam.sectionB.questions?.map((q: any, idx: number) => (
+                          {activeExam.sectionB.questions?.map((q, idx) => (
                             <div key={idx} className="bg-slate-850 p-5 rounded-2xl border border-slate-800 space-y-3">
                               <div className="flex items-start justify-between gap-4">
                                 <div className="flex items-start gap-2">

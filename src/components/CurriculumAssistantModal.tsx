@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
-import { SubjectCurriculum } from '../types';
-import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { aiGatewayClient } from '../services/aiGatewayClient';
-import { 
-  X, 
-  Sparkles, 
-  Send, 
-  Loader2, 
-  Bot, 
-  User, 
-  BookOpen, 
-  Lightbulb, 
-  HelpCircle 
+import {
+  X,
+  Sparkles,
+  Send,
+  Loader2,
+  Bot,
+  User,
+  Lightbulb
 } from 'lucide-react';
 
 interface CurriculumAssistantModalProps {
@@ -50,7 +46,7 @@ How can I assist your teaching, lesson preparation, or curriculum planning today
   ]);
 
   const [inputQuery, setInputQuery] = useState('');
-  const [selectedSubject, setSelectedSubject] = useState<string>('General Nigerian Curriculum');
+  const [selectedSubject, _setSelectedSubject] = useState<string>('General Nigerian Curriculum');
   const [isLoading, setIsLoading] = useState(false);
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -88,7 +84,7 @@ How can I assist your teaching, lesson preparation, or curriculum planning today
       };
 
       setMessages((prev) => [...prev, botMsg]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       const errorMsg: ChatMessage = {
         id: `e-${Date.now()}`,

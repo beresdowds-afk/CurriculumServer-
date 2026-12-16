@@ -294,75 +294,75 @@ export class InMemoryCsTameStore implements CsTameRepository {
 // PostgreSQL Repository (Production Forced-RLS Persistence)
 // -----------------------------------------------------------------------------
 
-function mapPolicyRow(row: Record<string, any>): CsTameTrafficPolicy {
+function mapPolicyRow(row: Record<string, unknown>): CsTameTrafficPolicy {
   return {
-    policyId: row.policy_id,
+    policyId: String(row.policy_id),
     version: Number(row.version),
-    scope: row.scope,
-    platformId: row.platform_id,
-    tenantId: row.tenant_id ?? null,
-    applicationInstanceId: row.application_instance_id ?? null,
-    serviceId: row.service_id ?? null,
-    capabilityId: row.capability_id ?? null,
-    subscriptionTier: row.subscription_tier ?? null,
-    deploymentModel: row.deployment_model,
-    status: row.status,
-    defaultPriority: row.default_priority,
-    quotas: row.quotas,
-    noisyNeighbour: row.noisy_neighbour,
+    scope: String(row.scope) as CsTameTrafficPolicy['scope'],
+    platformId: String(row.platform_id),
+    tenantId: row.tenant_id != null ? String(row.tenant_id) : null,
+    applicationInstanceId: row.application_instance_id != null ? String(row.application_instance_id) : null,
+    serviceId: row.service_id != null ? String(row.service_id) : null,
+    capabilityId: row.capability_id != null ? String(row.capability_id) : null,
+    subscriptionTier: row.subscription_tier != null ? String(row.subscription_tier) : null,
+    deploymentModel: String(row.deployment_model) as CsTameTrafficPolicy['deploymentModel'],
+    status: String(row.status) as CsTameTrafficPolicy['status'],
+    defaultPriority: String(row.default_priority) as CsTameTrafficPolicy['defaultPriority'],
+    quotas: row.quotas as CsTameTrafficPolicy['quotas'],
+    noisyNeighbour: row.noisy_neighbour as CsTameTrafficPolicy['noisyNeighbour'],
     failClosedOnCoordinatorOutage: Boolean(row.fail_closed_on_coordinator_outage),
-    effectiveFrom: new Date(row.effective_from).toISOString(),
-    effectiveUntil: row.effective_until ? new Date(row.effective_until).toISOString() : null,
-    suspendedReason: row.suspended_reason ?? null,
-    createdBy: row.created_by,
-    updatedBy: row.updated_by,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    effectiveFrom: new Date(String(row.effective_from)).toISOString(),
+    effectiveUntil: row.effective_until ? new Date(String(row.effective_until)).toISOString() : null,
+    suspendedReason: row.suspended_reason != null ? String(row.suspended_reason) : null,
+    createdBy: String(row.created_by),
+    updatedBy: String(row.updated_by),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapEventRow(row: Record<string, any>): CsTameTrafficEvent {
+function mapEventRow(row: Record<string, unknown>): CsTameTrafficEvent {
   return {
-    eventId: row.event_id,
-    eventType: row.event_type,
-    severity: row.severity,
-    platformId: row.platform_id,
-    tenantId: row.tenant_id ?? null,
-    applicationInstanceId: row.application_instance_id ?? null,
-    serviceId: row.service_id,
-    capabilityId: row.capability_id ?? null,
-    enforcementKey: row.enforcement_key,
-    condition: row.condition ?? null,
-    correlationId: row.correlation_id,
-    actorUserId: row.actor_user_id ?? null,
-    details: row.details || {},
-    createdAt: new Date(row.created_at).toISOString()
+    eventId: String(row.event_id),
+    eventType: String(row.event_type) as CsTameTrafficEvent['eventType'],
+    severity: String(row.severity) as CsTameTrafficEvent['severity'],
+    platformId: String(row.platform_id),
+    tenantId: row.tenant_id != null ? String(row.tenant_id) : null,
+    applicationInstanceId: row.application_instance_id != null ? String(row.application_instance_id) : null,
+    serviceId: String(row.service_id),
+    capabilityId: row.capability_id != null ? String(row.capability_id) : null,
+    enforcementKey: String(row.enforcement_key),
+    condition: row.condition != null ? (String(row.condition) as CsTameTrafficEvent['condition']) : null,
+    correlationId: String(row.correlation_id),
+    actorUserId: row.actor_user_id != null ? String(row.actor_user_id) : null,
+    details: (row.details && typeof row.details === 'object' ? row.details : {}) as Record<string, unknown>,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
-function mapJobRow(row: Record<string, any>): CsTameBackgroundJob {
+function mapJobRow(row: Record<string, unknown>): CsTameBackgroundJob {
   return {
-    jobId: row.job_id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id ?? 'global',
-    serviceId: row.service_id,
-    capabilityId: row.capability_id,
-    jobType: row.job_type,
-    priority: row.priority,
-    status: row.status,
-    payload: row.payload || {},
-    idempotencyKey: row.idempotency_key ?? null,
-    correlationId: row.correlation_id,
+    jobId: String(row.job_id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: row.application_instance_id != null ? String(row.application_instance_id) : 'global',
+    serviceId: String(row.service_id),
+    capabilityId: String(row.capability_id),
+    jobType: String(row.job_type),
+    priority: String(row.priority) as CsTameBackgroundJob['priority'],
+    status: String(row.status) as CsTameBackgroundJob['status'],
+    payload: (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>,
+    idempotencyKey: row.idempotency_key != null ? String(row.idempotency_key) : null,
+    correlationId: String(row.correlation_id),
     attempts: Number(row.attempts),
     maxRetries: Number(row.max_retries),
     timeoutMs: Number(row.timeout_ms),
-    nextRunAt: new Date(row.next_run_at).toISOString(),
-    startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-    lastError: row.last_error ?? null,
-    createdBy: row.created_by,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    nextRunAt: new Date(String(row.next_run_at)).toISOString(),
+    startedAt: row.started_at ? new Date(String(row.started_at)).toISOString() : null,
+    completedAt: row.completed_at ? new Date(String(row.completed_at)).toISOString() : null,
+    lastError: row.last_error != null ? String(row.last_error) : null,
+    createdBy: String(row.created_by),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 

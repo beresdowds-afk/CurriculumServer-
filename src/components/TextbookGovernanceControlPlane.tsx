@@ -124,11 +124,43 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  interface GovernedTextbookDto {
+    id: string;
+    title: string;
+    subjectName: string;
+    classGradeName: string;
+    publicationStatus: string;
+    editorialApprovalStatus: string;
+    isTestGeneration?: boolean;
+    latestQaScore?: number | null;
+    latestQaDecision?: string | null;
+    [k: string]: unknown;
+  }
+  interface TextbookJobDto {
+    id: string;
+    jobType: string;
+    isTestGeneration?: boolean;
+    classGradeName: string;
+    geminiModel?: string | null;
+    status: string;
+    progressPercent: number;
+    lastError?: string | null;
+    currentStep?: string | null;
+    [k: string]: unknown;
+  }
+  interface TextbookQaOutputDto {
+    weightedScore?: number;
+    readinessScore?: number;
+    dimensionScores?: Array<{ dimension: string; label: string; weightPercent: number; scorePercent: number }>;
+    criticalFailures?: Array<{ code: string; message: string }>;
+    [k: string]: unknown;
+  }
+
   const [metrics, setMetrics] = useState<TextbookGovernanceDashboardMetrics | null>(null);
   const [matrixRows, setMatrixRows] = useState<TextbookGovernanceMatrixRow[]>([]);
   const [policies, setPolicies] = useState<TextbookGenerationPolicyRecord[]>([]);
-  const [textbooks, setTextbooks] = useState<any[]>([]);
-  const [jobs, setJobs] = useState<any[]>([]);
+  const [textbooks, setTextbooks] = useState<GovernedTextbookDto[]>([]);
+  const [jobs, setJobs] = useState<TextbookJobDto[]>([]);
   const [auditLogs, setAuditLogs] = useState<GovernanceAuditEntry[]>([]);
 
   // Matrix Filters
@@ -160,7 +192,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
   // QA & Illustrations state
   const [selectedTextbookId, setSelectedTextbookId] = useState<string | null>(null);
   const [illustrations, setIllustrations] = useState<GovernedIllustrationMetadata[]>([]);
-  const [latestQaOutput, setLatestQaOutput] = useState<any>(null);
+  const [latestQaOutput, setLatestQaOutput] = useState<TextbookQaOutputDto | null>(null);
   const [approvalNotes, setApprovalNotes] = useState('');
 
   const loadAll = useCallback(async () => {
@@ -178,8 +210,8 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
       setMetrics(dash);
       setMatrixRows(mat);
       setPolicies(pols);
-      setTextbooks(books.items || []);
-      setJobs(jobList || []);
+      setTextbooks((books.items || []) as GovernedTextbookDto[]);
+      setJobs((jobList || []) as TextbookJobDto[]);
       setAuditLogs(logs || []);
       if (mat.length > 0 && !selectedMatrixKey) {
         const first = mat[0];
@@ -457,7 +489,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     setNotice(null);
     try {
       const report = await textbookGovernanceApiClient.validateTextbook(textbookId);
-      setLatestQaOutput(report);
+      setLatestQaOutput((report ?? null) as TextbookQaOutputDto | null);
       setNotice(
         `Independent QA completed: ${report.weightedScore ?? report.readinessScore}/100 (${report.qaDecision || (report.overallPassed ? 'passed' : 'failed')}).`
       );
@@ -523,7 +555,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     }
   };
 
-  const navItems: Array<{ id: GovernanceSection; label: string; icon: React.ComponentType<any> }> = [
+  const navItems: Array<{ id: GovernanceSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'matrix', label: 'Curriculum Policy Matrix', icon: Layers },
     { id: 'policies', label: 'Policy Studio & Versions', icon: Sliders },
     { id: 'preview_test', label: 'Prompt Preview & Test Gen', icon: FlaskConical },
@@ -1391,7 +1423,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                   </span>
                 </div>
                 <div className="space-y-1.5">
-                  {(latestQaOutput.dimensionScores || []).map((d: any) => (
+                  {(latestQaOutput.dimensionScores || []).map(d => (
                     <div key={d.dimension} className="flex items-center justify-between text-xs">
                       <span className="text-slate-300">{d.label} ({d.weightPercent}%)</span>
                       <span className="font-mono text-white tabular-nums">{d.scorePercent}%</span>
@@ -1404,7 +1436,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                       <XCircle className="w-3.5 h-3.5 text-rose-400" />
                       Critical Failure Overrides (Forced Reject)
                     </div>
-                    {latestQaOutput.criticalFailures.map((cf: any, idx: number) => (
+                    {(latestQaOutput.criticalFailures || []).map((cf, idx) => (
                       <div key={idx}>• [{cf.code}] {cf.message}</div>
                     ))}
                   </div>

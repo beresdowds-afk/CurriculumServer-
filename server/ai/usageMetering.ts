@@ -6,7 +6,7 @@ import type {
   AiTaskType,
   AiTokenUsageSummary
 } from '../../packages/shared-types/src/aiGatewayContracts';
-import type { DatabasePool } from '../db/postgres';
+import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withControlPlaneTransaction, withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { TamperEvidentAuditService } from '../../src/services/tamperEvidentAuditService';
 import { AiGatewayError, type AiUsageAggregateRecord, type TenantAiEntitlementRecord } from './types';
@@ -95,7 +95,7 @@ export interface AiGatewayPersistenceStore {
 function runWithPrincipal<T>(
   pool: DatabasePool,
   principal: VerifiedTenantPrincipal,
-  fn: (client: any) => Promise<T>
+  fn: (client: DatabaseClient) => Promise<T>
 ): Promise<T> {
   if (principal.role === 'super_admin') {
     return withControlPlaneTransaction(pool, principal, fn);
@@ -407,14 +407,14 @@ export class PostgresAiGatewayStore implements AiGatewayPersistenceStore {
         byApplication,
         byCapability,
         byModel,
-        recentRequests: rows.map((r: any) => ({
-          requestId: r.request_id,
-          correlationId: r.correlation_id,
-          applicationId: r.calling_application,
-          capability: r.capability_id,
-          taskType: r.task_type,
-          modelId: r.model_id,
-          status: r.status,
+        recentRequests: rows.map((r: Record<string, unknown>) => ({
+          requestId: String(r.request_id),
+          correlationId: String(r.correlation_id),
+          applicationId: String(r.calling_application) as AiApplicationId,
+          capability: String(r.capability_id) as AiCapabilityId,
+          taskType: String(r.task_type) as AiTaskType,
+          modelId: String(r.model_id),
+          status: String(r.status) as AiUsageAggregateRecord['recentRequests'][number]['status'],
           promptTokens: r.prompt_tokens !== null ? Number(r.prompt_tokens) : null,
           candidatesTokens: r.candidates_tokens !== null ? Number(r.candidates_tokens) : null,
           totalTokens: r.total_tokens !== null ? Number(r.total_tokens) : null,

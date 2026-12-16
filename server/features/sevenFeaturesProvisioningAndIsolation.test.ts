@@ -1,4 +1,5 @@
 import test from 'node:test';
+import type { QueryResult } from 'pg';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -19,7 +20,6 @@ import {
 } from './provisioningReadinessEngine';
 import { FeatureProvisioningOrchestrator } from './provisioningOrchestrator';
 import { StudentRegistrationExtensionsService } from '../students/registrationExtensionsService';
-import { createVerifiedTenantPrincipal } from '../db/tenantContext';
 import { createAuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
@@ -111,7 +111,7 @@ test('Configuration template validation rejects embedded secrets across all 7 te
     assert.equal(valid.valid, true, `${tpl.featureId} defaultSettings must be valid`);
 
     const secretLeak = validateSevenFeatureConfiguration(tpl.featureId, {
-      ...tpl.defaultSettings,
+      ...(tpl.defaultSettings as Record<string, unknown>),
       geminiApiKey: 'AIzaSyFakeKey12345'
     });
     assert.equal(secretLeak.valid, false, `${tpl.featureId} must reject embedded API keys`);
@@ -148,14 +148,14 @@ test('Configuration template validation rejects embedded secrets across all 7 te
     centralServiceDependencies: ['central_ai_gateway'],
     deploymentArchitecture: 'shared_database'
   });
-  assert.ok(built.centralServiceDependencies.includes('central_ai_gateway'));
+  assert.ok(built.centralServiceDependencies?.includes('central_ai_gateway'));
   assert.ok(built.enabledCapabilities.includes('feat_academic_analytics'));
 });
 
 test('Feature 2 Student Registration extensions: school-unique admission sequences, bulk import audit, and revocable guardian consent with tenant isolation', async () => {
   const sequences = new Map<string, number>();
-  const students: Array<Record<string, any>> = [];
-  const guardianLinks = new Map<string, Record<string, any>>();
+  const students: Array<Record<string, unknown>> = [];
+  const guardianLinks = new Map<string, Record<string, unknown>>();
   const linkKey = `${TENANT_A}:${SCHOOL_A}:99999999-9999-4999-8999-999999999991:99999999-9999-4999-8999-999999999992`;
   guardianLinks.set(linkKey, {
     tenant_id: TENANT_A,
@@ -169,38 +169,40 @@ test('Feature 2 Student Registration extensions: school-unique admission sequenc
     consent_notes: null
   });
 
+  const ok = <R extends Record<string, unknown>>(rows: unknown[], rowCount = rows.length): QueryResult<R> =>
+    ({ rows: rows as R[], rowCount, command: 'SELECT', oid: 0, fields: [] });
   const client: DatabaseClient = {
-    async query(sql: string, params: unknown[] = []) {
+    async query<R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const n = sql.replace(/\s+/g, ' ').trim();
       if (n === 'BEGIN' || n === 'COMMIT' || n === 'ROLLBACK' || n.includes('set_config(')) {
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (n.startsWith('INSERT INTO production.school_admission_sequences')) {
         const key = `${params[0]}:${params[1]}:${params[2]}`;
         const next = (sequences.get(key) ?? 0) + 1;
         sequences.set(key, next);
-        return { rows: [{ last_sequence: next }], rowCount: 1 } as any;
+        return ok<R>([{ last_sequence: next }], 1);
       }
       if (n.startsWith('INSERT INTO production.students')) {
         const id = randomUUID();
         const row = { id, tenant_id: params[0], school_id: params[1], admission_number: params[2], first_name: params[3], last_name: params[4] };
         students.push(row);
-        return { rows: [{ id }], rowCount: 1 } as any;
+        return ok<R>([{ id }], 1);
       }
       if (n.startsWith('INSERT INTO production.student_import_batches')) {
-        return { rows: [{ id: randomUUID() }], rowCount: 1 } as any;
+        return ok<R>([{ id: randomUUID() }], 1);
       }
       if (n.startsWith('UPDATE production.student_guardians')) {
         const key = `${params[0]}:${params[1]}:${params[2]}:${params[3]}`;
         const row = guardianLinks.get(key);
-        if (!row) return { rows: [], rowCount: 0 } as any;
+        if (!row) return ok<R>([], 0);
         row.consent_granted = Boolean(params[4]);
         row.consent_granted_at = row.consent_granted ? new Date() : row.consent_granted_at;
         row.consent_revoked_at = !row.consent_granted ? new Date() : null;
         row.consent_notes = params[5] ?? row.consent_notes;
-        return { rows: [row], rowCount: 1 } as any;
+        return ok<R>([row], 1);
       }
-      return { rows: [], rowCount: 0 } as any;
+      return ok<R>([], 0);
     },
     release() {}
   };
@@ -272,16 +274,18 @@ test('Feature 2 Student Registration extensions: school-unique admission sequenc
 });
 
 test('Provisioning orchestrator idempotency, execution, failure containment, and rollback for the 7 features', async () => {
-  const runs = new Map<string, Record<string, any>>();
+  const runs = new Map<string, Record<string, unknown>>();
+  const ok = <R extends Record<string, unknown>>(rows: unknown[], rowCount = rows.length): QueryResult<R> =>
+    ({ rows: rows as R[], rowCount, command: 'SELECT', oid: 0, fields: [] });
   const client: DatabaseClient = {
-    async query(sql: string, params: unknown[] = []) {
+    async query<R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const n = sql.replace(/\s+/g, ' ').trim();
       if (n === 'BEGIN' || n === 'COMMIT' || n === 'ROLLBACK' || n.includes('set_config(')) {
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (n.includes('WHERE tenant_id = $1 AND idempotency_key = $2')) {
         const found = Array.from(runs.values()).find(r => r.tenant_id === params[0] && r.idempotency_key === params[1]);
-        return { rows: found ? [found] : [], rowCount: found ? 1 : 0 } as any;
+        return ok<R>(found ? [found] : [], found ? 1 : 0);
       }
       if (n.startsWith('INSERT INTO production.feature_provisioning_runs')) {
         const row = {
@@ -302,11 +306,11 @@ test('Provisioning orchestrator idempotency, execution, failure containment, and
           updated_at: new Date()
         };
         runs.set(String(row.id), row);
-        return { rows: [row], rowCount: 1 } as any;
+        return ok<R>([row], 1);
       }
       if (n.includes('WHERE tenant_id = $1 AND id = $2 FOR UPDATE')) {
         const found = runs.get(String(params[1]));
-        return { rows: found && found.tenant_id === params[0] ? [found] : [], rowCount: found ? 1 : 0 } as any;
+        return ok<R>(found && found.tenant_id === params[0] ? [found] : [], found ? 1 : 0);
       }
       if (n.startsWith('UPDATE production.feature_provisioning_runs')) {
         const found = runs.get(String(params[1]))!;
@@ -320,9 +324,9 @@ test('Provisioning orchestrator idempotency, execution, failure containment, and
           found.failure_reason = params[4];
           found.retry_count = params[5];
         }
-        return { rows: [found], rowCount: 1 } as any;
+        return ok<R>([found], 1);
       }
-      return { rows: [], rowCount: 0 } as any;
+      return ok<R>([], 0);
     },
     release() {}
   };

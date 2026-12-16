@@ -1,0 +1,1462 @@
+{
+  "generatedAt": "2026-12-16T08:58:59.549Z",
+  "totalErrors": 208,
+  "errors": [
+    {
+      "file": "server.ts",
+      "line": 8773,
+      "column": 5,
+      "code": "TS2719",
+      "message": "Type '(req: import(\"/app/applet/node_modules/@types/express/index\").Request<import(\"/app/applet/node_modules/@types/express-serve-static-core/index\").ParamsDictionary, any, any, qs.ParsedQs, Record<string, any>>, res: import(\"/app/applet/node_modules/@types/express/index\").Response<...>) => Promise<...>' is not assignable to type '(req: import(\"/app/applet/node_modules/@types/express/index\").Request<import(\"/app/applet/node_modules/@types/express-serve-static-core/index\").ParamsDictionary, any, any, qs.ParsedQs, Record<string, any>>, res: import(\"/app/applet/node_modules/@types/express/index\").Response<...>) => Promise<...>'. Two different types with this name exist, but they are unrelated."
+    },
+    {
+      "file": "server/assessments/examinationProductionIntegrity.test.ts",
+      "line": 1520,
+      "column": 50,
+      "code": "TS2339",
+      "message": "Property 'questionId' does not exist on type 'never'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 289,
+      "column": 95,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 293,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 297,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 302,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 305,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 309,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 309,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 314,
+      "column": 29,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 316,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 316,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 327,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 327,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 334,
+      "column": 28,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 346,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 346,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 353,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 353,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 372,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 385,
+      "column": 30,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 388,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 388,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 403,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 403,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 422,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 422,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 427,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 427,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 436,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 436,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 444,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 444,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 471,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 471,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 476,
+      "column": 29,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 493,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 497,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 497,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 513,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 513,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 520,
+      "column": 28,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 533,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 533,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 543,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 553,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 558,
+      "column": 29,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 566,
+      "column": 11,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 566,
+      "column": 22,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 575,
+      "column": 11,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 575,
+      "column": 22,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 587,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 593,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 593,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 597,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 597,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 604,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 604,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 608,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 608,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 618,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 643,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 643,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 662,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 662,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 695,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 695,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 699,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 699,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 715,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 715,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 720,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceIngestion.test.ts",
+      "line": 723,
+      "column": 17,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 194,
+      "column": 95,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 197,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 201,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 201,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 208,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 208,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 213,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 213,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 223,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 224,
+      "column": 11,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 234,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 234,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 245,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 245,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 249,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 249,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 253,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 253,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 257,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 257,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 261,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 261,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 265,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 265,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 269,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 269,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 285,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 285,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 290,
+      "column": 29,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 312,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 312,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 317,
+      "column": 30,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 326,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 326,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 336,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 352,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/deviceManagement.test.ts",
+      "line": 355,
+      "column": 17,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 79,
+      "column": 95,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 82,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 88,
+      "column": 11,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 88,
+      "column": 22,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 94,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 98,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 98,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 102,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 102,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 108,
+      "column": 31,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 110,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 110,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 118,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 118,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 122,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 122,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 126,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 126,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 153,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 153,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 157,
+      "column": 31,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 161,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 161,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 165,
+      "column": 31,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 184,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 184,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 190,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 190,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 210,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 210,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 214,
+      "column": 27,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 220,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 220,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 226,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 226,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 230,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 230,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 234,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 234,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 261,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 261,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 265,
+      "column": 32,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 288,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 288,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 298,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 298,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 321,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 321,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 329,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 347,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 351,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 364,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 368,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 380,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 397,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 401,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 401,
+      "column": 20,
+      "code": "TS2322",
+      "message": "Type 'R' is not assignable to type 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 411,
+      "column": 11,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 411,
+      "column": 21,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 427,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 427,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 445,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 449,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 449,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 453,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 453,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 465,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 472,
+      "column": 19,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 475,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type 'QueryResult<QueryResultRow>' is not assignable to type 'QueryResult<R>'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 475,
+      "column": 19,
+      "code": "TS2345",
+      "message": "Argument of type 'R[]' is not assignable to parameter of type 'QueryResultRow[]'."
+    },
+    {
+      "file": "server/attendance/provisioningAndCatalogue.test.ts",
+      "line": 478,
+      "column": 17,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/authorization/iamLifecycle.test.ts",
+      "line": 251,
+      "column": 32,
+      "code": "TS2339",
+      "message": "Property 'equals' does not exist on type 'never'."
+    },
+    {
+      "file": "server/authorization/platformAuditAuthorizationAndProvenance.test.ts",
+      "line": 240,
+      "column": 5,
+      "code": "TS2322",
+      "message": "Type '() => string | null' is not assignable to type '() => string | undefined'."
+    },
+    {
+      "file": "server/csiime/csiimeHardeningRemediation.test.ts",
+      "line": 1041,
+      "column": 11,
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ configured: true; providerId: string; rows: ({ sourceRecordId: string; billingPeriod: string; billingAccountId: string; projectId: string; serviceDescription: string; skuDescription: string; ... 4 more ...; monthlyBudgetCapNgn: number; } | { ...; })[]; }>' is not assignable to type '(input: { billingPeriod: string; projectId?: string | undefined; }) => Promise<GcpBillingExportFetchResult>'."
+    },
+    {
+      "file": "server/csiime/csiimeResidualRemediation.test.ts",
+      "line": 353,
+      "column": 54,
+      "code": "TS2339",
+      "message": "Property 'complianceStatus' does not exist on type 'never'."
+    },
+    {
+      "file": "server/cstame/cstame.test.ts",
+      "line": 289,
+      "column": 7,
+      "code": "TS2345",
+      "message": "Argument of type 'CsTameBackgroundJob' is not assignable to parameter of type 'never'."
+    },
+    {
+      "file": "server/cstame/cstame.test.ts",
+      "line": 358,
+      "column": 64,
+      "code": "TS2339",
+      "message": "Property 'jobId' does not exist on type 'never'."
+    },
+    {
+      "file": "server/cstame/cstame.test.ts",
+      "line": 1031,
+      "column": 18,
+      "code": "TS2345",
+      "message": "Argument of type '() => void' is not assignable to parameter of type 'never'."
+    },
+    {
+      "file": "server/cstame/cstame.test.ts",
+      "line": 1056,
+      "column": 28,
+      "code": "TS2349",
+      "message": "This expression is not callable."
+    },
+    {
+      "file": "server/cstame/cstameProductionAcceptance.test.ts",
+      "line": 521,
+      "column": 15,
+      "code": "TS2322",
+      "message": "Type 'undefined' is not assignable to type 'DatabasePool'."
+    },
+    {
+      "file": "server/db/schoolFinanceRoutes.test.ts",
+      "line": 488,
+      "column": 27,
+      "code": "TS2344",
+      "message": "Type 'R' does not satisfy the constraint 'QueryResultRow'."
+    },
+    {
+      "file": "server/features/provisioningOrchestrator.ts",
+      "line": 1009,
+      "column": 11,
+      "code": "TS2345",
+      "message": "Argument of type '{ readonly scriptPath: string; readonly operation: ShellScriptOperation; readonly targetEnvironment: ShellScriptTargetEnvironment; ... 11 more ...; readonly cfipreReadiness: CfipreReadinessAttestation; }' is not assignable to parameter of type 'ShellScriptEligibilityRequest'."
+    },
+    {
+      "file": "server/features/provisioningOrchestrator.ts",
+      "line": 1023,
+      "column": 62,
+      "code": "TS2345",
+      "message": "Argument of type '{ readonly scriptPath: string; readonly operation: ShellScriptOperation; readonly targetEnvironment: ShellScriptTargetEnvironment; ... 11 more ...; readonly cfipreReadiness: CfipreReadinessAttestation; }' is not assignable to parameter of type 'ShellScriptEligibilityRequest'."
+    },
+    {
+      "file": "server/features/sevenFeaturesProvisioningAndIsolation.test.ts",
+      "line": 151,
+      "column": 13,
+      "code": "TS18048",
+      "message": "'built.centralServiceDependencies' is possibly 'undefined'."
+    },
+    {
+      "file": "server/scme/scmeServiceAuth.ts",
+      "line": 612,
+      "column": 102,
+      "code": "TS2345",
+      "message": "Argument of type '{ resourceType?: string | undefined; operation?: string | undefined; resolveResourceId?: ((req: Request<ParamsDictionary, any, any, ParsedQs, Record<string, any>>) => string | undefined) | undefined; } | undefined' is not assignable to parameter of type 'PlatformPermissionCheckOptions | undefined'."
+    },
+    {
+      "file": "server/scme/scmeStage6Integration.test.ts",
+      "line": 2161,
+      "column": 31,
+      "code": "TS2722",
+      "message": "Cannot invoke an object which is possibly 'undefined'."
+    },
+    {
+      "file": "server/scme/scmeStage6Integration.test.ts",
+      "line": 2161,
+      "column": 31,
+      "code": "TS18048",
+      "message": "'lease.resolveSecretValue' is possibly 'undefined'."
+    },
+    {
+      "file": "server/scme/scmeStandaloneExtraction.test.ts",
+      "line": 868,
+      "column": 48,
+      "code": "TS2345",
+      "message": "Argument of type 'IServerAuditBackend | null' is not assignable to parameter of type 'IServerAuditBackend'."
+    },
+    {
+      "file": "server/securityHardeningTests.ts",
+      "line": 98,
+      "column": 7,
+      "code": "TS2322",
+      "message": "Type 'boolean | undefined' is not assignable to type 'boolean'."
+    },
+    {
+      "file": "server/serverAuditLedgerTests.ts",
+      "line": 187,
+      "column": 7,
+      "code": "TS2322",
+      "message": "Type 'boolean | undefined' is not assignable to type 'boolean'."
+    },
+    {
+      "file": "server/serverAuditLedgerTests.ts",
+      "line": 284,
+      "column": 7,
+      "code": "TS2322",
+      "message": "Type 'boolean | undefined' is not assignable to type 'boolean'."
+    },
+    {
+      "file": "server/sharedServices/authorization.test.ts",
+      "line": 158,
+      "column": 16,
+      "code": "TS18047",
+      "message": "'curriculumApplication.entitlement_expires_at' is possibly 'null'."
+    },
+    {
+      "file": "server/teachingEvidence/teachingEvidence.test.ts",
+      "line": 1619,
+      "column": 7,
+      "code": "TS2345",
+      "message": "Argument of type 'InstanceQuestionItem' is not assignable to parameter of type 'never'."
+    },
+    {
+      "file": "server/teachingEvidence/teachingEvidence.test.ts",
+      "line": 1637,
+      "column": 44,
+      "code": "TS2339",
+      "message": "Property 'reviewStatus' does not exist on type 'never'."
+    },
+    {
+      "file": "server/teachingEvidence/teachingEvidence.test.ts",
+      "line": 1665,
+      "column": 53,
+      "code": "TS2339",
+      "message": "Property 'id' does not exist on type 'never'."
+    },
+    {
+      "file": "server/textbooks/centralTextbook.test.ts",
+      "line": 677,
+      "column": 48,
+      "code": "TS2322",
+      "message": "Type '{ title: string; problem: string; solution: string; }' is not assignable to type 'never'."
+    },
+    {
+      "file": "server/textbooks/centralTextbook.test.ts",
+      "line": 678,
+      "column": 53,
+      "code": "TS2322",
+      "message": "Type '{ term: string; definition: string; }' is not assignable to type 'never'."
+    },
+    {
+      "file": "src/components/PricingOffersManagementPortal.tsx",
+      "line": 322,
+      "column": 9,
+      "code": "TS2322",
+      "message": "Type '{ id: string; code: string; title: string; description: string; discountType: \"percentage\" | \"fixed_ngn\"; discountValue: number; applicableCategory: \"subscription_plans\"; minOrderValueNGN: number; ... 5 more ...; createdAt: string; }[]' is not assignable to type 'PromoDiscountOffer[]'."
+    }
+  ]
+}

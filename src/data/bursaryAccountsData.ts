@@ -1,5 +1,4 @@
 import {
-  ClassGrade,
   Term,
   FeeItem,
   FeeSchedule,
@@ -12,9 +11,7 @@ import {
   InstallmentPolicy,
   InstallmentTranche,
   InstallmentPresetType,
-  PolicyAuditEntry,
   StudentInstallmentAgreement,
-  CustomStudentTranche,
   MonthlyRevenueBudgetData,
   AcademicTermBudgetSummary,
   SundryPaymentOrder
@@ -2180,8 +2177,28 @@ export function calculateTermFinancials(
   netSurplus: number;
   overallAttainmentRate: number;
   budgetRunwayPercent: number;
-  chartData: any[];
-  cumulativeData: any[];
+  chartData: Array<{
+    month: string;
+    monthKey: string;
+    term: Term;
+    target: number;
+    collected: number;
+    budget: number;
+    spent: number;
+    variance: number;
+    surplus: number;
+    attainment: number;
+    phase: MonthlyRevenueBudgetData['termPhase'];
+  }>;
+  cumulativeData: Array<{
+    month: string;
+    term: Term;
+    cumTarget: number;
+    cumCollected: number;
+    cumBudget: number;
+    cumSpent: number;
+    cumSurplus: number;
+  }>;
   categoryBreakdown: { name: string; value: number; color: string }[];
   expenditureBreakdown: { name: string; value: number; color: string }[];
   channelShare: { name: string; value: number; percent: number; color: string }[];

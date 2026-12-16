@@ -177,9 +177,9 @@ function createManagementMemoryPool() {
         revoked_at: null as Date | null
       }
     ],
-    credentialHistory: [] as any[],
-    healthChecks: [] as any[],
-    auditEvents: [] as any[],
+    credentialHistory: [] as Record<string, unknown>[],
+    healthChecks: [] as Record<string, unknown>[],
+    auditEvents: [] as Record<string, unknown>[],
     allocations: [{
       tenant_id: tenantA,
       school_id: schoolA1,
@@ -191,7 +191,7 @@ function createManagementMemoryPool() {
   };
 
   const client: DatabaseClient = {
-    async query<R = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
+    async query<R extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const s = sql.replace(/\s+/g, ' ').trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config(')) {
         return ok<R>();
@@ -319,7 +319,7 @@ function createManagementMemoryPool() {
           cred.encrypted_signing_key = String(params[4]);
           cred.credential_version = Number(cred.credential_version || 1) + 1;
           cred.revoked_at = null;
-          (cred as any).rotated_at = new Date();
+          (cred as Record<string, unknown>).rotated_at = new Date();
         } else if (s.includes('revoked_at = now()')) {
           cred.revoked_at = new Date();
         }

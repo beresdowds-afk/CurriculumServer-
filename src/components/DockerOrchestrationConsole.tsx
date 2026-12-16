@@ -7,25 +7,16 @@ import {
 } from '../types';
 import { DockerTenantOrchestrationService } from '../services/dockerTenantOrchestrationService';
 import { INITIAL_PROVISIONED_TENANTS } from '../mockCurriculumServerData';
-import { 
-  Cpu, 
-  HardDrive, 
-  Server, 
-  Zap, 
-  RefreshCw, 
-  Play, 
-  Pause, 
-  ArrowRightLeft, 
-  ShieldCheck, 
-  Terminal, 
-  Activity, 
-  Database, 
-  Layers, 
-  AlertCircle, 
-  CheckCircle2, 
-  Check, 
-  Clock, 
-  Lock
+import {
+  Server,
+  RefreshCw,
+  Play,
+  Pause,
+  ArrowRightLeft,
+  Terminal,
+  Activity,
+  Database,
+  CheckCircle2
 } from 'lucide-react';
 
 interface DockerOrchestrationConsoleProps {
@@ -36,8 +27,8 @@ interface DockerOrchestrationConsoleProps {
 
 export const DockerOrchestrationConsole: React.FC<DockerOrchestrationConsoleProps> = ({
   tenants = INITIAL_PROVISIONED_TENANTS,
-  currentUser,
-  onBackToCockpit
+  currentUser: _currentUser,
+  onBackToCockpit: _onBackToCockpit
 }) => {
   const safeTenants = (tenants && tenants.length > 0) ? tenants : INITIAL_PROVISIONED_TENANTS;
   const [orchestrator] = useState(() => new DockerTenantOrchestrationService(safeTenants));

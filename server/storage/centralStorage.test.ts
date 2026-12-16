@@ -37,13 +37,13 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockStoragePool(): DatabasePool {
-  const entitlements = new Map<string, Record<string, any>>();
-  const allocations = new Map<string, Record<string, any>>();
-  const objects = new Map<string, Record<string, any>>();
-  const audits: Record<string, any>[] = [];
+  const entitlements = new Map<string, Record<string, unknown>>();
+  const allocations = new Map<string, Record<string, unknown>>();
+  const objects = new Map<string, Record<string, unknown>>();
+  const audits: Record<string, unknown>[] = [];
 
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -91,12 +91,12 @@ function createMockStoragePool(): DatabasePool {
       }
       if (s.startsWith('UPDATE production.central_storage_entitlements') && s.includes('used_bytes = used_bytes +')) {
         const row = entitlements.get(`${params[0]}:${params[1]}`);
-        if (row) row.used_bytes += Number(params[2]);
+        if (row) row.used_bytes = Number(row.used_bytes) + Number(params[2]);
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
       if (s.startsWith('UPDATE production.central_storage_entitlements') && s.includes('GREATEST(0, used_bytes -')) {
         const row = entitlements.get(`${params[0]}:${params[1]}`);
-        if (row) row.used_bytes = Math.max(0, row.used_bytes - Number(params[2]));
+        if (row) row.used_bytes = Math.max(0, Number(row.used_bytes) - Number(params[2]));
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
       if (s.startsWith('INSERT INTO production.central_storage_allocations')) {
@@ -128,13 +128,13 @@ function createMockStoragePool(): DatabasePool {
         const row = allocations.get(`${params[0]}:${params[1]}`);
         if (!row) return { rows: [], rowCount: 0 };
         row.credential_envelope = params[2];
-        row.credential_version += 1;
+        row.credential_version = Number(row.credential_version) + 1;
         row.updated_at = new Date().toISOString();
         return { rows: [row], rowCount: 1 };
       }
       if (s.startsWith('UPDATE production.central_storage_allocations') && s.includes('SET status = $3')) {
         const row = allocations.get(`${params[0]}:${params[1]}`);
-        if (!row || !params[3].includes(row.status)) return { rows: [], rowCount: 0 };
+        if (!row || !(params[3] as unknown[]).includes(row.status)) return { rows: [], rowCount: 0 };
         row.status = params[2];
         row.updated_at = new Date().toISOString();
         return { rows: [row], rowCount: 1 };
@@ -160,7 +160,7 @@ function createMockStoragePool(): DatabasePool {
         const matching = [...objects.values()].filter(
           o => o.tenant_id === params[0] && o.application_instance_id === params[1] && o.object_key === params[2]
         );
-        const maxV = matching.reduce((m, o) => Math.max(m, o.version_number), 0);
+        const maxV = matching.reduce((m, o) => Math.max(m, Number(o.version_number)), 0);
         return { rows: [{ next_version: maxV + 1 }], rowCount: 1 };
       }
       if (s.startsWith('INSERT INTO production.central_storage_objects')) {
@@ -213,8 +213,8 @@ function createMockStoragePool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

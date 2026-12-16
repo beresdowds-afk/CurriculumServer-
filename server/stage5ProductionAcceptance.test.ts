@@ -16,7 +16,6 @@ import { CentralCurriculumService } from './curriculum/centralCurriculumService'
 import { migrateNerdcDatasetsToPostgres } from './curriculum/nerdcMigrationLoader';
 import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
 import { CentralTextbookService } from './textbooks/centralTextbookService';
-import { CentralTextbookRepository } from './textbooks/centralTextbookRepository';
 import { CentralTextbookStorageProvider } from './textbooks/centralTextbookStorage';
 import { GeminiTextbookOperationalAdapter } from './textbooks/geminiTextbookAdapter';
 import { InstanceQuestionBankService } from './questionBank/instanceQuestionBankService';
@@ -265,7 +264,7 @@ test('Stage 5 Section 5: Gemini textbook adapter fails closed without Gemini cre
           role: 'super_admin',
           email: 'admin@curriculum.ng',
           userId: 'platform-editorial-admin'
-        } as any,
+        } as unknown as Parameters<typeof adapter.generateOutline>[0]['actor'],
         subject: {
           id: 'sub-phy',
           frameworkId: 'fw-nerdc',
@@ -507,7 +506,7 @@ test('Stage 5 Section 8: Rate limiter enforces HTTP 429 + Retry-After, DB failur
     maxRequests: 2,
     serviceLabel: 'central-shared-services'
   });
-  const callLimiter = (tenantId: string) => new Promise<{ status: number; body?: any; headers: Record<string, string> }>(resolve => {
+  const callLimiter = (tenantId: string) => new Promise<{ status: number; body?: Record<string, unknown>; headers: Record<string, string> }>(resolve => {
     const headers: Record<string, string> = {};
     let statusCode = 200;
     const req = {
@@ -516,12 +515,12 @@ test('Stage 5 Section 8: Rate limiter enforces HTTP 429 + Retry-After, DB failur
       headers: {},
       trustedTenantContext: { tenantId },
       correlationId: 'corr-rate-1'
-    } as any;
+    } as unknown as Parameters<typeof limiter>[0];
     const res = {
       setHeader(k: string, v: string) { headers[k] = v; },
       status(code: number) { statusCode = code; return this; },
-      json(body: any) { resolve({ status: statusCode, body, headers }); }
-    } as any;
+      json(body: Record<string, unknown>) { resolve({ status: statusCode, body, headers }); }
+    } as unknown as Parameters<typeof limiter>[1];
     limiter(req, res, () => resolve({ status: 200, headers }));
   });
 
@@ -529,7 +528,7 @@ test('Stage 5 Section 8: Rate limiter enforces HTTP 429 + Retry-After, DB failur
   assert.equal((await callLimiter(TENANT_A)).status, 200);
   const blocked = await callLimiter(TENANT_A);
   assert.equal(blocked.status, 429);
-  assert.equal(blocked.body.code, 'RATE_LIMIT_EXCEEDED');
+  assert.equal(blocked.body?.code, 'RATE_LIMIT_EXCEEDED');
   assert.ok(Number(blocked.headers['Retry-After']) >= 1);
   // Tenant B has an independent quota bucket
   assert.equal((await callLimiter(TENANT_B)).status, 200);

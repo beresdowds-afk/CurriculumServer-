@@ -168,7 +168,7 @@ export function createFeaturesRouter(options: CreateFeaturesRouterOptions): Rout
           applicationInstanceId: req.params.applicationInstanceId || resolveApplicationInstanceIdFromRequest(req),
           schoolId: typeof body.schoolId === 'string' ? body.schoolId : null,
           selectedFeatures: selectedFeatures as typeof REUSABLE_FEATURE_IDS[number][],
-          featureSettings: (body.featureSettings && typeof body.featureSettings === 'object' ? body.featureSettings : undefined) as any
+          featureSettings: (body.featureSettings && typeof body.featureSettings === 'object' ? body.featureSettings : undefined) as Parameters<FeatureLifecycleService['provisionFeatureBundleForInstance']>[1]['featureSettings']
         });
         res.status(201).json({ success: true, features: records });
       } catch (err) {

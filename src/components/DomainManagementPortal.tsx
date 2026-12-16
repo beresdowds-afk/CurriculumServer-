@@ -1,59 +1,41 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  TenantSchoolApp, 
-  SchoolCustomDomain, 
-  DnsRecord, 
+import {
+  TenantSchoolApp,
+  SchoolCustomDomain,
+  DnsRecord,
   DnsRecordType,
   TldPricingPlan,
-  DomainPurchaseOrder,
-  DomainRegistrarType
+  DomainPurchaseOrder
 } from '../types';
-import { 
-  Globe, 
-  Search, 
-  Plus, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
-  AlertTriangle, 
-  ShieldCheck, 
-  Lock, 
-  RotateCw, 
-  Copy, 
-  ExternalLink, 
-  ArrowRight, 
-  CreditCard, 
-  Key, 
-  Server, 
-  Activity, 
-  RefreshCw, 
-  Sliders, 
-  Check, 
-  FileText, 
-  Download, 
-  Trash2, 
-  Edit3, 
-  Link2, 
-  Radio, 
-  Building2, 
-  HelpCircle,
-  Zap,
-  ArrowUpRight,
-  Database,
-  Layers,
-  Terminal,
-  Cpu,
+import {
+  Globe,
+  Search,
+  Plus,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck,
+  Lock,
+  RotateCw,
+  Copy,
+  ExternalLink,
+  CreditCard,
+  Key,
+  Server,
+  Activity,
+  RefreshCw,
+  Sliders,
+  Check,
+  Trash2,
+  Link2,
+  Building2,
   Sparkles
 } from 'lucide-react';
-import { 
-  TLD_PRICING_CATALOG, 
-  INITIAL_SCHOOL_DOMAINS, 
+import {
+  TLD_PRICING_CATALOG,
+  INITIAL_SCHOOL_DOMAINS,
   INITIAL_DOMAIN_ORDERS,
-  GLOBAL_DNS_POP_NODES,
   runDnsPropagationCheck
 } from '../mockDomainRegistrarData';
-import { DnsPropagationCheckerModal } from './DnsPropagationCheckerModal';
-import { DnsPropagationStatusIndicator } from './DnsPropagationStatusIndicator';
 
 interface DomainManagementPortalProps {
   tenants: TenantSchoolApp[];
@@ -72,9 +54,9 @@ export type DomainPortalTab =
 
 export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
   tenants,
-  activeTenant,
+  activeTenant: _activeTenant,
   onUpdateTenantDomain,
-  onNavigateToMasterConsole
+  onNavigateToMasterConsole: _onNavigateToMasterConsole
 }) => {
   const [activeTab, setActiveTab] = useState<DomainPortalTab>('search_buy');
   
@@ -83,15 +65,15 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
   const [domainOrders, setDomainOrders] = useState<DomainPurchaseOrder[]>(INITIAL_DOMAIN_ORDERS);
   
   // DNS Propagation Inspector Modal State
-  const [isPropagationModalOpen, setIsPropagationModalOpen] = useState(false);
-  const [selectedPropagationDomain, setSelectedPropagationDomain] = useState<SchoolCustomDomain>(INITIAL_SCHOOL_DOMAINS[0]);
+  const [_isPropagationModalOpen, _setIsPropagationModalOpen] = useState(false);
+  const [_selectedPropagationDomain, _setSelectedPropagationDomain] = useState<SchoolCustomDomain>(INITIAL_SCHOOL_DOMAINS[0]);
 
   // DNS Propagation Radar Tab State
-  const [radarDomainId, setRadarDomainId] = useState<string>(INITIAL_SCHOOL_DOMAINS[0]?.id || '');
-  const [radarRecordType, setRadarRecordType] = useState<DnsRecordType>('CNAME');
-  const [radarCustomDomainInput, setRadarCustomDomainInput] = useState('');
-  const [isRadarScanning, setIsRadarScanning] = useState(false);
-  const [radarScanSummary, setRadarScanSummary] = useState(() => 
+  const [_radarDomainId, _setRadarDomainId] = useState<string>(INITIAL_SCHOOL_DOMAINS[0]?.id || '');
+  const [_radarRecordType, _setRadarRecordType] = useState<DnsRecordType>('CNAME');
+  const [_radarCustomDomainInput, _setRadarCustomDomainInput] = useState('');
+  const [_isRadarScanning, _setIsRadarScanning] = useState(false);
+  const [_radarScanSummary, _setRadarScanSummary] = useState(() => 
     runDnsPropagationCheck(INITIAL_SCHOOL_DOMAINS[0], 'CNAME')
   );
   
@@ -110,7 +92,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
   const [purchaseSchoolRegNo, setPurchaseSchoolRegNo] = useState('FED/LA/MED/2012/991');
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [purchaseStep, setPurchaseStep] = useState<number>(0);
-  const [purchaseSuccessOrder, setPurchaseSuccessOrder] = useState<DomainPurchaseOrder | null>(null);
+  const [_purchaseSuccessOrder, setPurchaseSuccessOrder] = useState<DomainPurchaseOrder | null>(null);
 
   // Link Existing Domain State
   const [linkTargetTenantId, setLinkTargetTenantId] = useState<string>(tenants[0]?.id || '');
@@ -125,13 +107,27 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
   const [newDnsType, setNewDnsType] = useState<DnsRecordType>('A');
   const [newDnsName, setNewDnsName] = useState('');
   const [newDnsValue, setNewDnsValue] = useState('');
-  const [newDnsTtl, setNewDnsTtl] = useState<number>(300);
+  const [newDnsTtl, _setNewDnsTtl] = useState<number>(300);
   const [newDnsProxied, setNewDnsProxied] = useState<boolean>(true);
   const [newDnsPriority, setNewDnsPriority] = useState<number>(10);
 
   // AI Studio Custom Domain Diagnostic State
   const [isAiStudioDiagnosticRunning, setIsAiStudioDiagnosticRunning] = useState(false);
-  const [aiStudioDiagnosticResult, setAiStudioDiagnosticResult] = useState<any>(null);
+  const [aiStudioDiagnosticResult, setAiStudioDiagnosticResult] = useState<{
+    status?: string;
+    domain?: string;
+    isAiStudioDomain?: boolean;
+    reachable?: boolean;
+    timestamp?: string | number;
+    cloudRunService?: { serviceId?: string; region?: string; port?: number; [k: string]: unknown };
+    dnsConfiguration?: { cnameTarget?: string; [k: string]: unknown };
+    investigation?: {
+      rootCause?: string;
+      accessibleUrls?: Array<{ label: string; url: string; isLive?: boolean }>;
+      [k: string]: unknown;
+    };
+    [k: string]: unknown;
+  } | null>(null);
   const [isAiStudioDiagnosticModalOpen, setIsAiStudioDiagnosticModalOpen] = useState(false);
 
   const handleRunAiStudioDiagnostic = async () => {
@@ -929,7 +925,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                           <button
                             type="button"
                             key={method.id}
-                            onClick={() => setPurchasePaymentMethod(method.id as any)}
+                            onClick={() => setPurchasePaymentMethod(method.id as typeof purchasePaymentMethod)}
                             className={`p-2.5 rounded-xl border text-center font-bold text-[11px] transition-all ${
                               purchasePaymentMethod === method.id
                                 ? 'bg-sky-600 text-white border-sky-500'
@@ -1615,7 +1611,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
                   <span>Active Live Application Endpoints</span>
                 </h4>
                 <div className="space-y-2">
-                  {aiStudioDiagnosticResult.investigation?.accessibleUrls?.map((urlItem: any, idx: number) => (
+                  {aiStudioDiagnosticResult.investigation?.accessibleUrls?.map((urlItem, idx: number) => (
                     <div key={idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-3 font-mono">
                       <div className="min-w-0">
                         <span className="text-slate-400 text-[10px] block">{urlItem.label}</span>
@@ -1683,7 +1679,7 @@ export const DomainManagementPortal: React.FC<DomainManagementPortalProps> = ({
             {/* Modal Footer */}
             <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
               <span className="text-[11px] text-slate-400 font-mono">
-                Probe timestamp: {new Date(aiStudioDiagnosticResult.timestamp).toLocaleTimeString()}
+                Probe timestamp: {aiStudioDiagnosticResult.timestamp ? new Date(aiStudioDiagnosticResult.timestamp).toLocaleTimeString() : 'N/A'}
               </span>
               <button
                 onClick={() => setIsAiStudioDiagnosticModalOpen(false)}

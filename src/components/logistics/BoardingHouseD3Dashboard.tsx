@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import { HostelDormitory } from '../../types';
-import { Users, Bed, Building, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Users, Bed, Building, CheckCircle2 } from 'lucide-react';
 
 interface BoardingHouseD3DashboardProps {
   dormitories: HostelDormitory[];
@@ -61,7 +61,7 @@ export const BoardingHouseD3Dashboard: React.FC<BoardingHouseD3DashboardProps> =
       .attr('class', 'arc');
 
     arcs.append('path')
-      .attr('d', arc as any)
+      .attr('d', d => arc(d) || '')
       .attr('fill', d => d.data.color)
       .attr('stroke', '#0f172a')
       .attr('stroke-width', 2)
@@ -71,7 +71,7 @@ export const BoardingHouseD3Dashboard: React.FC<BoardingHouseD3DashboardProps> =
       .attrTween('d', function(d) {
         const i = d3.interpolate({ startAngle: 0, endAngle: 0 }, d);
         return function(t) {
-          return arc(i(t) as any) || '';
+          return arc({ ...d, ...i(t) }) || '';
         };
       });
 

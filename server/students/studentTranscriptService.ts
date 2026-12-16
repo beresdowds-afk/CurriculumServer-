@@ -15,7 +15,7 @@ export class StudentTranscriptError extends Error {
   }
 }
 
-function mapTranscriptRow(row: Record<string, any>): StudentTranscriptRequestRecord {
+function mapTranscriptRow(row: Record<string, unknown>): StudentTranscriptRequestRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -31,21 +31,21 @@ function mapTranscriptRow(row: Record<string, any>): StudentTranscriptRequestRec
     deliveryFormat: row.delivery_format as StudentTranscriptRequestRecord['deliveryFormat'],
     status: row.status as StudentTranscriptRequestRecord['status'],
     reviewedByUserId: row.reviewed_by_user_id ? String(row.reviewed_by_user_id) : null,
-    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
+    reviewedAt: row.reviewed_at ? new Date(String(row.reviewed_at)).toISOString() : null,
     reviewNotes: row.review_notes ? String(row.review_notes) : null,
     principalDecidedByUserId: row.principal_decided_by_user_id ? String(row.principal_decided_by_user_id) : null,
-    principalDecidedAt: row.principal_decided_at ? new Date(row.principal_decided_at).toISOString() : null,
+    principalDecidedAt: row.principal_decided_at ? new Date(String(row.principal_decided_at)).toISOString() : null,
     principalDecisionNotes: row.principal_decision_notes ? String(row.principal_decision_notes) : null,
     transcriptDocumentNumber: row.transcript_document_number ? String(row.transcript_document_number) : null,
     transcriptPayload: (row.transcript_payload_json && typeof row.transcript_payload_json === 'object'
       ? row.transcript_payload_json
       : null) as Record<string, unknown> | null,
     transcriptSha256: row.transcript_sha256 ? String(row.transcript_sha256) : null,
-    generatedAt: row.generated_at ? new Date(row.generated_at).toISOString() : null,
+    generatedAt: row.generated_at ? new Date(String(row.generated_at)).toISOString() : null,
     downloadCount: Number(row.download_count || 0),
-    lastDownloadedAt: row.last_downloaded_at ? new Date(row.last_downloaded_at).toISOString() : null,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    lastDownloadedAt: row.last_downloaded_at ? new Date(String(row.last_downloaded_at)).toISOString() : null,
+    createdAt: new Date(row.created_at ? String(row.created_at) : Date.now()).toISOString(),
+    updatedAt: new Date(row.updated_at ? String(row.updated_at) : Date.now()).toISOString()
   };
 }
 
@@ -152,7 +152,7 @@ export class StudentTranscriptService {
       }
 
       const id = randomUUID();
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.student_transcript_requests (
            id, tenant_id, school_id, application_instance_id, student_id,
            applicant_user_id, applicant_type, guardian_id,
@@ -216,7 +216,7 @@ export class StudentTranscriptService {
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.student_transcript_requests
          SET status = 'under_review',
              reviewed_by_user_id = $4,
@@ -266,7 +266,7 @@ export class StudentTranscriptService {
     }
 
     return withTenantTransaction(this.pool, principal, async client => {
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT r.*, s.admission_number, s.first_name, s.last_name, s.lifecycle_status,
                 s.academic_history_summary, sch.name AS school_name
          FROM production.student_transcript_requests r
@@ -289,7 +289,7 @@ export class StudentTranscriptService {
       }
 
       if (input.decision === 'rejected') {
-        const rejected = await client.query<Record<string, any>>(
+        const rejected = await client.query<Record<string, unknown>>(
           `UPDATE production.student_transcript_requests
            SET status = 'principal_rejected',
                principal_decided_by_user_id = $4,
@@ -334,7 +334,7 @@ export class StudentTranscriptService {
         .update(JSON.stringify(transcriptPayload), 'utf8')
         .digest('hex');
 
-      const approved = await client.query<Record<string, any>>(
+      const approved = await client.query<Record<string, unknown>>(
         `UPDATE production.student_transcript_requests
          SET status = 'transcript_generated',
              principal_decided_by_user_id = $4,
@@ -396,7 +396,7 @@ export class StudentTranscriptService {
     sha256: string;
   }> {
     return withTenantTransaction(this.pool, principal, async client => {
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.student_transcript_requests
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3
          FOR UPDATE`,
@@ -427,7 +427,7 @@ export class StudentTranscriptService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.student_transcript_requests
          SET download_count = download_count + 1,
              last_downloaded_at = now(),
@@ -475,13 +475,13 @@ export class StudentTranscriptService {
     );
     return withTenantTransaction(this.pool, principal, async client => {
       const res = isLeadership
-        ? await client.query<Record<string, any>>(
+        ? await client.query<Record<string, unknown>>(
             `SELECT * FROM production.student_transcript_requests
              WHERE tenant_id = $1 AND school_id = $2
              ORDER BY created_at DESC LIMIT 100`,
             [principal.tenantId, schoolId]
           )
-        : await client.query<Record<string, any>>(
+        : await client.query<Record<string, unknown>>(
             `SELECT * FROM production.student_transcript_requests
              WHERE tenant_id = $1 AND school_id = $2 AND applicant_user_id = $3
              ORDER BY created_at DESC LIMIT 100`,

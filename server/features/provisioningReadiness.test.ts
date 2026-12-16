@@ -49,9 +49,9 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockOrchestratorPool(): DatabasePool {
-  const runs = new Map<string, Record<string, any>>();
+  const runs = new Map<string, Record<string, unknown>>();
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -77,7 +77,7 @@ function createMockOrchestratorPool(): DatabasePool {
           approved_at: null,
           failure_reason: params[10],
           retry_count: 0,
-          steps_json: JSON.parse(params[11]),
+          steps_json: JSON.parse(String(params[11])),
           created_by: params[12],
           created_at: now,
           updated_at: now
@@ -104,7 +104,7 @@ function createMockOrchestratorPool(): DatabasePool {
         const row = runs.get(`${params[0]}:${params[1]}`);
         if (!row) return { rows: [], rowCount: 0 };
         row.lifecycle_state = 'ROLLBACK_PENDING';
-        row.steps_json = JSON.parse(params[2]);
+        row.steps_json = JSON.parse(String(params[2]));
         row.failure_reason = params[3];
         row.updated_at = new Date().toISOString();
         return { rows: [row], rowCount: 1 };
@@ -113,7 +113,7 @@ function createMockOrchestratorPool(): DatabasePool {
         const row = runs.get(`${params[0]}:${params[1]}`);
         if (!row) return { rows: [], rowCount: 0 };
         row.lifecycle_state = params[2];
-        row.steps_json = JSON.parse(params[3]);
+        row.steps_json = JSON.parse(String(params[3]));
         row.failure_reason = params[4];
         row.retry_count = params[5];
         row.updated_at = new Date().toISOString();
@@ -128,8 +128,8 @@ function createMockOrchestratorPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }
@@ -148,7 +148,7 @@ test('all 11 remediated features have independent, versioned templates with stri
     assert.equal(defaultCheck.valid, true, `Default settings failed for ${id}: ${defaultCheck.errors.join(', ')}`);
 
     const secretCheck = validateRemediatedFeatureConfiguration(id, {
-      ...tpl.defaultSettings,
+      ...(tpl.defaultSettings as Record<string, unknown>),
       leakedKey: 'sk_live_never_embed_secrets_in_template_config'
     });
     assert.equal(secretCheck.valid, false, `Template validator for ${id} must reject embedded secrets`);

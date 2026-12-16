@@ -1323,7 +1323,7 @@ export class PostgresPlatformAdminAuthStore implements PlatformAdminAuthStore {
 
   async findSessionByTokenHash(sessionTokenHashHex: string): Promise<PlatformAdminSessionRecord | null> {
     return this.withTx(async client => {
-      const res = await client.query<any>(
+      const res = await client.query<Parameters<typeof this.mapSessionRow>[0]>(
         `SELECT * FROM control_plane.platform_admin_sessions WHERE session_token_hash = $1 LIMIT 1`,
         [Buffer.from(sessionTokenHashHex, 'hex')]
       );
@@ -1333,7 +1333,7 @@ export class PostgresPlatformAdminAuthStore implements PlatformAdminAuthStore {
 
   async findSessionById(sessionId: string): Promise<PlatformAdminSessionRecord | null> {
     return this.withTx(async client => {
-      const res = await client.query<any>(
+      const res = await client.query<Parameters<typeof this.mapSessionRow>[0]>(
         `SELECT * FROM control_plane.platform_admin_sessions WHERE id = $1 LIMIT 1`,
         [sessionId]
       );

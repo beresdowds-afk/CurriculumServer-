@@ -17,7 +17,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -1066,7 +1066,7 @@ test('Priorities 8 & 9: Trusted GCP telemetry & BigQuery billing export adapters
             costAmount: 25_000,
             creditsAmount: 0,
             currency: 'NGN',
-            labels: {} // Missing tenant label -> MUST be explicit unallocated_shared!
+            labels: {} as Readonly<Record<string, string>> // Missing tenant label -> MUST be explicit unallocated_shared!
           }
         ]
       };

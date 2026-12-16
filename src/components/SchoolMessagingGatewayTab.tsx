@@ -33,7 +33,7 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
   const [targetStudentId, setTargetStudentId] = useState('');
   const [sendChannel, setSendChannel] = useState<'sms' | 'whatsapp'>('sms');
   const [sendCategory, setSendCategory] = useState('attendance');
-  const [sendPurpose, setSendPurpose] = useState('guardian_notification');
+  const [sendPurpose, _setSendPurpose] = useState('guardian_notification');
   const [sendMessage, setSendMessage] = useState('');
 
   // Broadcast composer
@@ -41,7 +41,7 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
   const [broadcastMode, setBroadcastMode] = useState<CmagBroadcastRequest['targetMode']>('guardians');
   const [broadcastChannel, setBroadcastChannel] = useState<'sms' | 'whatsapp' | 'auto'>('auto');
   const [broadcastClassification, setBroadcastClassification] = useState<'broadcast' | 'emergency'>('broadcast');
-  const [broadcastCategory, setBroadcastCategory] = useState('announcements');
+  const [broadcastCategory, _setBroadcastCategory] = useState('announcements');
   const [broadcastBody, setBroadcastBody] = useState('');
   const [broadcastClassId, setBroadcastClassId] = useState('');
 
@@ -66,8 +66,9 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
     try {
       const data = await unifiedApiClient.getSchoolMessagingOverview();
       setOverview(data);
-    } catch (err: any) {
-      setError(err?.error || 'School messaging overview requires an authenticated school session and provisioned messaging capability.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string };
+      setError(errObj?.error || 'School messaging overview requires an authenticated school session and provisioned messaging capability.');
       setOverview(null);
     } finally {
       setLoading(false);
@@ -86,8 +87,9 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
       await fn();
       setStatusMessage(label);
       await loadOverview();
-    } catch (err: any) {
-      setError(err?.error || 'Messaging operation failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string };
+      setError(errObj?.error || 'Messaging operation failed.');
     } finally {
       setSubmitting(false);
     }
@@ -555,8 +557,8 @@ export const SchoolMessagingGatewayTab: React.FC<SchoolMessagingGatewayTabProps>
                   </td>
                 </tr>
               ) : (
-                (overview?.recentMessages ?? []).map((msg: any) => (
-                  <tr key={msg.id}>
+                (overview?.recentMessages ?? []).map((msg) => (
+                  <tr key={String(msg.id)}>
                     <td className="px-4 py-3 font-mono uppercase">{String(msg.channel)}</td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900 dark:text-white">{String(msg.category || msg.purpose)}</div>

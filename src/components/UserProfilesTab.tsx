@@ -34,7 +34,7 @@ import { unifiedApiClient } from '../services/unifiedApiClient';
 interface UserProfilesTabProps {
   currentUser?: UserProfile;
   brandProfile?: SchoolBrandProfile;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
   onSelectStudentParent?: (parentId: string) => void;
 }
 
@@ -626,7 +626,7 @@ export const UserProfilesTab: React.FC<UserProfilesTabProps> = ({
                 </select>
                 <select
                   value={linkForm.relationshipType}
-                  onChange={e => setLinkForm(prev => ({ ...prev, relationshipType: e.target.value as any }))}
+                  onChange={e => setLinkForm(prev => ({ ...prev, relationshipType: e.target.value as typeof linkForm.relationshipType }))}
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
                 >
                   <option value="mother">Mother</option>
@@ -706,7 +706,7 @@ export const UserProfilesTab: React.FC<UserProfilesTabProps> = ({
                   () => unifiedApiClient.updateMySchoolProfile({
                     legalName: profileForm.legalName,
                     registeredIdentity: profileForm.registeredIdentity || null,
-                    ownership: profileForm.ownership as any,
+                    ownership: profileForm.ownership as Parameters<typeof unifiedApiClient.updateMySchoolProfile>[0]['ownership'],
                     educationalClassification: profileForm.educationalClassification,
                     administrativeAddress: profileForm.administrativeAddress || null,
                     physicalAddress: profileForm.physicalAddress,
@@ -781,7 +781,7 @@ export const UserProfilesTab: React.FC<UserProfilesTabProps> = ({
             >
               <select
                 value={statusTransition.toStatus}
-                onChange={e => setStatusTransition(prev => ({ ...prev, toStatus: e.target.value as any }))}
+                onChange={e => setStatusTransition(prev => ({ ...prev, toStatus: e.target.value as typeof statusTransition.toStatus }))}
                 className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"
               >
                 <option value="active">Active</option>

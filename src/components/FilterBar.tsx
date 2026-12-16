@@ -85,7 +85,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <select
               id="grade-select"
               value={selectedGrade}
-              onChange={(e) => onSelectGrade(e.target.value as any)}
+              onChange={(e) => onSelectGrade(e.target.value as Parameters<typeof onSelectGrade>[0])}
               className="bg-slate-800 text-xs text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
             >
               {availableGrades.map((g) => (

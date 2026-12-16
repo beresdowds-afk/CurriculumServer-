@@ -18,11 +18,11 @@ const SCHOOL_ID = '33333333-3333-4333-8333-333333333333';
 test('AI Curriculum Advisor enforces entitlement, token quota, minor parent consent, and Central AI Gateway routing', async () => {
   const { pool, state } = createMockReusableFeaturesPool();
   const mockGateway = {
-    execute: async ({ envelope }: any) => ({
+    execute: async ({ envelope }: { envelope: { capability?: unknown; payload?: { topic?: string } } }) => ({
       requestId: 'gw-req-1',
       cachedReplay: false,
       capability: envelope.capability,
-      data: { lessonTitle: `NERDC ${envelope.payload.topic}`, sections: ['Introduction', 'Evaluation'] },
+      data: { lessonTitle: `NERDC ${envelope.payload?.topic ?? ''}`, sections: ['Introduction', 'Evaluation'] },
       usage: { promptTokens: 120, candidatesTokens: 280, totalTokens: 400 }
     })
   } as unknown as CentralAiGatewayService;
@@ -140,7 +140,7 @@ test('Platform AI Admin endpoints require super_admin control-plane principal an
   const platformAdmin = buildTestPlatformPrincipal();
   const provider = await service.getPlatformProviderConfig(platformAdmin);
   assert.equal(provider.providerId, 'GOOGLE_GEMINI');
-  assert.equal((provider as any).apiKey, undefined);
+  assert.equal((provider as unknown as Record<string, unknown>).apiKey, undefined);
 
   const updated = await service.updatePlatformProviderConfig(platformAdmin, {
     globalRateLimitRpm: 900,

@@ -1,9 +1,7 @@
-import { 
-  TenantSchoolApp, 
-  OptionalFeatureKey, 
-  FeatureEntitlementState, 
-  TenantResourcePolicy,
-  CurriculumFlowBundleKey 
+import {
+  TenantSchoolApp,
+  OptionalFeatureKey,
+  TenantResourcePolicy
 } from '../types';
 import { TenantSecurityContextManager } from './tenantSecurityContext';
 import { evaluateCanonicalFeatureEntitlements } from '../data/canonicalSchoolFeatureCatalog';

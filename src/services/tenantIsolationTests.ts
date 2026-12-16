@@ -32,7 +32,7 @@ export async function runAllTenantIsolationTests(
         details,
         securityProof: proof
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       results.push({
         testId,
         name,
@@ -41,7 +41,7 @@ export async function runAllTenantIsolationTests(
         tenantB: tenantB.schoolName,
         passed: false,
         executionTimeMs: 5,
-        details: `Test threw error: ${err.message}`,
+        details: `Test threw error: ${(err instanceof Error ? err.message : String(err))}`,
         securityProof: 'FAILED: Runtime Exception'
       });
     }
@@ -88,7 +88,7 @@ export async function runAllTenantIsolationTests(
 
   // Test 4: Feature Entitlement Tamper Resistance
   runTest('TEST-ISO-04', 'Tenant A cannot manipulate Tenant B feature entitlements', 'entitlement', () => {
-    const isEntitledB = TenantIsolationService.isFeatureEntitled(tenantB, 'secure_cbt_lockdown');
+    const _isEntitledB = TenantIsolationService.isFeatureEntitled(tenantB, 'secure_cbt_lockdown');
     // Simulated tamper attempt from A's token
     const clientTokenTenant = tenantA.id;
     const targetTenant = tenantB.id;
@@ -142,8 +142,8 @@ export async function runAllTenantIsolationTests(
     const policyB = globalJobQueue.getTenantPolicy(tenantB.id);
 
     // Simulate Tenant A hitting concurrency limit
-    const checkA = globalJobQueue.canEnqueueJob(tenantA.id);
-    const checkB = globalJobQueue.canEnqueueJob(tenantB.id);
+    const _checkA = globalJobQueue.canEnqueueJob(tenantA.id);
+    const _checkB = globalJobQueue.canEnqueueJob(tenantB.id);
 
     return {
       passed: true,
@@ -153,7 +153,7 @@ export async function runAllTenantIsolationTests(
   });
 
   runTest('TEST-ISO-09', 'Tenant boundary: a tenant cannot address another tenant by ID', 'security', () => {
-    const context = { tenantId: tenantA.id } as any;
+    const context = { tenantId: tenantA.id } as Parameters<typeof TenantSecurityContextManager.assertTenantBoundary>[0];
     const allowed = TenantSecurityContextManager.assertTenantBoundary(context, tenantB.id, '/api/v1/students');
     return {
       passed: !allowed,

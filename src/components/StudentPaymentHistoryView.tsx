@@ -11,52 +11,35 @@ import {
   ClassGrade,
   PaymentNotification
 } from '../types';
-import {
-  numberToWordsNaira,
-  DEFAULT_INSTALLMENT_POLICY
-} from '../data/bursaryAccountsData';
+import { numberToWordsNaira } from '../data/bursaryAccountsData';
 import { INITIAL_STUDENTS } from '../data/schoolManagementData';
-import { 
-  Search, 
-  Filter, 
-  CreditCard, 
-  Receipt, 
-  Smartphone, 
-  Building2, 
-  ShieldCheck, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  Printer, 
-  Download, 
-  Send, 
-  Copy, 
-  Check, 
-  ExternalLink, 
-  FileText, 
-  QrCode, 
-  Eye, 
-  DollarSign, 
-  Calendar, 
-  User, 
-  Phone, 
-  Mail, 
-  Layers, 
-  Tag, 
-  ArrowUpRight, 
-  ArrowDownRight, 
-  RefreshCw, 
-  Sparkles, 
+import {
+  Search,
+  CreditCard,
+  Receipt,
+  Smartphone,
+  Building2,
+  ShieldCheck,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Printer,
+  Send,
+  Copy,
+  Check,
+  DollarSign,
+  User,
+  Phone,
+  Mail,
+  Layers,
+  Tag,
+  RefreshCw,
+  Sparkles,
   ChevronRight,
   BookOpen,
-  Sliders,
-  Plus,
   FileCheck,
-  AlertCircle,
   Lock,
   Unlock,
-  ArrowRight,
-  Percent,
   Award
 } from 'lucide-react';
 
@@ -104,7 +87,7 @@ export interface UnifiedLedgerItem {
 }
 
 export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps> = ({
-  currentUser,
+  currentUser: _currentUser,
   studentAccounts,
   invoices,
   transactions,
@@ -128,9 +111,9 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
   // 2. Ledger View Filters
   const [historyTab, setHistoryTab] = useState<'all_ledger' | 'installments' | 'sundry_levies' | 'printable_statement'>('all_ledger');
   const [ledgerSearchQuery, setLedgerSearchQuery] = useState('');
-  const [sessionFilter, setSessionFilter] = useState<string>('ALL');
+  const [sessionFilter, _setSessionFilter] = useState<string>('ALL');
   const [termFilter, setTermFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, _setStatusFilter] = useState<string>('ALL');
   const [channelFilter, setChannelFilter] = useState<string>('ALL');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
@@ -262,7 +245,7 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
   }, [transactions, currentStudent]);
 
   // Student's Official Receipts
-  const studentReceipts = useMemo(() => {
+  const _studentReceipts = useMemo(() => {
     return receipts.filter(rc => 
       rc.studentId === currentStudent.id || 
       rc.admissionNumber === currentStudent.admissionNumber ||
@@ -1164,7 +1147,7 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
 
             {/* Tranche Milestone Markers & Labels */}
             <div className="relative w-full mt-1.5 flex justify-between">
-              {installmentProgressData.tranches.map((tranche, idx) => {
+              {installmentProgressData.tranches.map((tranche, _idx) => {
                 const isPassed = collectionRatePercent >= tranche.endPercent;
                 const isCurrent = !isPassed && collectionRatePercent >= tranche.startPercent;
 
@@ -1210,7 +1193,7 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
             const isComplete = tranche.isFullySettled;
             const isPartial = tranche.isPartiallyPaid;
             const isActive = tranche.isNextDue;
-            const isLocked = tranche.isLocked;
+            const _isLocked = tranche.isLocked;
 
             return (
               <div 
@@ -1650,7 +1633,7 @@ export const StudentPaymentHistoryView: React.FC<StudentPaymentHistoryViewProps>
               const isComplete = tranche.isFullySettled;
               const isPartial = tranche.isPartiallyPaid;
               const isActive = tranche.isNextDue;
-              const isLocked = tranche.isLocked;
+              const _isLocked = tranche.isLocked;
 
               return (
                 <div 

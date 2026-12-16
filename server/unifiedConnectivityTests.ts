@@ -7,7 +7,6 @@ import { ServerSchoolManager } from './serverSchoolManager';
 import { StorageAndDatabaseManager } from './storageAndDatabaseManager';
 import { IIAPEngineService } from '../src/services/iiapEngineService';
 import { INITIAL_REGISTERED_APPLICATIONS, INITIAL_REGISTERED_FEATURES } from '../src/data/applicationRegistryData';
-import { GCPProvisioningOrchestrationEngine } from './gcpProvisioningEngine';
 import { CustomerOnboardingManager } from './customerOnboardingManager';
 import { InstanceLifecycleManager } from './instanceLifecycleManager';
 import { CostGovernanceManager } from './costGovernanceManager';
@@ -41,7 +40,7 @@ export interface UnifiedConnectivityTestReport {
 export class UnifiedConnectivityTestSuite {
   static runAllTests(options?: { baseDir?: string }): UnifiedConnectivityTestReport {
     const results: TestResultItem[] = [];
-    const startTime = Date.now();
+    const _startTime = Date.now();
     const originalSecret = process.env.CONTROL_PLANE_SECRET;
     const originalPlatformAdmins = process.env.PLATFORM_ADMIN_CREDENTIALS_JSON;
     const ownedTempDir = !options?.baseDir;
@@ -410,7 +409,7 @@ export class UnifiedConnectivityTestSuite {
     let smMessage = '';
 
     if (testInst) {
-      const origState = testInst.lifecycleState;
+      const _origState = testInst.lifecycleState;
       try {
         // Valid transition
         instanceLifecycleManager.transitionState(testInst.instanceId, 'degraded', 'Test degradation', 'Automated Test Runner');
@@ -424,15 +423,15 @@ export class UnifiedConnectivityTestSuite {
         // Invalid transition test (e.g. from active directly to decommissioned is illegal without decommissioning step)
         let invalidBlocked = false;
         try {
-          instanceLifecycleManager.transitionState(testInst.instanceId, 'decommissioned' as any, 'Illegal direct decommission jump');
+          instanceLifecycleManager.transitionState(testInst.instanceId, 'decommissioned' as unknown as Parameters<typeof instanceLifecycleManager.transitionState>[1], 'Illegal direct decommission jump');
         } catch {
           invalidBlocked = true;
         }
 
         stateMachinePassed = validOk && activeOk && invalidBlocked;
         smMessage = 'State machine successfully enforced: Valid transitions (active -> degraded -> active) succeeded and illegal direct jump was strictly blocked with audit logging.';
-      } catch (e: any) {
-        smMessage = e.message;
+      } catch (e: unknown) {
+        smMessage = (e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -468,8 +467,8 @@ export class UnifiedConnectivityTestSuite {
 
         versionPassed = hasSnapshot && verUpdated && verRestored;
         verMessage = `Version upgrade deployed with snapshot; subsequent 1-click rollback cleanly restored application to ${origAppVer}.`;
-      } catch (e: any) {
-        verMessage = e.message;
+      } catch (e: unknown) {
+        verMessage = (e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -508,8 +507,8 @@ export class UnifiedConnectivityTestSuite {
 
         migrationPassed = all8ChecksPassed && hasBackupChecksum && job.status === 'preflight_passed';
         migMessage = `Architecture migration planned from ${job.sourceTier} to ${targetTier}. All 8 entity preservation checks verified with SHA-256 backup digest.`;
-      } catch (e: any) {
-        migMessage = e.message;
+      } catch (e: unknown) {
+        migMessage = (e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -536,8 +535,8 @@ export class UnifiedConnectivityTestSuite {
 
         telemetryPassed = !!(hasCloudRun && hasDb && hasStorage && hasApi && telemetry.uptimePercentage > 0);
         telMessage = `Real-time telemetry online: Cloud Run CPU (${telemetry.cloudRunHealth.cpuUtilizationPercent.toFixed(1)}%), DB latency (${telemetry.databaseAvailability.queryLatencyMs.toFixed(1)}ms), Storage (${telemetry.storageConnectivity.bandwidthUsageMbps.toFixed(1)}Mbps), API success (${telemetry.apiAvailability.httpSuccessRatePercent}%).`;
-      } catch (e: any) {
-        telMessage = e.message;
+      } catch (e: unknown) {
+        telMessage = (e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -721,8 +720,8 @@ export class UnifiedConnectivityTestSuite {
         role: 'principal',
         tenantId: 'tenant-apex-01' // Apex attempting to inspect Greenfield's draft
       });
-    } catch (err: any) {
-      if (err.message?.includes('ACCESS_DENIED')) {
+    } catch (err: unknown) {
+      if ((err instanceof Error ? err.message : String(err))?.includes('ACCESS_DENIED')) {
         crossTenantBlocked = true;
       }
     }

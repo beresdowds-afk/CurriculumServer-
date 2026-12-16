@@ -125,8 +125,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       if (deliveryRows.length > 0 && (!activeDeliveryId || !deliveryRows.some((d) => d.id === activeDeliveryId))) {
         setActiveDeliveryId(deliveryRows[0].id);
       }
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to load teaching delivery evidence.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to load teaching delivery evidence.');
     } finally {
       setIsLoading(false);
     }
@@ -224,8 +225,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       const entries = await teachingEvidenceApiClient.getDeliveryAuditHistory(deliveryId);
       setAuditHistory(entries);
       setShowAuditHistory(true);
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to load audit history.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to load audit history.');
     }
   };
 
@@ -279,8 +281,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       setDeliveries((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
       setStatusNotice(`Delivery transitioned to '${updated.status}'.`);
       if (showAuditHistory) await loadAuditHistory(deliveryId);
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to update delivery stage.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to update delivery stage.');
     } finally {
       setIsMutating(false);
     }
@@ -313,8 +316,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
           ? 'Delivery created as UNRESOLVED. Map it to an official NERDC topic before it counts toward progress or assessments.'
           : 'Teaching delivery record created and resolved against exact curriculum version.'
       );
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to create delivery record.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to create delivery record.');
     } finally {
       setIsMutating(false);
     }
@@ -354,8 +358,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
           ? 'Duplicate confirmation detected — returned existing persisted record.'
           : `Teaching evidence confirmed (stage: ${res.delivery.status}, basis: ${res.delivery.verificationBasis}).`
       );
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to confirm teaching completion.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to confirm teaching completion.');
     } finally {
       setIsMutating(false);
     }
@@ -393,8 +398,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       await loadWorkspaceData();
       await loadAuditHistory(updated.id);
       setStatusNotice(`Record corrected cleanly (now v${updated.recordVersion}) with audit entry preserved.`);
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to correct teaching delivery record.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to correct teaching delivery record.');
     } finally {
       setIsMutating(false);
     }
@@ -419,8 +425,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       setStatusNotice(
         `Topic manually mapped to '${updated.resolvedTopicTitle}' (${updated.resolutionStatus}).`
       );
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Failed to map topic to NERDC curriculum.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to map topic to NERDC curriculum.');
     } finally {
       setIsMutating(false);
     }
@@ -440,8 +447,9 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       });
       await loadWorkspaceData();
       setStatusNotice(`Delivery marked adminVerificationStatus='${status}'.`);
-    } catch (err: any) {
-      setErrorMsg(err?.error || err?.message || 'Admin verification failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setErrorMsg(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Admin verification failed.');
     } finally {
       setIsMutating(false);
     }
@@ -453,7 +461,7 @@ export const TeacherDeliveryTrackerTab: React.FC<TeacherDeliveryTrackerTabProps>
       id: activeDelivery.id,
       lessonNoteId: activeDelivery.lessonNoteId || '',
       subjectName: activeAssignment?.subjectName || activeDelivery.subjectId,
-      classGrade: activeDelivery.classGradeName as any,
+      classGrade: activeDelivery.classGradeName as AssignedLessonDelivery['classGrade'],
       classSection: activeDelivery.section,
       teacherId: activeDelivery.completionTeacherUserId || activeAssignment?.teacherUserId || '',
       teacherName: currentUser?.name || 'Assigned Teacher',

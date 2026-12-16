@@ -117,7 +117,11 @@ export class PaystackBursaryAdapter implements PspPaymentAdapter {
           : {})
       })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { authorization_url?: unknown; access_code?: unknown };
+    };
     if (!res.ok || !body?.status || !body?.data?.authorization_url) {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Paystack transaction initialization failed.', 502);
     }
@@ -135,7 +139,11 @@ export class PaystackBursaryAdapter implements PspPaymentAdapter {
     const res = await this.fetchImpl(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
       headers: { Authorization: `Bearer ${key}` }
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { status?: unknown; amount?: unknown; fees?: unknown };
+    };
     if (!res.ok || !body?.status) {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Paystack verification failed.', 502);
     }
@@ -166,7 +174,11 @@ export class PaystackBursaryAdapter implements PspPaymentAdapter {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ transaction: reference, amount: amountMinor, merchant_note: reason })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { id?: unknown };
+    };
     if (!res.ok || !body?.status) {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Paystack refund failed.', 502);
     }
@@ -222,7 +234,11 @@ export class FlutterwaveBursaryAdapter implements PspPaymentAdapter {
         ...(subaccounts.length > 0 ? { subaccounts } : {})
       })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { link?: unknown };
+    };
     if (!res.ok || body?.status !== 'success' || !body?.data?.link) {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Flutterwave payment initialization failed.', 502);
     }
@@ -240,7 +256,11 @@ export class FlutterwaveBursaryAdapter implements PspPaymentAdapter {
       `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`,
       { headers: { Authorization: `Bearer ${key}` } }
     );
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { status?: unknown; amount?: unknown; app_fee?: unknown };
+    };
     if (!res.ok || body?.status !== 'success') {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Flutterwave verification failed.', 502);
     }
@@ -270,7 +290,11 @@ export class FlutterwaveBursaryAdapter implements PspPaymentAdapter {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount: Number((amountMinor / 100).toFixed(2)), comments: reason })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: unknown;
+      message?: string;
+      data?: { id?: unknown };
+    };
     if (!res.ok || body?.status !== 'success') {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'Flutterwave refund failed.', 502);
     }
@@ -321,7 +345,11 @@ export class OPayBursaryAdapter implements PspPaymentAdapter {
         userInfo: { userEmail: input.customerEmail }
       })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      code?: unknown;
+      message?: string;
+      data?: { cashierUrl?: unknown };
+    };
     if (!res.ok || body?.code !== '00000' || !body?.data?.cashierUrl) {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'OPay cashier creation failed.', 502);
     }
@@ -340,7 +368,11 @@ export class OPayBursaryAdapter implements PspPaymentAdapter {
       headers: { Authorization: `Bearer ${secret}`, MerchantId: merchantId, 'Content-Type': 'application/json' },
       body: JSON.stringify({ reference })
     });
-    const body = (await res.json().catch(() => ({}))) as any;
+    const body = (await res.json().catch(() => ({}))) as {
+      code?: unknown;
+      message?: string;
+      data?: { status?: unknown; amount?: { total?: unknown } };
+    };
     if (!res.ok || body?.code !== '00000') {
       throw new PspGatewayError('PROVIDER_REJECTED', body?.message || 'OPay verification failed.', 502);
     }

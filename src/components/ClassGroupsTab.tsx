@@ -107,8 +107,9 @@ export const ClassGroupsTab: React.FC<ClassGroupsTabProps> = ({
       setStaff(staffRes.records);
       setStudents(studentRes.records);
       setSelectedClassId(prev => (prev && classRes.records.some(c => c.id === prev) ? prev : classRes.records[0]?.id || ''));
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load school classes and organizational departments.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load school classes and organizational departments.');
     } finally {
       setLoading(false);
     }
@@ -250,8 +251,9 @@ export const ClassGroupsTab: React.FC<ClassGroupsTabProps> = ({
       }
       setIsClassModalOpen(false);
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to save class arm.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to save class arm.');
     }
   };
 
@@ -312,8 +314,9 @@ export const ClassGroupsTab: React.FC<ClassGroupsTabProps> = ({
       }
       setIsDeptModalOpen(false);
       await loadData();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to save organizational department.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to save organizational department.');
     }
   };
 

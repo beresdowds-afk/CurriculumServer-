@@ -224,7 +224,7 @@ export function createScmeRouter(deps: ScmeRouterDependencies = {}): Router {
         const actor = extractVerifiedPlatformActorContext(req);
         const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : '';
         const statuses = rawStatus
-          ? (rawStatus.split(',').map(s => s.trim()).filter(Boolean) as any[])
+          ? (rawStatus.split(',').map(s => s.trim()).filter(Boolean) as NonNullable<Parameters<typeof service.listOutboxEvents>[1]>['status'])
           : undefined;
         const rows = await service.listOutboxEvents(actor, {
           tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : undefined,

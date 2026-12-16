@@ -43,7 +43,6 @@ import type {
   SchoolAdministratorLoginResponse,
   SchoolConfigurationResponse,
   SchoolDepartmentRecord,
-  SchoolDetailsResponse,
   SchoolInstitutionalIdentity,
   SchoolMembershipResponse,
   SchoolMfaChallengeResponse,
@@ -201,7 +200,7 @@ class UnifiedApiClient {
   private constructor() {
     // Dynamic determination of backend base URL and session hydration
     if (typeof window !== 'undefined') {
-      const metaEnv = (import.meta as any).env;
+      const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
       this.baseUrl = metaEnv?.VITE_API_URL || window.location.origin;
       try {
         const savedCP = window.sessionStorage?.getItem('cf_control_plane_jwt');
@@ -399,14 +398,15 @@ class UnifiedApiClient {
       }
 
       return data as T;
-    } catch (err: any) {
-      if (err.code && err.correlationId) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string; correlationId?: unknown; message?: string };
+      if (errObj.code && errObj.correlationId) {
         throw err;
       }
       // Wrap unexpected network errors in standard contract
       const wrappedError: StandardApiErrorResponse = {
         success: false,
-        error: err.message || 'Network request failed or backend service unreachable',
+        error: (err instanceof Error ? err.message : errObj.message) || 'Network request failed or backend service unreachable',
         code: 'INTERNAL_ERROR',
         status: 0,
         correlationId,
@@ -469,8 +469,9 @@ class UnifiedApiClient {
     try {
       const res = await this.request<{ success: boolean; data?: T; error?: string }>(endpoint, { method: 'GET' }, authType);
       return res;
-    } catch (err: any) {
-      return { success: false, error: err.error || err.message || 'Request failed' };
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      return { success: false, error: errObj.error || (err instanceof Error ? err.message : errObj.message) || 'Request failed' };
     }
   }
 
@@ -479,7 +480,7 @@ class UnifiedApiClient {
    */
   public async post<T>(
     endpoint: string, 
-    body: any = {}, 
+    body: unknown = {}, 
     authType: 'control_plane' | 'school_flow' | 'none' = 'control_plane'
   ): Promise<{ success: boolean; data?: T; error?: string }> {
     try {
@@ -492,8 +493,9 @@ class UnifiedApiClient {
         authType
       );
       return res;
-    } catch (err: any) {
-      return { success: false, error: err.error || err.message || 'Request failed' };
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      return { success: false, error: errObj.error || (err instanceof Error ? err.message : errObj.message) || 'Request failed' };
     }
   }
 
@@ -1092,8 +1094,8 @@ class UnifiedApiClient {
     return this.requestAuthenticatedControlPlane('/api/v1/server/storage/verify', { method: 'GET' });
   }
 
-  public async getAuditLogs(): Promise<any[]> {
-    const res = await this.request<{ success: boolean; data: any[] }>(
+  public async getAuditLogs(): Promise<unknown[]> {
+    const res = await this.request<{ success: boolean; data: unknown[] }>(
       '/api/v1/server/audit-logs',
       { method: 'GET' },
       'control_plane'
@@ -1301,8 +1303,8 @@ class UnifiedApiClient {
     return res.data;
   }
 
-  public async getStudentHistory(studentId: string): Promise<any[]> {
-    const res = await this.requestAuthenticatedSchoolFlow<{ success: boolean; data: any[] }>(
+  public async getStudentHistory(studentId: string): Promise<unknown[]> {
+    const res = await this.requestAuthenticatedSchoolFlow<{ success: boolean; data: unknown[] }>(
       `/api/v1/schools/me/students/${encodeURIComponent(studentId)}/history`,
       { method: 'GET' }
     );

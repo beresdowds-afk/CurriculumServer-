@@ -2,10 +2,36 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Cpu, RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import { reusableFeaturesClient } from '../services/reusableFeaturesClient';
 
+interface AiProviderConfigDto {
+  provider_key?: string;
+  primary_model?: string;
+  fallback_model?: string;
+  rate_limit_rpm?: number;
+  global_daily_token_limit?: number;
+  enabled?: boolean;
+  [k: string]: unknown;
+}
+
+interface AiUsageSummaryDto {
+  total_requests?: number;
+  total_tokens?: number;
+  failed_requests?: number;
+  [k: string]: unknown;
+}
+
+interface AiRecentRequestDto {
+  id: string;
+  task_type: string;
+  model: string;
+  total_tokens?: number;
+  status: string;
+  [k: string]: unknown;
+}
+
 export const PlatformAiAdminTab: React.FC = () => {
-  const [providerConfig, setProviderConfig] = useState<Record<string, any> | null>(null);
-  const [usageSummary, setUsageSummary] = useState<Record<string, any> | null>(null);
-  const [recentRequests, setRecentRequests] = useState<Record<string, any>[]>([]);
+  const [providerConfig, setProviderConfig] = useState<AiProviderConfigDto | null>(null);
+  const [usageSummary, setUsageSummary] = useState<AiUsageSummaryDto | null>(null);
+  const [recentRequests, setRecentRequests] = useState<AiRecentRequestDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -24,9 +50,9 @@ export const PlatformAiAdminTab: React.FC = () => {
         reusableFeaturesClient.aiAdvisor.platformGetProviders(),
         reusableFeaturesClient.aiAdvisor.platformGetUsage()
       ]);
-      setProviderConfig(provRes.provider);
-      setUsageSummary(usageRes.summary);
-      setRecentRequests(usageRes.recentRequests || []);
+      setProviderConfig((provRes.provider ?? null) as AiProviderConfigDto | null);
+      setUsageSummary((usageRes.summary ?? null) as AiUsageSummaryDto | null);
+      setRecentRequests((usageRes.recentRequests || []) as AiRecentRequestDto[]);
       if (provRes.provider) {
         setPrimaryModel(String(provRes.provider.primary_model || 'gemini-2.5-flash'));
         setFallbackModel(String(provRes.provider.fallback_model || 'gemini-2.5-pro'));
@@ -57,7 +83,7 @@ export const PlatformAiAdminTab: React.FC = () => {
         globalDailyTokenLimit: globalTokenLimit,
         enabled
       });
-      setProviderConfig(res.provider);
+      setProviderConfig((res.provider ?? null) as AiProviderConfigDto | null);
       setNotice('Control-plane AI provider policy updated.');
       await refresh();
     } catch (err) {

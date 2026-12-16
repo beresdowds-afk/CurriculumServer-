@@ -1,42 +1,32 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  GovernedInstanceRecord, 
-  GovernedLifecycleState, 
-  ArchitectureDeploymentTier, 
-  VersionManifest, 
-  InstanceMonitoringTelemetry, 
-  ArchitectureMigrationJob, 
-  CustomerSelfServiceRequest 
+import {
+  GovernedInstanceRecord,
+  GovernedLifecycleState,
+  ArchitectureDeploymentTier,
+  InstanceMonitoringTelemetry,
+  ArchitectureMigrationJob,
+  CustomerSelfServiceRequest
 } from '../types/instanceLifecycle';
 import { instanceLifecycleClient } from '../services/instanceLifecycleClient';
-import { 
-  Server, 
-  Activity, 
-  Layers, 
-  RotateCw, 
-  ShieldCheck, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  Cpu, 
-  Database, 
-  HardDrive, 
-  Globe, 
-  ArrowRight, 
-  Undo2, 
-  Play, 
-  Lock, 
-  RefreshCw, 
-  ChevronRight, 
-  FileText, 
-  Download, 
-  X, 
-  AlertCircle,
-  TrendingUp,
+import {
+  Server,
+  Activity,
+  Layers,
+  RotateCw,
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  Cpu,
+  Database,
+  HardDrive,
+  Globe,
+  Undo2,
+  Play,
+  Lock,
+  RefreshCw,
+  X,
   Sliders,
-  Sparkles,
-  ExternalLink,
-  ShieldAlert
+  Sparkles
 } from 'lucide-react';
 
 interface InstanceLifecycleCenterProps {
@@ -79,7 +69,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
   const [customerRequests, setCustomerRequests] = useState<CustomerSelfServiceRequest[]>([]);
   const [selectedRequestForResolution, setSelectedRequestForResolution] = useState<CustomerSelfServiceRequest | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
-  const [isResolvingRequest, setIsResolvingRequest] = useState(false);
+  const [_isResolvingRequest, setIsResolvingRequest] = useState(false);
 
   // Telemetry auto-refresh
   const [telemetry, setTelemetry] = useState<InstanceMonitoringTelemetry | null>(null);
@@ -135,8 +125,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       setIsTransitionModalOpen(false);
       setTransitionReason('');
       showToast(`Instance state updated to ${targetState.toUpperCase()}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Lifecycle transition failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Lifecycle transition failed', 'error');
     } finally {
       setIsSubmittingTransition(false);
     }
@@ -154,8 +144,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       setInstances(prev => prev.map(i => i.instanceId === updated.instanceId ? updated : i));
       setIsUpgradeModalOpen(false);
       showToast(`Version ${newAppVersion} deployed with rollback snapshot saved!`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Upgrade failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Upgrade failed', 'error');
     } finally {
       setIsSubmittingUpgrade(false);
     }
@@ -174,8 +164,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       const updated = await instanceLifecycleClient.rollbackVersion(currentInstance.instanceId);
       setInstances(prev => prev.map(i => i.instanceId === updated.instanceId ? updated : i));
       showToast(`Rolled back to snapshot ${updated.versionManifest.applicationVersion}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Rollback failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Rollback failed', 'error');
     }
   };
 
@@ -186,8 +176,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       const job = await instanceLifecycleClient.planMigration(currentInstance.instanceId, targetMigrationTier);
       setActiveMigrationJob(job);
       showToast('Migration plan generated: 8-entity preservation guarantees passed!', 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Migration planning failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Migration planning failed', 'error');
     } finally {
       setIsPlanningMigration(false);
     }
@@ -201,8 +191,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       setActiveMigrationJob(job);
       await loadData();
       showToast(`Live cutover complete! Instance promoted to ${job.targetTier}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Cutover failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Cutover failed', 'error');
     } finally {
       setIsExecutingCutover(false);
     }
@@ -218,8 +208,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       setActiveMigrationJob(job);
       await loadData();
       showToast(`Migration rolled back to ${job.sourceTier}`, 'info');
-    } catch (err: any) {
-      showToast(err.message || 'Migration rollback failed', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Migration rollback failed', 'error');
     }
   };
 
@@ -236,8 +226,8 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
       setSelectedRequestForResolution(null);
       setResolutionNotes('');
       showToast(`Request '${res.title}' ${approved ? 'fulfilled' : 'rejected'}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to resolve customer request', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Failed to resolve customer request', 'error');
     } finally {
       setIsResolvingRequest(false);
     }
@@ -391,7 +381,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
+                  onClick={() => setActiveTab(tab.id as typeof activeTab)}
                   className={`px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
                     isActive 
                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-md'
@@ -781,10 +771,10 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
                           <p className="text-xs text-slate-400">{req.description}</p>
                           <span className="text-[10px] text-slate-500 font-mono block">Submitted by {req.submittedBy} on {new Date(req.submittedAt).toLocaleString()}</span>
                           
-                          {req.resultPayload?.exportBundleUrl && (
+                          {typeof req.resultPayload?.exportBundleUrl === 'string' && req.resultPayload.exportBundleUrl && (
                             <div className="mt-2 p-2.5 rounded-xl bg-slate-900 border border-emerald-500/40 text-xs text-emerald-300 font-mono">
                               Export Bundle: <a href={req.resultPayload.exportBundleUrl} className="underline text-emerald-400" target="_blank" rel="noreferrer">Download Verified Archive</a>
-                              <span className="block text-[10px] text-slate-400">Checksum: {req.resultPayload.checksumSha256}</span>
+                              <span className="block text-[10px] text-slate-400">Checksum: {String(req.resultPayload.checksumSha256 ?? '')}</span>
                             </div>
                           )}
                         </div>
@@ -838,7 +828,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
                 <label className="text-slate-400 block mb-1">Target Governed State:</label>
                 <select
                   value={targetState}
-                  onChange={e => setTargetState(e.target.value as any)}
+                  onChange={e => setTargetState(e.target.value as typeof targetState)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-200 font-bold focus:outline-none focus:border-emerald-500"
                 >
                   <option value="active">ACTIVE</option>
@@ -969,7 +959,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
                 <label className="text-slate-400 block mb-1">Target Infrastructure Tier:</label>
                 <select
                   value={targetMigrationTier}
-                  onChange={e => setTargetMigrationTier(e.target.value as any)}
+                  onChange={e => setTargetMigrationTier(e.target.value as typeof targetMigrationTier)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-200 font-bold focus:outline-none focus:border-indigo-500"
                 >
                   <option value="shared_infrastructure">Shared Multi-Tenant Infrastructure</option>

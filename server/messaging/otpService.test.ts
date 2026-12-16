@@ -62,7 +62,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
       purpose: 'platform_login',
       ipAddress: '10.0.0.1'
     }),
-    (err: any) => err?.code === 'PLATFORM_ADMIN_NOT_AUTHORIZED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'PLATFORM_ADMIN_NOT_AUTHORIZED'; }
   );
 
   // Request works with zero schools in DB
@@ -76,10 +76,10 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
   assert.match(receipt.maskedDestination, /^\+234\*\*\*\*678$/);
 
   const outboxRow = state.platformOutbox.find(o => o.id === receipt.outboxId)!;
-  const code = extractOtpFromOutboxCiphertext('platform', outboxRow.id, outboxRow.encrypted_request);
+  const code = extractOtpFromOutboxCiphertext('platform', String(outboxRow.id), String(outboxRow.encrypted_request));
   const challengeRow = state.platformOtpChallenges.find(c => c.id === receipt.challengeId)!;
   assert.equal(Buffer.isBuffer(challengeRow.otp_hash), true);
-  assert.equal(challengeRow.otp_hash.toString('utf8').includes(code), false);
+  assert.equal((challengeRow.otp_hash as Buffer).toString('utf8').includes(code), false);
 
   // Resend within cooldown rejected
   await assert.rejects(
@@ -89,7 +89,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
       purpose: 'platform_login',
       ipAddress: '10.0.0.1'
     }),
-    (err: any) => err?.code === 'OTP_RESEND_COOLDOWN'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_RESEND_COOLDOWN'; }
   );
 
   // 5 wrong attempts lock challenge
@@ -101,7 +101,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
         purpose: 'platform_login',
         code: code === '000000' ? '999999' : '000000'
       }),
-      (err: any) => err?.code === (i < 4 ? 'INVALID_OTP_CODE' : 'OTP_ATTEMPTS_EXCEEDED')
+      (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === (i < 4 ? 'INVALID_OTP_CODE' : 'OTP_ATTEMPTS_EXCEEDED'); }
     );
   }
 
@@ -116,7 +116,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
   const secondCode = extractOtpFromOutboxCiphertext(
     'platform',
     secondReceipt.outboxId,
-    state.platformOutbox.find(o => o.id === secondReceipt.outboxId)!.encrypted_request
+    String(state.platformOutbox.find(o => o.id === secondReceipt.outboxId)!.encrypted_request)
   );
   const verified = await otp.verifyPlatformOtp(platform, {
     challengeId: secondReceipt.challengeId,
@@ -135,7 +135,7 @@ test('CmagOtpService issues and verifies platform OTPs with zero schools, hashes
       purpose: 'platform_login',
       code: secondCode
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 });
 
@@ -220,7 +220,7 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
   assert.equal(req.channel, 'whatsapp');
 
   const outboxRow = state.tenantOutbox.find(o => o.id === req.outboxId)!;
-  const code = extractOtpFromOutboxCiphertext(TENANT_A, outboxRow.id, outboxRow.encrypted_request);
+  const code = extractOtpFromOutboxCiphertext(TENANT_A, String(outboxRow.id), String(outboxRow.encrypted_request));
 
   // Cross-tenant verify attempt fails closed
   await assert.rejects(
@@ -232,7 +232,7 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
       purpose: 'login_otp',
       code
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 
   // Cross-application verification fails closed
@@ -245,7 +245,7 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
       purpose: 'login_otp',
       code
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 
   // Cross-application-instance verification fails closed
@@ -259,7 +259,7 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
       purpose: 'login_otp',
       code
     }),
-    (err: any) => err?.code === 'CMAG_APPLICATION_SCOPE_MISMATCH'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'CMAG_APPLICATION_SCOPE_MISMATCH'; }
   );
 
   // Valid verify with issueSession creates tenant-bound session record
@@ -297,13 +297,13 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
       purpose: 'login_otp',
       ipAddress: '192.168.1.2'
     }),
-    (err: any) => err?.code === 'OTP_RATE_LIMITED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_RATE_LIMITED'; }
   );
 
   const code2 = extractOtpFromOutboxCiphertext(
     TENANT_A,
     req2.outboxId,
-    state.tenantOutbox.find(o => o.id === req2.outboxId)!.encrypted_request
+    String(state.tenantOutbox.find(o => o.id === req2.outboxId)!.encrypted_request)
   );
   nowMs += 6 * 60_000; // Beyond 5 minute TTL
   await assert.rejects(
@@ -315,6 +315,6 @@ test('CmagOtpService enforces tenant/application isolation, channel policy fallb
       purpose: 'login_otp',
       code: code2
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 });

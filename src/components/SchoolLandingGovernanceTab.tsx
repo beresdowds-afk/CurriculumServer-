@@ -96,8 +96,8 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
           : 'Updated: Proprietor and Principal roles are separate. Standalone Principals cannot edit the school footer.',
         tone: 'success'
       });
-    } catch (err: any) {
-      setBanner({ text: err.message || 'Unable to update dual-role setting.', tone: 'error' });
+    } catch (err: unknown) {
+      setBanner({ text: (err instanceof Error ? err.message : String(err)) || 'Unable to update dual-role setting.', tone: 'error' });
     }
   };
 
@@ -117,8 +117,8 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
         tone: 'success'
       });
       await loadData();
-    } catch (err: any) {
-      setBanner({ text: err.message || 'Approval failed.', tone: 'error' });
+    } catch (err: unknown) {
+      setBanner({ text: (err instanceof Error ? err.message : String(err)) || 'Approval failed.', tone: 'error' });
     } finally {
       setBusyId(null);
     }
@@ -139,8 +139,8 @@ export const SchoolLandingGovernanceTab: React.FC<SchoolLandingGovernanceTabProp
         tone: 'warning'
       });
       await loadData();
-    } catch (err: any) {
-      setBanner({ text: err.message || 'Rejection failed.', tone: 'error' });
+    } catch (err: unknown) {
+      setBanner({ text: (err instanceof Error ? err.message : String(err)) || 'Rejection failed.', tone: 'error' });
     } finally {
       setBusyId(null);
     }

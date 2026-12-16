@@ -13,9 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CsIimePolicyDecision } from '../../packages/shared-types/src/csiime';
 import { classifyExecutionOperation } from '../csiime/executionPolicyEngine';
 import type {
-  CampusLogisticsCapabilityId,
   CfipreActivationEvidenceBundle,
-  CfipreCanonicalId,
   CfipreCompositionRequest,
   CfipreExecutionStepRecord,
   CfiprePrivilegedOperationType,
@@ -431,7 +429,7 @@ export class CfipreProvisioningEngine {
       );
     }
 
-    const primaryApp = readiness.composition.resolvedApplications[0] ?? 'app_curriculum_flow';
+    const _primaryApp = readiness.composition.resolvedApplications[0] ?? 'app_curriculum_flow';
     const targetDeployment: DeploymentTargetOption =
       effectiveInput.requestedDeploymentTarget ??
       (effectiveInput.createNewProject ? 'dedicated_gcp_project' : 'dedicated_cloud_run_service');

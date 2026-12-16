@@ -634,13 +634,13 @@ export class ServerAuditLedger implements IServerAuditBackend {
       let entry: EnterpriseAuditEvent;
       try {
         entry = JSON.parse(lines[i]);
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           isValid: false,
           totalRecords: lines.length,
           corruptedAtSequence: i + 1,
           failureCode: 'EVENT_PARSE_ERROR',
-          reason: `Unparseable JSON entry at line ${i + 1}: ${err.message}`
+          reason: `Unparseable JSON entry at line ${i + 1}: ${(err instanceof Error ? err.message : String(err))}`
         };
       }
 

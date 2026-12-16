@@ -55,7 +55,7 @@ export function assertBursaryTenantIdentityIntegrity(
         actor: principal.userId || principal.email || 'authenticated-user',
         actorRole: principal.role,
         tenantId: principal.tenantId,
-        action: 'bursary.tenant_spoofing_blocked' as any,
+        action: 'bursary.tenant_spoofing_blocked' as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
         target: req.path,
         result: 'BLOCKED',
         outcome: 'BLOCKED',
@@ -143,7 +143,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const schedule = await getService().createFeeSchedule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -170,7 +170,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const invoice = await getService().issueStudentInvoice(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -196,7 +196,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const rule = await getService().createAllocationRule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -219,7 +219,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().approveAllocationRule(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -241,7 +241,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
             ? body.idempotencyKey
@@ -291,7 +291,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
             actor: `webhook@${provider}.psp`,
             actorRole: 'webhook_untrusted',
             tenantId: 'platform_control_plane',
-            action: 'bursary.webhook.untrusted_tenant_header_rejected' as any,
+            action: 'bursary.webhook.untrusted_tenant_header_rejected' as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
             target: `/bursary/webhooks/${provider}`,
             result: 'BLOCKED',
             outcome: 'BLOCKED',
@@ -319,7 +319,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
             actor: `webhook@${provider}.psp`,
             actorRole: 'webhook_unverified',
             tenantId: 'platform_control_plane',
-            action: 'bursary.webhook.signature_rejected' as any,
+            action: 'bursary.webhook.signature_rejected' as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
             target: `/bursary/webhooks/${provider}`,
             result: 'BLOCKED',
             outcome: 'BLOCKED',
@@ -329,9 +329,9 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
           throw new PspGatewayError('INVALID_SIGNATURE', `Invalid ${provider} webhook HMAC signature.`, 401);
         }
 
-        const body = (typeof req.body === 'object' && req.body ? req.body : {}) as Record<string, any>;
-        const dataNode = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, any>;
-        const metadata = (dataNode.metadata && typeof dataNode.metadata === 'object' ? dataNode.metadata : {}) as Record<string, any>;
+        const body = (typeof req.body === 'object' && req.body ? req.body : {}) as Record<string, unknown>;
+        const dataNode = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
+        const metadata = (dataNode.metadata && typeof dataNode.metadata === 'object' ? dataNode.metadata : {}) as Record<string, unknown>;
         const reference = String(dataNode.reference || dataNode.tx_ref || body.reference || '').trim();
         const externalEventId = String(body.id || dataNode.id || '').trim();
 
@@ -408,7 +408,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().runReconciliation(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -432,7 +432,7 @@ export function createBursaryRouter(options: CreateBursaryRouterOptions): Router
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
         assertBursaryTenantIdentityIntegrity(req, principal);
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const refund = await getService().issueRefund(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),

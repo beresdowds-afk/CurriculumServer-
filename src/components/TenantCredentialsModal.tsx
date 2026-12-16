@@ -2,21 +2,18 @@ import React, { useState } from 'react';
 import { 
   TenantSchoolApp 
 } from '../types';
-import { 
-  X, 
-  Key, 
-  Copy, 
-  Check, 
-  Eye, 
-  EyeOff, 
-  RotateCw, 
-  ShieldAlert, 
-  ShieldCheck, 
-  Globe, 
-  Terminal, 
-  Download, 
-  Lock, 
-  ExternalLink,
+import {
+  X,
+  Key,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  RotateCw,
+  ShieldAlert,
+  ShieldCheck,
+  Globe,
+  Download,
   Server,
   Code2,
   Cpu

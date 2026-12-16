@@ -1,32 +1,23 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  UserProfile, 
-  Teacher, 
-  ClassGroup, 
-  SubjectCurriculum, 
-  TimetableSlot, 
-  DayOfWeek,
-  TIMETABLE_PERIOD_CONFIGS 
+import {
+  UserProfile,
+  Teacher,
+  ClassGroup,
+  SubjectCurriculum,
+  TimetableSlot,
+  DayOfWeek
 } from '../types';
 import { TIMETABLE_PERIOD_CONFIGS as PERIOD_CONFIGS } from '../data/schoolManagementData';
-import { 
-  Calendar, 
-  Clock, 
-  Users, 
-  Layers, 
-  BookOpen, 
-  AlertTriangle, 
-  Plus, 
-  Sparkles, 
-  Trash2, 
-  Edit3, 
-  CheckCircle2, 
-  Filter, 
+import {
+  Calendar,
+  Users,
+  Layers,
+  AlertTriangle,
+  Plus,
+  Trash2,
+  Edit3,
+  CheckCircle2,
   Send,
-  DoorOpen,
-  ArrowRight,
-  ShieldCheck,
-  RefreshCw,
   X
 } from 'lucide-react';
 
@@ -45,7 +36,7 @@ interface SchoolTimetableTabProps {
 }
 
 export const SchoolTimetableTab: React.FC<SchoolTimetableTabProps> = ({
-  currentUser,
+  currentUser: _currentUser,
   timetableSlots,
   teachers,
   classGroups,

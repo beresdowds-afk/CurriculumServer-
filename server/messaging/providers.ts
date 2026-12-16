@@ -341,7 +341,7 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
         };
       }
 
-      const data = await res.json().catch(() => null) as Record<string, any> | null;
+      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
       if (!data || (data.status !== 'success' && data.status !== true)) {
         return {
           accepted: false, lifecycleState: 'failed', providerId: this.id,
@@ -350,7 +350,8 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
           ...(rate.resetAt ? { rateLimitResetAt: rate.resetAt } : {})
         };
       }
-      const id = data?.data?.message_id ?? data?.data?.id;
+      const nestedData = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : undefined;
+      const id = nestedData?.message_id ?? nestedData?.id;
       const cost = this.getUsageAndCost('sms', Math.max(1, Math.ceil(request.message.length / 160)));
       return {
         accepted: true,
@@ -453,7 +454,7 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
         };
       }
 
-      const data = await res.json().catch(() => null) as Record<string, any> | null;
+      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
       if (!data || (data.status !== 'success' && data.status !== true)) {
         return {
           accepted: false, lifecycleState: 'failed', providerId: this.id,
@@ -462,7 +463,8 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
           ...(rate.resetAt ? { rateLimitResetAt: rate.resetAt } : {})
         };
       }
-      const id = data?.data?.message_id ?? data?.data?.id;
+      const nestedData = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : undefined;
+      const id = nestedData?.message_id ?? nestedData?.id;
       const cost = this.getUsageAndCost('whatsapp', 1);
       return {
         accepted: true,
@@ -503,8 +505,9 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
         headers: { Authorization: `Bearer ${config.credentials.apiKey}` }
       }, this.timeoutMs);
       if (!res.ok) return null;
-      const body = await res.json().catch(() => null) as Record<string, any> | null;
-      const statusRaw = body?.data?.status ?? body?.status;
+      const body = await res.json().catch(() => null) as Record<string, unknown> | null;
+      const nestedBodyData = body?.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : undefined;
+      const statusRaw = nestedBodyData?.status ?? body?.status;
       if (!statusRaw) return null;
       return {
         providerId: this.id,
@@ -545,8 +548,8 @@ export class SendchampProviderAdapter implements MessagingProviderAdapter {
 
   normalizeWebhookEvent(payload: unknown): NormalizedWebhookEvent | null {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    const obj = payload as Record<string, any>;
-    const data = (obj.data && typeof obj.data === 'object' ? obj.data : obj) as Record<string, any>;
+    const obj = payload as Record<string, unknown>;
+    const data = (obj.data && typeof obj.data === 'object' ? obj.data : obj) as Record<string, unknown>;
     const messageId = data.message_id || data.id || obj.message_id;
     const eventId = obj.event_id || data.event_id || `${messageId || 'evt'}:${data.status || obj.event || ''}:${obj.timestamp || data.updated_at || ''}`;
     if (!singleLine(messageId, 256) || !singleLine(eventId, 256)) return null;
@@ -760,7 +763,7 @@ export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
           errorCode: 'provider_rejected', failureCategory: classified.category, retryable: classified.retryable
         };
       }
-      const data = await res.json().catch(() => null) as Record<string, any> | null;
+      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
       const msgId = data?.messages?.[0]?.id;
       return {
         accepted: true,
@@ -801,7 +804,7 @@ export class MetaWhatsAppProviderAdapter implements MessagingProviderAdapter {
 
   normalizeWebhookEvent(payload: unknown): NormalizedWebhookEvent | null {
     if (!payload || typeof payload !== 'object') return null;
-    const obj = payload as Record<string, any>;
+    const obj = payload as Record<string, unknown>;
     const statusObj = obj?.entry?.[0]?.changes?.[0]?.value?.statuses?.[0];
     if (!statusObj || !singleLine(statusObj.id, 256)) return null;
     const lifecycleState = normalizeProviderLifecycle(statusObj.status);
@@ -940,7 +943,7 @@ export class TermiiSmsProviderAdapter implements MessagingProviderAdapter {
           errorCode: 'provider_rejected', failureCategory: classified.category, retryable: classified.retryable
         };
       }
-      const data = await res.json().catch(() => null) as Record<string, any> | null;
+      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
       const msgId = data?.message_id || data?.message_id_str;
       return {
         accepted: true, lifecycleState: 'provider_accepted', providerId: this.id,
@@ -986,7 +989,7 @@ export class TermiiSmsProviderAdapter implements MessagingProviderAdapter {
 
   normalizeWebhookEvent(payload: unknown): NormalizedWebhookEvent | null {
     if (!payload || typeof payload !== 'object') return null;
-    const obj = payload as Record<string, any>;
+    const obj = payload as Record<string, unknown>;
     const messageId = obj.message_id || obj.id;
     if (!singleLine(messageId, 256)) return null;
     const lifecycleState = normalizeProviderLifecycle(obj.status);

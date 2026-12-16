@@ -1,17 +1,12 @@
 import React, { useState } from 'react';
-import { AppVersionCatalogItem, TenantSchoolApp } from '../types';
+import { TenantSchoolApp } from '../types';
 import { APP_VERSION_CATALOG, globalVersionManager } from '../services/versionRolloutService';
-import { 
-  Layers, 
-  X, 
-  CheckCircle2, 
-  AlertTriangle, 
-  RotateCw, 
-  ArrowUpRight, 
-  ShieldCheck, 
-  Sparkles,
-  Play,
-  RotateCcw
+import {
+  Layers,
+  X,
+  CheckCircle2,
+  RotateCw,
+  Play
 } from 'lucide-react';
 
 interface VersionRolloutModalProps {

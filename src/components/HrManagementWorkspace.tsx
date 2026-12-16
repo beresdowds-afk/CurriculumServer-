@@ -115,8 +115,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       if (allRejected) {
         setError('Unable to load school HR records. Confirm your school-local HR permissions and connection.');
       }
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load school HR workspace.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load school HR workspace.');
     } finally {
       setLoading(false);
     }
@@ -146,8 +147,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       setVacancyTitle('');
       setVacancyDescription('');
       setNotice(`Vacancy "${created.title}" published to this school's recruitment portal.`);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not publish vacancy.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not publish vacancy.');
     } finally {
       setSubmitting(false);
     }
@@ -164,8 +166,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       });
       setApplications(prev => prev.map(a => (a.id === updated.id ? updated : a)));
       setNotice(`Application ${updated.referenceNumber} moved to ${updated.stage}.`);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not update application stage.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not update application stage.');
     } finally {
       setSubmitting(false);
     }
@@ -186,8 +189,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       setTransitionReason('');
       setNotice('Employment lifecycle transition appended to immutable history.');
       await loadWorkspace();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not record transition.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not record transition.');
     } finally {
       setSubmitting(false);
     }
@@ -207,8 +211,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
       });
       setAssignmentTitle('');
       setNotice('School staff responsibility assigned and audited.');
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not record staff assignment.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not record staff assignment.');
     } finally {
       setSubmitting(false);
     }
@@ -230,8 +235,9 @@ export const HrManagementWorkspace: React.FC<HrManagementWorkspaceProps> = ({
         enabled: true
       });
       setNotice('School-local HR communication channel saved (encrypted per school instance).');
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not save HR communication channel.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not save HR communication channel.');
     } finally {
       setSubmitting(false);
     }

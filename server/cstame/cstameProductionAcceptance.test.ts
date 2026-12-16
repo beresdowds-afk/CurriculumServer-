@@ -316,7 +316,7 @@ test('C & T: Forged x-tenant-id header, query tenantId, and body tenantId are bl
       headers: { Authorization: `Bearer ${tokenA}`, 'x-tenant-id': TENANT_B }
     });
     assert.equal(forgedHdr.status, 403);
-    assert.equal(((await forgedHdr.json()) as any).code, 'FORGED_TENANT_IDENTITY');
+    assert.equal(((await forgedHdr.json()) as Record<string, unknown>).code, 'FORGED_TENANT_IDENTITY');
 
     // 2. Authenticated Tenant A spoofing ?tenantId=TENANT_B -> 403
     const forgedQuery = await fetch(`${baseUrl}/api/v1/attendance/today?tenantId=${TENANT_B}`, {
@@ -518,7 +518,7 @@ test('I & J: Cloud SQL telemetry distinguishes pool max from actual pg_stat_acti
       throw new Error('not needed');
     },
     end: async () => undefined,
-    on: () => undefined
+    on: () => mockPool
   };
 
   const telemetry = new CsTameCloudSqlTelemetryService({
@@ -968,7 +968,7 @@ test('P, Q & R: Weighted multi-tenant fairness prevents starvation, coordinator 
     assert.equal(fairnessRes.status, 200);
     // Honest readiness returns 503 NOT_PRODUCTION_READY when live GCP verification has not run
     assert.equal(readinessRes.status, 503);
-    const readinessBody = (await readinessRes.json()) as any;
+    const readinessBody = (await readinessRes.json()) as { data: { readinessClassification: string } };
     assert.equal(readinessBody.data.readinessClassification, 'NOT_PRODUCTION_READY');
   } finally {
     await new Promise<void>(resolve => {

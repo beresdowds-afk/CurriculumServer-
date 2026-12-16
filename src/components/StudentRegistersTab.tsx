@@ -25,7 +25,7 @@ import { unifiedApiClient } from '../services/unifiedApiClient';
 interface StudentRegistersTabProps {
   currentUser?: UserProfile;
   initialSelectedClassGroupId?: string;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export const StudentRegistersTab: React.FC<StudentRegistersTabProps> = ({
@@ -79,7 +79,7 @@ export const StudentRegistersTab: React.FC<StudentRegistersTabProps> = ({
   });
   const [digitalId, setDigitalId] = useState<StudentDigitalIdCardRecord | null>(null);
   const [issuedQrToken, setIssuedQrToken] = useState<string>('');
-  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyRows, setHistoryRows] = useState<Record<string, unknown>[]>([]);
   const [assignClassId, setAssignClassId] = useState('');
 
   const showNotice = (msg: string) => {
@@ -150,7 +150,7 @@ export const StudentRegistersTab: React.FC<StudentRegistersTabProps> = ({
     }
 
     if (histRes.status === 'fulfilled') {
-      setHistoryRows(histRes.value);
+      setHistoryRows((histRes.value || []) as Array<Record<string, unknown>>);
     } else {
       setHistoryRows([]);
     }
@@ -600,8 +600,8 @@ export const StudentRegistersTab: React.FC<StudentRegistersTabProps> = ({
                     setError('');
                     try {
                       const saved = await unifiedApiClient.upsertStudentMedicalProfile(selectedStudent.id, {
-                        bloodGroup: medicalDraft.bloodGroup as any,
-                        genotype: medicalDraft.genotype as any,
+                        bloodGroup: medicalDraft.bloodGroup as Parameters<typeof unifiedApiClient.upsertStudentMedicalProfile>[1]['bloodGroup'],
+                        genotype: medicalDraft.genotype as Parameters<typeof unifiedApiClient.upsertStudentMedicalProfile>[1]['genotype'],
                         allergies: medicalDraft.allergies.split(',').map(s => s.trim()).filter(Boolean),
                         physicianName: medicalDraft.physicianName || null,
                         physicianPhone: medicalDraft.physicianPhone || null,
@@ -674,7 +674,7 @@ export const StudentRegistersTab: React.FC<StudentRegistersTabProps> = ({
                 <input required placeholder="Last Name *" value={studentForm.lastName} onChange={e => setStudentForm(p => ({ ...p, lastName: e.target.value }))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white" />
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <select value={studentForm.gender} onChange={e => setStudentForm(p => ({ ...p, gender: e.target.value as any }))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white">
+                <select value={studentForm.gender} onChange={e => setStudentForm(p => ({ ...p, gender: e.target.value as typeof studentForm.gender }))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white">
                   <option value="female">Female</option>
                   <option value="male">Male</option>
                   <option value="other">Other</option>

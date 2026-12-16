@@ -160,7 +160,7 @@ test('WP-D Level 2: post-recovery verification checks DB integrity, tenant row c
     actor: 'dr-verifier@curriculum.edu',
     actorRole: 'super_admin',
     tenantId: 'platform_control_plane',
-    action: 'dr.isolated_restore.verified' as any,
+    action: 'dr.isolated_restore.verified' as unknown as never,
     target: 'curriculum-postgres-dr-verify',
     result: 'SUCCESS',
     outcome: 'SUCCESS',

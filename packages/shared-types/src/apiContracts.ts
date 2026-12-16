@@ -27,7 +27,7 @@ export interface StandardApiErrorResponse {
   status?: number;
   correlationId: string;
   timestamp: string;
-  details?: any;
+  details?: unknown;
 }
 
 export interface StandardApiSuccessResponse<T> {

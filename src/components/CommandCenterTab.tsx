@@ -14,20 +14,17 @@ import {
   teachingEvidenceApiClient,
   type SubjectProgressSummaryDto
 } from '../services/teachingEvidenceApiClient';
-import { 
+import {
   Phone,
   Mail,
   MapPin,
   Bell,
-  Search,
   ChevronDown,
-  ChevronRight,
   Shield,
   ShieldCheck,
   Users,
   User,
   TrendingUp,
-  GraduationCap,
   Building2,
   Clock,
   CheckCircle2,
@@ -35,27 +32,17 @@ import {
   Sparkles,
   BookOpen,
   FileText,
-  Lock,
   Headphones,
-  Check,
-  X,
-  ExternalLink,
   MessageSquare,
-  AlertCircle,
-  HelpCircle,
   Smartphone,
-  Share2,
-  Download,
   UserPlus,
   Heart,
   Award,
   DollarSign,
-  Briefcase,
   AlertTriangle,
   FolderOpen,
   UserCheck,
   Send,
-  Printer,
   Sliders
 } from 'lucide-react';
 import { MainTabType } from './Navbar';
@@ -798,7 +785,7 @@ export const CommandCenterTab: React.FC<CommandCenterTabProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigateTab('delivery_tracker' as any)}
+              onClick={() => onNavigateTab('delivery_tracker' as MainTabType)}
               className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shrink-0"
             >
               Inspect Delivery Evidence →
@@ -910,7 +897,7 @@ export const CommandCenterTab: React.FC<CommandCenterTabProps> = ({
                 <h3 className="font-extrabold text-sm text-slate-900">Student Attendance Overview</h3>
                 <select
                   value={attendanceTimeframe}
-                  onChange={(e) => setAttendanceTimeframe(e.target.value as any)}
+                  onChange={(e) => setAttendanceTimeframe(e.target.value as typeof attendanceTimeframe)}
                   className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-700 cursor-pointer focus:outline-none"
                 >
                   <option value="week">This Week</option>
@@ -993,7 +980,7 @@ export const CommandCenterTab: React.FC<CommandCenterTabProps> = ({
                 <h3 className="font-extrabold text-sm text-slate-900">Academic Performance Summary</h3>
                 <select
                   value={performanceTimeframe}
-                  onChange={(e) => setPerformanceTimeframe(e.target.value as any)}
+                  onChange={(e) => setPerformanceTimeframe(e.target.value as typeof performanceTimeframe)}
                   className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-700 cursor-pointer focus:outline-none"
                 >
                   <option value="term">This Term</option>
@@ -1069,7 +1056,7 @@ export const CommandCenterTab: React.FC<CommandCenterTabProps> = ({
                 <h3 className="font-extrabold text-sm text-slate-900">Fee Collection Overview</h3>
                 <select
                   value={feeTimeframe}
-                  onChange={(e) => setFeeTimeframe(e.target.value as any)}
+                  onChange={(e) => setFeeTimeframe(e.target.value as typeof feeTimeframe)}
                   className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-700 cursor-pointer focus:outline-none"
                 >
                   <option value="month">This Month</option>

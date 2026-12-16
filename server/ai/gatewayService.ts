@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import type {
   AiApplicationId,
-  AiCapabilityId,
   AiGatewayCapabilityDescriptor,
   AiGatewayHealthStatus,
   AiGatewayRequestEnvelope,

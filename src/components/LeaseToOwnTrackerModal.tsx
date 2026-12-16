@@ -24,6 +24,47 @@ interface LeaseToOwnTrackerModalProps {
   onEarlyBuyout?: (tenantId: string, finalAmount: number) => void;
 }
 
+interface ServerLtoContractDto {
+  id: string;
+  acquisitionType?: string;
+  totalBuyoutPriceMinor: number;
+  accumulatedEquityMinor: number;
+  outstandingBalanceMinor: number;
+  monthlyInstallmentMinor: number;
+  amortizationPeriodMonths: number;
+  installmentsPaidCount: number;
+  earlyBuyoutDiscountBps: number;
+  commencementDate?: string;
+  expectedOwnershipTransferDate?: string;
+  escrowSourceCodeReleaseStatus?: string;
+  ownershipStatus?: string;
+  activationStatus?: string;
+  perpetualCertificateId?: string;
+}
+
+interface ServerLtoInstallmentDto {
+  installmentId: string;
+  contractId: string;
+  installmentNumber: number;
+  dueAt?: string;
+  dueDate?: string;
+  amountMinor?: number;
+  amountDueMinor?: number;
+  amountPaidMinor?: number;
+  outstandingMinor?: number;
+  status: string;
+  paidAt?: string;
+}
+
+interface ServerLtoOwnershipDto {
+  acquisitionId: string;
+  certificateId?: string;
+  certificateNumber?: string;
+  transferredAt?: string;
+  verifiedSettlementDate?: string;
+  verificationHash?: string;
+}
+
 export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
   tenant,
   isOpen,
@@ -31,9 +72,9 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
   onEarlyBuyout
 }) => {
   const [showCertificatePreview, setShowCertificatePreview] = useState(false);
-  const [serverContract, setServerContract] = useState<any | null>(null);
-  const [serverInstallments, setServerInstallments] = useState<any[]>([]);
-  const [serverOwnership, setServerOwnership] = useState<any | null>(null);
+  const [serverContract, setServerContract] = useState<ServerLtoContractDto | null>(null);
+  const [serverInstallments, setServerInstallments] = useState<ServerLtoInstallmentDto[]>([]);
+  const [serverOwnership, setServerOwnership] = useState<ServerLtoOwnershipDto | null>(null);
   const [earlySettlementNotice, setEarlySettlementNotice] = useState<string | null>(null);
   const [submittingEarly, setSubmittingEarly] = useState(false);
 
@@ -42,14 +83,19 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
     setEarlySettlementNotice(null);
     commercialBillingClient
       .getTenantBillingSummary(tenant.id)
-      .then((summary: any) => {
-        const lto = (summary?.acquisitions || []).find((a: any) => a.acquisitionType === 'lease_to_own');
+      .then((summary) => {
+        const typed = summary as {
+          acquisitions?: ServerLtoContractDto[];
+          leaseInstallments?: ServerLtoInstallmentDto[];
+          ownershipRecords?: ServerLtoOwnershipDto[];
+        };
+        const lto = (typed?.acquisitions || []).find((a) => a.acquisitionType === 'lease_to_own');
         if (lto) {
           setServerContract(lto);
           setServerInstallments(
-            (summary?.leaseInstallments || []).filter((i: any) => i.contractId === lto.id)
+            (typed?.leaseInstallments || []).filter((i) => i.contractId === lto.id)
           );
-          const own = (summary?.ownershipRecords || []).find((o: any) => o.acquisitionId === lto.id);
+          const own = (typed?.ownershipRecords || []).find((o) => o.acquisitionId === lto.id);
           setServerOwnership(own || null);
         } else {
           setServerContract(null);
@@ -120,7 +166,10 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
     setEarlySettlementNotice(null);
     try {
       if (serverContract?.id) {
-        const res = await commercialBillingClient.createEarlySettlementObligation(serverContract.id, tenant.id);
+        const res = (await commercialBillingClient.createEarlySettlementObligation(serverContract.id, tenant.id)) as {
+          invoice?: { invoiceNumber?: string };
+          earlySettlementAmountMinor?: number;
+        };
         setEarlySettlementNotice(
           `Early settlement invoice ${res?.invoice?.invoiceNumber || ''} created for ₦${Math.round((res?.earlySettlementAmountMinor || 0) / 100).toLocaleString()}. Perpetual ownership transfers only after verified payment settlement.`
         );
@@ -132,8 +181,8 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
           `Early buyout invoice requested for ₦${discountedEarlyBuyout.toLocaleString()}. Ownership remains locked in escrow until payment is verified and reconciled.`
         );
       }
-    } catch (err: any) {
-      setEarlySettlementNotice(err?.message || 'Unable to generate early settlement invoice.');
+    } catch (err: unknown) {
+      setEarlySettlementNotice((err instanceof Error ? err.message : String(err)) || 'Unable to generate early settlement invoice.');
     } finally {
       setSubmittingEarly(false);
     }
@@ -156,7 +205,7 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
-                Capital acquisition contract for <strong className="text-slate-200">{tenant.schoolName}</strong> · Activation: <strong className="text-slate-200">{activationStatus}</strong> · Ownership: <strong className="text-purple-300">{ownershipStatus.replace(/_/g, ' ')}</strong>
+                Capital acquisition contract for <strong className="text-slate-200">{tenant.schoolName}</strong> · Activation: <strong className="text-slate-200">{activationStatus}</strong> · Ownership: <strong className="text-purple-300">{String(ownershipStatus || 'pending').replace(/_/g, ' ')}</strong>
               </p>
             </div>
           </div>
@@ -264,13 +313,13 @@ export const LeaseToOwnTrackerModal: React.FC<LeaseToOwnTrackerModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                    {serverInstallments.map((inst: any) => (
+                    {serverInstallments.map((inst) => (
                       <tr key={inst.installmentId}>
                         <td className="px-3 py-2 font-mono">{inst.installmentNumber}</td>
-                        <td className="px-3 py-2">{inst.dueDate}</td>
-                        <td className="px-3 py-2">₦{Math.round(inst.amountDueMinor / 100).toLocaleString()}</td>
-                        <td className="px-3 py-2 text-emerald-400">₦{Math.round(inst.amountPaidMinor / 100).toLocaleString()}</td>
-                        <td className="px-3 py-2 text-amber-300">₦{Math.round(inst.outstandingMinor / 100).toLocaleString()}</td>
+                        <td className="px-3 py-2">{inst.dueDate || inst.dueAt}</td>
+                        <td className="px-3 py-2">₦{Math.round((inst.amountDueMinor ?? inst.amountMinor ?? 0) / 100).toLocaleString()}</td>
+                        <td className="px-3 py-2 text-emerald-400">₦{Math.round((inst.amountPaidMinor ?? 0) / 100).toLocaleString()}</td>
+                        <td className="px-3 py-2 text-amber-300">₦{Math.round((inst.outstandingMinor ?? 0) / 100).toLocaleString()}</td>
                         <td className="px-3 py-2 capitalize">{String(inst.status).replace(/_/g, ' ')}</td>
                       </tr>
                     ))}

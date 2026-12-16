@@ -1,11 +1,5 @@
 import React, { useState } from 'react';
-import { 
-  RegisteredApplication, 
-  RegisteredFeature, 
-  LifecycleStatus, 
-  AvailabilityStatus, 
-  ImplementationHonestyStatus 
-} from '../types/applicationRegistry';
+import { RegisteredApplication, RegisteredFeature } from '../types/applicationRegistry';
 import { 
   INITIAL_REGISTERED_APPLICATIONS, 
   INITIAL_REGISTERED_FEATURES, 
@@ -13,28 +7,23 @@ import {
 } from '../data/applicationRegistryData';
 import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
 import { REUSABLE_FEATURE_IDS } from '../../packages/shared-types/src/reusableFeatures';
-import { 
-  Layers, 
-  Cpu, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Plus, 
-  Search, 
-  ShieldCheck, 
-  Server, 
-  Box, 
-  FileCode, 
-  Check, 
-  X, 
-  Info,
-  Sliders,
-  ExternalLink,
-  Edit3
+import {
+  Layers,
+  CheckCircle2,
+  AlertTriangle,
+  Plus,
+  Search,
+  ShieldCheck,
+  Server,
+  Box,
+  Check,
+  X,
+  Sliders
 } from 'lucide-react';
 
 export const ApplicationRegistryPortal: React.FC = () => {
   const [applications, setApplications] = useState<RegisteredApplication[]>(INITIAL_REGISTERED_APPLICATIONS);
-  const [features, setFeatures] = useState<RegisteredFeature[]>(INITIAL_REGISTERED_FEATURES);
+  const [features, _setFeatures] = useState<RegisteredFeature[]>(INITIAL_REGISTERED_FEATURES);
   const [activeTab, setActiveTab] = useState<'applications' | 'features' | 'reusable_templates' | 'composition_sandbox'>('applications');
   const [searchQuery, setSearchQuery] = useState('');
   

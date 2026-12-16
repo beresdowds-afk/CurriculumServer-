@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  UserProfile, 
+import {
+  UserProfile,
   UserRole,
   ClassGrade,
   SchoolBrandProfile,
@@ -8,63 +8,33 @@ import {
   ParentGuardianProfile,
   ParentRelationshipType,
   StudentInstitutionalProfile,
-  TeacherInstitutionalProfile,
-  AdminOfficerInstitutionalProfile
+  TeacherInstitutionalProfile
 } from '../types';
 import { 
   INITIAL_PARENTS_DATABASE 
 } from '../data/parentDatabaseData';
-import { 
-  INITIAL_STUDENT_INSTITUTIONAL_PROFILES,
-  INITIAL_TEACHER_INSTITUTIONAL_PROFILES,
-  INITIAL_ADMIN_OFFICER_PROFILES
-} from '../data/userProfilesData';
-import { 
-  ShieldCheck, 
-  UserPlus, 
-  Users, 
-  UserCheck, 
-  GraduationCap, 
-  Building2, 
-  FileText, 
-  CheckCircle2, 
-  AlertCircle, 
-  Search, 
-  Filter, 
-  Plus, 
-  Download, 
-  Upload, 
-  Printer, 
-  QrCode, 
-  KeyRound, 
-  Mail, 
-  Phone, 
-  MapPin, 
-  Clock, 
-  Calendar, 
-  Sparkles, 
-  Check, 
-  X, 
-  Copy, 
-  Send, 
-  MessageSquare, 
-  Share2, 
-  ExternalLink, 
-  Eye, 
-  Edit3, 
-  Trash2, 
-  Lock, 
-  FileSpreadsheet, 
-  Layers, 
-  BookOpen, 
-  IdCard, 
-  Award, 
-  ChevronRight, 
-  ChevronDown, 
+import { INITIAL_STUDENT_INSTITUTIONAL_PROFILES, INITIAL_TEACHER_INSTITUTIONAL_PROFILES } from '../data/userProfilesData';
+import {
+  ShieldCheck,
+  UserPlus,
+  Users,
+  UserCheck,
+  GraduationCap,
+  CheckCircle2,
+  Search,
+  Download,
+  Upload,
+  Printer,
+  QrCode,
+  Check,
+  X,
+  Copy,
+  Send,
+  MessageSquare,
+  FileSpreadsheet,
+  Layers,
+  ChevronRight,
   ArrowRight,
-  Shield,
-  Briefcase,
-  AlertTriangle,
   RefreshCw
 } from 'lucide-react';
 import { MainTabType } from './Navbar';
@@ -101,8 +71,8 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
   currentUser,
   brandProfile,
   activeTenant,
-  onNavigateTab,
-  allUsers = [],
+  onNavigateTab: _onNavigateTab,
+  allUsers: _allUsers = [],
   onAddNewUser
 }) => {
   // Navigation & Sub-views
@@ -111,9 +81,9 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
   // Dynamic School Brand Identity
   const schoolName = brandProfile?.schoolName || activeTenant?.schoolName || 'Greenfield Academy';
   const schoolMotto = brandProfile?.motto || 'Excellence. Character. Impact.';
-  const schoolEmail = brandProfile?.contact?.primaryEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
-  const schoolPhone = brandProfile?.contact?.primaryPhone || activeTenant?.principalPhone || '+234 800 123 4567';
-  const schoolAddress = brandProfile?.address?.streetAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
+  const _schoolEmail = brandProfile?.contact?.primaryEmail || activeTenant?.principalEmail || 'info@greenfieldacademy.edu.ng';
+  const _schoolPhone = brandProfile?.contact?.primaryPhone || activeTenant?.principalPhone || '+234 800 123 4567';
+  const _schoolAddress = brandProfile?.address?.streetAddress || activeTenant?.address || '12 Excellence Drive, Lekki, Lagos';
   const schoolDomain = activeTenant?.customDomain || activeTenant?.subdomain ? `${activeTenant?.subdomain}.curriculumflow.sch.ng` : 'greenfieldacademy.sch.ng';
 
   // Master Local State for Onboarded Entities
@@ -211,16 +181,26 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
   // 4. BULK CSV INGESTION STATE
   // =========================================================================
   const [bulkCategory, setBulkCategory] = useState<'students' | 'staff' | 'parents'>('students');
-  const [csvFileContent, setCsvFileContent] = useState<string | null>(null);
-  const [parsedRows, setParsedRows] = useState<any[]>([]);
+  const [_csvFileContent, _setCsvFileContent] = useState<string | null>(null);
+  const [_parsedRows, _setParsedRows] = useState<Record<string, unknown>[]>([]);
   const [isProcessingCsv, setIsProcessingCsv] = useState(false);
 
   // =========================================================================
   // 5. PASS / CREDENTIAL MODAL STATE
   // =========================================================================
+  interface PassEntityData {
+    fullName?: string;
+    name?: string;
+    staffId?: string;
+    admissionNumber?: string;
+    parentCode?: string;
+    tempPassword?: string;
+    portalAccessPin?: string;
+    portalAccessCode?: string;
+  }
   const [selectedPassEntity, setSelectedPassEntity] = useState<{
     type: 'staff' | 'student' | 'parent';
-    data: any;
+    data: PassEntityData;
   } | null>(null);
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
@@ -308,7 +288,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
         id: newStaffProfile.id,
         name: newStaffProfile.fullName,
         title: newStaffProfile.title,
-        role: staffForm.role as any,
+        role: staffForm.role as UserProfile['role'],
         avatar: newStaffProfile.avatar,
         email: newStaffProfile.email,
         phone: newStaffProfile.phone,
@@ -598,7 +578,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
       meta1: string;
       meta2: string;
       status: string;
-      data: any;
+      data: PassEntityData;
     }> = [];
 
     if (directoryFilter === 'all' || directoryFilter === 'staff') {
@@ -1205,7 +1185,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Gender</label>
                   <select
                     value={staffForm.gender}
-                    onChange={e => setStaffForm({ ...staffForm, gender: e.target.value as any })}
+                    onChange={e => setStaffForm({ ...staffForm, gender: e.target.value as typeof staffForm.gender })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
                   >
                     <option value="Male">Male</option>
@@ -1272,7 +1252,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Designated Role *</label>
                   <select
                     value={staffForm.role}
-                    onChange={e => setStaffForm({ ...staffForm, role: e.target.value as any })}
+                    onChange={e => setStaffForm({ ...staffForm, role: e.target.value as typeof staffForm.role })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
                   >
                     <option value="teacher">Subject Teacher</option>
@@ -1540,7 +1520,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Gender</label>
                   <select
                     value={studentForm.gender}
-                    onChange={e => setStudentForm({ ...studentForm, gender: e.target.value as any })}
+                    onChange={e => setStudentForm({ ...studentForm, gender: e.target.value as typeof studentForm.gender })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
                   >
                     <option value="Male">Male</option>
@@ -1605,7 +1585,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Class Grade *</label>
                   <select
                     value={studentForm.classGrade}
-                    onChange={e => setStudentForm({ ...studentForm, classGrade: e.target.value as any })}
+                    onChange={e => setStudentForm({ ...studentForm, classGrade: e.target.value as typeof studentForm.classGrade })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
                   >
                     {ALL_CLASS_GRADES.map(g => (
@@ -1633,7 +1613,7 @@ export const UserOnboardingSuiteTab: React.FC<UserOnboardingSuiteTabProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
                   <select
                     value={studentForm.streamCategory}
-                    onChange={e => setStudentForm({ ...studentForm, streamCategory: e.target.value as any })}
+                    onChange={e => setStudentForm({ ...studentForm, streamCategory: e.target.value as typeof studentForm.streamCategory })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
                   >
                     <option value="Day Student">Day Student</option>

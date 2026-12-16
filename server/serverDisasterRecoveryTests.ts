@@ -25,7 +25,7 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
     subscriptionTier: 'Apex Enterprise',
     status: 'active',
     createdAt: new Date().toISOString()
-  } as any;
+  } as unknown as Parameters<ServerBackupService['createRealBackup']>[0];
 
   const storageDir = path.join(process.cwd(), 'data', 'storage', 'tenants', disposableTenantId);
   fs.mkdirSync(storageDir, { recursive: true });
@@ -72,13 +72,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Created authentic backup artifact at '${snapshot.storageLocation}'. Measured size: ${stats?.size} bytes (${snapshot.sizeMb} MB), Tables: ${snapshot.databaseTablesCount}, Files: ${snapshot.filesCount}. Checksum: ${snapshot.checksumSha256}.`,
       securityProof: `Artifact verified on disk with genuine SHA-256 digest and AES-256-GCM authenticated cipher.`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-01',
       name: 'Authentic AES-256-GCM Encrypted Backup Creation',
       category: 'backup_creation',
       passed: false,
-      details: `Backup creation failed: ${err.message}`,
+      details: `Backup creation failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED: Exception during backup packaging'
     });
   }
@@ -109,13 +109,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Restored tenant from snapshot ${testSnapshotId}. Tables restored: ${restoreResult.tablesRestored}, Files restored: ${restoreResult.filesRestored}. Deleted file 'student_master_register.json' was reconstructed and verified on disk.`,
       securityProof: `Decrypted payload verified against AES-256-GCM auth tag and reconstructed files with exact SHA-256 matches.`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-02',
       name: 'Catastrophic Loss Recovery & Real Decryption/Restoration',
       category: 'full_restoration',
       passed: false,
-      details: `Restore failed: ${err.message}`,
+      details: `Restore failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED: Recovery Exception'
     });
   }
@@ -138,8 +138,8 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
         requireExplicitConfirmation: true,
         confirmationReason: 'Tamper test'
       });
-    } catch (tamperErr: any) {
-      if (tamperErr.message.includes('INTEGRITY_CHECKSUM_MISMATCH') || tamperErr.message.includes('AUTHENTICATED_DECRYPTION_FAILED')) {
+    } catch (tamperErr: unknown) {
+      if ((tamperErr instanceof Error ? tamperErr.message : String(tamperErr)).includes('INTEGRITY_CHECKSUM_MISMATCH') || (tamperErr instanceof Error ? tamperErr.message : String(tamperErr)).includes('AUTHENTICATED_DECRYPTION_FAILED')) {
         caughtIntegrityError = true;
       }
     } finally {
@@ -155,13 +155,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Injected 1-byte alteration into encrypted backup file. Verification detected mismatch and aborted restoration before state modification.`,
       securityProof: 'Integrity validation failed-closed. Cryptographic SHA-256 checksum mismatch prevented corrupted restore.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-03',
       name: 'Tampered / Bit-Flipped Artifact Detection & Rejection',
       category: 'integrity_verification',
       passed: false,
-      details: `Test threw error: ${err.message}`,
+      details: `Test threw error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -175,8 +175,8 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
         requireExplicitConfirmation: true,
         confirmationReason: 'Cross-tenant drill'
       });
-    } catch (crossErr: any) {
-      if (crossErr.message.includes('CROSS_TENANT_RESTORE_BLOCKED')) {
+    } catch (crossErr: unknown) {
+      if ((crossErr instanceof Error ? crossErr.message : String(crossErr)).includes('CROSS_TENANT_RESTORE_BLOCKED')) {
         crossTenantBlocked = true;
       }
     }
@@ -189,13 +189,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Attempted to restore snapshot owned by '${disposableTenantId}' into unauthorized target 'tenant-target-intruder-99'. Operation strictly blocked.`,
       securityProof: 'Server enforced tenant ownership boundary and logged unauthorized cross-tenant restore attempt.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-04',
       name: 'Cross-Tenant Restore Isolation Enforcement',
       category: 'cross_tenant_isolation',
       passed: false,
-      details: `Test error: ${err.message}`,
+      details: `Test error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -208,8 +208,8 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
         targetTenantId: disposableTenantId,
         requireExplicitConfirmation: false
       });
-    } catch (unconfErr: any) {
-      if (unconfErr.message.includes('DESTRUCTIVE_RESTORE_UNAPPROVED')) {
+    } catch (unconfErr: unknown) {
+      if ((unconfErr instanceof Error ? unconfErr.message : String(unconfErr)).includes('DESTRUCTIVE_RESTORE_UNAPPROVED')) {
         unconfirmedRestoreBlocked = true;
       }
     }
@@ -222,13 +222,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Attempted restore on active tenant without required explicit confirmation flag. Rejected with DESTRUCTIVE_RESTORE_UNAPPROVED.`,
       securityProof: 'Safety guard intercepted request to prevent accidental data overwrites on active production tenants.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-05',
       name: 'Destructive Live Tenant Overwrite Safety Guard',
       category: 'safety_guards',
       passed: false,
-      details: `Test error: ${err.message}`,
+      details: `Test error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -252,13 +252,13 @@ export async function runDisasterRecoveryTestSuite(): Promise<DisasterRecoveryTe
       details: `Job ${backupJob?.jobId} persisted to durable metadata with ${backupJob?.checkpoints.length} verified lifecycle checkpoints.`,
       securityProof: `Job state survives process restarts and provides audit checkpoints for long-running backup operations.`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-DR-06',
       name: 'Durable Disaster Recovery Job Progression & Checkpoints',
       category: 'job_persistence',
       passed: false,
-      details: `Test error: ${err.message}`,
+      details: `Test error: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }

@@ -140,7 +140,7 @@ export const SchoolAuthPortal: React.FC<SchoolAuthPortalProps> = ({
         );
       })
       .finally(() => setLoading(false));
-  }, [config.tenantId, config.applicationInstanceId, config.branding.schoolName]);
+  }, [config.tenantId, config.applicationInstanceId, config.branding.schoolName, onAuthenticated]);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;

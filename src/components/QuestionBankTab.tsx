@@ -29,14 +29,14 @@ interface QuestionBankTabProps {
   currentUser?: UserProfile;
   questionBank?: QuestionBankItem[];
   onAddQuestion?: (item: QuestionBankItem) => void;
-  onOpenExamBuilder?: (item?: any) => void;
+  onOpenExamBuilder?: (item?: QuestionBankItem) => void;
 }
 
 export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
   currentUser = MOCK_USERS[0],
   questionBank: propQuestionBank,
   onAddQuestion = (_item: QuestionBankItem) => {},
-  onOpenExamBuilder = (_item?: any) => {}
+  onOpenExamBuilder: _onOpenExamBuilder = (_item?: unknown) => {}
 }) => {
   const isAuthenticated = unifiedApiClient.isAuthenticated('school_flow');
   const [serverQuestions, setServerQuestions] = useState<QuestionBankItem[]>([]);
@@ -76,10 +76,44 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
   const [isProcessingImport, setIsProcessingImport] = useState(false);
 
   // Variable Question Engine Modal/State
+  interface GeneratedVariantDto {
+    variantLabel?: string;
+    prompt?: string;
+    questionText: string;
+    options?: Array<string | { key: string; text: string }>;
+    correctAnswer?: string;
+    explanation?: string;
+    stepByStepSolution?: string;
+    textbookTitle?: string | null;
+    reviewStatus?: string;
+  }
   const [isGeneratingVariants, setIsGeneratingVariants] = useState(false);
-  const [generatedVariants, setGeneratedVariants] = useState<any[] | null>(null);
+  const [generatedVariants, setGeneratedVariants] = useState<GeneratedVariantDto[] | null>(null);
 
-  const mapServerItem = (q: any): QuestionBankItem => ({
+  const mapServerItem = (q: {
+    id: string;
+    subjectReferenceId?: string;
+    subject?: string;
+    subjectName?: string;
+    classGradeName?: string;
+    classGrade?: string;
+    topicReferenceId?: string;
+    topic?: string;
+    topicTitle?: string;
+    learningObjectiveIds?: unknown;
+    textbookTitle?: string | null;
+    chapterTitle?: string | null;
+    questionType?: string;
+    stem?: string;
+    options?: unknown;
+    correctAnswer?: string;
+    explanation?: string;
+    marks?: number;
+    difficulty?: string;
+    cognitiveDemand?: string;
+    reviewStatus?: string;
+    sourceType?: string;
+  }): QuestionBankItem => ({
     id: q.id,
     subject: q.subjectReferenceId || q.subject || 'General Mathematics',
     subjectName: q.subjectReferenceId || q.subjectName || 'General Mathematics',
@@ -114,11 +148,11 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         setServerQuestions(mapped);
         if (mapped[0]?.id) setActiveQuestionId(mapped[0].id);
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!active) return;
         setStatusMessage({
           kind: 'error',
-          text: err?.error || err?.message || 'Unable to load school question bank from PostgreSQL.'
+          text: (err instanceof Error ? (err instanceof Error ? err.message : String(err)) : (err as { error?: string; message?: string })?.error || (err as { message?: string })?.message) || 'Unable to load school question bank from PostgreSQL.'
         });
       });
     return () => {
@@ -137,7 +171,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
     if (selectedSubject !== 'all' && subj !== selectedSubject) return false;
     if (selectedType !== 'all' && String(qType).toLowerCase() !== selectedType) return false;
     if (selectedCognitive !== 'all' && cog !== selectedCognitive) return false;
-    const revStatus = String((q as any).reviewStatus || 'pending_review');
+    const revStatus = String(q.reviewStatus || 'pending_review');
     if (selectedReviewStatus !== 'all' && revStatus !== selectedReviewStatus) return false;
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -168,8 +202,9 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         const list = await schoolAssessmentApiClient.listSeedDatasets();
         setSeedDatasets(list);
         if (list[0]?.datasetId) setSelectedDatasetId(list[0].datasetId);
-      } catch (err: any) {
-        setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Unable to load curated seed dataset catalog.' });
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { error?: string; message?: string };
+        setStatusMessage({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load curated seed dataset catalog.' });
       }
     }
   };
@@ -196,8 +231,9 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
           ? `Dry-run completed for ${res.datasetId} v${res.datasetVersion}: ${res.insertedCount} would install (pending_review), ${res.skippedCount} skipped, ${res.rejectedCount} rejected.`
           : `Installed ${res.insertedCount} curated sample question(s) in pending_review status (${res.skippedCount} skipped, ${res.rejectedCount} rejected). Reviewer approval is required before examination publication.`
       });
-    } catch (err: any) {
-      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Curated sample dataset installation failed.' });
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setStatusMessage({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Curated sample dataset installation failed.' });
     } finally {
       setIsInstallingSeed(false);
     }
@@ -248,8 +284,9 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         kind: res.preview.rejectedCount > 0 ? 'error' : 'success',
         text: `Preview complete: ${res.preview.validCount} valid, ${res.preview.duplicateCount} duplicate(s), ${res.preview.rejectedCount} rejected (${res.preview.formulaSanitizedCells} spreadsheet formula cell(s) neutralized).`
       });
-    } catch (err: any) {
-      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Bulk import preview failed.' });
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setStatusMessage({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Bulk import preview failed.' });
     } finally {
       setIsProcessingImport(false);
     }
@@ -274,8 +311,9 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         text: `Bulk import batch ${res.batchId} committed (${res.status}): ${res.insertedCount} item(s) imported into pending_review, ${res.duplicateCount} duplicate(s), ${res.rejectedCount} rejected.`
       });
       setImportPreview(null);
-    } catch (err: any) {
-      setStatusMessage({ kind: 'error', text: err?.error || err?.message || 'Bulk import commit failed.' });
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setStatusMessage({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Bulk import commit failed.' });
     } finally {
       setIsProcessingImport(false);
     }
@@ -303,8 +341,9 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         kind: 'success',
         text: `Question ${questionId.slice(0, 8)} status updated to ${decision}.`
       });
-    } catch (err: any) {
-      setStatusMessage({ kind: 'error', text: err?.error || err?.message || `Failed to mark question as ${decision}.` });
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setStatusMessage({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || `Failed to mark question as ${decision}.` });
     } finally {
       setIsReviewingId(null);
     }
@@ -335,10 +374,11 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         kind: 'success',
         text: `Generated ${mapped.length} school-unique ${questionType} question(s) grounded in "${res.textbookGrounding.textbookTitle}" (pending review; ${res.uniquenessReport.duplicateRejections} duplicate(s) filtered).`
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
       setStatusMessage({
         kind: 'error',
-        text: err?.error || err?.message || `Failed to generate ${questionType} questions.`
+        text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || `Failed to generate ${questionType} questions.`
       });
     } finally {
       setIsGeneratingBank(false);
@@ -359,7 +399,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         subjectReferenceId: subj,
         classGradeName: item.classGrade,
         topicReferenceId: topic,
-        questionType: (qType as any) || 'calculation',
+        questionType: (qType as Parameters<typeof schoolAssessmentApiClient.generateVariableQuestions>[0]['questionType']) || 'calculation',
         variantCount: 3
       });
 
@@ -380,10 +420,11 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
         kind: 'success',
         text: `Generated ${result.questions.length} school-unique variable forms grounded in "${result.textbookGrounding.textbookTitle}" (pending review).`
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
       setStatusMessage({
         kind: 'error',
-        text: err?.error || err?.message || 'Variable question generation failed.'
+        text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Variable question generation failed.'
       });
     } finally {
       setIsGeneratingVariants(false);
@@ -749,13 +790,13 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
                     {activeQuestion.marks || activeQuestion.markAllocation} Marks
                   </span>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${
-                    (activeQuestion as any).reviewStatus === 'approved'
+                    activeQuestion.reviewStatus === 'approved'
                       ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
-                      : (activeQuestion as any).reviewStatus === 'rejected' || (activeQuestion as any).reviewStatus === 'withdrawn'
+                      : activeQuestion.reviewStatus === 'rejected' || activeQuestion.reviewStatus === 'withdrawn'
                       ? 'bg-rose-950 text-rose-300 border-rose-700'
                       : 'bg-amber-950 text-amber-300 border-amber-700'
                   }`}>
-                    {String((activeQuestion as any).reviewStatus || 'pending_review').replace('_', ' ')}
+                    {String(activeQuestion.reviewStatus || 'pending_review').replace('_', ' ')}
                   </span>
                 </div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-white">
@@ -765,7 +806,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 self-start">
-                {(activeQuestion as any).reviewStatus !== 'approved' && (
+                {activeQuestion.reviewStatus !== 'approved' && (
                   <button
                     disabled={isReviewingId === activeQuestion.id}
                     onClick={() => handleReviewQuestion(activeQuestion.id, 'approved')}
@@ -775,7 +816,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
                     <span>Approve</span>
                   </button>
                 )}
-                {(activeQuestion as any).reviewStatus !== 'rejected' && (
+                {activeQuestion.reviewStatus !== 'rejected' && (
                   <button
                     disabled={isReviewingId === activeQuestion.id}
                     onClick={() => handleReviewQuestion(activeQuestion.id, 'rejected')}
@@ -785,7 +826,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
                     <span>Reject</span>
                   </button>
                 )}
-                {(activeQuestion as any).reviewStatus === 'approved' && (
+                {activeQuestion.reviewStatus === 'approved' && (
                   <button
                     disabled={isReviewingId === activeQuestion.id}
                     onClick={() => handleReviewQuestion(activeQuestion.id, 'withdrawn')}
@@ -870,13 +911,13 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
                   {activeQuestion.correctAnswer || activeQuestion.stepByStepSolution || activeQuestion.solution}
                 </p>
 
-                {(activeQuestion as any).markingRubric && (activeQuestion as any).markingRubric.length > 0 && (
+                {activeQuestion.markingRubric && activeQuestion.markingRubric.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-slate-800">
                     <span className="font-bold text-slate-300 text-[11px] uppercase tracking-wider block">
-                      Step-by-Step Marking Rubric ({(activeQuestion as any).markingRubric.reduce((s: any, r: any) => s + (r.marksAwarded || 0), 0)} Marks Total):
+                      Step-by-Step Marking Rubric ({activeQuestion.markingRubric.reduce((s, r) => s + (r.marksAwarded || 0), 0)} Marks Total):
                     </span>
                     <div className="space-y-1.5">
-                      {(activeQuestion as any).markingRubric.map((step: any, si: number) => (
+                      {activeQuestion.markingRubric.map((step, si) => (
                         <div key={si} className="flex items-center justify-between p-2 rounded-lg bg-slate-850 border border-slate-800 text-[11px] font-mono">
                           <span className="text-slate-300">Step {si + 1}: {step.stepDescription}</span>
                           <span className="text-emerald-400 font-bold whitespace-nowrap ml-2">+{step.marksAwarded} Marks</span>
@@ -921,7 +962,7 @@ export const QuestionBankTab: React.FC<QuestionBankTabProps> = ({
 
                       {v.options && (
                         <div className="grid grid-cols-2 gap-2 text-[11px]">
-                          {v.options.map((opt: any, oi: number) => {
+                          {v.options.map((opt, oi) => {
                             const optStr = typeof opt === 'string' ? opt : `${opt.key}. ${opt.text}`;
                             const isCorr = typeof opt === 'string' ? opt === v.correctAnswer : opt.key === v.correctAnswer;
                             return (

@@ -170,7 +170,7 @@ export class ParentWardSecurityHubService {
   ) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.guardian_ward_permissions (
            tenant_id, guardian_id, student_id,
            can_view_academics, can_view_attendance, can_view_behavior,
@@ -226,7 +226,7 @@ export class ParentWardSecurityHubService {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
-      const wardsRes = await client.query<Record<string, any>>(
+      const wardsRes = await client.query<Record<string, unknown>>(
         `SELECT gwp.*, gib.school_id, gib.verification_method,
                 s.first_name, s.last_name, s.admission_number
          FROM production.guardian_identity_bindings gib
@@ -257,7 +257,7 @@ export class ParentWardSecurityHubService {
       for (const row of wardsRes.rows) {
         let medicalSummary: unknown = { redacted: true, reason: 'can_view_medical_summary=false' };
         if (row.can_view_medical_summary) {
-          const medRes = await client.query<Record<string, any>>(
+          const medRes = await client.query<Record<string, unknown>>(
             `SELECT blood_group, allergies, chronic_conditions, emergency_notes
              FROM production.student_medical_profiles
              WHERE tenant_id = $1 AND student_id = $2 LIMIT 1`,
@@ -268,7 +268,7 @@ export class ParentWardSecurityHubService {
 
         let financeSummary: unknown = { redacted: true, reason: 'can_view_finance=false' };
         if (row.can_view_finance) {
-          const invRes = await client.query<Record<string, any>>(
+          const invRes = await client.query<Record<string, unknown>>(
             `SELECT id, invoice_number, currency, net_amount_minor, paid_amount_minor, status, due_date
              FROM school_finance.student_invoices
              WHERE tenant_id = $1 AND student_id = $2
@@ -280,7 +280,7 @@ export class ParentWardSecurityHubService {
 
         let recentGateEvents: unknown[] = [];
         if (row.can_view_attendance) {
-          const gateRes = await client.query<Record<string, any>>(
+          const gateRes = await client.query<Record<string, unknown>>(
             `SELECT id, direction, outcome, reason_code, occurred_at
              FROM production.logistics_gate_events
              WHERE tenant_id = $1 AND student_id = $2
@@ -290,7 +290,7 @@ export class ParentWardSecurityHubService {
           recentGateEvents = gateRes.rows;
         }
 
-        const delegatesRes = await client.query<Record<string, any>>(
+        const delegatesRes = await client.query<Record<string, unknown>>(
           `SELECT id, delegate_full_name, delegate_relationship, delegate_phone, id_document_type, id_document_last4, status
            FROM production.guardian_authorized_pickups
            WHERE tenant_id = $1 AND guardian_id = $2 AND student_id = $3 AND status = 'active'`,
@@ -412,7 +412,7 @@ export class ParentWardSecurityHubService {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
       // Verify IAM identity binding + active can_authorize_pickup permission for caller
-      const accessRes = await client.query<Record<string, any>>(
+      const accessRes = await client.query<Record<string, unknown>>(
         `SELECT gwp.can_authorize_pickup, gwp.relationship_status
          FROM production.guardian_identity_bindings gib
          JOIN production.guardian_ward_permissions gwp
@@ -552,9 +552,9 @@ export class ParentWardSecurityHubService {
   ) {
     const tokenHash = hashPickupToken(input.qrToken.trim());
     return withTenantTransaction(this.pool, principal, async client => {
-      const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
+      const _cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
-      const passRes = await client.query<Record<string, any>>(
+      const passRes = await client.query<Record<string, unknown>>(
         `SELECT p.*, gs.guardian_id, gs.student_id
          FROM production.logistics_pickup_passes p
          JOIN production.logistics_pickup_authorizations pa
@@ -572,10 +572,10 @@ export class ParentWardSecurityHubService {
       if (pass.revoked_at) {
         throw new ParentWardSecurityError('FORBIDDEN', 'Pickup pass has been revoked.', 403);
       }
-      if (new Date(pass.expires_at).getTime() <= Date.now()) {
+      if (new Date(String(pass.expires_at)).getTime() <= Date.now()) {
         throw new ParentWardSecurityError('EXPIRED', 'Pickup pass has expired.', 403);
       }
-      if (pass.locked_until && new Date(pass.locked_until).getTime() > Date.now()) {
+      if (pass.locked_until && new Date(String(pass.locked_until)).getTime() > Date.now()) {
         throw new ParentWardSecurityError('LOCKED', 'Pickup pass is temporarily locked due to failed PIN attempts.', 423);
       }
       if (Number(pass.use_count) >= Number(pass.max_uses)) {

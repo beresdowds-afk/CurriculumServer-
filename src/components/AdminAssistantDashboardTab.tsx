@@ -34,12 +34,7 @@ import {
   Phone,
   Mail,
   MapPin,
-  ExternalLink,
   ShieldCheck,
-  Award,
-  Bell,
-  Search,
-  ChevronDown,
   ChevronRight,
   Send,
   UserCheck,
@@ -49,24 +44,12 @@ import {
   Clock,
   CheckCircle2,
   Users,
-  FileText,
-  Lock,
   Sparkles,
-  QrCode,
-  Printer,
-  Download,
   AlertTriangle,
   RefreshCw,
   Plus,
   Layers,
-  HelpCircle,
-  Briefcase,
-  Check,
   KeyRound,
-  ShieldAlert,
-  ArrowRight,
-  Smartphone,
-  Eye,
   GraduationCap
 } from 'lucide-react';
 
@@ -77,7 +60,7 @@ interface AdminAssistantDashboardTabProps {
   deliveries: AssignedLessonDelivery[];
   remedials: AdaptiveRemedialUnit[];
   exams: SecureExaminationPaper[];
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: string) => void;
   brandProfile: SchoolBrandProfile;
   activeTenant?: TenantSchoolApp;
   onOpenAuthModal?: () => void;
@@ -85,29 +68,29 @@ interface AdminAssistantDashboardTabProps {
 }
 
 export const AdminAssistantDashboardTab: React.FC<AdminAssistantDashboardTabProps> = ({
-  currentUser,
-  kpis,
-  lessonNotes,
-  deliveries,
-  remedials,
-  exams,
+  currentUser: _currentUser,
+  kpis: _kpis,
+  lessonNotes: _lessonNotes,
+  deliveries: _deliveries,
+  remedials: _remedials,
+  exams: _exams,
   onNavigateTab,
   brandProfile,
-  activeTenant,
-  onOpenAuthModal,
-  onOpenAdvisorModal
+  activeTenant: _activeTenant,
+  onOpenAuthModal: _onOpenAuthModal,
+  onOpenAdvisorModal: _onOpenAdvisorModal
 }) => {
   // State for Administrative Assistant Workflows
   const [memos, setMemos] = useState<PrincipalMemoDispatch[]>(INITIAL_PRINCIPAL_MEMOS);
   const [visitors, setVisitors] = useState<VisitorLogEntry[]>(INITIAL_VISITOR_LOGS);
   const [reliefs, setReliefs] = useState<TeacherReliefAssignment[]>(INITIAL_TEACHER_RELIEFS);
   const [docRequests, setDocRequests] = useState<OfficialDocumentRequest[]>(INITIAL_OFFICIAL_DOC_REQUESTS);
-  const [facilityBookings, setFacilityBookings] = useState<FacilityBookingEntry[]>(INITIAL_FACILITY_BOOKINGS);
-  const [rbacPolicy, setRbacPolicy] = useState<DelegatedPrincipalRBACPolicy>(INITIAL_DELEGATED_RBAC_POLICY);
+  const [facilityBookings, _setFacilityBookings] = useState<FacilityBookingEntry[]>(INITIAL_FACILITY_BOOKINGS);
+  const [rbacPolicy, _setRbacPolicy] = useState<DelegatedPrincipalRBACPolicy>(INITIAL_DELEGATED_RBAC_POLICY);
 
   // Presence Status Toggle
   const [assistantPresence, setAssistantPresence] = useState<'At Front Desk' | 'In Principal Suite' | 'On Records Audit' | 'Away'>('At Front Desk');
-  const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
+  const [_isStatusDropdownOpen, _setIsStatusDropdownOpen] = useState(false);
 
   // Active view filter in main canvas
   const [activeSubTab, setActiveSubTab] = useState<'overview' | 'memos' | 'visitors' | 'reliefs' | 'documents' | 'facilities' | 'rbac'>('overview');
@@ -284,7 +267,7 @@ export const AdminAssistantDashboardTab: React.FC<AdminAssistantDashboardTabProp
             ].map(tab => (
               <button
                 key={tab.id}
-                onClick={() => setActiveSubTab(tab.id as any)}
+                onClick={() => setActiveSubTab(tab.id as typeof activeSubTab)}
                 className={`px-3 py-2 rounded-lg text-xs font-bold transition-all relative ${
                   activeSubTab === tab.id
                     ? 'bg-teal-700 text-white shadow-sm'
@@ -413,7 +396,7 @@ export const AdminAssistantDashboardTab: React.FC<AdminAssistantDashboardTabProp
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setActiveSubTab(item.id as any)}
+                    onClick={() => setActiveSubTab(item.id as typeof activeSubTab)}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
                       isActive
                         ? 'bg-teal-700 text-white shadow-sm'

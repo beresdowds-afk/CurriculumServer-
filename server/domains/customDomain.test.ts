@@ -39,11 +39,11 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockDomainPool(): DatabasePool {
-  const bindings = new Map<string, Record<string, any>>();
-  const brandings = new Map<string, Record<string, any>>();
+  const bindings = new Map<string, Record<string, unknown>>();
+  const brandings = new Map<string, Record<string, unknown>>();
 
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -59,7 +59,7 @@ function createMockDomainPool(): DatabasePool {
           b => b.domain_name === domainName && b.binding_status !== 'released'
         );
         if (clash) {
-          const err: any = new Error('duplicate key value violates unique constraint');
+          const err: Error & { code?: string } = new Error('duplicate key value violates unique constraint');
           err.code = '23505';
           throw err;
         }
@@ -152,8 +152,8 @@ function createMockDomainPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

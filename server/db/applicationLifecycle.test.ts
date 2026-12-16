@@ -24,7 +24,7 @@ test('administrator activation precedes and is distinct from application activat
 const base = {
   applicationId: 'app_curriculum_flow', templateId: 'school-standard', templateVersion: '1',
   deploymentArchitecture: 'shared_database', enabledCapabilities: ['feat_school_administration_identity']
-} as any;
+} as unknown as Parameters<typeof buildApplicationInstanceConfiguration>[0];
 
 test('application configuration contract rejects unsupported templates and architectures', () => {
   assert.throws(() => buildApplicationInstanceConfiguration({ ...base, templateVersion: '99' }), /INVALID_APPLICATION_CONFIGURATION/);

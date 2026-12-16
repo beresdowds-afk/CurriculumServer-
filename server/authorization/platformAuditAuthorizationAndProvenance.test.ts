@@ -237,7 +237,7 @@ async function startHarness(): Promise<TestHarness> {
       return null;
     },
     internalServiceKey: () => 'test-internal-service-shared-key',
-    internalServiceAudience: () => scmeService.config.serviceAudience,
+    internalServiceAudience: () => scmeService.config.serviceAudience ?? undefined,
     authorizedInternalCallers: () => [CANONICAL_BACKEND_SA],
     verifyInternalServiceIdentity: async (token, expectedAudience) => {
       if (token === 'valid-oidc-backend-sa' && expectedAudience === scmeService.config.serviceAudience) {
@@ -363,7 +363,7 @@ test('Authorized platform administrator (super_admin via cookie and Bearer) can 
       }
     });
     assert.equal(dashRes.status, 200);
-    const dashBody: any = await dashRes.json();
+    const dashBody = (await dashRes.json()) as { success: boolean; data: { totalCredentials: number } };
     assert.equal(dashBody.success, true);
     assert.equal(typeof dashBody.data.totalCredentials, 'number');
 
@@ -389,7 +389,7 @@ test('Authorized platform administrator (super_admin via cookie and Bearer) can 
       })
     });
     assert.equal(regRes.status, 201);
-    const regBody: any = await regRes.json();
+    const regBody = (await regRes.json()) as { success: boolean; data: { credential: { credentialName: string } } };
     assert.equal(regBody.success, true);
     assert.equal(regBody.data.credential.credentialName, 'platform_payment_webhook_key');
 
@@ -408,7 +408,7 @@ test('Authorized platform administrator (super_admin via cookie and Bearer) can 
       body: JSON.stringify({ credentialName: 'should_fail' })
     });
     assert.equal(granReg.status, 403);
-    const granRegBody: any = await granReg.json();
+    const granRegBody = (await granReg.json()) as { code?: string };
     assert.equal(granRegBody.code, 'PLATFORM_PERMISSION_DENIED');
   } finally {
     await h.close();
@@ -435,7 +435,7 @@ test('Unauthorized platform users (missing SCME permission, suspended, or Flow-o
       }
     });
     assert.equal(auditRes.status, 403);
-    const auditBody: any = await auditRes.json();
+    const auditBody = (await auditRes.json()) as { code?: string };
     assert.equal(auditBody.code, 'PLATFORM_PERMISSION_DENIED');
 
     const intRes = await fetch(`${h.baseUrl}/api/v1/scme/integrations`, {
@@ -458,7 +458,7 @@ test('Unauthorized platform users (missing SCME permission, suspended, or Flow-o
       body: JSON.stringify({ reason: 'Attempt by suspended admin' })
     });
     assert.equal(suspRes.status, 403);
-    const suspBody: any = await suspRes.json();
+    const suspBody = (await suspRes.json()) as { code?: string };
     assert.equal(suspBody.code, 'PLATFORM_ACCESS_FORBIDDEN');
 
     // 2c. Flow-only platform admin (canAccessCurriculumServer=false) is blocked on Curriculum Server SCME
@@ -466,14 +466,14 @@ test('Unauthorized platform users (missing SCME permission, suspended, or Flow-o
       headers: { cookie: h.cookies.flowOnlyCookie }
     });
     assert.equal(flowCookieRes.status, 403);
-    const flowCookieBody: any = await flowCookieRes.json();
+    const flowCookieBody = (await flowCookieRes.json()) as { code?: string };
     assert.equal(flowCookieBody.code, 'PLATFORM_ACCESS_FORBIDDEN');
 
     const flowBearerRes = await fetch(`${h.baseUrl}/api/v1/scme/credentials`, {
       headers: { authorization: `Bearer ${h.tokens.flowOnlyAdminBearer}` }
     });
     assert.equal(flowBearerRes.status, 403);
-    const flowBearerBody: any = await flowBearerRes.json();
+    const flowBearerBody = (await flowBearerRes.json()) as { code?: string };
     assert.equal(flowBearerBody.code, 'PLATFORM_ACCESS_FORBIDDEN');
   } finally {
     await h.close();
@@ -499,7 +499,7 @@ test('Tenant user attempting SCME platform operations is strictly blocked while 
       }
     });
     assert.equal(scmeRes.status, 403);
-    const scmeBody: any = await scmeRes.json();
+    const scmeBody = (await scmeRes.json()) as { code?: string };
     assert.equal(scmeBody.code, 'PLATFORM_ADMIN_REQUIRED');
 
     // 3b. Tenant-only requirePermission() refuses to authorize platform-only SCME permissions
@@ -510,7 +510,7 @@ test('Tenant user attempting SCME platform operations is strictly blocked while 
       }
     });
     assert.equal(misconfigRes.status, 403);
-    const misconfigBody: any = await misconfigRes.json();
+    const misconfigBody = (await misconfigRes.json()) as { code?: string };
     assert.equal(misconfigBody.code, 'PLATFORM_PERMISSION_REQUIRES_PLATFORM_AUTH');
 
     // 3c. Normal tenant route using requirePermission(PERMISSIONS.studentsRead) continues working
@@ -518,7 +518,7 @@ test('Tenant user attempting SCME platform operations is strictly blocked while 
       headers: { authorization: `Bearer ${h.tokens.tenantUserBearer}` }
     });
     assert.equal(normalRes.status, 200);
-    const normalBody: any = await normalRes.json();
+    const normalBody = (await normalRes.json()) as { success: boolean; principal: { tenantId: string } };
     assert.equal(normalBody.success, true);
     assert.equal(normalBody.principal.tenantId, TENANT_A_ID);
 
@@ -561,7 +561,7 @@ test('Tenant user attempting SCME platform operations is strictly blocked while 
         return fakeClient;
       },
       query: fakeClient.query
-    } as any;
+    } as unknown as ConstructorParameters<typeof AuthorizationRepository>[0];
 
     const verifiedTenant = createVerifiedTenantPrincipal(
       ServerTenantTokenService.verifyTenantToken(h.tokens.tenantUserBearer)
@@ -609,7 +609,7 @@ test('Internal service authentication works on workload access route and can nev
       })
     });
     assert.equal(regRes.status, 201);
-    const regBody: any = await regRes.json();
+    const regBody = (await regRes.json()) as { data: { credential: { id: string } } };
     const credId = regBody.data.credential.id;
 
     // 4a. Valid Google OIDC internal service identity is authorized on /access/authorize
@@ -629,7 +629,7 @@ test('Internal service authentication works on workload access route and can nev
       })
     });
     assert.equal(svcAuthzRes.status, 200);
-    const svcAuthzBody: any = await svcAuthzRes.json();
+    const svcAuthzBody = (await svcAuthzRes.json()) as { success: boolean; data: { credentialId: string } };
     assert.equal(svcAuthzBody.success, true);
     assert.equal(svcAuthzBody.data.credentialId, credId);
 
@@ -650,7 +650,7 @@ test('Internal service authentication works on workload access route and can nev
       })
     });
     assert.equal(spoofWorkloadRes.status, 403);
-    const spoofWorkloadBody: any = await spoofWorkloadRes.json();
+    const spoofWorkloadBody = (await spoofWorkloadRes.json()) as { errorCode?: string };
     assert.equal(spoofWorkloadBody.errorCode, 'SCME_WORKLOAD_UNAUTHORIZED');
 
     // 4c. Internal service credentials (x-serverless-authorization or x-internal-service-key) are REJECTED on human admin routes
@@ -661,7 +661,7 @@ test('Internal service authentication works on workload access route and can nev
       }
     });
     assert.equal(svcAsAdmin1.status, 403);
-    const svcAsAdmin1Body: any = await svcAsAdmin1.json();
+    const svcAsAdmin1Body = (await svcAsAdmin1.json()) as { code?: string };
     assert.equal(svcAsAdmin1Body.code, 'INTERNAL_SERVICE_NOT_HUMAN_ADMIN');
 
     const svcAsAdmin2 = await fetch(`${h.baseUrl}/api/v1/scme/dashboard`, {
@@ -671,7 +671,7 @@ test('Internal service authentication works on workload access route and can nev
       }
     });
     assert.equal(svcAsAdmin2.status, 403);
-    const svcAsAdmin2Body: any = await svcAsAdmin2.json();
+    const svcAsAdmin2Body = (await svcAsAdmin2.json()) as { code?: string };
     assert.equal(svcAsAdmin2Body.code, 'INTERNAL_SERVICE_NOT_HUMAN_ADMIN');
 
     // 4d. Service-layer defense-in-depth: internal_service actor cannot call human admin ScmeService methods
@@ -683,7 +683,7 @@ test('Internal service authentication works on workload access route and can nev
           principalType: 'internal_service',
           permissions: ['*', PLATFORM_PERMISSIONS.scmeCredentialsRead]
         }),
-      (err: any) => err?.code === 'SCME_PERMISSION_DENIED'
+      (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SCME_PERMISSION_DENIED'; }
     );
 
     // 4e. Human administrator cookie/Bearer token cannot be accepted as a Google OIDC workload token on /access/authorize
@@ -702,7 +702,7 @@ test('Internal service authentication works on workload access route and can nev
       })
     });
     assert.equal(humanAsSvcRes.status, 401);
-    const humanAsSvcBody: any = await humanAsSvcRes.json();
+    const humanAsSvcBody = (await humanAsSvcRes.json()) as { errorCode?: string };
     assert.equal(humanAsSvcBody.errorCode, 'SCME_SERVICE_AUTH_FAILED');
   } finally {
     await h.close();
@@ -736,7 +736,7 @@ test('Credential rotation and revocation enforce separate granular SCME permissi
         autoGenerate: true
       })
     });
-    const credId = ((await regRes.json()) as any).data.credential.id;
+    const credId = ((await regRes.json()) as { data: { credential: { id: string } } }).data.credential.id;
     await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/validate`, {
       method: 'POST',
       headers: { authorization: `Bearer ${h.tokens.superAdminBearer}` }
@@ -756,7 +756,7 @@ test('Credential rotation and revocation enforce separate granular SCME permissi
       body: JSON.stringify({ reason: 'Unauthorized revoke attempt by rotator' })
     });
     assert.equal(rotTryRevoke.status, 403);
-    assert.equal(((await rotTryRevoke.json()) as any).code, 'PLATFORM_PERMISSION_DENIED');
+    assert.equal(((await rotTryRevoke.json()) as Record<string, unknown>).code, 'PLATFORM_PERMISSION_DENIED');
 
     // 5b. Revoker CANNOT rotate
     const revTryRotate = await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/rotate`, {
@@ -768,7 +768,7 @@ test('Credential rotation and revocation enforce separate granular SCME permissi
       body: JSON.stringify({ reason: 'Unauthorized rotate attempt by revoker' })
     });
     assert.equal(revTryRotate.status, 403);
-    assert.equal(((await revTryRotate.json()) as any).code, 'PLATFORM_PERMISSION_DENIED');
+    assert.equal(((await revTryRotate.json()) as Record<string, unknown>).code, 'PLATFORM_PERMISSION_DENIED');
 
     // 5c. Rotator CAN rotate
     const rotSuccess = await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/rotate`, {
@@ -784,7 +784,7 @@ test('Credential rotation and revocation enforce separate granular SCME permissi
       })
     });
     assert.equal(rotSuccess.status, 200);
-    assert.equal(((await rotSuccess.json()) as any).data.credential.activeVersionNumber, 2);
+    assert.equal(((await rotSuccess.json()) as { data: { credential: { activeVersionNumber: number } } }).data.credential.activeVersionNumber, 2);
 
     // 5d. Revoker CAN revoke
     const revSuccess = await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/revoke`, {
@@ -799,7 +799,7 @@ test('Credential rotation and revocation enforce separate granular SCME permissi
       })
     });
     assert.equal(revSuccess.status, 200);
-    assert.equal(((await revSuccess.json()) as any).data.credential.status, 'revoked');
+    assert.equal(((await revSuccess.json()) as { data: { credential: { status: string } } }).data.credential.status, 'revoked');
   } finally {
     await h.close();
   }
@@ -832,7 +832,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
         autoGenerate: true
       })
     });
-    const credId = ((await regRes.json()) as any).data.credential.id;
+    const credId = ((await regRes.json()) as { data: { credential: { id: string } } }).data.credential.id;
     await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/validate`, {
       method: 'POST',
       headers: { authorization: `Bearer ${h.tokens.superAdminBearer}` }
@@ -852,7 +852,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       body: JSON.stringify({ reason: 'Prod rotation missing approval' })
     });
     assert.equal(noApprovalRes.status, 403);
-    assert.equal(((await noApprovalRes.json()) as any).errorCode, 'SCME_PIAM_APPROVAL_REQUIRED');
+    assert.equal(((await noApprovalRes.json()) as Record<string, unknown>).errorCode, 'SCME_PIAM_APPROVAL_REQUIRED');
 
     // 6b. Self-approval via /api/v1/scme/approvals is strictly blocked
     const selfApproveRes = await fetch(`${h.baseUrl}/api/v1/scme/approvals`, {
@@ -869,7 +869,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       })
     });
     assert.equal(selfApproveRes.status, 403);
-    assert.equal(((await selfApproveRes.json()) as any).errorCode, 'SCME_SEPARATION_OF_DUTIES_VIOLATION');
+    assert.equal(((await selfApproveRes.json()) as Record<string, unknown>).errorCode, 'SCME_SEPARATION_OF_DUTIES_VIOLATION');
 
     // 6c. Unauthorized platform admin (rotator without scme.approvals.manage) cannot issue approvals
     const unauthApproveRes = await fetch(`${h.baseUrl}/api/v1/scme/approvals`, {
@@ -886,7 +886,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       })
     });
     assert.equal(unauthApproveRes.status, 403);
-    assert.equal(((await unauthApproveRes.json()) as any).code, 'PLATFORM_PERMISSION_DENIED');
+    assert.equal(((await unauthApproveRes.json()) as Record<string, unknown>).code, 'PLATFORM_PERMISSION_DENIED');
 
     // 6d. Authorized approver issues dual-control approval bound to rotator + credId
     const approveRes = await fetch(`${h.baseUrl}/api/v1/scme/approvals`, {
@@ -905,7 +905,9 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       })
     });
     assert.equal(approveRes.status, 201);
-    const issuedApproval = ((await approveRes.json()) as any).data;
+    const issuedApproval = (
+      (await approveRes.json()) as { data: { approverId: string; requesterId: string; [key: string]: unknown } }
+    ).data;
     assert.equal(issuedApproval.approverId, 'approver.sec@curriculumserver.com');
     assert.equal(issuedApproval.requesterId, 'rotator.sec@curriculumserver.com');
 
@@ -922,7 +924,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       })
     });
     assert.equal(wrongRequesterRes.status, 403);
-    assert.equal(((await wrongRequesterRes.json()) as any).errorCode, 'SCME_PIAM_APPROVAL_INVALID');
+    assert.equal(((await wrongRequesterRes.json()) as Record<string, unknown>).errorCode, 'SCME_PIAM_APPROVAL_INVALID');
 
     // 6f. Bound requester (rotator) succeeds with the valid approval
     const prodRotateRes = await fetch(`${h.baseUrl}/api/v1/scme/credentials/${credId}/rotate`, {
@@ -952,7 +954,7 @@ test('Sensitive PRODUCTION credential operations enforce dual-control approval, 
       })
     });
     assert.equal(replayRes.status, 403);
-    assert.equal(((await replayRes.json()) as any).errorCode, 'SCME_PIAM_APPROVAL_INVALID');
+    assert.equal(((await replayRes.json()) as Record<string, unknown>).errorCode, 'SCME_PIAM_APPROVAL_INVALID');
   } finally {
     await h.close();
   }
@@ -1041,13 +1043,14 @@ test('Audit provenance records verified actor/role/resource/operation/outcome/co
     assert.notEqual(blockedEvent.actorRole, 'super_admin');
     assert.equal(blockedEvent.outcome, 'BLOCKED');
     assert.equal(blockedEvent.resourceType, 'scme_audit');
-    assert.equal((blockedEvent.redactedMetadata as any)?.principalType, 'tenant_user');
+    const blockedMeta = blockedEvent.redactedMetadata as Record<string, unknown> | undefined;
+    assert.equal(blockedMeta?.principalType, 'tenant_user');
     assert.ok(
-      Array.isArray((blockedEvent.redactedMetadata as any)?.spoofedActorHeadersIgnored),
+      Array.isArray(blockedMeta?.spoofedActorHeadersIgnored),
       'Expected spoofed client headers to be flagged in audit redactedMetadata'
     );
     assert.ok(
-      ((blockedEvent.redactedMetadata as any).spoofedActorHeadersIgnored as string[]).includes('x-user-role')
+      (blockedMeta?.spoofedActorHeadersIgnored as string[]).includes('x-user-role')
     );
 
     // Verified approver reading audit events sees accurate actor provenance

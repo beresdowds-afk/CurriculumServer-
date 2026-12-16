@@ -74,7 +74,7 @@ export interface CreateProvisioningPlanInput {
   requiresBillingAssociation?: boolean;
 }
 
-function mapRunRow(row: Record<string, any>): ProvisioningExecutionRun {
+function mapRunRow(row: Record<string, unknown>): ProvisioningExecutionRun {
   return {
     runId: String(row.id),
     tenantId: String(row.tenant_id),
@@ -86,13 +86,13 @@ function mapRunRow(row: Record<string, any>): ProvisioningExecutionRun {
     requiresHumanApproval: Boolean(row.requires_human_approval),
     approvalStatus: row.approval_status as ProvisioningExecutionRun['approvalStatus'],
     approvedBy: row.approved_by ? String(row.approved_by) : null,
-    approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null,
+    approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : null,
     idempotencyKey: String(row.idempotency_key),
     steps: Array.isArray(row.steps_json) ? (row.steps_json as ProvisioningPlanStep[]) : [],
     failureReason: row.failure_reason ? String(row.failure_reason) : null,
     retryCount: Number(row.retry_count || 0),
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString()
   };
 }
 
@@ -395,14 +395,14 @@ export class FeatureProvisioningOrchestrator {
 
     const runTx = async (client: DatabaseClient) => {
       // Idempotency check
-      const existing = await client.query<Record<string, any>>(
+      const existing = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1 AND idempotency_key = $2`,
         [principal.tenantId, input.idempotencyKey]
       );
       if (existing.rows[0]) return mapRunRow(existing.rows[0]);
 
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.feature_provisioning_runs (
            tenant_id, id, application_instance_id, school_id, idempotency_key,
            requested_features, resolved_install_order, lifecycle_state,
@@ -444,7 +444,7 @@ export class FeatureProvisioningOrchestrator {
       throw new ProvisioningOrchestrationError('VALIDATION_FAILED', 'Approver identity is required.', 400);
     }
     const runTx = async (client: DatabaseClient) => {
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, runId]
@@ -505,7 +505,7 @@ export class FeatureProvisioningOrchestrator {
       }
 
       const nextState: ProvisioningLifecycleState = decision === 'approved' ? 'PLAN' : 'BLOCKED';
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.feature_provisioning_runs
          SET approval_status = $3,
              approved_by = $4,
@@ -591,7 +591,7 @@ export class FeatureProvisioningOrchestrator {
     const useCsIime = Boolean(this.csiimeEngine) || this.env.NODE_ENV !== 'test';
 
     const runTx = async (client: DatabaseClient) => {
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, runId]
@@ -628,7 +628,7 @@ export class FeatureProvisioningOrchestrator {
             status: 'failed' as const,
             errorMessage: 'CS_IIME_UNAVAILABLE: Infrastructure execution engine is not configured; refusing to simulate provisioning.'
           }));
-          const updated = await client.query<Record<string, any>>(
+          const updated = await client.query<Record<string, unknown>>(
             `UPDATE production.feature_provisioning_runs
              SET lifecycle_state = 'BLOCKED',
                  steps_json = $3::jsonb,
@@ -751,7 +751,7 @@ export class FeatureProvisioningOrchestrator {
           }
         }
 
-        const updated = await client.query<Record<string, any>>(
+        const updated = await client.query<Record<string, unknown>>(
           `UPDATE production.feature_provisioning_runs
            SET lifecycle_state = $3,
                steps_json = $4::jsonb,
@@ -787,7 +787,7 @@ export class FeatureProvisioningOrchestrator {
 
       const finalState: ProvisioningLifecycleState = failedFeature ? 'FAILED' : 'ACTIVATE';
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.feature_provisioning_runs
          SET lifecycle_state = $3,
              steps_json = $4::jsonb,
@@ -813,7 +813,7 @@ export class FeatureProvisioningOrchestrator {
   ): Promise<ProvisioningExecutionRun> {
     const useCsIime = Boolean(this.csiimeEngine) || this.env.NODE_ENV !== 'test';
     const runTx = async (client: DatabaseClient) => {
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, runId]
@@ -861,7 +861,7 @@ export class FeatureProvisioningOrchestrator {
           });
         }
 
-        const updated = await client.query<Record<string, any>>(
+        const updated = await client.query<Record<string, unknown>>(
           `UPDATE production.feature_provisioning_runs
            SET lifecycle_state = 'ROLLBACK_PENDING',
                steps_json = $3::jsonb,
@@ -879,7 +879,7 @@ export class FeatureProvisioningOrchestrator {
         ...s,
         status: s.status === 'completed' ? 'rolled_back' as const : s.status
       }));
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.feature_provisioning_runs
          SET lifecycle_state = 'ROLLBACK_PENDING',
              steps_json = $3::jsonb,
@@ -901,7 +901,7 @@ export class FeatureProvisioningOrchestrator {
     applicationInstanceId?: string
   ): Promise<ProvisioningExecutionRun[]> {
     const runTx = async (client: DatabaseClient) => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1
            AND ($2::uuid IS NULL OR application_instance_id = $2)
@@ -983,12 +983,20 @@ export class FeatureProvisioningOrchestrator {
 
     // Step 2 & 3: Request CS-IIME eligibility decision and (unless evaluateOnly) Cloud Build submission.
     // The Orchestrator NEVER self-approves — any caller-provided approvalRef is validated by CS-IIME.
+    const requestedBy = (principal.email || principal.userId || '').trim();
+    if (!requestedBy) {
+      throw new ProvisioningOrchestrationError(
+        'FORBIDDEN',
+        'Verified principal identity (email or userId) is required to request governed script execution.',
+        403
+      );
+    }
     const eligibilityRequest = {
       scriptPath: descriptor.scriptPath,
       operation: input.operation,
       targetEnvironment: input.targetEnvironment,
       executionIdentity: input.executionIdentity ?? descriptor.canonicalExecutionIdentity,
-      requestedBy: principal.email || principal.userId,
+      requestedBy,
       requestingWorkflow: `provisioning_orchestrator:${input.operationKey}`,
       targetProjectId: input.targetProjectId ?? this.defaultProjectId,
       targetRegion: input.targetRegion ?? this.defaultRegion,
@@ -1285,7 +1293,7 @@ export class FeatureProvisioningOrchestrator {
 
     // Check idempotent existing run first
     const existing = await withControlPlaneTransaction(this.pool, principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.feature_provisioning_runs
          WHERE tenant_id = $1 AND idempotency_key = $2`,
         [principal.tenantId, input.idempotencyKey]

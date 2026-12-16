@@ -72,7 +72,7 @@ export class InterSchoolTransferManager {
       if (fs.existsSync(this.transferStoreFile)) {
         this.applications = JSON.parse(fs.readFileSync(this.transferStoreFile, 'utf8'));
       }
-    } catch (e) {
+    } catch (_e) {
       this.applications = [];
     }
   }

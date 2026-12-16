@@ -57,7 +57,7 @@ export interface RegisteredFeature {
   apiDependencies: string[];
   databaseRequirements: string[];
   storageRequirements: string[];
-  configOptions: Record<string, any>;
+  configOptions: Record<string, unknown>;
   version: string;
   availabilityStatus: AvailabilityStatus;
   honestyStatus: ImplementationHonestyStatus;
@@ -70,6 +70,6 @@ export interface ApplicationComposition {
   appId: string;
   enabledFeatureIds: string[];
   customModules?: string[];
-  configurationOverrides?: Record<string, any>;
+  configurationOverrides?: Record<string, unknown>;
   createdAt: string;
 }

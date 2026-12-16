@@ -126,14 +126,14 @@ export function createDefaultPresetConfiguration(
   domain?: string
 ): HomepageConfiguration {
   const isUniversity = presetType === 'university' || presetType === 'college';
-  const isPrimary = presetType === 'primary_school';
+  const _isPrimary = presetType === 'primary_school';
   const isExamOrg = presetType === 'examination_org';
 
   let primaryColor = '#065f46'; // Emerald
   let secondaryColor = '#047857';
   let accentColor = '#f59e0b';
-  let typography: any = 'Plus Jakarta Sans';
-  let borderRadius: any = 'lg';
+  let typography: HomepageConfiguration['branding']['typographyFace'] = 'Plus Jakarta Sans';
+  let borderRadius: HomepageConfiguration['branding']['borderRadius'] = 'lg';
 
   if (templateId === 'premium_academic') {
     primaryColor = '#064e3b';

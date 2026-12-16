@@ -94,7 +94,7 @@ interface AuditEventRow {
   correlation_id: string;
   ip_address: string;
   device_metadata: string;
-  redacted_metadata: Record<string, any> | string | null;
+  redacted_metadata: Record<string, unknown> | string | null;
   previous_entry_hash: string;
   entry_hash: string;
   signature: string;
@@ -140,7 +140,7 @@ function escapeSqlLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, ch => `\\${ch}`);
 }
 
-function parseRedactedMetadata(raw: AuditEventRow['redacted_metadata']): Record<string, any> {
+function parseRedactedMetadata(raw: AuditEventRow['redacted_metadata']): Record<string, unknown> {
   if (!raw) return {};
   if (typeof raw === 'string') {
     try {

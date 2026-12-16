@@ -6,37 +6,26 @@ import {
   SchoolBrandProfile,
   CurriculumFlowBundleKey
 } from '../types';
-import { 
-  X, 
-  Sparkles, 
-  Building2, 
-  CreditCard, 
-  Sliders, 
-  CheckCircle2, 
-  Key, 
-  Globe, 
-  Server, 
-  ShieldCheck, 
-  Terminal, 
-  ArrowRight, 
-  ArrowLeft, 
-  Layers, 
-  Cpu, 
-  Check, 
+import {
+  X,
+  Sparkles,
+  CreditCard,
+  CheckCircle2,
+  ArrowRight,
+  ArrowLeft,
+  Layers,
+  Cpu,
+  Check,
   Copy,
   Coins,
   Calendar,
-  Award,
-  BookOpen,
-  DollarSign,
-  Tag
+  Award
 } from 'lucide-react';
-import { 
-  OPTIONAL_FEATURE_DEFINITIONS, 
-  generateRandomAppId, 
-  generateAppSecret, 
-  generatePublishableKey, 
-  generateLicenseHash 
+import {
+  generateRandomAppId,
+  generateAppSecret,
+  generatePublishableKey,
+  generateLicenseHash
 } from '../mockCurriculumServerData';
 import { 
   CURRICULUM_FLOW_BUNDLES, 
@@ -65,28 +54,28 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [schoolName, setSchoolName] = useState('');
   const [shortName, setShortName] = useState('');
   const [locationState, setLocationState] = useState('Lagos State');
-  const [country, setCountry] = useState('Nigeria');
+  const [country, _setCountry] = useState('Nigeria');
   const [address, setAddress] = useState('');
   const [principalName, setPrincipalName] = useState('');
   const [principalEmail, setPrincipalEmail] = useState('');
-  const [principalPhone, setPrincipalPhone] = useState('');
+  const [principalPhone, _setPrincipalPhone] = useState('');
   const [ictAdminName, setIctAdminName] = useState('');
   const [ictAdminEmail, setIctAdminEmail] = useState('');
-  const [motto, setMotto] = useState('Knowledge, Integrity, and Excellence');
-  const [primaryColor, setPrimaryColor] = useState('#1e3a8a');
-  const [accentColor, setAccentColor] = useState('#059669');
+  const [motto, _setMotto] = useState('Knowledge, Integrity, and Excellence');
+  const [primaryColor, _setPrimaryColor] = useState('#1e3a8a');
+  const [accentColor, _setAccentColor] = useState('#059669');
 
   // Governance Hierarchy State (Proprietor > Principal > ICT Technician)
   const [provisionerRole, setProvisionerRole] = useState<'proprietor' | 'principal'>('proprietor');
-  const [proprietorName, setProprietorName] = useState('Chief (Dr.) Olusegun Bakare');
-  const [proprietorEmail, setProprietorEmail] = useState('proprietor@school.sch.ng');
+  const [proprietorName, _setProprietorName] = useState('Chief (Dr.) Olusegun Bakare');
+  const [proprietorEmail, _setProprietorEmail] = useState('proprietor@school.sch.ng');
   const [isPrincipalAlsoIctTechnician, setIsPrincipalAlsoIctTechnician] = useState(false);
 
   // Form State - Step 2: Business Model
   const [businessModel, setBusinessModel] = useState<BusinessModelType>('yearly');
   const [studentCapacity, setStudentCapacity] = useState<number>(1000);
   const [leaseAmortizationMonths, setLeaseAmortizationMonths] = useState<number>(24);
-  const [leaseMonthlyAmount, setLeaseMonthlyAmount] = useState<number>(350000);
+  const [leaseMonthlyAmount, _setLeaseMonthlyAmount] = useState<number>(350000);
 
   // Form State - Step 3: 4-Bundle Licensing Model & Sub-Features
   const [selectedBundles, setSelectedBundles] = useState<Record<CurriculumFlowBundleKey, boolean>>({
@@ -175,7 +164,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
     });
   };
 
-  const toggleSubFeature = (featureKey: string) => {
+  const _toggleSubFeature = (featureKey: string) => {
     setInAppFeatureOverrides(prev => ({
       ...prev,
       [featureKey]: !prev[featureKey]
@@ -366,7 +355,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         enabledFeatures: enabledFeatures,
         featureLifecycleStates: Object.fromEntries(
           REUSABLE_FEATURE_IDS.map(fid => [fid, enabledFeatures[fid] ? 'enabled' : 'available'])
-        ) as any,
+        ) as unknown as TenantSchoolApp['featureLifecycleStates'],
         featureConfigurations: Object.fromEntries(
           REUSABLE_FEATURE_IDS.filter(fid => enabledFeatures[fid]).map(fid => [fid, REUSABLE_FEATURE_CATALOG[fid].defaultSettings])
         ),
@@ -1138,7 +1127,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         <div className="px-6 py-4 border-t border-slate-800 bg-slate-950/90 flex items-center justify-between">
           {currentStep > 1 && currentStep < 4 && (
             <button
-              onClick={() => setCurrentStep((prev) => (prev - 1) as any)}
+              onClick={() => setCurrentStep((prev) => (prev - 1) as typeof currentStep)}
               className="px-4 py-2 rounded-xl text-xs text-slate-300 hover:bg-slate-800 flex items-center gap-1.5 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -1165,7 +1154,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     return;
                   }
                   setStepError('');
-                  setCurrentStep((prev) => (prev + 1) as any);
+                  setCurrentStep((prev) => (prev + 1) as typeof currentStep);
                 }}
                 className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-950/50 flex items-center gap-2 transition-all"
               >

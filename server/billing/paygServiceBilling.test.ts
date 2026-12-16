@@ -56,7 +56,7 @@ function createMockPaymentGateway(options?: {
     verifyWebhookSignature() {
       return true;
     },
-    normalizeWebhook(provider, payload: any) {
+    normalizeWebhook(provider, payload: Record<string, unknown>) {
       return {
         provider,
         eventId: String(payload?.eventId || 'evt_mock'),

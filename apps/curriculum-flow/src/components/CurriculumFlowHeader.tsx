@@ -1,17 +1,11 @@
 import React from 'react';
-import { 
-  Bell, 
-  ArrowLeft, 
-  User, 
-  ChevronDown, 
-  ShieldCheck, 
+import {
+  ShieldCheck,
   Server,
-  BookOpen,
-  Calendar,
   Menu,
   ExternalLink
 } from 'lucide-react';
-import { UserProfile, UserRole } from '@/src/types';
+import { UserProfile } from '@/src/types';
 import { MOCK_USERS } from '@/src/data/curriculumFlowData';
 
 interface CurriculumFlowHeaderProps {

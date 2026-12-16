@@ -268,8 +268,8 @@ test('Provisioned school instances enforce Proprietor/ICT-only access, ICT appro
   assert.equal(fleetRes.status, 200);
   const fleetJson = await fleetRes.json();
   assert.ok(Array.isArray(fleetJson.data));
-  assert.ok(fleetJson.data.some((inst: any) => inst.instanceId === greenfieldTenant.id));
-  assert.ok(fleetJson.data.some((inst: any) => inst.instanceId === otherTenant.id));
+  assert.ok(fleetJson.data.some((inst: { instanceId: string }) => inst.instanceId === greenfieldTenant.id));
+  assert.ok(fleetJson.data.some((inst: { instanceId: string }) => inst.instanceId === otherTenant.id));
 
   // Admin homepage-instances scopes tenant proprietor to own tenant, super_admin sees all
   const scopedListRes = await fetch(`${baseUrl}/api/v1/server/homepage-instances`, {

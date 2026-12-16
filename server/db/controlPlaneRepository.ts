@@ -1,6 +1,6 @@
 import type { DatabaseClient, DatabasePool } from './postgres';
 import type { QueryResultRow } from 'pg';
-import { DatabaseFailure, inTransaction } from './postgres';
+import { DatabaseFailure } from './postgres';
 import {
   withControlPlaneTransaction,
   withTenantTransaction,

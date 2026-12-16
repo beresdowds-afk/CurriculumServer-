@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
-import { principal } from '../db/testSupport';
 import { createAuthorizedPrincipal, type RoleGrant } from './authorizedPrincipal';
 import { createAuthorizationMiddleware } from './middleware';
 import { createSchoolAdministrationGuards } from './schoolAdministrationGuards';

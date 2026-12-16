@@ -29,8 +29,7 @@ import type {
   InstructionalTableSpec,
   RevisionExerciseSpec,
   SectionIllustrationSpec,
-  TextbookProvenanceKind,
-  TextbookPublicationStatus
+  TextbookProvenanceKind
 } from './centralTextbookTypes';
 
 export class CentralTextbookError extends Error {
@@ -53,76 +52,76 @@ function toIso(value: unknown): string {
   return String(value ?? '');
 }
 
-function mapTextbookSummary(row: any): CentralTextbookSummary {
+function mapTextbookSummary(row: Record<string, unknown>): CentralTextbookSummary {
   return {
-    id: row.id,
-    frameworkId: row.framework_id,
-    curriculumVersionId: row.curriculum_version_id,
-    educationLevelId: row.education_level_id,
-    subjectId: row.subject_id,
-    classGradeId: row.class_grade_id,
-    classGradeName: row.class_grade_name,
-    subjectName: row.subject_name,
-    publisherId: row.publisher_id || null,
-    publisherName: row.publisher_name || null,
-    title: row.title,
-    subtitle: row.subtitle || null,
-    description: row.description || '',
-    academicYear: row.academic_year || '',
-    currentVersion: row.current_version,
-    publicationStatus: row.publication_status,
-    editorialApprovalStatus: row.editorial_approval_status,
-    approvedBy: row.approved_by || null,
+    id: String(row.id),
+    frameworkId: String(row.framework_id),
+    curriculumVersionId: String(row.curriculum_version_id),
+    educationLevelId: String(row.education_level_id),
+    subjectId: String(row.subject_id),
+    classGradeId: String(row.class_grade_id),
+    classGradeName: String(row.class_grade_name),
+    subjectName: String(row.subject_name),
+    publisherId: row.publisher_id ? String(row.publisher_id) : null,
+    publisherName: row.publisher_name ? String(row.publisher_name) : null,
+    title: String(row.title),
+    subtitle: row.subtitle ? String(row.subtitle) : null,
+    description: row.description ? String(row.description) : '',
+    academicYear: row.academic_year ? String(row.academic_year) : '',
+    currentVersion: String(row.current_version),
+    publicationStatus: String(row.publication_status) as CentralTextbookSummary['publicationStatus'],
+    editorialApprovalStatus: String(row.editorial_approval_status) as CentralTextbookSummary['editorialApprovalStatus'],
+    approvedBy: row.approved_by ? String(row.approved_by) : null,
     approvedAt: row.approved_at ? toIso(row.approved_at) : null,
-    publishedBy: row.published_by || null,
+    publishedBy: row.published_by ? String(row.published_by) : null,
     publishedAt: row.published_at ? toIso(row.published_at) : null,
     withdrawalAt: row.withdrawal_at ? toIso(row.withdrawal_at) : null,
-    supersededByTextbookId: row.superseded_by_textbook_id || null,
-    copyrightHolder: row.copyright_holder,
-    licenseType: row.license_type,
-    licenseMetadata: row.license_metadata || {},
-    provenanceKind: row.provenance_kind,
+    supersededByTextbookId: row.superseded_by_textbook_id ? String(row.superseded_by_textbook_id) : null,
+    copyrightHolder: String(row.copyright_holder),
+    licenseType: String(row.license_type) as CentralTextbookSummary['licenseType'],
+    licenseMetadata: (row.license_metadata && typeof row.license_metadata === 'object' ? row.license_metadata : {}) as Record<string, unknown>,
+    provenanceKind: String(row.provenance_kind) as CentralTextbookSummary['provenanceKind'],
     isVerifiedAuthoritative: Boolean(row.is_verified_authoritative),
-    geminiModel: row.gemini_model || null,
-    promptVersion: row.prompt_version || null,
-    generationConfig: row.generation_config || {},
+    geminiModel: row.gemini_model ? String(row.gemini_model) : null,
+    promptVersion: row.prompt_version ? String(row.prompt_version) : null,
+    generationConfig: (row.generation_config && typeof row.generation_config === 'object' ? row.generation_config : {}) as Record<string, unknown>,
     validationPassed: Boolean(row.validation_passed),
     isTestGeneration: Boolean(row.is_test_generation),
-    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids : [],
+    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids.map(String) : [],
     curriculumChangeReviewRequired: Boolean(row.curriculum_change_review_required),
-    latestQaDecision: row.latest_qa_decision || null,
+    latestQaDecision: (row.latest_qa_decision ? String(row.latest_qa_decision) : null) as CentralTextbookSummary['latestQaDecision'],
     latestQaScore: row.latest_qa_score !== null && row.latest_qa_score !== undefined ? Number(row.latest_qa_score) : null,
-    createdBy: row.created_by,
+    createdBy: String(row.created_by),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
   };
 }
 
-function mapGenerationJob(row: any): CentralTextbookGenerationJob {
+function mapGenerationJob(row: Record<string, unknown>): CentralTextbookGenerationJob {
   return {
-    id: row.id,
-    textbookId: row.textbook_id || null,
-    curriculumVersionId: row.curriculum_version_id,
-    subjectId: row.subject_id,
-    classGradeName: row.class_grade_name,
-    jobType: row.job_type,
-    status: row.status,
+    id: String(row.id),
+    textbookId: row.textbook_id ? String(row.textbook_id) : null,
+    curriculumVersionId: String(row.curriculum_version_id),
+    subjectId: String(row.subject_id),
+    classGradeName: String(row.class_grade_name),
+    jobType: String(row.job_type) as CentralTextbookGenerationJob['jobType'],
+    status: String(row.status) as CentralTextbookGenerationJob['status'],
     progressPercent: Number(row.progress_percent ?? 0),
-    currentStep: row.current_step || '',
+    currentStep: row.current_step ? String(row.current_step) : '',
     attemptCount: Number(row.attempt_count ?? 0),
     maxAttempts: Number(row.max_attempts ?? 3),
-    lastError: row.last_error || null,
-    idempotencyKey: row.idempotency_key || null,
-    geminiModel: row.gemini_model || null,
-    promptVersion: row.prompt_version || null,
-    generationConfig: row.generation_config || {},
-    validationReportId: row.validation_report_id || null,
+    lastError: row.last_error ? String(row.last_error) : null,
+    idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : null,
+    geminiModel: row.gemini_model ? String(row.gemini_model) : null,
+    promptVersion: row.prompt_version ? String(row.prompt_version) : null,
+    generationConfig: (row.generation_config && typeof row.generation_config === 'object' ? row.generation_config : {}) as Record<string, unknown>,
+    validationReportId: row.validation_report_id ? String(row.validation_report_id) : null,
     isTestGeneration: Boolean(row.is_test_generation),
-    resolvedContextId: row.resolved_context_id || null,
-    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids : [],
-    payload: row.payload || {},
-    checkpointData: row.checkpoint_data || {},
-    initiatedBy: row.initiated_by,
+    resolvedContextId: row.resolved_context_id ? String(row.resolved_context_id) : null,
+    policyVersionIds: Array.isArray(row.policy_version_ids) ? row.policy_version_ids.map(String) : [],
+    payload: (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>,
+    checkpointData: (row.checkpoint_data && typeof row.checkpoint_data === 'object' ? row.checkpoint_data : {}) as Record<string, unknown>,
+    initiatedBy: String(row.initiated_by),
     startedAt: row.started_at ? toIso(row.started_at) : null,
     completedAt: row.completed_at ? toIso(row.completed_at) : null,
     createdAt: toIso(row.created_at),
@@ -130,19 +129,19 @@ function mapGenerationJob(row: any): CentralTextbookGenerationJob {
   };
 }
 
-function mapCoverageManifest(row: any): CentralTextbookCoverageManifest {
+function mapCoverageManifest(row: Record<string, unknown>): CentralTextbookCoverageManifest {
   return {
-    textbookId: row.textbook_id,
-    curriculumVersionId: row.curriculum_version_id,
-    subjectId: row.subject_id,
-    classGradeName: row.class_grade_name,
+    textbookId: String(row.textbook_id),
+    curriculumVersionId: String(row.curriculum_version_id),
+    subjectId: String(row.subject_id),
+    classGradeName: String(row.class_grade_name),
     totalRequiredTopics: Number(row.total_required_topics ?? 0),
     topicsIncludedInOutline: Number(row.topics_included_in_outline ?? 0),
     topicsCoveredBySections: Number(row.topics_covered_by_sections ?? 0),
     totalLearningObjectives: Number(row.total_learning_objectives ?? 0),
     objectivesMappedToContent: Number(row.objectives_mapped_to_content ?? 0),
     coveragePercentage: Number(row.coverage_percentage ?? 0),
-    missingRequirements: row.missing_requirements || [],
+    missingRequirements: Array.isArray(row.missing_requirements) ? (row.missing_requirements as CentralTextbookCoverageManifest['missingRequirements']) : [],
     sectionsAwaitingReview: Number(row.sections_awaiting_review ?? 0),
     approvedContentCount: Number(row.approved_content_count ?? 0),
     rejectedContentCount: Number(row.rejected_content_count ?? 0),
@@ -281,7 +280,7 @@ export class CentralTextbookRepository {
         [textbookId]
       );
 
-      const blocksBySec = new Map<string, any[]>();
+      const blocksBySec = new Map<string, CentralTextbookSectionRecord['contentBlocks']>();
       for (const b of blkRes.rows) {
         const list = blocksBySec.get(b.section_id) || [];
         list.push({

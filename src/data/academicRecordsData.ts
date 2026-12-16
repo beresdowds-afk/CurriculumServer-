@@ -8,10 +8,9 @@ import {
   ClassGroup,
   Student,
   Term,
-  RLSPermissionEvaluation,
-  RLSPolicyRule
+  RLSPermissionEvaluation
 } from '../types';
-import { INITIAL_CLASS_GROUPS, INITIAL_STUDENTS, INITIAL_TEACHERS } from './schoolManagementData';
+import { INITIAL_CLASS_GROUPS, INITIAL_STUDENTS } from './schoolManagementData';
 
 // -------------------------------------------------------------
 // NERDC / WAEC STANDARD GRADING SCALE

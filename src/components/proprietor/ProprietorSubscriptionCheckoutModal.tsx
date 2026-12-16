@@ -106,9 +106,9 @@ export const ProprietorSubscriptionCheckoutModal: React.FC<ProprietorSubscriptio
       } else {
         setServerNotice('Server recorded payment initiation request. Awaiting verified provider webhook settlement.');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setServerError(
-        err?.message ||
+        (err instanceof Error ? err.message : String(err)) ||
           'Live payment execution is disabled. Settlement requires backend PSP activation and verified webhook confirmation.'
       );
     } finally {
@@ -243,7 +243,7 @@ export const ProprietorSubscriptionCheckoutModal: React.FC<ProprietorSubscriptio
                 <button
                   key={rail.id}
                   type="button"
-                  onClick={() => setPaymentChannel(rail.id as any)}
+                  onClick={() => setPaymentChannel(rail.id as typeof paymentChannel)}
                   className={`px-3 py-2.5 rounded-xl border text-left font-semibold transition-colors ${
                     paymentChannel === rail.id
                       ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'

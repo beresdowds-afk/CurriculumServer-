@@ -69,7 +69,7 @@ export class AiAdvisorAndAdminService {
   ): Promise<SchoolAiConfiguration> {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.school_ai_configurations
          WHERE tenant_id = $1 AND application_instance_id = $2`,
         [principal.tenantId, applicationInstanceId]
@@ -95,15 +95,15 @@ export class AiAdvisorAndAdminService {
         tenantId: String(row.tenant_id),
         applicationInstanceId: String(row.application_instance_id),
         schoolId: String(row.school_id),
-        curriculumStandard: row.curriculum_standard,
-        defaultModelTier: row.default_model_tier,
+        curriculumStandard: String(row.curriculum_standard) as SchoolAiConfiguration['curriculumStandard'],
+        defaultModelTier: String(row.default_model_tier) as SchoolAiConfiguration['defaultModelTier'],
         monthlyTokenBudget: Number(row.monthly_token_budget),
         softCapPercent: Number(row.soft_cap_percent),
         requireTeacherReviewForLessonDrafts: Boolean(row.require_teacher_review_for_lesson_drafts),
         enableStudentPolicyTutor: Boolean(row.enable_student_policy_tutor),
         requireParentConsentForMinorTutoring: Boolean(row.require_parent_consent_for_minor_tutoring),
         allowedCapabilities: Array.isArray(row.allowed_capabilities) ? row.allowed_capabilities.map(String) : [],
-        updatedAt: new Date(row.updated_at).toISOString()
+        updatedAt: new Date(String(row.updated_at)).toISOString()
       };
     });
   }
@@ -127,7 +127,7 @@ export class AiAdvisorAndAdminService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.school_ai_configurations (
            tenant_id, application_instance_id, school_id,
            curriculum_standard, default_model_tier, monthly_token_budget, soft_cap_percent,
@@ -164,15 +164,15 @@ export class AiAdvisorAndAdminService {
         tenantId: String(row.tenant_id),
         applicationInstanceId: String(row.application_instance_id),
         schoolId: String(row.school_id),
-        curriculumStandard: row.curriculum_standard,
-        defaultModelTier: row.default_model_tier,
+        curriculumStandard: String(row.curriculum_standard) as SchoolAiConfiguration['curriculumStandard'],
+        defaultModelTier: String(row.default_model_tier) as SchoolAiConfiguration['defaultModelTier'],
         monthlyTokenBudget: Number(row.monthly_token_budget),
         softCapPercent: Number(row.soft_cap_percent),
         requireTeacherReviewForLessonDrafts: Boolean(row.require_teacher_review_for_lesson_drafts),
         enableStudentPolicyTutor: Boolean(row.enable_student_policy_tutor),
         requireParentConsentForMinorTutoring: Boolean(row.require_parent_consent_for_minor_tutoring),
         allowedCapabilities: Array.isArray(row.allowed_capabilities) ? row.allowed_capabilities.map(String) : [],
-        updatedAt: new Date(row.updated_at).toISOString()
+        updatedAt: new Date(String(row.updated_at)).toISOString()
       };
     });
   }
@@ -317,7 +317,7 @@ export class AiAdvisorAndAdminService {
 
   async getPlatformProviderConfig(principal: VerifiedTenantPrincipal): Promise<PlatformAiProviderConfig> {
     return withControlPlaneTransaction(this.pool, principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.ai_platform_provider_configs WHERE provider_id = 'GOOGLE_GEMINI'`
       );
       const authMode = resolveGeminiAuthMode();
@@ -352,7 +352,7 @@ export class AiAdvisorAndAdminService {
         estimatedCostPer1kInputUsd: Number(row.estimated_cost_per_1k_input_usd),
         estimatedCostPer1kOutputUsd: Number(row.estimated_cost_per_1k_output_usd),
         runtimeAuthMode: authMode,
-        updatedAt: new Date(row.updated_at).toISOString()
+        updatedAt: new Date(String(row.updated_at)).toISOString()
       };
     });
   }
@@ -391,7 +391,7 @@ export class AiAdvisorAndAdminService {
 
   async getPlatformAiUsageAnalytics(principal: VerifiedTenantPrincipal) {
     return withControlPlaneTransaction(this.pool, principal, async client => {
-      const summary = await client.query<Record<string, any>>(
+      const summary = await client.query<Record<string, unknown>>(
         `SELECT
            COUNT(*)::text AS total_requests,
            COUNT(*) FILTER (WHERE status = 'succeeded')::text AS succeeded_requests,
@@ -402,7 +402,7 @@ export class AiAdvisorAndAdminService {
            ROUND(COALESCE(AVG(latency_ms), 0), 2)::text AS avg_latency_ms
          FROM production.ai_gateway_requests`
       );
-      const failures = await client.query<Record<string, any>>(
+      const failures = await client.query<Record<string, unknown>>(
         `SELECT id, tenant_id, application_id, capability, error_code, error_message, created_at
          FROM production.ai_gateway_requests
          WHERE status <> 'succeeded'

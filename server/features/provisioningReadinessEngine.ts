@@ -227,7 +227,7 @@ export async function evaluateAuthoritativeFeatureReadiness(
   const root = options.workspaceRoot || process.cwd();
   const env = options.env || process.env;
   const environment = options.environment || (env.NODE_ENV === 'production' ? 'production' : 'ci');
-  const template: ProvisionableFeatureTemplate | undefined = getRemediatedFeatureTemplate(featureId);
+  const template: ProvisionableFeatureTemplate<unknown> | undefined = getRemediatedFeatureTemplate(featureId);
   const registryEntry = INITIAL_REGISTERED_FEATURES.find(f => f.featureId === featureId);
 
   if (!template && !registryEntry) {
@@ -902,7 +902,7 @@ export async function evaluateSevenFeatureReadiness(
   // 2. Template check
   const defaultVal = tpl.validateConfiguration(tpl.defaultSettings);
   const secretRejection = tpl.validateConfiguration({
-    ...tpl.defaultSettings,
+    ...(tpl.defaultSettings as Record<string, unknown>),
     apiKey: 'AIzaSyFakeSecretMustBeRejected0000'
   });
   const templateReady = tpl.status === 'published' && tpl.provisionable && defaultVal.valid && !secretRejection.valid;
@@ -935,7 +935,7 @@ export async function evaluateSevenFeatureReadiness(
 
   // 4. Dependency graph check
   const depGraph = resolveSevenFeatureDependencyGraph([featureId], {
-    featureSettings: { [featureId]: tpl.defaultSettings }
+    featureSettings: { [featureId]: tpl.defaultSettings as Record<string, unknown> }
   });
   const dependenciesReady = depGraph.valid;
   if (!dependenciesReady) {

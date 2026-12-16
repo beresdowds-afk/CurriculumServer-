@@ -3,8 +3,7 @@ import {
   UserAuthAccount,
   IAMSecurityPolicy,
   IAMSecurityAuditLog,
-  IAMPermissionMatrix,
-  SystemAdminRoleType
+  IAMPermissionMatrix
 } from '../types';
 
 // Standard base permissions template

@@ -23,7 +23,7 @@ import { unifiedApiClient } from '../services/unifiedApiClient';
 
 interface AcademicCalendarTabProps {
   currentUser?: UserProfile;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
@@ -63,8 +63,9 @@ export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
         if (prev && data.some(s => s.id === prev)) return prev;
         return (data.find(s => s.is_current) || data[0])?.id || '';
       });
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load school academic sessions and terms.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load school academic sessions and terms.');
     } finally {
       setLoading(false);
     }
@@ -107,8 +108,9 @@ export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
       setSelectedSessionId(created.id);
       setNotice(`Academic session "${created.display_name}" created in PostgreSQL.`);
       await loadSessions();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to create academic session.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to create academic session.');
     }
   };
 
@@ -119,8 +121,9 @@ export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
       const updated = await unifiedApiClient.activateAcademicSession(sessionId);
       setNotice(`Academic session "${updated.display_name}" is now active.`);
       await loadSessions();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to activate academic session.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to activate academic session.');
     }
   };
 
@@ -151,8 +154,9 @@ export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
       setIsTermModalOpen(false);
       setNotice(`Academic term "${created.name}" added.`);
       await loadSessions();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to create academic term.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to create academic term.');
     }
   };
 
@@ -163,8 +167,9 @@ export const AcademicCalendarTab: React.FC<AcademicCalendarTabProps> = () => {
       const updated = await unifiedApiClient.activateAcademicTerm(termId);
       setNotice(`Academic term "${updated.name}" activated.`);
       await loadSessions();
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to activate academic term.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to activate academic term.');
     }
   };
 

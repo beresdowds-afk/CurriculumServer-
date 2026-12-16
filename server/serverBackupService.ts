@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { lazySingleton } from './lazySingleton';
-import crypto from 'crypto';
 import { TenantBackupSnapshot, TenantSchoolApp } from '../src/types';
 import { defaultBackupStorageProvider, IBackupStorageProvider } from './serverBackupStorage';
 import { BackupPackagingEngine, TenantBackupPayload } from './serverPackagingEngine';
@@ -275,9 +274,9 @@ export class ServerBackupService {
       });
 
       return snapshot;
-    } catch (err: any) {
+    } catch (err: unknown) {
       job.status = 'FAILED';
-      job.error = err.message;
+      job.error = (err instanceof Error ? err.message : String(err));
       job.completedAt = new Date().toISOString();
       this.saveJobs(allJobs);
 
@@ -291,7 +290,7 @@ export class ServerBackupService {
         result: 'FAILED',
         ipAddress,
         deviceMetadata: 'Disaster Recovery Engine',
-        details: `Backup execution failed: ${err.message}`
+        details: `Backup execution failed: ${(err instanceof Error ? err.message : String(err))}`
       });
 
       throw err;

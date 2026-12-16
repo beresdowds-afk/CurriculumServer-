@@ -12,7 +12,7 @@ import {
 
 export const GCPProvisioningOrchestrationConsole: React.FC = () => {
   const [jobs, setJobs] = useState<ProvisioningJob[]>(gcpProvisioningClient.getJobs());
-  const [resources, setResources] = useState<ProvisioningResourceRecord[]>(gcpProvisioningClient.getResources());
+  const [resources, _setResources] = useState<ProvisioningResourceRecord[]>(gcpProvisioningClient.getResources());
   const [activeTab, setActiveTab] = useState<'jobs' | 'inventory'>('jobs');
   const [inventoryError, setInventoryError] = useState<string | null>(null);
 

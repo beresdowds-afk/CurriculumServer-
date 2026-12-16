@@ -5,16 +5,12 @@ import {
   ClassGrade 
 } from '../types';
 import { aiGatewayClient } from '../services/aiGatewayClient';
-import { 
-  Sparkles, 
-  ArrowRight, 
-  CheckCircle2, 
-  AlertTriangle, 
-  FileText, 
-  RefreshCw, 
-  Layers, 
-  ShieldCheck, 
-  HelpCircle,
+import {
+  Sparkles,
+  ArrowRight,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
   TrendingDown,
   BookOpen
 } from 'lucide-react';
@@ -29,7 +25,7 @@ interface AdaptiveRemedialTabProps {
 }
 
 export const AdaptiveRemedialTab: React.FC<AdaptiveRemedialTabProps> = ({
-  currentUser = MOCK_USERS[0],
+  currentUser: _currentUser = MOCK_USERS[0],
   remedials = MOCK_REMEDIALS,
   onAddRemedial = (_unit: AdaptiveRemedialUnit) => {},
   onScheduleRemedialToTimetable = (_id: string) => {}
@@ -60,7 +56,7 @@ export const AdaptiveRemedialTab: React.FC<AdaptiveRemedialTabProps> = ({
   const [genGrade, setGenGrade] = useState<ClassGrade>('SS 2');
   const [genTopic, setGenTopic] = useState('Algebraic Processes: Quadratic Equations');
   const [genComment, setGenComment] = useState('Students struggled with factorising quadratic equations when leading coefficient a > 1.');
-  const [genUnderstanding, setGenUnderstanding] = useState('Poor (45% Class Mastery)');
+  const [genUnderstanding, _setGenUnderstanding] = useState('Poor (45% Class Mastery)');
 
   const activeRemedial = safeRemedials.find(r => r.id === activeRemedialId) || safeRemedials[0] || fallback;
 
@@ -69,7 +65,16 @@ export const AdaptiveRemedialTab: React.FC<AdaptiveRemedialTabProps> = ({
     setIsGenerating(true);
 
     try {
-      const result = await aiGatewayClient.generateAssessment<any>({
+      const result = await aiGatewayClient.generateAssessment<{
+        topicTitle?: string;
+        weaknessIdentified?: string;
+        masteryScoreEstimate?: number;
+        remedialObjectives?: string[];
+        remedialStrategies?: string[];
+        simplifiedExplanation?: string;
+        scaffoldedPracticeExercises?: AdaptiveRemedialUnit['scaffoldedPracticeExercises'];
+        reassessmentQuestions?: AdaptiveRemedialUnit['reassessmentQuestions'];
+      }>({
         applicationId: 'CURRICULUM_FLOW',
         capability: 'ASSESSMENT_SUPPORT',
         taskType: 'adaptive_remedial',

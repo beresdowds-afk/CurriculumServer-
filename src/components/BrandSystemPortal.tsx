@@ -6,42 +6,31 @@ import {
   CurriculumFlowLogo,
   CurriculumFlowIcon,
   PoweredByCurriculumFlowPill,
-  BrandAppIconSquircle,
-  BRAND_COLORS
+  BrandAppIconSquircle
 } from './brand/BrandAssets';
-import { 
-  Download, 
-  Copy, 
-  Check, 
-  Sparkles, 
-  Layers, 
-  ShieldCheck, 
-  Globe, 
-  Server, 
-  Building2, 
-  BookOpen, 
-  ExternalLink,
-  Code,
-  Palette,
-  Eye,
-  Sliders,
-  CheckCircle2,
-  FileText
+import {
+  Copy,
+  Check,
+  Sparkles,
+  Layers,
+  Server,
+  BookOpen,
+  Eye
 } from 'lucide-react';
 import { SchoolBrandProfile } from '../types';
 
 interface BrandSystemPortalProps {
   brandProfile?: SchoolBrandProfile;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export const BrandSystemPortal: React.FC<BrandSystemPortalProps> = ({
-  brandProfile,
-  onNavigateTab
+  brandProfile: _brandProfile,
+  onNavigateTab: _onNavigateTab
 }) => {
   const [activeBrandTab, setActiveBrandTab] = useState<'both' | 'server' | 'flow'>('both');
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
-  const [copiedCodeSnippet, setCopiedCodeSnippet] = useState<string | null>(null);
+  const [_copiedCodeSnippet, setCopiedCodeSnippet] = useState<string | null>(null);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -91,7 +80,7 @@ export const BrandSystemPortal: React.FC<BrandSystemPortalProps> = ({
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveBrandTab(tab.id as any)}
+                  onClick={() => setActiveBrandTab(tab.id as typeof activeBrandTab)}
                   className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
                     isActive
                       ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'

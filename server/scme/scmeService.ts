@@ -1739,7 +1739,7 @@ export class ScmeService {
       actor: input.actor,
       actorId: input.actor,
       actorRole: input.actorRole,
-      action: input.action as any,
+      action: input.action as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
       target: input.target,
       result: input.outcome === 'SUCCESS' ? 'SUCCESS' : input.outcome === 'BLOCKED' ? 'BLOCKED' : 'FAILED',
       outcome: input.outcome,
@@ -3380,7 +3380,8 @@ export class ScmeService {
           );
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string; message?: string };
       newVersion.status = 'rolled_back';
       if (cred.storageBackend === 'google_secret_manager') {
         try {
@@ -3405,8 +3406,8 @@ export class ScmeService {
         completedAt: new Date().toISOString(),
         previousVersionId: currentActive?.id || null,
         targetVersionId: newVersion.id,
-        errorCode: err?.code || 'SCME_ROTATION_FAILED_ROLLED_BACK',
-        summary: `Rotation rolled back safely; prior active version ${currentActive?.versionNumber ?? 'none'} preserved. Reason: ${err?.message || 'validation_failed'}`
+        errorCode: errObj?.code || 'SCME_ROTATION_FAILED_ROLLED_BACK',
+        summary: `Rotation rolled back safely; prior active version ${currentActive?.versionNumber ?? 'none'} preserved. Reason: ${(err instanceof Error ? err.message : errObj.message) || 'validation_failed'}`
       };
       versions.push(newVersion);
       cred.status = prevStatus;

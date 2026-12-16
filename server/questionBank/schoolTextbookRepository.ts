@@ -82,51 +82,51 @@ function sanitizeChapters(raw: unknown): SchoolOwnedTextbookChapterDto[] {
   return chapters;
 }
 
-function mapTextbook(row: Record<string, any>): SchoolOwnedTextbookDto {
+function mapTextbook(row: Record<string, unknown>): SchoolOwnedTextbookDto {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    title: row.title,
-    authorOrPublisher: row.author_or_publisher,
-    subjectReferenceId: row.subject_reference_id,
-    classGradeName: row.class_grade_name,
-    curriculumVersionId: row.curriculum_version_id || 'NERDC-9YEAR-BASIC-2024',
-    edition: row.edition || null,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    title: String(row.title),
+    authorOrPublisher: String(row.author_or_publisher),
+    subjectReferenceId: String(row.subject_reference_id),
+    classGradeName: String(row.class_grade_name),
+    curriculumVersionId: row.curriculum_version_id ? String(row.curriculum_version_id) : 'NERDC-9YEAR-BASIC-2024',
+    edition: row.edition ? String(row.edition) : null,
     publicationYear: row.publication_year !== null && row.publication_year !== undefined ? Number(row.publication_year) : null,
-    materialKind: row.material_kind || 'textbook',
-    chapterStructure: Array.isArray(row.chapter_structure) ? row.chapter_structure : [],
-    storageObjectId: row.storage_object_id || null,
-    fileName: row.file_name || null,
-    mimeType: row.mime_type || null,
+    materialKind: (row.material_kind ? String(row.material_kind) : 'textbook') as SchoolOwnedTextbookDto['materialKind'],
+    chapterStructure: Array.isArray(row.chapter_structure) ? (row.chapter_structure as SchoolOwnedTextbookDto['chapterStructure']) : [],
+    storageObjectId: row.storage_object_id ? String(row.storage_object_id) : null,
+    fileName: row.file_name ? String(row.file_name) : null,
+    mimeType: row.mime_type ? String(row.mime_type) : null,
     fileSizeBytes: row.file_size_bytes !== null && row.file_size_bytes !== undefined ? Number(row.file_size_bytes) : null,
-    fileSha256: row.file_sha256 || null,
-    uploadedBy: row.uploaded_by,
-    approvalStatus: row.approval_status,
-    approvedBy: row.approved_by || null,
+    fileSha256: row.file_sha256 ? String(row.file_sha256) : null,
+    uploadedBy: String(row.uploaded_by),
+    approvalStatus: String(row.approval_status) as SchoolOwnedTextbookDto['approvalStatus'],
+    approvedBy: row.approved_by ? String(row.approved_by) : null,
     approvedAt: row.approved_at ? toIso(row.approved_at) : null,
-    approvalNotes: row.approval_notes || null,
+    approvalNotes: row.approval_notes ? String(row.approval_notes) : null,
     currentVersion: Number(row.current_version ?? 1),
-    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+    metadata: (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<string, unknown>,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
   };
 }
 
-function mapVersion(row: Record<string, any>): SchoolOwnedTextbookVersionDto {
+function mapVersion(row: Record<string, unknown>): SchoolOwnedTextbookVersionDto {
   return {
-    id: row.id,
-    textbookId: row.textbook_id,
+    id: String(row.id),
+    textbookId: String(row.textbook_id),
     versionNumber: Number(row.version_number ?? 1),
-    title: row.title,
-    edition: row.edition || null,
-    chapterStructure: Array.isArray(row.chapter_structure) ? row.chapter_structure : [],
-    storageObjectId: row.storage_object_id || null,
-    fileName: row.file_name || null,
+    title: String(row.title),
+    edition: row.edition ? String(row.edition) : null,
+    chapterStructure: Array.isArray(row.chapter_structure) ? (row.chapter_structure as SchoolOwnedTextbookVersionDto['chapterStructure']) : [],
+    storageObjectId: row.storage_object_id ? String(row.storage_object_id) : null,
+    fileName: row.file_name ? String(row.file_name) : null,
     fileSizeBytes: row.file_size_bytes !== null && row.file_size_bytes !== undefined ? Number(row.file_size_bytes) : null,
-    fileSha256: row.file_sha256 || null,
-    changeSummary: row.change_summary,
-    updatedBy: row.updated_by,
+    fileSha256: row.file_sha256 ? String(row.file_sha256) : null,
+    changeSummary: String(row.change_summary),
+    updatedBy: String(row.updated_by),
     createdAt: toIso(row.created_at)
   };
 }
@@ -182,7 +182,7 @@ export class SchoolTextbookRepository {
 
     const cfgRes = await client.query<{
       storage_arrangement: string;
-      managed_storage_entitlement: Record<string, any>;
+      managed_storage_entitlement: Record<string, unknown>;
       storage_cost_approved_at: string | null;
     }>(
       `SELECT storage_arrangement, managed_storage_entitlement, storage_cost_approved_at

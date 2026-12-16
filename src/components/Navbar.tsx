@@ -6,14 +6,14 @@ import {
   TenantSchoolApp,
   PlatformViewMode
 } from '../types';
-import { 
-  BookOpen, 
-  ShieldCheck, 
-  Sparkles, 
-  UserCheck, 
-  Layers, 
-  Lock, 
-  CheckCircle2, 
+import {
+  BookOpen,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  Layers,
+  Lock,
+  CheckCircle2,
   FileCheck2,
   CalendarCheck2,
   Activity,
@@ -34,15 +34,10 @@ import {
   Server,
   KeyRound,
   Plus,
-  ArrowRightLeft,
-  ChevronDown,
   Globe,
-  Radio,
-  ExternalLink,
-  Cpu,
   Boxes
 } from 'lucide-react';
-import { CurriculumServerIcon, CurriculumFlowIcon } from './brand/BrandAssets';
+import { CurriculumServerIcon } from './brand/BrandAssets';
 import { PwaSyncIndicator } from './PwaSyncIndicator';
 
 export type MainTabType = 
@@ -126,8 +121,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAdvisorModal,
   onOpenInstallModal,
   onOpenAuthModal,
-  pendingApprovalsCount,
-  pendingRemedialsCount,
+  pendingApprovalsCount: _pendingApprovalsCount,
+  pendingRemedialsCount: _pendingRemedialsCount,
   brandProfile,
   onToggleDrawer,
   isDrawerCollapsed,

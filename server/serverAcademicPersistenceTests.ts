@@ -1,5 +1,5 @@
 import { serverAcademicEngine, ServerAcademicPersistenceEngine } from './serverAcademicPersistence';
-import { Textbook, QuestionItem, GenerationJob } from '../src/types/textbookAndQuestionBank';
+import { Textbook, QuestionItem } from '../src/types/textbookAndQuestionBank';
 
 export interface AcademicTestResult {
   testId: string;
@@ -50,8 +50,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Successfully persisted and reloaded textbook from disk after simulated restart.' : 'Failed to reload textbook.',
       evidence: `Loaded ID: ${loaded?.id}, Title: ${loaded?.title}, Chapters: ${loaded?.chapters?.length}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-01', name: 'Textbook Persistence After Restart', category: 'persistence', passed: false, details: err.message, evidence: 'Exception thrown' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-01', name: 'Textbook Persistence After Restart', category: 'persistence', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception thrown' });
   }
 
   // Test 2: Question-bank persistence after restart
@@ -92,8 +92,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Question successfully persisted and reloaded.' : 'Question failed to persist.',
       evidence: `Question ID: ${reloaded?.id}, Provenance: ${reloaded?.sourceType}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-02', name: 'Question-Bank Persistence After Restart', category: 'persistence', passed: false, details: err.message, evidence: 'Exception thrown' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-02', name: 'Question-Bank Persistence After Restart', category: 'persistence', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception thrown' });
   }
 
   // Test 3: Assessment persistence
@@ -108,8 +108,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Textbook chapters and sections persisted durably.' : 'Failed persistence check.',
       evidence: `Chapters count: ${testTb?.chapters?.length}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-03', name: 'Assessment & Textbook Chapter Persistence', category: 'persistence', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-03', name: 'Assessment & Textbook Chapter Persistence', category: 'persistence', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 4: Job recovery after interruption
@@ -118,29 +118,29 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
     serverAcademicEngine.updateJobProgress(job.id, 40, 'chapter_1_generated', 'running');
     
     // Simulate restart/recovery check
-    const recovered = serverAcademicEngine.getJob(job.id);
-    const passed = Boolean(recovered && (recovered as any).checkpoints?.includes('chapter_1_generated'));
+    const recovered = serverAcademicEngine.getJob(job.id) as ({ id?: string; status?: string; checkpoints?: string[]; resultId?: string } | undefined);
+    const passed = Boolean(recovered && recovered.checkpoints?.includes('chapter_1_generated'));
     results.push({
       testId: 'TEST-ACADEMIC-04',
       name: 'Job Recovery After Interruption',
       category: 'jobs',
       passed,
       details: passed ? 'Interrupted job recovered with complete progress checkpoints intact.' : 'Job state lost.',
-      evidence: `Job ID: ${recovered?.id}, Status: ${recovered?.status}, Checkpoints: ${(recovered as any)?.checkpoints?.join(', ')}`
+      evidence: `Job ID: ${recovered?.id}, Status: ${recovered?.status}, Checkpoints: ${recovered?.checkpoints?.join(', ')}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-04', name: 'Job Recovery After Interruption', category: 'jobs', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-04', name: 'Job Recovery After Interruption', category: 'jobs', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 5: Retry idempotency
   try {
     const job = serverAcademicEngine.createJob({ type: 'textbook', targetId: 'tb-2', title: 'Chemistry Job' });
     serverAcademicEngine.updateJobProgress(job.id, 100, 'completed', 'completed', 'res-chem-1');
-    const firstResult = (serverAcademicEngine.getJob(job.id) as any)?.resultId;
+    const firstResult = (serverAcademicEngine.getJob(job.id) as { resultId?: string } | undefined)?.resultId;
     
     // Retry execution
     serverAcademicEngine.updateJobProgress(job.id, 100, 'completed', 'completed', 'res-chem-1');
-    const secondResult = (serverAcademicEngine.getJob(job.id) as any)?.resultId;
+    const secondResult = (serverAcademicEngine.getJob(job.id) as { resultId?: string } | undefined)?.resultId;
 
     const passed = firstResult === secondResult;
     results.push({
@@ -151,8 +151,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Job retry maintained idempotent result ID without duplicating resources.' : 'Idempotency violation.',
       evidence: `Result IDs: ${firstResult} vs ${secondResult}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-05', name: 'Retry Idempotency', category: 'jobs', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-05', name: 'Retry Idempotency', category: 'jobs', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 6: Duplicate-generation prevention
@@ -178,8 +178,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Enforced unique chapter sequencing and detected duplication constraint.' : 'Allowed duplicate chapters.',
       evidence: `Existing chapters count: ${initialChaptersCount}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-06', name: 'Duplicate-Generation Prevention', category: 'governance', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-06', name: 'Duplicate-Generation Prevention', category: 'governance', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 7: Curriculum-version preservation
@@ -195,8 +195,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? `Textbook correctly pinned to authoritative curriculum version: ${pinnedVersion}.` : 'Version missing or invalid.',
       evidence: `Pinned version: ${pinnedVersion}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-07', name: 'Curriculum-Version Preservation', category: 'governance', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-07', name: 'Curriculum-Version Preservation', category: 'governance', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 8: Objective-level coverage calculation
@@ -212,8 +212,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? `Calculated objective coverage: ${manifest.coveragePercentage}% based on actual required objective identifiers.` : 'Coverage calculation failed.',
       evidence: `Covered: ${manifest.objectivesMappedToContent} / ${manifest.totalLearningObjectives} (${manifest.coveragePercentage}%)`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-08', name: 'Objective-Level Truthful Coverage Calculation', category: 'coverage', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-08', name: 'Objective-Level Truthful Coverage Calculation', category: 'coverage', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 9: Question provenance
@@ -228,8 +228,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: validProvenance ? 'All questions correctly maintain strict source provenance classification (no AI questions labeled as historical).' : 'Provenance classification violation.',
       evidence: `Sample question sourceType: ${qList[0]?.sourceType}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-09', name: 'Question Provenance Classification', category: 'provenance', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-09', name: 'Question Provenance Classification', category: 'provenance', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 10: Human review enforcement
@@ -253,8 +253,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Human review record successfully enforced and persisted.' : 'Review enforcement failed.',
       evidence: `Reviewer: ${reviewRec.reviewerName} (${reviewRec.reviewerRole})`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-10', name: 'Human Review & Approval Enforcement', category: 'governance', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-10', name: 'Human Review & Approval Enforcement', category: 'governance', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 11: Concurrent entitlement enforcement & usage accounting
@@ -274,8 +274,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? `Usage ledger durably aggregated total AI tokens consumed: ${addedTokens} (delta).` : 'Aggregation mismatch.',
       evidence: `Delta tokens recorded: ${addedTokens}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-11', name: 'Durable Entitlement Usage Accounting', category: 'entitlement', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-11', name: 'Durable Entitlement Usage Accounting', category: 'entitlement', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 12: Tenant isolation
@@ -300,8 +300,8 @@ export async function runAcademicPersistenceTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Tenant usage metrics strictly isolated between Tenant Alpha and Tenant Beta.' : 'Tenant isolation leak.',
       evidence: `Tenant Alpha delta: ${usageA}, Tenant Beta delta: ${usageB}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-ACADEMIC-12', name: 'Tenant Data Isolation & Entitlement Separation', category: 'security', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-ACADEMIC-12', name: 'Tenant Data Isolation & Entitlement Separation', category: 'security', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   const passedCount = results.filter(r => r.passed).length;

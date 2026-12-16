@@ -8,32 +8,18 @@ import {
 } from '../types';
 import { INITIAL_REPORT_CARDS, INITIAL_TRANSCRIPTS } from '../data/reportCardMockData';
 import { ReportCardQrCode } from './ReportCardQrCode';
-import { 
-  Printer, 
-  Download, 
-  QrCode, 
-  Award, 
-  FileText, 
-  GraduationCap, 
-  CheckCircle2, 
-  Search, 
-  SlidersHorizontal,
+import {
+  Printer,
+  Award,
+  GraduationCap,
+  Search,
   Sparkles,
   ShieldCheck,
-  Calendar,
-  Layers,
-  ChevronRight,
-  TrendingUp,
   Eye,
   ZoomIn,
   ZoomOut,
-  Maximize2,
-  CheckSquare,
-  Square,
   Users,
-  Check,
-  Building2,
-  Info
+  Check
 } from 'lucide-react';
 
 interface TerminalReportCardStudioProps {
@@ -365,7 +351,7 @@ export const ReportCardCanvas: React.FC<ReportCardCanvasProps> = ({
 };
 
 export const TerminalReportCardStudio: React.FC<TerminalReportCardStudioProps> = ({
-  currentUser,
+  currentUser: _currentUser,
   brandProfile,
   activeTenant
 }) => {
@@ -388,7 +374,7 @@ export const TerminalReportCardStudio: React.FC<TerminalReportCardStudioProps> =
     INITIAL_REPORT_CARDS.map(r => r.id)
   );
 
-  const printAreaRef = useRef<HTMLDivElement>(null);
+  const _printAreaRef = useRef<HTMLDivElement>(null);
 
   const currentReport = reportCards.find(r => r.id === selectedReportId) || reportCards[0];
   const currentTranscript = transcripts.find(t => t.studentId === currentReport.studentId);

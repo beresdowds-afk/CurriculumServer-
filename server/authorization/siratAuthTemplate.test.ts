@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createSign, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { QueryResult } from 'pg';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import {
   createVerifiedTenantPrincipal,
@@ -94,17 +95,17 @@ interface MockSiratDbState {
   users: Array<{ id: string; email: string; full_name: string; password_hash: string | null; account_status: string }>;
   memberships: Array<{ id: string; tenant_id: string; user_id: string; role: string; status: string; revoked_at: Date | null }>;
   invitations: Array<{ id: string; tenant_id: string; email: string; status: string; expires_at: Date }>;
-  authConfigs: Array<Record<string, any>>;
-  oidcStates: Array<Record<string, any>>;
-  externalIdentities: Array<Record<string, any>>;
-  sessions: Array<Record<string, any>>;
-  refreshTokens: Array<Record<string, any>>;
-  recoveryChallenges: Array<Record<string, any>>;
-  centralIamVerifications: Array<Record<string, any>>;
-  ownershipMirrors: Array<Record<string, any>>;
-  adminInvitations: Array<Record<string, any>>;
-  roleAssignments: Array<Record<string, any>>;
-  customRoles: Array<Record<string, any>>;
+  authConfigs: Array<Record<string, unknown>>;
+  oidcStates: Array<Record<string, unknown>>;
+  externalIdentities: Array<Record<string, unknown>>;
+  sessions: Array<Record<string, unknown>>;
+  refreshTokens: Array<Record<string, unknown>>;
+  recoveryChallenges: Array<Record<string, unknown>>;
+  centralIamVerifications: Array<Record<string, unknown>>;
+  ownershipMirrors: Array<Record<string, unknown>>;
+  adminInvitations: Array<Record<string, unknown>>;
+  roleAssignments: Array<Record<string, unknown>>;
+  customRoles: Array<Record<string, unknown>>;
   guardians: Array<{ id: string; tenant_id: string; school_id: string; user_id: string; status: string; verification_status: string }>;
   students: Array<{ id: string; tenant_id: string; school_id: string; admission_number: string; first_name: string; last_name: string; lifecycle_status: string }>;
   studentGuardians: Array<{ tenant_id: string; school_id: string; guardian_id: string; student_id: string; relationship_type: string; consent_granted: boolean; consent_revoked_at: Date | null }>;
@@ -146,9 +147,8 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
     auditEvents: []
   };
 
-  const client: DatabaseClient = {
-    query: async (text: string, params: unknown[] = []): Promise<any> => {
-      const sql = text.replace(/\s+/g, ' ').trim();
+  const executeSql = async (text: string, params: unknown[] = []): Promise<{ rows: unknown[]; rowCount: number }> => {
+    const sql = text.replace(/\s+/g, ' ').trim();
 
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.startsWith('SELECT set_config(')) {
         return { rows: [], rowCount: 0 };
@@ -288,7 +288,7 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       if (sql.includes('FROM production.oidc_auth_states')) {
         const hash = params[1] as Buffer;
         const row = state.oidcStates.find(
-          s => s.tenant_id === params[0] && Buffer.compare(s.state_hash, hash) === 0
+          s => s.tenant_id === params[0] && Buffer.compare(s.state_hash as Buffer, hash) === 0
         );
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
@@ -369,12 +369,12 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       // school_admin_invitations (first-admin onboarding)
       if (sql.includes('FROM production.school_admin_invitations WHERE token_hash = $1')) {
         const hash = params[0] as Buffer;
-        const row = state.adminInvitations.find(i => Buffer.compare(i.token_hash, hash) === 0);
+        const row = state.adminInvitations.find(i => Buffer.compare(i.token_hash as Buffer, hash) === 0);
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
       if (sql.includes('FROM production.school_admin_invitations WHERE id = $1 AND token_hash = $2')) {
         const hash = params[1] as Buffer;
-        const row = state.adminInvitations.find(i => i.id === params[0] && Buffer.compare(i.token_hash, hash) === 0);
+        const row = state.adminInvitations.find(i => i.id === params[0] && Buffer.compare(i.token_hash as Buffer, hash) === 0);
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
       if (sql.startsWith('UPDATE production.school_admin_invitations SET status = \'accepted\'')) {
@@ -383,9 +383,9 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
           i =>
             i.id === params[0] &&
             i.tenant_id === params[3] &&
-            Buffer.compare(i.token_hash, hash) === 0 &&
+            Buffer.compare(i.token_hash as Buffer, hash) === 0 &&
             i.status === 'pending' &&
-            i.expires_at.getTime() > Date.now()
+            (i.expires_at as Date).getTime() > Date.now()
         );
         if (!row) return { rows: [], rowCount: 0 };
         row.status = 'accepted';
@@ -681,7 +681,7 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       if (sql.includes('FROM production.session_refresh_tokens')) {
         const hash = params[1] as Buffer;
         const row = state.refreshTokens.find(
-          t => t.tenant_id === params[0] && Buffer.compare(t.token_hash, hash) === 0
+          t => t.tenant_id === params[0] && Buffer.compare(t.token_hash as Buffer, hash) === 0
         );
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
@@ -750,9 +750,9 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
             c.tenant_id === params[0] &&
             c.application_instance_id === params[1] &&
             c.cmag_challenge_id === params[2] &&
-            c.email.toLowerCase() === emailLower &&
+            String(c.email).toLowerCase() === emailLower &&
             c.status === 'pending' &&
-            c.expires_at.getTime() > Date.now()
+            (c.expires_at as Date).getTime() > Date.now()
         );
         if (!prc) return { rows: [], rowCount: 0 };
         const ai = state.instances.find(x => x.tenant_id === prc.tenant_id && x.id === prc.application_instance_id)!;
@@ -849,7 +849,7 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
         const matchingGuardians = state.guardians.filter(
           g => g.tenant_id === tenantId && g.school_id === schoolId && g.user_id === userId && g.status === 'active' && g.verification_status === 'verified'
         );
-        const rows: any[] = [];
+        const rows: Array<Record<string, unknown>> = [];
         for (const g of matchingGuardians) {
           for (const sg of state.studentGuardians) {
             if (sg.tenant_id === tenantId && sg.school_id === schoolId && sg.guardian_id === g.id && sg.consent_granted && !sg.consent_revoked_at) {
@@ -874,7 +874,7 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       if (sql.startsWith('SELECT lifecycle_stage FROM production.application_instances')) {
         const inst = state.instances.find(
           i => i.tenant_id === params[0] && i.id === params[1]
-        ) as any;
+        ) as ((typeof state.instances)[number] & { lifecycle_stage?: string }) | undefined;
         return {
           rows: inst ? [{ lifecycle_stage: inst.lifecycle_stage || 'admin_invited' }] : [],
           rowCount: inst ? 1 : 0
@@ -883,7 +883,7 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       if (sql.startsWith('UPDATE production.application_instances SET lifecycle_stage =')) {
         const inst = state.instances.find(
           i => i.tenant_id === params[0] && i.id === params[1]
-        ) as any;
+        ) as ((typeof state.instances)[number] & { lifecycle_stage?: string }) | undefined;
         if (inst) {
           inst.lifecycle_stage = String(params[2]);
         }
@@ -894,6 +894,15 @@ function createMockSiratPool(): { pool: DatabasePool; state: MockSiratDbState } 
       }
 
       throw new Error(`Unhandled mock SIRAT SQL: ${sql}`);
+  };
+
+  const client: DatabaseClient = {
+    query: async <R extends Record<string, unknown> = Record<string, unknown>>(
+      text: string,
+      params: unknown[] = []
+    ): Promise<QueryResult<R>> => {
+      const res = await executeSql(text, params);
+      return { rows: res.rows as R[], rowCount: res.rowCount, command: 'SELECT', oid: 0, fields: [] };
     },
     release: () => {}
   };
@@ -965,7 +974,7 @@ test('SIRAT template registration, mandatory provisioning foundation & verificat
       primaryColor: '#1e3a8a',
       accentColor: '#0f766e',
       api_key: 'leaked'
-    } as any
+    } as unknown as Parameters<typeof validateSiratAuthConfiguration>[0]['branding']
   });
   assert.equal(badConfig.valid, false);
   assert.ok(badConfig.errors.some(e => e.includes('Invalid OIDC redirect URI')));
@@ -1000,7 +1009,7 @@ test('SIRAT template registration, mandatory provisioning foundation & verificat
       schoolName: 'Beacon International College',
       actorSubject: 'superadmin@curriculum-server.test'
     }),
-    (err: any) => err?.code === 'SIRAT_PROVISIONING_VERIFICATION_FAILED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SIRAT_PROVISIONING_VERIFICATION_FAILED'; }
   );
   const beaconCfg = state.authConfigs.find(c => c.tenant_id === TENANT_B);
   assert.equal(beaconCfg?.provisioning_verified, false);
@@ -1042,7 +1051,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       applicationInstanceId: INST_A1,
       redirectUri: 'https://evil.attacker.invalid/steal'
     }),
-    (err: any) => err?.code === 'GOOGLE_REDIRECT_URI_REJECTED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_REDIRECT_URI_REJECTED'; }
   );
 
   // 2. Cryptographic ID token checks: invalid issuer, audience, nonce, expiry, tampered signature rejected
@@ -1064,7 +1073,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       expectedNonce: 'nonce-abc-123',
       jwksLoader: async () => TEST_JWKS
     }),
-    (err: any) => err?.code === 'GOOGLE_ID_TOKEN_INVALID_ISSUER'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_ID_TOKEN_INVALID_ISSUER'; }
   );
   await assert.rejects(
     verifyGoogleOidcIdToken({
@@ -1073,7 +1082,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       expectedNonce: 'nonce-abc-123',
       jwksLoader: async () => TEST_JWKS
     }),
-    (err: any) => err?.code === 'GOOGLE_ID_TOKEN_INVALID_AUDIENCE'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_ID_TOKEN_INVALID_AUDIENCE'; }
   );
   await assert.rejects(
     verifyGoogleOidcIdToken({
@@ -1082,7 +1091,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       expectedNonce: 'nonce-abc-123',
       jwksLoader: async () => TEST_JWKS
     }),
-    (err: any) => err?.code === 'GOOGLE_ID_TOKEN_INVALID_NONCE'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_ID_TOKEN_INVALID_NONCE'; }
   );
   const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
   await assert.rejects(
@@ -1092,7 +1101,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       expectedNonce: 'nonce-abc-123',
       jwksLoader: async () => TEST_JWKS
     }),
-    (err: any) => err?.code === 'GOOGLE_ID_TOKEN_INVALID_SIGNATURE'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_ID_TOKEN_INVALID_SIGNATURE'; }
   );
 
   // 3. Google SSO without explicit account linking is REJECTED even if email matches a principal!
@@ -1111,7 +1120,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       code: 'auth-code-1',
       redirectUri: 'https://alpha.school.edu/auth/google/callback'
     }),
-    (err: any) => err?.code === 'GOOGLE_ACCOUNT_NOT_LINKED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_ACCOUNT_NOT_LINKED'; }
   );
 
   // 4. Explicit verified linking by authenticated USER_1 succeeds
@@ -1143,7 +1152,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       idToken: signRs256Jwt({ ...validClaims, nonce: 'hijack-nonce' }),
       expectedNonce: 'hijack-nonce'
     }),
-    (err: any) => err?.code === 'GOOGLE_IDENTITY_ALREADY_LINKED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_IDENTITY_ALREADY_LINKED'; }
   );
 
   // 6. Now valid Google OIDC callback succeeds and creates instance-bound session + refresh token
@@ -1174,7 +1183,7 @@ test('Google SSO OIDC: RS256 JWKS verification, redirect allowlist, explicit lin
       code: 'auth-code-2',
       redirectUri: 'https://alpha.school.edu/auth/google/callback'
     }),
-    (err: any) => err?.code === 'GOOGLE_OIDC_STATE_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_OIDC_STATE_INVALID'; }
   );
 });
 
@@ -1237,7 +1246,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
       targetEmail: 'stranger@outside.edu',
       privilegedRole: 'principal'
     }),
-    (err: any) => err?.code === 'SCHOOL_RELATIONSHIP_NOT_APPROVED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SCHOOL_RELATIONSHIP_NOT_APPROVED'; }
   );
 
   // 2. Establish independent sessions in School A and School B
@@ -1280,7 +1289,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
   assert.equal(validA.valid, true);
   await assert.rejects(
     service.validateInstanceSessionBinding(principalA, actorA, INST_A2),
-    (err: any) => err?.code === 'CROSS_INSTANCE_SESSION_DENIED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'CROSS_INSTANCE_SESSION_DENIED'; }
   );
 
   // 4. Refresh token cross-instance attempt rejected
@@ -1290,7 +1299,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
       applicationInstanceId: INST_A2,
       refreshToken: sessA.refreshToken
     }),
-    (err: any) => err?.code === 'CROSS_INSTANCE_TOKEN_REJECTED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'CROSS_INSTANCE_TOKEN_REJECTED'; }
   );
 
   // 5. Valid refresh token rotation issues new token; replaying old token revokes entire family & session A
@@ -1308,7 +1317,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
       applicationInstanceId: INST_A1,
       refreshToken: sessA.refreshToken // REPLAY of used token!
     }),
-    (err: any) => err?.code === 'REFRESH_TOKEN_REUSE_DETECTED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'REFRESH_TOKEN_REUSE_DETECTED'; }
   );
 
   // Parent session A is now revoked, AND the rotated replacement token is also revoked!
@@ -1320,7 +1329,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
       applicationInstanceId: INST_A1,
       refreshToken: rotatedA.refreshToken
     }),
-    (err: any) => err?.code === 'REFRESH_TOKEN_REUSE_DETECTED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'REFRESH_TOKEN_REUSE_DETECTED'; }
   );
 
   // School B session remains active and rotatable!
@@ -1341,7 +1350,7 @@ test('Multi-school independence, refresh-token rotation + reuse family revocatio
       applicationInstanceId: INST_B1,
       refreshToken: rotatedB.refreshToken
     }),
-    (err: any) => err?.code === 'SESSION_EXPIRED_OR_REVOKED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SESSION_EXPIRED_OR_REVOKED'; }
   );
 });
 
@@ -1394,7 +1403,7 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
     ipAddress: '10.0.0.10'
   });
   const outbox = cmagState.tenantOutbox.find(o => o.id === reqOtp.outboxId)!;
-  const decrypted = JSON.parse(ServerSecretVault.decrypt(outbox.encrypted_request));
+  const decrypted = JSON.parse(ServerSecretVault.decrypt(String(outbox.encrypted_request)));
   const otpCode = String(decrypted.data.request.message).match(/(\d{6})/)![1];
 
   // Omitting applicationInstanceId on an instance-scoped OTP must fail closed!
@@ -1407,7 +1416,7 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
       purpose: 'login_otp',
       code: otpCode
     }),
-    (err: any) => err?.code === 'CMAG_APPLICATION_SCOPE_MISMATCH'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'CMAG_APPLICATION_SCOPE_MISMATCH'; }
   );
 
   // Wrong purpose must fail closed!
@@ -1421,7 +1430,7 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
       purpose: 'password_recovery',
       code: otpCode
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 
   // Matching tenant + instance + purpose verifies once, then replay is rejected
@@ -1445,7 +1454,7 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
       purpose: 'login_otp',
       code: otpCode
     }),
-    (err: any) => err?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'OTP_CHALLENGE_EXPIRED_OR_INVALID'; }
   );
 
   // Password recovery non-enumerating response for unknown account:
@@ -1471,7 +1480,7 @@ test('CMAG OTP cross-instance / cross-purpose isolation & password recovery sess
       code: '123456',
       newPassword: 'UpdatedPassword#2026'
     }),
-    (err: any) => err?.code === 'RECOVERY_CHALLENGE_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'RECOVERY_CHALLENGE_INVALID'; }
   );
 });
 
@@ -1500,7 +1509,7 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
       password: 'ValidPassword123',
       requestedRole: 'parent'
     }),
-    (err: any) => err?.code === 'SELF_REGISTRATION_DISABLED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SELF_REGISTRATION_DISABLED'; }
   );
 
   // 2. Enable approved_self_registration -> privileged roles STILL unconditionally blocked
@@ -1514,7 +1523,7 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
       password: 'ValidPassword123',
       requestedRole: 'principal'
     }),
-    (err: any) => err?.code === 'PRIVILEGED_SELF_REGISTRATION_FORBIDDEN'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'PRIVILEGED_SELF_REGISTRATION_FORBIDDEN'; }
   );
 
   // Student under minimum self-login age (13) blocked
@@ -1528,7 +1537,7 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
       requestedRole: 'student',
       dateOfBirth: '2020-05-01'
     }),
-    (err: any) => err?.code === 'STUDENT_AGE_POLICY_BLOCKED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'STUDENT_AGE_POLICY_BLOCKED'; }
   );
 
   // Eligible parent self-registration creates invited (pending activation) membership
@@ -1565,7 +1574,7 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
       baseRoleCode: 'principal',
       grantedPermissions: [PERMISSIONS.studentsRead]
     }),
-    (err: any) => err?.code === 'SYSTEM_ROLE_PROTECTED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SYSTEM_ROLE_PROTECTED'; }
   );
   // Cannot grant a permission the actor does not hold (e.g., bursary.refunds.manage)
   await assert.rejects(
@@ -1576,7 +1585,7 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
       baseRoleCode: 'teacher',
       grantedPermissions: [PERMISSIONS.bursaryRefundsManage]
     }),
-    (err: any) => err?.code === 'ROLE_ESCALATION_DENIED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'ROLE_ESCALATION_DENIED'; }
   );
   const customRole = await service.createCustomRole(principal, limitedAdminActor, {
     applicationInstanceId: INST_A1,
@@ -1630,8 +1639,8 @@ test('Controlled enrollment, role escalation prevention, parent ward isolation &
   assert.equal('password' in sanitized, false);
   assert.equal('otpCode' in sanitized, false);
   assert.equal('refreshToken' in sanitized, false);
-  assert.equal((sanitized.nested as any).idToken, undefined);
-  assert.equal((sanitized.nested as any).safeRole, 'principal');
+  assert.equal((sanitized.nested as Record<string, unknown>).idToken, undefined);
+  assert.equal((sanitized.nested as Record<string, unknown>).safeRole, 'principal');
 });
 
 test('Migration 052 Forced RLS & Production Capability Gate registration checks', () => {
@@ -1745,7 +1754,7 @@ test('Email/password instance login, authenticated PKCE Google link/unlink & ant
       email: 'admin@alpha.school.edu',
       password: 'WrongPassword#2026'
     }),
-    (err: any) => err?.code === 'INVALID_CREDENTIALS'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'INVALID_CREDENTIALS'; }
   );
 
   // 3. Disabled email_password method rejected
@@ -1757,7 +1766,7 @@ test('Email/password instance login, authenticated PKCE Google link/unlink & ant
       email: 'admin@alpha.school.edu',
       password: 'StrongSchool#2026'
     }),
-    (err: any) => err?.code === 'AUTH_METHOD_DISABLED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'AUTH_METHOD_DISABLED'; }
   );
   state.authConfigs[0].enabled_methods = ['email_password', 'google_sso'];
 
@@ -1798,7 +1807,7 @@ test('Email/password instance login, authenticated PKCE Google link/unlink & ant
       code: 'pkce-code',
       redirectUri: 'https://alpha.school.edu/auth/google/callback'
     }),
-    (err: any) => err?.code === 'GOOGLE_OIDC_STATE_INVALID'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GOOGLE_OIDC_STATE_INVALID'; }
   );
 
   // Completing on authenticated link endpoint succeeds
@@ -1835,7 +1844,7 @@ test('Email/password instance login, authenticated PKCE Google link/unlink & ant
       applicationInstanceId: INST_A1,
       identityId: randomUUID()
     }),
-    (err: any) => err?.code === 'UNLINK_WOULD_LOCK_OUT_USER'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'UNLINK_WOULD_LOCK_OUT_USER'; }
   );
 });
 
@@ -1925,7 +1934,7 @@ test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT re
       centralOwnershipAssertionToken: `${validAssertion.signed.assertionToken}tampered`,
       schoolInstanceId: SCHOOL_A
     }),
-    (err: any) => err?.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.statusCode === 403; }
   );
 
   // Wrong application instance in assertion rejected
@@ -1953,7 +1962,7 @@ test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT re
       centralOwnershipAssertionToken: wrongInstanceAssertion.signed.assertionToken,
       schoolInstanceId: SCHOOL_A
     }),
-    (err: any) => err?.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.statusCode === 403; }
   );
 
   // Revoked ownership mirror blocks onboarding
@@ -1966,7 +1975,7 @@ test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT re
       centralOwnershipAssertionToken: validAssertion.signed.assertionToken,
       schoolInstanceId: SCHOOL_A
     }),
-    (err: any) => err?.code === 'CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'CENTRAL_IAM_OWNERSHIP_NOT_AUTHORISED'; }
   );
   state.ownershipMirrors[0].activation_state = 'active_verified';
 
@@ -1993,7 +2002,7 @@ test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT re
       applicationInstanceId: INST_A1,
       password: 'FounderSecure#2026'
     }),
-    (err: any) => err?.code === 'INVITATION_INVALID_OR_EXPIRED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'INVITATION_INVALID_OR_EXPIRED'; }
   );
 
   // Central IAM verification with valid signed assertion records attestation and never issues a session
@@ -2035,24 +2044,29 @@ test('Central IAM signed ownership attestation, first-admin onboarding, SIRAT re
 test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh revocation & middleware tampering checks', async () => {
   const platformAdmin = buildPlatformPrincipal('superadmin@curriculum-server.test');
 
+  const ok = <R extends Record<string, unknown>>(rows: unknown[], rowCount = rows.length): QueryResult<R> => ({
+    rows: rows as R[],
+    rowCount,
+    command: 'SELECT',
+    oid: 0,
+    fields: []
+  });
+
   // 1. SchoolProvisioningRepository.activateApplication blocks direct activation when SIRAT is unverified
   const unverifiedGatePool: DatabasePool = {
     connect: async () => ({
-      query: async (text: string) => {
+      query: async <R extends Record<string, unknown> = Record<string, unknown>>(text: string): Promise<QueryResult<R>> => {
         if (text.includes('FROM production.application_instances instance')) {
-          return {
-            rows: [{ tenant_id: TENANT_A, lifecycle_stage: 'configuration_completed', health_check_status: 'verified' }],
-            rowCount: 1
-          } as any;
+          return ok<R>([{ tenant_id: TENANT_A, lifecycle_stage: 'configuration_completed', health_check_status: 'verified' }], 1);
         }
         if (text.includes('FROM production.school_auth_configurations')) {
-          return { rows: [{ provisioning_verified: false, enabled_methods: ['email_password'] }], rowCount: 1 } as any;
+          return ok<R>([{ provisioning_verified: false, enabled_methods: ['email_password'] }], 1);
         }
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       },
       release: () => {}
     }),
-    query: async () => ({ rows: [], rowCount: 0 } as any),
+    query: async <R extends Record<string, unknown> = Record<string, unknown>>(): Promise<QueryResult<R>> => ok<R>([], 0),
     end: async () => {},
     on: () => unverifiedGatePool
   };
@@ -2065,17 +2079,17 @@ test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh 
   const legacyOidcQueries: string[] = [];
   const legacyOidcPool: DatabasePool = {
     connect: async () => ({
-      query: async (text: string) => {
+      query: async <R extends Record<string, unknown> = Record<string, unknown>>(text: string): Promise<QueryResult<R>> => {
         legacyOidcQueries.push(text);
         if (text.includes('FROM production.oidc_auth_states')) {
           // Use real encrypted verifier via Sirat / repo? Here fail before or pass minimal state
-          return { rows: [], rowCount: 0 } as any;
+          return ok<R>([], 0);
         }
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       },
       release: () => {}
     }),
-    query: async () => ({ rows: [], rowCount: 0 } as any),
+    query: async <R extends Record<string, unknown> = Record<string, unknown>>(): Promise<QueryResult<R>> => ok<R>([], 0),
     end: async () => {},
     on: () => legacyOidcPool
   };
@@ -2093,30 +2107,27 @@ test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh 
   const invToken = createInvitationToken();
   const invPool: DatabasePool = {
     connect: async () => ({
-      query: async (text: string) => {
+      query: async <R extends Record<string, unknown> = Record<string, unknown>>(text: string): Promise<QueryResult<R>> => {
         if (text.includes('FROM production.member_invitations')) {
-          return {
-            rows: [{
-              id: randomUUID(),
-              tenant_id: TENANT_A,
-              school_id: SCHOOL_A,
-              application_instance_id: INST_A1,
-              full_name: 'Invited Teacher',
-              email: 'teacher@alpha.school.edu',
-              intended_role_code: 'teacher',
-              staff_id: null,
-              guardian_id: null,
-              status: 'pending',
-              expires_at: new Date(Date.now() + 3600_000)
-            }],
-            rowCount: 1
-          } as any;
+          return ok<R>([{
+            id: randomUUID(),
+            tenant_id: TENANT_A,
+            school_id: SCHOOL_A,
+            application_instance_id: INST_A1,
+            full_name: 'Invited Teacher',
+            email: 'teacher@alpha.school.edu',
+            intended_role_code: 'teacher',
+            staff_id: null,
+            guardian_id: null,
+            status: 'pending',
+            expires_at: new Date(Date.now() + 3600_000)
+          }], 1);
         }
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       },
       release: () => {}
     }),
-    query: async () => ({ rows: [], rowCount: 0 } as any),
+    query: async <R extends Record<string, unknown> = Record<string, unknown>>(): Promise<QueryResult<R>> => ok<R>([], 0),
     end: async () => {},
     on: () => invPool
   };
@@ -2163,25 +2174,32 @@ test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh 
     })
   });
 
-  const runMw = async (middlewareFn: any, reqObj: any) => {
+  const runMw = async (
+    middlewareFn: (req: Parameters<typeof mw.activeMembership>[0], res: Parameters<typeof mw.activeMembership>[1], next: Parameters<typeof mw.activeMembership>[2]) => void,
+    reqObj: Record<string, unknown>
+  ): Promise<{ statusCode: number; body: { code?: string; [key: string]: unknown } | null; nextCalled: boolean }> => {
     let statusCode = 200;
-    let body: any = null;
+    let body: { code?: string; [key: string]: unknown } | null = null;
     let nextCalled = false;
-    const resObj: any = {
+    const resObj = {
       status(code: number) {
         statusCode = code;
         return this;
       },
-      json(payload: any) {
+      json(payload: { code?: string; [key: string]: unknown }) {
         body = payload;
         return this;
       }
     };
     await new Promise<void>(resolvePromise => {
-      middlewareFn(reqObj, resObj, () => {
-        nextCalled = true;
-        resolvePromise();
-      });
+      middlewareFn(
+        reqObj as unknown as Parameters<typeof mw.activeMembership>[0],
+        resObj as unknown as Parameters<typeof mw.activeMembership>[1],
+        () => {
+          nextCalled = true;
+          resolvePromise();
+        }
+      );
       setTimeout(resolvePromise, 20);
     });
     return { statusCode, body, nextCalled };
@@ -2238,13 +2256,19 @@ test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh 
     isConfigured: () => true,
     authorizationMiddleware: mw
   });
-  const startLayer = (router as any).stack.find(
-    (l: any) => l.route?.path === '/schools/auth/google/instance/start'
+  interface RouterLayer {
+    route?: {
+      path?: string;
+      stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> | void }>;
+    };
+  }
+  const startLayer = (router as unknown as { stack: RouterLayer[] }).stack.find(
+    l => l.route?.path === '/schools/auth/google/instance/start'
   );
-  assert.ok(startLayer, 'Public Google SSO start route must be mounted');
+  assert.ok(startLayer?.route, 'Public Google SSO start route must be mounted');
   const handler = startLayer.route.stack[startLayer.route.stack.length - 1].handle;
   let routeStatus = 200;
-  let routeBody: any = null;
+  let routeBody: { code?: string; [key: string]: unknown } | null = null;
   await handler(
     {
       body: { tenantId: TENANT_A, applicationInstanceId: INST_A1, redirectUri: 'https://alpha.school.edu/cb', intent: 'link_account' },
@@ -2253,9 +2277,9 @@ test('Activation gate, legacy OIDC email-only bypass prevention, atomic refresh 
     },
     {
       status(code: number) { routeStatus = code; return this; },
-      json(payload: any) { routeBody = payload; return this; }
+      json(payload: { code?: string; [key: string]: unknown }) { routeBody = payload; return this; }
     }
   );
   assert.equal(routeStatus, 401);
-  assert.equal(routeBody?.code, 'AUTHENTICATION_REQUIRED');
+  assert.equal((routeBody as { code?: string } | null)?.code, 'AUTHENTICATION_REQUIRED');
 });

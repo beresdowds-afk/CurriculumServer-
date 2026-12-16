@@ -11,7 +11,7 @@ import {
 export interface CreateStudentTranscriptRouterOptions {
   getPool: () => DatabasePool | undefined;
   authorizationMiddleware: Pick<AuthorizationMiddleware, 'activeMembership'>;
-  resolveSchoolId: (req: Request, res: Response) => Promise<string | null>;
+  resolveSchoolId: (req: Request, res: Response) => Promise<string | null | undefined>;
 }
 
 function sendTranscriptError(req: Request, res: Response, err: unknown): void {

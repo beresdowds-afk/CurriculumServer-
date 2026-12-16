@@ -62,21 +62,21 @@ function createProvisioningMemoryPool() {
     instanceId,
     memberUserId,
     capabilityStatus: 'requested',
-    catalogue: [] as any[],
-    adapters: [] as any[],
-    requests: [] as any[],
-    steps: [] as any[],
-    locations: [] as any[],
-    devices: [] as any[],
-    allocations: [] as any[],
-    credentials: [] as any[],
-    credentialHistory: [] as any[],
-    auditEvents: [] as any[],
-    catalogueAuditEvents: [] as any[]
+    catalogue: [] as Record<string, unknown>[],
+    adapters: [] as Record<string, unknown>[],
+    requests: [] as Record<string, unknown>[],
+    steps: [] as Record<string, unknown>[],
+    locations: [] as Record<string, unknown>[],
+    devices: [] as Record<string, unknown>[],
+    allocations: [] as Record<string, unknown>[],
+    credentials: [] as Record<string, unknown>[],
+    credentialHistory: [] as Record<string, unknown>[],
+    auditEvents: [] as Record<string, unknown>[],
+    catalogueAuditEvents: [] as Record<string, unknown>[]
   };
 
   const client: DatabaseClient = {
-    async query<R = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
+    async query<R extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const s = sql.replace(/\s+/g, ' ').trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config(') || s.startsWith('SELECT pg_advisory_xact_lock(')) {
         return ok<R>();

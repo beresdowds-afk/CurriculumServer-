@@ -12,7 +12,6 @@ import {
   GovernedCurriculumVersion,
   DownstreamImpactReport,
   DurableCurriculumSyncJob,
-  ChangeCategory,
   ImpactSeverity
 } from '../src/types/curriculumVersioning';
 import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
@@ -1115,9 +1114,9 @@ export class ServerNerdcUpdateManager {
       }
 
       return job;
-    } catch (err: any) {
+    } catch (err: unknown) {
       job.status = 'FAILED';
-      job.failureReason = err.message || 'Job execution failure';
+      job.failureReason = (err instanceof Error ? err.message : String(err)) || 'Job execution failure';
       job.updatedAt = new Date().toISOString();
       this.jobs.set(jobId, job);
       this.saveJobs();

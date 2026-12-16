@@ -8,7 +8,7 @@ import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from './d
 import { createAuthorizedPrincipal, type AuthorizedPrincipal } from './authorization/authorizedPrincipal';
 import { PERMISSIONS } from './authorization/permissions';
 import { CustomerAuthAndOnboardingService, CustomerOnboardingError } from './onboarding/customerAuthAndOnboardingService';
-import { DurableIiapeService, IiapeServiceError } from './iiape/durableIiapeService';
+import { DurableIiapeService } from './iiape/durableIiapeService';
 import { CommercialEntitlementService, CommercialEntitlementError } from './onboarding/commercialEntitlementService';
 import { FeatureProvisioningOrchestrator, ProvisioningOrchestrationError } from './features/provisioningOrchestrator';
 import { CsTameToCsIimeCapacityHandoffService } from './cstame/capacityHandoffService';
@@ -107,26 +107,26 @@ function makeAuthorizedActor(
  * automated E2E acceptance verification without mutating live databases or external clouds.
  */
 class FourUnitInMemoryDb {
-  customers: Record<string, any>[] = [];
-  onboardingApps: Record<string, any>[] = [];
-  iiapeProfiles: Record<string, any>[] = [];
-  iiapeVersions: Record<string, any>[] = [];
-  entitlements: Record<string, any>[] = [];
-  provisioningRuns: Record<string, any>[] = [];
-  capacityRecommendations: Record<string, any>[] = [];
-  transcriptRequests: Record<string, any>[] = [];
-  separationApps: Record<string, any>[] = [];
-  separationRecords: Record<string, any>[] = [];
-  employmentHistory: Record<string, any>[] = [];
-  hrAuditLogs: Record<string, any>[] = [];
-  auditEvents: Record<string, any>[] = [];
-  schools: Record<string, any>[] = [
+  customers: Record<string, unknown>[] = [];
+  onboardingApps: Record<string, unknown>[] = [];
+  iiapeProfiles: Record<string, unknown>[] = [];
+  iiapeVersions: Record<string, unknown>[] = [];
+  entitlements: Record<string, unknown>[] = [];
+  provisioningRuns: Record<string, unknown>[] = [];
+  capacityRecommendations: Record<string, unknown>[] = [];
+  transcriptRequests: Record<string, unknown>[] = [];
+  separationApps: Record<string, unknown>[] = [];
+  separationRecords: Record<string, unknown>[] = [];
+  employmentHistory: Record<string, unknown>[] = [];
+  hrAuditLogs: Record<string, unknown>[] = [];
+  auditEvents: Record<string, unknown>[] = [];
+  schools: Record<string, unknown>[] = [
     { id: SCHOOL_ID, tenant_id: TENANT_ID, name: 'Greenfield International Academy' }
   ];
-  applicationInstances: Record<string, any>[] = [
+  applicationInstances: Record<string, unknown>[] = [
     { id: INSTANCE_ID, tenant_id: TENANT_ID, school_id: SCHOOL_ID, status: 'active' }
   ];
-  students: Record<string, any>[] = [
+  students: Record<string, unknown>[] = [
     {
       id: STUDENT_ID,
       tenant_id: TENANT_ID,
@@ -139,7 +139,7 @@ class FourUnitInMemoryDb {
       academic_history_summary: { termsCompleted: 5, gpa: 3.92 }
     }
   ];
-  guardians: Record<string, any>[] = [
+  guardians: Record<string, unknown>[] = [
     {
       id: GUARDIAN_ID,
       tenant_id: TENANT_ID,
@@ -149,7 +149,7 @@ class FourUnitInMemoryDb {
       verification_status: 'verified'
     }
   ];
-  studentGuardians: Record<string, any>[] = [
+  studentGuardians: Record<string, unknown>[] = [
     {
       tenant_id: TENANT_ID,
       school_id: SCHOOL_ID,
@@ -159,7 +159,7 @@ class FourUnitInMemoryDb {
       consent_revoked_at: null
     }
   ];
-  staff: Record<string, any>[] = [
+  staff: Record<string, unknown>[] = [
     {
       id: TEACHER_RESIGN_STAFF_ID,
       tenant_id: TENANT_ID,
@@ -197,16 +197,16 @@ class FourUnitInMemoryDb {
       separation_reason: null
     }
   ];
-  userSessions: Record<string, any>[] = [
+  userSessions: Record<string, unknown>[] = [
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RESIGN_USER_ID, revoked_at: null },
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RESIGN_USER_ID, revoked_at: null },
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RETIRE_USER_ID, revoked_at: null }
   ];
-  refreshTokens: Record<string, any>[] = [
+  refreshTokens: Record<string, unknown>[] = [
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RESIGN_USER_ID, revoked_at: null },
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RETIRE_USER_ID, revoked_at: null }
   ];
-  memberships: Record<string, any>[] = [
+  memberships: Record<string, unknown>[] = [
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RESIGN_USER_ID, status: 'active', revoked_at: null },
     { id: randomUUID(), tenant_id: TENANT_ID, user_id: TEACHER_RETIRE_USER_ID, status: 'active', revoked_at: null }
   ];
@@ -614,7 +614,7 @@ class FourUnitInMemoryDb {
         row.payment_provider = params[2];
         row.settlement_status = 'verified';
         row.settlement_verified_at = new Date().toISOString();
-        row.settlement_expires_at = params[3] ? new Date(params[3] as any).toISOString() : null;
+        row.settlement_expires_at = params[3] ? new Date(String(params[3])).toISOString() : null;
         row.entitlement_status = 'active';
         return { rows: [row as unknown as T], rowCount: 1 };
       }
@@ -650,7 +650,7 @@ class FourUnitInMemoryDb {
           existing.lifecycle_state = params[6];
           existing.failure_reason = params[9];
           existing.verification_checks_json = JSON.parse(String(params[18]));
-          existing.retry_count = (existing.retry_count || 0) + 1;
+          existing.retry_count = (Number(existing.retry_count) || 0) + 1;
           return { rows: [existing as T], rowCount: 1 };
         }
         const row = {
@@ -685,7 +685,7 @@ class FourUnitInMemoryDb {
           row.lifecycle_state = params[2];
           row.failure_reason = params[3];
           row.verification_checks_json = JSON.parse(String(params[4]));
-          row.retry_count = (row.retry_count || 0) + 1;
+          row.retry_count = (Number(row.retry_count) || 0) + 1;
         }
         return { rows: row ? [row as T] : ([] as T[]), rowCount: row ? 1 : 0 };
       }
@@ -834,7 +834,7 @@ class FourUnitInMemoryDb {
       if (sql.includes('UPDATE production.student_transcript_requests SET download_count = download_count + 1')) {
         const row = this.transcriptRequests.find(r => r.tenant_id === params[0] && r.school_id === params[1] && r.id === params[2]);
         if (row) {
-          row.download_count = (row.download_count || 0) + 1;
+          row.download_count = (Number(row.download_count) || 0) + 1;
           row.last_downloaded_at = new Date().toISOString();
         }
         return { rows: row ? [row as T] : ([] as T[]), rowCount: row ? 1 : 0 };

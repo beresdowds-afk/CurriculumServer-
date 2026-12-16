@@ -125,42 +125,42 @@ const ALL_HR_PERMISSIONS = [
  * user_sessions, memberships, and feature_provisioning_runs.
  */
 class HrFakeRlsPool {
-  schools: any[] = [
+  schools: Array<Record<string, unknown>> = [
     { id: SCHOOL_A, tenant_id: TENANT_A, name: 'Horizon Academy School A' },
     { id: SCHOOL_B, tenant_id: TENANT_B, name: 'Meridian College School B' }
   ];
-  instances: any[] = [
+  instances: Array<Record<string, unknown>> = [
     { id: INSTANCE_A, tenant_id: TENANT_A, school_id: SCHOOL_A },
     { id: INSTANCE_B, tenant_id: TENANT_B, school_id: SCHOOL_B }
   ];
-  configs: any[] = [];
-  departments: any[] = [];
-  campaigns: any[] = [];
-  vacancies: any[] = [];
-  applicants: any[] = [];
-  applications: any[] = [];
-  appDocuments: any[] = [];
-  interviews: any[] = [];
-  assessments: any[] = [];
-  offers: any[] = [];
-  onboarding: any[] = [];
-  probation: any[] = [];
-  staff: any[] = [];
-  employeeDocuments: any[] = [];
-  employmentHistory: any[] = [];
-  contracts: any[] = [];
-  leaveRecords: any[] = [];
-  appraisals: any[] = [];
-  disciplinary: any[] = [];
-  separations: any[] = [];
-  assignments: any[] = [];
-  channels: any[] = [];
-  templates: any[] = [];
-  commLogs: any[] = [];
-  auditLogs: any[] = [];
-  userSessions: any[] = [];
-  memberships: any[] = [];
-  provisioningRuns: any[] = [];
+  configs: Array<Record<string, unknown>> = [];
+  departments: Array<Record<string, unknown>> = [];
+  campaigns: Array<Record<string, unknown>> = [];
+  vacancies: Array<Record<string, unknown>> = [];
+  applicants: Array<Record<string, unknown>> = [];
+  applications: Array<Record<string, unknown>> = [];
+  appDocuments: Array<Record<string, unknown>> = [];
+  interviews: Array<Record<string, unknown>> = [];
+  assessments: Array<Record<string, unknown>> = [];
+  offers: Array<Record<string, unknown>> = [];
+  onboarding: Array<Record<string, unknown>> = [];
+  probation: Array<Record<string, unknown>> = [];
+  staff: Array<Record<string, unknown>> = [];
+  employeeDocuments: Array<Record<string, unknown>> = [];
+  employmentHistory: Array<Record<string, unknown>> = [];
+  contracts: Array<Record<string, unknown>> = [];
+  leaveRecords: Array<Record<string, unknown>> = [];
+  appraisals: Array<Record<string, unknown>> = [];
+  disciplinary: Array<Record<string, unknown>> = [];
+  separations: Array<Record<string, unknown>> = [];
+  assignments: Array<Record<string, unknown>> = [];
+  channels: Array<Record<string, unknown>> = [];
+  templates: Array<Record<string, unknown>> = [];
+  commLogs: Array<Record<string, unknown>> = [];
+  auditLogs: Array<Record<string, unknown>> = [];
+  userSessions: Array<Record<string, unknown>> = [];
+  memberships: Array<Record<string, unknown>> = [];
+  provisioningRuns: Array<Record<string, unknown>> = [];
 
   private normalize(sql: string): string {
     return sql.replace(/\s+/g, ' ').trim();
@@ -175,7 +175,7 @@ class HrFakeRlsPool {
       connect: async (): Promise<DatabaseClient> => {
         let currentTenantId: string | null = null;
         return {
-          query: (async (sqlText: string, params: any[] = []): Promise<{ rows: any[]; rowCount: number }> => {
+          query: (async (sqlText: string, params: unknown[] = []): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> => {
             const sql = this.normalize(sqlText);
             if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
               return { rows: [], rowCount: 0 };
@@ -188,7 +188,7 @@ class HrFakeRlsPool {
               return { rows: [], rowCount: 0 };
             }
 
-            const rls = <R extends { tenant_id: string }>(rows: R[]): R[] =>
+            const rls = <R extends Record<string, unknown>>(rows: R[]): R[] =>
               currentTenantId ? rows.filter(r => r.tenant_id === currentTenantId) : rows;
 
             // Application instances + schools join
@@ -197,7 +197,7 @@ class HrFakeRlsPool {
               if (!inst) return { rows: [], rowCount: 0 };
               const sch = rls(this.schools).find(s => s.id === inst.school_id);
               if (!sch) return { rows: [], rowCount: 0 };
-              return { rows: [{ school_id: inst.school_id, school_name: sch.name } as any], rowCount: 1 };
+              return { rows: [{ school_id: inst.school_id, school_name: sch.name }], rowCount: 1 };
             }
 
             // hr_school_configurations
@@ -222,16 +222,16 @@ class HrFakeRlsPool {
                 messaging_enabled: params[6],
                 email_sender_name: params[7],
                 email_sender_address: params[8],
-                workflow_stages_json: JSON.parse(params[9]),
-                required_applicant_documents_json: JSON.parse(params[10]),
+                workflow_stages_json: JSON.parse(String(params[9])),
+                required_applicant_documents_json: JSON.parse(String(params[10])),
                 applicant_data_retention_days: params[11],
                 separated_employee_retention_days: params[12],
                 max_document_size_mb: params[13],
                 require_malware_scan_before_download: true,
                 allow_ai_administrative_drafting: params[14],
                 prohibit_automated_rejections: true,
-                interview_criteria_json: JSON.parse(params[15]),
-                role_mappings_json: JSON.parse(params[16]),
+                interview_criteria_json: JSON.parse(String(params[15])),
+                role_mappings_json: JSON.parse(String(params[16])),
                 updated_at: new Date().toISOString()
               });
               if (!existing) this.configs.push(row);
@@ -341,7 +341,7 @@ class HrFakeRlsPool {
                 sender_address: params[6],
                 provider_endpoint: params[7],
                 encrypted_credentials_json: params[8]
-                  ? JSON.parse(params[8])
+                  ? JSON.parse(String(params[8]))
                   : row.encrypted_credentials_json ?? null,
                 enabled: params[9],
                 updated_by: params[10],
@@ -364,7 +364,7 @@ class HrFakeRlsPool {
 
             // hr_communication_logs
             if (sql.startsWith('INSERT INTO production.hr_communication_logs')) {
-              const row: any = {
+              const row: Record<string, unknown> = {
                 id: randomUUID(),
                 tenant_id: params[0],
                 school_id: params[1],
@@ -445,10 +445,10 @@ class HrFakeRlsPool {
                 reporting_to: params[9],
                 employment_category: params[10],
                 employment_type: params[11],
-                qualifications_required_json: JSON.parse(params[12]),
+                qualifications_required_json: JSON.parse(String(params[12])),
                 min_experience_years: params[13],
                 compensation_range: params[14],
-                required_documents_json: JSON.parse(params[15]),
+                required_documents_json: JSON.parse(String(params[15])),
                 opens_at: params[16],
                 closes_at: params[17],
                 status: params[18],
@@ -502,7 +502,7 @@ class HrFakeRlsPool {
                 row.full_name = params[2];
                 row.phone = params[3];
                 row.address_line = params[4];
-                row.qualifications_json = JSON.parse(params[5]);
+                row.qualifications_json = JSON.parse(String(params[5]));
                 row.experience_years = params[6];
                 row.communication_consent = params[7];
               }
@@ -518,7 +518,7 @@ class HrFakeRlsPool {
                 email: params[4],
                 phone: params[5],
                 address_line: params[6],
-                qualifications_json: JSON.parse(params[7]),
+                qualifications_json: JSON.parse(String(params[7])),
                 experience_years: params[8],
                 communication_consent: params[9],
                 created_at: new Date().toISOString()
@@ -551,7 +551,7 @@ class HrFakeRlsPool {
                 tracking_secret_hash: params[6],
                 stage: 'application_received',
                 cover_letter: params[7],
-                qualifications_summary: JSON.parse(params[8]),
+                qualifications_summary: JSON.parse(String(params[8])),
                 experience_years: params[9],
                 communication_consent: params[10],
                 retention_expires_at: params[11],
@@ -710,7 +710,7 @@ class HrFakeRlsPool {
                 storage_object_key: params[10],
                 scan_status: params[11],
                 scan_engine: params[12],
-                scan_findings_json: JSON.parse(params[13]),
+                scan_findings_json: JSON.parse(String(params[13])),
                 scanned_at: params[14],
                 retention_until: params[15],
                 verification_status: 'unverified',
@@ -732,7 +732,7 @@ class HrFakeRlsPool {
                 stage_name: params[5],
                 scheduled_at: params[6],
                 location_or_link: params[7],
-                panel_member_ids: JSON.parse(params[8]),
+                panel_member_ids: JSON.parse(String(params[8])),
                 status: 'scheduled',
                 created_by: params[9],
                 created_at: new Date().toISOString()
@@ -749,7 +749,7 @@ class HrFakeRlsPool {
                 interview_id: params[3],
                 application_id: params[4],
                 assessor_user_id: params[5],
-                criteria_scores_json: JSON.parse(params[6]),
+                criteria_scores_json: JSON.parse(String(params[6])),
                 overall_score: params[7],
                 recommendation: params[8],
                 notes: params[9],
@@ -828,7 +828,7 @@ class HrFakeRlsPool {
                 designation: params[10],
                 employment_category: params[11],
                 employment_type: params[12],
-                qualifications_json: JSON.parse(params[13]),
+                qualifications_json: JSON.parse(String(params[13])),
                 professional_certifications_json: [],
                 appointment_date: params[14],
                 probation_end_date: params[15],
@@ -895,8 +895,8 @@ class HrFakeRlsPool {
                 staff_id: params[3],
                 event_type: params[4],
                 effective_date: params[5],
-                previous_state_json: JSON.parse(params[6]),
-                new_state_json: JSON.parse(params[7]),
+                previous_state_json: JSON.parse(String(params[6])),
+                new_state_json: JSON.parse(String(params[7])),
                 reason: params[8],
                 recorded_by: params[9],
                 recorded_at: new Date().toISOString()
@@ -914,8 +914,8 @@ class HrFakeRlsPool {
                   d.staff_id === params[2] &&
                   d.category === params[3]
               );
-              const max = matching.reduce((m, d) => Math.max(m, d.version_number), 0);
-              return { rows: [{ next_ver: String(max + 1) } as any], rowCount: 1 };
+              const max = matching.reduce((m, d) => Math.max(m, Number(d.version_number || 0)), 0);
+              return { rows: [{ next_ver: String(max + 1) }], rowCount: 1 };
             }
             if (sql.startsWith('INSERT INTO production.hr_employee_documents')) {
               const row = {
@@ -933,7 +933,7 @@ class HrFakeRlsPool {
                 storage_object_key: params[10],
                 scan_status: params[11],
                 scan_engine: params[12],
-                scan_findings_json: JSON.parse(params[13]),
+                scan_findings_json: JSON.parse(String(params[13])),
                 scanned_at: params[14],
                 expires_at: params[15],
                 retention_until: params[16],
@@ -1103,7 +1103,7 @@ class HrFakeRlsPool {
                 class_id: params[7],
                 responsibility_title: params[8],
                 reporting_to_staff_id: params[9],
-                delegated_scope_json: JSON.parse(params[10]),
+                delegated_scope_json: JSON.parse(String(params[10])),
                 approved_by: params[11],
                 approved_role: params[12],
                 status: 'active',
@@ -1126,7 +1126,7 @@ class HrFakeRlsPool {
                 action: params[5],
                 target_type: params[6],
                 target_id: params[7],
-                details_json: JSON.parse(params[8]),
+                details_json: JSON.parse(String(params[8])),
                 created_at: new Date().toISOString()
               };
               this.auditLogs.push(row);
@@ -1167,7 +1167,7 @@ class HrFakeRlsPool {
                 requires_human_approval: params[8],
                 approval_status: params[9],
                 failure_reason: params[10],
-                steps_json: JSON.parse(params[11]),
+                steps_json: JSON.parse(String(params[11])),
                 created_by: params[12],
                 retry_count: 0,
                 created_at: new Date().toISOString(),
@@ -1181,11 +1181,11 @@ class HrFakeRlsPool {
               if (!row) return { rows: [], rowCount: 0 };
               if (sql.includes("lifecycle_state = 'ROLLBACK_PENDING'")) {
                 row.lifecycle_state = 'ROLLBACK_PENDING';
-                row.steps_json = JSON.parse(params[2]);
+                row.steps_json = JSON.parse(String(params[2]));
                 row.failure_reason = params[3];
               } else {
                 row.lifecycle_state = params[2];
-                row.steps_json = JSON.parse(params[3]);
+                row.steps_json = JSON.parse(String(params[3]));
                 row.failure_reason = params[4];
                 row.retry_count = params[5];
               }
@@ -1367,7 +1367,7 @@ test('12A: End-to-end CF-HR lifecycle (campaign, vacancy, public portal, scanned
         notes: 'Auto rejected by AI',
         initiatedByAi: true
       }),
-    (err: any) => err instanceof HrManagementError && err.code === 'AI_DECISION_PROHIBITED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.code === 'AI_DECISION_PROHIBITED'; }
   );
 
   const shortlisted = await service.advanceApplicationStage(principalA, actorA, INSTANCE_A, submission.application.id, {
@@ -1620,7 +1620,7 @@ test('12B: Complete two-school isolation, non-linking of identical email/phone, 
   assert.equal((await service.listEmployees(principalB, actorB, INSTANCE_B, 'full')).length, 0);
   await assert.rejects(
     () => service.authorizeEmployeeDocumentDownload(principalB, actorB, INSTANCE_B, docA.id),
-    (err: any) => err instanceof HrManagementError && err.statusCode === 404
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.statusCode === 404; }
   );
 
   // 5-7. Staff movement: Same email & phone applies fresh to School B -> brand-new unlinked applicant & employee
@@ -1685,7 +1685,7 @@ test('12B: Complete two-school isolation, non-linking of identical email/phone, 
   const centralIamActor = makeActor(TENANT_A, 'central-admin-1', ['super_admin'], ALL_HR_PERMISSIONS);
   await assert.rejects(
     () => service.listEmployees(centralIamPrincipal, centralIamActor, INSTANCE_A, 'full'),
-    (err: any) => err instanceof HrManagementError && err.code === 'CENTRAL_IAM_HR_ACCESS_PROHIBITED' && err.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.code === 'CENTRAL_IAM_HR_ACCESS_PROHIBITED' && _e.statusCode === 403; }
   );
 
   // 10. Static source & template verification: ZERO CMAG or Central IAM imports/dependencies in CF-HR
@@ -1712,7 +1712,7 @@ test('12B: Complete two-school isolation, non-linking of identical email/phone, 
 // SECTION 12C — SECURITY TESTS
 // =============================================================================
 test('12C: Security controls — malicious upload blocking, confidential download gating, Principal anti-escalation, field redaction, cross-school IDOR, SSRF block, immutable triggers', async () => {
-  const { fakeDb, service, principalA, actorA, principalB, actorB } = await setupTwoSchools();
+  const { fakeDb, service, principalA, actorA, principalB: _principalB, actorB: _actorB } = await setupTwoSchools();
 
   // 1. Real byte-level scanner blocks EICAR, disguised PE executable, and PDF /JavaScript
   const cleanRes = await validateAndScanHrDocument({
@@ -1763,7 +1763,7 @@ test('12C: Security controls — malicious upload blocking, confidential downloa
         providerApiKey: 'x',
         enabled: true
       }),
-    (err: any) => err instanceof Error && /BLOCKED_PRIVATE_PROVIDER_ENDPOINT/.test(err.message)
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof Error && /BLOCKED_PRIVATE_PROVIDER_ENDPOINT/.test(_e.message); }
   );
 
   // 3. Principal anti-escalation: Principal cannot delegate permissions beyond their own authority
@@ -1812,7 +1812,7 @@ test('12C: Security controls — malicious upload blocking, confidential downloa
         responsibilityTitle: 'Attempted Escalation',
         requestedSystemPermissions: ['super_admin']
       }),
-    (err: any) => err instanceof HrManagementError && err.code === 'DELEGATED_AUTHORITY_ESCALATION_DENIED' && err.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.code === 'DELEGATED_AUTHORITY_ESCALATION_DENIED' && _e.statusCode === 403; }
   );
 
   // 4. General staff directory view redacts sensitive fields and blocks confidential document downloads
@@ -1837,7 +1837,7 @@ test('12C: Security controls — malicious upload blocking, confidential downloa
   });
   await assert.rejects(
     () => service.authorizeEmployeeDocumentDownload(generalStaffPrincipal, generalStaffActor, INSTANCE_A, confDoc.id),
-    (err: any) => err instanceof HrManagementError && err.code === 'CONFIDENTIAL_DOCUMENT_ACCESS_DENIED' && err.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.code === 'CONFIDENTIAL_DOCUMENT_ACCESS_DENIED' && _e.statusCode === 403; }
   );
 
   // 5. Blocked/pending scan document cannot be downloaded even by HR admin
@@ -1845,20 +1845,20 @@ test('12C: Security controls — malicious upload blocking, confidential downloa
   rawDoc.scan_status = 'blocked';
   await assert.rejects(
     () => service.authorizeEmployeeDocumentDownload(principalA, actorA, INSTANCE_A, confDoc.id),
-    (err: any) => err instanceof HrManagementError && err.code === 'DOCUMENT_QUARANTINED_UNSCANNED' && err.statusCode === 423
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.code === 'DOCUMENT_QUARANTINED_UNSCANNED' && _e.statusCode === 423; }
   );
 
   // 6. Cross-school instance ID mismatch rejected
   await assert.rejects(
     () => service.listVacancies(principalA, actorA, INSTANCE_B),
-    (err: any) => err instanceof HrManagementError && err.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof HrManagementError && _e.statusCode === 403; }
   );
 
   // 7. Unauthorized user / applicant cannot access employee HR endpoints
   const unauthActor = makeActor(TENANT_A, 'applicant-1', ['applicant'], []);
   await assert.rejects(
     () => service.listEmployees(principalA, unauthActor, INSTANCE_A, 'full'),
-    (err: any) => err instanceof Error && err.message === 'FORBIDDEN'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof Error && _e.message === 'FORBIDDEN'; }
   );
 });
 

@@ -1,5 +1,4 @@
 import express, { NextFunction, Request, Response } from 'express';
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -8,7 +7,6 @@ import { ClassGrade } from './src/types';
 import { NerdcAnnualUpdateWorkerService } from './src/services/nerdcAnnualUpdateWorker';
 import { TenantSecurityContextManager } from './src/services/tenantSecurityContext';
 import { ServerTenantTokenService, isPlatformAdminTokenContext } from './server/tenantTokenService';
-import { EntitlementEnforcementService } from './src/services/entitlementEnforcementService';
 import { TamperEvidentAuditService } from './src/services/tamperEvidentAuditService';
 import { TenantLifecycleManager } from './src/services/tenantLifecycleManager';
 import { textbookGenerationEngine } from './src/services/textbookGenerationEngine';
@@ -59,7 +57,6 @@ import { runProductionHardeningTestSuite } from './server/serverProductionHarden
 import { StorageAndDatabaseManager } from './server/storageAndDatabaseManager';
 import { serverSchoolManager } from './server/serverSchoolManager';
 import { INITIAL_REGISTERED_APPLICATIONS, INITIAL_REGISTERED_FEATURES } from './src/data/applicationRegistryData';
-import { APPLICATION_TEMPLATE_REGISTRY } from './src/data/applicationInstanceConfiguration';
 import { IIAPEngineService } from './src/services/iiapEngineService';
 import { GCPProvisioningOrchestrationEngine } from './server/gcpProvisioningEngine';
 import { UnifiedConnectivityTestSuite } from './server/unifiedConnectivityTests';
@@ -112,7 +109,6 @@ import {
   SchoolAdministrationRepository,
   type UpdateClassInput,
   type UpdateStudentInput,
-  type CreateStaffInput,
   type UpdateStaffInput,
   type StudentLifecycleStatus,
   type StudentTransition
@@ -334,7 +330,7 @@ app.use((req, res, next) => {
     ? express.raw({ type: 'application/json', limit: '256kb' })
     : express.json({
         verify: (verifyReq, _res, buf) => {
-          (verifyReq as any).rawBody = buf;
+          (verifyReq as Request & { rawBody?: Buffer }).rawBody = buf;
         }
       });
   parser(req, res, next);
@@ -454,7 +450,7 @@ app.use(
 );
 
 // Server-side authorization guard for Control Plane operations (Hardened against header spoofing & weak tokens)
-function requireSuperAdmin(req: Request, res: Response, next: express.NextFunction) {
+function requireSuperAdmin(req: Request, res: Response, _next: express.NextFunction) {
   const authHeader = (req.headers['authorization'] || '') as string;
   let token = '';
 
@@ -546,7 +542,7 @@ function requireSuperAdmin(req: Request, res: Response, next: express.NextFuncti
   return productionPersistenceUnavailable(req, res);
 }
 
-function requireStorageTenantAuth(req: Request, res: Response, next: express.NextFunction) {
+function requireStorageTenantAuth(req: Request, res: Response, _next: express.NextFunction) {
   if (!hasSecureControlPlaneSecret()) {
     res.status(503).json({
       success: false,
@@ -732,7 +728,7 @@ function resolveApplicationInstanceId(req: Request): string {
   return extractApplicationInstanceId(req);
 }
 
-function requireApplicationInstancePermission(permission: string) {
+function _requireApplicationInstancePermission(permission: string) {
   return createApplicationInstancePermissionGuard(authorizationMiddleware, permission);
 }
 
@@ -926,7 +922,7 @@ function requireStorageSuperAdmin(req: Request, res: Response, next: express.Nex
 }
 
 // School Application Authorization Guard with strict server-side tenant validation
-function requireSchoolAuth(req: Request, res: Response, next: express.NextFunction) {
+function requireSchoolAuth(req: Request, res: Response, _next: express.NextFunction) {
   const authHeader = (req.headers['authorization'] || '') as string;
   let token = '';
 
@@ -1199,7 +1195,7 @@ app.get('/api/curriculum/subjects', (req: Request, res: Response) => {
   }
 
   if (grade && typeof grade === 'string' && grade !== 'all') {
-    results = results.filter((s) => s.targetGrades.includes(grade as any));
+    results = results.filter((s) => s.targetGrades.includes(grade as ClassGrade));
   }
 
   if (search && typeof search === 'string') {
@@ -1292,7 +1288,7 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
     });
 
     res.json({ message: 'NERDC Curriculum baseline synchronization executed successfully', report });
-  } catch (err: any) {
+  } catch (err: unknown) {
     TamperEvidentAuditService.logPlatformAction({
       actor: req.tenantContext?.email || 'super_admin',
       actorRole: 'super_admin',
@@ -1301,13 +1297,13 @@ app.post('/api/nerdc/worker/sync', requireSuperAdmin, async (req: Request, res: 
       target: 'curriculum:national_database',
       result: 'FAILED',
       outcome: 'FAILURE',
-      reason: err.message,
+      reason: (err instanceof Error ? err.message : String(err)),
       resourceType: 'curriculum',
       resourceId: 'manual_sync_failed',
-      details: `Sync dispatch failed: ${err.message}`,
+      details: `Sync dispatch failed: ${(err instanceof Error ? err.message : String(err))}`,
       ipAddress: resolveRequestClientIp(req)
     });
-    res.status(500).json({ error: err.message || 'Worker sync failed' });
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Worker sync failed' });
   }
 });
 
@@ -1618,8 +1614,8 @@ app.get('/api/v1/pilot/validate', async (req: Request, res: Response) => {
     const { subjectId, classGrade } = req.query;
     const result = await runPhase12PilotValidation(subjectId as string, classGrade as string);
     res.json({ success: true, validation: result });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Pilot validation failed' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Pilot validation failed' });
   }
 });
 
@@ -1637,8 +1633,8 @@ app.post('/api/v1/curriculum/expansion/authorize', requireSuperAdmin, (req: Requ
       return;
     }
     res.json({ success: true, batch });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Authorization failed' });
+  } catch (err: unknown) {
+    res.status(400).json({ error: (err instanceof Error ? err.message : String(err)) || 'Authorization failed' });
   }
 });
 
@@ -1647,8 +1643,8 @@ app.post('/api/v1/curriculum/expansion/execute', requireSuperAdmin, async (req: 
     const { batchId } = req.body;
     const batch = await controlledExpansionManager.executeBatch(batchId);
     res.json({ success: true, batch });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Batch execution failed' });
+  } catch (err: unknown) {
+    res.status(400).json({ error: (err instanceof Error ? err.message : String(err)) || 'Batch execution failed' });
   }
 });
 
@@ -1663,8 +1659,8 @@ app.get('/api/v1/curriculum/expansion/drills', requireSuperAdmin, async (req: Re
       timestamp: new Date().toISOString(),
       results: suiteResult.results
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Expansion drills failed' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Expansion drills failed' });
   }
 });
 
@@ -1684,8 +1680,8 @@ app.get('/api/v1/production/drills', requireSuperAdmin, async (req: Request, res
       timestamp: new Date().toISOString(),
       results: suiteResult.results
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Production hardening drills failed' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Production hardening drills failed' });
   }
 });
 
@@ -1795,17 +1791,20 @@ async function handleLegacySchoolAssessmentRoute(
       return;
     }
 
-    const category =
+    type AssessmentGenInput = Parameters<SchoolAssessmentGenerationService['generateSchoolAssessment']>[1];
+    const category: AssessmentGenInput['assessmentCategory'] =
       mode === 'secure_exam'
-        ? ((body.assessmentCategory as any) || 'end_of_term_exam')
-        : ((body.assessmentCategory as any) || 'continuous_assessment');
+        ? ((body.assessmentCategory as AssessmentGenInput['assessmentCategory']) || 'end_of_term_exam')
+        : ((body.assessmentCategory as AssessmentGenInput['assessmentCategory']) || 'continuous_assessment');
 
     const outcome = await runtime.service.generateSchoolAssessment(
       actor,
       {
         title: typeof body.title === 'string' ? body.title : undefined,
         assessmentCategory: category,
-        examBodyStandard: typeof body.examBodyStandard === 'string' ? (body.examBodyStandard as any) : 'NERDC',
+        examBodyStandard: typeof body.examBodyStandard === 'string'
+          ? (body.examBodyStandard as AssessmentGenInput['examBodyStandard'])
+          : 'NERDC',
         subjectReferenceId: subjectRef,
         classGradeName: classGrade,
         term: String(body.term || 'First Term'),
@@ -1920,7 +1919,7 @@ app.get('/api/v1/curriculum', (req: Request, res: Response) => {
   const { level, search, grade } = req.query;
   let results = [...NERDC_SUBJECTS_DATABASE];
   if (level && level !== 'all') results = results.filter(s => s.level === level);
-  if (grade && grade !== 'all') results = results.filter(s => s.targetGrades.includes(grade as any));
+  if (grade && grade !== 'all') results = results.filter(s => s.targetGrades.includes(grade as ClassGrade));
   if (search && typeof search === 'string') {
     const q = search.toLowerCase();
     results = results.filter(s => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q));
@@ -1972,7 +1971,7 @@ app.get('/api/v1/examinations', (req: Request, res: Response) => {
 
 // 4. API v1 - Questions & Question Bank
 app.get('/api/v1/questions', (req: Request, res: Response) => {
-  const { subject, grade } = req.query;
+  const { subject: _subject, grade: _grade } = req.query;
   res.json({
     version: 'v1',
     total: 350,
@@ -2565,8 +2564,9 @@ app.post(
       const data = await logisticsRepository().authorizeExeatDeparture(logisticsActor(req), req.params.exeatId);
       if (postgresRuntime.configured) {
         const actor = logisticsActor(req);
-        const guardianId = typeof (data as any)?.guardianId === 'string' ? (data as any).guardianId : undefined;
-        const studentId = typeof (data as any)?.studentId === 'string' ? (data as any).studentId : undefined;
+        const dataRecord = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : undefined;
+        const guardianId = typeof dataRecord?.guardianId === 'string' ? dataRecord.guardianId : undefined;
+        const studentId = typeof dataRecord?.studentId === 'string' ? dataRecord.studentId : undefined;
         const toPhone = typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : undefined;
         if (guardianId || toPhone) {
           void getCmagEventHooks().emitTenantWorkflowNotification({
@@ -3281,7 +3281,7 @@ app.post('/api/v1/control-plane/audit-ledger/signing-keys/rotate', requireSuperA
       previousKeyVersionId: rotated.previousKeyVersionId,
       activeKey: rotated.activeKey
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
     res.status(status).json({
       error: err instanceof Error ? err.message : 'Audit signing key rotation failed.',
@@ -3318,7 +3318,7 @@ app.post('/api/v1/control-plane/audit-ledger/signing-keys/retire', requireSuperA
       status: 'RETIRED',
       key: retired
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     const status = err instanceof AuditSigningGovernanceError ? err.statusCode : 500;
     res.status(status).json({
       error: err instanceof Error ? err.message : 'Audit signing key retirement failed.',
@@ -3340,8 +3340,8 @@ app.get('/api/v1/control-plane/audit-ledger/tests', requireSuperAdmin, async (re
       timestamp: new Date().toISOString(),
       results
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Audit test suite failed' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Audit test suite failed' });
   }
 });
 
@@ -3418,12 +3418,12 @@ app.get('/api/v1/tenants/:id/snapshots', (req: Request, res: Response) => {
 app.post('/api/v1/tenants/:id/snapshots', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { schoolName, actorName } = req.body;
-  const dummyTenant: any = { 
-    id, 
-    schoolName: schoolName || `School-${id}`, 
+  const dummyTenant = {
+    id,
+    schoolName: schoolName || `School-${id}`,
     subscriptionTier: 'Apex Enterprise',
     status: 'active'
-  };
+  } as unknown as Parameters<typeof serverBackupService.createRealBackup>[0];
 
   try {
     const snapshot = await serverBackupService.createRealBackup(
@@ -3437,8 +3437,8 @@ app.post('/api/v1/tenants/:id/snapshots', async (req: Request, res: Response) =>
       message: `Authentic recoverable snapshot created successfully (${snapshot.sizeMb} MB, ${snapshot.databaseTablesCount} tables, ${snapshot.filesCount} files)`,
       snapshot 
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to create backup snapshot' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'Failed to create backup snapshot' });
   }
 });
 
@@ -3463,11 +3463,11 @@ app.post('/api/v1/tenants/:id/restore', async (req: Request, res: Response) => {
     });
 
     res.json(result);
-  } catch (err: any) {
+  } catch (err: unknown) {
     res.status(400).json({ 
       success: false, 
-      error: err.message || 'Restoration failed',
-      code: err.message?.includes('CROSS_TENANT') ? 'CROSS_TENANT_VIOLATION' : err.message?.includes('INTEGRITY') ? 'INTEGRITY_VIOLATION' : 'RESTORE_ERROR'
+      error: (err instanceof Error ? err.message : String(err)) || 'Restoration failed',
+      code: (err instanceof Error ? err.message : String(err))?.includes('CROSS_TENANT') ? 'CROSS_TENANT_VIOLATION' : (err instanceof Error ? err.message : String(err))?.includes('INTEGRITY') ? 'INTEGRITY_VIOLATION' : 'RESTORE_ERROR'
     });
   }
 });
@@ -3524,22 +3524,26 @@ app.get('/api/v1/control-plane/disaster-recovery-drills', requireSuperAdmin, asy
       rtoTarget: '5 Minutes',
       results: drillResults
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'DR drill execution failed' });
+  } catch (err: unknown) {
+    res.status(500).json({ error: (err instanceof Error ? err.message : String(err)) || 'DR drill execution failed' });
   }
 });
 
 // Tenant Lease-To-Own Buyout Status
 app.get('/api/v1/tenants/:id/lease-to-own', (req: Request, res: Response) => {
   const { id } = req.params;
-  const dummyTenant: any = { id, schoolName: (req.query.schoolName as string) || `School-${id}`, subscriptionTier: (req.query.tier as string) || 'Enterprise' };
+  const dummyTenant = {
+    id,
+    schoolName: (req.query.schoolName as string) || `School-${id}`,
+    subscriptionTier: (req.query.tier as string) || 'Enterprise'
+  } as unknown as Parameters<typeof TenantLifecycleManager.calculateLeaseToOwnStatus>[0];
   const contract = TenantLifecycleManager.calculateLeaseToOwnStatus(dummyTenant);
   res.json(contract);
 });
 
 // 7. API v1 - Embeddable School Widgets (for School Websites)
 app.get('/api/v1/embed/portal-widget', (req: Request, res: Response) => {
-  const { tenantId, theme } = req.query;
+  const { tenantId, theme: _theme } = req.query;
   res.json({
     widget: 'CurriculumFlow Verified Portal Badge',
     tenantId: tenantId || 'tenant-kings-college',
@@ -3591,7 +3595,7 @@ const getSchoolAssessmentRuntime = () => {
   return {
     service,
     repository,
-    resolveSchoolId: (principal: any, instanceId: string) =>
+    resolveSchoolId: (principal: Parameters<typeof repository.resolveSchoolIdForInstance>[0], instanceId: string) =>
       repository.resolveSchoolIdForInstance(principal, instanceId)
   };
 };
@@ -4645,7 +4649,7 @@ app.get('/api/v1/integration/test', (_req: Request, res: Response) => {
   res.json({
     success: true,
     data: report,
-    correlationId: (_req as any).correlationId,
+    correlationId: _req.correlationId,
     timestamp: new Date().toISOString()
   });
 });
@@ -5282,7 +5286,11 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
     }
     const loginPrincipal = createVerifiedTenantPrincipal({
       valid: true,
-      context: { tenantId: account.tenantId, role: account.role, email: account.email } as any
+      context: {
+        tenantId: account.tenantId,
+        role: account.role,
+        email: account.email
+      } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
     });
     const session = await authRepo.createSession(loginPrincipal, account.userId, 12 * 60 * 60, {
       authMethod: 'password',
@@ -5295,7 +5303,7 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       schoolName: account.schoolName,
       subscriptionTier: 'standard',
       status: 'active'
-    } as any, account.role, 12 * 60 * 60, account.email, account.userId, session.sessionId);
+    } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0], account.role, 12 * 60 * 60, account.email, account.userId, session.sessionId);
     setSiratAuthCookies(req, res, {
       tenantToken: token,
       expiresAt: session.expiresAt.toISOString()
@@ -5312,12 +5320,13 @@ app.post('/api/v1/schools/auth/login', authLoginRateLimiter, async (req: Request
       correlationId: req.correlationId,
       timestamp: new Date().toISOString()
     });
-  } catch (err: any) {
-    if (err && typeof err.statusCode === 'number' && typeof err.code === 'string') {
-      res.status(err.statusCode).json({
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { statusCode?: number; code?: string; message?: string };
+    if (err && typeof errObj.statusCode === 'number' && typeof errObj.code === 'string') {
+      res.status(errObj.statusCode).json({
         success: false,
-        error: err.message,
-        code: err.code,
+        error: (err instanceof Error ? err.message : errObj.message),
+        code: errObj.code,
         correlationId: req.correlationId,
         timestamp: new Date().toISOString()
       });
@@ -5356,7 +5365,7 @@ app.post('/api/v1/schools/auth/mfa/verify', authLoginRateLimiter, async (req: Re
       schoolName: verified.schoolName,
       subscriptionTier: 'standard',
       status: 'active'
-    } as any, verified.role, 12 * 60 * 60, verified.email, verified.userId, verified.sessionId, applicationInstanceId);
+    } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0], verified.role, 12 * 60 * 60, verified.email, verified.userId, verified.sessionId, applicationInstanceId);
     setSiratAuthCookies(req, res, {
       tenantToken: token,
       expiresAt: verified.expiresAt.toISOString()
@@ -5442,7 +5451,7 @@ app.post('/api/v1/schools/auth/oidc/google/callback', authLoginRateLimiter, asyn
       schoolName: signedIn.schoolName,
       subscriptionTier: 'standard',
       status: 'active'
-    } as any, signedIn.role, 12 * 60 * 60, signedIn.email, signedIn.userId, signedIn.sessionId);
+    } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0], signedIn.role, 12 * 60 * 60, signedIn.email, signedIn.userId, signedIn.sessionId);
     res.json({
       success: true,
       data: {
@@ -5692,8 +5701,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5710,8 +5719,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5730,8 +5739,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5748,8 +5757,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5767,8 +5776,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5791,8 +5800,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5811,8 +5820,8 @@ app.get(
         return;
       }
       res.json({ success: true, data: subject, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5833,8 +5842,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5854,8 +5863,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5879,8 +5888,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5897,8 +5906,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5916,8 +5925,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central curriculum DB unavailable', code: 'CURRICULUM_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5941,8 +5950,8 @@ app.get(
         limit: parsePositiveInt(req.query.limit)
       });
       res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5958,8 +5967,8 @@ app.get(
         return;
       }
       res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5975,8 +5984,8 @@ app.get(
         return;
       }
       res.json({ success: true, data: manifest, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -5988,8 +5997,8 @@ app.get(
     try {
       const versions = await getCentralTextbookService().listVersions(requireTrustedTenantContext(req), req.params.id);
       res.json({ success: true, data: versions, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -6010,8 +6019,8 @@ app.get(
         return;
       }
       res.json({ success: true, data: chapter, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-    } catch (err: any) {
-      res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+    } catch (err: unknown) {
+      res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
     }
   }
 );
@@ -6031,11 +6040,12 @@ app.get(
       res.setHeader('X-Content-Checksum-Sha256', asset.checksumSha256);
       res.setHeader('Cache-Control', 'private, no-store');
       res.send(buffer);
-    } catch (err: any) {
-      const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 503;
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string; message?: string };
+      const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 503;
       res.status(status).json({
         success: false,
-        error: err?.message || 'Media asset unavailable',
+        error: (err instanceof Error ? err.message : errObj.message) || 'Media asset unavailable',
         code: status === 404 ? 'MEDIA_NOT_FOUND' : 'TEXTBOOK_MEDIA_UNAVAILABLE'
       });
     }
@@ -6051,8 +6061,8 @@ app.post('/api/v1/platform/shared/curriculum/migrate-nerdc', requireProvisioning
       requireTrustedTenantContext(req)
     );
     res.status(200).json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(503).json({ success: false, error: err?.message || 'Migration failed', code: 'CURRICULUM_MIGRATION_FAILED' });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Migration failed', code: 'CURRICULUM_MIGRATION_FAILED' });
   }
 });
 
@@ -6060,8 +6070,8 @@ app.post('/api/v1/platform/shared/curriculum/frameworks', requireProvisioningPla
   try {
     const result = await getCentralCurriculumService().registerFrameworkHierarchy(requireTrustedTenantContext(req), req.body);
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err?.message || 'Failed to register framework', code: 'VALIDATION_FAILED' });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Failed to register framework', code: 'VALIDATION_FAILED' });
   }
 });
 
@@ -6069,8 +6079,8 @@ app.post('/api/v1/platform/shared/curriculum/versions', requireProvisioningPlatf
   try {
     const version = await getCentralCurriculumService().createVersion(requireTrustedTenantContext(req), req.body);
     res.status(201).json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: err?.message || 'Failed to create curriculum version', code: 'VALIDATION_FAILED' });
+  } catch (err: unknown) {
+    res.status(400).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Failed to create curriculum version', code: 'VALIDATION_FAILED' });
   }
 });
 
@@ -6078,9 +6088,10 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/submit-review', requir
   try {
     const version = await getCentralCurriculumService().submitVersionForReview(requireTrustedTenantContext(req), req.params.id, req.body?.notes);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Submit review failed', code: err?.code || 'REVIEW_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralCurriculumError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Submit review failed', code: errObj?.code || 'REVIEW_FAILED' });
   }
 });
 
@@ -6088,9 +6099,10 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/approve', requireProvi
   try {
     const version = await getCentralCurriculumService().approveVersion(requireTrustedTenantContext(req), req.params.id, req.body?.notes);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Approval failed', code: err?.code || 'APPROVAL_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralCurriculumError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Approval failed', code: errObj?.code || 'APPROVAL_FAILED' });
   }
 });
 
@@ -6098,9 +6110,10 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/publish', requireProvi
   try {
     const version = await getCentralCurriculumService().publishVersion(requireTrustedTenantContext(req), req.params.id);
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Publish failed', code: err?.code || 'PUBLISH_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralCurriculumError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Publish failed', code: errObj?.code || 'PUBLISH_FAILED' });
   }
 });
 
@@ -6113,9 +6126,10 @@ app.post('/api/v1/platform/shared/curriculum/versions/:id/supersede', requirePro
       req.body?.notes
     );
     res.json({ success: true, data: version, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralCurriculumError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Supersession failed', code: err?.code || 'SUPERSESSION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralCurriculumError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Supersession failed', code: errObj?.code || 'SUPERSESSION_FAILED' });
   }
 });
 
@@ -6125,25 +6139,25 @@ app.get('/api/v1/platform/shared/textbooks', requireProvisioningPlatformAdmin, a
       frameworkId: req.query.frameworkId as string | undefined,
       subjectId: req.query.subjectId as string | undefined,
       classGrade: req.query.classGrade as string | undefined,
-      publicationStatus: req.query.status as any,
+      publicationStatus: req.query.status as NonNullable<Parameters<CentralTextbookService['listTextbooks']>[1]>['publicationStatus'],
       page: parsePositiveInt(req.query.page),
       limit: parsePositiveInt(req.query.limit)
     });
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(503).json({ success: false, error: err?.message || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Central textbook DB unavailable', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
   }
 });
 
 app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const jobs = await getCentralTextbookService().listGenerationJobs(requireTrustedTenantContext(req), {
-      status: req.query.status as any,
+      status: req.query.status as NonNullable<Parameters<CentralTextbookService['listGenerationJobs']>[1]>['status'],
       textbookId: req.query.textbookId as string | undefined
     });
     res.json({ success: true, data: jobs, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(503).json({ success: false, error: err?.message || 'Failed to list generation jobs', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Failed to list generation jobs', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
   }
 });
 
@@ -6151,8 +6165,8 @@ app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requirePro
   try {
     const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs(requireTrustedTenantContext(req));
     res.json({ success: true, data: recovered, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(503).json({ success: false, error: err?.message || 'Job recovery failed', code: 'RECOVERY_FAILED' });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Job recovery failed', code: 'RECOVERY_FAILED' });
   }
 });
 
@@ -6160,9 +6174,10 @@ app.post('/api/v1/platform/shared/textbooks/generation-jobs/:id/retry', requireP
   try {
     const retried = await getCentralTextbookService().generation.retryJob(requireTrustedTenantContext(req), req.params.id);
     res.json({ success: true, data: retried, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Retry failed', code: err?.code || 'RETRY_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Retry failed', code: errObj?.code || 'RETRY_FAILED' });
   }
 });
 
@@ -6178,9 +6193,10 @@ app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioni
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' ? 400 : 500;
-    res.status(status).json({ success: false, error: err?.message || 'Outline generation failed', code: err?.code || 'GENERATION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'VALIDATION_ERROR' ? 400 : 500;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Outline generation failed', code: errObj?.code || 'GENERATION_FAILED' });
   }
 });
 
@@ -6196,9 +6212,10 @@ app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningP
       { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR' ? 400 : 500;
-    res.status(status).json({ success: false, error: err?.message || 'Full textbook generation failed', code: err?.code || 'GENERATION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'VALIDATION_ERROR' ? 400 : 500;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Full textbook generation failed', code: errObj?.code || 'GENERATION_FAILED' });
   }
 });
 
@@ -6209,9 +6226,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', r
       { textbookId: req.params.id, chapterId: req.params.chapterId, idempotencyKey: req.body?.idempotencyKey }
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Chapter generation failed', code: err?.code || 'GENERATION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Chapter generation failed', code: errObj?.code || 'GENERATION_FAILED' });
   }
 });
 
@@ -6222,9 +6240,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPl
       req.params.id
     );
     res.json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Textbook validation failed', code: err?.code || 'VALIDATION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Textbook validation failed', code: errObj?.code || 'VALIDATION_FAILED' });
   }
 });
 
@@ -6236,9 +6255,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/submit-review', requireProvision
       req.body?.notes
     );
     res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Submit review failed', code: err?.code || 'REVIEW_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Submit review failed', code: errObj?.code || 'REVIEW_FAILED' });
   }
 });
 
@@ -6250,9 +6270,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/approve', requireProvisioningPla
       req.body?.notes
     );
     res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Approval failed', code: err?.code || 'APPROVAL_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Approval failed', code: errObj?.code || 'APPROVAL_FAILED' });
   }
 });
 
@@ -6265,9 +6286,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/reject', requireProvisioningPlat
       Boolean(req.body?.requestChangesOnly)
     );
     res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Rejection failed', code: err?.code || 'REJECTION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Rejection failed', code: errObj?.code || 'REJECTION_FAILED' });
   }
 });
 
@@ -6279,13 +6301,14 @@ app.post('/api/v1/platform/shared/textbooks/:id/publish', requireProvisioningPla
       { versionNumber: req.body?.versionNumber, changelog: req.body?.changelog }
     );
     res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND'
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND'
       ? 404
-      : err instanceof CentralTextbookError && err.code === 'APPROVAL_REQUIRED'
+      : err instanceof CentralTextbookError && errObj.code === 'APPROVAL_REQUIRED'
         ? 409
         : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Publish failed', code: err?.code || 'PUBLISH_FAILED' });
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Publish failed', code: errObj?.code || 'PUBLISH_FAILED' });
   }
 });
 
@@ -6298,9 +6321,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/supersede', requireProvisioningP
       req.body?.reason
     );
     res.json({ success: true, data: book, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Supersession failed', code: err?.code || 'SUPERSESSION_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Supersession failed', code: errObj?.code || 'SUPERSESSION_FAILED' });
   }
 });
 
@@ -6324,9 +6348,10 @@ app.post('/api/v1/platform/shared/textbooks/:id/media', requireProvisioningPlatf
       accessScope: accessScope || 'entitled_private'
     });
     res.status(201).json({ success: true, data: asset, correlationId: req.correlationId, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    const status = err instanceof CentralTextbookError && err.code === 'NOT_FOUND' ? 404 : 400;
-    res.status(status).json({ success: false, error: err?.message || 'Media upload failed', code: err?.code || 'MEDIA_UPLOAD_FAILED' });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Media upload failed', code: errObj?.code || 'MEDIA_UPLOAD_FAILED' });
   }
 });
 
@@ -6517,7 +6542,7 @@ app.post('/api/v1/schools/me/status', authorizationMiddleware.requirePermission(
       return;
     }
     const updated = await getSchoolAdministrationRepository().transitionSchoolStatus(
-      requireAuthorizedPrincipal(req), schoolId, toStatus as any, reason, evidence || {}
+      requireAuthorizedPrincipal(req), schoolId, toStatus as Parameters<SchoolAdministrationRepository['transitionSchoolStatus']>[2], reason, evidence || {}
     );
     res.json({ success: true, data: updated, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -6654,7 +6679,7 @@ app.get('/api/v1/schools/me/membership', authorizationMiddleware.requirePermissi
       userId: context?.userId ?? principal.userId,
       email: context?.email ?? principal.email,
       roles: authorizedPrincipal.roles,
-      permissions: [...new Set(authorizedPrincipal.grants.flatMap((grant: any) => grant.permissions))],
+      permissions: [...new Set(authorizedPrincipal.grants.flatMap((grant) => grant.permissions))],
       status: 'active'
     },
     correlationId: req.correlationId,
@@ -6891,6 +6916,7 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
     const schoolId = await getCurrentSchoolId(req, res);
     if (!schoolId) return;
     const body = req.body as Record<string, unknown> | undefined;
+    type CreateStudentPayload = Parameters<SchoolAdministrationRepository['createStudent']>[1];
     const data = await getSchoolAdministrationRepository().createStudent(
       requireAuthorizedPrincipal(req),
       {
@@ -6899,14 +6925,14 @@ app.post('/api/v1/schools/me/students', schoolAdministrationGuards.studentCreate
         firstName: typeof body?.firstName === 'string' ? body.firstName : '',
         lastName: typeof body?.lastName === 'string' ? body.lastName : '',
         ...(typeof body?.dateOfBirth === 'string' || body?.dateOfBirth === null ? { dateOfBirth: body.dateOfBirth as string | null } : {}),
-        ...(typeof body?.gender === 'string' || body?.gender === null ? { gender: body.gender as any } : {}),
+        ...(typeof body?.gender === 'string' || body?.gender === null ? { gender: body.gender as CreateStudentPayload['gender'] } : {}),
         ...(typeof body?.nationality === 'string' || body?.nationality === null ? { nationality: body.nationality as string | null } : {}),
         ...(typeof body?.stateOfOrigin === 'string' || body?.stateOfOrigin === null ? { stateOfOrigin: body.stateOfOrigin as string | null } : {}),
         ...(typeof body?.lgaOfOrigin === 'string' || body?.lgaOfOrigin === null ? { lgaOfOrigin: body.lgaOfOrigin as string | null } : {}),
         ...(typeof body?.residentialAddress === 'string' || body?.residentialAddress === null ? { residentialAddress: body.residentialAddress as string | null } : {}),
-        ...(Array.isArray(body?.previousSchoolHistory) ? { previousSchoolHistory: body.previousSchoolHistory as any } : {}),
-        ...(body?.academicHistorySummary && typeof body.academicHistorySummary === 'object' && !Array.isArray(body.academicHistorySummary) ? { academicHistorySummary: body.academicHistorySummary as any } : {}),
-        ...(Array.isArray(body?.emergencyContacts) ? { emergencyContacts: body.emergencyContacts as any } : {}),
+        ...(Array.isArray(body?.previousSchoolHistory) ? { previousSchoolHistory: body.previousSchoolHistory as CreateStudentPayload['previousSchoolHistory'] } : {}),
+        ...(body?.academicHistorySummary && typeof body.academicHistorySummary === 'object' && !Array.isArray(body.academicHistorySummary) ? { academicHistorySummary: body.academicHistorySummary as CreateStudentPayload['academicHistorySummary'] } : {}),
+        ...(Array.isArray(body?.emergencyContacts) ? { emergencyContacts: body.emergencyContacts as CreateStudentPayload['emergencyContacts'] } : {}),
         ...(typeof body?.photoUrl === 'string' || body?.photoUrl === null ? { photoUrl: body.photoUrl as string | null } : {}),
         ...(typeof body?.rfidCardUid === 'string' || body?.rfidCardUid === null ? { rfidCardUid: body.rfidCardUid as string | null } : {})
       }
@@ -6957,7 +6983,7 @@ app.post('/api/v1/schools/me/students/bulk-import', schoolAdministrationGuards.s
     const data = await getStudentRegistrationExtensionsService().bulkImportStudents(
       requireAuthorizedPrincipal(req),
       schoolId,
-      rows as any[],
+      rows as Parameters<StudentRegistrationExtensionsService['bulkImportStudents']>[2],
       typeof body.academicYear === 'string' ? body.academicYear : `${new Date().getFullYear()}`
     );
     res.status(201).json({
@@ -7015,7 +7041,7 @@ app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.s
           res.status(400).json({ success: false, error: 'Student update data is invalid.', code: 'VALIDATION_FAILED' });
           return;
         }
-        (data as any)[field] = body[field];
+        (data as Record<string, unknown>)[field] = body[field];
       }
     }
     if (body && Object.hasOwn(body, 'previousSchoolHistory')) {
@@ -7023,21 +7049,21 @@ app.patch('/api/v1/schools/me/students/:studentId', schoolAdministrationGuards.s
         res.status(400).json({ success: false, error: 'previousSchoolHistory must be an array.', code: 'VALIDATION_FAILED' });
         return;
       }
-      data.previousSchoolHistory = body.previousSchoolHistory as any;
+      data.previousSchoolHistory = body.previousSchoolHistory as UpdateStudentInput['previousSchoolHistory'];
     }
     if (body && Object.hasOwn(body, 'academicHistorySummary')) {
       if (!body.academicHistorySummary || typeof body.academicHistorySummary !== 'object' || Array.isArray(body.academicHistorySummary)) {
         res.status(400).json({ success: false, error: 'academicHistorySummary must be an object.', code: 'VALIDATION_FAILED' });
         return;
       }
-      data.academicHistorySummary = body.academicHistorySummary as any;
+      data.academicHistorySummary = body.academicHistorySummary as UpdateStudentInput['academicHistorySummary'];
     }
     if (body && Object.hasOwn(body, 'emergencyContacts')) {
       if (!Array.isArray(body.emergencyContacts)) {
         res.status(400).json({ success: false, error: 'emergencyContacts must be an array.', code: 'VALIDATION_FAILED' });
         return;
       }
-      data.emergencyContacts = body.emergencyContacts as any;
+      data.emergencyContacts = body.emergencyContacts as UpdateStudentInput['emergencyContacts'];
     }
     const result = await getSchoolAdministrationRepository().updateStudent(
       requireAuthorizedPrincipal(req), schoolId, req.params.studentId, data
@@ -7211,7 +7237,7 @@ app.get('/api/v1/schools/me/admissions', schoolAdministrationGuards.admissionsRe
       return;
     }
     const data = await getSchoolAdministrationRepository().listAdmissions(
-      requireAuthorizedPrincipal(req), schoolId, status as any
+      requireAuthorizedPrincipal(req), schoolId, status as Parameters<SchoolAdministrationRepository['listAdmissions']>[2]
     );
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (error) {
@@ -7239,15 +7265,22 @@ app.post('/api/v1/schools/me/admissions/:admissionId/review', schoolAdministrati
     const data = await getSchoolAdministrationRepository().reviewAdmission(
       requireAuthorizedPrincipal(req), schoolId, req.params.admissionId, req.body || {}
     );
-    if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
+    const reviewedData = typeof data === 'object' && data !== null ? (data as unknown as Record<string, unknown>) : undefined;
+    const reviewedGuardianPhone =
+      typeof req.body?.guardianPhone === 'string'
+        ? req.body.guardianPhone
+        : typeof reviewedData?.guardianPhone === 'string'
+          ? reviewedData.guardianPhone
+          : undefined;
+    if (postgresRuntime.configured && reviewedGuardianPhone) {
       const principal = requireAuthorizedPrincipal(req);
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
         purpose: 'admission_reviewed',
-        toPhone: typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : (data as any).guardianPhone,
-        message: `Admission application ${req.params.admissionId} status updated to ${String((data as any)?.status || req.body?.decision || 'reviewed')}.`,
-        idempotencyKey: `admission-review:${req.params.admissionId}:${String((data as any)?.status || '')}`,
+        toPhone: reviewedGuardianPhone,
+        message: `Admission application ${req.params.admissionId} status updated to ${String(reviewedData?.status || req.body?.decision || 'reviewed')}.`,
+        idempotencyKey: `admission-review:${req.params.admissionId}:${String(reviewedData?.status || '')}`,
         actorSubject: principal.userId
       }).catch(() => {});
     }
@@ -7264,13 +7297,20 @@ app.post('/api/v1/schools/me/admissions/:admissionId/enroll', schoolAdministrati
     const data = await getSchoolAdministrationRepository().enrollAdmission(
       requireAuthorizedPrincipal(req), schoolId, req.params.admissionId, req.body || {}
     );
-    if (postgresRuntime.configured && (typeof (data as any)?.guardianPhone === 'string' || typeof req.body?.guardianPhone === 'string')) {
+    const enrolledData = typeof data === 'object' && data !== null ? (data as unknown as Record<string, unknown>) : undefined;
+    const enrolledGuardianPhone =
+      typeof req.body?.guardianPhone === 'string'
+        ? req.body.guardianPhone
+        : typeof enrolledData?.guardianPhone === 'string'
+          ? enrolledData.guardianPhone
+          : undefined;
+    if (postgresRuntime.configured && enrolledGuardianPhone) {
       const principal = requireAuthorizedPrincipal(req);
       void getCmagEventHooks().emitTenantWorkflowNotification({
         tenantId: principal.tenantId,
         category: 'admissions',
         purpose: 'admission_enrolled',
-        toPhone: typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : (data as any).guardianPhone,
+        toPhone: enrolledGuardianPhone,
         message: `Student enrollment confirmed for admission ${req.params.admissionId}.`,
         idempotencyKey: `admission-enroll:${req.params.admissionId}`,
         actorSubject: principal.userId
@@ -7474,7 +7514,7 @@ app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.clas
           });
           return;
         }
-        (data as any)[field] = body[field];
+        (data as Record<string, unknown>)[field] = body[field];
       }
     }
     for (const field of ['departmentId', 'academicSessionId', 'classTeacherStaffId'] as const) {
@@ -7483,7 +7523,7 @@ app.patch('/api/v1/schools/me/classes/:classId', schoolAdministrationGuards.clas
           res.status(400).json({ success: false, error: 'Class update data is invalid.', code: 'VALIDATION_FAILED' });
           return;
         }
-        (data as any)[field] = body[field];
+        (data as Record<string, unknown>)[field] = body[field];
       }
     }
     if (body && Object.hasOwn(body, 'capacity')) {
@@ -7528,7 +7568,7 @@ app.get('/api/v1/schools/me/staff', schoolAdministrationGuards.staffRead, async 
         page,
         pageSize,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        status: status as any
+        status: status as NonNullable<Parameters<SchoolAdministrationRepository['listStaff']>[2]>['status']
       }
     );
     res.json({
@@ -7568,8 +7608,8 @@ app.post('/api/v1/schools/me/staff', schoolAdministrationGuards.staffCreate, asy
         designation: typeof body?.designation === 'string' ? body.designation : '',
         email: typeof body?.email === 'string' ? body.email : null,
         departmentId: typeof body?.departmentId === 'string' ? body.departmentId : null,
-        ...(typeof body?.staffCategory === 'string' ? { staffCategory: body.staffCategory as any } : {}),
-        ...(typeof body?.employmentType === 'string' ? { employmentType: body.employmentType as any } : {}),
+        ...(typeof body?.staffCategory === 'string' ? { staffCategory: body.staffCategory as Parameters<SchoolAdministrationRepository['createStaff']>[1]['staffCategory'] } : {}),
+        ...(typeof body?.employmentType === 'string' ? { employmentType: body.employmentType as Parameters<SchoolAdministrationRepository['createStaff']>[1]['employmentType'] } : {}),
         ...(typeof body?.phone === 'string' || body?.phone === null ? { phone: body.phone as string | null } : {}),
         ...(typeof body?.photoUrl === 'string' || body?.photoUrl === null ? { photoUrl: body.photoUrl as string | null } : {}),
         ...(typeof body?.qualification === 'string' || body?.qualification === null ? { qualification: body.qualification as string | null } : {}),
@@ -8139,11 +8179,17 @@ app.post('/api/v1/server/storage/configure', requireStorageSuperAdmin, (req: Req
   const { instanceId, tenantId, schoolName, strategy, primaryProvider, secondaryProvider, quotaGb, retentionDays,
     oauthConnectedEmail, placementRules } = body || {};
   const validRules = placementRules === undefined || (Array.isArray(placementRules) &&
-    placementRules.every((rule: any) => rule && isString(rule.id, 128) &&
-      isString(rule.categoryLabel, 256) && validCategories.includes(rule.category) &&
-      ['private_drive', 'platform_storage'].includes(rule.targetProvider) &&
-      typeof rule.encryptionRequired === 'boolean' && Number.isInteger(rule.retentionDays) &&
-      rule.retentionDays > 0 && rule.retentionDays <= 36500));
+    placementRules.every((rule: unknown) => {
+      if (!rule || typeof rule !== 'object') return false;
+      const r = rule as Record<string, unknown>;
+      return isString(r.id, 128) &&
+        isString(r.categoryLabel, 256) &&
+        typeof r.category === 'string' && validCategories.includes(r.category) &&
+        typeof r.targetProvider === 'string' && ['private_drive', 'platform_storage'].includes(r.targetProvider) &&
+        typeof r.encryptionRequired === 'boolean' &&
+        typeof r.retentionDays === 'number' && Number.isInteger(r.retentionDays) &&
+        r.retentionDays > 0 && r.retentionDays <= 36500;
+    }));
   if (!body || !isString(instanceId, 128) || !isString(tenantId, 128) || !isString(schoolName, 256) ||
       !['private_drive', 'platform_storage', 'hybrid'].includes(strategy) ||
       !validProviders.includes(primaryProvider) ||
@@ -9299,7 +9345,7 @@ async function startServer() {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
 
-  server.on('error', (err: any) => {
+  server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.warn(`Port ${PORT} is in use; server process already running.`);
     } else {

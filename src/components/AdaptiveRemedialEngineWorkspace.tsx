@@ -17,17 +17,32 @@ export const AdaptiveRemedialEngineWorkspace: React.FC<AdaptiveRemedialEngineWor
   const { record: featureRecord, loading: featureLoading, error: featureError } =
     useInstanceFeatureRecord(instanceId, 'adaptive_remedial_engine');
 
-  const [gaps, setGaps] = useState<Record<string, any>[]>([]);
-  const [analytics, setAnalytics] = useState<Record<string, any> | null>(null);
+  interface RemedialGapDto {
+    id: string;
+    student_id: string;
+    subject_name: string;
+    topic_title: string;
+    latest_score_percent: number;
+    target_threshold: number;
+    attempt_count: number;
+    mastery_status: string;
+    [k: string]: unknown;
+  }
+  interface RemedialAnalyticsDto {
+    statusCounts?: Array<{ mastery_status: string; count: string }>;
+    [k: string]: unknown;
+  }
+  const [gaps, setGaps] = useState<RemedialGapDto[]>([]);
+  const [analytics, setAnalytics] = useState<RemedialAnalyticsDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Evidence Form
   const [studentId, setStudentId] = useState('');
-  const [subjectId, setSubjectId] = useState('MTH-SS2');
+  const [subjectId, _setSubjectId] = useState('MTH-SS2');
   const [subjectName, setSubjectName] = useState('General Mathematics');
-  const [topicId, setTopicId] = useState('TOP-QUAD-01');
+  const [topicId, _setTopicId] = useState('TOP-QUAD-01');
   const [topicTitle, setTopicTitle] = useState('Quadratic Equations & Factorization');
   const [scoreObtained, setScoreObtained] = useState(38);
   const [maxScore, setMaxScore] = useState(100);
@@ -38,7 +53,7 @@ export const AdaptiveRemedialEngineWorkspace: React.FC<AdaptiveRemedialEngineWor
   const [useAiDraft, setUseAiDraft] = useState(false);
   const [manualTitle, setManualTitle] = useState('Guided Factorization Practice Set');
   const [manualSummary, setManualSummary] = useState('Step-by-step worked examples focusing on sign conservation.');
-  const [draftedIntervention, setDraftedIntervention] = useState<Record<string, any> | null>(null);
+  const [draftedIntervention, setDraftedIntervention] = useState<Record<string, unknown> | null>(null);
 
   // Reassessment & Override Form
   const [reassessScore, setReassessScore] = useState(74);
@@ -53,10 +68,11 @@ export const AdaptiveRemedialEngineWorkspace: React.FC<AdaptiveRemedialEngineWor
         reusableFeaturesClient.remedial.listGaps(instanceId),
         reusableFeaturesClient.remedial.getAnalytics(instanceId)
       ]);
-      setGaps(gapsRes.gaps || []);
-      setAnalytics(analyticsRes.analytics || null);
-      if (!selectedGapId && gapsRes.gaps?.length > 0) {
-        setSelectedGapId(String(gapsRes.gaps[0].id));
+      const loadedGaps = (gapsRes.gaps || []) as RemedialGapDto[];
+      setGaps(loadedGaps);
+      setAnalytics((analyticsRes.analytics || null) as RemedialAnalyticsDto | null);
+      if (!selectedGapId && loadedGaps.length > 0) {
+        setSelectedGapId(String(loadedGaps[0].id));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load remedial workflow data.');

@@ -16,7 +16,7 @@ export class CsTameCapacityHandoffError extends Error {
   }
 }
 
-function mapRecommendationRow(row: Record<string, any>): CsTameCapacityRecommendationRecord {
+function mapRecommendationRow(row: Record<string, unknown>): CsTameCapacityRecommendationRecord {
   return {
     id: String(row.id),
     platformId: String(row.platform_id || DEFAULT_PLATFORM_ID),
@@ -36,9 +36,9 @@ function mapRecommendationRow(row: Record<string, any>): CsTameCapacityRecommend
     handoffStatus: row.handoff_status as CsTameCapacityRecommendationRecord['handoffStatus'],
     csiimePlanId: row.csiime_plan_id ? String(row.csiime_plan_id) : null,
     reviewedBy: row.reviewed_by ? String(row.reviewed_by) : null,
-    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    reviewedAt: row.reviewed_at ? new Date(String(row.reviewed_at)).toISOString() : null,
+    createdAt: new Date(row.created_at ? String(row.created_at) : Date.now()).toISOString(),
+    updatedAt: new Date(row.updated_at ? String(row.updated_at) : Date.now()).toISOString()
   };
 }
 
@@ -77,7 +77,7 @@ export class CsTameToCsIimeCapacityHandoffService {
 
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, 'cstame-capacity-emitter');
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.cstame_capacity_recommendations (
            id, platform_id, tenant_id, application_instance_id, service_id, capability_id,
            recommendation_type, severity, rationale, observed_metrics_json,
@@ -125,7 +125,7 @@ export class CsTameToCsIimeCapacityHandoffService {
 
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.reviewerIdentity);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.cstame_capacity_recommendations
          SET handoff_status = $2,
              csiime_plan_id = COALESCE($3, csiime_plan_id),
@@ -165,7 +165,7 @@ export class CsTameToCsIimeCapacityHandoffService {
         clauses.push(`handoff_status = $${params.length}`);
       }
       const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cstame_capacity_recommendations ${where} ORDER BY created_at DESC LIMIT 100`,
         params
       );

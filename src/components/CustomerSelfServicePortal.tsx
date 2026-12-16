@@ -11,47 +11,38 @@ import {
   CURRICULUM_FLOW_BUNDLES, 
   calculateBundlePricing 
 } from '../data/bundleArchitectureData';
-import { DEFAULT_PLAN_POLICIES } from '../services/entitlementEnforcementService';
 import { ProprietorReceiptModal } from './proprietor/ProprietorReceiptModal';
 import { ProprietorSubscriptionCheckoutModal } from './proprietor/ProprietorSubscriptionCheckoutModal';
 import { ProprietorEquityCertificateModal } from './proprietor/ProprietorEquityCertificateModal';
-import { 
-  Building2, 
-  CreditCard, 
-  Sliders, 
-  Globe, 
-  FileSpreadsheet, 
-  Download, 
-  ShieldCheck, 
-  Activity, 
-  Check, 
+import {
+  Building2,
+  CreditCard,
+  Sliders,
+  Globe,
+  FileSpreadsheet,
+  Download,
+  ShieldCheck,
+  Activity,
+  Check,
   ExternalLink,
   ChevronRight,
-  ArrowUpRight,
   Users,
   Database,
   RotateCw,
   Sparkles,
   Award,
   Lock,
-  ArrowLeft,
   Layers,
   CheckCircle2,
-  AlertCircle,
   HardDrive,
-  Cpu,
   BarChart3,
   Palette,
   Printer,
   Headphones,
   FileText,
-  Calendar,
   Zap,
-  HelpCircle,
   Clock,
   RefreshCw,
-  QrCode,
-  Shield,
   Smartphone,
   BookOpen,
   Server
@@ -64,9 +55,9 @@ const FALLBACK_DEFAULT_TENANT: TenantSchoolApp = INITIAL_PROVISIONED_TENANTS[0];
 
 interface CustomerSelfServicePortalProps {
   tenants?: TenantSchoolApp[];
-  invoices?: TenantBillingInvoice[] | any[];
-  subscriptionPlans?: any[];
-  onOpenPayModal?: (invoice: any) => void;
+  invoices?: TenantBillingInvoice[];
+  subscriptionPlans?: unknown[];
+  onOpenPayModal?: (invoice: TenantBillingInvoice) => void;
   onLaunchTenant?: (tenant: TenantSchoolApp) => void;
   onUpdateTenant?: (updated: TenantSchoolApp) => void;
   onBackToAdmin?: () => void;
@@ -91,7 +82,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
   onLaunchTenant,
   onUpdateTenant,
   onBackToAdmin,
-  onNavigateToTab
+  onNavigateToTab: _onNavigateToTab
 }) => {
   const safeTenants = useMemo(
     () => (tenants && tenants.length > 0 ? tenants : [FALLBACK_DEFAULT_TENANT]),
@@ -117,8 +108,74 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
 
   // Phase 9 Self-service requests state
   const [customerRequests, setCustomerRequests] = useState<CustomerSelfServiceRequest[]>([]);
-  const [authoritativeBillingSummary, setAuthoritativeBillingSummary] = useState<any | null>(null);
-  const [authoritativePaygDashboard, setAuthoritativePaygDashboard] = useState<any | null>(null);
+  const [authoritativeBillingSummary, setAuthoritativeBillingSummary] = useState<{
+    invoices?: Array<{
+      id: string;
+      invoiceNumber: string;
+      obligationCategory?: string;
+      billingPeriodKey?: string;
+      description?: string;
+      calculationSnapshot?: { subtotalMinor?: number; vatMinor?: number };
+      amountMinor: number;
+      status?: string;
+      dueAt?: string;
+      reconciledAt?: string;
+    }>;
+  } | null>(null);
+  const [authoritativePaygDashboard, setAuthoritativePaygDashboard] = useState<{
+    outstandingByCurrency?: Record<string, number>;
+    separatedObligations?: {
+      softwareAcquisitionsAndLtoCount?: number;
+      subscriptionsCount?: number;
+      paygServicesCount?: number;
+    };
+    billingSeparationSummary?: {
+      softwareAcquisitionsAndLtoCount?: number;
+      subscriptionsCount?: number;
+      paygServicesCount?: number;
+    };
+    monthlySummaries?: Array<{
+      billingPeriod: string;
+      serviceCategory: string;
+      totalQuantity?: number;
+      includedAllowanceApplied?: number;
+      currency?: string;
+      totalMinor?: number;
+      usageQuantity?: number;
+      totalAmountMinor?: number;
+      billableMinor?: number;
+      status?: string;
+      [k: string]: unknown;
+    }>;
+    domains?: Array<{
+      id: string;
+      domainName?: string;
+      domain?: string;
+      status?: string;
+      renewalStatus?: string;
+      expiryDate?: string;
+      customerAutoChargeAuthorized?: boolean;
+      autoChargeEnabled?: boolean;
+      renewalDate?: string;
+      annualCostMinor?: number;
+      [k: string]: unknown;
+    }>;
+    vehicleTrackingSubscriptions?: Array<{
+      id: string;
+      vehicleId?: string;
+      vehicleLabel?: string;
+      trackerId?: string;
+      status?: string;
+      subscriptionStatus?: string;
+      serviceModel?: string;
+      currency?: string;
+      unitTariffMinor?: number;
+      billingFrequency?: string;
+      monthlyFeeMinor?: number;
+      activeVehicles?: number;
+      [k: string]: unknown;
+    }>;
+  } | null>(null);
   const [reqType, setReqType] = useState<CustomerSelfServiceRequest['requestType']>('architecture_migration');
   const [reqTitle, setReqTitle] = useState('');
   const [reqDesc, setReqDesc] = useState('');
@@ -153,8 +210,8 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
       setReqTitle('');
       setReqDesc('');
       showToast('Self-service request submitted for technical review!');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to submit request');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Failed to submit request');
     } finally {
       setIsSubmittingReq(false);
     }
@@ -187,13 +244,13 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
     }
   }, [currentTenant]);
 
-  const serverMappedInvoices: TenantBillingInvoice[] = (authoritativeBillingSummary?.invoices || []).map((inv: any) => ({
+  const serverMappedInvoices: TenantBillingInvoice[] = (authoritativeBillingSummary?.invoices || []).map((inv) => ({
     id: inv.id,
     invoiceNumber: inv.invoiceNumber,
     tenantAppId: currentTenant.id,
     tenantSchoolName: currentTenant.schoolName,
     businessModel: inv.obligationCategory === 'lease_to_own' ? 'lease_to_own' : 'yearly',
-    billingPeriod: inv.billingPeriodKey || inv.description,
+    billingPeriod: inv.billingPeriodKey || inv.description || 'Current Period',
     amount: Math.round((inv.calculationSnapshot?.subtotalMinor ?? inv.amountMinor) / 100),
     taxVat: Math.round((inv.calculationSnapshot?.vatMinor ?? 0) / 100),
     totalAmount: Math.round(inv.amountMinor / 100),
@@ -366,7 +423,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
   // Safe numerical calculations for capacity and student metrics
   const activeStudents = currentTenant.activeStudentsCount || 0;
   const capacity = currentTenant.studentCapacity || 1000;
-  const capacityUtilizedPercent = Math.min(100, Math.round((activeStudents / Math.max(1, capacity)) * 100));
+  const _capacityUtilizedPercent = Math.min(100, Math.round((activeStudents / Math.max(1, capacity)) * 100));
 
   // Lease to own calculations
   const leaseContract = currentTenant.leaseToOwnContract;
@@ -375,7 +432,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
   const equityAccumulated = leaseContract?.totalEquityAccumulated || 4200000;
   const totalLeaseValue = leaseContract?.totalBuyoutPrice || 10800000;
   const buyoutDiscountedNGN = Math.round((totalLeaseValue - equityAccumulated) * 0.85); // 15% discount for immediate perpetual buyout
-  const equityRatio = Math.min(100, Math.round((monthsPaid / Math.max(1, totalMonths)) * 100));
+  const _equityRatio = Math.min(100, Math.round((monthsPaid / Math.max(1, totalMonths)) * 100));
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto animate-fadeIn pb-16 font-sans text-slate-100 selection:bg-emerald-500 selection:text-white">
@@ -504,7 +561,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => setActiveTab(tab.id as typeof activeTab)}
               className={`px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
                 isActive 
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-md'
@@ -1108,7 +1165,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                   <label className="text-slate-400 block mb-1">Request Category:</label>
                   <select
                     value={reqType}
-                    onChange={e => setReqType(e.target.value as any)}
+                    onChange={e => setReqType(e.target.value as typeof reqType)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-200 font-bold focus:outline-none focus:border-emerald-500"
                   >
                     <option value="architecture_migration">Architecture Tier Upgrade (Dedicated Pod / Project)</option>
@@ -1186,7 +1243,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                         </div>
                       )}
 
-                      {req.resultPayload?.exportBundleUrl && (
+                      {typeof req.resultPayload?.exportBundleUrl === 'string' && req.resultPayload.exportBundleUrl && (
                         <a 
                           href={req.resultPayload.exportBundleUrl} 
                           target="_blank" 
@@ -1585,7 +1642,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
               </div>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(authoritativePaygDashboard?.outstandingByCurrency || {}).length > 0 ? (
-                  Object.entries(authoritativePaygDashboard.outstandingByCurrency).map(([curr, amt]) => (
+                  Object.entries(authoritativePaygDashboard?.outstandingByCurrency || {}).map(([curr, amt]) => (
                     <span
                       key={curr}
                       className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold"
@@ -1631,12 +1688,12 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                   <p className="text-xs text-slate-500">No verified SMS, WhatsApp, AI, or storage consumption recorded for this period yet.</p>
                 ) : (
                   <div className="space-y-2">
-                    {authoritativePaygDashboard.monthlySummaries.map((row: any, idx: number) => (
+                    {(authoritativePaygDashboard?.monthlySummaries || []).map((row, idx) => (
                       <div key={`${row.billingPeriod}-${row.serviceCategory}-${idx}`} className="flex items-center justify-between text-xs border-b border-slate-800/70 pb-2">
                         <div>
                           <p className="font-bold text-white uppercase">{String(row.serviceCategory).replace(/_/g, ' ')}</p>
                           <p className="text-[11px] text-slate-400">
-                            {row.billingPeriod} · {row.totalQuantity} used{row.includedAllowanceApplied > 0 ? ` (${row.includedAllowanceApplied} included)` : ''}
+                            {row.billingPeriod} · {row.totalQuantity} used{(row.includedAllowanceApplied ?? 0) > 0 ? ` (${row.includedAllowanceApplied} included)` : ''}
                           </p>
                         </div>
                         <span className="font-mono font-bold text-emerald-400">
@@ -1654,7 +1711,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                   <p className="text-xs text-slate-500">No billable custom domains registered under this tenant yet.</p>
                 ) : (
                   <div className="space-y-2">
-                    {authoritativePaygDashboard.domains.map((dom: any) => (
+                    {(authoritativePaygDashboard?.domains || []).map((dom) => (
                       <div key={dom.id} className="text-xs border-b border-slate-800/70 pb-2 space-y-0.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-bold text-white">{dom.domainName}</span>
@@ -1677,7 +1734,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
                   <p className="text-xs text-slate-500">No active vehicle or school bus tracking subscriptions.</p>
                 ) : (
                   <div className="space-y-2">
-                    {authoritativePaygDashboard.vehicleTrackingSubscriptions.map((sub: any) => (
+                    {(authoritativePaygDashboard?.vehicleTrackingSubscriptions || []).map((sub) => (
                       <div key={sub.id} className="text-xs border-b border-slate-800/70 pb-2 space-y-0.5">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-white">{sub.vehicleId}</span>

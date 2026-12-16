@@ -166,9 +166,9 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       })
     });
     assert.equal(platOtpReq.status, 201);
-    const platOtpJson = await platOtpReq.json() as any;
+    const platOtpJson = await platOtpReq.json() as { data: { outboxId: string; challengeId: string } };
     const platOutbox = state.platformOutbox.find(o => o.id === platOtpJson.data.outboxId)!;
-    const platOtpText = JSON.parse(ServerSecretVault.decrypt(platOutbox.encrypted_request)).data.request.message as string;
+    const platOtpText = JSON.parse(ServerSecretVault.decrypt(String(platOutbox.encrypted_request))).data.request.message as string;
     const platCode = platOtpText.match(/(\d{6})/)![1];
 
     const platVerify = await fetch(`${baseUrl}/server/auth/otp/verify`, {
@@ -182,7 +182,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       })
     });
     assert.equal(platVerify.status, 200);
-    const platVerifyJson = await platVerify.json() as any;
+    const platVerifyJson = await platVerify.json() as { data: { token: string } };
     assert.ok(platVerifyJson.data.token);
 
     // 2. Non-platform user rejected on platform messaging admin routes (403); platform admin gets redacted providers (no secrets!)
@@ -228,9 +228,9 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       })
     });
     assert.equal(flowOtpReq.status, 201);
-    const flowOtpJson = await flowOtpReq.json() as any;
+    const flowOtpJson = await flowOtpReq.json() as { data: { outboxId: string; challengeId: string } };
     const tenantOutbox = state.tenantOutbox.find(o => o.id === flowOtpJson.data.outboxId)!;
-    const tenantOtpText = JSON.parse(ServerSecretVault.decrypt(tenantOutbox.encrypted_request)).data.request.message as string;
+    const tenantOtpText = JSON.parse(ServerSecretVault.decrypt(String(tenantOutbox.encrypted_request))).data.request.message as string;
     const tenantCode = tenantOtpText.match(/(\d{6})/)![1];
 
     const flowVerifyRes = await fetch(`${baseUrl}/flow/auth/otp/verify`, {
@@ -246,7 +246,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       })
     });
     assert.equal(flowVerifyRes.status, 200);
-    const flowVerifyJson = await flowVerifyRes.json() as any;
+    const flowVerifyJson = await flowVerifyRes.json() as { data: { token: string; user: { role: string } } };
     assert.ok(flowVerifyJson.data.token);
     assert.equal(flowVerifyJson.data.user.role, 'principal');
 
@@ -308,7 +308,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       body: whBody
     });
     assert.equal(validWh.status, 200);
-    const validWhJson = await validWh.json() as any;
+    const validWhJson = await validWh.json() as { replay: boolean };
     assert.equal(validWhJson.replay, false);
 
     // 7. DB unavailable fail-closed guard returns 503 DATABASE_UNAVAILABLE
@@ -317,7 +317,7 @@ test('CMAG Express routes enforce capability gate, RBAC, platform/tenant OTP, we
       headers: { authorization: `Bearer ${principalToken}` }
     });
     assert.equal(dbDown.status, 503);
-    const dbDownJson = await dbDown.json() as any;
+    const dbDownJson = await dbDown.json() as { code: string };
     assert.equal(dbDownJson.code, 'DATABASE_UNAVAILABLE');
   } finally {
     server.close();

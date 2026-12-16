@@ -4,7 +4,6 @@ import {
   VisitorLogEntry,
   TeacherReliefAssignment,
   OfficialDocumentRequest,
-  FacilityBookingEntry,
   DelegatedPrincipalRBACPolicy,
   SchoolBrandProfile,
   PrincipalMemoUrgency,
@@ -16,22 +15,13 @@ import {
   X,
   Send,
   UserCheck,
-  Building2,
   FileCheck2,
   ShieldCheck,
-  Calendar,
   Clock,
-  QrCode,
   CheckCircle2,
-  Printer,
-  FileText,
   Lock,
-  Sparkles,
   Users,
   Award,
-  AlertTriangle,
-  Download,
-  Search,
   Check,
   KeyRound,
   ShieldAlert
@@ -50,7 +40,7 @@ interface PrincipalMemoModalProps {
 export const PrincipalMemoModal: React.FC<PrincipalMemoModalProps> = ({
   isOpen,
   onClose,
-  brandProfile,
+  brandProfile: _brandProfile,
   onSaveMemo
 }) => {
   const [title, setTitle] = useState('');
@@ -248,7 +238,7 @@ export const VisitorCheckInModal: React.FC<VisitorCheckInModalProps> = ({
   const [personToSee, setPersonToSee] = useState('Principal Dr. Mustapha');
   const [idCardTypeVerified, setIdCardTypeVerified] = useState<VisitorIdType>('National NIN Card');
   const [escortAssigned, setEscortAssigned] = useState('Mrs. Folashade Adeleke');
-  const [entryClearanceNotes, setEntryClearanceNotes] = useState('');
+  const [entryClearanceNotes, _setEntryClearanceNotes] = useState('');
 
   if (!isOpen) return null;
 
@@ -439,7 +429,7 @@ export const TeacherReliefModal: React.FC<TeacherReliefModalProps> = ({
   const [subjectName, setSubjectName] = useState('English Studies');
   const [classGroupName, setClassGroupName] = useState('SS 1 Diamond');
   const [assignedReliefTeacherName, setAssignedReliefTeacherName] = useState('Mr. Daniel Adeyemi');
-  const [dutyLocation, setDutyLocation] = useState('Room 203, Senior Secondary Wing');
+  const [dutyLocation, _setDutyLocation] = useState('Room 203, Senior Secondary Wing');
   const [lessonWorkAssigned, setLessonWorkAssigned] = useState('Comprehension Exercise & Continuous Assessment revision.');
 
   if (!isOpen) return null;
@@ -606,13 +596,13 @@ interface DocumentProcessingModalProps {
 export const DocumentProcessingModal: React.FC<DocumentProcessingModalProps> = ({
   isOpen,
   onClose,
-  brandProfile,
+  brandProfile: _brandProfile,
   onSaveDocRequest
 }) => {
   const [studentName, setStudentName] = useState('Chinedu Eze');
   const [admissionNumber, setAdmissionNumber] = useState('GFA/2023/048');
   const [documentType, setDocumentType] = useState<OfficialDocType>('Official Academic Transcript');
-  const [requestedBy, setRequestedBy] = useState('Parent for University Admission');
+  const [requestedBy, _setRequestedBy] = useState('Parent for University Admission');
   const [destinationInstitution, setDestinationInstitution] = useState('University of Ibadan Admissions');
   const [bursaryReceiptNumber, setBursaryReceiptNumber] = useState(`BUR-RCP-${Math.floor(Math.random() * 8999) + 1000}`);
 

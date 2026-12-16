@@ -1,31 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  UserAuthAccount, 
-  UserProfile, 
-  SystemAdminRoleType,
-  AuthProviderType 
-} from '../types';
+import { UserAuthAccount, AuthProviderType } from '../types';
 import { unifiedApiClient } from '../services/unifiedApiClient';
-import { 
-  ShieldCheck, 
-  Mail, 
-  Lock, 
-  Phone, 
-  CheckCircle2, 
-  AlertCircle, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  RefreshCw, 
-  Sparkles, 
-  Building2, 
-  KeyRound, 
-  Check, 
+import {
+  ShieldCheck,
+  Mail,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  RefreshCw,
+  Building2,
+  KeyRound,
+  Check,
   X,
   Smartphone,
   Globe,
-  UserCheck,
-  Award
+  UserCheck
 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -49,7 +41,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   allAccounts,
   onLoginSuccess,
   onUpdateAccount,
-  onLinkGoogleSuccess,
+  onLinkGoogleSuccess: _onLinkGoogleSuccess,
   onPhoneVerifySuccess,
   initialMode = 'signin',
   mfaReason,
@@ -61,8 +53,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [staffId, setStaffId] = useState('');
+  const [_fullName, _setFullName] = useState('');
+  const [_staffId, _setStaffId] = useState('');
   
   // Phone verification state (CMAG SMS / WhatsApp OTP)
   const [tenantIdInput, setTenantIdInput] = useState(

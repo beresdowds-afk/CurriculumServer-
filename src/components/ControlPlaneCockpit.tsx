@@ -1,67 +1,44 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  TenantSchoolApp, 
-  CurriculumServerSaaSMetrics, 
+import {
+  TenantSchoolApp,
+  CurriculumServerSaaSMetrics,
   TenantBillingInvoice,
-  OptionalFeatureKey,
-  PlatformAuditRecord
+  OptionalFeatureKey
 } from '../types';
 import { TenantSecurityContextManager } from '../services/tenantSecurityContext';
 import { EntitlementEnforcementService, DEFAULT_PLAN_POLICIES } from '../services/entitlementEnforcementService';
 import { TamperEvidentAuditService } from '../services/tamperEvidentAuditService';
-import { TenantLifecycleManager } from '../services/tenantLifecycleManager';
-import { runAllTenantIsolationTests } from '../services/tenantIsolationTests';
 import { PspConnectivityWidget } from './PspConnectivityWidget';
-import { 
-  Server, 
-  Cpu, 
-  HardDrive, 
-  Activity, 
-  ShieldCheck, 
-  ShieldAlert, 
-  Zap, 
-  Play, 
-  RotateCw, 
-  Terminal as TerminalIcon, 
-  Layers, 
-  Database, 
-  Globe, 
-  Lock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  ArrowRight, 
-  ExternalLink, 
-  RefreshCw, 
-  Search, 
-  Sliders, 
-  Check, 
-  Copy, 
-  ChevronRight, 
-  Flame, 
-  Sparkles, 
-  Gauge, 
-  KeyRound, 
-  Radio, 
-  Boxes, 
-  Power, 
-  Workflow, 
-  Braces, 
-  FileCode, 
-  Send,
+import {
+  Cpu,
+  Activity,
+  ShieldCheck,
+  Play,
+  RotateCw,
+  Terminal as TerminalIcon,
+  Layers,
+  Database,
+  Globe,
+  Lock,
+  CheckCircle2,
+  ArrowRight,
+  RefreshCw,
+  Search,
+  Check,
+  Gauge,
+  Radio,
+  Boxes,
+  Workflow,
   BadgePercent
 } from 'lucide-react';
-import { 
-  ResponsiveContainer, 
-  AreaChart, 
-  Area, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  CartesianGrid, 
-  Legend 
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid
 } from 'recharts';
 
 interface ControlPlaneCockpitProps {
@@ -107,22 +84,22 @@ interface ContainerPodState {
 
 export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
   tenants,
-  metrics,
-  invoices,
+  metrics: _metrics,
+  invoices: _invoices,
   onSelectTenantToLaunch,
   onOpenProvisionTerminal,
   onOpenIsolationTestModal,
-  onOpenVersionRolloutModal,
-  onOpenDomainPortal,
-  onOpenApiWebhooks,
+  onOpenVersionRolloutModal: _onOpenVersionRolloutModal,
+  onOpenDomainPortal: _onOpenDomainPortal,
+  onOpenApiWebhooks: _onOpenApiWebhooks,
   onOpenPricingPortal,
-  onToggleTenantStatus
+  onToggleTenantStatus: _onToggleTenantStatus
 }) => {
   const [activeSection, setActiveSection] = useState<CockpitViewSection>('orchestrator_matrix');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTenantFilter, setSelectedTenantFilter] = useState<string>('all');
   const [isLiveStreamActive, setIsLiveStreamActive] = useState(true);
-  const [tick, setTick] = useState(0);
+  const [_tick, setTick] = useState(0);
 
   // Terminal CLI State
   const [terminalHistory, setTerminalHistory] = useState<Array<{ text: string; type: 'cmd' | 'output' | 'error' | 'success' | 'info' }>>([
@@ -339,7 +316,7 @@ export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
         { text: 'CONTAINER ID   IMAGE                         STATUS         PORTS                   NAMES', type: 'info' },
         ...containerPods.map(p => ({
           text: `${p.id.substring(0, 12)}   ${p.image.padEnd(28)}  ${p.status.toUpperCase()} (${Math.floor(p.uptimeSeconds / 60)}m)   0.0.0.0:${p.port}->${p.port}/tcp   ${p.name}`,
-          type: (p.status === 'running' ? 'output' : 'error') as any
+          type: (p.status === 'running' ? 'output' : 'error') as 'output' | 'error'
         }))
       );
     } else if (lower.startsWith('kubectl get pods')) {
@@ -347,7 +324,7 @@ export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
         { text: 'NAME                                    READY   STATUS    RESTARTS   AGE    IP             NODE', type: 'info' },
         ...containerPods.map(p => ({
           text: `${p.name.padEnd(38)} 1/1     ${p.status.toUpperCase()}   ${p.restarts}          ${Math.floor(p.uptimeSeconds / 3600)}h    10.244.1.${p.port % 250}   gke-ng-node-01`,
-          type: 'output' as any
+          type: 'output' as const
         }))
       );
     } else if (lower.startsWith('pg_stat_activity')) {
@@ -355,7 +332,7 @@ export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
         { text: 'DATNAME              USENAME           CLIENT_ADDR     STATE    QUERY_LATENCY   RLS_ENFORCED', type: 'info' },
         ...tenants.map(t => ({
           text: `db_${t.schoolSlug.padEnd(16)} usr_${t.schoolSlug.substring(0, 8)}   10.244.1.88     idle     ${Math.floor(Math.random() * 3) + 1}ms           TRUE (AES-256)`,
-          type: 'output' as any
+          type: 'output' as const
         }))
       );
     } else if (lower.includes('ledger') && lower.includes('verify')) {
@@ -375,7 +352,7 @@ export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
           const isThrottled = (tracker.apiRequestsThisMinute || 0) > policy.rateLimitReqPerMin;
           return {
             text: `[${t.appId}] ${t.schoolName} (${t.subscriptionTier}): ${tracker.apiRequestsThisMinute}/${policy.rateLimitReqPerMin} RPM | Students: ${t.activeStudentsCount}/${policy.maxStudentsLimit} | Burst: ${isThrottled ? 'THROTTLED' : 'CLEAR'}`,
-            type: (isThrottled ? 'error' : 'output') as any
+            type: (isThrottled ? 'error' : 'output') as 'error' | 'output'
           };
         })
       );

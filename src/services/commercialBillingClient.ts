@@ -380,21 +380,21 @@ export const commercialBillingClient = {
   },
 
   // Authoritative Billing Engine Remediation APIs
-  async getTenantBillingSummary(tenantId: string): Promise<any> {
-    return apiRequest<any>(
+  async getTenantBillingSummary(tenantId: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
       `/api/v1/commercial/billing/tenants/${encodeURIComponent(tenantId)}/summary`
     );
   },
 
-  async createOneTimeAcquisition(payload: Record<string, unknown>): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/billing/acquisitions/one-time', {
+  async createOneTimeAcquisition(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/billing/acquisitions/one-time', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
   },
 
-  async createLeaseToOwnContract(payload: Record<string, unknown>): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/billing/acquisitions/lease-to-own', {
+  async createLeaseToOwnContract(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/billing/acquisitions/lease-to-own', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -404,8 +404,8 @@ export const commercialBillingClient = {
     contractId: string,
     installmentNumber: number,
     payload: { tenantId: string; requestedAmountMinor?: number }
-  ): Promise<any> {
-    return apiRequest<any>(
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
       `/api/v1/commercial/billing/acquisitions/${encodeURIComponent(contractId)}/installments/${installmentNumber}/obligation`,
       {
         method: 'POST',
@@ -414,8 +414,8 @@ export const commercialBillingClient = {
     );
   },
 
-  async createEarlySettlementObligation(contractId: string, tenantId: string): Promise<any> {
-    return apiRequest<any>(
+  async createEarlySettlementObligation(contractId: string, tenantId: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
       `/api/v1/commercial/billing/acquisitions/${encodeURIComponent(contractId)}/early-settlement`,
       {
         method: 'POST',
@@ -430,8 +430,8 @@ export const commercialBillingClient = {
     provider: 'paystack' | 'flutterwave';
     customerEmail: string;
     idempotencyKey: string;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/billing/payments/initialize', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/billing/payments/initialize', {
       method: 'POST',
       headers: {
         'Idempotency-Key': payload.idempotencyKey
@@ -440,30 +440,30 @@ export const commercialBillingClient = {
     });
   },
 
-  async verifyPaymentReference(tenantId: string, reference: string): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/billing/payments/verify', {
+  async verifyPaymentReference(tenantId: string, reference: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/billing/payments/verify', {
       method: 'POST',
       body: JSON.stringify({ tenantId, reference })
     });
   },
 
-  async getAdminBillingOverview(): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/billing/overview');
+  async getAdminBillingOverview(): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/billing/overview');
   },
 
-  async getAdminPaymentReadiness(): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/billing/readiness');
+  async getAdminPaymentReadiness(): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/billing/readiness');
   },
 
-  async runAdminRecurringBillingCycle(asOfDate?: string): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/billing/recurring-cycle/run', {
+  async runAdminRecurringBillingCycle(asOfDate?: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/billing/recurring-cycle/run', {
       method: 'POST',
       body: JSON.stringify({ asOfDate })
     });
   },
 
-  async evaluateAdminLeaseDelinquencies(asOfDate?: string): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/billing/lease-delinquencies/evaluate', {
+  async evaluateAdminLeaseDelinquencies(asOfDate?: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/billing/lease-delinquencies/evaluate', {
       method: 'POST',
       body: JSON.stringify({ asOfDate })
     });
@@ -475,8 +475,8 @@ export const commercialBillingClient = {
     amountMinor: number;
     reason: string;
     idempotencyKey: string;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/billing/refunds', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/billing/refunds', {
       method: 'POST',
       headers: {
         'Idempotency-Key': payload.idempotencyKey
@@ -486,8 +486,8 @@ export const commercialBillingClient = {
   },
 
   // Authoritative Pay-As-You-Go Service Billing APIs (Communication, Domains, Vehicle Tracking, Consolidated Invoices)
-  async getCustomerPaygDashboard(tenantId: string): Promise<any> {
-    return apiRequest<any>(
+  async getCustomerPaygDashboard(tenantId: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
       `/api/v1/commercial/payg/tenants/${encodeURIComponent(tenantId)}/dashboard`
     );
   },
@@ -501,8 +501,8 @@ export const commercialBillingClient = {
     currency?: string;
     autoRenew?: boolean;
     customerAutoChargeAuthorized?: boolean;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/payg/domains/register', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/payg/domains/register', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -511,8 +511,8 @@ export const commercialBillingClient = {
   async updatePaygDomainAutoCharge(
     domainId: string,
     payload: { tenantId: string; autoRenew: boolean; customerAutoChargeAuthorized: boolean }
-  ): Promise<any> {
-    return apiRequest<any>(`/api/v1/commercial/payg/domains/${encodeURIComponent(domainId)}/auto-charge`, {
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(`/api/v1/commercial/payg/domains/${encodeURIComponent(domainId)}/auto-charge`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -528,8 +528,8 @@ export const commercialBillingClient = {
     serviceStartDate: string;
     billingFrequency?: string;
     currency?: string;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/commercial/payg/tracking/subscriptions', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/commercial/payg/tracking/subscriptions', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -538,8 +538,8 @@ export const commercialBillingClient = {
   async cancelVehicleTrackingSubscription(
     subscriptionId: string,
     payload: { tenantId: string; reason: string }
-  ): Promise<any> {
-    return apiRequest<any>(
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
       `/api/v1/commercial/payg/tracking/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
       {
         method: 'POST',
@@ -548,8 +548,8 @@ export const commercialBillingClient = {
     );
   },
 
-  async getAdminPaygOverview(): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/payg/overview');
+  async getAdminPaygOverview(): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/payg/overview');
   },
 
   async generateAdminConsolidatedPaygInvoice(payload: {
@@ -559,8 +559,8 @@ export const commercialBillingClient = {
     currency: string;
     creditAdjustmentMinor?: number;
     creditAdjustmentReason?: string;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/payg/invoices/consolidate', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/payg/invoices/consolidate', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -571,8 +571,8 @@ export const commercialBillingClient = {
     asOfDate?: string;
     tenantId?: string;
     billingPeriod?: string;
-  }): Promise<any> {
-    return apiRequest<any>('/api/v1/admin/commercial/payg/jobs/run', {
+  }): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/admin/commercial/payg/jobs/run', {
       method: 'POST',
       body: JSON.stringify(payload)
     });

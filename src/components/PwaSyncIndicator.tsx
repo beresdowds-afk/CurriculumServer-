@@ -1,12 +1,12 @@
 import React from 'react';
-import { Wifi, WifiOff, RefreshCw, AlertTriangle, CloudRain } from 'lucide-react';
+import { Wifi, WifiOff, RefreshCw } from 'lucide-react';
 import { usePwaSync } from '../services/pwaSyncService';
 
 interface PwaSyncIndicatorProps {
   appType?: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance';
 }
 
-export const PwaSyncIndicator: React.FC<PwaSyncIndicatorProps> = ({ appType = 'curriculum_flow' }) => {
+export const PwaSyncIndicator: React.FC<PwaSyncIndicatorProps> = ({ appType: _appType = 'curriculum_flow' }) => {
   const { isOnline, isSyncing, pendingMutationsCount, syncError, forceSync } = usePwaSync();
 
   return (

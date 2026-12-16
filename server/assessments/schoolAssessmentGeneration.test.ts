@@ -15,8 +15,7 @@ import type {
   SchoolAiUsageSummaryDto,
   SchoolAssessmentCategory,
   SchoolExamConfigurationDto,
-  StudentSafeSnapshotQuestionDto,
-  TextbookGroundingReference
+  StudentSafeSnapshotQuestionDto
 } from '../../packages/shared-types/src/assessmentGeneration';
 import type { VerifiedTenantPrincipal as TenantPrincipal } from '../db/tenantContext';
 import {
@@ -27,11 +26,9 @@ import { SchoolAssessmentGenerationService } from './assessmentGenerationService
 import {
   SchoolAssessmentError,
   type CandidateGeneratedQuestion,
-  type QuestionFingerprint,
   type StoredAnonymizedAssessmentFingerprint,
   type StoredAnonymizedQuestionFingerprint,
   type TextbookGroundingPackage,
-  type ValidatedQuestionCandidate,
   type VerifiedAssessmentActor
 } from './assessmentTypes';
 import type { TextbookGroundingProvider, TextbookRetrievalQuery } from './centralTextbookRetrievalAdapter';
@@ -1095,8 +1092,8 @@ test('Test 2: School B cannot read, review, publish, or tamper with School A ass
   // Verify HTTP router rejects cross-tenant x-tenant-id header tampering with 403 FORBIDDEN
   const app = express();
   app.use(express.json());
-  const mockAuth: any = {
-    activeMembership: (req: any, _res: any, next: any) => {
+  const mockAuth = {
+    activeMembership: (req: Record<string, unknown>, _res: unknown, next: () => void) => {
       req.trustedTenantContext = actorB.tenant;
       req.authorizedPrincipal = {
         userId: actorB.userId,
@@ -1114,13 +1111,13 @@ test('Test 2: School B cannot read, review, publish, or tamper with School A ass
       req.applicationInstanceId = INSTANCE_B;
       next();
     },
-    requirePermission: () => (_req: any, _res: any, next: any) => next()
-  };
+    requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next()
+  } as unknown as Parameters<typeof createSchoolAssessmentRouter>[0]['auth'];
 
   app.use(
     '/api/v1',
     createSchoolAssessmentRouter({
-      getPool: () => ({} as any),
+      getPool: () => ({} as unknown as ReturnType<Parameters<typeof createSchoolAssessmentRouter>[0]['getPool']>),
       auth: mockAuth,
       rateLimiter: (_req, _res, next) => next(),
       serviceFactory: () => ({ service, repository: repo })
@@ -1130,7 +1127,7 @@ test('Test 2: School B cannot read, review, publish, or tamper with School A ass
   const server = http.createServer(app);
   await new Promise<void>(resolve => server.listen(0, resolve));
   try {
-    const port = (server.address() as any).port;
+    const port = (server.address() as { port: number }).port;
     const res = await fetch(`http://127.0.0.1:${port}/api/v1/assessments/exams/${generatedA.exam.id}`, {
       headers: {
         'x-tenant-id': TENANT_A, // Attempted cross-tenant header spoofing!
@@ -1138,7 +1135,7 @@ test('Test 2: School B cannot read, review, publish, or tamper with School A ass
       }
     });
     assert.equal(res.status, 403);
-    const body = (await res.json()) as any;
+    const body = (await res.json()) as { code?: string };
     assert.equal(body.code, 'FORBIDDEN');
   } finally {
     server.close();

@@ -1,5 +1,3 @@
-import { NERDC_SUBJECTS_DATABASE } from '../src/data/nerdcDatabase';
-import { serverAcademicEngine } from './serverAcademicPersistence';
 
 export interface ExpansionBatch {
   batchId: string;

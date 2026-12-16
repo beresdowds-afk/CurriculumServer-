@@ -8,6 +8,7 @@ import {
   type QuestionBankProvisioningService
 } from './questionBankProvisioningService';
 import { SchoolTextbookRepositoryError } from './schoolTextbookRepository';
+import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 
 type AuthorizationMiddleware = ReturnType<typeof createAuthorizationMiddleware>;
 
@@ -25,8 +26,11 @@ function instanceIdFromReq(req: Request): string {
   return (req as Request & { applicationInstanceId?: string }).applicationInstanceId || extractApplicationInstanceId(req);
 }
 
-function tenantFromReq(req: Request) {
-  return (req as Request & { trustedTenantContext?: any }).trustedTenantContext;
+function tenantFromReq(req: Request): VerifiedTenantPrincipal {
+  if (!req.trustedTenantContext) {
+    throw new QuestionBankProvisioningError('FORBIDDEN', 'Verified tenant context is required.', 403);
+  }
+  return req.trustedTenantContext;
 }
 
 function handleProvisioningError(req: Request, res: Response, err: unknown, fallbackMessage: string) {

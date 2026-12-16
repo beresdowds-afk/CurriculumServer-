@@ -2,16 +2,14 @@ import React, { useState } from 'react';
 import { 
   TenantSchoolApp 
 } from '../types';
-import { 
-  X, 
-  KeyRound, 
-  Check, 
-  AlertCircle, 
-  ShieldCheck, 
-  Building2, 
-  Lock, 
-  ArrowRight, 
-  Server,
+import {
+  X,
+  KeyRound,
+  Check,
+  AlertCircle,
+  ShieldCheck,
+  Building2,
+  ArrowRight,
   Eye,
   EyeOff
 } from 'lucide-react';

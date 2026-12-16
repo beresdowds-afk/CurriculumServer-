@@ -924,10 +924,10 @@ export const schoolAssessmentApiClient = {
   },
 
   // --- Assessment Blueprints & Blueprint-Driven Exam Construction ---
-  async listAssessmentBlueprints(applicationInstanceId?: string): Promise<Array<Record<string, any>>> {
+  async listAssessmentBlueprints(applicationInstanceId?: string): Promise<Array<Record<string, unknown>>> {
     const res = await unifiedApiClient.requestSchoolFlow<{
       success: boolean;
-      blueprints: Array<Record<string, any>>;
+      blueprints: Array<Record<string, unknown>>;
     }>('/api/v1/assessment-blueprints', { method: 'GET' }, applicationInstanceId);
     return res.blueprints || [];
   },
@@ -949,10 +949,10 @@ export const schoolAssessmentApiClient = {
       selectedTopicIds?: string[];
     },
     applicationInstanceId?: string
-  ): Promise<Record<string, any>> {
+  ): Promise<Record<string, unknown>> {
     const res = await unifiedApiClient.requestSchoolFlow<{
       success: boolean;
-      blueprint: Record<string, any>;
+      blueprint: Record<string, unknown>;
     }>(
       '/api/v1/assessment-blueprints',
       { method: 'POST', body: JSON.stringify(payload) },
@@ -966,15 +966,15 @@ export const schoolAssessmentApiClient = {
     payload?: BlueprintExamConstructionRequest,
     applicationInstanceId?: string
   ): Promise<{
-    exam: Record<string, any>;
-    blueprint: Record<string, any>;
+    exam: Record<string, unknown>;
+    blueprint: Record<string, unknown>;
     selectedQuestions: GeneratedAssessmentQuestionDto[];
     shortfallWarnings: string[];
   }> {
     const res = await unifiedApiClient.requestSchoolFlow<{
       success: boolean;
-      exam: Record<string, any>;
-      blueprint: Record<string, any>;
+      exam: Record<string, unknown>;
+      blueprint: Record<string, unknown>;
       selectedQuestions: GeneratedAssessmentQuestionDto[];
       shortfallWarnings: string[];
     }>(

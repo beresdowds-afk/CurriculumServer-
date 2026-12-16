@@ -57,6 +57,10 @@ export function sha256Hex(payload: unknown): string {
   return createHash('sha256').update(serialized, 'utf8').digest('hex');
 }
 
+function toIso(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+}
+
 export function sanitizeAuditDetails(details: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(details)) {
@@ -710,7 +714,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     return withControlPlaneTransaction(this.pool, effective, op);
   }
 
-  private mapProjectAuth(row: Record<string, any>): CsIimeProjectAuthorizationRecord {
+  private mapProjectAuth(row: Record<string, unknown>): CsIimeProjectAuthorizationRecord {
     return {
       authorizationId: String(row.authorization_id),
       projectId: String(row.project_id),
@@ -726,14 +730,14 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       approvalEvidenceHash: String(row.approval_evidence_hash).trim(),
       approvedBy: String(row.approved_by),
       status: row.status as CsIimeProjectAuthorizationRecord['status'],
-      issuedAt: new Date(row.issued_at).toISOString(),
-      expiresAt: new Date(row.expires_at).toISOString(),
-      revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null,
+      issuedAt: toIso(row.issued_at),
+      expiresAt: toIso(row.expires_at),
+      revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
       revocationReason: row.revocation_reason ? String(row.revocation_reason) : null
     };
   }
 
-  private mapPlan(row: Record<string, any>): CsIimeExecutionPlan {
+  private mapPlan(row: Record<string, unknown>): CsIimeExecutionPlan {
     return {
       planId: String(row.plan_id),
       planVersion: Number(row.plan_version),
@@ -743,61 +747,61 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
       schoolId: row.school_id ? String(row.school_id) : null,
       projectId: String(row.project_id),
-      environment: row.environment,
+      environment: row.environment as CsIimeExecutionPlan['environment'],
       immutable: Boolean(row.immutable),
       requiresPiam: Boolean(row.requires_piam),
       requiresProjectCreationApproval: Boolean(row.requires_project_creation_approval),
-      status: row.status,
+      status: row.status as CsIimeExecutionPlan['status'],
       steps: Array.isArray(row.steps_json) ? row.steps_json : [],
       createdBy: String(row.created_by),
-      createdAt: new Date(row.created_at).toISOString(),
-      approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null
+      createdAt: toIso(row.created_at),
+      approvedAt: row.approved_at ? toIso(row.approved_at) : null
     };
   }
 
-  private mapStep(row: Record<string, any>): CsIimeStepExecutionRecord {
+  private mapStep(row: Record<string, unknown>): CsIimeStepExecutionRecord {
     return {
       stepId: String(row.step_id),
       executionId: String(row.execution_id),
       stepKey: String(row.step_key),
       sequence: Number(row.sequence),
-      provider: row.provider,
-      resourceType: row.resource_type,
+      provider: row.provider as CsIimeProviderId,
+      resourceType: row.resource_type as CsIimeResourceType,
       resourceIdentifier: String(row.resource_identifier),
-      operation: row.operation,
+      operation: row.operation as CsIimeStepExecutionRecord['operation'],
       adapterOrScriptRef: String(row.adapter_or_script_ref),
       inputHash: String(row.input_hash).trim(),
       outputReference: row.output_reference ? String(row.output_reference) : null,
       providerOperationId: row.provider_operation_id ? String(row.provider_operation_id) : null,
-      status: row.status,
+      status: row.status as CsIimeStepExecutionRecord['status'],
       attemptNumber: Number(row.attempt_number),
       retryable: Boolean(row.retryable),
       rollbackSupported: Boolean(row.rollback_supported),
-      verificationResult: row.verification_result ?? null,
+      verificationResult: (row.verification_result ?? null) as CsIimeStepExecutionRecord['verificationResult'],
       errorCode: row.error_code ? String(row.error_code) : null,
       errorMessage: row.error_message ? String(row.error_message) : null,
-      startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
-      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null
+      startedAt: row.started_at ? toIso(row.started_at) : null,
+      completedAt: row.completed_at ? toIso(row.completed_at) : null
     };
   }
 
-  private mapRun(row: Record<string, any>, steps: CsIimeStepExecutionRecord[]): CsIimeExecutionRunRecord {
+  private mapRun(row: Record<string, unknown>, steps: CsIimeStepExecutionRecord[]): CsIimeExecutionRunRecord {
     return {
       executionId: String(row.execution_id),
       parentProvisioningRunId: row.parent_provisioning_run_id ? String(row.parent_provisioning_run_id) : null,
       planId: String(row.plan_id),
       planVersion: Number(row.plan_version),
       planHash: String(row.plan_hash).trim(),
-      executionClassification: row.execution_classification ?? 'DIRECT_SHARED_EXECUTION',
+      executionClassification: (row.execution_classification ?? 'DIRECT_SHARED_EXECUTION') as CsIimeExecutionRunRecord['executionClassification'],
       contractId: row.contract_id ? String(row.contract_id) : null,
       contractHash: row.contract_hash ? String(row.contract_hash).trim() : null,
       tenantId: row.tenant_id ? String(row.tenant_id) : null,
       applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
       schoolId: row.school_id ? String(row.school_id) : null,
       targetProjectId: String(row.target_project_id),
-      provider: row.provider,
-      operationType: row.operation_type,
-      lifecycleStatus: row.lifecycle_status,
+      provider: row.provider as CsIimeProviderId,
+      operationType: row.operation_type as CsIimeExecutionRunRecord['operationType'],
+      lifecycleStatus: row.lifecycle_status as CsIimeExecutionRunRecord['lifecycleStatus'],
       idempotencyKey: String(row.idempotency_key),
       authorizationReference: row.authorization_reference ? String(row.authorization_reference) : null,
       approvalReference: row.approval_reference ? String(row.approval_reference) : null,
@@ -807,16 +811,16 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       failureCode: row.failure_code ? String(row.failure_code) : null,
       failureDetails: row.failure_details ? String(row.failure_details) : null,
       steps,
-      startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
-      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-      createdAt: new Date(row.created_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString()
+      startedAt: row.started_at ? toIso(row.started_at) : null,
+      completedAt: row.completed_at ? toIso(row.completed_at) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at)
     };
   }
 
   async saveProjectAuthorization(record: CsIimeProjectAuthorizationRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeProjectAuthorizationRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_project_authorizations (
            authorization_id, project_id, project_number, organization_or_folder,
            ownership_scope, tenant_id, school_id, approved_operations, approved_resource_types,
@@ -838,7 +842,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getProjectAuthorization(authorizationId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeProjectAuthorizationRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_project_authorizations WHERE authorization_id = $1`,
         [authorizationId]
       );
@@ -851,7 +855,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeProjectAuthorizationRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_project_authorizations
          WHERE ($1::text IS NULL OR project_id = $1)
            AND ($2::boolean = FALSE OR (status = 'active' AND expires_at > now()))
@@ -866,7 +870,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async revokeProjectAuthorization(authorizationId: string, reason: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeProjectAuthorizationRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE control_plane.cs_iime_project_authorizations
          SET status = 'revoked', revoked_at = now(), revocation_reason = $2, updated_at = now()
          WHERE authorization_id = $1
@@ -882,7 +886,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async saveExecutionPlan(plan: CsIimeExecutionPlan, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionPlan> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_execution_plans (
            plan_id, plan_version, plan_hash, parent_provisioning_run_id,
            tenant_id, application_instance_id, school_id, project_id, environment,
@@ -903,7 +907,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async updateExecutionPlan(plan: CsIimeExecutionPlan, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionPlan> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE control_plane.cs_iime_execution_plans
          SET status = $2, immutable = $3, approved_at = $4, steps_json = $5::jsonb
          WHERE plan_id = $1
@@ -919,7 +923,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionPlan(planId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionPlan | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_plans WHERE plan_id = $1`,
         [planId]
       );
@@ -929,7 +933,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async saveExecutionRun(run: CsIimeExecutionRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionRunRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_execution_runs (
            execution_id, parent_provisioning_run_id, plan_id, plan_version, plan_hash,
            execution_classification, contract_id, contract_hash,
@@ -957,7 +961,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async updateExecutionRun(run: CsIimeExecutionRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionRunRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE control_plane.cs_iime_execution_runs
          SET lifecycle_status = $2,
              authorization_reference = $3,
@@ -983,7 +987,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   }
 
   private async loadStepsWithClient(client: DatabaseClient, executionId: string): Promise<CsIimeStepExecutionRecord[]> {
-    const res = await client.query<Record<string, any>>(
+    const res = await client.query<Record<string, unknown>>(
       `SELECT * FROM control_plane.cs_iime_execution_steps
        WHERE execution_id = $1
        ORDER BY sequence ASC, attempt_number ASC`,
@@ -993,7 +997,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   }
 
   private async insertOrUpdateStepWithClient(client: DatabaseClient, step: CsIimeStepExecutionRecord): Promise<CsIimeStepExecutionRecord> {
-    const res = await client.query<Record<string, any>>(
+    const res = await client.query<Record<string, unknown>>(
       `INSERT INTO control_plane.cs_iime_execution_steps (
          step_id, execution_id, step_key, sequence, provider, resource_type, resource_identifier,
          operation, adapter_or_script_ref, input_hash, output_reference, provider_operation_id,
@@ -1026,7 +1030,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionRun(executionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionRunRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_runs WHERE execution_id = $1`,
         [executionId]
       );
@@ -1038,7 +1042,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionRunByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionRunRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_runs WHERE idempotency_key = $1`,
         [idempotencyKey]
       );
@@ -1053,7 +1057,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeExecutionRunRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_runs
          WHERE ($1::uuid IS NULL OR tenant_id = $1)
            AND ($2::uuid IS NULL OR parent_provisioning_run_id = $2)
@@ -1079,12 +1083,12 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   ): Promise<CsIimeExecutionLease> {
     return this.runControlPlane(principal, async client => {
       const expiresAt = new Date(Date.now() + Math.max(1_000, input.ttlMs)).toISOString();
-      const existing = await client.query<Record<string, any>>(
+      const existing = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_leases WHERE lease_key = $1 FOR UPDATE`,
         [input.leaseKey]
       );
       if (existing.rows[0] &&
-          new Date(existing.rows[0].expires_at).getTime() > Date.now() &&
+          new Date(String(existing.rows[0].expires_at)).getTime() > Date.now() &&
           String(existing.rows[0].execution_id) !== input.executionId) {
         throw new CsIimeLedgerError(
           'LEASE_CONFLICT',
@@ -1092,7 +1096,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           409
         );
       }
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_execution_leases (lease_key, execution_id, holder_identity, acquired_at, expires_at)
          VALUES ($1, $2, $3, now(), $4)
          ON CONFLICT (lease_key) DO UPDATE SET
@@ -1107,8 +1111,8 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
         leaseKey: String(res.rows[0].lease_key),
         executionId: String(res.rows[0].execution_id),
         holderIdentity: String(res.rows[0].holder_identity),
-        acquiredAt: new Date(res.rows[0].acquired_at).toISOString(),
-        expiresAt: new Date(res.rows[0].expires_at).toISOString()
+        acquiredAt: toIso(res.rows[0].acquired_at),
+        expiresAt: toIso(res.rows[0].expires_at)
       };
     });
   }
@@ -1168,7 +1172,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeDiscoveredResource[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_resource_inventory
          WHERE ($1::text IS NULL OR project_id = $1)
            AND ($2::text IS NULL OR provider = $2)
@@ -1191,9 +1195,9 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           desiredConfigHash: row.desired_configuration_hash ? String(row.desired_configuration_hash).trim() : null,
           observedConfigHash: String(row.observed_configuration_hash || '').trim(),
           lifecycleStatus: String(row.lifecycle_state),
-          verificationLevel: row.verification_level,
-          discoveredAt: new Date(row.last_discovered_at).toISOString(),
-          lastVerifiedAt: row.last_verified_at ? new Date(row.last_verified_at).toISOString() : null,
+          verificationLevel: row.verification_level as CsIimeDiscoveredResource['verificationLevel'],
+          discoveredAt: toIso(row.last_discovered_at),
+          lastVerifiedAt: row.last_verified_at ? toIso(row.last_verified_at) : null,
           evidenceSource: String(row.evidence_source),
           evidenceRef: String(row.evidence_reference)
         }))
@@ -1236,7 +1240,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listIamChangeEntries(principal?: VerifiedTenantPrincipal): Promise<CsIimeIamChangeRegisterEntry[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_iam_change_register ORDER BY created_at DESC LIMIT 200`
       );
       return res.rows.map(row => ({
@@ -1245,15 +1249,15 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
         purpose: String(row.purpose),
         permissionOrRole: String(row.permission_or_role),
         resourceScope: String(row.resource_scope),
-        duration: row.duration,
-        expiryOrReviewDate: new Date(row.expiry_or_review_date).toISOString(),
+        duration: row.duration as CsIimeIamChangeRegisterEntry['duration'],
+        expiryOrReviewDate: toIso(row.expiry_or_review_date),
         approver: String(row.approver),
         executionReference: String(row.execution_reference),
         verificationEvidence: row.verification_evidence ? String(row.verification_evidence) : null,
         removalProcedure: String(row.removal_procedure),
-        status: row.status,
-        createdAt: new Date(row.created_at).toISOString(),
-        updatedAt: new Date(row.updated_at).toISOString()
+        status: row.status as CsIimeIamChangeRegisterEntry['status'],
+        createdAt: toIso(row.created_at),
+        updatedAt: toIso(row.updated_at)
       }));
     });
   }
@@ -1310,7 +1314,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   ): Promise<CsIimeAuditEvent[]> {
     return this.runControlPlane(principal, async client => {
       const limit = Math.min(Math.max(filter?.limit ?? 200, 1), 1000);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_audit_events
          WHERE ($1::uuid IS NULL OR execution_id = $1)
            AND ($2::uuid IS NULL OR plan_id = $2)
@@ -1329,12 +1333,12 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
         action: String(row.action),
         adapterOrScriptVersion: row.adapter_or_script_version ? String(row.adapter_or_script_version) : null,
         resourceIdentifier: row.resource_identifier ? String(row.resource_identifier) : null,
-        verificationOutcome: row.verification_outcome,
-        outcome: row.outcome,
+        verificationOutcome: row.verification_outcome as CsIimeAuditEvent['verificationOutcome'],
+        outcome: row.outcome as CsIimeAuditEvent['outcome'],
         details: (row.details as Record<string, unknown>) ?? {},
         previousEventHash: String(row.previous_event_hash).trim(),
         eventHash: String(row.event_hash).trim(),
-        createdAt: new Date(row.created_at).toISOString()
+        createdAt: toIso(row.created_at)
       }));
     });
   }
@@ -1351,7 +1355,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     return { valid: true, totalEvents: events.length, brokenAtEventId: null };
   }
 
-  private mapContract(row: Record<string, any>): CsIimeExecutionContract {
+  private mapContract(row: Record<string, unknown>): CsIimeExecutionContract {
     return {
       contractId: String(row.contract_id),
       contractVersion: Number(row.contract_version),
@@ -1359,14 +1363,14 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       planId: String(row.plan_id),
       planVersion: Number(row.plan_version),
       planHash: String(row.plan_hash).trim(),
-      operationType: row.operation_type,
-      executionClassification: row.execution_classification,
-      targetApplication: row.target_application,
-      infrastructureArchitecture: row.infrastructure_architecture,
+      operationType: row.operation_type as CsIimeExecutionContract['operationType'],
+      executionClassification: row.execution_classification as CsIimeExecutionContract['executionClassification'],
+      targetApplication: row.target_application as CsIimeExecutionContract['targetApplication'],
+      infrastructureArchitecture: row.infrastructure_architecture as CsIimeExecutionContract['infrastructureArchitecture'],
       targetProjectId: String(row.target_project_id),
-      targetProjectOwnership: row.target_project_ownership,
+      targetProjectOwnership: row.target_project_ownership as CsIimeExecutionContract['targetProjectOwnership'],
       region: String(row.region),
-      environment: row.environment,
+      environment: row.environment as CsIimeExecutionContract['environment'],
       tenantId: row.tenant_id ? String(row.tenant_id) : null,
       schoolId: row.school_id ? String(row.school_id) : null,
       applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
@@ -1375,20 +1379,20 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       scriptChecksums: (row.script_checksums as Record<string, string>) ?? {},
       containerImageDigests: (row.container_image_digests as Record<string, string>) ?? {},
       estimatedMonthlyCostImpactNgn: Number(row.estimated_monthly_cost_impact_ngn || 0),
-      approvalPolicy: row.approval_policy,
-      approvalExpiry: new Date(row.approval_expiry).toISOString(),
-      executionDeadline: new Date(row.execution_deadline).toISOString(),
+      approvalPolicy: row.approval_policy as CsIimeExecutionContract['approvalPolicy'],
+      approvalExpiry: toIso(row.approval_expiry),
+      executionDeadline: toIso(row.execution_deadline),
       rollbackOrRecoveryStrategy: String(row.rollback_or_recovery_strategy),
       idempotencyKey: String(row.idempotency_key),
       issuedBy: String(row.issued_by),
-      issuedAt: new Date(row.issued_at).toISOString(),
+      issuedAt: toIso(row.issued_at),
       immutable: Boolean(row.immutable)
     };
   }
 
   async saveExecutionContract(contract: CsIimeExecutionContract, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_execution_contracts (
            contract_id, contract_version, contract_hash, plan_id, plan_version, plan_hash,
            operation_type, execution_classification, target_application, infrastructure_architecture,
@@ -1418,7 +1422,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionContract(contractId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_contracts WHERE contract_id = $1`,
         [contractId]
       );
@@ -1428,7 +1432,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionContractByHash(contractHash: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionContract | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_contracts WHERE contract_hash = $1`,
         [contractHash]
       );
@@ -1436,7 +1440,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     });
   }
 
-  private mapGitHubRun(row: Record<string, any>): CsIimeGitHubWorkflowRunRecord {
+  private mapGitHubRun(row: Record<string, unknown>): CsIimeGitHubWorkflowRunRecord {
     return {
       dispatchId: String(row.dispatch_id),
       executionId: String(row.execution_id),
@@ -1445,7 +1449,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       workflowFile: String(row.workflow_file),
       repository: String(row.repository),
       ref: String(row.git_ref),
-      targetEnvironment: row.target_environment,
+      targetEnvironment: row.target_environment as CsIimeGitHubWorkflowRunRecord['targetEnvironment'],
       githubEnvironment: String(row.github_environment),
       githubRunId: row.github_run_id ? String(row.github_run_id) : null,
       githubRunUrl: row.github_run_url ? String(row.github_run_url) : null,
@@ -1453,24 +1457,24 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       piamVerified: Boolean(row.piam_verified),
       githubEnvironmentApproved: Boolean(row.github_environment_approved),
       approvedByEnvironmentReviewer: row.approved_by_environment_reviewer ? String(row.approved_by_environment_reviewer) : null,
-      status: row.status,
+      status: row.status as CsIimeGitHubWorkflowRunRecord['status'],
       evidenceHash: row.evidence_hash ? String(row.evidence_hash).trim() : null,
       evidenceVerified: Boolean(row.evidence_verified),
       evidenceSummary: (row.evidence_summary as Record<string, unknown>) ?? null,
       failureReason: row.failure_reason ? String(row.failure_reason) : null,
       dispatchedBy: String(row.dispatched_by),
-      dispatchedAt: new Date(row.dispatched_at).toISOString(),
+      dispatchedAt: toIso(row.dispatched_at),
       claimedByRunId: row.claimed_by_run_id ? String(row.claimed_by_run_id) : null,
-      claimedAt: row.claimed_at ? new Date(row.claimed_at).toISOString() : null,
+      claimedAt: row.claimed_at ? toIso(row.claimed_at) : null,
       claimTokenHash: row.claim_token_hash ? String(row.claim_token_hash).trim() : null,
-      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-      updatedAt: new Date(row.updated_at).toISOString()
+      completedAt: row.completed_at ? toIso(row.completed_at) : null,
+      updatedAt: toIso(row.updated_at)
     };
   }
 
   async saveGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_github_workflow_runs (
            dispatch_id, execution_id, contract_id, contract_hash, workflow_file, repository,
            git_ref, target_environment, github_environment, github_run_id, github_run_url,
@@ -1498,7 +1502,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async updateGitHubWorkflowRun(record: CsIimeGitHubWorkflowRunRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE control_plane.cs_iime_github_workflow_runs
          SET github_run_id = $2,
              github_run_url = $3,
@@ -1533,7 +1537,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getGitHubWorkflowRun(dispatchId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_github_workflow_runs WHERE dispatch_id = $1`,
         [dispatchId]
       );
@@ -1543,7 +1547,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listGitHubWorkflowRuns(filter?: { executionId?: string; contractId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeGitHubWorkflowRunRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_github_workflow_runs
          WHERE ($1::uuid IS NULL OR execution_id = $1)
            AND ($2::uuid IS NULL OR contract_id = $2)
@@ -1579,7 +1583,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   async listCapacitySnapshots(filter?: { projectId?: string; serviceTarget?: CsIimeCapacitySnapshot['serviceTarget']; limit?: number }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCapacitySnapshot[]> {
     return this.runControlPlane(principal, async client => {
       const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_capacity_snapshots
          WHERE ($1::text IS NULL OR project_id = $1)
            AND ($2::text IS NULL OR service_target = $2)
@@ -1590,25 +1594,25 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
         snapshotId: String(row.snapshot_id),
         projectId: String(row.project_id),
         region: String(row.region),
-        serviceTarget: row.service_target,
-        applicationFamily: row.application_family,
-        source: row.source,
+        serviceTarget: row.service_target as CsIimeCapacitySnapshot['serviceTarget'],
+        applicationFamily: row.application_family as CsIimeCapacitySnapshot['applicationFamily'],
+        source: row.source as CsIimeCapacitySnapshot['source'],
         configuredCapacity: Number(row.configured_capacity),
         consumedCapacity: Number(row.consumed_capacity),
         reservedCapacity: Number(row.reserved_capacity),
         availableCapacity: Number(row.available_capacity),
         predictedPeakCapacity: Number(row.predicted_peak_capacity),
-        unit: row.unit,
+        unit: row.unit as CsIimeCapacitySnapshot['unit'],
         utilizationPercent: Number(row.utilization_percent),
-        saturationRisk: row.saturation_risk,
+        saturationRisk: row.saturation_risk as CsIimeCapacitySnapshot['saturationRisk'],
         activeTenantCount: Number(row.active_tenant_count),
         metadata: (row.metadata as Record<string, unknown>) ?? {},
-        observedAt: new Date(row.observed_at).toISOString()
+        observedAt: toIso(row.observed_at)
       }));
     });
   }
 
-  private mapPlacement(row: Record<string, any>): CsIimeWorkloadPlacementRecord {
+  private mapPlacement(row: Record<string, unknown>): CsIimeWorkloadPlacementRecord {
     return {
       placementId: String(row.placement_id),
       tenantId: String(row.tenant_id),
@@ -1616,7 +1620,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       applicationInstanceId: String(row.application_instance_id),
       targetApplication: 'curriculum_flow',
       curriculumServerIsolated: true,
-      placementMode: row.placement_mode,
+      placementMode: row.placement_mode as CsIimeWorkloadPlacementRecord['placementMode'],
       projectId: String(row.project_id),
       region: String(row.region),
       cloudRunServiceName: String(row.cloud_run_service_name),
@@ -1625,21 +1629,21 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       activeRevision: row.active_revision ? String(row.active_revision) : null,
       previousStableRevision: row.previous_stable_revision ? String(row.previous_stable_revision) : null,
       trafficAllocation: (row.traffic_allocation as Record<string, number>) ?? {},
-      databaseStrategy: row.database_strategy,
-      storageStrategy: row.storage_strategy,
+      databaseStrategy: row.database_strategy as CsIimeWorkloadPlacementRecord['databaseStrategy'],
+      storageStrategy: row.storage_strategy as CsIimeWorkloadPlacementRecord['storageStrategy'],
       expectedStudents: Number(row.expected_students || 0),
       expectedConcurrentUsers: Number(row.expected_concurrent_users || 0),
-      executionClassification: row.execution_classification,
-      status: row.status,
+      executionClassification: row.execution_classification as CsIimeWorkloadPlacementRecord['executionClassification'],
+      status: row.status as CsIimeWorkloadPlacementRecord['status'],
       rationale: String(row.rationale),
-      createdAt: new Date(row.created_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString()
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at)
     };
   }
 
   async upsertWorkloadPlacement(placement: CsIimeWorkloadPlacementRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_workload_placements (
            placement_id, tenant_id, school_id, application_instance_id, target_application,
            curriculum_server_isolated, placement_mode, project_id, region, cloud_run_service_name,
@@ -1682,7 +1686,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getWorkloadPlacement(placementId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_workload_placements WHERE placement_id = $1`,
         [placementId]
       );
@@ -1692,7 +1696,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listWorkloadPlacements(filter?: { tenantId?: string; projectId?: string }, principal?: VerifiedTenantPrincipal): Promise<CsIimeWorkloadPlacementRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_workload_placements
          WHERE ($1::uuid IS NULL OR tenant_id = $1)
            AND ($2::text IS NULL OR project_id = $2)
@@ -1703,32 +1707,32 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     });
   }
 
-  private mapRoute(row: Record<string, any>): CsIimeTenantWorkloadRoute {
+  private mapRoute(row: Record<string, unknown>): CsIimeTenantWorkloadRoute {
     return {
       routeId: String(row.route_id),
       tenantId: String(row.tenant_id),
       schoolId: row.school_id ? String(row.school_id) : null,
       applicationInstanceId: String(row.application_instance_id),
       hostname: String(row.hostname),
-      routeType: row.route_type,
+      routeType: row.route_type as CsIimeTenantWorkloadRoute['routeType'],
       placementId: String(row.placement_id),
       targetServiceName: String(row.target_service_name),
       targetServiceUrl: String(row.target_service_url),
       targetProjectId: String(row.target_project_id),
-      tlsStatus: row.tls_status,
-      verificationStatus: row.verification_status,
+      tlsStatus: row.tls_status as CsIimeTenantWorkloadRoute['tlsStatus'],
+      verificationStatus: row.verification_status as CsIimeTenantWorkloadRoute['verificationStatus'],
       active: Boolean(row.active),
-      verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
-      certificateExpiresAt: row.certificate_expires_at ? new Date(row.certificate_expires_at).toISOString() : null,
-      verificationEvidence: row.verification_evidence ?? null,
-      createdAt: new Date(row.created_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString()
+      verifiedAt: row.verified_at ? toIso(row.verified_at) : null,
+      certificateExpiresAt: row.certificate_expires_at ? toIso(row.certificate_expires_at) : null,
+      verificationEvidence: (row.verification_evidence ?? null) as CsIimeTenantWorkloadRoute['verificationEvidence'],
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at)
     };
   }
 
   async upsertTenantWorkloadRoute(route: CsIimeTenantWorkloadRoute, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_tenant_workload_routes (
            route_id, tenant_id, school_id, application_instance_id, hostname, route_type,
            placement_id, target_service_name, target_service_url, target_project_id,
@@ -1763,7 +1767,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async resolveTenantWorkloadRoute(hostname: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_tenant_workload_routes WHERE hostname = $1`,
         [hostname.trim().toLowerCase()]
       );
@@ -1773,7 +1777,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listTenantWorkloadRoutes(filter?: { tenantId?: string; activeOnly?: boolean }, principal?: VerifiedTenantPrincipal): Promise<CsIimeTenantWorkloadRoute[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_tenant_workload_routes
          WHERE ($1::uuid IS NULL OR tenant_id = $1)
            AND ($2::boolean = FALSE OR active = TRUE)
@@ -1823,7 +1827,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listCostAttributionRecords(filter?: { billingPeriod?: string; projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeCostAttributionRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_cost_attribution
          WHERE ($1::text IS NULL OR billing_period = $1)
            AND ($2::text IS NULL OR project_id = $2)
@@ -1840,8 +1844,8 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           tenantId: row.tenant_id ? String(row.tenant_id) : null,
           schoolId: row.school_id ? String(row.school_id) : null,
           applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
-          architectureTier: row.architecture_tier,
-          evidenceSource: row.evidence_source,
+          architectureTier: row.architecture_tier as CsIimeCostAttributionRecord['architectureTier'],
+          evidenceSource: row.evidence_source as CsIimeCostAttributionRecord['evidenceSource'],
           serviceDescription: row.service_description ? String(row.service_description) : null,
           skuDescription: row.sku_description ? String(row.sku_description) : null,
           currency: row.currency ? String(row.currency) : 'NGN',
@@ -1854,21 +1858,21 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
           unallocatedShared: Boolean(row.unallocated_shared),
           monthlyBudgetCapNgn: row.monthly_budget_cap_ngn !== null ? Number(row.monthly_budget_cap_ngn) : null,
           budgetUtilizationPercent: row.budget_utilization_percent !== null ? Number(row.budget_utilization_percent) : null,
-          alertLevel: row.alert_level,
+          alertLevel: row.alert_level as CsIimeCostAttributionRecord['alertLevel'],
           anomalyDetected: Boolean(row.anomaly_detected),
           anomalyReason: row.anomaly_reason ? String(row.anomaly_reason) : null,
-          recordedAt: new Date(row.recorded_at).toISOString()
+          recordedAt: toIso(row.recorded_at)
         }))
         .filter(r => filter?.tenantId === undefined || r.tenantId === filter.tenantId);
     });
   }
 
-  private mapOperationExecution(row: Record<string, any>): CsIimeOperationExecutionRecord {
+  private mapOperationExecution(row: Record<string, unknown>): CsIimeOperationExecutionRecord {
     return {
       operationExecutionId: String(row.operation_execution_id),
       parentWorkflowExecutionId: row.parent_workflow_execution_id ? String(row.parent_workflow_execution_id) : null,
-      operationName: row.operation_name,
-      resourceType: row.resource_type,
+      operationName: row.operation_name as CsIimeConcreteOperationName,
+      resourceType: row.resource_type as CsIimeResourceType,
       resourceIdentifier: String(row.resource_identifier),
       projectId: String(row.project_id),
       region: String(row.region),
@@ -1879,51 +1883,51 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
       piamApprovalId: row.piam_approval_id ? String(row.piam_approval_id) : null,
       executionIdentity: String(row.execution_identity),
       requestedBy: String(row.requested_by),
-      status: row.status,
+      status: row.status as CsIimeOperationExecutionRecord['status'],
       providerOperationId: row.provider_operation_id ? String(row.provider_operation_id) : null,
       providerResourceId: row.provider_resource_id ? String(row.provider_resource_id) : null,
       endpointCalled: row.endpoint_called ? String(row.endpoint_called) : null,
       httpMethod: row.http_method ? String(row.http_method) : null,
       reversible: Boolean(row.reversible),
       retryCount: Number(row.retry_count || 0),
-      errorCategory: row.error_category ?? null,
+      errorCategory: (row.error_category ?? null) as CsIimeOperationExecutionRecord['errorCategory'],
       errorCode: row.error_code ? String(row.error_code) : null,
       errorMessage: row.error_message ? String(row.error_message) : null,
       inputHash: String(row.input_hash).trim(),
-      sanitizedInput: row.sanitized_input && typeof row.sanitized_input === 'object' ? row.sanitized_input : {},
-      verificationReport: row.verification_report ?? null,
+      sanitizedInput: row.sanitized_input && typeof row.sanitized_input === 'object' ? (row.sanitized_input as Record<string, unknown>) : {},
+      verificationReport: (row.verification_report ?? null) as CsIimeOperationExecutionRecord['verificationReport'],
       telemetry: Array.isArray(row.telemetry) ? row.telemetry : [],
-      startedAt: new Date(row.started_at).toISOString(),
-      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-      updatedAt: new Date(row.updated_at).toISOString()
+      startedAt: toIso(row.started_at),
+      completedAt: row.completed_at ? toIso(row.completed_at) : null,
+      updatedAt: toIso(row.updated_at)
     };
   }
 
-  private mapExecutionCheckpoint(row: Record<string, any>): CsIimeExecutionCheckpointRecord {
+  private mapExecutionCheckpoint(row: Record<string, unknown>): CsIimeExecutionCheckpointRecord {
     return {
       checkpointId: String(row.checkpoint_id),
       workflowExecutionId: String(row.workflow_execution_id),
-      workflowType: row.workflow_type,
+      workflowType: row.workflow_type as CsIimeExecutionCheckpointRecord['workflowType'],
       projectId: String(row.project_id),
       tenantId: row.tenant_id ? String(row.tenant_id) : null,
       idempotencyKey: String(row.idempotency_key),
       currentStepNumber: Number(row.current_step_number),
       totalSteps: Number(row.total_steps),
       currentStepKey: String(row.current_step_key),
-      status: row.status,
+      status: row.status as CsIimeExecutionCheckpointRecord['status'],
       completedSteps: Array.isArray(row.completed_steps) ? row.completed_steps : [],
-      stateSnapshot: row.state_snapshot && typeof row.state_snapshot === 'object' ? row.state_snapshot : {},
+      stateSnapshot: row.state_snapshot && typeof row.state_snapshot === 'object' ? (row.state_snapshot as Record<string, unknown>) : {},
       failureCode: row.failure_code ? String(row.failure_code) : null,
       failureMessage: row.failure_message ? String(row.failure_message) : null,
-      createdAt: new Date(row.created_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString()
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at)
     };
   }
 
   async saveOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord> {
     return this.runControlPlane(principal, async client => {
       const sanitizedInput = sanitizeAuditDetails(record.sanitizedInput);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_operation_executions (
            operation_execution_id, parent_workflow_execution_id, operation_name, resource_type,
            resource_identifier, project_id, region, tenant_id, school_id, idempotency_key,
@@ -1951,7 +1955,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async updateOperationExecution(record: CsIimeOperationExecutionRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE control_plane.cs_iime_operation_executions
          SET status = $2,
              provider_operation_id = $3,
@@ -1985,7 +1989,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getOperationExecution(operationExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_operation_executions WHERE operation_execution_id = $1`,
         [operationExecutionId]
       );
@@ -1995,7 +1999,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getOperationExecutionByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeOperationExecutionRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_operation_executions WHERE idempotency_key = $1`,
         [idempotencyKey]
       );
@@ -2013,7 +2017,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
     principal?: VerifiedTenantPrincipal
   ): Promise<CsIimeOperationExecutionRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_operation_executions
          WHERE ($1::text IS NULL OR project_id = $1)
            AND ($2::uuid IS NULL OR parent_workflow_execution_id = $2)
@@ -2030,7 +2034,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
   async saveExecutionCheckpoint(checkpoint: CsIimeExecutionCheckpointRecord, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord> {
     return this.runControlPlane(principal, async client => {
       const sanitizedSnapshot = sanitizeAuditDetails(checkpoint.stateSnapshot);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO control_plane.cs_iime_execution_checkpoints (
            checkpoint_id, workflow_execution_id, workflow_type, project_id, tenant_id,
            idempotency_key, current_step_number, total_steps, current_step_key, status,
@@ -2060,7 +2064,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionCheckpoint(workflowExecutionId: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_checkpoints WHERE workflow_execution_id = $1`,
         [workflowExecutionId]
       );
@@ -2070,7 +2074,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async getExecutionCheckpointByIdempotencyKey(idempotencyKey: string, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord | null> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_checkpoints WHERE idempotency_key = $1`,
         [idempotencyKey]
       );
@@ -2080,7 +2084,7 @@ export class PostgresCsIimeLedgerRepository implements CsIimeLedgerStore {
 
   async listExecutionCheckpoints(filter?: { projectId?: string; tenantId?: string | null }, principal?: VerifiedTenantPrincipal): Promise<CsIimeExecutionCheckpointRecord[]> {
     return this.runControlPlane(principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM control_plane.cs_iime_execution_checkpoints
          WHERE ($1::text IS NULL OR project_id = $1)
          ORDER BY updated_at DESC LIMIT 200`,

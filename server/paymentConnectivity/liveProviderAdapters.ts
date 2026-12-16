@@ -80,7 +80,7 @@ export class PaystackProvisioningAdapter implements PaymentProviderAdapter {
       signal: AbortSignal.timeout(10_000)
     });
 
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok || body.status !== true || !body.data) {
       throw new LivePaymentProviderAdapterError(
         'PAYSTACK_VERIFICATION_FAILED',
@@ -88,7 +88,7 @@ export class PaystackProvisioningAdapter implements PaymentProviderAdapter {
       );
     }
 
-    const data = body.data as Record<string, any>;
+    const data = body.data as Record<string, unknown>;
     const providerResponseRef = String(data.id ?? data.subaccount_code ?? body.message ?? '').trim();
     const merchantRef = String(data.integration ?? data.business_name ?? credentials.merchantReference ?? '').trim();
     const accountRef = String(data.subaccount_code ?? request.configuration.providerAccountReference ?? '').trim();
@@ -159,7 +159,7 @@ export class FlutterwaveProvisioningAdapter implements PaymentProviderAdapter {
       signal: AbortSignal.timeout(10_000)
     });
 
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok || body.status !== 'success' || !body.data) {
       throw new LivePaymentProviderAdapterError(
         'FLUTTERWAVE_VERIFICATION_FAILED',
@@ -240,7 +240,7 @@ export class OPayProvisioningAdapter implements PaymentProviderAdapter {
       signal: AbortSignal.timeout(10_000)
     });
 
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok || body.code !== '00000' || !body.data) {
       throw new LivePaymentProviderAdapterError(
         'OPAY_VERIFICATION_FAILED',
@@ -248,7 +248,7 @@ export class OPayProvisioningAdapter implements PaymentProviderAdapter {
       );
     }
 
-    const data = body.data as Record<string, any>;
+    const data = body.data as Record<string, unknown>;
     const providerResponseRef = String(data.traceId ?? data.requestId ?? '').trim();
     const accountRef = String(data.accountReference ?? request.configuration.providerAccountReference ?? '').trim();
     if (!providerResponseRef || !accountRef) {
@@ -262,7 +262,10 @@ export class OPayProvisioningAdapter implements PaymentProviderAdapter {
       subaccountReference: request.configuration.requestedCapabilities.includes('subaccounts')
         ? String(data.subaccountReference ?? accountRef)
         : undefined,
-      settlementAccountReference: data.settlementAccountReference ?? request.configuration.settlementAccountReference,
+      settlementAccountReference:
+        typeof data.settlementAccountReference === 'string'
+          ? data.settlementAccountReference
+          : request.configuration.settlementAccountReference,
       settlementAccountVerified: Boolean(data.settlementAccountVerified),
       webhookRegistrationReference: webhookRef,
       webhookSignatureConfigured: true,
@@ -312,7 +315,7 @@ export class InterswitchProvisioningAdapter implements PaymentProviderAdapter {
       signal: AbortSignal.timeout(10_000)
     });
 
-    const tokenBody = await tokenRes.json().catch(() => ({})) as Record<string, any>;
+    const tokenBody = await tokenRes.json().catch(() => ({})) as Record<string, unknown>;
     if (!tokenRes.ok || !tokenBody.access_token) {
       throw new LivePaymentProviderAdapterError(
         'INTERSWITCH_AUTH_FAILED',

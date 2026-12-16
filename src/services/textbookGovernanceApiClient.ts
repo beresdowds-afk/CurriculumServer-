@@ -50,11 +50,11 @@ export interface PolicyPreviewResult {
 }
 
 export interface ControlledTestGenerationResult {
-  textbook: any;
+  textbook: { id: string; title: string } & Record<string, unknown>;
   resolvedPolicy: ResolvedEffectiveTextbookPolicy;
   compiledSystemInstruction: string;
   qaReport: IndependentTextbookQaReport;
-  jobs: any[];
+  jobs: unknown[];
 }
 
 async function callControlPlane<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -175,7 +175,7 @@ export const textbookGovernanceApiClient = {
     if (params?.status) qs.set('status', params.status);
     if (params?.limit) qs.set('limit', String(params.limit));
     const q = qs.toString();
-    return callControlPlane<{ items: any[]; pagination: any }>(
+    return callControlPlane<{ items: unknown[]; pagination: unknown }>(
       `/api/v1/platform/shared/textbooks${q ? `?${q}` : ''}`
     );
   },
@@ -186,37 +186,37 @@ export const textbookGovernanceApiClient = {
     curriculumVersionId?: string;
     academicYear?: string;
   }) =>
-    callControlPlane<any>('/api/v1/platform/shared/textbooks/generate-full', {
+    callControlPlane<{ textbook?: { id?: string; title?: string } } & Record<string, unknown>>('/api/v1/platform/shared/textbooks/generate-full', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
 
   validateTextbook: (textbookId: string) =>
-    callControlPlane<any>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/validate`, {
+    callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/validate`, {
       method: 'POST',
       body: JSON.stringify({})
     }),
 
   approveTextbook: (textbookId: string, notes: string) =>
-    callControlPlane<any>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/approve`, {
+    callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/approve`, {
       method: 'POST',
       body: JSON.stringify({ notes })
     }),
 
   rejectTextbook: (textbookId: string, reason: string, requestChangesOnly = true) =>
-    callControlPlane<any>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/reject`, {
+    callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/reject`, {
       method: 'POST',
       body: JSON.stringify({ reason, requestChangesOnly })
     }),
 
   publishTextbook: (textbookId: string, changelog: string) =>
-    callControlPlane<any>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/publish`, {
+    callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/publish`, {
       method: 'POST',
       body: JSON.stringify({ changelog })
     }),
 
   remediateChapter: (textbookId: string, chapterId: string, remediationGuidance: string) =>
-    callControlPlane<any>(
+    callControlPlane<Record<string, unknown>>(
       `/api/v1/platform/textbook-governance/textbooks/${encodeURIComponent(textbookId)}/chapters/${encodeURIComponent(chapterId)}/remediate`,
       {
         method: 'POST',
@@ -230,7 +230,7 @@ export const textbookGovernanceApiClient = {
     ),
 
   renderAndVerifyIllustration: (textbookId: string, illustrationId: string) =>
-    callControlPlane<{ illustration: GovernedIllustrationMetadata; mediaAsset: any }>(
+    callControlPlane<{ illustration: GovernedIllustrationMetadata; mediaAsset: unknown }>(
       `/api/v1/platform/textbook-governance/textbooks/${encodeURIComponent(textbookId)}/illustrations/${encodeURIComponent(illustrationId)}/render-and-verify`,
       {
         method: 'POST',
@@ -238,16 +238,16 @@ export const textbookGovernanceApiClient = {
       }
     ),
 
-  listJobs: () => callControlPlane<any[]>('/api/v1/platform/shared/textbooks/generation-jobs'),
+  listJobs: () => callControlPlane<unknown[]>('/api/v1/platform/shared/textbooks/generation-jobs'),
 
   recoverInterruptedJobs: () =>
-    callControlPlane<any[]>('/api/v1/platform/shared/textbooks/generation-jobs/recover', {
+    callControlPlane<unknown[]>('/api/v1/platform/shared/textbooks/generation-jobs/recover', {
       method: 'POST',
       body: JSON.stringify({})
     }),
 
   retryJob: (jobId: string) =>
-    callControlPlane<any>(`/api/v1/platform/shared/textbooks/generation-jobs/${encodeURIComponent(jobId)}/retry`, {
+    callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/generation-jobs/${encodeURIComponent(jobId)}/retry`, {
       method: 'POST',
       body: JSON.stringify({})
     }),

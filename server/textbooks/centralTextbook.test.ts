@@ -92,9 +92,9 @@ function makeFakeTextbookRow(overrides: Record<string, unknown> = {}) {
 
 test('CentralTextbookGenerationService retries transient failures, persists job checkpoints, and never marks generated books as published', async () => {
   const state = {
-    jobs: new Map<string, any>(),
-    textbooks: new Map<string, any>(),
-    chapters: new Map<string, any[]>()
+    jobs: new Map<string, Record<string, unknown>>(),
+    textbooks: new Map<string, Record<string, unknown>>(),
+    chapters: new Map<string, Record<string, unknown>[]>()
   };
 
   const { pool } = createPool((sql, values) => {
@@ -413,7 +413,7 @@ test('CentralTextbookPublishingService enforces editorial approval before publis
   );
 
   let currentStatus = 'approved';
-  const { pool: approvedPool, queries } = createPool((sql, values) => {
+  const { pool: approvedPool, queries } = createPool((sql, _values) => {
     if (sql.includes('FROM production.central_textbooks')) {
       return {
         rows: [makeFakeTextbookRow({
@@ -577,8 +577,8 @@ test('GeminiTextbookOperationalAdapter fails explicitly when Gemini credentials 
           role: 'super_admin',
           email: 'admin@curriculum.ng',
           userId: 'platform-editorial-admin'
-        } as any,
-        subject: { id: 'sub-math', name: 'Mathematics', code: 'MTH', educationLevelCode: 'jss', version: { id: 'V1', title: 'V1', versionTag: '1', isOfficialVerified: false } } as any,
+        } as unknown as Parameters<typeof adapter.generateOutline>[0]['actor'],
+        subject: { id: 'sub-math', name: 'Mathematics', code: 'MTH', educationLevelCode: 'jss', version: { id: 'V1', title: 'V1', versionTag: '1', isOfficialVerified: false } } as unknown as Parameters<typeof adapter.generateOutline>[0]['subject'],
         classGrade: 'JSS 1',
         topics: []
       }),
@@ -645,12 +645,12 @@ test('TextbookContentValidationAdapter detects duplicate chapters, short explana
         sectionNumber: 1,
         title: 'Short Section',
         contentMarkdown: 'Too brief.',
-        examples: [],
+        examples: [] as Array<{ title: string; problem: string; solution: string }>,
         workedSolutions: [],
         practicalActivities: [],
         instructionalTables: [],
         illustrationSpecs: [],
-        keyVocabulary: [],
+        keyVocabulary: [] as Array<{ term: string; definition: string }>,
         commonMisconceptions: [],
         contentBlocks: [],
         reviewStatus: 'pending' as const,
@@ -659,10 +659,10 @@ test('TextbookContentValidationAdapter detects duplicate chapters, short explana
     }]
   };
 
-  const requiredTopics: any[] = [
+  const requiredTopics = [
     { id: 'top-1', objectives: [{ id: 'obj-1', description: 'Obj 1' }] },
     { id: 'top-2', objectives: [{ id: 'obj-2', description: 'Obj 2' }] }
-  ];
+  ] as unknown as Parameters<typeof validator.validate>[1];
 
   const badResult = validator.validate(baseBook, requiredTopics);
   assert.equal(badResult.overallPassed, false);

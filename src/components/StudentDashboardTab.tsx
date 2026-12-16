@@ -36,51 +36,40 @@ import {
   Bell,
   User,
   ChevronDown,
-  ChevronRight,
-  TrendingUp,
-  Award,
-  Clock,
-  Send,
   HelpCircle,
-  Sparkles,
-  Download,
   CheckCircle2,
   Building2,
-  GraduationCap,
-  ExternalLink,
-  Search,
-  BookMarked,
-  ShieldCheck
+  BookMarked
 } from 'lucide-react';
 
 interface StudentDashboardTabProps {
   currentUser: UserProfile;
   brandProfile: SchoolBrandProfile;
   activeTenant?: TenantSchoolApp;
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: string) => void;
 }
 
 export const StudentDashboardTab: React.FC<StudentDashboardTabProps> = ({
-  currentUser,
+  currentUser: _currentUser,
   brandProfile,
-  activeTenant,
-  onNavigateTab
+  activeTenant: _activeTenant,
+  onNavigateTab: _onNavigateTab
 }) => {
   // Navigation active tab inside student portal
   const [activeNav, setActiveNav] = useState<'dashboard' | 'timetable' | 'subjects' | 'assignments' | 'exams' | 'results' | 'resources' | 'messages' | 'announcements' | 'profile'>('dashboard');
 
   // Interactive state
   const [assignments, setAssignments] = useState<StudentAssignmentItem[]>(INITIAL_STUDENT_ASSIGNMENTS);
-  const [timetable, setTimetable] = useState<StudentTimetableSlot[]>(INITIAL_STUDENT_TIMETABLE);
-  const [performance, setPerformance] = useState<StudentPerformanceEntry[]>(INITIAL_STUDENT_PERFORMANCE);
-  const [announcements, setAnnouncements] = useState<PortalAnnouncementItem[]>(INITIAL_PORTAL_ANNOUNCEMENTS);
+  const [timetable, _setTimetable] = useState<StudentTimetableSlot[]>(INITIAL_STUDENT_TIMETABLE);
+  const [performance, _setPerformance] = useState<StudentPerformanceEntry[]>(INITIAL_STUDENT_PERFORMANCE);
+  const [announcements, _setAnnouncements] = useState<PortalAnnouncementItem[]>(INITIAL_PORTAL_ANNOUNCEMENTS);
   const [messages, setMessages] = useState<PortalMessageItem[]>(INITIAL_PORTAL_MESSAGES);
-  const [resources, setResources] = useState<StudentStudyResourceItem[]>(INITIAL_STUDY_RESOURCES);
-  const [exams, setExams] = useState<StudentExamScheduleItem[]>(INITIAL_STUDENT_EXAMS);
+  const [_resources, _setResources] = useState<StudentStudyResourceItem[]>(INITIAL_STUDY_RESOURCES);
+  const [_exams, _setExams] = useState<StudentExamScheduleItem[]>(INITIAL_STUDENT_EXAMS);
 
   // Selected date dropdown
-  const [selectedTerm, setSelectedTerm] = useState('This Term');
-  const [selectedDate, setSelectedDate] = useState('Today, May 20, 2026');
+  const [selectedTerm, _setSelectedTerm] = useState('This Term');
+  const [selectedDate, _setSelectedDate] = useState('Today, May 20, 2026');
 
   // Modals state
   const [selectedAssignmentForSubmission, setSelectedAssignmentForSubmission] = useState<StudentAssignmentItem | null>(null);
@@ -92,7 +81,7 @@ export const StudentDashboardTab: React.FC<StudentDashboardTabProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const handleAssignmentSubmit = (asgId: string, answerText: string) => {
+  const handleAssignmentSubmit = (asgId: string, _answerText: string) => {
     setAssignments(prev => prev.map(a => {
       if (a.id === asgId) {
         return {
@@ -177,7 +166,7 @@ export const StudentDashboardTab: React.FC<StudentDashboardTabProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveNav(item.id as any)}
+                  onClick={() => setActiveNav(item.id as typeof activeNav)}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                     isActive
                       ? 'bg-[#135454] text-white shadow-sm font-bold ring-1 ring-teal-400/30'

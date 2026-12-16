@@ -85,41 +85,41 @@ export function verifyEdgeSecretHash(suppliedSecret: string, storedHashHex: stri
   return computed.length === stored.length && timingSafeEqual(computed, stored);
 }
 
-function mapNode(row: Record<string, any>): EdgeSyncNodeRecord {
+function mapNode(row: Record<string, unknown>): EdgeSyncNodeRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    nodeLabel: row.node_label,
-    hardwareFingerprint: row.hardware_fingerprint,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    nodeLabel: String(row.node_label),
+    hardwareFingerprint: String(row.hardware_fingerprint),
     credentialVersion: Number(row.credential_version),
-    status: row.status,
-    lastSyncAt: row.last_sync_at ? new Date(row.last_sync_at).toISOString() : null,
+    status: String(row.status) as EdgeSyncNodeRecord['status'],
+    lastSyncAt: row.last_sync_at ? new Date(String(row.last_sync_at)).toISOString() : null,
     lastSequenceAck: Number(row.last_sequence_ack),
-    revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    revokedAt: row.revoked_at ? new Date(String(row.revoked_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapConflict(row: Record<string, any>): EdgeConflictRecord {
+function mapConflict(row: Record<string, unknown>): EdgeConflictRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    edgeNodeId: row.edge_node_id,
-    mutationId: row.mutation_id,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    edgeNodeId: String(row.edge_node_id),
+    mutationId: String(row.mutation_id),
+    entityType: String(row.entity_type),
+    entityId: String(row.entity_id),
     expectedBaseVersion: Number(row.expected_base_version),
     actualServerVersion: Number(row.actual_server_version),
-    edgePayload: row.edge_payload ?? {},
-    serverPayload: row.server_payload ?? {},
-    resolutionStatus: row.resolution_status,
-    resolvedBy: row.resolved_by ?? null,
-    resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null,
-    resolutionNotes: row.resolution_notes ?? null,
-    createdAt: new Date(row.created_at).toISOString()
+    edgePayload: (row.edge_payload && typeof row.edge_payload === 'object' ? row.edge_payload : {}) as Record<string, unknown>,
+    serverPayload: (row.server_payload && typeof row.server_payload === 'object' ? row.server_payload : {}) as Record<string, unknown>,
+    resolutionStatus: String(row.resolution_status) as EdgeConflictRecord['resolutionStatus'],
+    resolvedBy: row.resolved_by != null ? String(row.resolved_by) : null,
+    resolvedAt: row.resolved_at ? new Date(String(row.resolved_at)).toISOString() : null,
+    resolutionNotes: row.resolution_notes != null ? String(row.resolution_notes) : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
@@ -488,15 +488,15 @@ export class HybridEdgeSyncService {
         [principal.tenantId, input.applicationInstanceId, since, limit]
       );
 
-      const deltas = res.rows.map((r: Record<string, any>) => ({
-        id: r.id,
-        entityType: r.entity_type,
-        entityId: r.entity_id,
-        operation: r.operation as 'upsert' | 'delete_tombstone',
+      const deltas = res.rows.map((r: Record<string, unknown>) => ({
+        id: String(r.id),
+        entityType: String(r.entity_type),
+        entityId: String(r.entity_id),
+        operation: String(r.operation) as 'upsert' | 'delete_tombstone',
         appliedVersion: Number(r.applied_version),
-        payload: r.payload ?? {},
+        payload: (r.payload && typeof r.payload === 'object' ? r.payload : {}) as Record<string, unknown>,
         serverSequence: Number(r.server_sequence),
-        processedAt: new Date(r.processed_at).toISOString()
+        processedAt: new Date(String(r.processed_at)).toISOString()
       }));
 
       const nextCheckpointSequence = deltas.length > 0

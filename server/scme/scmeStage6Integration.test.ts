@@ -2158,6 +2158,7 @@ test('Stage 6 [15]: Application restart hydrates credentials, versions, dependen
       principalType: 'internal_service'
     }
   );
+  assert.ok(lease.resolveSecretValue);
   const resolvedValue = await lease.resolveSecretValue();
   assert.equal(resolvedValue, kmsSecretValue);
 

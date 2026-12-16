@@ -70,15 +70,15 @@ test('OPay honestly rejects external single-request multi-split when requireExte
     (err: unknown) => err instanceof PspGatewayError && err.code === 'UNSUPPORTED_EXTERNAL_PSP_SPLIT' && err.httpStatus === 422
   );
 
-  let capturedPaystackBody: any = null;
+  let capturedPaystackBody: { split?: { subaccounts?: unknown[] }; [key: string]: unknown } | null = null;
   const paystack = new PaystackBursaryAdapter(
     () => 'sk_test_paystack_secret',
-    (async (_url: any, init: any) => {
-      capturedPaystackBody = JSON.parse(String(init.body));
+    (async (_url: unknown, init?: RequestInit) => {
+      capturedPaystackBody = JSON.parse(String(init?.body));
       return {
         ok: true,
         json: async () => ({ status: true, data: { authorization_url: 'https://checkout.paystack.com/xyz', access_code: 'ac_xyz' } })
-      } as any;
+      } as unknown as Response;
     }) as typeof fetch
   );
   assert.equal(paystack.supportsExternalMultiSplit, true);
@@ -95,18 +95,18 @@ test('OPay honestly rejects external single-request multi-split when requireExte
     requireExternalSplit: true
   });
   assert.equal(psRes.splitExecutionMode, 'external_psp_multi_split');
-  assert.equal(capturedPaystackBody.split.subaccounts.length, 2);
+  assert.equal((capturedPaystackBody as { split?: { subaccounts?: unknown[] } } | null)?.split?.subaccounts?.length, 2);
 
-  let capturedFlwBody: any = null;
+  let capturedFlwBody: { subaccounts?: unknown[]; [key: string]: unknown } | null = null;
   const flw = new FlutterwaveBursaryAdapter(
     () => 'FLWSECK_TEST_123',
     () => 'flw_wh_hash_123',
-    (async (_url: any, init: any) => {
-      capturedFlwBody = JSON.parse(String(init.body));
+    (async (_url: unknown, init?: RequestInit) => {
+      capturedFlwBody = JSON.parse(String(init?.body));
       return {
         ok: true,
         json: async () => ({ status: 'success', data: { link: 'https://checkout.flutterwave.com/pay/abc' } })
-      } as any;
+      } as unknown as Response;
     }) as typeof fetch
   );
   const flwRes = await flw.initializeCheckout({
@@ -122,7 +122,7 @@ test('OPay honestly rejects external single-request multi-split when requireExte
     requireExternalSplit: true
   });
   assert.equal(flwRes.splitExecutionMode, 'external_psp_multi_split');
-  assert.equal(capturedFlwBody.subaccounts.length, 2);
+  assert.equal((capturedFlwBody as { subaccounts?: unknown[] } | null)?.subaccounts?.length, 2);
 });
 
 test('full Bursary PSP Multi-Split flow: maker-checker, idempotent checkout, HMAC webhook, dead-letter retry, balanced double-entry ledger, reconciliation & refund', async () => {
@@ -271,7 +271,7 @@ test('full Bursary PSP Multi-Split flow: maker-checker, idempotent checkout, HMA
     payload: webhookPayload
   });
   assert.equal(settled.status, 'processed');
-  assert.equal((settled as any).invoiceStatus, 'paid');
+  assert.equal((settled as { invoiceStatus?: string }).invoiceStatus, 'paid');
   assert.equal(state.receipts.length, 1);
 
   const duplicate = await service.ingestVerifiedWebhook(bursar, {

@@ -1,18 +1,12 @@
 import React from 'react';
 import { TenantBillingInvoice, TenantSchoolApp } from '../../types';
-import { 
-  X, 
-  Printer, 
-  Download, 
-  ShieldCheck, 
-  CheckCircle2, 
-  Building2, 
-  Calendar, 
-  FileText, 
-  QrCode, 
-  Lock, 
-  Award,
-  Globe
+import {
+  X,
+  Printer,
+  ShieldCheck,
+  CheckCircle2,
+  FileText,
+  QrCode
 } from 'lucide-react';
 
 interface ProprietorReceiptModalProps {

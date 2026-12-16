@@ -47,10 +47,10 @@ function assertNoSentinels(serialized: string, label: string): void {
 }
 
 test('01. Plaintext secrets in metadata are redacted and raw metadata / stray caller properties are never retained', () => {
-  TamperEvidentAuditService.setServerBackend(null as any);
+  TamperEvidentAuditService.setServerBackend(null as unknown as Parameters<typeof TamperEvidentAuditService.setServerBackend>[0]);
   TamperEvidentAuditService.clearLedger();
 
-  const dirtyInput: any = {
+  const dirtyInput: Record<string, unknown> = {
     actor: 'admin@curriculumserver.ng',
     actorRole: 'super_admin',
     action: 'admin_action',
@@ -75,14 +75,16 @@ test('01. Plaintext secrets in metadata are redacted and raw metadata / stray ca
     env: { DATABASE_URL: `postgres://app:${SENTINEL_DB_PASS}@db.internal:5432/app` }
   };
 
-  const event = TamperEvidentAuditService.logPlatformAction(dirtyInput);
+  const event = TamperEvidentAuditService.logPlatformAction(
+    dirtyInput as unknown as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]
+  );
 
   // Raw `metadata` and arbitrary extra keys MUST NOT exist on the constructed event
-  assert.equal('metadata' in (event as any), false);
-  assert.equal('headers' in (event as any), false);
-  assert.equal('body' in (event as any), false);
-  assert.equal('password' in (event as any), false);
-  assert.equal('env' in (event as any), false);
+  assert.equal('metadata' in (event as unknown as Record<string, unknown>), false);
+  assert.equal('headers' in (event as unknown as Record<string, unknown>), false);
+  assert.equal('body' in (event as unknown as Record<string, unknown>), false);
+  assert.equal('password' in (event as unknown as Record<string, unknown>), false);
+  assert.equal('env' in (event as unknown as Record<string, unknown>), false);
 
   assert.equal(event.redactedMetadata?.provider, 'paystack');
   assert.equal(event.redactedMetadata?.credentialName, 'payment.paystack.school01');
@@ -101,7 +103,7 @@ test('01. Plaintext secrets in metadata are redacted and raw metadata / stray ca
 });
 
 test('02. Nested objects, arrays of objects, arrays of primitive secrets, and circular references are recursively sanitized', () => {
-  const circular: Record<string, any> = { label: 'loop' };
+  const circular: Record<string, unknown> = { label: 'loop' };
   circular.self = circular;
 
   const sanitized = redactSensitiveMetadata({
@@ -131,27 +133,34 @@ test('02. Nested objects, arrays of objects, arrays of primitive secrets, and ci
     circularRef: circular
   });
 
-  // Arrays MUST remain actual arrays (not converted to objects)
-  assert.equal(Array.isArray(sanitized.items), true);
-  assert.equal(Array.isArray(sanitized.items[3].nestedArray), true);
+  const typedSanitized = sanitized as {
+    items: [unknown, unknown, unknown, { provider: string; accessToken: string; webhookSecret: string; nestedArray: Array<{ safeTag?: string; password?: string }> }];
+    nested: { level2: { safeField: string; secretKey: string; headers: string; requestBody: string } };
+    binaryData: string;
+    circularRef: { self: string };
+  };
 
-  assert.equal(sanitized.nested.level2.safeField, 'preserved_value');
-  assert.equal(sanitized.nested.level2.secretKey, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.nested.level2.headers, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.nested.level2.requestBody, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.items[3].provider, 'termii');
-  assert.equal(sanitized.items[3].accessToken, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.items[3].webhookSecret, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.items[3].nestedArray[0].safeTag, 'ok');
-  assert.equal(sanitized.items[3].nestedArray[0].password, '[REDACTED_SENSITIVE_FIELD]');
-  assert.equal(sanitized.binaryData, '[REDACTED_BINARY_PAYLOAD]');
-  assert.equal(sanitized.circularRef.self, '[REDACTED_CIRCULAR_REF]');
+  // Arrays MUST remain actual arrays (not converted to objects)
+  assert.equal(Array.isArray(typedSanitized.items), true);
+  assert.equal(Array.isArray(typedSanitized.items[3].nestedArray), true);
+
+  assert.equal(typedSanitized.nested.level2.safeField, 'preserved_value');
+  assert.equal(typedSanitized.nested.level2.secretKey, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.nested.level2.headers, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.nested.level2.requestBody, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.items[3].provider, 'termii');
+  assert.equal(typedSanitized.items[3].accessToken, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.items[3].webhookSecret, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.items[3].nestedArray[0].safeTag, 'ok');
+  assert.equal(typedSanitized.items[3].nestedArray[0].password, '[REDACTED_SENSITIVE_FIELD]');
+  assert.equal(typedSanitized.binaryData, '[REDACTED_BINARY_PAYLOAD]');
+  assert.equal(typedSanitized.circularRef.self, '[REDACTED_CIRCULAR_REF]');
 
   assertNoSentinels(JSON.stringify(sanitized), 'Recursively sanitized metadata');
 });
 
 test('03. Plaintext secrets embedded in free-text fields (details, target, reason, actor, deviceMetadata) are scrubbed', () => {
-  TamperEvidentAuditService.setServerBackend(null as any);
+  TamperEvidentAuditService.setServerBackend(null as unknown as Parameters<typeof TamperEvidentAuditService.setServerBackend>[0]);
   TamperEvidentAuditService.clearLedger();
 
   const event = TamperEvidentAuditService.logPlatformAction({
@@ -187,7 +196,7 @@ test('04. ServerAuditLedger persists strictly sanitized events, keeps hash/HMAC 
     ledger.resetLedgerForTesting();
     const ledgerStreamFile = path.join(tmpDir, 'ledger.jsonl');
 
-    const dirtyServerRecord: any = {
+    const dirtyServerRecord: Record<string, unknown> = {
       actor: `=CMD|' /C calc'!A0 ${SENTINEL_BEARER}`,
       actorRole: 'super_admin',
       action: 'admin_action',
@@ -206,12 +215,14 @@ test('04. ServerAuditLedger persists strictly sanitized events, keeps hash/HMAC 
       body: { password: SENTINEL_PASSWORD }
     };
 
-    const logged = ledger.logPlatformAction(dirtyServerRecord);
+    const logged = ledger.logPlatformAction(
+      dirtyServerRecord as unknown as Parameters<typeof ledger.logPlatformAction>[0]
+    );
 
     // 1. Returned object has no raw metadata or stray properties
-    assert.equal('metadata' in (logged as any), false);
-    assert.equal('headers' in (logged as any), false);
-    assert.equal('body' in (logged as any), false);
+    assert.equal('metadata' in (logged as unknown as Record<string, unknown>), false);
+    assert.equal('headers' in (logged as unknown as Record<string, unknown>), false);
+    assert.equal('body' in (logged as unknown as Record<string, unknown>), false);
     assert.equal(logged.redactedMetadata?.safeNote, 'rotation_completed');
     assertNoSentinels(JSON.stringify(logged), 'ServerAuditLedger returned event');
 
@@ -263,8 +274,8 @@ test('05. Export boundary strips legacy raw metadata even from pre-remediation h
   } as unknown as EnterpriseAuditEvent;
 
   const exported = sanitizeAuditEventForExport(legacyEventWithLeakedMetadata);
-  assert.equal('metadata' in (exported as any), false);
-  assert.equal('headers' in (exported as any), false);
+  assert.equal('metadata' in (exported as unknown as Record<string, unknown>), false);
+  assert.equal('headers' in (exported as unknown as Record<string, unknown>), false);
   assert.equal(exported.entryHash, 'a'.repeat(64));
   assert.equal(exported.signature, 'b'.repeat(64));
   assertNoSentinels(JSON.stringify(exported), 'Exported legacy event');

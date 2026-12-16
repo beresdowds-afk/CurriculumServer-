@@ -119,7 +119,7 @@ export class AdaptiveRemedialService {
     tenantId: string,
     instanceId: string
   ): Promise<RemedialMasteryPolicy> {
-    const res = await client.query<Record<string, any>>(
+    const res = await client.query<Record<string, unknown>>(
       `SELECT * FROM production.remedial_mastery_policies WHERE tenant_id = $1 AND application_instance_id = $2`,
       [tenantId, instanceId]
     );
@@ -261,7 +261,7 @@ export class AdaptiveRemedialService {
         ? `Scored ${percentage}% (< ${policy.masteryThresholdPercent}% mastery threshold). Key misconceptions: ${tagsLabel}.`
         : `Scored ${percentage}% (< ${policy.masteryThresholdPercent}% mastery threshold) on ${input.topicTitle}.`;
 
-      const gapRes = await client.query<Record<string, any>>(
+      const gapRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.remedial_learning_gaps (
            tenant_id, application_instance_id, school_id, student_id,
            subject_id, subject_name, topic_id, topic_title,
@@ -309,7 +309,7 @@ export class AdaptiveRemedialService {
   ): Promise<RemedialLearningGap[]> {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.remedial_learning_gaps
          WHERE tenant_id = $1 AND application_instance_id = $2
            AND ($3::uuid IS NULL OR student_id = $3)
@@ -346,7 +346,7 @@ export class AdaptiveRemedialService {
       if (input.useAi && !policy.enableAiInterventionDrafts) {
         throw new RemedialEngineError('FORBIDDEN', 'AI intervention drafting is disabled by school remedial policy.', 403);
       }
-      const gapRes = await client.query<Record<string, any>>(
+      const gapRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.remedial_learning_gaps WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
         [principal.tenantId, input.applicationInstanceId, input.gapId]
       );
@@ -399,7 +399,7 @@ export class AdaptiveRemedialService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.remedial_interventions (
            tenant_id, application_instance_id, school_id, gap_id, student_id,
            title, strategy_summary, practice_tasks, ai_generated, ai_request_id,
@@ -445,7 +445,7 @@ export class AdaptiveRemedialService {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
       const nextStatus = input.decision === 'approve' ? 'approved' : 'rejected';
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.remedial_interventions
          SET approval_status = $1,
              title = COALESCE($2, title),
@@ -485,7 +485,7 @@ export class AdaptiveRemedialService {
   ): Promise<RemedialAssignment> {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const intRes = await client.query<Record<string, any>>(
+      const intRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.remedial_interventions
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
         [principal.tenantId, input.applicationInstanceId, input.interventionId]
@@ -501,7 +501,7 @@ export class AdaptiveRemedialService {
           409
         );
       }
-      const assignRes = await client.query<Record<string, any>>(
+      const assignRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.remedial_assignments (
            tenant_id, application_instance_id, school_id, intervention_id,
            gap_id, student_id, assigned_by, status, due_at
@@ -538,7 +538,7 @@ export class AdaptiveRemedialService {
   ): Promise<RemedialAssignment> {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.remedial_assignments
          SET status = 'completed',
              submission_notes = COALESCE($1, submission_notes),
@@ -581,7 +581,7 @@ export class AdaptiveRemedialService {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
       const policy = await this.getPolicyTx(client, principal.tenantId, input.applicationInstanceId);
 
-      const gapRes = await client.query<Record<string, any>>(
+      const gapRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.remedial_learning_gaps
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
          FOR UPDATE`,
@@ -659,7 +659,7 @@ export class AdaptiveRemedialService {
       if (!policy.allowMasteryOverrideWithAudit) {
         throw new RemedialEngineError('FORBIDDEN', 'Mastery progression overrides are disabled by policy.', 403);
       }
-      const gapRes = await client.query<Record<string, any>>(
+      const gapRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.remedial_learning_gaps
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
          FOR UPDATE`,
@@ -688,7 +688,7 @@ export class AdaptiveRemedialService {
         ]
       );
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.remedial_learning_gaps
          SET mastery_status = $1, updated_at = now()
          WHERE tenant_id = $2 AND id = $3
@@ -712,7 +712,7 @@ export class AdaptiveRemedialService {
   }> {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const gapsRes = await client.query<Record<string, any>>(
+      const gapsRes = await client.query<Record<string, unknown>>(
         `SELECT mastery_status, severity, baseline_percentage, latest_percentage
          FROM production.remedial_learning_gaps
          WHERE tenant_id = $1 AND application_instance_id = $2`,
@@ -749,7 +749,7 @@ export class AdaptiveRemedialService {
   }
 }
 
-function mapGapRow(row: Record<string, any>): RemedialLearningGap {
+function mapGapRow(row: Record<string, unknown>): RemedialLearningGap {
   return {
     id: String(row.id),
     studentId: String(row.student_id),
@@ -764,12 +764,12 @@ function mapGapRow(row: Record<string, any>): RemedialLearningGap {
     baselinePercentage: Number(row.baseline_percentage),
     latestPercentage: Number(row.latest_percentage),
     attemptCount: Number(row.attempt_count || 0),
-    detectedAt: new Date(row.detected_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    detectedAt: new Date(String(row.detected_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapInterventionRow(row: Record<string, any>): RemedialIntervention {
+function mapInterventionRow(row: Record<string, unknown>): RemedialIntervention {
   return {
     id: String(row.id),
     gapId: String(row.gap_id),
@@ -783,21 +783,21 @@ function mapInterventionRow(row: Record<string, any>): RemedialIntervention {
     createdBy: String(row.created_by),
     reviewedBy: row.reviewed_by ? String(row.reviewed_by) : null,
     reviewNotes: row.review_notes ? String(row.review_notes) : null,
-    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString()
+    reviewedAt: row.reviewed_at ? new Date(String(row.reviewed_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
-function mapAssignmentRow(row: Record<string, any>): RemedialAssignment {
+function mapAssignmentRow(row: Record<string, unknown>): RemedialAssignment {
   return {
     id: String(row.id),
     interventionId: String(row.intervention_id),
     gapId: String(row.gap_id),
     studentId: String(row.student_id),
     status: row.status as RemedialAssignment['status'],
-    dueAt: row.due_at ? new Date(row.due_at).toISOString() : null,
+    dueAt: row.due_at ? new Date(String(row.due_at)).toISOString() : null,
     submissionNotes: row.submission_notes ? String(row.submission_notes) : null,
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString()
+    completedAt: row.completed_at ? new Date(String(row.completed_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }

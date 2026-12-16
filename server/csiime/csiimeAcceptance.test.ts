@@ -118,7 +118,7 @@ class ControlledTestProviderAdapter implements CsIimeProviderAdapter {
   public reconcileOutcome: 'succeeded' | 'failed' = 'succeeded';
   public observedStore = new Map<string, CsIimeDiscoveredResource>();
 
-  async discover(input: { projectId: string; region: string; resourceType: any; resourceIdentifier?: string }) {
+  async discover(input: { projectId: string; region: string; resourceType: CsIimeDiscoveredResource['resourceType']; resourceIdentifier?: string }) {
     if (input.resourceIdentifier) {
       const found = this.observedStore.get(input.resourceIdentifier);
       return found ? [found] : [];
@@ -258,7 +258,7 @@ class ControlledTestProviderAdapter implements CsIimeProviderAdapter {
 }
 
 function createInMemoryOrchestratorPool(): DatabasePool {
-  const runs = new Map<string, Record<string, any>>();
+  const runs = new Map<string, Record<string, unknown>>();
   const okRes = <T extends Record<string, unknown>>(rows: T[]) => ({
     rows,
     rowCount: rows.length,
@@ -718,7 +718,7 @@ test('CS-IIME 17.4: FeatureProvisioningOrchestrator delegates to CS-IIME, blocks
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
         featureFlags: {},
         mfaVerified: true
-      } as any
+      } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
     });
 
     // 1. Production mode WITHOUT CS-IIME engine MUST refuse simulation and mark BLOCKED

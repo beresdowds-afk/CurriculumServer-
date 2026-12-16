@@ -125,7 +125,34 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
   const [monthlySurcharge, setMonthlySurcharge] = useState<number>(5);
   const [gracePercent, setGracePercent] = useState<number>(5);
   const [noticeDays, setNoticeDays] = useState<number>(14);
-  const [billingOverview, setBillingOverview] = useState<any | null>(null);
+  const [billingOverview, setBillingOverview] = useState<{
+    readiness?: {
+      environmentMode?: string;
+      ready?: boolean;
+      summary?: string;
+      checks?: Array<{ name?: string; status?: string; detail?: string }>;
+    };
+    metrics?: {
+      acquisitionsCount?: number;
+      ownershipTransferredCount?: number;
+      subscriptionsCount?: number;
+      openObligationsCount?: number;
+      totalSettledMinor?: number;
+      settledTransactionsCount?: number;
+      netLedgerMinor?: number;
+      totalRefundedMinor?: number;
+    };
+    totals?: {
+      acquisitionsCount?: number;
+      ownershipTransferredCount?: number;
+      subscriptionsCount?: number;
+      openObligationsCount?: number;
+      totalSettledMinor?: number;
+      settledTransactionsCount?: number;
+      netLedgerMinor?: number;
+      totalRefundedMinor?: number;
+    };
+  } | null>(null);
   const [runningBillingAction, setRunningBillingAction] = useState<boolean>(false);
 
   const bundle = externalBundle ?? internalBundle;
@@ -153,9 +180,9 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       setFinancialReport(reportData);
       setBillingOverview(overviewData);
       syncPolicyInputs(pbData.workingDraftPriceBook || pbData.activePriceBook);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err?.message ||
+        (err instanceof Error ? err.message : String(err)) ||
           'Platform Administrator authentication is required to inspect or modify the Authoritative Price Book.'
       );
     } finally {
@@ -255,8 +282,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       setChangeReason('');
       setNotice(`Saved "${editingItem.displayName}" (${editingItem.serviceId}) to the authoritative backend price book.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save price book item.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to save price book item.');
     } finally {
       setSaving(false);
     }
@@ -272,8 +299,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice(`Dual approval recorded for ${serviceId}.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Dual approval requires a distinct approver from the maker.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Dual approval requires a distinct approver from the maker.');
     } finally {
       setSaving(false);
     }
@@ -289,8 +316,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice(`Archived "${item.displayName}" (${item.serviceId}) in working draft.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to archive price book item.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to archive price book item.');
     } finally {
       setSaving(false);
     }
@@ -307,8 +334,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       setSelectedVersionId(created.id);
       setNotice(`Created new working draft ${created.versionCode}. Live published pricing remains unaffected until approved and published.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create draft price book version.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to create draft price book version.');
     } finally {
       setSaving(false);
     }
@@ -325,8 +352,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice(`Submitted ${submitted.versionCode} for Finance approval. Editing is locked while pending approval.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to submit draft price book for approval.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to submit draft price book for approval.');
     } finally {
       setSaving(false);
     }
@@ -343,8 +370,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice(`Approved ${approved.versionCode}. Ready to publish to the public Curriculum Server homepage.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Version approval failed (maker-checker requires a distinct approver).');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Version approval failed (maker-checker requires a distinct approver).');
     } finally {
       setSaving(false);
     }
@@ -367,8 +394,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       setRejectReasonInput('');
       setNotice(`Rejected ${rejected.versionCode}. Active published pricing remains completely unchanged.`);
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to reject price book version.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to reject price book version.');
     } finally {
       setSaving(false);
     }
@@ -389,8 +416,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
         `Published ${published.published.versionCode} live! The Curriculum Server public homepage and registration checkout now serve this version atomically.`
       );
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to publish price book version.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to publish price book version.');
     } finally {
       setSaving(false);
     }
@@ -409,8 +436,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice('Saved payment schedule discount/surcharge policy to backend.');
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save schedule policy.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to save schedule policy.');
     } finally {
       setSaving(false);
     }
@@ -430,8 +457,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       );
       setNotice('Saved student capacity soft-grace policy (mid-term enrolment remains unblocked).');
       await loadData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save student overage policy.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to save student overage policy.');
     } finally {
       setSaving(false);
     }
@@ -461,7 +488,7 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
       const csv = [
         `# DRAFT — PENDING FINANCE SIGN-OFF | Version: ${priceBook.versionCode} | Currency: NGN`,
         headers.join(','),
-        ...rows.map(r => headers.map(h => JSON.stringify((r as any)[h] ?? '')).join(','))
+        ...rows.map(r => headers.map(h => JSON.stringify((r as unknown as Record<string, unknown>)[h] ?? '')).join(','))
       ].join('\n');
       blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       filename = `curriculum-server-draft-price-book-${priceBook.versionCode}.csv`;
@@ -1206,8 +1233,8 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
                           `Recurring billing run completed: ${run.subscriptionsEvaluated} evaluated, ${run.invoicesGenerated} new invoices generated, ${run.suspensionsApplied} grace expirations processed.`
                         );
                         await loadData();
-                      } catch (err: any) {
-                        setError(err?.message || 'Recurring billing run requires Platform Administrator authorization.');
+                      } catch (err: unknown) {
+                        setError((err instanceof Error ? err.message : String(err)) || 'Recurring billing run requires Platform Administrator authorization.');
                       } finally {
                         setRunningBillingAction(false);
                       }
@@ -1223,13 +1250,17 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
                       setRunningBillingAction(true);
                       setNotice(null);
                       try {
-                        const res = await commercialBillingClient.evaluateAdminLeaseDelinquencies();
+                        const res = (await commercialBillingClient.evaluateAdminLeaseDelinquencies()) as {
+                          overdueInstallments?: unknown[];
+                          contractsInGrace?: unknown[];
+                          contractsDefaulted?: unknown[];
+                        };
                         setNotice(
                           `Lease-to-own delinquency check completed: ${res.overdueInstallments?.length || 0} overdue instalments, ${res.contractsInGrace?.length || 0} in grace, ${res.contractsDefaulted?.length || 0} defaulted.`
                         );
                         await loadData();
-                      } catch (err: any) {
-                        setError(err?.message || 'Lease delinquency evaluation requires Platform Administrator authorization.');
+                      } catch (err: unknown) {
+                        setError((err instanceof Error ? err.message : String(err)) || 'Lease delinquency evaluation requires Platform Administrator authorization.');
                       } finally {
                         setRunningBillingAction(false);
                       }

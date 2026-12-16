@@ -13,35 +13,35 @@ process.env.STORAGE_VAULT_ACTIVE_KEY_ID ||= 'test';
 process.env.STORAGE_VAULT_KEYS ||= JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') });
 
 export interface MockCmagState {
-  platformConfig: Record<string, any>;
-  providerConfigs: Map<string, Record<string, any>>;
-  providerHealth: Map<string, Record<string, any>>;
-  senderIdentities: Array<Record<string, any>>;
-  whatsappTemplates: Array<Record<string, any>>;
-  platformOutbox: Array<Record<string, any>>;
-  platformAttempts: Array<Record<string, any>>;
-  platformAuditEvents: Array<Record<string, any>>;
-  platformOtpChallenges: Array<Record<string, any>>;
-  webhookEvents: Array<Record<string, any>>;
+  platformConfig: Record<string, unknown>;
+  providerConfigs: Map<string, Record<string, unknown>>;
+  providerHealth: Map<string, Record<string, unknown>>;
+  senderIdentities: Array<Record<string, unknown>>;
+  whatsappTemplates: Array<Record<string, unknown>>;
+  platformOutbox: Array<Record<string, unknown>>;
+  platformAttempts: Array<Record<string, unknown>>;
+  platformAuditEvents: Array<Record<string, unknown>>;
+  platformOtpChallenges: Array<Record<string, unknown>>;
+  webhookEvents: Array<Record<string, unknown>>;
   tenants: Map<string, { id: string; status: string; schoolName: string }>;
   users: Array<{ id: string; email: string; full_name: string; account_status: string }>;
   memberships: Array<{ tenant_id: string; user_id: string; role: string; status: string; revoked_at: Date | null }>;
-  userSessions: Array<Record<string, any>>;
-  tenantConfigs: Map<string, Record<string, any>>;
-  appConfigs: Array<Record<string, any>>;
-  serviceEntitlements: Array<Record<string, any>>;
-  templates: Array<Record<string, any>>;
-  preferences: Array<Record<string, any>>;
-  consentRecords: Array<Record<string, any>>;
-  tenantOutbox: Array<Record<string, any>>;
-  tenantAttempts: Array<Record<string, any>>;
-  deliveryReceipts: Array<Record<string, any>>;
-  usageRecords: Array<Record<string, any>>;
-  usageEvents: Array<Record<string, any>>;
-  usageDaily: Array<Record<string, any>>;
-  campaigns: Array<Record<string, any>>;
-  tenantAuditEvents: Array<Record<string, any>>;
-  tenantOtpChallenges: Array<Record<string, any>>;
+  userSessions: Array<Record<string, unknown>>;
+  tenantConfigs: Map<string, Record<string, unknown>>;
+  appConfigs: Array<Record<string, unknown>>;
+  serviceEntitlements: Array<Record<string, unknown>>;
+  templates: Array<Record<string, unknown>>;
+  preferences: Array<Record<string, unknown>>;
+  consentRecords: Array<Record<string, unknown>>;
+  tenantOutbox: Array<Record<string, unknown>>;
+  tenantAttempts: Array<Record<string, unknown>>;
+  deliveryReceipts: Array<Record<string, unknown>>;
+  usageRecords: Array<Record<string, unknown>>;
+  usageEvents: Array<Record<string, unknown>>;
+  usageDaily: Array<Record<string, unknown>>;
+  campaigns: Array<Record<string, unknown>>;
+  tenantAuditEvents: Array<Record<string, unknown>>;
+  tenantOtpChallenges: Array<Record<string, unknown>>;
   guardians: Array<{ id: string; tenant_id: string; phone: string | null; verification_status: string }>;
   studentGuardians: Array<{ tenant_id: string; guardian_id: string; student_id: string; can_receive_notifications: boolean }>;
   students: Array<{ id: string; tenant_id: string; class_id: string | null }>;
@@ -257,7 +257,7 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
       return qr<R>(rows as unknown as R[]);
     }
     if (sql.includes('FROM control_plane.cmag_provider_configs')) {
-      const rows = [...state.providerConfigs.values()].sort((a, b) => a.priority - b.priority);
+      const rows = [...state.providerConfigs.values()].sort((a, b) => Number(a.priority) - Number(b.priority));
       return qr<R>(rows as unknown as R[]);
     }
     if (sql.startsWith('INSERT INTO control_plane.cmag_provider_configs')) {
@@ -318,7 +318,7 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
         state.providerHealth.set(key, rec);
       } else {
         const prevFailures = existing?.consecutive_failures ?? 0;
-        const nextFailures = prevFailures + 1;
+        const nextFailures = Number(prevFailures) + 1;
         const threshold = Number(values[3] || 5);
         const openSec = Number(values[4] || 60);
         const opened = nextFailures >= threshold;
@@ -432,15 +432,15 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
       const email = String(values[0] || '').toLowerCase();
       const purpose = String(values[1] || '');
       const matches = state.platformOtpChallenges
-        .filter(c => c.subject_email.toLowerCase() === email && c.purpose === purpose && !c.verified_at && !c.invalidated_at && c.expires_at > new Date())
-        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+        .filter(c => String(c.subject_email).toLowerCase() === email && c.purpose === purpose && !c.verified_at && !c.invalidated_at && new Date(String(c.expires_at)) > new Date())
+        .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime());
       return qr<R>(matches.slice(0, 1) as unknown as R[]);
     }
     if (sql.startsWith('UPDATE control_plane.cmag_auth_otp_challenges SET invalidated_at = now()')) {
       const email = String(values[0] || '').toLowerCase();
       const purpose = String(values[1] || '');
       state.platformOtpChallenges.forEach(c => {
-        if (c.subject_email.toLowerCase() === email && c.purpose === purpose && !c.verified_at && !c.invalidated_at) {
+        if (String(c.subject_email).toLowerCase() === email && c.purpose === purpose && !c.verified_at && !c.invalidated_at) {
           c.invalidated_at = new Date();
         }
       });
@@ -469,7 +469,7 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     }
     if (sql.includes('FROM control_plane.cmag_auth_otp_challenges WHERE id = $1')) {
       const row = state.platformOtpChallenges.find(
-        c => c.id === values[0] && c.subject_email.toLowerCase() === String(values[1]).toLowerCase() && c.purpose === values[2]
+        c => c.id === values[0] && String(c.subject_email).toLowerCase() === String(values[1]).toLowerCase() && c.purpose === values[2]
       );
       return qr<R>((row ? [row] : []) as unknown as R[]);
     }
@@ -501,9 +501,9 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
           c.purpose === values[3] &&
           !c.verified_at &&
           !c.invalidated_at &&
-          c.expires_at > new Date()
+          new Date(String(c.expires_at)) > new Date()
         )
-        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+        .sort((a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime());
       return qr<R>(matches.slice(0, 1) as unknown as R[]);
     }
     if (sql.startsWith('UPDATE production.cmag_auth_otp_challenges SET invalidated_at = now()')) {
@@ -603,7 +603,7 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     if (sql.includes('FROM production.cmag_tenant_configs tc')) {
       const rows = [...state.tenantConfigs.values()].map(tc => ({
         ...tc,
-        school_name: state.tenants.get(tc.tenant_id)?.schoolName ?? 'School'
+        school_name: state.tenants.get(String(tc.tenant_id))?.schoolName ?? 'School'
       }));
       return qr<R>(rows as unknown as R[]);
     }
@@ -953,9 +953,9 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
     if (sql.includes('FROM control_plane.cmag_platform_outbox WHERE status IN')) {
       const now = new Date();
       const row = state.platformOutbox.find(
-        o => ['queued', 'retry_scheduled'].includes(o.status) &&
-          o.next_attempt_at <= now &&
-          (!o.lease_until || o.lease_until <= now)
+        o => ['queued', 'retry_scheduled'].includes(String(o.status)) &&
+          new Date(String(o.next_attempt_at)) <= now &&
+          (!o.lease_until || new Date(String(o.lease_until)) <= now)
       );
       return qr<R>((row ? [row] : []) as unknown as R[]);
     }
@@ -970,10 +970,10 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
       return qr<R>([], 'UPDATE', row ? 1 : 0);
     }
     if (sql.startsWith('UPDATE control_plane.cmag_platform_outbox SET status = \'queued\'')) {
-      const row = state.platformOutbox.find(o => o.id === values[0] && ['failed', 'retry_scheduled', 'expired'].includes(o.status));
+      const row = state.platformOutbox.find(o => o.id === values[0] && ['failed', 'retry_scheduled', 'expired'].includes(String(o.status)));
       if (!row) return qr<R>([], 'UPDATE', 0);
       row.status = 'queued';
-      row.max_attempts = Math.max(row.max_attempts, row.attempt_count + 1);
+      row.max_attempts = Math.max(Number(row.max_attempts), Number(row.attempt_count) + 1);
       row.next_attempt_at = new Date();
       row.dead_lettered_at = null;
       return qr<R>([], 'UPDATE', 1);
@@ -1016,8 +1016,8 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
         retry_scheduled_count: rows.filter(r => r.status === 'retry_scheduled').length,
         processing_count: rows.filter(r => r.status === 'processing').length,
         dead_letter_count: rows.filter(r => Boolean(r.dead_lettered_at)).length,
-        sent_or_accepted_count: rows.filter(r => ['submitted', 'provider_accepted', 'accepted', 'sent'].includes(r.status)).length,
-        delivered_count: rows.filter(r => ['delivered', 'read'].includes(r.status)).length,
+        sent_or_accepted_count: rows.filter(r => ['submitted', 'provider_accepted', 'accepted', 'sent'].includes(String(r.status))).length,
+        delivered_count: rows.filter(r => ['delivered', 'read'].includes(String(r.status))).length,
         failed_count: rows.filter(r => r.status === 'failed').length
       } as unknown as R]);
     }
@@ -1105,10 +1105,10 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
           currency: values[8] || 'NGN'
         });
       } else {
-        existing.sent_count += Number(values[4] || 0);
-        existing.delivered_count += Number(values[5] || 0);
-        existing.failed_count += Number(values[6] || 0);
-        existing.cost_minor += Number(values[7] || 0);
+        existing.sent_count = Number(existing.sent_count) + Number(values[4] || 0);
+        existing.delivered_count = Number(existing.delivered_count) + Number(values[5] || 0);
+        existing.failed_count = Number(existing.failed_count) + Number(values[6] || 0);
+        existing.cost_minor = Number(existing.cost_minor) + Number(values[7] || 0);
       }
       return qr<R>([], 'INSERT', 1);
     }
@@ -1134,11 +1134,11 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
           currency: isDelivered ? 'NGN' : (values[7] || 'NGN')
         });
       } else {
-        if (isDelivered) existing.delivered_count += 1;
+        if (isDelivered) existing.delivered_count = Number(existing.delivered_count) + 1;
         else {
-          existing.sent_count += Number(values[4] || 0);
-          existing.failed_count += Number(values[5] || 0);
-          existing.cost_minor += Number(values[6] || 0);
+          existing.sent_count = Number(existing.sent_count) + Number(values[4] || 0);
+          existing.failed_count = Number(existing.failed_count) + Number(values[5] || 0);
+          existing.cost_minor = Number(existing.cost_minor) + Number(values[6] || 0);
         }
       }
       return qr<R>([], 'INSERT', 1);
@@ -1191,9 +1191,9 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
       const now = new Date();
       const tenantFilter = values[0] ? String(values[0]) : null;
       const row = state.tenantOutbox.find(
-        o => ['queued', 'retry_scheduled'].includes(o.status) &&
-          o.next_attempt_at <= now &&
-          (!o.lease_until || o.lease_until <= now) &&
+        o => ['queued', 'retry_scheduled'].includes(String(o.status)) &&
+          new Date(String(o.next_attempt_at)) <= now &&
+          (!o.lease_until || new Date(String(o.lease_until)) <= now) &&
           (!tenantFilter || o.tenant_id === tenantFilter)
       );
       return qr<R>((row ? [row] : []) as unknown as R[]);
@@ -1209,10 +1209,10 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
       return qr<R>([], 'UPDATE', row ? 1 : 0);
     }
     if (sql.startsWith('UPDATE production.notification_outbox SET status = \'queued\'')) {
-      const row = state.tenantOutbox.find(o => o.tenant_id === values[0] && o.id === values[1] && ['failed', 'retry_scheduled', 'expired'].includes(o.status));
+      const row = state.tenantOutbox.find(o => o.tenant_id === values[0] && o.id === values[1] && ['failed', 'retry_scheduled', 'expired'].includes(String(o.status)));
       if (!row) return qr<R>([], 'UPDATE', 0);
       row.status = 'queued';
-      row.max_attempts = Math.max(row.max_attempts, row.attempt_count + 1);
+      row.max_attempts = Math.max(Number(row.max_attempts), Number(row.attempt_count) + 1);
       row.next_attempt_at = new Date();
       row.dead_lettered_at = null;
       return qr<R>([], 'UPDATE', 1);
@@ -1254,8 +1254,8 @@ export function createMockCmagPool(): { pool: DatabasePool; state: MockCmagState
         retry_scheduled_count: rows.filter(r => r.status === 'retry_scheduled').length,
         processing_count: rows.filter(r => r.status === 'processing').length,
         dead_letter_count: rows.filter(r => Boolean(r.dead_lettered_at)).length,
-        sent_or_accepted_count: rows.filter(r => ['submitted', 'provider_accepted', 'accepted', 'sent'].includes(r.status)).length,
-        delivered_count: rows.filter(r => ['delivered', 'read'].includes(r.status)).length,
+        sent_or_accepted_count: rows.filter(r => ['submitted', 'provider_accepted', 'accepted', 'sent'].includes(String(r.status))).length,
+        delivered_count: rows.filter(r => ['delivered', 'read'].includes(String(r.status))).length,
         failed_count: rows.filter(r => r.status === 'failed').length
       } as unknown as R]);
     }

@@ -1,20 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { SubjectCurriculum, CurriculumTopic, CurriculumTheme } from '../types';
-import { 
-  X, 
-  BookOpen, 
-  Layers, 
-  FileText, 
-  Sparkles, 
-  CheckCircle2, 
-  ChevronDown, 
-  ChevronRight, 
-  ExternalLink, 
-  Printer, 
-  Bookmark, 
-  HelpCircle,
-  Clock,
-  FlaskConical,
+import { SubjectCurriculum, CurriculumTopic } from '../types';
+import {
+  X,
+  BookOpen,
+  Layers,
+  FileText,
+  Sparkles,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Bookmark,
   Award
 } from 'lucide-react';
 

@@ -335,7 +335,7 @@ export class SchoolHrCommunicationService {
     const bodyPreview = body.slice(0, 240);
 
     if (!input.hasConsent && input.recipientType === 'applicant') {
-      const skipped = await client.query<Record<string, any>>(
+      const skipped = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_communication_logs (
            tenant_id, school_id, application_instance_id, channel, event_type,
            recipient_type, recipient_id, recipient_address, subject, body_preview,
@@ -364,7 +364,7 @@ export class SchoolHrCommunicationService {
       sender_name: string;
       sender_address: string;
       provider_endpoint: string | null;
-      encrypted_credentials_json: any;
+      encrypted_credentials_json: string | { envelope: string } | null;
       enabled: boolean;
     }>(
       `SELECT provider_type, sender_name, sender_address, provider_endpoint, encrypted_credentials_json, enabled
@@ -389,10 +389,11 @@ export class SchoolHrCommunicationService {
     } else {
       let apiKey = '';
       try {
-        const stored =
+        const stored = (
           typeof ch.encrypted_credentials_json === 'string'
             ? JSON.parse(ch.encrypted_credentials_json)
-            : ch.encrypted_credentials_json;
+            : ch.encrypted_credentials_json
+        ) as { envelope: string };
         const decrypted = JSON.parse(this.decryptFn(stored.envelope)) as {
           scope?: string;
           apiKey?: string;
@@ -430,7 +431,7 @@ export class SchoolHrCommunicationService {
       }
     }
 
-    const inserted = await client.query<Record<string, any>>(
+    const inserted = await client.query<Record<string, unknown>>(
       `INSERT INTO production.hr_communication_logs (
          tenant_id, school_id, application_instance_id, channel, event_type,
          recipient_type, recipient_id, recipient_address, subject, body_preview,
@@ -463,20 +464,20 @@ export class SchoolHrCommunicationService {
   }
 }
 
-export function mapCommLog(row: Record<string, any>): HrCommunicationLogRecord {
+export function mapCommLog(row: Record<string, unknown>): HrCommunicationLogRecord {
   return {
     id: String(row.id),
-    channel: row.channel,
-    eventType: row.event_type,
+    channel: String(row.channel) as HrCommunicationLogRecord['channel'],
+    eventType: String(row.event_type) as HrCommunicationLogRecord['eventType'],
     recipientAddress: String(row.recipient_address),
-    recipientType: row.recipient_type,
+    recipientType: String(row.recipient_type) as HrCommunicationLogRecord['recipientType'],
     recipientId: String(row.recipient_id),
     subject: String(row.subject),
-    deliveryStatus: row.delivery_status,
+    deliveryStatus: String(row.delivery_status) as HrCommunicationLogRecord['deliveryStatus'],
     providerType: String(row.provider_type),
     attemptCount: Number(row.attempt_count ?? 0),
     lastError: row.last_error ? String(row.last_error) : null,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    sentAt: row.sent_at ? new Date(row.sent_at).toISOString() : null
+    createdAt: new Date(row.created_at ? String(row.created_at) : Date.now()).toISOString(),
+    sentAt: row.sent_at ? new Date(String(row.sent_at)).toISOString() : null
   };
 }

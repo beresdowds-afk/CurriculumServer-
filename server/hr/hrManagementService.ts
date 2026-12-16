@@ -147,7 +147,7 @@ function assertSchoolBoundPrincipal(
   return instanceId;
 }
 
-function mapConfigRow(row: Record<string, any>): HrSchoolConfigurationRecord {
+function mapConfigRow(row: Record<string, unknown>): HrSchoolConfigurationRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -173,12 +173,16 @@ function mapConfigRow(row: Record<string, any>): HrSchoolConfigurationRecord {
     allowAiAdministrativeDrafting: row.allow_ai_administrative_drafting !== false,
     prohibitAutomatedRejections: row.prohibit_automated_rejections !== false,
     interviewCriteria: Array.isArray(row.interview_criteria_json) ? row.interview_criteria_json : [],
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    createdAt: toIso(row.created_at || Date.now()),
+    updatedAt: toIso(row.updated_at || Date.now())
   };
 }
 
-function mapVacancyRow(row: Record<string, any>): HrVacancyRecord {
+function toIso(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : new Date(typeof value === 'number' ? value : String(value)).toISOString();
+}
+
+function mapVacancyRow(row: Record<string, unknown>): HrVacancyRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -192,24 +196,24 @@ function mapVacancyRow(row: Record<string, any>): HrVacancyRecord {
     title: String(row.title),
     description: String(row.description),
     reportingTo: row.reporting_to ? String(row.reporting_to) : null,
-    employmentCategory: row.employment_category,
-    employmentType: row.employment_type,
+    employmentCategory: row.employment_category as HrEmploymentCategory,
+    employmentType: row.employment_type as HrEmploymentType,
     qualificationsRequired: Array.isArray(row.qualifications_required_json)
       ? row.qualifications_required_json
       : [],
     minExperienceYears: Number(row.min_experience_years ?? 0),
     compensationRange: row.compensation_range ? String(row.compensation_range) : null,
     requiredDocuments: Array.isArray(row.required_documents_json) ? row.required_documents_json : [],
-    opensAt: new Date(row.opens_at).toISOString(),
-    closesAt: new Date(row.closes_at).toISOString(),
-    status: row.status,
+    opensAt: toIso(row.opens_at),
+    closesAt: toIso(row.closes_at),
+    status: row.status as HrVacancyRecord['status'],
     createdBy: String(row.created_by),
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    createdAt: toIso(row.created_at || Date.now()),
+    updatedAt: toIso(row.updated_at || Date.now())
   };
 }
 
-function mapApplicationRow(row: Record<string, any>): HrApplicationRecord {
+function mapApplicationRow(row: Record<string, unknown>): HrApplicationRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -222,7 +226,7 @@ function mapApplicationRow(row: Record<string, any>): HrApplicationRecord {
     applicantEmail: row.applicant_email ? String(row.applicant_email) : undefined,
     applicantPhone: row.applicant_phone ? String(row.applicant_phone) : undefined,
     referenceNumber: String(row.reference_number),
-    stage: row.stage,
+    stage: row.stage as HrRecruitmentStage,
     coverLetter: row.cover_letter ? String(row.cover_letter) : null,
     qualificationsSummary: Array.isArray(row.qualifications_summary_json)
       ? row.qualifications_summary_json
@@ -231,15 +235,15 @@ function mapApplicationRow(row: Record<string, any>): HrApplicationRecord {
     communicationConsent: Boolean(row.communication_consent),
     lastDecisionBy: row.last_decision_by ? String(row.last_decision_by) : null,
     lastDecisionNotes: row.last_decision_notes ? String(row.last_decision_notes) : null,
-    submittedAt: new Date(row.submitted_at || Date.now()).toISOString(),
-    withdrawnAt: row.withdrawn_at ? new Date(row.withdrawn_at).toISOString() : null,
-    retentionExpiresAt: row.retention_expires_at ? new Date(row.retention_expires_at).toISOString() : null,
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    submittedAt: toIso(row.submitted_at || Date.now()),
+    withdrawnAt: row.withdrawn_at ? toIso(row.withdrawn_at) : null,
+    retentionExpiresAt: row.retention_expires_at ? toIso(row.retention_expires_at) : null,
+    updatedAt: toIso(row.updated_at || Date.now())
   };
 }
 
 function mapEmployeeRow(
-  row: Record<string, any>,
+  row: Record<string, unknown>,
   includeSensitiveFields: boolean
 ): HrEmployeeProfileRecord {
   const base: HrEmployeeProfileRecord = {
@@ -258,22 +262,22 @@ function mapEmployeeRow(
     designation: String(row.designation),
     employmentCategory: (row.employment_category as HrEmploymentCategory) || 'academic',
     employmentType: (row.employment_type as HrEmploymentType) || 'full_time',
-    status: row.status || 'active',
-    probationStatus: row.probation_status || 'none',
-    appointmentDate: row.appointment_date ? new Date(row.appointment_date).toISOString().slice(0, 10) : null,
-    confirmationDate: row.confirmation_date ? new Date(row.confirmation_date).toISOString().slice(0, 10) : null,
+    status: (row.status || 'active') as HrEmployeeProfileRecord['status'],
+    probationStatus: String(row.probation_status || 'none'),
+    appointmentDate: row.appointment_date ? toIso(row.appointment_date).slice(0, 10) : null,
+    confirmationDate: row.confirmation_date ? toIso(row.confirmation_date).slice(0, 10) : null,
     reportingSupervisorStaffId: row.reporting_supervisor_staff_id ? String(row.reporting_supervisor_staff_id) : null,
-    verificationStatus: row.verification_status || 'pending',
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    verificationStatus: String(row.verification_status || 'pending'),
+    createdAt: toIso(row.created_at || Date.now()),
+    updatedAt: toIso(row.updated_at || Date.now())
   };
 
   if (includeSensitiveFields) {
     base.phone = row.phone ? String(row.phone) : null;
-    base.dateOfBirth = row.date_of_birth ? new Date(row.date_of_birth).toISOString().slice(0, 10) : null;
+    base.dateOfBirth = row.date_of_birth ? toIso(row.date_of_birth).slice(0, 10) : null;
     base.gender = row.gender ? String(row.gender) : null;
     base.addressLine = row.address_line ? String(row.address_line) : null;
-    base.emergencyContact = row.emergency_contact_json || null;
+    base.emergencyContact = (row.emergency_contact_json || null) as Record<string, unknown> | null;
     base.qualifications = Array.isArray(row.qualifications_json) ? row.qualifications_json : [];
     base.professionalCertifications = Array.isArray(row.professional_certifications_json)
       ? row.professional_certifications_json
@@ -281,14 +285,14 @@ function mapEmployeeRow(
     base.professionalRegistrationNumber = row.professional_registration_number
       ? String(row.professional_registration_number)
       : null;
-    base.separationDate = row.separation_date ? new Date(row.separation_date).toISOString().slice(0, 10) : null;
+    base.separationDate = row.separation_date ? toIso(row.separation_date).slice(0, 10) : null;
     base.separationReason = row.separation_reason ? String(row.separation_reason) : null;
   }
 
   return base;
 }
 
-function mapDocRow(row: Record<string, any>, ownerType: 'applicant' | 'employee'): HrDocumentRecord {
+function mapDocRow(row: Record<string, unknown>, ownerType: 'applicant' | 'employee'): HrDocumentRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -296,25 +300,25 @@ function mapDocRow(row: Record<string, any>, ownerType: 'applicant' | 'employee'
     applicationInstanceId: String(row.application_instance_id),
     ownerType,
     ownerId: String(ownerType === 'applicant' ? row.application_id : row.staff_id),
-    category: row.category,
+    category: row.category as HrDocumentRecord['category'],
     fileName: String(row.file_name),
     mimeType: String(row.mime_type),
     sizeBytes: Number(row.size_bytes),
     sha256Hex: String(row.sha256_hex),
     versionNumber: Number(row.version_number ?? 1),
-    scanStatus: row.scan_status,
+    scanStatus: row.scan_status as HrDocumentRecord['scanStatus'],
     scanEngine: String(row.scan_engine || 'cf-hr-byte-scanner-v1'),
     scanFindings: Array.isArray(row.scan_findings_json) ? row.scan_findings_json : [],
-    scannedAt: new Date(row.scanned_at || Date.now()).toISOString(),
-    verificationStatus: row.verification_status || 'unverified',
+    scannedAt: toIso(row.scanned_at || Date.now()),
+    verificationStatus: (row.verification_status || 'unverified') as HrDocumentRecord['verificationStatus'],
     verifiedBy: row.verified_by ? String(row.verified_by) : null,
-    verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
-    expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
-    retentionUntil: row.retention_until ? new Date(row.retention_until).toISOString() : null,
+    verifiedAt: row.verified_at ? toIso(row.verified_at) : null,
+    expiresAt: row.expires_at ? toIso(row.expires_at) : null,
+    retentionUntil: row.retention_until ? toIso(row.retention_until) : null,
     storageObjectKey: String(row.storage_object_key),
     confidential: row.confidential !== false,
-    deletedAt: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
-    uploadedAt: new Date(row.uploaded_at || Date.now()).toISOString()
+    deletedAt: row.deleted_at ? toIso(row.deleted_at) : null,
+    uploadedAt: toIso(row.uploaded_at || Date.now())
   };
 }
 
@@ -401,7 +405,7 @@ export class HrManagementService {
       recordedBy: string;
     }
   ): Promise<HrEmploymentHistoryRecord> {
-    const res = await client.query<Record<string, any>>(
+    const res = await client.query<Record<string, unknown>>(
       `INSERT INTO production.hr_employment_history (
          tenant_id, school_id, application_instance_id, staff_id,
          event_type, effective_date, previous_state_json, new_state_json,
@@ -425,13 +429,13 @@ export class HrManagementService {
     return {
       id: String(row.id),
       staffId: String(row.staff_id),
-      eventType: row.event_type,
-      effectiveDate: new Date(row.effective_date).toISOString().slice(0, 10),
-      previousState: row.previous_state_json || {},
-      newState: row.new_state_json || {},
+      eventType: row.event_type as HrEmploymentHistoryEventType,
+      effectiveDate: toIso(row.effective_date).slice(0, 10),
+      previousState: (row.previous_state_json || {}) as Record<string, unknown>,
+      newState: (row.new_state_json || {}) as Record<string, unknown>,
       reason: row.reason ? String(row.reason) : null,
       recordedBy: String(row.recorded_by),
-      recordedAt: new Date(row.recorded_at || Date.now()).toISOString()
+      recordedAt: toIso(row.recorded_at || Date.now())
     };
   }
 
@@ -468,7 +472,7 @@ export class HrManagementService {
     }
     const cfg = validated.settings;
 
-    const cfgRes = await client.query<Record<string, any>>(
+    const cfgRes = await client.query<Record<string, unknown>>(
       `INSERT INTO production.hr_school_configurations (
          tenant_id, school_id, application_instance_id,
          school_display_name, recruitment_portal_headline, recruitment_portal_enabled,
@@ -561,7 +565,7 @@ export class HrManagementService {
     const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_school_configurations
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          LIMIT 1`,
@@ -598,7 +602,7 @@ export class HrManagementService {
     const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const currentRes = await client.query<Record<string, any>>(
+      const currentRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_school_configurations
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          FOR UPDATE`,
@@ -608,7 +612,7 @@ export class HrManagementService {
         throw new HrManagementError('HR_NOT_PROVISIONED', 'CF-HR is not yet provisioned for this school instance.', 404);
       }
       const cur = mapConfigRow(currentRes.rows[0]);
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.hr_school_configurations
          SET school_display_name = $4,
              recruitment_portal_headline = $5,
@@ -683,7 +687,7 @@ export class HrManagementService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_recruitment_campaigns (
            tenant_id, school_id, application_instance_id, campaign_code,
            title, description, opens_at, closes_at, status, created_by
@@ -759,7 +763,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_vacancies (
            tenant_id, school_id, application_instance_id, campaign_id, department_id, position_id,
            vacancy_code, title, description, reporting_to, employment_category, employment_type,
@@ -826,7 +830,7 @@ export class HrManagementService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.hr_vacancies
          SET status = $4, updated_at = now()
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND id = $5
@@ -860,7 +864,7 @@ export class HrManagementService {
     const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT v.*, d.name AS department_name
          FROM production.hr_vacancies v
          LEFT JOIN production.school_departments d
@@ -916,7 +920,7 @@ export class HrManagementService {
     const portalPrincipal = this.buildPublicPortalPrincipal(safeTenantId, safeInstanceId);
     return withTenantTransaction(this.pool, portalPrincipal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, safeTenantId, safeInstanceId);
-      const cfgRes = await client.query<Record<string, any>>(
+      const cfgRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_school_configurations
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          LIMIT 1`,
@@ -936,7 +940,7 @@ export class HrManagementService {
           vacancies: []
         };
       }
-      const vacRes = await client.query<Record<string, any>>(
+      const vacRes = await client.query<Record<string, unknown>>(
         `SELECT v.*, d.name AS department_name
          FROM production.hr_vacancies v
          LEFT JOIN production.school_departments d
@@ -1015,7 +1019,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, portalPrincipal, async client => {
       const { schoolId, schoolName } = await this.resolveSchoolIdInTx(client, safeTenantId, safeInstanceId);
-      const cfgRes = await client.query<Record<string, any>>(
+      const cfgRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_school_configurations
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          LIMIT 1`,
@@ -1029,7 +1033,7 @@ export class HrManagementService {
         throw new HrManagementError('RECRUITMENT_PORTAL_DISABLED', 'Recruitment portal is currently closed.', 403);
       }
 
-      const vacRes = await client.query<Record<string, any>>(
+      const vacRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_vacancies
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
            AND id = $4 AND status = 'published' AND closes_at > now()
@@ -1150,7 +1154,7 @@ export class HrManagementService {
       const trackingSecret = `trk_${randomBytes(18).toString('base64url')}`;
       const trackingSecretHash = sha256Buffer(trackingSecret);
 
-      const appRes = await client.query<Record<string, any>>(
+      const appRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_applications (
            tenant_id, school_id, application_instance_id, vacancy_id, applicant_id,
            reference_number, tracking_secret_hash, stage, cover_letter,
@@ -1184,7 +1188,7 @@ export class HrManagementService {
       const persistedDocs: HrDocumentRecord[] = [];
       for (const item of scannedDocs) {
         const storageKey = `schools/${safeTenantId}/${safeInstanceId}/hr/applicants/${application.id}/${randomUUID()}_${item.scan.sanitizedFileName}`;
-        const docRes = await client.query<Record<string, any>>(
+        const docRes = await client.query<Record<string, unknown>>(
           `INSERT INTO production.hr_application_documents (
              tenant_id, school_id, application_instance_id, application_id, applicant_id,
              category, file_name, mime_type, size_bytes, sha256_hex, version_number,
@@ -1271,7 +1275,7 @@ export class HrManagementService {
     const portalPrincipal = this.buildPublicPortalPrincipal(safeTenantId, safeInstanceId);
     return withTenantTransaction(this.pool, portalPrincipal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, safeTenantId, safeInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT a.*, v.title AS vacancy_title
          FROM production.hr_applications a
          JOIN production.hr_vacancies v ON v.tenant_id = a.tenant_id AND v.id = a.vacancy_id
@@ -1286,7 +1290,7 @@ export class HrManagementService {
       }
       const expectedHash = Buffer.isBuffer(row.tracking_secret_hash)
         ? row.tracking_secret_hash
-        : Buffer.from(row.tracking_secret_hash);
+        : Buffer.from(String(row.tracking_secret_hash));
       const providedHash = sha256Buffer(String(input.trackingSecret || ''));
       if (expectedHash.length !== providedHash.length || !timingSafeEqual(expectedHash, providedHash)) {
         throw new HrManagementError('APPLICATION_TRACKING_INVALID', 'Invalid application reference or tracking secret.', 403);
@@ -1294,10 +1298,10 @@ export class HrManagementService {
       return {
         referenceNumber: String(row.reference_number),
         vacancyTitle: String(row.vacancy_title),
-        stage: row.stage,
-        submittedAt: new Date(row.submitted_at).toISOString(),
-        updatedAt: new Date(row.updated_at).toISOString(),
-        withdrawnAt: row.withdrawn_at ? new Date(row.withdrawn_at).toISOString() : null
+        stage: row.stage as HrRecruitmentStage,
+        submittedAt: toIso(row.submitted_at),
+        updatedAt: toIso(row.updated_at),
+        withdrawnAt: row.withdrawn_at ? toIso(row.withdrawn_at) : null
       };
     });
   }
@@ -1313,7 +1317,7 @@ export class HrManagementService {
     const portalPrincipal = this.buildPublicPortalPrincipal(safeTenantId, safeInstanceId);
     return withTenantTransaction(this.pool, portalPrincipal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, safeTenantId, safeInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT id, tracking_secret_hash FROM production.hr_applications
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
            AND reference_number = $4
@@ -1326,7 +1330,7 @@ export class HrManagementService {
       }
       const expectedHash = Buffer.isBuffer(row.tracking_secret_hash)
         ? row.tracking_secret_hash
-        : Buffer.from(row.tracking_secret_hash);
+        : Buffer.from(String(row.tracking_secret_hash));
       const providedHash = sha256Buffer(String(input.trackingSecret || ''));
       if (expectedHash.length !== providedHash.length || !timingSafeEqual(expectedHash, providedHash)) {
         throw new HrManagementError('APPLICATION_TRACKING_INVALID', 'Invalid application reference or tracking secret.', 403);
@@ -1371,7 +1375,7 @@ export class HrManagementService {
         params.push(requireUuid(vacancyId, 'vacancyId'));
         filterSql = `AND a.vacancy_id = $4`;
       }
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT a.*, v.title AS vacancy_title,
                 ap.full_name AS applicant_full_name, ap.email AS applicant_email, ap.phone AS applicant_phone
          FROM production.hr_applications a
@@ -1417,7 +1421,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId, schoolName } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `UPDATE production.hr_applications
          SET stage = $4, last_decision_by = $5, last_decision_notes = $6, updated_at = now()
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND id = $7
@@ -1497,7 +1501,7 @@ export class HrManagementService {
     const safeAppId = requireUuid(input.applicationId, 'applicationId');
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_interviews (
            tenant_id, school_id, application_instance_id, application_id,
            stage_number, stage_name, scheduled_at, location_or_link,
@@ -1543,12 +1547,12 @@ export class HrManagementService {
         applicationId: String(row.application_id),
         stageNumber: Number(row.stage_number),
         stageName: String(row.stage_name),
-        scheduledAt: new Date(row.scheduled_at).toISOString(),
+        scheduledAt: toIso(row.scheduled_at),
         locationOrLink: String(row.location_or_link),
-        panelMemberIds: Array.isArray(row.panel_member_ids_json) ? row.panel_member_ids_json : [],
-        status: row.status,
+        panelMemberIds: Array.isArray(row.panel_member_ids_json) ? row.panel_member_ids_json.map(String) : [],
+        status: row.status as HrInterviewRecord['status'],
         createdBy: String(row.created_by),
-        createdAt: new Date(row.created_at || Date.now()).toISOString()
+        createdAt: toIso(row.created_at || Date.now())
       };
     });
   }
@@ -1572,7 +1576,7 @@ export class HrManagementService {
     const safeAppId = requireUuid(input.applicationId, 'applicationId');
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_interview_assessments (
            tenant_id, school_id, application_instance_id, interview_id, application_id,
            assessor_user_id, criteria_scores_json, overall_score, recommendation, notes
@@ -1614,11 +1618,11 @@ export class HrManagementService {
         interviewId: String(row.interview_id),
         applicationId: String(row.application_id),
         assessorUserId: String(row.assessor_user_id),
-        criteriaScores: row.criteria_scores_json || {},
+        criteriaScores: (row.criteria_scores_json || {}) as Record<string, number>,
         overallScore: Number(row.overall_score),
-        recommendation: row.recommendation,
+        recommendation: row.recommendation as HrInterviewAssessmentRecord['recommendation'],
         notes: String(row.notes),
-        submittedAt: new Date(row.submitted_at || Date.now()).toISOString()
+        submittedAt: toIso(row.submitted_at || Date.now())
       };
     });
   }
@@ -1652,7 +1656,7 @@ export class HrManagementService {
       if (!appRes.rows[0]) {
         throw new HrManagementError('APPLICATION_NOT_FOUND', 'Application not found in this school instance.', 404);
       }
-      const offerRes = await client.query<Record<string, any>>(
+      const offerRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_employment_offers (
            tenant_id, school_id, application_instance_id, application_id, vacancy_id,
            designation, department_id, employment_category, employment_type,
@@ -1699,16 +1703,16 @@ export class HrManagementService {
         vacancyId: String(row.vacancy_id),
         designation: String(row.designation),
         departmentId: row.department_id ? String(row.department_id) : null,
-        employmentCategory: row.employment_category,
-        employmentType: row.employment_type,
-        proposedStartDate: new Date(row.proposed_start_date).toISOString().slice(0, 10),
+        employmentCategory: row.employment_category as HrEmploymentCategory,
+        employmentType: row.employment_type as HrEmploymentType,
+        proposedStartDate: toIso(row.proposed_start_date).slice(0, 10),
         compensationTerms: row.compensation_terms ? String(row.compensation_terms) : null,
         probationMonths: Number(row.probation_months ?? 6),
         approvedBy: String(row.approved_by),
-        approvedAt: new Date(row.approved_at || Date.now()).toISOString(),
-        status: row.status,
-        respondedAt: row.responded_at ? new Date(row.responded_at).toISOString() : null,
-        createdAt: new Date(row.created_at || Date.now()).toISOString()
+        approvedAt: toIso(row.approved_at || Date.now()),
+        status: row.status as HrEmploymentOfferRecord['status'],
+        respondedAt: row.responded_at ? toIso(row.responded_at) : null,
+        createdAt: toIso(row.created_at || Date.now())
       };
     });
   }
@@ -1733,7 +1737,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const offerRes = await client.query<Record<string, any>>(
+      const offerRes = await client.query<Record<string, unknown>>(
         `SELECT o.*, ap.full_name, ap.email, ap.phone, ap.address_line, ap.qualifications_json
          FROM production.hr_employment_offers o
          JOIN production.hr_applications a ON a.tenant_id = o.tenant_id AND a.id = o.application_id
@@ -1770,14 +1774,14 @@ export class HrManagementService {
       const lastName = parts.slice(1).join(' ') || firstName;
       const staffNumber =
         input.staffNumber?.trim() || `EMP-${randomBytes(3).toString('hex').toUpperCase()}`;
-      const startDate = new Date(offer.proposed_start_date).toISOString().slice(0, 10);
+      const startDate = toIso(offer.proposed_start_date).slice(0, 10);
       const probationEndDate = new Date(
         new Date(startDate).getTime() + Number(offer.probation_months ?? 6) * 30 * 86400 * 1000
       )
         .toISOString()
         .slice(0, 10);
 
-      const staffRes = await client.query<Record<string, any>>(
+      const staffRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.staff (
            tenant_id, school_id, application_instance_id, department_id, staff_number,
            first_name, last_name, email, phone, address_line, designation,
@@ -1892,7 +1896,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT s.*, d.name AS department_name
          FROM production.staff s
          LEFT JOIN production.school_departments d
@@ -1981,7 +1985,7 @@ export class HrManagementService {
       const storageKey = `schools/${principal.tenantId}/${instanceId}/hr/employees/${safeStaffId}/${input.category}/v${versionNumber}_${randomUUID()}_${scan.sanitizedFileName}`;
       const retentionUntil = new Date(Date.now() + retentionDays * 86400 * 1000);
 
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_employee_documents (
            tenant_id, school_id, application_instance_id, staff_id, category,
            file_name, mime_type, size_bytes, sha256_hex, version_number,
@@ -2053,7 +2057,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_employee_documents
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
            AND id = $4 AND deleted_at IS NULL
@@ -2098,7 +2102,7 @@ export class HrManagementService {
         sha256Hex: String(doc.sha256_hex),
         storageObjectKey: String(doc.storage_object_key),
         scanEngine: String(doc.scan_engine),
-        scannedAt: new Date(doc.scanned_at).toISOString()
+        scannedAt: toIso(doc.scanned_at)
       };
     });
   }
@@ -2125,7 +2129,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const curRes = await client.query<Record<string, any>>(
+      const curRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.staff
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
         [principal.tenantId, schoolId, safeStaffId]
@@ -2148,7 +2152,7 @@ export class HrManagementService {
       const nextConfirmationDate =
         input.eventType === 'confirmation' ? input.effectiveDate : cur.confirmation_date;
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.staff
          SET designation = $4, department_id = $5, status = $6,
              probation_status = $7, confirmation_date = $8, updated_at = now()
@@ -2235,7 +2239,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const staffRes = await client.query<Record<string, any>>(
+      const staffRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.staff
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
         [principal.tenantId, schoolId, safeStaffId]
@@ -2370,7 +2374,7 @@ export class HrManagementService {
     const safeStaffId = requireUuid(input.staffId, 'staffId');
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_employment_contracts (
            tenant_id, school_id, application_instance_id, staff_id,
            contract_number, contract_type, designation, start_date, end_date,
@@ -2600,7 +2604,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_staff_assignments (
            tenant_id, school_id, application_instance_id, staff_id,
            assignment_type, department_id, subject_code, class_id,
@@ -2643,19 +2647,19 @@ export class HrManagementService {
       return {
         id: String(row.id),
         staffId: String(row.staff_id),
-        assignmentType: row.assignment_type,
+        assignmentType: row.assignment_type as HrStaffAssignmentRecord['assignmentType'],
         departmentId: row.department_id ? String(row.department_id) : null,
         subjectCode: row.subject_code ? String(row.subject_code) : null,
         classId: row.class_id ? String(row.class_id) : null,
         responsibilityTitle: String(row.responsibility_title),
         reportingToStaffId: row.reporting_to_staff_id ? String(row.reporting_to_staff_id) : null,
-        delegatedScope: row.delegated_scope_json || {},
+        delegatedScope: (row.delegated_scope_json || {}) as Record<string, unknown>,
         approvedBy: String(row.approved_by),
         approvedRole: String(row.approved_role),
-        effectiveFrom: new Date(row.effective_from || Date.now()).toISOString().slice(0, 10),
-        effectiveTo: row.effective_to ? new Date(row.effective_to).toISOString().slice(0, 10) : null,
-        status: row.status,
-        createdAt: new Date(row.created_at || Date.now()).toISOString()
+        effectiveFrom: toIso(row.effective_from || Date.now()).slice(0, 10),
+        effectiveTo: row.effective_to ? toIso(row.effective_to).slice(0, 10) : null,
+        status: row.status as HrStaffAssignmentRecord['status'],
+        createdAt: toIso(row.created_at || Date.now())
       };
     });
   }
@@ -2756,7 +2760,7 @@ export class HrManagementService {
     const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_communication_logs
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          ORDER BY created_at DESC LIMIT 100`,
@@ -2780,7 +2784,7 @@ export class HrManagementService {
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
 
-      const staffRes = await client.query<Record<string, any>>(
+      const staffRes = await client.query<Record<string, unknown>>(
         `SELECT s.status, s.employment_category, s.employment_type, s.probation_status,
                 s.qualifications_json, s.professional_certifications_json, d.name AS department_name
          FROM production.staff s
@@ -2806,7 +2810,7 @@ export class HrManagementService {
         if (s.employment_category === 'non_academic') nonAcademic++;
         else academic++;
 
-        const dName = s.department_name || 'Unassigned';
+        const dName = String(s.department_name || 'Unassigned');
         deptCounts.set(dName, (deptCounts.get(dName) ?? 0) + 1);
 
         const cKey = `${s.employment_category || 'academic'}::${s.employment_type || 'full_time'}`;
@@ -2821,7 +2825,7 @@ export class HrManagementService {
         }
         if (Array.isArray(s.professional_certifications_json)) {
           totalVerifiedCertifications += s.professional_certifications_json.filter(
-            (c: any) => c?.verified === true
+            (c: unknown) => typeof c === 'object' && c !== null && (c as Record<string, unknown>).verified === true
           ).length;
         }
       }
@@ -2946,7 +2950,7 @@ export class HrManagementService {
     const instanceId = assertSchoolBoundPrincipal(principal, applicationInstanceId);
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_audit_logs
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
          ORDER BY created_at DESC LIMIT 200`,
@@ -2962,8 +2966,8 @@ export class HrManagementService {
         action: String(r.action),
         targetType: String(r.target_type),
         targetId: r.target_id ? String(r.target_id) : null,
-        details: r.details_json || {},
-        createdAt: new Date(r.created_at || Date.now()).toISOString()
+        details: (r.details_json || {}) as Record<string, unknown>,
+        createdAt: toIso(r.created_at || Date.now())
       }));
     });
   }
@@ -3005,7 +3009,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const staffRes = await client.query<Record<string, any>>(
+      const staffRes = await client.query<Record<string, unknown>>(
         `SELECT id, user_id, status, designation FROM production.staff
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3`,
         [principal.tenantId, schoolId, safeStaffId]
@@ -3026,7 +3030,7 @@ export class HrManagementService {
       }
 
       const appId = randomUUID();
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.hr_separation_applications (
            id, tenant_id, school_id, application_instance_id, staff_id,
            submitted_by_user_id, separation_route, proposed_effective_date,
@@ -3105,7 +3109,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.hr_separation_applications
          SET clearance_checklist_json = $4::jsonb,
              handover_summary = COALESCE($5, handover_summary),
@@ -3185,7 +3189,7 @@ export class HrManagementService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
-      const appRes = await client.query<Record<string, any>>(
+      const appRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.hr_separation_applications
          WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3 AND id = $4
          FOR UPDATE`,
@@ -3203,7 +3207,7 @@ export class HrManagementService {
         );
       }
 
-      const staffRes = await client.query<Record<string, any>>(
+      const staffRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.staff
          WHERE tenant_id = $1 AND school_id = $2 AND id = $3 FOR UPDATE`,
         [principal.tenantId, schoolId, app.staff_id]
@@ -3217,7 +3221,7 @@ export class HrManagementService {
       }
 
       if (input.decision === 'rejected') {
-        const rejected = await client.query<Record<string, any>>(
+        const rejected = await client.query<Record<string, unknown>>(
           `UPDATE production.hr_separation_applications
            SET status = 'principal_rejected',
                principal_decided_by_user_id = $4,
@@ -3258,7 +3262,7 @@ export class HrManagementService {
 
       const separationRoute = String(app.separation_route) as 'resignation' | 'retirement';
       const targetStaffStatus = separationRoute === 'retirement' ? 'retired' : 'departed';
-      const effectiveDateStr = new Date(app.proposed_effective_date).toISOString().slice(0, 10);
+      const effectiveDateStr = toIso(app.proposed_effective_date).slice(0, 10);
       const todayStr = new Date().toISOString().slice(0, 10);
       const revokeImmediately = effectiveDateStr <= todayStr;
 
@@ -3337,7 +3341,7 @@ export class HrManagementService {
         recordedBy: actor.userId
       });
 
-      const approvedApp = await client.query<Record<string, any>>(
+      const approvedApp = await client.query<Record<string, unknown>>(
         `UPDATE production.hr_separation_applications
          SET status = 'principal_approved',
              principal_decided_by_user_id = $4,
@@ -3403,13 +3407,13 @@ export class HrManagementService {
     return withTenantTransaction(this.pool, principal, async client => {
       const { schoolId } = await this.resolveSchoolIdInTx(client, principal.tenantId, instanceId);
       const res = isLeadershipOrHr
-        ? await client.query<Record<string, any>>(
+        ? await client.query<Record<string, unknown>>(
             `SELECT * FROM production.hr_separation_applications
              WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
              ORDER BY created_at DESC LIMIT 100`,
             [principal.tenantId, schoolId, instanceId]
           )
-        : await client.query<Record<string, any>>(
+        : await client.query<Record<string, unknown>>(
             `SELECT * FROM production.hr_separation_applications
              WHERE tenant_id = $1 AND school_id = $2 AND application_instance_id = $3
                AND submitted_by_user_id = $4
@@ -3420,7 +3424,7 @@ export class HrManagementService {
     });
   }
 
-  private mapSeparationApplicationRow(row: Record<string, any>): Record<string, unknown> {
+  private mapSeparationApplicationRow(row: Record<string, unknown>): Record<string, unknown> {
     return {
       id: String(row.id),
       tenantId: String(row.tenant_id),
@@ -3429,7 +3433,7 @@ export class HrManagementService {
       staffId: String(row.staff_id),
       submittedByUserId: String(row.submitted_by_user_id),
       separationRoute: String(row.separation_route),
-      proposedEffectiveDate: new Date(row.proposed_effective_date).toISOString().slice(0, 10),
+      proposedEffectiveDate: toIso(row.proposed_effective_date).slice(0, 10),
       reason: String(row.reason),
       noticePeriodDays: Number(row.notice_period_days || 30),
       clearanceChecklist: row.clearance_checklist_json || {},
@@ -3437,18 +3441,18 @@ export class HrManagementService {
       benefitsSettlementNotes: row.benefits_settlement_notes ? String(row.benefits_settlement_notes) : null,
       status: String(row.status),
       hrProcessedByUserId: row.hr_processed_by_user_id ? String(row.hr_processed_by_user_id) : null,
-      hrProcessedAt: row.hr_processed_at ? new Date(row.hr_processed_at).toISOString() : null,
+      hrProcessedAt: row.hr_processed_at ? toIso(row.hr_processed_at) : null,
       hrProcessingNotes: row.hr_processing_notes ? String(row.hr_processing_notes) : null,
       principalDecidedByUserId: row.principal_decided_by_user_id ? String(row.principal_decided_by_user_id) : null,
-      principalDecidedAt: row.principal_decided_at ? new Date(row.principal_decided_at).toISOString() : null,
+      principalDecidedAt: row.principal_decided_at ? toIso(row.principal_decided_at) : null,
       principalDecisionNotes: row.principal_decision_notes ? String(row.principal_decision_notes) : null,
       separationRecordId: row.separation_record_id ? String(row.separation_record_id) : null,
       accessRevocationScheduledFor: row.access_revocation_scheduled_for
-        ? new Date(row.access_revocation_scheduled_for).toISOString().slice(0, 10)
+        ? toIso(row.access_revocation_scheduled_for).slice(0, 10)
         : null,
-      accessRevokedAt: row.access_revoked_at ? new Date(row.access_revoked_at).toISOString() : null,
-      createdAt: new Date(row.created_at || Date.now()).toISOString(),
-      updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+      accessRevokedAt: row.access_revoked_at ? toIso(row.access_revoked_at) : null,
+      createdAt: toIso(row.created_at || Date.now()),
+      updatedAt: toIso(row.updated_at || Date.now())
     };
   }
 }

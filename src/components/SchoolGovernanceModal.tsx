@@ -1,17 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Shield, 
-  UserCheck, 
-  Users, 
-  Crown, 
-  AlertTriangle, 
-  CheckCircle2, 
-  RotateCcw, 
-  Briefcase, 
-  ArrowDown, 
-  Lock, 
-  X,
-  Play
+import {
+  Shield,
+  UserCheck,
+  Users,
+  Crown,
+  AlertTriangle,
+  CheckCircle2,
+  RotateCcw,
+  Briefcase,
+  ArrowDown,
+  Lock,
+  X
 } from 'lucide-react';
 import { InstanceGovernanceHierarchy } from '../types/customerOnboarding';
 
@@ -31,7 +30,12 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
   const [hierarchy, setHierarchy] = useState<InstanceGovernanceHierarchy | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'hierarchy' | 'appoint_principal' | 'appoint_ict' | 'tests'>('hierarchy');
-  const [testResults, setTestResults] = useState<any[]>([]);
+  const [testResults, setTestResults] = useState<Array<{
+    ruleNumber: number | string;
+    ruleTitle: string;
+    message: string;
+    passed: boolean;
+  }>>([]);
   const [isRunningTests, setIsRunningTests] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
@@ -122,8 +126,8 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
       } else {
         setActionMessage({ text: data.error || 'Failed to appoint principal.', type: 'error' });
       }
-    } catch (err: any) {
-      setActionMessage({ text: err.message || 'Network error.', type: 'error' });
+    } catch (err: unknown) {
+      setActionMessage({ text: (err instanceof Error ? err.message : String(err)) || 'Network error.', type: 'error' });
     }
   };
 
@@ -157,8 +161,8 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
       } else {
         setActionMessage({ text: data.error || 'Failed to appoint ICT technician.', type: 'error' });
       }
-    } catch (err: any) {
-      setActionMessage({ text: err.message || 'Network error.', type: 'error' });
+    } catch (err: unknown) {
+      setActionMessage({ text: (err instanceof Error ? err.message : String(err)) || 'Network error.', type: 'error' });
     }
   };
 
@@ -195,8 +199,8 @@ export const SchoolGovernanceModal: React.FC<SchoolGovernanceModalProps> = ({
       } else {
         setActionMessage({ text: data.error || 'Failed to toggle dual role.', type: 'error' });
       }
-    } catch (err: any) {
-      setActionMessage({ text: err.message || 'Network error.', type: 'error' });
+    } catch (err: unknown) {
+      setActionMessage({ text: (err instanceof Error ? err.message : String(err)) || 'Network error.', type: 'error' });
     }
   };
 

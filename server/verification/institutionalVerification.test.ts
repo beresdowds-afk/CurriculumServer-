@@ -1208,7 +1208,7 @@ test('E1-E10: Webhook signature/replay/idempotency/monotonic checks, fail-closed
   const app = express();
   app.use(express.json());
   const mockAuthMiddleware = {
-    platformAdministrator: (req: any, res: any, next: any) => {
+    platformAdministrator: (req: { headers: Record<string, unknown>; trustedTenantContext?: Record<string, unknown> }, res: { status: (code: number) => { json: (body: unknown) => unknown } }, next: () => void) => {
       if (req.headers['x-test-admin'] !== 'true') {
         res.status(403).json({ success: false, code: 'FORBIDDEN' });
         return;
@@ -1216,11 +1216,11 @@ test('E1-E10: Webhook signature/replay/idempotency/monotonic checks, fail-closed
       req.trustedTenantContext = { userId: 'super-admin@curriculumserver.com.ng', role: 'platform_super_admin' };
       next();
     },
-    activeMembership: (req: any, _res: any, next: any) => {
+    activeMembership: (req: { authorizedPrincipal?: Record<string, unknown> }, _res: unknown, next: () => void) => {
       req.authorizedPrincipal = { userId: 'rep@schoola.edu.ng', schoolId: schoolA, tenantId: tenantA };
       next();
     }
-  } as any;
+  } as unknown as Parameters<typeof createInstitutionalVerificationRouter>[0]['authorizationMiddleware'];
 
   app.use(
     '/api/v1',

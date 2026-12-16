@@ -48,7 +48,7 @@ import { ScmeEncryptionProvider } from './encryptionProvider';
 import { loadScmeRuntimeConfig } from './scmeConfig';
 import { ScmeError } from './scmeErrors';
 import { PLATFORM_PERMISSIONS } from '../authorization/permissions';
-import type { ScmeAccessEventRecord, ScmeActorContext, ScmeSecurityAlertRecord } from './scmeTypes';
+import type { ScmeAccessEventRecord, ScmeActorContext } from './scmeTypes';
 
 const CHILD_SCRIPT = path.resolve(process.cwd(), 'server/scme/testHelpers/crashOutboxChild.ts');
 const TEST_KMS_RESOURCE =
@@ -858,7 +858,7 @@ test('Durable Outbox [Scenario H]: Strict tenant isolation and zero secret leaka
 
   try {
     await service.initialize();
-    const now = new Date().toISOString();
+    const _now = new Date().toISOString();
 
     // 1. Secret-material guard MUST reject prohibited secret fields & token patterns before DB insert
     assert.throws(

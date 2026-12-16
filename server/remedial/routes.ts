@@ -72,7 +72,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const policy = await getService().upsertPolicy(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -91,7 +91,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().recordStudentEvidence(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -100,7 +100,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
           subjectName: String(body.subjectName || ''),
           topicId: String(body.topicId || ''),
           topicTitle: String(body.topicTitle || ''),
-          sourceType: body.sourceType || 'manual_assessment',
+          sourceType: String(body.sourceType || 'manual_assessment') as Parameters<ReturnType<typeof getService>['recordStudentEvidence']>[1]['sourceType'],
           sourceRefId: typeof body.sourceRefId === 'string' ? body.sourceRefId : undefined,
           scoreObtained: Number(body.scoreObtained),
           maxScore: Number(body.maxScore),
@@ -138,7 +138,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const aiCaller = options.buildGatewayCallerFromTenantReq
           ? options.buildGatewayCallerFromTenantReq(req)
           : undefined;
@@ -165,7 +165,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const decision = body.decision === 'reject' ? 'reject' : 'approve';
         const intervention = await getService().reviewIntervention(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
@@ -188,7 +188,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const assignment = await getService().assignIntervention(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -208,7 +208,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const assignment = await getService().completeAssignment(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           assignmentId: req.params.assignmentId,
@@ -227,7 +227,7 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().recordReassessment(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -250,11 +250,11 @@ export function createRemedialRouter(options: CreateRemedialRouterOptions): Rout
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const gap = await getService().overrideMastery(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           gapId: req.params.gapId,
-          newStatus: body.newStatus || 'mastered',
+          newStatus: String(body.newStatus || 'mastered') as Parameters<ReturnType<typeof getService>['overrideMastery']>[1]['newStatus'],
           justification: String(body.justification || '')
         });
         res.json({ success: true, gap });

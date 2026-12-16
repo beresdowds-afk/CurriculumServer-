@@ -44,15 +44,15 @@ function makePrincipal(tenantId: string, userId: string, role = 'bursar') {
 }
 
 function createMockAccountingPool(): DatabasePool {
-  const accounts = new Map<string, Record<string, any>>();
-  const journals = new Map<string, Record<string, any>>();
-  const lines: Record<string, any>[] = [];
-  const expenses = new Map<string, Record<string, any>>();
-  const payrolls = new Map<string, Record<string, any>>();
-  const disbursements = new Map<string, Record<string, any>>();
+  const accounts = new Map<string, Record<string, unknown>>();
+  const journals = new Map<string, Record<string, unknown>>();
+  const lines: Record<string, unknown>[] = [];
+  const expenses = new Map<string, Record<string, unknown>>();
+  const payrolls = new Map<string, Record<string, unknown>>();
+  const disbursements = new Map<string, Record<string, unknown>>();
 
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -170,7 +170,7 @@ function createMockAccountingPool(): DatabasePool {
           total_gross_minor: params[5],
           total_deductions_minor: params[6],
           total_net_minor: params[7],
-          line_items: JSON.parse(params[8]),
+          line_items: JSON.parse(String(params[8])),
           status: 'pending_proprietor_approval',
           prepared_by: params[9],
           approved_by: null,
@@ -251,8 +251,8 @@ function createMockAccountingPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

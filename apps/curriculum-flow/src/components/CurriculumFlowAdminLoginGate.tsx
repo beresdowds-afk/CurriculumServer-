@@ -155,12 +155,13 @@ export const CurriculumFlowAdminLoginGate: React.FC<CurriculumFlowAdminLoginGate
         return;
       }
       setCustomError('Central authentication service did not return a Google authorization URL.');
-    } catch (err: any) {
-      if (err?.code && FLOW_AUTH_ERROR_MESSAGES[err.code]) {
-        setErrorCode(err.code);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string; error?: string; message?: string };
+      if (errObj?.code && FLOW_AUTH_ERROR_MESSAGES[errObj.code]) {
+        setErrorCode(errObj.code);
       } else {
         setCustomError(
-          err?.error || err?.message || 'Unable to start shared Google Single Sign-On for Curriculum Flow.'
+          errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to start shared Google Single Sign-On for Curriculum Flow.'
         );
       }
     } finally {

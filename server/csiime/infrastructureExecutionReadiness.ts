@@ -656,7 +656,7 @@ export class GcpVpcNetworkingResourceAdapter implements CsIimeGovernedResourceAd
       const lroUrl = lroName.startsWith('https://')
         ? lroName
         : `https://vpcaccess.googleapis.com/v1/${lroName.replace(/^\/+/, '')}`;
-      let lroBody: Record<string, any> = res.body;
+      let lroBody: Record<string, unknown> = res.body;
       for (let poll = 0; poll < 20 && !lroBody?.done; poll++) {
         const pollRes = await this.transport.request(lroUrl, { method: 'GET' });
         if (!pollRes.ok) {
@@ -665,7 +665,8 @@ export class GcpVpcNetworkingResourceAdapter implements CsIimeGovernedResourceAd
         lroBody = pollRes.body;
       }
       if (!lroBody?.done || lroBody?.error) {
-        throw new Error(`VPC connector LRO failed: ${lroBody?.error?.message || 'operation did not complete'}`);
+        const lroErr = lroBody?.error && typeof lroBody.error === 'object' ? (lroBody.error as { message?: string }) : null;
+        throw new Error(`VPC connector LRO failed: ${lroErr?.message || 'operation did not complete'}`);
       }
       return {
         mutated: true,
@@ -896,13 +897,15 @@ export class GcpDomainMappingResourceAdapter implements CsIimeGovernedResourceAd
     }
 
     const driftDetails: string[] = [];
-    const liveRoute = String(res.body?.spec?.routeName || '');
+    const bodySpec = res.body?.spec && typeof res.body.spec === 'object' ? (res.body.spec as { routeName?: string }) : null;
+    const bodyStatus = res.body?.status && typeof res.body.status === 'object' ? (res.body.status as { conditions?: Array<{ type?: string; status?: string; message?: string }> }) : null;
+    const liveRoute = String(bodySpec?.routeName || '');
     if (targetServiceName && liveRoute !== targetServiceName) {
       driftDetails.push(`Expected routeName '${targetServiceName}', observed '${liveRoute}'.`);
     }
-    const conditions = Array.isArray(res.body?.status?.conditions) ? res.body.status.conditions : [];
-    const certCond = conditions.find((c: any) => c.type === 'CertificateProvisioned');
-    const routeCond = conditions.find((c: any) => c.type === 'DomainRoutable');
+    const conditions = Array.isArray(bodyStatus?.conditions) ? bodyStatus.conditions : [];
+    const certCond = conditions.find((c) => c.type === 'CertificateProvisioned');
+    const routeCond = conditions.find((c) => c.type === 'DomainRoutable');
     if (certCond && certCond.status !== 'True') {
       driftDetails.push(`CertificateProvisioned status is '${certCond.status}' (${certCond.message || 'pending'}).`);
     }
@@ -1175,7 +1178,7 @@ export class CsIimeGovernedExecutionCoordinator {
           applicationInstanceId: 'curriculum_server_control_plane',
           targetProjectId: req.projectId,
           region: req.region || 'europe-west1'
-        } as any
+        } as unknown as Parameters<NonNullable<typeof this.options.piamAdapter>['verifyAndConsume']>[0]['contract']
       });
       if (piamResult.status !== 'verified') {
         const denied = this.makeDeniedRecord(
@@ -1425,7 +1428,7 @@ export class CsIimeGovernedExecutionCoordinator {
         actor: req.actorIdentity,
         actorRole: 'platform_infrastructure_operator',
         tenantId: 'platform_control_plane',
-        action: spec.auditAction as any,
+        action: spec.auditAction as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
         target: record.externalResourceId || req.projectId,
         result: record.verificationPassed ? 'SUCCESS' : 'BLOCKED',
         outcome: record.verificationPassed ? 'SUCCESS' : 'BLOCKED',

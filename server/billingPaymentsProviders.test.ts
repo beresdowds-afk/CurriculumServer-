@@ -237,7 +237,7 @@ test('Phase 5 readiness gate: BILLING_PAYMENTS_LIVE_ENABLED=true alone fails clo
 
 test('Phase 5 readiness gate: full production prerequisites enable live initialization and refunds for Paystack & Flutterwave, while rejecting test keys', async () => {
   let lastUrl = '';
-  const fetchMock = mock.method(globalThis, 'fetch', async (input: any) => {
+  const fetchMock = mock.method(globalThis, 'fetch', async (input: unknown) => {
     lastUrl = String(input);
     if (lastUrl.includes('/transaction/initialize')) {
       return new Response(JSON.stringify({

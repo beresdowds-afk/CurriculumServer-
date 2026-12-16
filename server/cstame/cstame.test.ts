@@ -283,7 +283,7 @@ test('14.1.3 Workload scheduler: 6 priority classes, DRR tenant fairness, retrie
   });
 
   // Enqueue 4 background jobs for Tenant A and 2 background jobs for Tenant B, plus 1 high-priority job for B
-  const aJobs = [];
+  const aJobs: Array<Awaited<ReturnType<typeof manager.scheduler.enqueue>>> = [];
   for (let i = 0; i < 4; i++) {
     aJobs.push(
       await manager.scheduler.enqueue({
@@ -637,7 +637,7 @@ test('14.2 Multi-tenant isolation across Tenants A, B, and C (quota, policy, ins
       headers: { 'x-test-role': 'school_admin', 'x-test-verified-tenant': TENANT_A }
     });
     assert.equal(ownSummary.status, 200);
-    const ownBody = (await ownSummary.json()) as any;
+    const ownBody = (await ownSummary.json()) as { data: { tenantId: string } };
     assert.equal(ownBody.data.tenantId, TENANT_A);
 
     // Tenant A CANNOT inspect Tenant B via query param or forged x-tenant-id header
@@ -645,7 +645,7 @@ test('14.2 Multi-tenant isolation across Tenants A, B, and C (quota, policy, ins
       headers: { 'x-test-role': 'school_admin', 'x-test-verified-tenant': TENANT_A }
     });
     assert.equal(crossQuery.status, 403);
-    assert.equal(((await crossQuery.json()) as any).code, 'CROSS_TENANT_FORBIDDEN');
+    assert.equal(((await crossQuery.json()) as Record<string, unknown>).code, 'CROSS_TENANT_FORBIDDEN');
 
     const crossHeader = await fetch(`${srv.baseUrl}/api/v1/server/traffic/events`, {
       headers: {
@@ -655,7 +655,7 @@ test('14.2 Multi-tenant isolation across Tenants A, B, and C (quota, policy, ins
       }
     });
     assert.equal(crossHeader.status, 403);
-    assert.equal(((await crossHeader.json()) as any).code, 'CROSS_TENANT_FORBIDDEN');
+    assert.equal(((await crossHeader.json()) as Record<string, unknown>).code, 'CROSS_TENANT_FORBIDDEN');
 
     // Tenant A CANNOT modify Tenant B's policy via admin endpoint
     const mutateB = await fetch(`${srv.baseUrl}/api/v1/server/admin/traffic/policies`, {
@@ -678,7 +678,7 @@ test('14.2 Multi-tenant isolation across Tenants A, B, and C (quota, policy, ins
       headers: { 'x-test-role': 'super_admin' }
     });
     assert.equal(overviewRes.status, 200);
-    const overviewBody = (await overviewRes.json()) as any;
+    const overviewBody = (await overviewRes.json()) as { data: { dedicatedInstancesCount: number } };
     assert.equal(overviewBody.data.dedicatedInstancesCount, 1);
 
     // Tenant submitting 'critical' background job is downgraded to 'normal'
@@ -692,7 +692,7 @@ test('14.2 Multi-tenant isolation across Tenants A, B, and C (quota, policy, ins
       body: JSON.stringify({ jobType: 'bulk_export', priority: 'critical' })
     });
     assert.equal(jobRes.status, 202);
-    const jobBody = (await jobRes.json()) as any;
+    const jobBody = (await jobRes.json()) as { data: { priority: string } };
     assert.equal(jobBody.data.priority, 'normal');
   } finally {
     await srv.close();
@@ -1026,7 +1026,7 @@ test('14.4 Noisy-neighbour isolation (payload, DB connections, error storms, AI 
     totalDbPoolConnections: 10,
     reservedControlPlaneConnections: 2
   });
-  const holders = [];
+  const holders: Array<() => void> = [];
   for (let i = 0; i < 3; i++) {
     holders.push(manager.noisyNeighbour.acquirePlatformConcurrency(TENANT_B, 0));
   }
@@ -1213,7 +1213,7 @@ test('14.6.1 Forged x-tenant-id rejection in CS-TAME middleware & sharedServices
         headers: { 'x-test-verified-tenant': TENANT_A, 'x-tenant-id': TENANT_B }
       });
       assert.equal(forged.status, 403);
-      assert.equal(((await forged.json()) as any).code, 'FORGED_TENANT_HEADER');
+      assert.equal(((await forged.json()) as Record<string, unknown>).code, 'FORGED_TENANT_HEADER');
 
       // Matching verified tenant succeeds with CS-TAME headers
       const legit = await fetch(`${srv.baseUrl}${ep}`, {
@@ -1329,7 +1329,7 @@ test('14.6.2 CentralAiGatewayService wired with CS-TAME enforces tenant AI quota
   // 3rd AI call throttled by CS-TAME (429 RATE_LIMIT_EXCEEDED)
   await assert.rejects(
     () => gateway.execute({ caller: callerA, envelope: { ...envelope, correlationId: 'ai-tame-3' } }),
-    (err: any) => err?.httpStatus === 429 && err?.code === 'RATE_LIMIT_EXCEEDED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.httpStatus === 429 && _e?.code === 'RATE_LIMIT_EXCEEDED'; }
   );
 
   // Suspending Tenant B blocks AI execution immediately (403)
@@ -1353,7 +1353,7 @@ test('14.6.2 CentralAiGatewayService wired with CS-TAME enforces tenant AI quota
         caller: callerB,
         envelope: { ...envelope, tenantId: TENANT_B, applicationInstanceId: INSTANCE_B, correlationId: 'ai-susp-b' }
       }),
-    (err: any) => err?.httpStatus === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.httpStatus === 403; }
   );
 });
 

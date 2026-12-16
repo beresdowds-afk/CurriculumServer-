@@ -60,11 +60,11 @@ const STUDENT_A2 = '77777777-7777-4777-8777-777777777702';
 const STUDENT_INELIGIBLE = '77777777-7777-4777-8777-777777777799';
 
 function createQuestionBankIntegrityPool() {
-  const questions: Array<Record<string, any>> = [];
-  const blueprints: Array<Record<string, any>> = [];
-  const exams: Array<Record<string, any>> = [];
-  const seedInstallations: Array<Record<string, any>> = [];
-  const importBatches: Array<Record<string, any>> = [];
+  const questions: Array<Record<string, unknown>> = [];
+  const blueprints: Array<Record<string, unknown>> = [];
+  const exams: Array<Record<string, unknown>> = [];
+  const seedInstallations: Array<Record<string, unknown>> = [];
+  const importBatches: Array<Record<string, unknown>> = [];
   const auditEvents: Array<{ tenantId: string; actorSubject: string; action: string; details: Record<string, unknown> }> = [];
   const instanceOwners = new Map<string, string>([
     [INSTANCE_A, TENANT_A],
@@ -72,11 +72,11 @@ function createQuestionBankIntegrityPool() {
   ]);
 
   let txSnapshot: {
-    questions: Array<Record<string, any>>;
-    blueprints: Array<Record<string, any>>;
-    exams: Array<Record<string, any>>;
-    seedInstallations: Array<Record<string, any>>;
-    importBatches: Array<Record<string, any>>;
+    questions: Array<Record<string, unknown>>;
+    blueprints: Array<Record<string, unknown>>;
+    exams: Array<Record<string, unknown>>;
+    seedInstallations: Array<Record<string, unknown>>;
+    importBatches: Array<Record<string, unknown>>;
     auditEvents: Array<{ tenantId: string; actorSubject: string; action: string; details: Record<string, unknown> }>;
   } | null = null;
 
@@ -221,7 +221,7 @@ function createQuestionBankIntegrityPool() {
       if (sql.includes('id = ANY($3::uuid[])')) {
         const ids = Array.isArray(values?.[2]) ? (values?.[2] as string[]) : [];
         const filtered = questions.filter(
-          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(q.id)
+          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(String(q.id))
         );
         return { rows: filtered as unknown as R[], rowCount: filtered.length, command: 'SELECT', oid: 0, fields: [] };
       }
@@ -1016,7 +1016,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
       if (!e || e.tenantId !== p.tenantId || e.applicationInstanceId !== instanceId) return null;
       return { ...e };
     },
-    async reviewSchoolExam(p: TenantPrincipal, input: any) {
+    async reviewSchoolExam(p: TenantPrincipal, input: { examId: string; applicationInstanceId: string; decision: string; reviewerId?: string }) {
       const e = examsMap.get(input.examId);
       if (!e || e.tenantId !== p.tenantId || e.applicationInstanceId !== input.applicationInstanceId) {
         throw new SchoolAssessmentError('NOT_FOUND', 'Exam not found.', 404);
@@ -1040,11 +1040,14 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
       }
       e.publicationStatus = input.decision === 'approved' ? 'approved' : 'draft';
       e.authorizedByPrincipal = input.decision === 'approved';
-      e.authorizedBy = input.reviewerId;
+      e.authorizedBy = input.reviewerId ?? null;
       e.authorizedAt = new Date().toISOString();
       return { ...e };
     },
-    async publishImmutableExamSnapshot(p: TenantPrincipal, input: any): Promise<PublishedExamSnapshotDto> {
+    async publishImmutableExamSnapshot(
+      p: TenantPrincipal,
+      input: { examId: string; schoolId?: string; applicationInstanceId: string; publishedBy?: string; publishedByRole?: string; [key: string]: unknown }
+    ): Promise<PublishedExamSnapshotDto> {
       const e = examsMap.get(input.examId);
       if (!e || e.tenantId !== p.tenantId || e.applicationInstanceId !== input.applicationInstanceId) {
         throw new SchoolAssessmentError('NOT_FOUND', 'Exam not found.', 404);
@@ -1102,7 +1105,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
       const snap: PublishedExamSnapshotDto = {
         id: crypto.randomUUID(),
         tenantId: p.tenantId,
-        schoolId: input.schoolId,
+        schoolId: String(input.schoolId ?? ''),
         applicationInstanceId: input.applicationInstanceId,
         examConfigurationId: e.id,
         snapshotVersion: 1,
@@ -1125,7 +1128,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
         approvalHistory: [
           {
             decision: 'approved',
-            reviewerId: e.authorizedBy || input.publishedBy,
+            reviewerId: e.authorizedBy || input.publishedBy || 'principal',
             reviewerRole: 'principal',
             notes: 'Approved prior to snapshot lock',
             timestamp: nowIso
@@ -1134,7 +1137,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
         answerKeys,
         markingSchemes,
         snapshotSha256,
-        publishedBy: input.publishedBy,
+        publishedBy: input.publishedBy || 'principal',
         publishedByRole: input.publishedByRole || 'principal',
         publishedAt: new Date().toISOString()
       };
@@ -1153,7 +1156,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
       }
       return copy;
     },
-    async updateQuestionContent(p: TenantPrincipal, instanceId: string, qId: string, patch: any) {
+    async updateQuestionContent(p: TenantPrincipal, instanceId: string, qId: string, patch: { stem?: string; [key: string]: unknown }) {
       const q = questionsMap.get(qId);
       if (!q || q.tenantId !== p.tenantId || q.applicationInstanceId !== instanceId) {
         throw new SchoolAssessmentError('NOT_FOUND', 'Question not found.', 404);
@@ -1163,17 +1166,21 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
       q.reviewStatus = 'pending_review';
       return { ...q };
     },
-    async recordExamPrintAudit(_p: TenantPrincipal, input: any) {
+    async recordExamPrintAudit(_p: TenantPrincipal, input: Record<string, unknown>) {
       const rec = { id: crypto.randomUUID(), printedAt: new Date().toISOString(), ...input };
       printAudits.push(rec);
       return { id: rec.id, printedAt: rec.printedAt };
     },
-    async recordMarkingSchemeAccessAudit(_p: TenantPrincipal, input: any) {
+    async recordMarkingSchemeAccessAudit(_p: TenantPrincipal, input: Record<string, unknown>) {
       markingAudits.push({ accessedAt: new Date().toISOString(), ...input });
     }
   } as unknown as SchoolAssessmentRepositoryContract;
 
-  const assessmentService = new SchoolAssessmentGenerationService(repoStub, {} as any, {} as any);
+  const assessmentService = new SchoolAssessmentGenerationService(
+    repoStub,
+    {} as unknown as ConstructorParameters<typeof SchoolAssessmentGenerationService>[1],
+    {} as unknown as ConstructorParameters<typeof SchoolAssessmentGenerationService>[2]
+  );
   const principalA: VerifiedAssessmentActor = {
     tenant: principal(TENANT_A, 'principal'),
     schoolId: SCHOOL_A,
@@ -1465,7 +1472,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
   assert.equal(started.examSnapshotId, publishedSnapshot.id);
   assert.equal(started.snapshotSha256, publishedSnapshot.snapshotSha256);
   assert.equal(started.questions?.length, 3);
-  assert.ok(started.questions?.every((q: any) => q.correctOption === undefined));
+  assert.ok(started.questions?.every((q) => (q as unknown as Record<string, unknown>).correctOption === undefined));
   assert.ok(Date.parse(started.serverDeadlineAt) > Date.parse(started.serverNow));
 
   // Autosave objective & subjective answers
@@ -1515,7 +1522,7 @@ test('Category D & E: Official printable paper & CBT delivery share the exact im
   assert.equal(resumed.resumed, true);
   assert.equal(resumed.reconnectCount, 1);
   assert.equal(resumed.questions?.length, 3);
-  assert.ok(resumed.questions?.every((q: any) => q.correctOption === undefined));
+  assert.ok(resumed.questions?.every((q) => (q as unknown as Record<string, unknown>).correctOption === undefined));
   assert.equal(resumed.savedAnswers?.length, 3);
   assert.equal(resumed.savedAnswers?.find(a => a.questionId === q1Id)?.selectedOption, 'B');
   assert.equal(resumed.examSnapshotId, publishedSnapshot.id);

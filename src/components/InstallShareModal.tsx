@@ -1,21 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Download, 
-  Share2, 
-  Smartphone, 
-  Laptop, 
-  Apple, 
-  Globe, 
-  Check, 
-  Copy, 
-  QrCode, 
-  ExternalLink, 
-  Sparkles, 
-  ShieldCheck, 
-  Zap, 
-  Layers, 
+import {
+  Download,
+  Share2,
+  Smartphone,
+  Laptop,
+  Apple,
+  Check,
+  Copy,
+  QrCode,
+  ExternalLink,
+  Sparkles,
+  ShieldCheck,
+  Zap,
   X,
-  Info,
   PackageCheck,
   Cpu
 } from 'lucide-react';
@@ -25,10 +22,15 @@ interface InstallShareModalProps {
   onClose: () => void;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, onClose }) => {
   const [activePlatform, setActivePlatform] = useState<'auto' | 'android' | 'ios' | 'desktop' | 'native_package'>('auto');
   const [copied, setCopied] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [shareSuccess, setShareSuccess] = useState(false);
   const [deviceInfo, setDeviceInfo] = useState<{ os: string; browser: string; isMobile: boolean; isStandalone: boolean }>({
@@ -72,7 +74,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, on
     }
 
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || 
-      (window.navigator as any).standalone === true;
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
 
     setIsInstalled(isStandalone);
     setDeviceInfo({ os, browser, isMobile, isStandalone });
@@ -85,7 +87,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, on
     // Listen for beforeinstallprompt event
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e);
+      setInstallPrompt(e as BeforeInstallPromptEvent);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -97,7 +99,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, on
 
   if (!isOpen) return null;
 
-  const currentUrl = window.location.origin;
+  const _currentUrl = window.location.origin;
 
   const handleNativeInstall = async () => {
     if (installPrompt) {
@@ -135,7 +137,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({ isOpen, on
         });
         setShareSuccess(true);
         setTimeout(() => setShareSuccess(false), 3000);
-      } catch (err) {
+      } catch (_err) {
         handleCopyLink();
       }
     } else {

@@ -4,16 +4,11 @@ import {
   UserRole 
 } from '../types';
 import { aiGatewayClient } from '../services/aiGatewayClient';
-import { 
-  Sparkles, 
-  Send, 
-  RefreshCw, 
-  X, 
-  BookOpen, 
-  ShieldCheck, 
-  UserCheck, 
-  HelpCircle,
-  Award
+import {
+  Sparkles,
+  Send,
+  RefreshCw,
+  X
 } from 'lucide-react';
 
 interface CurriculumAdvisorModalProps {

@@ -626,9 +626,12 @@ export class HomepageEngineManager {
     return sanitized;
   }
 
-  private filterSectionsByFeatureEntitlement(instanceId: string, sections: any[]): any[] {
+  private filterSectionsByFeatureEntitlement<T extends { enabled?: boolean; requiredFeatureKey?: string }>(instanceId: string, sections: T[]): T[] {
     // Check tenant features
-    const tenant = this.getSchoolManager().getTenants().find(t => t.id === instanceId) as any;
+    const tenant = this.getSchoolManager().getTenants().find(t => t.id === instanceId) as {
+      enabledOptionalFeatures?: string[];
+      enabledFeatures?: string[];
+    } | undefined;
     const enabledFeatures: string[] = tenant?.enabledOptionalFeatures || tenant?.enabledFeatures || [
       'ai_curriculum_advisor',
       'biometric_rfid_gate',

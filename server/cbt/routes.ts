@@ -63,7 +63,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const exam = await getService().createExam(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -97,7 +97,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const exam = await getService().createExamFromPublishedSnapshot(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
@@ -125,7 +125,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().approveAndReleaseExam(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           examId: req.params.examId,
@@ -145,7 +145,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const session = await getService().startOrResumeCandidateSession(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           examId: String(body.examId || ''),
@@ -166,7 +166,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().autosaveAnswer(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           sessionId: req.params.sessionId,
@@ -190,7 +190,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().recordLockdownIncident(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           sessionId: req.params.sessionId,
@@ -200,7 +200,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
               : typeof req.headers['x-cbt-session-token'] === 'string'
               ? req.headers['x-cbt-session-token']
               : undefined,
-          eventType: body.eventType || 'tab_switch',
+          eventType: String(body.eventType || 'tab_switch') as Parameters<ReturnType<typeof getService>['recordLockdownIncident']>[1]['eventType'],
           details: (body.details && typeof body.details === 'object' ? body.details : {}) as Record<string, unknown>
         });
         res.status(201).json({ success: true, ...result });
@@ -216,7 +216,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const idempotencyKey =
           typeof body.idempotencyKey === 'string'
             ? body.idempotencyKey
@@ -234,7 +234,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
           sessionId: req.params.sessionId,
           sessionToken,
           idempotencyKey,
-          submissionMode: body.submissionMode || 'candidate_submit'
+          submissionMode: String(body.submissionMode || 'candidate_submit') as Parameters<ReturnType<typeof getService>['submitSession']>[1]['submissionMode']
         });
         res.json({ success: true, ...result });
       } catch (err) {
@@ -267,11 +267,11 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().invigilatorAction(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           sessionId: req.params.sessionId,
-          actionType: body.actionType,
+          actionType: String(body.actionType || '') as Parameters<ReturnType<typeof getService>['invigilatorAction']>[1]['actionType'],
           extraMinutes: typeof body.extraMinutes === 'number' ? body.extraMinutes : undefined,
           reason: String(body.reason || '')
         });
@@ -288,7 +288,7 @@ export function createCbtLockdownRouter(options: CreateCbtRouterOptions): Router
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().markAndPublishResults(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           examId: req.params.examId,

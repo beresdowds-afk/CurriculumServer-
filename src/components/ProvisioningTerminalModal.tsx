@@ -8,19 +8,13 @@ import {
   executeNextProvisioningStep, 
   createInitialProvisioningJob 
 } from '../services/tenantProvisioningEngine';
-import { 
-  Terminal, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  RotateCw, 
-  X, 
-  Server, 
-  ShieldCheck, 
-  Database, 
-  Globe, 
-  Cpu, 
-  Sparkles,
+import {
+  Terminal,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  RotateCw,
+  X,
   ExternalLink,
   Play
 } from 'lucide-react';
@@ -40,7 +34,7 @@ export const ProvisioningTerminalModal: React.FC<ProvisioningTerminalModalProps>
 }) => {
   const [job, setJob] = useState<ProvisioningJobRun | null>(null);
   const [isRunning, setIsRunning] = useState(false);
-  const [autoPlay, setAutoPlay] = useState(true);
+  const [autoPlay, _setAutoPlay] = useState(true);
   const [simulateFailureStep, setSimulateFailureStep] = useState<ProvisioningStepId | undefined>(undefined);
 
   useEffect(() => {
@@ -77,7 +71,7 @@ export const ProvisioningTerminalModal: React.FC<ProvisioningTerminalModalProps>
     }, 750);
 
     return () => clearTimeout(timer);
-  }, [isOpen, job, isRunning, autoPlay, simulateFailureStep, tenantDraft]);
+  }, [isOpen, job, isRunning, autoPlay, simulateFailureStep, tenantDraft, onProvisioningComplete]);
 
   if (!isOpen || !job) return null;
 
@@ -93,7 +87,7 @@ export const ProvisioningTerminalModal: React.FC<ProvisioningTerminalModalProps>
   const handleRetryFailedStep = () => {
     if (!job) return;
     setSimulateFailureStep(undefined);
-    const resetJob = { ...job, currentState: 'CONFIGURING' as any, canRetry: false };
+    const resetJob = { ...job, currentState: 'CONFIGURING' as typeof job.currentState, canRetry: false };
     setJob(resetJob);
     setIsRunning(true);
   };

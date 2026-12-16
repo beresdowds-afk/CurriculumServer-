@@ -1,8 +1,8 @@
 import test from 'node:test';
+import type { QueryResult } from 'pg';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
-import { createVerifiedTenantPrincipal } from '../db/tenantContext';
 import { createAuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import {
@@ -45,24 +45,26 @@ function makeActor(input: {
 }
 
 function createStatefulLessonPlanningPool() {
-  const plans = new Map<string, Record<string, any>>();
-  const versions: Array<Record<string, any>> = [];
-  const reviews: Array<Record<string, any>> = [];
+  const plans = new Map<string, Record<string, unknown>>();
+  const versions: Array<Record<string, unknown>> = [];
+  const reviews: Array<Record<string, unknown>> = [];
   let activeTenantId: string | null = null;
 
+  const ok = <R extends Record<string, unknown>>(rows: unknown[], rowCount = rows.length): QueryResult<R> =>
+    ({ rows: rows as R[], rowCount, command: 'SELECT', oid: 0, fields: [] });
   const client: DatabaseClient = {
-    async query(sql: string, params: unknown[] = []) {
+    async query<R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<QueryResult<R>> {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
         if (normalized !== 'BEGIN') activeTenantId = null;
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (normalized.includes("set_config('app.tenant_id'")) {
         activeTenantId = String(params[0] || '');
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
       if (normalized.includes('set_config(')) {
-        return { rows: [], rowCount: 0 } as any;
+        return ok<R>([], 0);
       }
 
       if (normalized.startsWith('INSERT INTO production.lesson_note_records')) {
@@ -105,7 +107,7 @@ function createStatefulLessonPlanningPool() {
           updated_at: now
         };
         plans.set(id, row);
-        return { rows: [row], rowCount: 1 } as any;
+        return ok<R>([row], 1);
       }
 
       if (normalized.startsWith('INSERT INTO production.lesson_plan_versions')) {
@@ -125,7 +127,7 @@ function createStatefulLessonPlanningPool() {
           created_at: new Date()
         };
         versions.push(row);
-        return { rows: [row], rowCount: 1 } as any;
+        return ok<R>([row], 1);
       }
 
       if (normalized.startsWith('INSERT INTO production.lesson_plan_review_events')) {
@@ -145,7 +147,7 @@ function createStatefulLessonPlanningPool() {
           created_at: new Date()
         };
         reviews.push(row);
-        return { rows: [row], rowCount: 1 } as any;
+        return ok<R>([row], 1);
       }
 
       if (normalized.startsWith('SELECT * FROM production.lesson_note_records')) {
@@ -155,28 +157,28 @@ function createStatefulLessonPlanningPool() {
         if (normalized.includes('AND id = $3')) {
           const found = plans.get(String(params[2]));
           if (!found || found.tenant_id !== tenantId || found.application_instance_id !== instanceId) {
-            return { rows: [], rowCount: 0 } as any;
+            return ok<R>([], 0);
           }
-          return { rows: [found], rowCount: 1 } as any;
+          return ok<R>([found], 1);
         }
         const matched = Array.from(plans.values()).filter(
           p => p.tenant_id === tenantId && p.application_instance_id === instanceId
         );
-        return { rows: matched, rowCount: matched.length } as any;
+        return ok<R>(matched, matched.length);
       }
 
       if (normalized.startsWith('SELECT * FROM production.lesson_plan_versions')) {
         const matched = versions
           .filter(v => v.tenant_id === params[0] && v.application_instance_id === params[1] && v.lesson_plan_id === params[2])
-          .sort((a, b) => b.version_number - a.version_number);
-        return { rows: matched, rowCount: matched.length } as any;
+          .sort((a, b) => Number(b.version_number) - Number(a.version_number));
+        return ok<R>(matched, matched.length);
       }
 
       if (normalized.startsWith('SELECT * FROM production.lesson_plan_review_events')) {
         const matched = reviews.filter(
           r => r.tenant_id === params[0] && r.application_instance_id === params[1] && r.lesson_plan_id === params[2]
         );
-        return { rows: matched, rowCount: matched.length } as any;
+        return ok<R>(matched, matched.length);
       }
 
       if (normalized.startsWith('UPDATE production.lesson_note_records')) {
@@ -185,7 +187,7 @@ function createStatefulLessonPlanningPool() {
         const id = String(params[2]);
         const existing = plans.get(id);
         if (!existing || existing.tenant_id !== tenantId || existing.application_instance_id !== instanceId) {
-          return { rows: [], rowCount: 0 } as any;
+          return ok<R>([], 0);
         }
         if (normalized.includes('SET title = $4')) {
           existing.title = params[3];
@@ -216,10 +218,10 @@ function createStatefulLessonPlanningPool() {
           existing.rejection_reason = params[4];
           existing.updated_at = new Date();
         }
-        return { rows: [existing], rowCount: 1 } as any;
+        return ok<R>([existing], 1);
       }
 
-      return { rows: [], rowCount: 0 } as any;
+      return ok<R>([], 0);
     },
     release() {}
   };

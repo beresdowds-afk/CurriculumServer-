@@ -1309,7 +1309,7 @@ export const QUALITY_ASSURANCE_TEMPLATE: ProvisionableFeatureTemplate<QualityAss
   ]
 };
 
-export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFeatureId, ProvisionableFeatureTemplate<any>>> = {
+export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFeatureId, ProvisionableFeatureTemplate<unknown>>> = {
   feat_central_storage_services: CENTRAL_STORAGE_SERVICES_TEMPLATE,
   feat_custom_domain_whitelabel: CUSTOM_DOMAIN_WHITELABEL_TEMPLATE,
   feat_payment_provider_connectivity: PAYMENT_PROVIDER_CONNECTIVITY_TEMPLATE,
@@ -1323,17 +1323,17 @@ export const REMEDIATED_FEATURE_TEMPLATE_REGISTRY: Readonly<Record<RemediatedFea
   feat_hr_management: HR_MANAGEMENT_FEATURE_TEMPLATE
 };
 
-export const ALL_REMEDIATED_FEATURE_TEMPLATES: readonly ProvisionableFeatureTemplate<any>[] =
+export const ALL_REMEDIATED_FEATURE_TEMPLATES: readonly ProvisionableFeatureTemplate<unknown>[] =
   Object.values(REMEDIATED_FEATURE_TEMPLATE_REGISTRY);
 
-export function getRemediatedFeatureTemplate(featureId: string): ProvisionableFeatureTemplate<any> | undefined {
-  return (REMEDIATED_FEATURE_TEMPLATE_REGISTRY as Record<string, ProvisionableFeatureTemplate<any>>)[featureId];
+export function getRemediatedFeatureTemplate(featureId: string): ProvisionableFeatureTemplate<unknown> | undefined {
+  return (REMEDIATED_FEATURE_TEMPLATE_REGISTRY as Record<string, ProvisionableFeatureTemplate<unknown>>)[featureId];
 }
 
 export function validateRemediatedFeatureConfiguration(
   featureId: string,
   settings: unknown
-): FeatureTemplateValidationResult {
+): FeatureTemplateValidationResult<unknown> {
   const template = getRemediatedFeatureTemplate(featureId);
   if (!template) {
     return { valid: false, errors: [`No remediated feature template registered for '${featureId}'.`] };

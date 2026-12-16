@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
-import { 
-  UserProfile, 
-  UserAuthAccount, 
-  AdminRoleDefinition, 
-  IAMSecurityPolicy, 
+import {
+  UserProfile,
+  UserAuthAccount,
+  AdminRoleDefinition,
+  IAMSecurityPolicy,
   IAMSecurityAuditLog,
   SystemAdminRoleType,
-  IAMPermissionMatrix,
-  AuthProviderType
+  IAMPermissionMatrix
 } from '../types';
 import {
   INITIAL_AUTH_ACCOUNTS,
@@ -15,37 +14,26 @@ import {
   INITIAL_SECURITY_POLICY,
   INITIAL_IAM_AUDIT_LOGS
 } from '../data/iamAuthData';
-import { 
-  ShieldCheck, 
-  Users, 
-  KeyRound, 
-  Smartphone, 
-  Mail, 
-  Globe, 
-  Lock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Search, 
-  Plus, 
-  Settings2, 
-  FileText, 
-  UserPlus, 
-  Trash2, 
-  Edit3, 
-  Clock, 
-  Calendar, 
-  Award, 
-  Building2, 
-  Filter, 
-  ChevronRight, 
-  Check, 
-  X, 
-  RefreshCw, 
-  ExternalLink,
+import {
+  ShieldCheck,
+  Users,
+  KeyRound,
+  Smartphone,
+  Mail,
+  Globe,
+  CheckCircle2,
+  AlertTriangle,
+  Search,
+  Plus,
+  FileText,
+  Clock,
+  Award,
+  Filter,
+  ChevronRight,
+  Check,
+  X,
   Sliders,
-  Sparkles,
-  ShieldAlert,
-  AlertCircle
+  ShieldAlert
 } from 'lucide-react';
 
 interface IAMGovernanceTabProps {
@@ -66,7 +54,7 @@ interface IAMGovernanceTabProps {
 }
 
 export const IAMGovernanceTab: React.FC<IAMGovernanceTabProps> = ({
-  currentUser = {
+  currentUser: _currentUser = {
     id: 'usr_superadmin',
     name: 'Curriculum Server Root Administrator',
     title: 'Platform Infrastructure Super Admin',
@@ -80,7 +68,7 @@ export const IAMGovernanceTab: React.FC<IAMGovernanceTabProps> = ({
   securityPolicy = INITIAL_SECURITY_POLICY,
   auditLogs = INITIAL_IAM_AUDIT_LOGS,
   onAssignRole = (_userId, _roleType, _isActing, _expiryDate) => {},
-  onRevokeRole = (_userId, _roleType) => {},
+  onRevokeRole: _onRevokeRole = (_userId, _roleType) => {},
   onCreateCustomRole = (_newRole) => {},
   onUpdatePolicy = (_newPolicy) => {},
   onToggleMFA = (_userId) => {},
@@ -88,10 +76,10 @@ export const IAMGovernanceTab: React.FC<IAMGovernanceTabProps> = ({
   onTriggerPhoneVerification = (_account) => {},
   onOpenAuthModal = () => {}
 }) => {
-  const safeAccounts = allAccounts && allAccounts.length > 0 ? allAccounts : INITIAL_AUTH_ACCOUNTS;
-  const safeAdminRoles = adminRoles && adminRoles.length > 0 ? adminRoles : INITIAL_ADMIN_ROLES;
-  const safeSecurityPolicy = securityPolicy || INITIAL_SECURITY_POLICY;
-  const safeAuditLogs = auditLogs && auditLogs.length > 0 ? auditLogs : INITIAL_IAM_AUDIT_LOGS;
+  const _safeAccounts = allAccounts && allAccounts.length > 0 ? allAccounts : INITIAL_AUTH_ACCOUNTS;
+  const _safeAdminRoles = adminRoles && adminRoles.length > 0 ? adminRoles : INITIAL_ADMIN_ROLES;
+  const _safeSecurityPolicy = securityPolicy || INITIAL_SECURITY_POLICY;
+  const _safeAuditLogs = auditLogs && auditLogs.length > 0 ? auditLogs : INITIAL_IAM_AUDIT_LOGS;
 
   // Navigation Sub-tab
   const [activeSubTab, setActiveSubTab] = useState<'directory' | 'roles' | 'policies' | 'audit_logs'>('directory');
@@ -1106,7 +1094,7 @@ export const IAMGovernanceTab: React.FC<IAMGovernanceTabProps> = ({
                   </label>
                   <select
                     value={newRoleBadgeColor}
-                    onChange={(e) => setNewRoleBadgeColor(e.target.value as any)}
+                    onChange={(e) => setNewRoleBadgeColor(e.target.value as typeof newRoleBadgeColor)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500"
                   >
                     <option value="purple">Purple (Executive)</option>

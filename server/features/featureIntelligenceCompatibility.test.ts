@@ -407,7 +407,7 @@ test('WP-F Integration: GET /feature-intelligence/catalog and POST /feature-inte
   try {
     const catResp = await fetch(`http://127.0.0.1:${port}/api/v1/feature-intelligence/catalog`);
     assert.equal(catResp.status, 200);
-    const catJson = (await catResp.json()) as any;
+    const catJson = (await catResp.json()) as { success: boolean; catalog: { provisioningModels: unknown[] } };
     assert.equal(catJson.success, true);
     assert.equal(catJson.catalog.provisioningModels.length, 7);
 
@@ -423,7 +423,7 @@ test('WP-F Integration: GET /feature-intelligence/catalog and POST /feature-inte
       })
     });
     assert.equal(evalResp.status, 200);
-    const evalJson = (await evalResp.json()) as any;
+    const evalJson = (await evalResp.json()) as { success: boolean; evaluation: { overallStatus: string; manifest: { gcpExecutionPerformed: boolean } } };
     assert.equal(evalJson.success, true);
     assert.equal(evalJson.evaluation.overallStatus, 'PROVISIONING_SUPPORTED');
     assert.equal(evalJson.evaluation.manifest.gcpExecutionPerformed, false);

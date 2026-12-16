@@ -14,49 +14,34 @@ import {
 } from '../types';
 import { numberToWordsNaira } from '../data/bursaryAccountsData';
 import { INITIAL_STUDENTS } from '../data/schoolManagementData';
-import { 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  CheckCircle2, 
-  AlertCircle, 
-  Search, 
-  Filter, 
-  Layers, 
-  CreditCard, 
-  Tag, 
-  Sparkles, 
-  FileText, 
-  Send, 
-  RefreshCw, 
-  ShieldCheck, 
-  Printer, 
-  Download, 
-  Eye, 
-  QrCode, 
-  Building2, 
-  Calendar, 
-  Smartphone, 
-  Mail, 
-  Users, 
-  Check, 
-  X, 
-  ArrowRight, 
-  Copy, 
-  Sliders, 
-  Award, 
-  BookOpen, 
-  Compass, 
-  Bus, 
-  GraduationCap, 
-  Clock, 
-  AlertTriangle, 
-  ChevronRight, 
-  TrendingUp, 
-  Lock,
-  DollarSign,
-  Briefcase,
-  Share2
+import {
+  Plus,
+  Edit3,
+  Trash2,
+  CheckCircle2,
+  Search,
+  Layers,
+  CreditCard,
+  Tag,
+  Sparkles,
+  Send,
+  RefreshCw,
+  ShieldCheck,
+  Printer,
+  QrCode,
+  Building2,
+  Users,
+  Check,
+  X,
+  Sliders,
+  Award,
+  BookOpen,
+  Compass,
+  Bus,
+  GraduationCap,
+  Clock,
+  AlertTriangle,
+  Briefcase
 } from 'lucide-react';
 
 interface FeesLeviesManagementPortalProps {
@@ -78,7 +63,7 @@ type PortalViewTab = 'fee_catalog' | 'class_schedules' | 'sundry_orders' | 'prin
 
 const ALL_GRADES: ClassGrade[] = ['JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3'];
 
-const CATEGORY_LABELS: Record<FeeCategory, { label: string; bg: string; text: string; border: string; icon: any }> = {
+const CATEGORY_LABELS: Record<FeeCategory, { label: string; bg: string; text: string; border: string; icon: React.ComponentType<{ className?: string }> }> = {
   tuition: { label: 'Tuition & Instruction', bg: 'bg-emerald-950/70', text: 'text-emerald-300', border: 'border-emerald-700/50', icon: GraduationCap },
   science_lab: { label: 'Science & Robotics Lab', bg: 'bg-teal-950/70', text: 'text-teal-300', border: 'border-teal-700/50', icon: Sparkles },
   ict_lms: { label: 'ICT & Digital LMS', bg: 'bg-cyan-950/70', text: 'text-cyan-300', border: 'border-cyan-700/50', icon: Layers },
@@ -130,7 +115,7 @@ export const FeesLeviesManagementPortal: React.FC<FeesLeviesManagementPortalProp
   const [selectedSundryPass, setSelectedSundryPass] = useState<SundryPaymentOrder | null>(null);
   const [pendingDeleteFeeId, setPendingDeleteFeeId] = useState<string | null>(null);
   const [isBatchSyncModalOpen, setIsBatchSyncModalOpen] = useState(false);
-  const [isProvisionSessionModalOpen, setIsProvisionSessionModalOpen] = useState(false);
+  const [_isProvisionSessionModalOpen, _setIsProvisionSessionModalOpen] = useState(false);
 
   // Fee Simulator State
   const [simulatedTuitionPercent, setSimulatedTuitionPercent] = useState<number>(0);
@@ -1521,8 +1506,8 @@ const FeeItemFormModal: React.FC<FeeItemFormModalProps> = ({ initialItem, onClos
   const [applicableGrades, setApplicableGrades] = useState<ClassGrade[]>(initialItem?.applicableGrades || ALL_GRADES);
   const [description, setDescription] = useState(initialItem?.description || '');
   const [designatedAccount, setDesignatedAccount] = useState(initialItem?.designatedAccount || 'School Operations Account - Access Bank (0092817345)');
-  const [installmentEligible, setInstallmentEligible] = useState<boolean>(initialItem?.installmentEligible ?? true);
-  const [dueDate, setDueDate] = useState(initialItem?.dueDate || '');
+  const [installmentEligible, _setInstallmentEligible] = useState<boolean>(initialItem?.installmentEligible ?? true);
+  const [dueDate, _setDueDate] = useState(initialItem?.dueDate || '');
   const [tagsInput, setTagsInput] = useState((initialItem?.tags || []).join(', '));
 
   const toggleGrade = (g: ClassGrade) => {
@@ -1550,8 +1535,8 @@ const FeeItemFormModal: React.FC<FeeItemFormModalProps> = ({ initialItem, onClos
       category,
       amount,
       isCompulsory,
-      frequency: frequency as any,
-      targetAudience: targetAudience as any,
+      frequency: frequency as Parameters<typeof onSave>[0]['frequency'],
+      targetAudience: targetAudience as Parameters<typeof onSave>[0]['targetAudience'],
       applicableGrades,
       description,
       designatedAccount,
@@ -1667,7 +1652,7 @@ const FeeItemFormModal: React.FC<FeeItemFormModalProps> = ({ initialItem, onClos
               <label className="text-slate-400">Recurrence</label>
               <select
                 value={frequency}
-                onChange={(e) => setFrequency(e.target.value as any)}
+                onChange={(e) => setFrequency(e.target.value as typeof frequency)}
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-slate-200"
               >
                 <option value="per_term">Per Term</option>
@@ -1681,7 +1666,7 @@ const FeeItemFormModal: React.FC<FeeItemFormModalProps> = ({ initialItem, onClos
               <label className="text-slate-400">Target Audience</label>
               <select
                 value={targetAudience}
-                onChange={(e) => setTargetAudience(e.target.value as any)}
+                onChange={(e) => setTargetAudience(e.target.value as typeof targetAudience)}
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-slate-200"
               >
                 <option value="all_students">All Students</option>
@@ -1798,7 +1783,7 @@ const ScheduleBuilderModal: React.FC<ScheduleBuilderModalProps> = ({ initialSche
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(
     initialSchedule?.feeItems.map(f => f.id) || availableFeeItems.filter(f => f.isCompulsory).map(f => f.id)
   );
-  const [notes, setNotes] = useState(initialSchedule?.notes || '');
+  const [notes, _setNotes] = useState(initialSchedule?.notes || '');
 
   const toggleItem = (id: string) => {
     if (selectedItemIds.includes(id)) {

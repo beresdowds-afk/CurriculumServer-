@@ -78,8 +78,8 @@ test('Parent-Ward Security Hub: verified IAM binding, anti-IDOR isolation, 9-per
     wardStudentId: STUDENT_WARD_1
   });
   assert.equal(summary.wards.length, 1);
-  assert.equal((summary.wards[0].medicalSummary as any).redacted, true);
-  assert.equal((summary.wards[0].financeSummary as any).redacted, true);
+  assert.equal((summary.wards[0].medicalSummary as { redacted?: boolean }).redacted, true);
+  assert.equal((summary.wards[0].financeSummary as { redacted?: boolean }).redacted, true);
 
   // 3. Anti-IDOR: Guardian cannot read unlinked ward, and rogue user cannot access Ward 1
   await assert.rejects(

@@ -60,7 +60,7 @@ interface StoredEvent {
   correlation_id: string;
   ip_address: string;
   device_metadata: string;
-  redacted_metadata: Record<string, any>;
+  redacted_metadata: Record<string, unknown>;
   previous_entry_hash: string;
   entry_hash: string;
   signature: string;
@@ -111,7 +111,7 @@ class AuditGovernanceTestPool implements DatabasePool {
   public signingKeys = new Map<string, StoredKeyRow>();
   public signingKeyEvents: Array<Record<string, unknown>> = [];
 
-  private exec(sql: string, params: unknown[] = []): QueryResult<any> {
+  private exec(sql: string, params: unknown[] = []): QueryResult<Record<string, unknown>> {
     const q = sql.replace(/\s+/g, ' ').trim();
 
     if (/^BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock/i.test(q) || q.includes('set_config(')) {
@@ -191,7 +191,7 @@ class AuditGovernanceTestPool implements DatabasePool {
       } else {
         rows.sort((a, b) => b.sequence_number - a.sequence_number);
       }
-      return { rows, rowCount: rows.length, command: 'SELECT', oid: 0, fields: [] };
+      return { rows: rows as unknown as Record<string, unknown>[], rowCount: rows.length, command: 'SELECT', oid: 0, fields: [] };
     }
     if (/^SELECT \* FROM control_plane\.central_audit_checkpoints/i.test(q)) {
       const rows = [...this.checkpoints.values()];
@@ -200,7 +200,7 @@ class AuditGovernanceTestPool implements DatabasePool {
       } else {
         rows.sort((a, b) => b.end_sequence - a.end_sequence);
       }
-      return { rows, rowCount: rows.length, command: 'SELECT', oid: 0, fields: [] };
+      return { rows: rows as unknown as Record<string, unknown>[], rowCount: rows.length, command: 'SELECT', oid: 0, fields: [] };
     }
     if (/^UPDATE control_plane\.central_audit_signing_keys/i.test(q)) {
       const keepId = String(params[1]);
@@ -788,7 +788,7 @@ describe('Audit Signing Key Governance (Cloud KMS Asymmetric + Controlled Migrat
     const forgedCapability = {
       callerService: 'curriculum-server-audit-ledger',
       issuedAt: new Date().toISOString()
-    } as any;
+    } as unknown as Parameters<typeof governance.signPayload>[1]['capability'];
     await assert.rejects(
       () =>
         governance.signPayload('c'.repeat(64), {

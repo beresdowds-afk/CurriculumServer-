@@ -10,28 +10,18 @@ import {
 } from '../types/costGovernance';
 import { productionHardeningClient } from '../services/productionHardeningClient';
 import { INITIAL_REGISTERED_APPLICATIONS } from '../data/applicationRegistryData';
-import { 
-  ShieldCheck, 
-  DollarSign, 
-  Server, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Activity, 
-  RotateCw, 
-  TrendingUp, 
-  Cpu, 
-  Database, 
-  HardDrive, 
-  Globe, 
-  Lock, 
-  Play, 
-  Download, 
-  X, 
-  Sliders, 
-  Layers, 
-  Sparkles,
+import {
+  ShieldCheck,
+  DollarSign,
+  AlertTriangle,
+  CheckCircle2,
+  RotateCw,
+  Play,
+  Download,
+  X,
+  Sliders,
+  Layers,
   Zap,
-  HelpCircle,
   FileCheck
 } from 'lucide-react';
 
@@ -59,7 +49,7 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
   const [isUpdatingQuota, setIsUpdatingQuota] = useState(false);
 
   // CBT Health
-  const [cbtHealth, setCbtHealth] = useState<{ status: string; lockdownKioskReady: boolean } | null>(null);
+  const [_cbtHealth, setCbtHealth] = useState<{ status: string; lockdownKioskReady: boolean } | null>(null);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
@@ -100,8 +90,8 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
       const res = await productionHardeningClient.runFailureDrills();
       setDrillResults(res.results);
       showToast(`10/10 Failure & Recovery Drills PASSED with zero data loss!`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to run recovery drills', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Failed to run recovery drills', 'error');
     } finally {
       setIsRunningDrills(false);
     }
@@ -119,8 +109,8 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
       setCostRecords(prev => prev.map(r => r.instanceId === updated.instanceId ? updated : r));
       setQuotaModalRecord(null);
       showToast(`Budget cap updated for ${updated.organizationName}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to update quota', 'error');
+    } catch (err: unknown) {
+      showToast((err instanceof Error ? err.message : String(err)) || 'Failed to update quota', 'error');
     } finally {
       setIsUpdatingQuota(false);
     }
@@ -209,7 +199,7 @@ export const ProductionHardeningDeck: React.FC<ProductionHardeningDeckProps> = (
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => setActiveTab(tab.id as typeof activeTab)}
               className={`px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
                 isActive 
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-md'

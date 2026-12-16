@@ -8,33 +8,28 @@ import {
   PublicHoliday,
   Teacher 
 } from '../types';
-import { 
-  School, 
-  ShieldCheck, 
-  Sparkles, 
-  BookOpen, 
-  GraduationCap, 
-  Calendar, 
-  Phone, 
-  Mail, 
-  MapPin, 
-  CheckCircle2, 
-  ArrowRight, 
-  Award, 
-  Users, 
-  Clock, 
-  ScanFace, 
-  FileText, 
-  ExternalLink, 
-  KeyRound, 
-  Lock, 
-  ChevronRight, 
-  Building2, 
-  HelpCircle,
+import {
+  School,
+  ShieldCheck,
+  BookOpen,
+  GraduationCap,
+  Phone,
+  Mail,
+  MapPin,
+  CheckCircle2,
+  ArrowRight,
+  Award,
+  Users,
+  Clock,
+  ScanFace,
+  FileText,
+  KeyRound,
+  Lock,
+  ChevronRight,
+  Building2,
   Laptop,
   Flame,
   Globe,
-  Compass,
   Pencil
 } from 'lucide-react';
 import type { FooterEditableFields } from '../types/homepageEngine';
@@ -51,7 +46,7 @@ interface SchoolPublicPortalProps {
   publicHolidays?: PublicHoliday[];
   teachers?: Teacher[];
   onOpenAuthModal: () => void;
-  onNavigateToTab: (tab: any) => void;
+  onNavigateToTab: (tab: string) => void;
   onSelectTenant?: (tenant: TenantSchoolApp) => void;
   allTenants?: TenantSchoolApp[];
   onNavigateToPlatformLanding?: () => void;
@@ -66,15 +61,15 @@ interface SchoolPublicPortalProps {
 export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   tenant,
   brandProfile,
-  academicSessions = [],
-  termsConfig = [],
-  schoolEvents = [],
-  publicHolidays = [],
-  teachers = [],
+  academicSessions: _academicSessions = [],
+  termsConfig: _termsConfig = [],
+  schoolEvents: _schoolEvents = [],
+  publicHolidays: _publicHolidays = [],
+  teachers: _teachers = [],
   onOpenAuthModal,
-  onNavigateToTab,
-  onSelectTenant,
-  allTenants = [],
+  onNavigateToTab: _onNavigateToTab,
+  onSelectTenant: _onSelectTenant,
+  allTenants: _allTenants = [],
   onNavigateToPlatformLanding,
   initialFooter,
   canEditFooter,
@@ -108,7 +103,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   const [transferPreviousState, setTransferPreviousState] = useState('Lagos State');
   const [transferReason, setTransferReason] = useState('Family relocation / curriculum alignment');
   const [transferParentPhone, setTransferParentPhone] = useState('');
-  const [transferParentEmail, setTransferParentEmail] = useState('');
+  const [transferParentEmail, _setTransferParentEmail] = useState('');
   const [transferSuccess, setTransferSuccess] = useState(false);
   const [transferCertificateCode, setTransferCertificateCode] = useState('');
   const [isSubmittingTransfer, setIsSubmittingTransfer] = useState(false);
@@ -154,16 +149,26 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   const secondaryColor = effectiveBrand?.brandTheme?.secondaryColor || '#0f766e';
   const accentColor = effectiveBrand?.brandTheme?.accentColor || '#10b981';
   const schoolName = effectiveBrand?.schoolName || tenant.schoolName || 'Greenfield Academy';
-  const schoolShortName = effectiveBrand?.shortName || tenant.schoolSlug || 'School OS';
+  const _schoolShortName = effectiveBrand?.shortName || tenant.schoolSlug || 'School OS';
   const crestLogoUrl = effectiveBrand?.crestLogoUrl;
   const motto = effectiveBrand?.motto || 'Excellence in Academics, Character & Leadership';
   const tenantDomain = tenant.customDomain || tenant.subdomain || `${tenant.schoolSlug}.curriculumflow.com`;
 
+  const defaultCopyrightText = initialFooter?.copyrightText || `© ${new Date().getFullYear()} ${schoolName}. All Rights Reserved`;
+  const defaultInstitutionalAddress = initialFooter?.institutionalAddress || 'Plot 44, Academic Way, Victoria Island / Ikeja GRA, Lagos, Nigeria';
+  const defaultEmail = initialFooter?.email || tenant.principalEmail || `info@${tenant.schoolSlug}.edu.ng`;
+  const defaultPhoneNumber = initialFooter?.phoneNumber || tenant.principalPhone || '+234 803 111 2233';
+  const hasInitialFooter = Boolean(initialFooter);
+  const initialCopyrightText = initialFooter?.copyrightText;
+  const initialInstitutionalAddress = initialFooter?.institutionalAddress;
+  const initialEmail = initialFooter?.email;
+  const initialPhoneNumber = initialFooter?.phoneNumber;
+
   const defaultFooterValues: FooterEditableFields = {
-    copyrightText: initialFooter?.copyrightText || `© ${new Date().getFullYear()} ${schoolName}. All Rights Reserved`,
-    institutionalAddress: initialFooter?.institutionalAddress || 'Plot 44, Academic Way, Victoria Island / Ikeja GRA, Lagos, Nigeria',
-    email: initialFooter?.email || tenant.principalEmail || `info@${tenant.schoolSlug}.edu.ng`,
-    phoneNumber: initialFooter?.phoneNumber || tenant.principalPhone || '+234 803 111 2233'
+    copyrightText: defaultCopyrightText,
+    institutionalAddress: defaultInstitutionalAddress,
+    email: defaultEmail,
+    phoneNumber: defaultPhoneNumber
   };
 
   const [footerValues, setFooterValues] = useState<FooterEditableFields>(defaultFooterValues);
@@ -171,12 +176,12 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
   const [footerApprovalNotice, setFooterApprovalNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialFooter) {
+    if (hasInitialFooter) {
       setFooterValues({
-        copyrightText: initialFooter.copyrightText || defaultFooterValues.copyrightText,
-        institutionalAddress: initialFooter.institutionalAddress || defaultFooterValues.institutionalAddress,
-        email: initialFooter.email || defaultFooterValues.email,
-        phoneNumber: initialFooter.phoneNumber || defaultFooterValues.phoneNumber
+        copyrightText: initialCopyrightText || defaultCopyrightText,
+        institutionalAddress: initialInstitutionalAddress || defaultInstitutionalAddress,
+        email: initialEmail || defaultEmail,
+        phoneNumber: initialPhoneNumber || defaultPhoneNumber
       });
       return;
     }
@@ -185,16 +190,27 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
       if (!mounted || !cfg) return;
       const resolvedAddress = formatFooterAddress(cfg.contact);
       setFooterValues({
-        copyrightText: cfg.contact.copyrightText || defaultFooterValues.copyrightText,
-        institutionalAddress: resolvedAddress || defaultFooterValues.institutionalAddress,
-        email: cfg.contact.primaryEmail || defaultFooterValues.email,
-        phoneNumber: cfg.contact.primaryPhone || defaultFooterValues.phoneNumber
+        copyrightText: cfg.contact.copyrightText || defaultCopyrightText,
+        institutionalAddress: resolvedAddress || defaultInstitutionalAddress,
+        email: cfg.contact.primaryEmail || defaultEmail,
+        phoneNumber: cfg.contact.primaryPhone || defaultPhoneNumber
       });
     });
     return () => {
       mounted = false;
     };
-  }, [tenant.id, schoolName]);
+  }, [
+    tenant.id,
+    hasInitialFooter,
+    initialCopyrightText,
+    initialInstitutionalAddress,
+    initialEmail,
+    initialPhoneNumber,
+    defaultCopyrightText,
+    defaultInstitutionalAddress,
+    defaultEmail,
+    defaultPhoneNumber
+  ]);
 
   const handleSaveFooter = async (values: FooterEditableFields) => {
     const res = await homepageClient.updateInstanceFooter(tenant.id, values, {
@@ -811,7 +827,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
                       </label>
                       <select
                         value={selectedAdmissionGrade}
-                        onChange={(e) => setSelectedAdmissionGrade(e.target.value as any)}
+                        onChange={(e) => setSelectedAdmissionGrade(e.target.value as typeof selectedAdmissionGrade)}
                         className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
                       >
                         <option value="JSS 1">JSS 1 (Junior Secondary Year 1)</option>
@@ -918,7 +934,7 @@ export const SchoolPublicPortal: React.FC<SchoolPublicPortalProps> = ({
                       </label>
                       <select
                         value={transferCurrentClass}
-                        onChange={(e) => setTransferCurrentClass(e.target.value as any)}
+                        onChange={(e) => setTransferCurrentClass(e.target.value as typeof transferCurrentClass)}
                         className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                       >
                         <option value="JSS 1">JSS 1 (Junior Secondary Year 1)</option>

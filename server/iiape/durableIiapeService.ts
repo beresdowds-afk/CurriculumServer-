@@ -153,7 +153,7 @@ export function resolveDatabaseArchitecturePolicy(input: {
   };
 }
 
-function mapProfileRow(row: Record<string, any>): DurableIiapeProfileRecord {
+function mapProfileRow(row: Record<string, unknown>): DurableIiapeProfileRecord {
   return {
     id: String(row.id),
     onboardingApplicationId: row.onboarding_application_id ? String(row.onboarding_application_id) : null,
@@ -172,9 +172,9 @@ function mapProfileRow(row: Record<string, any>): DurableIiapeProfileRecord {
       ? row.profile_snapshot_json
       : {}) as Record<string, unknown>,
     approvedBy: row.approved_by ? String(row.approved_by) : null,
-    approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : null,
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString()
   };
 }
 
@@ -328,7 +328,7 @@ export class DurableIiapeService {
 
     const profile = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.actorIdentity || 'iiape-service');
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `INSERT INTO production.iiape_architecture_profiles (
            id, onboarding_application_id, customer_id, institution_name, instance_type,
            application_family, current_version, lifecycle_state, deployment_target,
@@ -406,7 +406,7 @@ export class DurableIiapeService {
   ): Promise<DurableIiapeProfileRecord> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, customerId);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.iiape_architecture_profiles WHERE id = $1 FOR UPDATE`,
         [profileId]
       );
@@ -425,7 +425,7 @@ export class DurableIiapeService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.iiape_architecture_profiles
          SET lifecycle_state = 'customer_requested', updated_at = now()
          WHERE id = $1
@@ -461,7 +461,7 @@ export class DurableIiapeService {
     }
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.actorIdentity);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.iiape_architecture_profiles WHERE id = $1 FOR UPDATE`,
         [profileId]
       );
@@ -470,7 +470,7 @@ export class DurableIiapeService {
         throw new IiapeServiceError('IIAPE_PROFILE_NOT_FOUND', 'Architecture profile not found.', 404);
       }
 
-      const prevSnap = (row.profile_snapshot_json || {}) as Record<string, any>;
+      const prevSnap = (row.profile_snapshot_json || {}) as Record<string, unknown>;
       const applicationId = (String(row.application_family || 'app_curriculum_flow') as 'app_curriculum_flow' | 'app_curriculum_server');
       const selectedSuites = (input.selectedSuites ?? prevSnap.selectedSuites ?? []) as CanonicalFeatureSuiteId[];
       const selectedFeatures = (input.selectedFeatures ?? prevSnap.selectedFeatures ?? ['school_administration']) as CanonicalFeatureOrFoundationId[];
@@ -539,7 +539,7 @@ export class DurableIiapeService {
         revisionReason: input.changeReason.trim()
       };
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.iiape_architecture_profiles
          SET current_version = $2,
              lifecycle_state = 'revised',
@@ -631,7 +631,7 @@ export class DurableIiapeService {
     }
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, approverIdentity);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.iiape_architecture_profiles WHERE id = $1 FOR UPDATE`,
         [profileId]
       );
@@ -647,7 +647,7 @@ export class DurableIiapeService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.iiape_architecture_profiles
          SET lifecycle_state = 'admin_approved',
              approved_by = $2,
@@ -678,7 +678,7 @@ export class DurableIiapeService {
   async markProvisioned(profileId: string, expectedVersion: number): Promise<DurableIiapeProfileRecord> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, 'feature-provisioning-orchestrator');
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.iiape_architecture_profiles
          SET lifecycle_state = 'provisioned', updated_at = now()
          WHERE id = $1 AND current_version = $2 AND lifecycle_state = 'admin_approved'
@@ -699,7 +699,7 @@ export class DurableIiapeService {
   async getProfileById(profileId: string): Promise<DurableIiapeProfileRecord | null> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, 'iiape-read');
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.iiape_architecture_profiles WHERE id = $1`,
         [profileId]
       );

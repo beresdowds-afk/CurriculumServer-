@@ -48,11 +48,11 @@ const SESSION_B_ADMIN = '40000000-0000-4000-8000-000000000001';
 interface StatefulQbPool {
   pool: DatabasePool;
   auditEvents: Array<{ tenantId: string; actorSubject: string; action: string; details: Record<string, unknown> }>;
-  categories: Array<Record<string, any>>;
-  questions: Array<Record<string, any>>;
-  blueprints: Array<Record<string, any>>;
-  exams: Array<Record<string, any>>;
-  records: Array<Record<string, any>>;
+  categories: Array<Record<string, unknown>>;
+  questions: Array<Record<string, unknown>>;
+  blueprints: Array<Record<string, unknown>>;
+  exams: Array<Record<string, unknown>>;
+  records: Array<Record<string, unknown>>;
 }
 
 function createStatefulQbPool(): StatefulQbPool {
@@ -73,11 +73,11 @@ function createStatefulQbPool(): StatefulQbPool {
       status: 'active'
     }
   ];
-  const categories: Array<Record<string, any>> = [];
-  const questions: Array<Record<string, any>> = [];
-  const blueprints: Array<Record<string, any>> = [];
-  const exams: Array<Record<string, any>> = [];
-  const records: Array<Record<string, any>> = [];
+  const categories: Array<Record<string, unknown>> = [];
+  const questions: Array<Record<string, unknown>> = [];
+  const blueprints: Array<Record<string, unknown>> = [];
+  const exams: Array<Record<string, unknown>> = [];
+  const records: Array<Record<string, unknown>> = [];
   const auditEvents: StatefulQbPool['auditEvents'] = [];
 
   const query = async <R extends QueryResultRow = QueryResultRow>(
@@ -233,7 +233,7 @@ function createStatefulQbPool(): StatefulQbPool {
       const instanceId = values?.[1];
       const questionId = String(values?.[2] || '');
       const inExam = exams.some(
-        e => e.tenant_id === tenantId && e.application_instance_id === instanceId && (e.selected_question_ids || []).includes(questionId)
+        e => e.tenant_id === tenantId && e.application_instance_id === instanceId && (Array.isArray(e.selected_question_ids) ? (e.selected_question_ids as string[]) : []).includes(questionId)
       );
       const inRecord = records.some(
         r => r.tenant_id === tenantId && r.application_instance_id === instanceId && Object.prototype.hasOwnProperty.call(r.responses || {}, questionId)
@@ -244,7 +244,7 @@ function createStatefulQbPool(): StatefulQbPool {
       if (sql.includes('id = ANY($3::uuid[])')) {
         const ids = Array.isArray(values?.[2]) ? (values?.[2] as string[]) : [];
         const filtered = questions.filter(
-          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(q.id)
+          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(String(q.id))
         );
         return { rows: filtered as unknown as R[], rowCount: filtered.length, command: 'SELECT', oid: 0, fields: [] };
       }
@@ -523,7 +523,18 @@ async function apiRequest(
     body: body !== undefined ? JSON.stringify(body) : undefined
   });
   const payload = await res.json().catch(() => ({}));
-  return { status: res.status, body: payload as Record<string, any> };
+  type QbRouteBody = {
+    code?: string;
+    error?: string;
+    category: { id: string; name?: string; description?: string; [key: string]: unknown };
+    question: { id: string; status?: string; revisionNumber?: number; revision?: number; [key: string]: unknown };
+    questions?: Array<{ id: string; [key: string]: unknown }>;
+    blueprint: { id: string; [key: string]: unknown };
+    exam: { id: string; [key: string]: unknown };
+    records: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+  };
+  return { status: res.status, body: payload as QbRouteBody };
 }
 
 test('Prompt 1 Acceptance: end-to-end Question Bank & Assessment write routes enforce gate, isolation, review, archival, and audit', async () => {
@@ -777,7 +788,7 @@ test('Prompt 1 Acceptance: end-to-end Question Bank & Assessment write routes en
     assert.ok(db.questions.some(q => q.id === q1Id && q.archived_at));
 
     const listActiveAfterArchive = await apiRequest(baseUrl, 'GET', '/api/v1/question-bank', adminAToken, INSTANCE_A1);
-    assert.equal(listActiveAfterArchive.body.questions.some((q: any) => q.id === q1Id), false);
+    assert.equal(listActiveAfterArchive.body.questions?.some((q) => q.id === q1Id), false);
 
     const deleteUnreferenced = await apiRequest(baseUrl, 'DELETE', `/api/v1/question-bank/items/${q2Id}`, adminAToken, INSTANCE_A1);
     assert.equal(deleteUnreferenced.status, 200);
@@ -844,7 +855,7 @@ test('Prompt 1 PostgreSQL Acceptance: real database RLS and transactional isolat
       userId: 'acceptance-runner',
       email: 'runner@test.invalid',
       role: 'super_admin'
-    } as any, async client => {
+    } as unknown as Parameters<typeof withControlPlaneTransaction>[1], async client => {
       for (const [tId, iId, slug, name] of [
         [tenantA, instanceA, `qb-a-${tenantA.slice(0, 8)}`, 'QB School A'],
         [tenantB, instanceB, `qb-b-${tenantB.slice(0, 8)}`, 'QB School B']
@@ -891,8 +902,8 @@ test('Prompt 1 PostgreSQL Acceptance: real database RLS and transactional isolat
       );
     });
 
-    const sA = await authz.createSession({ tenantId: tenantA, userId: userA, email: `${userA}@qb.invalid`, role: 'teacher' } as any, userA, 3600);
-    const sRev = await authz.createSession({ tenantId: tenantA, userId: reviewerA, email: `${reviewerA}@qb.invalid`, role: 'department_head' } as any, reviewerA, 3600);
+    const sA = await authz.createSession({ tenantId: tenantA, userId: userA, email: `${userA}@qb.invalid`, role: 'teacher' } as unknown as Parameters<typeof authz.createSession>[0], userA, 3600);
+    const sRev = await authz.createSession({ tenantId: tenantA, userId: reviewerA, email: `${reviewerA}@qb.invalid`, role: 'department_head' } as unknown as Parameters<typeof authz.createSession>[0], reviewerA, 3600);
     const tokenTeacher = issueUserToken(tenantA, userA, sA.sessionId, 'teacher');
     const tokenReviewer = issueUserToken(tenantA, reviewerA, sRev.sessionId, 'department_head');
 

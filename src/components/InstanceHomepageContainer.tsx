@@ -97,8 +97,8 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
   });
 
   useEffect(() => {
-    if (initialInstanceId && initialInstanceId !== currentInstanceId) {
-      setCurrentInstanceId(initialInstanceId);
+    if (initialInstanceId) {
+      setCurrentInstanceId(prev => (prev === initialInstanceId ? prev : initialInstanceId));
     }
   }, [initialInstanceId]);
 
@@ -129,9 +129,9 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
       } else {
         setError(`No published homepage found for '${id}'. Please verify domain configuration or instance access.`);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (requestSeq !== loadRequestSeqRef.current) return;
-      setError(err.message || 'Failed to load instance homepage');
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to load instance homepage');
     } finally {
       if (requestSeq === loadRequestSeqRef.current) {
         setLoading(false);

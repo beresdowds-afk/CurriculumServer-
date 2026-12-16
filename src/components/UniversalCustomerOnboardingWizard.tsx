@@ -1,42 +1,30 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  UniversalInstanceType, 
-  SchoolCategory, 
+import {
+  UniversalInstanceType,
+  SchoolCategory,
   CustomerOrganizationInfo,
-  CustomArchitectureSpec,
-  FeatureCollectionSpec,
   UniversalInstanceRecord
 } from '../types/customerOnboarding';
-import { customerOnboardingClient, CLIENT_FEATURE_DEPENDENCIES } from '../services/customerOnboardingClient';
+import { customerOnboardingClient } from '../services/customerOnboardingClient';
 import { VerificationCheckStatus } from '../types/customerOnboarding';
 import { DeploymentTargetOption } from '../types/iiapEngine';
-import { 
-  X, 
-  CheckCircle2, 
-  AlertTriangle, 
-  ArrowRight, 
-  ArrowLeft, 
-  Building2, 
-  Layers, 
-  Sliders, 
-  Database, 
-  HardDrive, 
-  Globe, 
-  CreditCard, 
-  Cpu, 
-  ShieldCheck, 
+import {
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  ArrowLeft,
+  Building2,
+  Layers,
+  CreditCard,
+  Cpu,
+  ShieldCheck,
   Shield,
-  Sparkles, 
-  Check, 
-  Copy, 
-  ExternalLink, 
-  Lock, 
-  DollarSign, 
-  FileText, 
+  Sparkles,
+  Check,
+  Copy,
   RefreshCw,
   Zap,
-  Info,
-  Terminal,
   Server
 } from 'lucide-react';
 
@@ -422,7 +410,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Organization Entity Type</label>
                   <select
                     value={orgInfo.organizationType}
-                    onChange={(e) => setOrgInfo({ ...orgInfo, organizationType: e.target.value as any })}
+                    onChange={(e) => setOrgInfo({ ...orgInfo, organizationType: e.target.value as typeof orgInfo.organizationType })}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-indigo-500"
                   >
                     <option value="educational_institution">Educational Institution (K-12 / College)</option>
@@ -746,7 +734,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                     ].map(cat => (
                       <div
                         key={cat.id}
-                        onClick={() => setSchoolCategory(cat.id as any)}
+                        onClick={() => setSchoolCategory(cat.id as typeof schoolCategory)}
                         className={`p-4 rounded-xl border cursor-pointer transition-all ${
                           schoolCategory === cat.id
                             ? 'bg-emerald-950/50 border-emerald-500'
@@ -985,7 +973,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                   ].map(db => (
                     <div
                       key={db.id}
-                      onClick={() => setDatabaseStrategy(db.id as any)}
+                      onClick={() => setDatabaseStrategy(db.id as typeof databaseStrategy)}
                       className={`p-4 rounded-xl border cursor-pointer transition-all ${
                         databaseStrategy === db.id
                           ? 'bg-emerald-950/50 border-emerald-500'
@@ -1009,7 +997,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                   ].map(stg => (
                     <div
                       key={stg.id}
-                      onClick={() => setStorageStrategy(stg.id as any)}
+                      onClick={() => setStorageStrategy(stg.id as typeof storageStrategy)}
                       className={`p-4 rounded-xl border cursor-pointer transition-all ${
                         storageStrategy === stg.id
                           ? 'bg-emerald-950/50 border-emerald-500'
@@ -1028,7 +1016,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                   <label className="block text-xs font-semibold text-slate-300">Primary Private Cloud Provider</label>
                   <select
                     value={storageProvider}
-                    onChange={(e) => setStorageProvider(e.target.value as any)}
+                    onChange={(e) => setStorageProvider(e.target.value as typeof storageProvider)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
                   >
                     <option value="google_drive">Google Drive (OAuth 2.0 Academic Vault)</option>
@@ -1175,7 +1163,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
                 ].map(model => (
                   <div
                     key={model.id}
-                    onClick={() => setBillingModel(model.id as any)}
+                    onClick={() => setBillingModel(model.id as typeof billingModel)}
                     className={`p-4 rounded-xl border cursor-pointer transition-all ${
                       billingModel === model.id
                         ? 'bg-purple-950/50 border-purple-500'

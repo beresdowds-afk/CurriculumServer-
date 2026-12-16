@@ -1,48 +1,37 @@
 
 
 import React, { useState, useEffect } from 'react';
-import { 
-  HomepageConfiguration, 
-  HomepageSectionConfig, 
-  InstitutionPresetType,
+import {
+  HomepageConfiguration,
+  HomepageSectionConfig,
   HomepageSectionType
 } from '../types/homepageEngine';
 import { aiGatewayClient } from '../services/aiGatewayClient';
-import { 
-  School, 
-  GraduationCap, 
-  BookOpen, 
-  Users, 
-  Calendar, 
-  Award, 
-  CheckCircle2, 
-  ArrowRight, 
-  Lock, 
-  Phone, 
-  Mail, 
-  MapPin, 
-  ExternalLink, 
-  FileText, 
-  CreditCard, 
-  Sparkles, 
+import {
+  School,
+  GraduationCap,
+  Calendar,
+  Award,
+  CheckCircle2,
+  ArrowRight,
+  Lock,
+  Phone,
+  Mail,
+  MapPin,
+  FileText,
+  CreditCard,
+  Sparkles,
   KeyRound,
   ShieldCheck,
   ChevronRight,
   Clock,
   Sliders,
-  Plus,
-  ArrowUp,
-  ArrowDown,
-  Eye,
-  EyeOff,
   Trash2,
   Video,
   Image as ImageIcon,
   GripVertical,
   Download,
-  Share2,
   Settings,
-  Edit3,
   Check,
   X,
   Play,
@@ -101,34 +90,57 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
   const [applicantName, setApplicantName] = useState('');
   const [applicantGrade, setApplicantGrade] = useState('JSS 1');
   const [guardianEmail, setGuardianEmail] = useState('');
-  const [admissionSuccessId, setAdmissionSuccessId] = useState<string | null>(null);
+  const [_admissionSuccessId, setAdmissionSuccessId] = useState<string | null>(null);
 
   // Payment Flow State for Instance Services
   const [selectedGateway, setSelectedGateway] = useState<'paystack' | 'opay' | 'flutterwave' | 'bank_wire'>('paystack');
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
-  const [admissionReceipt, setAdmissionReceipt] = useState<any | null>(null);
+  interface InstancePaymentReceiptDto {
+    receiptNumber?: string;
+    payerName?: string;
+    targetClass?: string;
+    studentAdmNo?: string;
+    admissionNumber?: string;
+    feeCategory?: string;
+    amountPaidNGN?: number;
+    transactionReference?: string;
+    qrVerificationCode?: string;
+    provider?: string;
+    cbtPassToken?: string;
+    [k: string]: unknown;
+  }
+  const [admissionReceipt, setAdmissionReceipt] = useState<InstancePaymentReceiptDto | null>(null);
 
   // Tuition Fee Checkout State
   const [feeStudentAdmNo, setFeeStudentAdmNo] = useState('ACC/2026/0142');
   const [feePayerName, setFeePayerName] = useState('Dr. Kunle Adebayo');
   const [feePayerEmail, setFeePayerEmail] = useState('adebayo.parent@gmail.com');
   const [feeTranche, setFeeTranche] = useState<'tranche_1' | 'full'>('tranche_1');
-  const [tuitionReceipt, setTuitionReceipt] = useState<any | null>(null);
+  const [tuitionReceipt, setTuitionReceipt] = useState<InstancePaymentReceiptDto | null>(null);
   const [isTuitionCheckoutMode, setIsTuitionCheckoutMode] = useState(false);
 
   // CBT Exam Pass Checkout State
   const [cbtCandidateName, setCbtCandidateName] = useState('Babajide Ogundimu');
   const [cbtCandidateEmail, setCbtCandidateEmail] = useState('candidate.waec@gmail.com');
-  const [cbtPassReceipt, setCbtPassReceipt] = useState<any | null>(null);
+  const [cbtPassReceipt, setCbtPassReceipt] = useState<InstancePaymentReceiptDto | null>(null);
   const [isCbtCheckoutMode, setIsCbtCheckoutMode] = useState(false);
 
   const [cbtAnswer, setCbtAnswer] = useState<string | null>(null);
   const [cbtSubmitted, setCbtSubmitted] = useState(false);
 
   // Feature Test Bench State
+  interface GeneratedPreviewQuestionDto {
+    question?: string;
+    stem?: string;
+    options?: Record<string, string> | Array<{ key: string; text: string }>;
+    correctAnswer?: string;
+    correctOption?: string;
+    explanation?: string;
+    pedagogicalExplanation?: string;
+  }
   const [activeFeatureTest, setActiveFeatureTest] = useState<'none' | 'exam_gen' | 'lesson_approval' | 'vault_storage' | 'attendance' | 'fees_payment'>('none');
   const [testSubject, setTestSubject] = useState('General Mathematics');
-  const [generatedQuestions, setGeneratedQuestions] = useState<any[] | null>(null);
+  const [generatedQuestions, setGeneratedQuestions] = useState<GeneratedPreviewQuestionDto[] | null>(null);
   const [questionGenError, setQuestionGenError] = useState<string | null>(null);
   const [isTestGenerating, setIsTestGenerating] = useState(false);
   const [lessonNoteStatus, setLessonNoteStatus] = useState<'pending' | 'approved' | 'revision'>('pending');
@@ -155,7 +167,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
     setMutableConfig(config);
   }, [config]);
 
-  const { branding, hero, sections, authPresentation, contact } = mutableConfig;
+  const { branding, hero, sections: _sections, authPresentation, contact } = mutableConfig;
   const [selectedAuthGroup, setSelectedAuthGroup] = useState<string>(authPresentation.defaultGroup || 'student');
   const [authId, setAuthId] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -163,7 +175,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
 
   // Derive inline brand styling with strict fallback
   const primaryColor = branding.primaryColor || '#064e3b';
-  const secondaryColor = branding.secondaryColor || '#0f766e';
+  const _secondaryColor = branding.secondaryColor || '#0f766e';
   const accentColor = branding.accentColor || '#f59e0b';
   const borderRadiusClass = 
     branding.borderRadius === 'none' ? 'rounded-none' :
@@ -183,11 +195,11 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
         config.instanceId,
         email,
         undefined,
-        selectedAuthGroup as any
+        selectedAuthGroup as Parameters<typeof unifiedApiClient.loginSchool>[3]
       );
       onEnterWorkspace();
-    } catch (err: any) {
-      setAuthError(err.message || 'Authentication failed');
+    } catch (err: unknown) {
+      setAuthError((err instanceof Error ? err.message : String(err)) || 'Authentication failed');
     } finally {
       setAuthLoading(false);
     }
@@ -1407,7 +1419,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                   setQuestionGenError(null);
                   setGeneratedQuestions(null);
                   try {
-                    const result = await aiGatewayClient.generateAssessment<{ questions?: any[] }>({
+                    const result = await aiGatewayClient.generateAssessment<{ questions?: GeneratedPreviewQuestionDto[] }>({
                       applicationId: 'SCHOOL_INSTANCE',
                       capability: 'SCHOOL_QUESTION_BANK_GENERATION',
                       taskType: 'question_bank_items',
@@ -1419,8 +1431,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                       }
                     });
                     setGeneratedQuestions(result.data?.questions || []);
-                  } catch (err: any) {
-                    setQuestionGenError(err?.message || 'AI Question Bank generation failed. Please sign in and verify gateway access.');
+                  } catch (err: unknown) {
+                    setQuestionGenError((err instanceof Error ? err.message : String(err)) || 'AI Question Bank generation failed. Please sign in and verify gateway access.');
                   } finally {
                     setIsTestGenerating(false);
                   }
@@ -1441,15 +1453,15 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                 <div className="space-y-3 pt-2">
                   <span className="font-bold text-emerald-400 block">Generated Questions ({generatedQuestions.length} · Pending Teacher Review):</span>
                   {generatedQuestions.map((q, i) => {
-                    const optionEntries = Array.isArray(q.options)
-                      ? q.options.map((o: any) => [o.key, o.text])
+                    const optionEntries: Array<[string, string]> = Array.isArray(q.options)
+                      ? q.options.map(o => [o.key, o.text])
                       : Object.entries(q.options || {});
                     const correctKey = q.correctAnswer || q.correctOption;
                     return (
                       <div key={i} className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 space-y-2">
-                        <p className="font-semibold text-white">Q{i+1}: {q.stem}</p>
+                        <p className="font-semibold text-white">Q{i+1}: {q.stem || q.question}</p>
                         <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
-                          {optionEntries.map(([k, v]: [string, any]) => (
+                          {optionEntries.map(([k, v]) => (
                             <div key={k} className={`p-1.5 rounded-lg border ${k === correctKey ? 'bg-emerald-950 border-emerald-600 text-emerald-300 font-bold' : 'bg-slate-900 border-slate-800'}`}>
                               {k}: {String(v)}
                             </div>
@@ -1900,8 +1912,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
 
                   setAdmissionReceipt(verify.transaction);
                   setAdmissionSuccessId(verify.transaction.receiptNumber);
-                } catch (err: any) {
-                  alert(`Payment error: ${err.message}`);
+                } catch (err: unknown) {
+                  alert(`Payment error: ${(err instanceof Error ? err.message : String(err))}`);
                 } finally {
                   setIsProcessingPayment(false);
                 }
@@ -2114,8 +2126,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                   });
 
                   setTuitionReceipt(verify.transaction);
-                } catch (err: any) {
-                  alert(`Payment error: ${err.message}`);
+                } catch (err: unknown) {
+                  alert(`Payment error: ${(err instanceof Error ? err.message : String(err))}`);
                 } finally {
                   setIsProcessingPayment(false);
                 }
@@ -2438,8 +2450,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                   });
 
                   setCbtPassReceipt(verify.transaction);
-                } catch (err: any) {
-                  alert(`Payment error: ${err.message}`);
+                } catch (err: unknown) {
+                  alert(`Payment error: ${(err instanceof Error ? err.message : String(err))}`);
                 } finally {
                   setIsProcessingPayment(false);
                 }

@@ -26,12 +26,12 @@ export interface TenantBackupPayload {
   };
   databaseRecords: {
     tenantProfile: TenantSchoolApp;
-    students: any[];
-    lessonNotes: any[];
-    examinations: any[];
-    invoices: any[];
+    students: unknown[];
+    lessonNotes: unknown[];
+    examinations: unknown[];
+    invoices: unknown[];
     entitlementFeatures: Record<string, boolean>;
-    auditLogs: any[];
+    auditLogs: unknown[];
   };
   storageFiles: TenantStoredFileItem[];
 }
@@ -191,8 +191,8 @@ export class BackupPackagingEngine {
     try {
       const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
       decompressed = zlib.gunzipSync(decrypted);
-    } catch (err: any) {
-      throw new Error(`AUTHENTICATED_DECRYPTION_FAILED: Cryptographic authentication tag or data integrity check failed (${err.message}). The backup artifact may have been tampered with or corrupted.`);
+    } catch (err: unknown) {
+      throw new Error(`AUTHENTICATED_DECRYPTION_FAILED: Cryptographic authentication tag or data integrity check failed (${(err instanceof Error ? err.message : String(err))}). The backup artifact may have been tampered with or corrupted.`);
     }
 
     const payload: TenantBackupPayload = JSON.parse(decompressed.toString('utf8'));

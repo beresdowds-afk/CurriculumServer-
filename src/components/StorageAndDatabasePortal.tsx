@@ -1,33 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { 
-  DatabaseInstanceRecord, 
-  DatabaseIsolationStrategy, 
-  StorageConfigRecord, 
-  StorageMigrationJob, 
-  StoragePlacementRule, 
-  StorageProviderType, 
-  StorageStrategyType 
+import {
+  DatabaseInstanceRecord,
+  DatabaseIsolationStrategy,
+  StorageConfigRecord,
+  StorageMigrationJob,
+  StorageProviderType,
+  StorageStrategyType
 } from '../types/storageAndDatabase';
 import { storageAndDatabaseClient } from '../services/storageAndDatabaseClient';
-import { 
-  Database, 
-  HardDrive, 
-  Cloud, 
-  ShieldCheck, 
-  Lock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  RefreshCw, 
-  FolderSync, 
-  Sliders, 
-  Plus, 
-  ArrowRight, 
-  FileCheck, 
-  Server, 
-  ExternalLink,
-  Layers,
-  Zap,
-  Info,
+import {
+  Database,
+  HardDrive,
+  ShieldCheck,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  FolderSync,
+  Sliders,
+  Plus,
+  ArrowRight,
   Check,
   X
 } from 'lucide-react';
@@ -71,7 +63,7 @@ export const StorageAndDatabasePortal: React.FC = () => {
 
   // Database Modal State
   const [isDbModalOpen, setIsDbModalOpen] = useState(false);
-  const [targetDbInstance, setTargetDbInstance] = useState('inst_greenwood_002');
+  const [targetDbInstance, _setTargetDbInstance] = useState('inst_greenwood_002');
   const [targetDbSchool, setTargetDbSchool] = useState('Greenwood High School, Abuja');
   const [newDbStrategy, setNewDbStrategy] = useState<DatabaseIsolationStrategy>('dedicated_database');
 

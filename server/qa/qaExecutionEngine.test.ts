@@ -34,11 +34,11 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockQaPool(tenantId: string, options?: { simulateUnbalancedLedger?: boolean }): DatabasePool {
-  const runs = new Map<string, Record<string, any>>();
-  const checkRows: Record<string, any>[] = [];
+  const runs = new Map<string, Record<string, unknown>>();
+  const checkRows: Record<string, unknown>[] = [];
 
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -93,7 +93,7 @@ function createMockQaPool(tenantId: string, options?: { simulateUnbalancedLedger
           is_release_blocker: params[8],
           duration_ms: params[9],
           summary: params[10],
-          evidence_json: JSON.parse(params[11]),
+          evidence_json: JSON.parse(String(params[11])),
           executed_at: params[12]
         };
         checkRows.push(row);
@@ -112,8 +112,8 @@ function createMockQaPool(tenantId: string, options?: { simulateUnbalancedLedger
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

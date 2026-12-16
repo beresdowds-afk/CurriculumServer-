@@ -41,7 +41,7 @@ export const PlatformMessagingGatewayPortal: React.FC = () => {
   const [senderStatus, setSenderStatus] = useState<'pending' | 'submitted' | 'approved'>('submitted');
 
   // WhatsApp template registration
-  const [waProviderId, setWaProviderId] = useState('meta_whatsapp');
+  const [waProviderId, _setWaProviderId] = useState('meta_whatsapp');
   const [waTemplateName, setWaTemplateName] = useState('');
   const [waLocale, setWaLocale] = useState('en');
   const [waCategory, setWaCategory] = useState<'AUTHENTICATION' | 'UTILITY' | 'MARKETING'>('AUTHENTICATION');
@@ -63,8 +63,9 @@ export const PlatformMessagingGatewayPortal: React.FC = () => {
     try {
       const data = await unifiedApiClient.getPlatformMessagingOverview();
       setOverview(data);
-    } catch (err: any) {
-      setError(err?.error || 'Central Messaging Gateway overview requires an active control-plane session and PostgreSQL persistence.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string };
+      setError(errObj?.error || 'Central Messaging Gateway overview requires an active control-plane session and PostgreSQL persistence.');
       setOverview(null);
     } finally {
       setLoading(false);
@@ -83,8 +84,9 @@ export const PlatformMessagingGatewayPortal: React.FC = () => {
       await fn();
       setStatusMessage(label);
       await loadOverview();
-    } catch (err: any) {
-      setError(err?.error || 'Messaging control-plane request failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string };
+      setError(errObj?.error || 'Messaging control-plane request failed.');
     } finally {
       setSubmitting(false);
     }

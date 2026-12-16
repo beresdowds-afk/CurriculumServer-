@@ -1,15 +1,12 @@
 import React from 'react';
 import { OfficialReceipt, SchoolBrandProfile } from '../types';
-import { numberToWordsNaira } from '../data/bursaryAccountsData';
-import { 
-  X, 
-  Printer, 
-  Download, 
-  Share2, 
-  ShieldCheck, 
-  CheckCircle2, 
-  CreditCard, 
-  Building2, 
+import {
+  X,
+  Printer,
+  Share2,
+  CheckCircle2,
+  CreditCard,
+  Building2,
   Smartphone,
   QrCode,
   School,

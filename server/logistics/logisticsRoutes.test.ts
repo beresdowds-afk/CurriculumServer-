@@ -11,7 +11,7 @@ import { principal } from '../db/testSupport';
 import { LOGISTICS_FEATURE_TEMPLATE, validateLogisticsFeatureConfiguration } from '../../src/data/logisticsFeatureTemplate';
 import { LogisticsGpsRepository, LogisticsGpsRepositoryError } from './logisticsGpsRepository';
 import { LogisticsLibraryStorageError, LogisticsLibraryStorageService } from './logisticsLibraryStorageService';
-import { LogisticsError, LogisticsRepository } from './logisticsRepository';
+import { LogisticsRepository } from './logisticsRepository';
 import { createLogisticsCompletionRouter } from './logisticsRoutes';
 
 const TENANT_A = '9f41d0eb-4bc4-4f82-a72f-951b8a8bbfb8';

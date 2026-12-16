@@ -1,12 +1,11 @@
 import { schoolGovernanceManager } from './schoolGovernanceManager';
-import { customerOnboardingManager } from './customerOnboardingManager';
 
 export interface GovernanceTestResult {
   ruleNumber: number;
   ruleTitle: string;
   passed: boolean;
   message: string;
-  details?: any;
+  details?: unknown;
 }
 
 export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResult[]> {
@@ -37,12 +36,12 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
         details: { propPerm, princPerm }
       });
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       ruleNumber: 1,
       ruleTitle: 'Proprietor and Principal Provisioning Authorization',
       passed: false,
-      message: `Execution error in Rule 1: ${err.message}`
+      message: `Execution error in Rule 1: ${(err instanceof Error ? err.message : String(err))}`
     });
   }
 
@@ -51,7 +50,7 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
   // -------------------------------------------------------------
   try {
     // 2a. Valid Proprietor appointment
-    const initialHierarchy = schoolGovernanceManager.getOrCreateHierarchy(testInstanceId, {
+    const _initialHierarchy = schoolGovernanceManager.getOrCreateHierarchy(testInstanceId, {
       provisionedByRole: 'proprietor',
       provisionerName: 'Alhaji Ibrahim Danladi',
       provisionerEmail: 'proprietor@danladicollege.sch.ng'
@@ -98,12 +97,12 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
         rejectionReason: unauthorizedAttempt.error
       }
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       ruleNumber: 2,
       ruleTitle: 'Proprietor Appointment Authority over School Principal',
       passed: false,
-      message: `Execution error in Rule 2: ${err.message}`
+      message: `Execution error in Rule 2: ${(err instanceof Error ? err.message : String(err))}`
     });
   }
 
@@ -153,12 +152,12 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
         error: unauthorizedIctAttempt.error
       }
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       ruleNumber: 3,
       ruleTitle: 'Principal Appointment Authority over ICT Technician',
       passed: false,
-      message: `Execution error in Rule 3: ${err.message}`
+      message: `Execution error in Rule 3: ${(err instanceof Error ? err.message : String(err))}`
     });
   }
 
@@ -183,12 +182,12 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
         rejectionReason: techCheck.reason
       }
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       ruleNumber: 4,
       ruleTitle: 'ICT Technician Provisioning Restriction Gatekeeper',
       passed: false,
-      message: `Execution error in Rule 4: ${err.message}`
+      message: `Execution error in Rule 4: ${(err instanceof Error ? err.message : String(err))}`
     });
   }
 
@@ -221,12 +220,12 @@ export async function runSchoolGovernanceTestSuite(): Promise<GovernanceTestResu
         technicianName: dualRoleResult.hierarchy?.ictTechnician?.name
       }
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       ruleNumber: 5,
       ruleTitle: 'Dual-Role Governance: Principal as ICT Technician',
       passed: false,
-      message: `Execution error in Rule 5: ${err.message}`
+      message: `Execution error in Rule 5: ${(err instanceof Error ? err.message : String(err))}`
     });
   }
 

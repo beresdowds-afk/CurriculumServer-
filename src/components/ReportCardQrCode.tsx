@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, CheckCircle2, QrCode, Lock, ExternalLink, School, Award, Calendar, FileText, Check } from 'lucide-react';
+import { ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { TerminalReportCard } from '../types';
 
 interface ReportCardQrCodeProps {

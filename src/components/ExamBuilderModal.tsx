@@ -2,16 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { SubjectCurriculum, CurriculumTopic, ExamQuestion, ClassGrade } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
-import { 
-  X, 
-  Sparkles, 
-  BookOpen, 
-  CheckCircle2, 
-  HelpCircle, 
-  Printer, 
-  Copy, 
-  Check, 
-  Loader2, 
+import {
+  X,
+  Sparkles,
+  BookOpen,
+  CheckCircle2,
+  Copy,
+  Check,
+  Loader2,
   Award,
   AlertCircle
 } from 'lucide-react';
@@ -156,8 +154,9 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
         duplicateRejections: res.uniquenessReport.duplicateRejections,
         publicationStatus: res.exam.publicationStatus
       });
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'An error occurred while generating textbook-grounded questions.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'An error occurred while generating textbook-grounded questions.');
     } finally {
       setIsLoading(false);
     }
@@ -174,8 +173,9 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
         'Approved after verifying all constituent question bank items.'
       );
       setGenerationMeta(prev => (prev ? { ...prev, publicationStatus: updated.publicationStatus } : prev));
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Exam approval blocked: ensure all constituent questions are approved in the Question Bank first.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Exam approval blocked: ensure all constituent questions are approved in the Question Bank first.');
     } finally {
       setLifecycleBusy(false);
     }
@@ -193,8 +193,9 @@ export const ExamBuilderModal: React.FC<ExamBuilderModalProps> = ({
       setGenerationMeta(prev =>
         prev ? { ...prev, publicationStatus: 'published', snapshotSha256: snap.snapshotSha256 } : prev
       );
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Immutable snapshot publication failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Immutable snapshot publication failed.');
     } finally {
       setLifecycleBusy(false);
     }
@@ -304,7 +305,7 @@ Explanation / Scheme: ${q.markingGuide || q.modelAnswer || ''}
               <label className="block text-xs font-medium text-slate-300 mb-1">Class</label>
               <select
                 value={classGrade}
-                onChange={(e) => setClassGrade(e.target.value as any)}
+                onChange={(e) => setClassGrade(e.target.value as typeof classGrade)}
                 className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-purple-500"
               >
                 {activeSubject.targetGrades.map((g) => (
@@ -319,7 +320,7 @@ Explanation / Scheme: ${q.markingGuide || q.modelAnswer || ''}
               <label className="block text-xs font-medium text-slate-300 mb-1">Target Exam Body</label>
               <select
                 value={targetExam}
-                onChange={(e) => setTargetExam(e.target.value as any)}
+                onChange={(e) => setTargetExam(e.target.value as typeof targetExam)}
                 className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-purple-500"
               >
                 <option value="WAEC">WAEC (WASSCE)</option>
@@ -333,7 +334,7 @@ Explanation / Scheme: ${q.markingGuide || q.modelAnswer || ''}
               <label className="block text-xs font-medium text-slate-300 mb-1">Question Type</label>
               <select
                 value={questionType}
-                onChange={(e) => setQuestionType(e.target.value as any)}
+                onChange={(e) => setQuestionType(e.target.value as typeof questionType)}
                 className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-purple-500"
               >
                 <option value="mixed">Mixed (Objective & Theory)</option>

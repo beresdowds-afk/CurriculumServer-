@@ -175,7 +175,7 @@ async function createHarness(options: {
     ...options.envOverrides
   };
 
-  const jwksLoader: GoogleJwksLoader = async () => [TEST_PUBLIC_JWK as any];
+  const jwksLoader: GoogleJwksLoader = async () => [TEST_PUBLIC_JWK as unknown as Awaited<ReturnType<GoogleJwksLoader>>[number]];
   const codeExchange: GoogleCodeExchangeAdapter = async input => {
     lastExchangeInput = input;
     const nowSec = Math.floor(currentNowMs / 1000);
@@ -321,7 +321,7 @@ async function runFullGoogleLogin(
   const startRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/google/start?${qs.toString()}`, {
     headers: options.httpsForwarded ? { 'x-forwarded-proto': 'https' } : undefined
   });
-  const startBody = (await startRes.json()) as any;
+  const startBody = (await startRes.json()) as { data: { authorizationUrl: string } };
   assert.equal(startRes.status, 200);
   const startCookies = extractCookieMap(startRes.headers.getSetCookie());
   const authUrl = new URL(startBody.data.authorizationUrl);
@@ -349,7 +349,28 @@ async function runFullGoogleLogin(
       ...(options.httpsForwarded ? { 'x-forwarded-proto': 'https' } : {})
     }
   });
-  const cbBody = mode === 'json' ? ((await cbRes.json().catch(() => ({}))) as any) : null;
+  interface GoogleCallbackJsonBody {
+    success?: boolean;
+    code?: string;
+    data: {
+      authenticated?: boolean;
+      surface?: string;
+      mode?: string;
+      handoffCode?: string;
+      sessionId?: string;
+      centralSessionGroupId?: string;
+      controlPlaneToken?: string;
+      administrator: {
+        id?: string;
+        email?: string;
+        isSuperAdmin?: boolean;
+        googleLinked?: boolean;
+        canAccessCurriculumServer?: boolean;
+        canAccessCurriculumFlow?: boolean;
+      };
+    };
+  }
+  const cbBody = mode === 'json' ? ((await cbRes.json().catch(() => ({}))) as GoogleCallbackJsonBody) : (null as unknown as GoogleCallbackJsonBody);
   const cbCookies = extractCookieMap(cbRes.headers.getSetCookie());
   return { startRes, startBody, authUrl, state, nonce, codeChallenge, cbRes, cbBody, cbCookies };
 }
@@ -373,7 +394,7 @@ describe('Administration Plane Google SSO — Authentication', () => {
     try {
       const jsonRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/google/start?mode=json`);
       assert.equal(jsonRes.status, 503);
-      const jsonBody = (await jsonRes.json()) as any;
+      const jsonBody = (await jsonRes.json()) as { code?: string };
       assert.equal(jsonBody.code, 'GOOGLE_OIDC_NOT_CONFIGURED');
 
       const redirectRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/google/start`, {
@@ -383,7 +404,7 @@ describe('Administration Plane Google SSO — Authentication', () => {
       assert.match(redirectRes.headers.get('location') || '', /auth_error=GOOGLE_OIDC_NOT_CONFIGURED/);
 
       const sessRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/session`);
-      const sessBody = (await sessRes.json()) as any;
+      const sessBody = (await sessRes.json()) as { data: { authenticated: boolean; googleSsoConfigured: boolean } };
       assert.equal(sessBody.data.authenticated, false);
       assert.equal(sessBody.data.googleSsoConfigured, false);
     } finally {
@@ -474,11 +495,11 @@ describe('Administration Plane Google SSO — Authentication', () => {
         }
       );
       assert.equal(replayRes.status, 401);
-      assert.equal(((await replayRes.json()) as any).code, 'OIDC_TRANSACTION_REPLAYED');
+      assert.equal(((await replayRes.json()) as Record<string, unknown>).code, 'OIDC_TRANSACTION_REPLAYED');
 
       // 4. Expired transaction
       const startExp = await fetch(`${harness.baseUrl}/api/v1/platform/auth/google/start?mode=json`);
-      const expBody = (await startExp.json()) as any;
+      const expBody = (await startExp.json()) as { data: { authorizationUrl: string } };
       const expCookies = extractCookieMap(startExp.headers.getSetCookie());
       const expState = new URL(expBody.data.authorizationUrl).searchParams.get('state')!;
       harness.advanceTimeSeconds(601);
@@ -491,14 +512,14 @@ describe('Administration Plane Google SSO — Authentication', () => {
         }
       );
       assert.equal(expiredRes.status, 401);
-      assert.equal(((await expiredRes.json()) as any).code, 'OIDC_TRANSACTION_EXPIRED');
+      assert.equal(((await expiredRes.json()) as Record<string, unknown>).code, 'OIDC_TRANSACTION_EXPIRED');
 
       // 5. Cancelled Google login
       const cancelledRes = await fetch(
         `${harness.baseUrl}/api/v1/platform/auth/google/callback?mode=json&error=access_denied`
       );
       assert.equal(cancelledRes.status, 401);
-      assert.equal(((await cancelledRes.json()) as any).code, 'GOOGLE_AUTH_CANCELLED');
+      assert.equal(((await cancelledRes.json()) as Record<string, unknown>).code, 'GOOGLE_AUTH_CANCELLED');
     } finally {
       await harness.close();
     }
@@ -680,7 +701,7 @@ describe('Administration Plane Google SSO — Central IAM Authorization & Accoun
         body: JSON.stringify({ returnTo: '/#/iam_governance' })
       });
       assert.equal(startLinkRes.status, 200);
-      const linkStartBody = (await startLinkRes.json()) as any;
+      const linkStartBody = (await startLinkRes.json()) as { data: { authorizationUrl: string } };
       const linkCookies = extractCookieMap(startLinkRes.headers.getSetCookie());
       const linkUrl = new URL(linkStartBody.data.authorizationUrl);
 
@@ -701,7 +722,7 @@ describe('Administration Plane Google SSO — Central IAM Authorization & Accoun
         }
       );
       assert.equal(dupLinkRes.status, 409);
-      assert.equal(((await dupLinkRes.json()) as any).code, 'GOOGLE_IDENTITY_ALREADY_LINKED');
+      assert.equal(((await dupLinkRes.json()) as Record<string, unknown>).code, 'GOOGLE_IDENTITY_ALREADY_LINKED');
 
       // 4. Unlinking Google identity removes link and immediately revokes active sessions
       const unlinkRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/google/unlink`, {
@@ -714,7 +735,7 @@ describe('Administration Plane Google SSO — Central IAM Authorization & Accoun
         body: JSON.stringify({ reason: 'security_rotation' })
       });
       assert.equal(unlinkRes.status, 200);
-      const unlinkBody = (await unlinkRes.json()) as any;
+      const unlinkBody = (await unlinkRes.json()) as { data: { unlinked: boolean; revokedSessions: number } };
       assert.equal(unlinkBody.data.unlinked, true);
       assert.ok(unlinkBody.data.revokedSessions >= 1);
 
@@ -759,7 +780,7 @@ describe('Administration Plane Google SSO — Central IAM Authorization & Accoun
         headers: { cookie: cookieHeader }
       });
       assert.equal(superRes.status, 403);
-      assert.equal(((await superRes.json()) as any).code, 'SUPER_ADMIN_REQUIRED');
+      assert.equal(((await superRes.json()) as Record<string, unknown>).code, 'SUPER_ADMIN_REQUIRED');
 
       // Blocked from revoking another admin's sessions
       const revokeOther = await fetch(`${harness.baseUrl}/api/v1/platform/auth/sessions/revoke`, {
@@ -814,7 +835,7 @@ describe('Administration Plane Google SSO — Sessions, Rotation, Revocation & A
         headers: { cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(sessCookie.value)}` }
       });
       assert.equal(restoreRes.status, 200);
-      const restoreBody = (await restoreRes.json()) as any;
+      const restoreBody = (await restoreRes.json()) as { data: { authenticated: boolean; administrator: { email: string } } };
       assert.equal(restoreBody.data.authenticated, true);
       assert.equal(restoreBody.data.administrator.email, admin.email);
 
@@ -844,14 +865,14 @@ describe('Administration Plane Google SSO — Sessions, Rotation, Revocation & A
         body: '{}'
       });
       assert.equal(reuseRes.status, 401);
-      assert.equal(((await reuseRes.json()) as any).code, 'REFRESH_TOKEN_REUSE_DETECTED');
+      assert.equal(((await reuseRes.json()) as Record<string, unknown>).code, 'REFRESH_TOKEN_REUSE_DETECTED');
 
       // Both the session cookie and the newer refresh token are now revoked
       const revokedSessRes = await fetch(`${harness.baseUrl}/api/v1/platform/auth/session`, {
         headers: { cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(sessCookie.value)}` }
       });
       assert.equal(revokedSessRes.status, 401);
-      assert.equal(((await revokedSessRes.json()) as any).code, 'SESSION_REVOKED');
+      assert.equal(((await revokedSessRes.json()) as Record<string, unknown>).code, 'SESSION_REVOKED');
     } finally {
       await harness.close();
     }
@@ -907,7 +928,7 @@ describe('Administration Plane Google SSO — Sessions, Rotation, Revocation & A
         headers: { cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(thirdToken)}` }
       });
       assert.equal(idleRes.status, 401);
-      assert.equal(((await idleRes.json()) as any).code, 'SESSION_IDLE_EXPIRED');
+      assert.equal(((await idleRes.json()) as Record<string, unknown>).code, 'SESSION_IDLE_EXPIRED');
 
       // 4. Mid-session suspension immediately invalidates both cookie and control-plane Bearer token
       const fourth = await runFullGoogleLogin(harness, { sub: 'sub-session-002', email: admin.email });
@@ -932,7 +953,7 @@ describe('Administration Plane Google SSO — Sessions, Rotation, Revocation & A
         headers: { cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(fourthToken)}` }
       });
       assert.equal(cookieAfterSuspend.status, 403);
-      assert.equal(((await cookieAfterSuspend.json()) as any).code, 'PLATFORM_ADMIN_SUSPENDED');
+      assert.equal(((await cookieAfterSuspend.json()) as Record<string, unknown>).code, 'PLATFORM_ADMIN_SUSPENDED');
     } finally {
       await harness.close();
     }
@@ -952,8 +973,8 @@ describe('Administration Plane Google SSO — Sessions, Rotation, Revocation & A
         headers: { cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(sessCookie)}` }
       });
       assert.equal(auditRes.status, 200);
-      const auditBody = (await auditRes.json()) as any;
-      const eventTypes = new Set(auditBody.data.events.map((e: any) => e.eventType));
+      const auditBody = (await auditRes.json()) as { data: { events: Array<{ eventType: string }> } };
+      const eventTypes = new Set(auditBody.data.events.map(e => e.eventType));
       assert.ok(eventTypes.has('google_sso_initiated'));
       assert.ok(eventTypes.has('google_auth_succeeded'));
       assert.ok(eventTypes.has('central_iam_authorized'));
@@ -1021,7 +1042,7 @@ describe('Administration Plane Google SSO — Domain Separation, Proxy & Zero-Fi
         headers: { Authorization: `Bearer ${schoolToken}` }
       });
       assert.equal(schoolOnAdminSession.status, 200);
-      const sessBody = (await schoolOnAdminSession.json()) as any;
+      const sessBody = (await schoolOnAdminSession.json()) as { data: { authenticated: boolean } };
       assert.equal(sessBody.data.authenticated, false);
     } finally {
       await harness.close();
@@ -1146,7 +1167,9 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode, targetSurface: 'curriculum_flow' })
       });
       assert.equal(exchangeRes.status, 200);
-      const exchangeBody = (await exchangeRes.json()) as any;
+      const exchangeBody = (await exchangeRes.json()) as {
+        data: { authenticated: boolean; surface: string; administrator: { id: string } };
+      };
       assert.equal(exchangeBody.data.authenticated, true);
       assert.equal(exchangeBody.data.surface, 'curriculum_flow');
       assert.equal(exchangeBody.data.administrator.id, superAdmin.id);
@@ -1234,13 +1257,13 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ targetSurface: 'curriculum_flow' })
       });
       assert.equal(srvHandoffToFlow.status, 403);
-      assert.equal(((await srvHandoffToFlow.json()) as any).code, 'FLOW_SURFACE_UNAUTHORIZED');
+      assert.equal(((await srvHandoffToFlow.json()) as Record<string, unknown>).code, 'FLOW_SURFACE_UNAUTHORIZED');
 
       const srvOnFlowApi = await fetch(`${harness.baseUrl}/api/v1/test/flow-admin-overview`, {
         headers: { cookie: srvCookie }
       });
       assert.equal(srvOnFlowApi.status, 403);
-      assert.equal(((await srvOnFlowApi.json()) as any).code, 'FLOW_ACCESS_FORBIDDEN');
+      assert.equal(((await srvOnFlowApi.json()) as Record<string, unknown>).code, 'FLOW_ACCESS_FORBIDDEN');
 
       // 2. Flow-only operator logs into Flow, accesses Flow APIs, DENIED Server login, DENIED Server handoff, DENIED Server API
       const flowLogin = await runFullGoogleLogin(
@@ -1263,7 +1286,9 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         })
       });
       assert.equal(flowExchange.status, 200);
-      const flowExBody = (await flowExchange.json()) as any;
+      const flowExBody = (await flowExchange.json()) as {
+        data: { administrator: { canAccessCurriculumFlow: boolean; canAccessCurriculumServer: boolean } };
+      };
       assert.equal(flowExBody.data.administrator.canAccessCurriculumFlow, true);
       assert.equal(flowExBody.data.administrator.canAccessCurriculumServer, false);
       const flowCookie = `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(
@@ -1300,13 +1325,13 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ targetSurface: 'curriculum_server' })
       });
       assert.equal(flowHandoffToServer.status, 403);
-      assert.equal(((await flowHandoffToServer.json()) as any).code, 'SERVER_SURFACE_UNAUTHORIZED');
+      assert.equal(((await flowHandoffToServer.json()) as Record<string, unknown>).code, 'SERVER_SURFACE_UNAUTHORIZED');
 
       const flowOnServerApi = await fetch(`${harness.baseUrl}/api/v1/test/super-admin-only`, {
         headers: { cookie: flowCookie }
       });
       assert.equal(flowOnServerApi.status, 403);
-      assert.equal(((await flowOnServerApi.json()) as any).code, 'SUPER_ADMIN_REQUIRED');
+      assert.equal(((await flowOnServerApi.json()) as Record<string, unknown>).code, 'SUPER_ADMIN_REQUIRED');
 
       // 3. Least-privilege Flow escalation blocked (monitoring-only cannot mutate feature flags)
       const roLogin = await runFullGoogleLogin(
@@ -1337,7 +1362,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ featureKey: 'bursary_psp_multi_split' })
       });
       assert.equal(roEscalation.status, 403);
-      assert.equal(((await roEscalation.json()) as any).code, 'FLOW_ACCESS_FORBIDDEN');
+      assert.equal(((await roEscalation.json()) as Record<string, unknown>).code, 'FLOW_ACCESS_FORBIDDEN');
     } finally {
       await harness.close();
     }
@@ -1371,7 +1396,12 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ targetSurface: 'curriculum_flow', returnTo: '/#/flow_admin' })
       });
       assert.equal(createHandoff1.status, 200);
-      const h1 = ((await createHandoff1.json()) as any).data;
+      interface HandoffData {
+        handoffCode: string;
+        targetSurface: string;
+        targetOrigin: string;
+      }
+      const h1 = ((await createHandoff1.json()) as { data: HandoffData }).data;
       assert.ok(h1.handoffCode);
       assert.equal(h1.targetSurface, 'curriculum_flow');
       assert.equal(h1.targetOrigin, FLOW_ORIGIN);
@@ -1386,7 +1416,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: h1.handoffCode, targetSurface: 'curriculum_server' })
       });
       assert.equal(wrongSurface.status, 403);
-      assert.equal(((await wrongSurface.json()) as any).code, 'HANDOFF_SURFACE_MISMATCH');
+      assert.equal(((await wrongSurface.json()) as Record<string, unknown>).code, 'HANDOFF_SURFACE_MISMATCH');
 
       // 2. Wrong origin rejected
       const wrongOrigin = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/exchange`, {
@@ -1398,7 +1428,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: h1.handoffCode, targetSurface: 'curriculum_flow' })
       });
       assert.equal(wrongOrigin.status, 403);
-      assert.equal(((await wrongOrigin.json()) as any).code, 'HANDOFF_ORIGIN_MISMATCH');
+      assert.equal(((await wrongOrigin.json()) as Record<string, unknown>).code, 'HANDOFF_ORIGIN_MISMATCH');
 
       // 3. Valid redemption succeeds and shares the same central_session_group_id
       const validEx = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/exchange`, {
@@ -1410,7 +1440,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: h1.handoffCode, targetSurface: 'curriculum_flow' })
       });
       assert.equal(validEx.status, 200);
-      const validExBody = (await validEx.json()) as any;
+      const validExBody = (await validEx.json()) as { data: { centralSessionGroupId: string } };
       assert.equal(validExBody.data.centralSessionGroupId, serverLogin.cbBody.data.centralSessionGroupId);
       const flowCookieVal = extractCookieMap(validEx.headers.getSetCookie())[ADMIN_SESSION_COOKIE_NAME].value;
       const flowCookie = `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(flowCookieVal)}`;
@@ -1425,7 +1455,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: h1.handoffCode, targetSurface: 'curriculum_flow' })
       });
       assert.equal(replayEx.status, 401);
-      assert.equal(((await replayEx.json()) as any).code, 'HANDOFF_CODE_REPLAYED');
+      assert.equal(((await replayEx.json()) as Record<string, unknown>).code, 'HANDOFF_CODE_REPLAYED');
 
       // 5. Invalid handoff code fails
       const invalidEx = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/exchange`, {
@@ -1437,7 +1467,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: 'nonexistent-handoff-code-12345', targetSurface: 'curriculum_flow' })
       });
       assert.equal(invalidEx.status, 400);
-      assert.equal(((await invalidEx.json()) as any).code, 'HANDOFF_CODE_INVALID');
+      assert.equal(((await invalidEx.json()) as Record<string, unknown>).code, 'HANDOFF_CODE_INVALID');
 
       // 6. Expired handoff code fails
       const createHandoff2 = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/create`, {
@@ -1449,7 +1479,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         },
         body: JSON.stringify({ targetSurface: 'curriculum_flow' })
       });
-      const h2 = ((await createHandoff2.json()) as any).data;
+      const h2 = ((await createHandoff2.json()) as { data: HandoffData }).data;
       harness.advanceTimeSeconds(65);
       const expiredEx = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/exchange`, {
         method: 'POST',
@@ -1460,7 +1490,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: JSON.stringify({ handoffCode: h2.handoffCode, targetSurface: 'curriculum_flow' })
       });
       assert.equal(expiredEx.status, 401);
-      assert.equal(((await expiredEx.json()) as any).code, 'HANDOFF_CODE_EXPIRED');
+      assert.equal(((await expiredEx.json()) as Record<string, unknown>).code, 'HANDOFF_CODE_EXPIRED');
 
       // 7. Centralized logout from Curriculum Flow immediately invalidates BOTH Flow and Server sessions
       const flowLogout = await fetch(`${harness.baseUrl}/api/v1/platform/auth/logout`, {
@@ -1473,7 +1503,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         body: '{}'
       });
       assert.equal(flowLogout.status, 200);
-      const flowLogoutBody = (await flowLogout.json()) as any;
+      const flowLogoutBody = (await flowLogout.json()) as { data: { scope: string; revokedCount: number } };
       assert.equal(flowLogoutBody.data.scope, 'all_surfaces');
       assert.ok(flowLogoutBody.data.revokedCount >= 2);
 
@@ -1501,7 +1531,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch', cookie: s2Cookie },
         body: JSON.stringify({ targetSurface: 'curriculum_flow' })
       });
-      const h3 = ((await h3Res.json()) as any).data;
+      const h3 = ((await h3Res.json()) as { data: HandoffData }).data;
       const f2Res = await fetch(`${harness.baseUrl}/api/v1/platform/auth/handoff/exchange`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: FLOW_ORIGIN },
@@ -1516,8 +1546,8 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         headers: { cookie: s2Cookie }
       });
       assert.equal(auditRes.status, 200);
-      const auditEvents = ((await auditRes.json()) as any).data.events;
-      const auditTypes = new Set(auditEvents.map((e: any) => e.eventType));
+      const auditEvents = ((await auditRes.json()) as { data: { events: Array<{ eventType: string }> } }).data.events;
+      const auditTypes = new Set(auditEvents.map(e => e.eventType));
       assert.ok(auditTypes.has('cross_surface_handoff_issued'));
       assert.ok(auditTypes.has('cross_surface_handoff_exchanged'));
       assert.ok(auditTypes.has('curriculum_flow_access'));
@@ -1534,10 +1564,10 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         headers: { cookie: f2Cookie }
       });
       assert.equal(s2Suspended.status, 403);
-      assert.equal(((await s2Suspended.json()) as any).code, 'PLATFORM_ADMIN_SUSPENDED');
+      assert.equal(((await s2Suspended.json()) as Record<string, unknown>).code, 'PLATFORM_ADMIN_SUSPENDED');
       // Suspending the admin immediately revokes active sessions across BOTH surfaces
       assert.ok(f2Suspended.status === 401 || f2Suspended.status === 403);
-      const f2Body = (await f2Suspended.json()) as any;
+      const f2Body = (await f2Suspended.json()) as { code?: string };
       assert.ok(f2Body.code === 'SESSION_REVOKED' || f2Body.code === 'PLATFORM_ADMIN_SUSPENDED');
     } finally {
       await harness.close();
@@ -1553,7 +1583,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         )}`
       );
       assert.equal(badRedirect.status, 400);
-      assert.equal(((await badRedirect.json()) as any).code, 'UNAPPROVED_REDIRECT_URI');
+      assert.equal(((await badRedirect.json()) as Record<string, unknown>).code, 'UNAPPROVED_REDIRECT_URI');
 
       const wildcardRedirect = await fetch(
         `${harness.baseUrl}/api/v1/platform/auth/google/start?mode=json&redirectUri=${encodeURIComponent(
@@ -1561,7 +1591,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         )}`
       );
       assert.equal(wildcardRedirect.status, 400);
-      assert.equal(((await wildcardRedirect.json()) as any).code, 'UNAPPROVED_REDIRECT_URI');
+      assert.equal(((await wildcardRedirect.json()) as Record<string, unknown>).code, 'UNAPPROVED_REDIRECT_URI');
 
       const badOrigin = await fetch(
         `${harness.baseUrl}/api/v1/platform/auth/google/start?mode=json&surface=curriculum_flow&targetOrigin=${encodeURIComponent(
@@ -1569,7 +1599,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         )}`
       );
       assert.equal(badOrigin.status, 400);
-      assert.equal(((await badOrigin.json()) as any).code, 'UNAPPROVED_SURFACE_ORIGIN');
+      assert.equal(((await badOrigin.json()) as Record<string, unknown>).code, 'UNAPPROVED_SURFACE_ORIGIN');
 
       const wildcardOrigin = await fetch(
         `${harness.baseUrl}/api/v1/platform/auth/google/start?mode=json&surface=curriculum_flow&targetOrigin=${encodeURIComponent(
@@ -1577,7 +1607,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         )}`
       );
       assert.equal(wildcardOrigin.status, 400);
-      assert.equal(((await wildcardOrigin.json()) as any).code, 'UNAPPROVED_SURFACE_ORIGIN');
+      assert.equal(((await wildcardOrigin.json()) as Record<string, unknown>).code, 'UNAPPROVED_SURFACE_ORIGIN');
     } finally {
       await harness.close();
     }
@@ -1626,7 +1656,7 @@ describe('Curriculum Flow Shared Google SSO — Cross-Surface Identity, Handoff,
         headers: { Authorization: `Bearer ${schoolToken}` }
       });
       assert.equal(siratOnFlow.status, 403);
-      assert.equal(((await siratOnFlow.json()) as any).code, 'PLATFORM_ADMIN_REQUIRED');
+      assert.equal(((await siratOnFlow.json()) as Record<string, unknown>).code, 'PLATFORM_ADMIN_REQUIRED');
 
       // 2. Flow admin cookie rejected on School SIRAT and M2M internalService routes
       const flowLogin = await runFullGoogleLogin(

@@ -15,14 +15,12 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CAMPUS_LOGISTICS_CAPABILITY_IDS,
   CFIPRE_15_CANONICAL_FEATURE_IDS,
   CFIPRE_FOUNDATION_ID,
   isCampusLogisticsCapabilityId,
   type CampusLogisticsCapabilityId,
   type CanonicalRefactoringManifestEntry,
   type Cfipre15FeatureDefinition,
-  type Cfipre15FeatureId,
   type CfipreApplicationDefinition,
   type CfipreApplicationSuiteDefinition,
   type CfipreApplicationSuiteId,

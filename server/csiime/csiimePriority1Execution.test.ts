@@ -27,11 +27,7 @@ import {
   GcpValidationError,
   classifyGcpHttpError
 } from './gcpResourceAdapters';
-import {
-  CsIimeLedgerError,
-  InMemoryCsIimeLedgerStore,
-  PostgresCsIimeLedgerRepository
-} from './ledgerRepository';
+import { InMemoryCsIimeLedgerStore, PostgresCsIimeLedgerRepository } from './ledgerRepository';
 import {
   ALL_CONCRETE_CSIIME_OPERATIONS,
   CsIimeOperationDispatcher,
@@ -83,7 +79,7 @@ function createApprovingPiamAdapter(): PiamVerificationAdapter {
 interface RecordedHttpCall {
   url: string;
   method: string;
-  body: Record<string, any> | null;
+  body: Record<string, unknown> | null;
 }
 
 /**
@@ -100,24 +96,24 @@ function createSimulatedGcpEnvironment(faults?: {
   failGcsBucketCreate?: boolean;
   driftCloudSqlRegion?: string;
   driftIamBindingMissing?: boolean;
-  failAtStepCallPredicate?: (call: RecordedHttpCall) => { status: number; body: Record<string, any> } | null;
+  failAtStepCallPredicate?: (call: RecordedHttpCall) => { status: number; body: Record<string, unknown> } | null;
 }) {
   const calls: RecordedHttpCall[] = [];
-  const projects = new Map<string, Record<string, any>>();
-  const billingByProject = new Map<string, Record<string, any>>();
+  const projects = new Map<string, Record<string, unknown>>();
+  const billingByProject = new Map<string, Record<string, unknown>>();
   const enabledApisByProject = new Map<string, Set<string>>();
-  const serviceAccounts = new Map<string, Record<string, any>>();
-  const iamPolicies = new Map<string, { version: number; etag: string; bindings: any[] }>();
-  const sqlInstances = new Map<string, Record<string, any>>();
-  const sqlDatabases = new Map<string, Record<string, any>>();
-  const sqlUsers = new Map<string, Record<string, any>[]>();
-  const artifactRepos = new Map<string, Record<string, any>>();
-  const buckets = new Map<string, Record<string, any>>();
-  const secrets = new Map<string, Record<string, any>>();
-  const wifPools = new Map<string, Record<string, any>>();
+  const serviceAccounts = new Map<string, Record<string, unknown>>();
+  const iamPolicies = new Map<string, { version: number; etag: string; bindings: Array<Record<string, unknown>> }>();
+  const sqlInstances = new Map<string, Record<string, unknown>>();
+  const sqlDatabases = new Map<string, Record<string, unknown>>();
+  const sqlUsers = new Map<string, Record<string, unknown>[]>();
+  const artifactRepos = new Map<string, Record<string, unknown>>();
+  const buckets = new Map<string, Record<string, unknown>>();
+  const secrets = new Map<string, Record<string, unknown>>();
+  const wifPools = new Map<string, Record<string, unknown>>();
   const lroPollCounts = new Map<string, number>();
 
-  const jsonResponse = (status: number, body: Record<string, any>): Response =>
+  const jsonResponse = (status: number, body: Record<string, unknown>): Response =>
     new Response(JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' }
@@ -126,7 +122,7 @@ function createSimulatedGcpEnvironment(faults?: {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method || 'GET').toUpperCase();
-    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, any>) : null;
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     const call: RecordedHttpCall = { url, method, body };
     calls.push(call);
 
@@ -189,10 +185,11 @@ function createSimulatedGcpEnvironment(faults?: {
           return jsonResponse(403, { error: { status: 'PERMISSION_DENIED', message: 'Caller lacks resourcemanager.projects.setIamPolicy' } });
         }
         const pid = decodeURIComponent(setIamMatch[1]);
+        const policyObj = (body?.policy && typeof body.policy === 'object' ? body.policy : undefined) as { version?: unknown; bindings?: unknown } | undefined;
         const nextPol = {
-          version: Number(body?.policy?.version ?? 3),
+          version: Number(policyObj?.version ?? 3),
           etag: 'etag-v2',
-          bindings: Array.isArray(body?.policy?.bindings) ? body.policy.bindings : []
+          bindings: Array.isArray(policyObj?.bindings) ? (policyObj.bindings as Array<Record<string, unknown>>) : []
         };
         iamPolicies.set(pid, nextPol);
         return jsonResponse(200, nextPol);
@@ -280,7 +277,7 @@ function createSimulatedGcpEnvironment(faults?: {
           name: `projects/${pid}/serviceAccounts/${email}`,
           projectId: pid,
           email,
-          displayName: body?.serviceAccount?.displayName,
+          displayName: (body?.serviceAccount as { displayName?: unknown } | undefined)?.displayName,
           disabled: false
         };
         serviceAccounts.set(email, rec);
@@ -707,10 +704,10 @@ test('Contract 4: Complete 20-step governed project provisioning workflow execut
 
 test('Contract 5: PostgresCsIimeLedgerRepository persists operation executions and checkpoints using parameterized queries inside control-plane transaction', async () => {
   const executedSql: Array<{ sql: string; params: unknown[] }> = [];
-  const savedRows = new Map<string, Record<string, any>>();
+  const savedRows = new Map<string, Record<string, unknown>>();
 
   const mockClient: DatabaseClient = {
-    async query<R extends Record<string, any> = any>(sql: string, params: unknown[] = []) {
+    async query<R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []) {
       executedSql.push({ sql, params });
       if (sql.includes('INSERT INTO control_plane.cs_iime_operation_executions')) {
         const row = {
@@ -780,7 +777,7 @@ test('Contract 5: PostgresCsIimeLedgerRepository persists operation executions a
       role: 'super_admin',
       sessionId: 'sess-1',
       email: 'platform-admin-1@curriculumserver.com.ng'
-    } as any
+    } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
   });
 
   const repo = new PostgresCsIimeLedgerRepository(mockPool, principal);

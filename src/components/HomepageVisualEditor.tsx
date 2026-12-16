@@ -1,42 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  HomepageConfiguration, 
-  HomepageTemplateDefinition, 
-  HomepageVersionRecord, 
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  HomepageConfiguration,
+  HomepageVersionRecord,
   HomepageSectionConfig,
   HomepageTemplateId,
   InstitutionPresetType,
-  TypographyFace,
   HomepagePendingApproval,
   SchoolHomepageAccessPolicy
 } from '../types/homepageEngine';
 import { HOMEPAGE_TEMPLATES, createDefaultPresetConfiguration } from '../data/homepageTemplatesData';
 import { InstanceBrandedHomepage } from './InstanceBrandedHomepage';
-import { 
-  Sparkles, 
-  Monitor, 
-  Tablet, 
-  Smartphone, 
-  Save, 
-  UploadCloud, 
-  RotateCcw, 
-  Eye, 
-  Layers, 
-  Palette, 
-  Type, 
-  Layout, 
-  KeyRound, 
-  Phone, 
-  Clock, 
-  Check, 
-  X, 
-  ChevronRight, 
-  Plus, 
-  Trash2, 
-  ArrowUp, 
-  ArrowDown, 
-  CheckCircle2, 
-  AlertCircle,
+import {
+  Sparkles,
+  Monitor,
+  Tablet,
+  Smartphone,
+  Save,
+  UploadCloud,
+  Clock,
+  X,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
   Video,
   Pencil,
   ShieldCheck,
@@ -99,12 +85,12 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
   const [pendingApprovals, setPendingApprovals] = useState<HomepagePendingApproval[]>([]);
   const [serverPolicy, setServerPolicy] = useState<SchoolHomepageAccessPolicy | null>(null);
 
-  const clientActorContext = {
+  const clientActorContext = useMemo(() => ({
     role: actorRole,
     email: actorEmail,
     assignedAdminRoles,
     isProprietorDoublingAsPrincipal
-  };
+  }), [actorRole, actorEmail, assignedAdminRoles, isProprietorDoublingAsPrincipal]);
 
   const accessPolicy: SchoolHomepageAccessPolicy = serverPolicy || evaluateSchoolHomepageAccess({
     role: actorRole,
@@ -115,11 +101,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
 
   const pendingOnlyCount = pendingApprovals.filter(a => a.status === 'pending_proprietor_approval').length;
 
-  useEffect(() => {
-    loadEditorData();
-  }, [instanceId, actorRole, actorEmail, isProprietorDoublingAsPrincipal]);
-
-  const loadEditorData = async () => {
+  const loadEditorData = useCallback(async () => {
     setLoading(true);
     setFeedbackMsg(null);
     try {
@@ -129,7 +111,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
       setVersions(res.versions || []);
       setPendingApprovals(res.pendingApprovals || []);
       if (res.accessPolicy) setServerPolicy(res.accessPolicy);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errMessage = err instanceof Error ? err.message : String(err);
       const fallback = createDefaultPresetConfiguration(
         instanceId,
         instanceId,
@@ -151,11 +134,15 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
       setDraftConfig(fallback);
       const localPending = await homepageClient.getPendingApprovals(instanceId).catch(() => ({ approvals: [] }));
       setPendingApprovals(localPending.approvals || []);
-      setFeedbackMsg({ text: `Loaded local editor configuration: ${err.message}`, type: 'error' });
+      setFeedbackMsg({ text: `Loaded local editor configuration: ${errMessage}`, type: 'error' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [instanceId, clientActorContext, tenantMeta]);
+
+  useEffect(() => {
+    void loadEditorData();
+  }, [loadEditorData]);
 
   const handleSaveDraft = async () => {
     if (!draftConfig) return;
@@ -170,8 +157,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
           : 'Draft saved successfully.',
         type: 'success'
       });
-    } catch (err: any) {
-      setFeedbackMsg({ text: `Failed to save draft: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      setFeedbackMsg({ text: `Failed to save draft: ${(err instanceof Error ? err.message : String(err))}`, type: 'error' });
     } finally {
       setSavingDraft(false);
     }
@@ -207,8 +194,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
         });
         await loadEditorData();
       }
-    } catch (err: any) {
-      setFeedbackMsg({ text: `Failed to publish: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      setFeedbackMsg({ text: `Failed to publish: ${(err instanceof Error ? err.message : String(err))}`, type: 'error' });
     } finally {
       setPublishing(false);
     }
@@ -231,8 +218,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
         type: 'success'
       });
       await loadEditorData();
-    } catch (err: any) {
-      setFeedbackMsg({ text: `Approval failed: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      setFeedbackMsg({ text: `Approval failed: ${(err instanceof Error ? err.message : String(err))}`, type: 'error' });
     } finally {
       setReviewingId(null);
     }
@@ -253,8 +240,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
         type: 'success'
       });
       await loadEditorData();
-    } catch (err: any) {
-      setFeedbackMsg({ text: `Rejection failed: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      setFeedbackMsg({ text: `Rejection failed: ${(err instanceof Error ? err.message : String(err))}`, type: 'error' });
     } finally {
       setReviewingId(null);
     }
@@ -270,8 +257,8 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
       setDraftConfig(JSON.parse(JSON.stringify(restored)));
       setFeedbackMsg({ text: `Successfully rolled back to Version v${versionNum}`, type: 'success' });
       await loadEditorData();
-    } catch (err: any) {
-      setFeedbackMsg({ text: `Rollback failed: ${err.message}`, type: 'error' });
+    } catch (err: unknown) {
+      setFeedbackMsg({ text: `Rollback failed: ${(err instanceof Error ? err.message : String(err))}`, type: 'error' });
     } finally {
       setPublishing(false);
     }
@@ -662,7 +649,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                     ].map(p => (
                       <button
                         key={p.key}
-                        onClick={() => handleApplyPreset(p.key as any)}
+                        onClick={() => handleApplyPreset(p.key as Parameters<typeof handleApplyPreset>[0])}
                         className={`p-2 rounded-xl border text-left transition-all ${
                           draftConfig?.presetType === p.key
                             ? 'bg-purple-950/60 border-purple-600 text-purple-200'
@@ -794,7 +781,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                     value={draftConfig.branding.typographyFace}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
-                      branding: { ...draftConfig.branding, typographyFace: e.target.value as any }
+                      branding: { ...draftConfig.branding, typographyFace: e.target.value as typeof draftConfig.branding.typographyFace }
                     })}
                     className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
                   >
@@ -813,7 +800,7 @@ export const HomepageVisualEditor: React.FC<HomepageVisualEditorProps> = ({
                     value={draftConfig.branding.borderRadius}
                     onChange={e => setDraftConfig({
                       ...draftConfig,
-                      branding: { ...draftConfig.branding, borderRadius: e.target.value as any }
+                      branding: { ...draftConfig.branding, borderRadius: e.target.value as typeof draftConfig.branding.borderRadius }
                     })}
                     className="w-full bg-[#070A0F] border border-slate-700 rounded-lg p-2 text-white"
                   >

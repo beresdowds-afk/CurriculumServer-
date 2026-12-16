@@ -1,21 +1,15 @@
 import React, { useState } from 'react';
-import { 
-  SchoolCustomDomain, 
-  DnsPropagationStatus, 
+import {
+  SchoolCustomDomain,
   DnsRecordType,
-  DnsPropagationCheckSummary 
+  DnsPropagationCheckSummary
 } from '../types';
 import { runDnsPropagationCheck } from '../mockDomainRegistrarData';
-import { 
-  Radio, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  RefreshCw, 
-  Zap, 
-  Globe, 
-  Activity, 
-  ExternalLink 
+import {
+  Radio,
+  RefreshCw,
+  Zap,
+  Activity
 } from 'lucide-react';
 
 interface DnsPropagationStatusIndicatorProps {

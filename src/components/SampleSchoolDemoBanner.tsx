@@ -1,5 +1,5 @@
 import React from 'react';
-import { School, Sparkles, KeyRound, ExternalLink, ShieldCheck, ArrowRight, X } from 'lucide-react';
+import { School, Sparkles, KeyRound } from 'lucide-react';
 import { TenantSchoolApp } from '../types';
 
 interface SampleSchoolDemoBannerProps {
@@ -13,7 +13,7 @@ export const SampleSchoolDemoBanner: React.FC<SampleSchoolDemoBannerProps> = ({
   tenant,
   onOpenAuthModal,
   onOpenProvisionModal,
-  onNavigateToLanding
+  onNavigateToLanding: _onNavigateToLanding
 }) => {
   return (
     <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-emerald-950 border-b border-indigo-500/30 text-white px-4 py-2.5 shadow-md">

@@ -98,10 +98,25 @@ interface AcademicAnalyticsOverviewPayload {
   computedAt: string;
 }
 
+interface StudentAnalyticsProfileDto {
+  studentId: string;
+  studentName: string;
+  overallMasteryPercentage: number;
+  classGrade: string;
+  classSection?: string;
+  rankInClass?: number | string;
+  topicMasteryBreakdown?: Array<{
+    topicTitle: string;
+    masteryPercentage: number;
+    [k: string]: unknown;
+  }>;
+  [k: string]: unknown;
+}
+
 interface AcademicAnalyticsTabProps {
   currentUser?: UserProfile;
   kpis?: SchoolAcademicCommandKPIs;
-  studentProfiles?: any[];
+  studentProfiles?: StudentAnalyticsProfileDto[];
   onGeneratePersonalizedWorksheet?: (studentId: string) => void;
 }
 
@@ -154,8 +169,9 @@ export const AcademicAnalyticsTab: React.FC<AcademicAnalyticsTabProps> = ({
         setOverview(overviewRes.data);
       }
       setLiveProgress(progressRows);
-    } catch (err: any) {
-      setLoadError(err?.error || err?.message || 'Failed to load live PostgreSQL academic analytics.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setLoadError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to load live PostgreSQL academic analytics.');
     } finally {
       setIsLoading(false);
     }
@@ -180,8 +196,9 @@ export const AcademicAnalyticsTab: React.FC<AcademicAnalyticsTabProps> = ({
       });
       await fetchAnalytics();
       showToast('Analytics snapshot refreshed from live PostgreSQL records.');
-    } catch (err: any) {
-      showToast(err?.error || err?.message || 'Unable to refresh analytics snapshot.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      showToast(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to refresh analytics snapshot.');
     } finally {
       setIsRefreshing(false);
     }
@@ -221,8 +238,9 @@ export const AcademicAnalyticsTab: React.FC<AcademicAnalyticsTabProps> = ({
         URL.revokeObjectURL(url);
         showToast(`Exported ${res.rowCount} live analytics rows (${format.toUpperCase()}).`);
       }
-    } catch (err: any) {
-      showToast(err?.error || err?.message || 'Analytics export failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      showToast(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Analytics export failed.');
     }
   };
 
@@ -372,7 +390,7 @@ export const AcademicAnalyticsTab: React.FC<AcademicAnalyticsTabProps> = ({
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveAnalyticsSubTab(tab.id as any)}
+                onClick={() => setActiveAnalyticsSubTab(tab.id as typeof activeAnalyticsSubTab)}
                 className={`px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
                   activeAnalyticsSubTab === tab.id
                     ? 'bg-emerald-600 text-white font-bold shadow'
@@ -739,7 +757,7 @@ export const AcademicAnalyticsTab: React.FC<AcademicAnalyticsTabProps> = ({
                 </div>
 
                 <div className="space-y-3 text-xs">
-                  {(activeStudent.topicMasteryBreakdown || []).map((topic: any, idx: number) => (
+                  {(activeStudent.topicMasteryBreakdown || []).map((topic, idx) => (
                     <div key={idx} className="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-200">{topic.topicTitle}</span>

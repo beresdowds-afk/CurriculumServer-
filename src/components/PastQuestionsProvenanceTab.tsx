@@ -6,28 +6,22 @@ import {
 } from '../types';
 import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
 import { unifiedApiClient } from '../services/unifiedApiClient';
-import { 
-  ShieldCheck, 
-  FileCheck2, 
-  BookOpen, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Plus, 
-  Download, 
-  Lock, 
-  Award, 
-  Sparkles, 
-  Info, 
-  ExternalLink,
+import {
+  ShieldCheck,
+  FileCheck2,
+  Search,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Plus,
+  Lock,
+  Award,
+  Sparkles,
+  Info,
   Check,
   Eye,
   FileText,
-  Building,
-  Calendar,
-  Layers
+  Building
 } from 'lucide-react';
 
 export type QuestionSourceCategory = 
@@ -210,7 +204,28 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
     }
   ]);
 
-  const mapServerToProvenance = (q: any): ProvenanceQuestionItem => {
+  const mapServerToProvenance = (q: {
+    id?: unknown;
+    sourceType?: unknown;
+    reviewStatus?: unknown;
+    sourceReference?: string | null;
+    copyrightStatus?: string | null;
+    subjectReferenceId?: unknown;
+    classGradeName?: unknown;
+    topicReferenceId?: unknown;
+    questionType?: unknown;
+    stem?: unknown;
+    options?: unknown;
+    correctAnswer?: unknown;
+    explanation?: unknown;
+    difficulty?: unknown;
+    createdAt?: unknown;
+    reviewedBy?: string | null;
+    reviewedAt?: string | null;
+    reviewerId?: string | null;
+    approvalTimestamp?: string | null;
+    geminiModel?: string | null;
+  }): ProvenanceQuestionItem => {
     const sourceType = String(q.sourceType || 'imported_unverified');
     const sourceCategory: QuestionSourceCategory =
       sourceType === 'verified_past_question'
@@ -260,11 +275,11 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
         if (!mounted) return;
         setQuestions(items.map(mapServerToProvenance));
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!mounted) return;
         setStatusBanner({
           kind: 'error',
-          text: err?.error || err?.message || 'Unable to load school question provenance records.'
+          text: (err instanceof Error ? (err instanceof Error ? err.message : String(err)) : (err as { error?: string; message?: string })?.error || (err as { message?: string })?.message) || 'Unable to load school question provenance records.'
         });
       });
     return () => {
@@ -323,8 +338,9 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
         );
         setQuestions(prev => prev.map(q => (q.id === id ? mapServerToProvenance(updated) : q)));
         setStatusBanner({ kind: 'success', text: 'Question verified and approved on the backend.' });
-      } catch (err: any) {
-        setStatusBanner({ kind: 'error', text: err?.error || err?.message || 'Backend approval failed.' });
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { error?: string; message?: string };
+        setStatusBanner({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Backend approval failed.' });
       }
       return;
     }
@@ -345,8 +361,9 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
         );
         setQuestions(prev => prev.map(q => (q.id === id ? mapServerToProvenance(updated) : q)));
         setStatusBanner({ kind: 'success', text: 'Question rejected on the backend.' });
-      } catch (err: any) {
-        setStatusBanner({ kind: 'error', text: err?.error || err?.message || 'Backend rejection failed.' });
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { error?: string; message?: string };
+        setStatusBanner({ kind: 'error', text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Backend rejection failed.' });
       }
       return;
     }
@@ -845,10 +862,11 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
                     text: 'Question registered in pending_review status. Reviewer approval is required before examination publication.'
                   });
                   setShowImportModal(false);
-                } catch (err: any) {
+                } catch (err: unknown) {
+                  const errObj = (err ?? {}) as { error?: string; message?: string };
                   setStatusBanner({
                     kind: 'error',
-                    text: err?.error || err?.message || 'Failed to register question on the backend.'
+                    text: errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to register question on the backend.'
                   });
                 }
                 return;
@@ -858,7 +876,7 @@ export const PastQuestionsProvenanceTab: React.FC<PastQuestionsProvenanceTabProp
               const newQ: ProvenanceQuestionItem = {
                 id: `prov-q-${Date.now()}`,
                 sourceCategory: sourceCat === 'verified_past_exam' ? 'imported_unverified' : sourceCat,
-                examinationBody: (formData.get('examinationBody') || 'Internal') as any,
+                examinationBody: (formData.get('examinationBody') || 'Internal') as ProvenanceQuestionItem['examinationBody'],
                 examYear: Number(formData.get('examYear')) || 2024,
                 examPaper: String(formData.get('examPaper') || ''),
                 sourceReference,

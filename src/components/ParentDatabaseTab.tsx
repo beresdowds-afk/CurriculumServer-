@@ -15,43 +15,27 @@ import {
 import { 
   INITIAL_STUDENT_INSTITUTIONAL_PROFILES 
 } from '../data/userProfilesData';
-import { 
-  ShieldCheck, 
-  Users, 
-  UserCheck, 
-  UserPlus, 
-  Search, 
-  Filter, 
-  Phone, 
-  Mail, 
-  MapPin, 
-  Briefcase, 
-  GraduationCap, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Clock, 
-  Lock, 
-  Unlock, 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  Eye, 
-  Printer, 
-  Download, 
-  QrCode, 
-  ScanFace, 
-  Sparkles, 
-  ArrowRight, 
-  ExternalLink, 
-  X, 
-  Check, 
-  Save, 
-  FileText, 
-  MessageSquare, 
-  Send,
-  Building2,
-  KeyRound,
-  IdCard,
+import {
+  ShieldCheck,
+  Users,
+  UserCheck,
+  UserPlus,
+  Search,
+  Phone,
+  Mail,
+  MapPin,
+  GraduationCap,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Lock,
+  Unlock,
+  Plus,
+  Trash2,
+  Printer,
+  ScanFace,
+  X,
+  Check,
   History,
   ShieldAlert
 } from 'lucide-react';
@@ -60,14 +44,14 @@ interface ParentDatabaseTabProps {
   currentUser: UserProfile;
   brandProfile?: SchoolBrandProfile;
   initialSelectedParentId?: string;
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: string) => void;
 }
 
 export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
   currentUser,
-  brandProfile,
-  initialSelectedParentId,
-  onNavigateTab
+  brandProfile: _brandProfile,
+  initialSelectedParentId: _initialSelectedParentId,
+  onNavigateTab: _onNavigateTab
 }) => {
   // State
   const [parents, setParents] = useState<ParentGuardianProfile[]>(INITIAL_PARENTS_DATABASE);
@@ -82,7 +66,7 @@ export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
   // Modals
   const [selectedParentForDetails, setSelectedParentForDetails] = useState<ParentGuardianProfile | null>(null);
   const [showAddParentModal, setShowAddParentModal] = useState(false);
-  const [editingParent, setEditingParent] = useState<ParentGuardianProfile | null>(null);
+  const [_editingParent, _setEditingParent] = useState<ParentGuardianProfile | null>(null);
   const [showLinkWardModal, setShowLinkWardModal] = useState<ParentGuardianProfile | null>(null);
   const [showPickupVerifyModal, setShowPickupVerifyModal] = useState(false);
   const [pickupCodeInput, setPickupCodeInput] = useState('');
@@ -93,23 +77,23 @@ export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
   // New Parent Form State
   const [newParentTitle, setNewParentTitle] = useState('Mr.');
   const [newParentName, setNewParentName] = useState('');
-  const [newParentGender, setNewParentGender] = useState<'Male' | 'Female'>('Male');
+  const [newParentGender, _setNewParentGender] = useState<'Male' | 'Female'>('Male');
   const [newParentOccupation, setNewParentOccupation] = useState('');
   const [newParentEmployer, setNewParentEmployer] = useState('');
   const [newParentAddress, setNewParentAddress] = useState('');
-  const [newParentStateOfOrigin, setNewParentStateOfOrigin] = useState('Lagos State');
+  const [newParentStateOfOrigin, _setNewParentStateOfOrigin] = useState('Lagos State');
   const [newParentPhone, setNewParentPhone] = useState('');
   const [newParentAltPhone, setNewParentAltPhone] = useState('');
   const [newParentEmail, setNewParentEmail] = useState('');
-  const [newParentContactChannel, setNewParentContactChannel] = useState<'whatsapp' | 'sms' | 'email' | 'phone_call'>('whatsapp');
-  const [newParentMaritalStatus, setNewParentMaritalStatus] = useState<'Married' | 'Single' | 'Widowed' | 'Divorced'>('Married');
+  const [newParentContactChannel, _setNewParentContactChannel] = useState<'whatsapp' | 'sms' | 'email' | 'phone_call'>('whatsapp');
+  const [newParentMaritalStatus, _setNewParentMaritalStatus] = useState<'Married' | 'Single' | 'Widowed' | 'Divorced'>('Married');
   const [newParentPtaRole, setNewParentPtaRole] = useState<'General Member' | 'PTA Executive (Chairman)' | 'PTA Executive (Treasurer)' | 'PTA Committee Member' | 'Patron'>('General Member');
   const [newParentNotes, setNewParentNotes] = useState('');
 
   // Link Ward Form State
   const [selectedStudentIdToLink, setSelectedStudentIdToLink] = useState('stu-ss2-001');
   const [wardRelationship, setWardRelationship] = useState<ParentRelationshipType>('Father');
-  const [wardIsPrimary, setWardIsPrimary] = useState(true);
+  const [wardIsPrimary, _setWardIsPrimary] = useState(true);
   const [wardHasPickup, setWardHasPickup] = useState(true);
   const [wardEmergencyPriority, setWardEmergencyPriority] = useState<1 | 2 | 3>(1);
   const [wardReceiveReports, setWardReceiveReports] = useState(true);
@@ -922,7 +906,7 @@ export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
                   <label className="text-slate-400 font-semibold mb-1 block">PTA Membership Category</label>
                   <select
                     value={newParentPtaRole}
-                    onChange={(e) => setNewParentPtaRole(e.target.value as any)}
+                    onChange={(e) => setNewParentPtaRole(e.target.value as typeof newParentPtaRole)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
                   >
                     <option value="General Member">General Member</option>
@@ -1022,7 +1006,7 @@ export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
                   <label className="text-slate-400 font-semibold mb-1 block">Relationship Type</label>
                   <select
                     value={wardRelationship}
-                    onChange={(e) => setWardRelationship(e.target.value as any)}
+                    onChange={(e) => setWardRelationship(e.target.value as typeof wardRelationship)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="Father">Father</option>
@@ -1038,7 +1022,7 @@ export const ParentDatabaseTab: React.FC<ParentDatabaseTabProps> = ({
                   <label className="text-slate-400 font-semibold mb-1 block">Emergency Priority</label>
                   <select
                     value={wardEmergencyPriority}
-                    onChange={(e) => setWardEmergencyPriority(Number(e.target.value) as any)}
+                    onChange={(e) => setWardEmergencyPriority(Number(e.target.value) as typeof wardEmergencyPriority)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value={1}>1st Contact (Immediate)</option>

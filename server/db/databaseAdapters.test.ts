@@ -50,25 +50,25 @@ class MockAdapterPool implements DatabasePool {
   ended = false;
   released = 0;
   queries: Array<{ text: string; values?: unknown[] }> = [];
-  queryHandler?: (text: string, values?: unknown[]) => Promise<QueryResult<any>> | QueryResult<any>;
-  txQueryHandler?: (text: string, values?: unknown[]) => Promise<QueryResult<any>> | QueryResult<any>;
+  queryHandler?: (text: string, values?: unknown[]) => Promise<QueryResult<Record<string, unknown>>> | QueryResult<Record<string, unknown>>;
+  txQueryHandler?: (text: string, values?: unknown[]) => Promise<QueryResult<Record<string, unknown>>> | QueryResult<Record<string, unknown>>;
 
   constructor(public readonly config: PoolConfig = {}) {}
 
   async query<R extends QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>> {
     this.queries.push({ text, values });
     if (this.queryHandler) {
-      return await this.queryHandler(text, values);
+      return (await this.queryHandler(text, values)) as unknown as QueryResult<R>;
     }
     return fakeResult<R>();
   }
 
   async connect(): Promise<DatabaseClient> {
     return {
-      query: async <R extends QueryResultRow>(text: string, values?: unknown[]) => {
+      query: async <R extends QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>> => {
         this.queries.push({ text, values });
         if (this.txQueryHandler) {
-          return await this.txQueryHandler(text, values);
+          return (await this.txQueryHandler(text, values)) as unknown as QueryResult<R>;
         }
         return fakeResult<R>();
       },
@@ -687,7 +687,7 @@ test('Cross-provider contract guarantees identical query, transaction, tenant RL
     const runtime = new PostgresRuntime(scenario.env, poolFactory(capture));
     assert.equal(runtime.configured, true, `${scenario.name} should be configured`);
     assert.ok(
-      runtime.getAdapter() instanceof (scenario.expectedClass as new (...args: any[]) => unknown),
+      runtime.getAdapter() instanceof (scenario.expectedClass as new (...args: unknown[]) => unknown),
       `${scenario.name} should instantiate expected adapter class`
     );
 

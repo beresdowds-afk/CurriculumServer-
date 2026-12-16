@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import { 
-  TenantSchoolApp, 
+import {
+  TenantSchoolApp,
   OptionalFeatureKey,
-  FeatureEntitlementState,
   TenantBillingInvoice,
-  PlatformAuditRecord,
   CurriculumServerSaaSMetrics
 } from '../types';
 import { OPTIONAL_FEATURE_DEFINITIONS, INITIAL_SAAS_METRICS } from '../mockCurriculumServerData';
@@ -19,42 +17,33 @@ import { TamperEvidentAuditService } from '../services/tamperEvidentAuditService
 import { ControlPlaneCockpit } from './ControlPlaneCockpit';
 import { PspConnectivityWidget } from './PspConnectivityWidget';
 import { PspTransactionSuccessRateChart } from './PspTransactionSuccessRateChart';
-import { 
-  Building2, 
-  Server, 
-  CreditCard, 
-  ShieldCheck, 
-  Sliders, 
-  RotateCw, 
-  ArrowLeft, 
-  Database, 
-  HardDrive, 
-  Cpu, 
-  Globe, 
-  Lock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  Key, 
-  Download, 
-  Play, 
-  Activity, 
-  Sparkles, 
-  ExternalLink,
+import {
+  Building2,
+  CreditCard,
+  ShieldCheck,
+  Sliders,
+  RotateCw,
+  ArrowLeft,
+  Database,
+  HardDrive,
+  Cpu,
+  Globe,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  Key,
+  Download,
+  Play,
+  Activity,
   Layers,
-  Terminal,
   FileSpreadsheet,
   Check,
-  Zap,
   RefreshCw,
-  Trash2,
-  FileText,
   DollarSign,
   ShieldAlert,
   Gauge,
   TrendingUp,
-  Radio,
-  Send,
   AlertCircle,
   X
 } from 'lucide-react';
@@ -177,11 +166,29 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
   const [isSavingFeatures, setIsSavingFeatures] = useState(false);
   const [ledgerIntegrity, setLedgerIntegrity] = useState<{ isValid: boolean; totalRecords: number; reason?: string } | null>(null);
   const [isVerifyingLedger, setIsVerifyingLedger] = useState(false);
-  const [auditTestResults, setAuditTestResults] = useState<any[] | null>(null);
+  const [auditTestResults, setAuditTestResults] = useState<Array<{
+    testId: string;
+    name: string;
+    details: string;
+    securityProof?: string;
+    passed: boolean;
+  }> | null>(null);
   const [isRunningAuditTests, setIsRunningAuditTests] = useState(false);
   const [exportingAuditFormat, setExportingAuditFormat] = useState<'json' | 'csv' | null>(null);
   const [gatewayToast, setGatewayToast] = useState<{ message: string; type: 'success' | 'failed' | 'info' } | null>(null);
-  const [drDrillResults, setDrDrillResults] = useState<{ suite: string; status: string; totalTests: number; passedCount: number; results: any[] } | null>(null);
+  interface DrDrillResultItem {
+    testId: string;
+    name: string;
+    details: string;
+    passed: boolean;
+  }
+  const [drDrillResults, setDrDrillResults] = useState<{
+    suite: string;
+    status: string;
+    totalTests: number;
+    passedCount: number;
+    results: DrDrillResultItem[];
+  } | null>(null);
   const [isRunningDrill, setIsRunningDrill] = useState(false);
 
   const tenantInvoices = invoices.filter(inv => inv.tenantAppId === tenant.id || inv.tenantAppId === tenant.appId || inv.tenantSchoolName === tenant.schoolName);
@@ -190,7 +197,7 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
   const usageTracker = EntitlementEnforcementService.getUsageTracker(tenant.id);
   const planPolicy = DEFAULT_PLAN_POLICIES[tenant.subscriptionTier] || DEFAULT_PLAN_POLICIES.Starter;
   const leaseToOwnInfo = TenantLifecycleManager.calculateLeaseToOwnStatus(tenant);
-  const securityViolations = TenantSecurityContextManager.getSecurityViolations().filter(v => v.sourceTenantId === tenant.id || v.targetTenantId === tenant.id);
+  const _securityViolations = TenantSecurityContextManager.getSecurityViolations().filter(v => v.sourceTenantId === tenant.id || v.targetTenantId === tenant.id);
 
   const handleExportInvoicesCsv = () => {
     if (!tenantInvoices || tenantInvoices.length === 0) {
@@ -341,7 +348,7 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
         });
         setTimeout(() => setGatewayToast(null), 4000);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to run audit tests:', err);
     } finally {
       setIsRunningAuditTests(false);
@@ -443,7 +450,7 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
         status: string;
         totalTests: number;
         passedCount: number;
-        results: any[];
+        results: DrDrillResultItem[];
       }>('/api/v1/control-plane/disaster-recovery-drills', { method: 'GET' });
       setDrDrillResults(data);
     } catch {
@@ -1366,7 +1373,7 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
                 <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-900 border border-indigo-700">RTO: 1.2s</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1">
-                {drDrillResults.results?.map((r: any) => (
+                {drDrillResults.results?.map((r) => (
                   <div key={r.testId} className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg flex items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-slate-100">{r.name}</p>

@@ -1,9 +1,8 @@
-import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import {
   createVerifiedTenantPrincipal,
   withControlPlaneTransaction,
-  withTenantLoginTransaction,
   withTenantTransaction,
   type VerifiedTenantPrincipal
 } from '../db/tenantContext';

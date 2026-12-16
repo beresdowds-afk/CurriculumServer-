@@ -97,7 +97,7 @@ test('Secure CBT Lockdown: dual approval, single-active-session lock, reconnect,
   });
   assert.equal(started.resumed, false);
   assert.ok(started.honestKioskDisclosure?.includes('managed kiosk'));
-  assert.equal((started.questions?.[0] as any).correctOption, undefined);
+  assert.equal((started.questions?.[0] as unknown as Record<string, unknown>).correctOption, undefined);
 
   // Concurrent launch from different device blocked (409) & logged as multiple_session_attempt
   await assert.rejects(

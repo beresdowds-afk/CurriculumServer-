@@ -27,8 +27,8 @@ export async function runControlledExpansionTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Successfully enforced explicit authorization signoff before batch execution.' : 'Authorization bypass detected.',
       evidence: `Batch status transitioned from PENDING to ${authorized?.status}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-EXPANSION-01', name: 'Explicit Batch Authorization Enforcement', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-EXPANSION-01', name: 'Explicit Batch Authorization Enforcement', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 2: Cost Ceiling & Token Budget Control
@@ -42,8 +42,8 @@ export async function runControlledExpansionTestSuite(): Promise<{ passed: numbe
       details: passed ? `Batch executed within authorized cost ceiling ($${executed.consumedCostUsd} / $${executed.maxCostUsd}).` : 'Cost ceiling exceeded budget.',
       evidence: `Consumed Cost: $${executed.consumedCostUsd}, Tokens: ${executed.consumedTokens}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-EXPANSION-02', name: 'Cost Ceiling & Token Budget Control', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-EXPANSION-02', name: 'Cost Ceiling & Token Budget Control', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   // Test 3: Prohibition of Bulk Uncontrolled Generation
@@ -58,8 +58,8 @@ export async function runControlledExpansionTestSuite(): Promise<{ passed: numbe
       details: passed ? 'Confirmed zero uncontrolled bulk generation queues across the curriculum.' : 'Uncontrolled bulk generation found.',
       evidence: `Total active batches: ${batches.length}, max subjects per batch: ${Math.max(...batches.map(b => b.subjectCodes.length))}`
     });
-  } catch (err: any) {
-    results.push({ testId: 'TEST-EXPANSION-03', name: 'Prohibition of Uncontrolled Bulk Generation', passed: false, details: err.message, evidence: 'Exception' });
+  } catch (err: unknown) {
+    results.push({ testId: 'TEST-EXPANSION-03', name: 'Prohibition of Uncontrolled Bulk Generation', passed: false, details: (err instanceof Error ? err.message : String(err)), evidence: 'Exception' });
   }
 
   const passedCount = results.filter(r => r.passed).length;

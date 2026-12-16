@@ -23,8 +23,6 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import type {
-  CsIimeApprovalPolicy,
-  CsIimeExecutionClassification,
   CsIimeExecutionContract,
   CsIimeGovernedOperationType,
   CsIimeInfrastructureArchitecture,

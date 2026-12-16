@@ -2,10 +2,7 @@ import React, { useState } from 'react';
 import {
   StudentAssignmentItem,
   ParentFeeInvoice,
-  ParentConsentSlip,
-  ParentPickupPassData,
-  StudentPerformanceEntry,
-  SchoolBrandProfile
+  ParentPickupPassData
 } from '../types';
 import {
   X,
@@ -14,18 +11,10 @@ import {
   CreditCard,
   QrCode,
   ShieldCheck,
-  Award,
-  Calendar,
-  Clock,
   Printer,
-  Download,
-  AlertCircle,
-  FileText,
   Lock,
-  Sparkles,
   HelpCircle,
-  Paperclip,
-  Check
+  Paperclip
 } from 'lucide-react';
 
 // -------------------------------------------------------------
@@ -345,7 +334,7 @@ export const ParentFeePaymentModal: React.FC<ParentFeePaymentModalProps> = ({
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setPaymentMethod(m.id as any)}
+                      onClick={() => setPaymentMethod(m.id as typeof paymentMethod)}
                       className={`p-2.5 rounded-xl border text-center transition-all ${
                         paymentMethod === m.id
                           ? 'border-teal-600 bg-teal-50 text-teal-900 font-bold'

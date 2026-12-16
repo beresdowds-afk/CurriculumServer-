@@ -17,7 +17,23 @@ export const ParentWardSecurityWorkspace: React.FC<ParentWardSecurityWorkspacePr
   const { record: featureRecord, loading: featureLoading, error: featureError } =
     useInstanceFeatureRecord(instanceId, 'parent_ward_security_hub');
 
-  const [wards, setWards] = useState<Record<string, any>[]>([]);
+  interface WardSummaryDto {
+    studentId: string;
+    schoolId?: string;
+    guardianId: string;
+    fullName: string;
+    admissionNumber?: string;
+    medicalSummary?: { redacted?: boolean; reason?: string; [k: string]: unknown };
+    financeSummary?: { redacted?: boolean; reason?: string; invoices?: unknown[]; [k: string]: unknown };
+    [k: string]: unknown;
+  }
+  interface IssuedPassDto {
+    passId?: string;
+    qrToken?: string;
+    [k: string]: unknown;
+  }
+
+  const [wards, setWards] = useState<WardSummaryDto[]>([]);
   const [selectedWardId, setSelectedWardId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +41,7 @@ export const ParentWardSecurityWorkspace: React.FC<ParentWardSecurityWorkspacePr
 
   // Pass issuance
   const [pin, setPin] = useState('4829');
-  const [issuedPass, setIssuedPass] = useState<Record<string, any> | null>(null);
+  const [issuedPass, setIssuedPass] = useState<IssuedPassDto | null>(null);
 
   // Gate officer verification
   const [gateLocationId, setGateLocationId] = useState('');
@@ -52,9 +68,10 @@ export const ParentWardSecurityWorkspace: React.FC<ParentWardSecurityWorkspacePr
     setError(null);
     try {
       const res = await reusableFeaturesClient.parentWard.getMyWards(instanceId);
-      setWards(res.wards || []);
-      if (!selectedWardId && res.wards?.length > 0) {
-        setSelectedWardId(String(res.wards[0].studentId));
+      const loadedWards = (res.wards || []) as WardSummaryDto[];
+      setWards(loadedWards);
+      if (!selectedWardId && loadedWards.length > 0) {
+        setSelectedWardId(String(loadedWards[0].studentId));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load verified ward security summary.');
@@ -84,8 +101,9 @@ export const ParentWardSecurityWorkspace: React.FC<ParentWardSecurityWorkspacePr
         maxUses: 1,
         idempotencyKey: `pass-${activeWard.studentId}-${Date.now()}`
       });
-      setIssuedPass(res.pass);
-      setRedeemToken(String(res.pass.qrToken || ''));
+      const pass = (res.pass ?? null) as IssuedPassDto | null;
+      setIssuedPass(pass);
+      setRedeemToken(String(pass?.qrToken || ''));
       setNotice('Short-lived cryptographic QR + scrypt-PIN pickup pass issued.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue pickup pass.');
@@ -135,7 +153,8 @@ export const ParentWardSecurityWorkspace: React.FC<ParentWardSecurityWorkspacePr
         authorizingAdminUserId: emergencyAdminId,
         justification: emergencyReason
       });
-      setNotice(`Audited emergency release recorded (immutable ID: ${res.release.releaseId}).`);
+      const release = (res.release ?? {}) as { releaseId?: unknown };
+      setNotice(`Audited emergency release recorded (immutable ID: ${String(release.releaseId ?? '')}).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Emergency release rejected.');
     }

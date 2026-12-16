@@ -424,10 +424,10 @@ export class StorageAndDatabaseManager {
   }
 
   static configureDatabaseIsolation(
-    instanceId: string, 
-    tenantId: string, 
-    schoolName: string, 
-    strategy: DatabaseIsolationStrategy
+    _instanceId: string, 
+    _tenantId: string, 
+    _schoolName: string, 
+    _strategy: DatabaseIsolationStrategy
   ): ProviderUnavailableResult {
     return {
       success: false,
@@ -454,10 +454,10 @@ export class StorageAndDatabaseManager {
     primaryProvider: StorageProviderType,
     secondaryProvider?: StorageProviderType,
     resourceIdentifier?: string,
-    quotaGb: number = 50,
-    retentionDays: number = 1825,
-    oauthConnectedEmail?: string,
-    placementRules?: StoragePlacementRule[]
+    _quotaGb: number = 50,
+    _retentionDays: number = 1825,
+    _oauthConnectedEmail?: string,
+    _placementRules?: StoragePlacementRule[]
   ): ProviderUnavailableResult {
     return {
       success: false,
@@ -473,7 +473,7 @@ export class StorageAndDatabaseManager {
     tenantId: string,
     sourceProvider: StorageProviderType,
     targetProvider: StorageProviderType,
-    totalFiles: number = 1450
+    _totalFiles: number = 1450
   ): ProviderUnavailableResult {
     return {
       success: false,

@@ -1126,7 +1126,7 @@ export const CENTRAL_AI_GATEWAY_SERVICE_TEMPLATE: ExtendedProvisionableFeatureTe
 };
 
 export const SEVEN_FEATURE_TEMPLATE_REGISTRY: Readonly<
-  Record<SevenRemediatedFeatureId, ExtendedProvisionableFeatureTemplate<any>>
+  Record<SevenRemediatedFeatureId, ExtendedProvisionableFeatureTemplate<unknown>>
 > = {
   feat_student_registration: STUDENT_REGISTRATION_FEATURE_TEMPLATE,
   ai_curriculum_advisor: AI_CURRICULUM_ADVISOR_EXTENDED_TEMPLATE,
@@ -1137,7 +1137,7 @@ export const SEVEN_FEATURE_TEMPLATE_REGISTRY: Readonly<
   central_ai_gateway: CENTRAL_AI_GATEWAY_SERVICE_TEMPLATE
 };
 
-export const ALL_SEVEN_FEATURE_TEMPLATES: readonly ExtendedProvisionableFeatureTemplate<any>[] = [
+export const ALL_SEVEN_FEATURE_TEMPLATES: readonly ExtendedProvisionableFeatureTemplate<unknown>[] = [
   STUDENT_REGISTRATION_FEATURE_TEMPLATE,
   AI_CURRICULUM_ADVISOR_EXTENDED_TEMPLATE,
   LESSON_PLANNING_APPROVAL_TEMPLATE,
@@ -1149,14 +1149,14 @@ export const ALL_SEVEN_FEATURE_TEMPLATES: readonly ExtendedProvisionableFeatureT
 
 export function getSevenFeatureTemplate(
   featureId: string
-): ExtendedProvisionableFeatureTemplate<any> | undefined {
-  return (SEVEN_FEATURE_TEMPLATE_REGISTRY as Record<string, ExtendedProvisionableFeatureTemplate<any>>)[featureId];
+): ExtendedProvisionableFeatureTemplate<unknown> | undefined {
+  return (SEVEN_FEATURE_TEMPLATE_REGISTRY as Record<string, ExtendedProvisionableFeatureTemplate<unknown>>)[featureId];
 }
 
 export function validateSevenFeatureConfiguration(
   featureId: string,
   settings: unknown
-): FeatureTemplateValidationResult<Record<string, unknown>> {
+): FeatureTemplateValidationResult<unknown> {
   const template = getSevenFeatureTemplate(featureId);
   if (!template) {
     return { valid: false, errors: [`No provisionable template found for '${featureId}'.`] };

@@ -9,53 +9,53 @@ process.env.CONTROL_PLANE_SECRET ||= TEST_CONTROL_PLANE_SECRET;
 
 export interface MockReusableFeaturesState {
   setConfigs: Array<{ tenantId: string }>;
-  instanceFeatureStates: Array<Record<string, any>>;
-  instanceFeatureEvents: Array<Record<string, any>>;
-  remedialPolicies: Array<Record<string, any>>;
-  remedialEvidence: Array<Record<string, any>>;
-  remedialGaps: Array<Record<string, any>>;
-  remedialInterventions: Array<Record<string, any>>;
-  remedialAssignments: Array<Record<string, any>>;
-  remedialReassessments: Array<Record<string, any>>;
-  remedialOverrides: Array<Record<string, any>>;
-  schoolAiConfigs: Array<Record<string, any>>;
-  aiGatewayRequests: Array<Record<string, any>>;
-  platformAiProvider: Record<string, any>;
-  cbtExams: Array<Record<string, any>>;
-  cbtVariants: Array<Record<string, any>>;
-  cbtEligibility: Array<Record<string, any>>;
-  cbtApprovals: Array<Record<string, any>>;
-  cbtSessions: Array<Record<string, any>>;
-  cbtAnswers: Array<Record<string, any>>;
-  cbtIncidents: Array<Record<string, any>>;
-  cbtInvigilatorActions: Array<Record<string, any>>;
-  cbtSubmissions: Array<Record<string, any>>;
-  cbtMarkingRecords: Array<Record<string, any>>;
-  cbtPublications: Array<Record<string, any>>;
-  feeSchedules: Array<Record<string, any>>;
-  studentInvoices: Array<Record<string, any>>;
-  invoiceLineItems: Array<Record<string, any>>;
-  allocationRules: Array<Record<string, any>>;
-  allocationRuleApprovals: Array<Record<string, any>>;
-  pspTransactions: Array<Record<string, any>>;
-  pspSplitDistributions: Array<Record<string, any>>;
-  webhookEvents: Array<Record<string, any>>;
-  webhookDeadLetters: Array<Record<string, any>>;
-  ledgerJournals: Array<Record<string, any>>;
-  ledgerEntries: Array<Record<string, any>>;
-  reconciliations: Array<Record<string, any>>;
-  refunds: Array<Record<string, any>>;
-  receipts: Array<Record<string, any>>;
-  guardianBindings: Array<Record<string, any>>;
-  guardianPermissions: Array<Record<string, any>>;
-  students: Array<Record<string, any>>;
-  medicalProfiles: Array<Record<string, any>>;
-  gateEvents: Array<Record<string, any>>;
-  authorizedPickups: Array<Record<string, any>>;
-  logisticsGuardianStudents: Array<Record<string, any>>;
-  logisticsPickupAuths: Array<Record<string, any>>;
-  pickupPasses: Array<Record<string, any>>;
-  emergencyReleases: Array<Record<string, any>>;
+  instanceFeatureStates: Array<Record<string, unknown>>;
+  instanceFeatureEvents: Array<Record<string, unknown>>;
+  remedialPolicies: Array<Record<string, unknown>>;
+  remedialEvidence: Array<Record<string, unknown>>;
+  remedialGaps: Array<Record<string, unknown>>;
+  remedialInterventions: Array<Record<string, unknown>>;
+  remedialAssignments: Array<Record<string, unknown>>;
+  remedialReassessments: Array<Record<string, unknown>>;
+  remedialOverrides: Array<Record<string, unknown>>;
+  schoolAiConfigs: Array<Record<string, unknown>>;
+  aiGatewayRequests: Array<Record<string, unknown>>;
+  platformAiProvider: Record<string, unknown>;
+  cbtExams: Array<Record<string, unknown>>;
+  cbtVariants: Array<Record<string, unknown>>;
+  cbtEligibility: Array<Record<string, unknown>>;
+  cbtApprovals: Array<Record<string, unknown>>;
+  cbtSessions: Array<Record<string, unknown>>;
+  cbtAnswers: Array<Record<string, unknown>>;
+  cbtIncidents: Array<Record<string, unknown>>;
+  cbtInvigilatorActions: Array<Record<string, unknown>>;
+  cbtSubmissions: Array<Record<string, unknown>>;
+  cbtMarkingRecords: Array<Record<string, unknown>>;
+  cbtPublications: Array<Record<string, unknown>>;
+  feeSchedules: Array<Record<string, unknown>>;
+  studentInvoices: Array<Record<string, unknown>>;
+  invoiceLineItems: Array<Record<string, unknown>>;
+  allocationRules: Array<Record<string, unknown>>;
+  allocationRuleApprovals: Array<Record<string, unknown>>;
+  pspTransactions: Array<Record<string, unknown>>;
+  pspSplitDistributions: Array<Record<string, unknown>>;
+  webhookEvents: Array<Record<string, unknown>>;
+  webhookDeadLetters: Array<Record<string, unknown>>;
+  ledgerJournals: Array<Record<string, unknown>>;
+  ledgerEntries: Array<Record<string, unknown>>;
+  reconciliations: Array<Record<string, unknown>>;
+  refunds: Array<Record<string, unknown>>;
+  receipts: Array<Record<string, unknown>>;
+  guardianBindings: Array<Record<string, unknown>>;
+  guardianPermissions: Array<Record<string, unknown>>;
+  students: Array<Record<string, unknown>>;
+  medicalProfiles: Array<Record<string, unknown>>;
+  gateEvents: Array<Record<string, unknown>>;
+  authorizedPickups: Array<Record<string, unknown>>;
+  logisticsGuardianStudents: Array<Record<string, unknown>>;
+  logisticsPickupAuths: Array<Record<string, unknown>>;
+  pickupPasses: Array<Record<string, unknown>>;
+  emergencyReleases: Array<Record<string, unknown>>;
 }
 
 export function buildTestTenantPrincipal(
@@ -354,7 +354,7 @@ export function createMockReusableFeaturesPool(): {
         g.misconception_summary = values[9];
         g.severity = values[10];
         g.latest_percentage = Number(values[11]);
-        g.evidence_ids = [...g.evidence_ids, values[12]];
+        g.evidence_ids = [...(Array.isArray(g.evidence_ids) ? g.evidence_ids : []), values[12]];
         g.updated_at = new Date();
         return qr<R>([g as unknown as R], 'INSERT', 1);
       }
@@ -711,7 +711,7 @@ export function createMockReusableFeaturesPool(): {
     }
     if (sql.includes("FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3 AND status IN ('active', 'paused')")) {
       const rows = state.cbtSessions.filter(
-        s => s.tenant_id === values[0] && s.exam_id === values[1] && s.student_id === values[2] && ['active', 'paused'].includes(s.status)
+        s => s.tenant_id === values[0] && s.exam_id === values[1] && s.student_id === values[2] && ['active', 'paused'].includes(String(s.status))
       );
       return qr<R>(rows as unknown as R[]);
     }
@@ -759,7 +759,7 @@ export function createMockReusableFeaturesPool(): {
     }
     if (sql.startsWith('UPDATE production.cbt_candidate_sessions SET reconnect_count =')) {
       const s = state.cbtSessions.find(x => x.tenant_id === values[0] && x.id === values[1]);
-      if (s) { s.reconnect_count += 1; s.last_heartbeat_at = new Date(); }
+      if (s) { s.reconnect_count = Number(s.reconnect_count) + 1; s.last_heartbeat_at = new Date(); }
       return qr<R>((s ? [s] : []) as unknown as R[], 'UPDATE', s ? 1 : 0);
     }
     if (sql.startsWith('UPDATE production.cbt_candidate_sessions SET last_heartbeat_at =')) {
@@ -789,7 +789,7 @@ export function createMockReusableFeaturesPool(): {
     }
     if (sql.startsWith('UPDATE production.cbt_candidate_sessions SET server_deadline_at =')) {
       const s = state.cbtSessions.find(x => x.tenant_id === values[1] && x.id === values[2]);
-      if (s) s.server_deadline_at = new Date(new Date(s.server_deadline_at).getTime() + Number(values[0]) * 60_000);
+      if (s) s.server_deadline_at = new Date(new Date(String(s.server_deadline_at)).getTime() + Number(values[0]) * 60_000);
       return qr<R>([], 'UPDATE', s ? 1 : 0);
     }
     if (sql.startsWith('UPDATE production.cbt_candidate_sessions SET flagged_for_review = true')) {
@@ -818,7 +818,7 @@ export function createMockReusableFeaturesPool(): {
         selected_option: values[3],
         written_response: values[4],
         flagged_by_student: values[5],
-        client_sequence: Math.max(idx >= 0 ? state.cbtAnswers[idx].client_sequence : 0, Number(values[6] || 0)),
+        client_sequence: Math.max(idx >= 0 ? Number(state.cbtAnswers[idx].client_sequence) : 0, Number(values[6] || 0)),
         saved_at: new Date()
       };
       if (idx >= 0) state.cbtAnswers[idx] = rec;
@@ -973,15 +973,15 @@ export function createMockReusableFeaturesPool(): {
     if (sql.startsWith('UPDATE school_finance.student_invoices SET paid_amount_minor = paid_amount_minor + $1')) {
       const inv = state.studentInvoices.find(i => i.tenant_id === values[1] && i.id === values[2]);
       if (inv) {
-        inv.paid_amount_minor += Number(values[0]);
-        inv.status = inv.paid_amount_minor >= inv.net_amount_minor ? 'paid' : 'partially_paid';
+        inv.paid_amount_minor = Number(inv.paid_amount_minor) + Number(values[0]);
+        inv.status = Number(inv.paid_amount_minor) >= Number(inv.net_amount_minor) ? 'paid' : 'partially_paid';
       }
       return qr<R>((inv ? [{ net_amount_minor: String(inv.net_amount_minor), paid_amount_minor: String(inv.paid_amount_minor) }] : []) as unknown as R[], 'UPDATE', inv ? 1 : 0);
     }
     if (sql.startsWith('UPDATE school_finance.student_invoices SET paid_amount_minor = GREATEST')) {
       const inv = state.studentInvoices.find(i => i.tenant_id === values[1] && i.id === values[2]);
       if (inv) {
-        inv.paid_amount_minor = Math.max(0, inv.paid_amount_minor - Number(values[0]));
+        inv.paid_amount_minor = Math.max(0, Number(inv.paid_amount_minor) - Number(values[0]));
         inv.status = inv.paid_amount_minor === 0 ? 'refunded' : 'partially_paid';
       }
       return qr<R>([], 'UPDATE', inv ? 1 : 0);
@@ -1165,12 +1165,12 @@ export function createMockReusableFeaturesPool(): {
     }
     if (sql.startsWith('UPDATE school_finance.webhook_dead_letters SET resolved = true')) {
       const dl = state.webhookDeadLetters.find(d => d.tenant_id === values[1] && d.id === values[2]);
-      if (dl) { dl.resolved = true; dl.resolved_by = values[0]; dl.resolved_at = new Date(); dl.retry_count += 1; }
+      if (dl) { dl.resolved = true; dl.resolved_by = values[0]; dl.resolved_at = new Date(); dl.retry_count = Number(dl.retry_count) + 1; }
       return qr<R>([], 'UPDATE', dl ? 1 : 0);
     }
     if (sql.startsWith('UPDATE school_finance.webhook_dead_letters SET retry_count = retry_count + 1')) {
       const dl = state.webhookDeadLetters.find(d => d.tenant_id === values[0] && d.id === values[1]);
-      if (dl) dl.retry_count += 1;
+      if (dl) dl.retry_count = Number(dl.retry_count) + 1;
       return qr<R>([], 'UPDATE', dl ? 1 : 0);
     }
     if (sql.startsWith('INSERT INTO school_finance.ledger_journals')) {
@@ -1459,14 +1459,14 @@ export function createMockReusableFeaturesPool(): {
       const p = state.pickupPasses.find(x => x.tenant_id === values[2] && x.id === values[3]);
       if (p) {
         p.failed_pin_attempts = Number(values[0]);
-        if (p.failed_pin_attempts >= Number(values[1])) p.locked_until = new Date(Date.now() + 15 * 60_000);
+        if (Number(p.failed_pin_attempts) >= Number(values[1])) p.locked_until = new Date(Date.now() + 15 * 60_000);
       }
       return qr<R>([], 'UPDATE', p ? 1 : 0);
     }
     if (sql.startsWith('UPDATE production.logistics_pickup_passes SET use_count = use_count + 1')) {
-      const p = state.pickupPasses.find(x => x.tenant_id === values[0] && x.id === values[1] && x.use_count < x.max_uses);
+      const p = state.pickupPasses.find(x => x.tenant_id === values[0] && x.id === values[1] && Number(x.use_count) < Number(x.max_uses));
       if (!p) return qr<R>([], 'UPDATE', 0);
-      p.use_count += 1;
+      p.use_count = Number(p.use_count) + 1;
       return qr<R>([{ use_count: p.use_count } as unknown as R], 'UPDATE', 1);
     }
     if (sql.startsWith('INSERT INTO production.logistics_gate_events')) {

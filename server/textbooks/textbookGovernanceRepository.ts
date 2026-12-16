@@ -11,7 +11,7 @@ import type {
   TextbookPolicyVersionRecord,
   UpsertTextbookPolicyRequest
 } from '../../packages/shared-types/src/textbookGovernance';
-import type { DatabasePool } from '../db/postgres';
+import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withControlPlaneTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { CentralTextbookError } from './centralTextbookRepository';
 import { diffPolicyRules } from './textbookPolicyEngine';
@@ -184,77 +184,77 @@ function toIso(value: unknown): string {
   return String(value ?? '');
 }
 
-function mapPolicyVersion(row: any): TextbookPolicyVersionRecord {
+function mapPolicyVersion(row: Record<string, unknown>): TextbookPolicyVersionRecord {
   return {
-    id: row.id,
-    policyId: row.policy_id,
+    id: String(row.id),
+    policyId: String(row.policy_id),
     versionNumber: Number(row.version_number),
-    previousVersionId: row.previous_version_id || null,
-    status: row.status,
-    rules: row.rules || {},
-    changedFields: Array.isArray(row.changed_fields) ? row.changed_fields : [],
-    changeReason: row.change_reason || '',
-    createdBy: row.created_by,
+    previousVersionId: row.previous_version_id ? String(row.previous_version_id) : null,
+    status: String(row.status) as TextbookPolicyVersionRecord['status'],
+    rules: (row.rules || {}) as TextbookPolicyVersionRecord['rules'],
+    changedFields: Array.isArray(row.changed_fields) ? row.changed_fields.map(String) : [],
+    changeReason: row.change_reason ? String(row.change_reason) : '',
+    createdBy: String(row.created_by),
     createdAt: toIso(row.created_at)
   };
 }
 
-function mapPolicy(row: any, activeVersion?: TextbookPolicyVersionRecord | null): TextbookGenerationPolicyRecord {
+function mapPolicy(row: Record<string, unknown>, activeVersion?: TextbookPolicyVersionRecord | null): TextbookGenerationPolicyRecord {
   return {
-    id: row.id,
-    scopeLevel: row.scope_level,
-    educationLevelId: row.education_level_id || null,
-    educationLevelName: row.education_level_name || null,
-    classGradeId: row.class_grade_id || null,
-    classGradeName: row.class_grade_name || null,
-    subjectId: row.subject_id || null,
-    subjectName: row.subject_name || null,
-    curriculumVersionId: row.curriculum_version_id || null,
-    academicSession: row.academic_session || '',
-    policyCode: row.policy_code,
-    title: row.title,
+    id: String(row.id),
+    scopeLevel: String(row.scope_level) as TextbookPolicyScopeLevel,
+    educationLevelId: row.education_level_id ? String(row.education_level_id) : null,
+    educationLevelName: row.education_level_name ? String(row.education_level_name) : null,
+    classGradeId: row.class_grade_id ? String(row.class_grade_id) : null,
+    classGradeName: row.class_grade_name ? String(row.class_grade_name) : null,
+    subjectId: row.subject_id ? String(row.subject_id) : null,
+    subjectName: row.subject_name ? String(row.subject_name) : null,
+    curriculumVersionId: row.curriculum_version_id ? String(row.curriculum_version_id) : null,
+    academicSession: row.academic_session ? String(row.academic_session) : '',
+    policyCode: String(row.policy_code),
+    title: String(row.title),
     enabled: Boolean(row.enabled),
-    activeVersionId: row.active_version_id || null,
+    activeVersionId: row.active_version_id ? String(row.active_version_id) : null,
     currentVersionNumber: Number(row.current_version_number ?? 0),
     activeVersion: activeVersion ?? null,
-    createdBy: row.created_by,
-    updatedBy: row.updated_by,
+    createdBy: String(row.created_by),
+    updatedBy: String(row.updated_by),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at)
   };
 }
 
-function mapIllustration(row: any): GovernedIllustrationMetadata {
+function mapIllustration(row: Record<string, unknown>): GovernedIllustrationMetadata {
   return {
-    id: row.id,
-    textbookId: row.textbook_id,
-    chapterId: row.chapter_id || null,
-    sectionId: row.section_id || null,
-    topicId: row.topic_id || null,
+    id: String(row.id),
+    textbookId: String(row.textbook_id),
+    chapterId: row.chapter_id ? String(row.chapter_id) : null,
+    sectionId: row.section_id ? String(row.section_id) : null,
+    topicId: row.topic_id ? String(row.topic_id) : null,
     learningObjectiveIds: Array.isArray(row.learning_objective_ids)
-      ? row.learning_objective_ids
+      ? row.learning_objective_ids.map(String)
       : row.learning_objective_id
-        ? [row.learning_objective_id]
+        ? [String(row.learning_objective_id)]
         : [],
-    illustrationTitle: row.illustration_title || row.caption || 'Textbook Illustration',
-    illustrationType: row.illustration_type || 'diagram',
-    conceptDescription: row.concept_description || '',
-    visualGenerationSpec: row.visual_generation_spec || {},
+    illustrationTitle: String(row.illustration_title || row.caption || 'Textbook Illustration'),
+    illustrationType: String(row.illustration_type || 'diagram') as GovernedIllustrationMetadata['illustrationType'],
+    conceptDescription: row.concept_description ? String(row.concept_description) : '',
+    visualGenerationSpec: (row.visual_generation_spec || {}) as GovernedIllustrationMetadata['visualGenerationSpec'],
     requiredComponents: Array.isArray(row.required_components) && row.required_components.length > 0
-      ? row.required_components
+      ? row.required_components.map(String)
       : Array.isArray(row.labels)
-        ? row.labels
+        ? row.labels.map(String)
         : [],
-    requiredLabels: Array.isArray(row.labels) ? row.labels : [],
-    caption: row.caption || '',
-    verbalExplanation: row.verbal_explanation || row.concept_description || '',
-    valuesUnitsSymbols: Array.isArray(row.values_units_symbols) ? row.values_units_symbols : [],
-    accessibilityDescription: row.accessibility_description || row.age_appropriateness_note || row.caption || '',
-    validationStatus: row.validation_status || 'pending_validation',
+    requiredLabels: Array.isArray(row.labels) ? row.labels.map(String) : [],
+    caption: row.caption ? String(row.caption) : '',
+    verbalExplanation: String(row.verbal_explanation || row.concept_description || ''),
+    valuesUnitsSymbols: Array.isArray(row.values_units_symbols) ? row.values_units_symbols.map(String) : [],
+    accessibilityDescription: String(row.accessibility_description || row.age_appropriateness_note || row.caption || ''),
+    validationStatus: String(row.validation_status || 'pending_validation') as TextbookIllustrationValidationStatus,
     lessonConsistencyVerified: Boolean(row.lesson_consistency_verified),
-    mediaAssetId: row.media_asset_id || null,
-    imageModel: row.image_model || null,
-    visualVerificationReport: row.visual_verification_report || null
+    mediaAssetId: row.media_asset_id ? String(row.media_asset_id) : null,
+    imageModel: row.image_model ? String(row.image_model) : null,
+    visualVerificationReport: (row.visual_verification_report || null) as GovernedIllustrationMetadata['visualVerificationReport']
   };
 }
 
@@ -519,7 +519,7 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
   }
 
   private async loadPoliciesWithinClient(
-    client: any,
+    client: DatabaseClient,
     filters: {
       scopeLevel?: TextbookPolicyScopeLevel;
       educationLevelId?: string;
@@ -572,20 +572,20 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
       values
     );
 
-    const versionIds = res.rows.map((r: any) => r.active_version_id).filter(Boolean);
+    const versionIds = res.rows.map((r: Record<string, unknown>) => r.active_version_id).filter((id): id is string => Boolean(id));
     const versionMap = new Map<string, TextbookPolicyVersionRecord>();
     if (versionIds.length > 0) {
-      const vRes = await client.query(
+      const vRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM central_textbooks.textbook_policy_versions WHERE id = ANY($1::uuid[])`,
         [versionIds]
       );
       for (const vr of vRes.rows) {
-        versionMap.set(vr.id, mapPolicyVersion(vr));
+        versionMap.set(String(vr.id), mapPolicyVersion(vr));
       }
     }
 
-    return res.rows.map((r: any) =>
-      mapPolicy(r, r.active_version_id ? versionMap.get(r.active_version_id) || null : null)
+    return res.rows.map((r: Record<string, unknown>) =>
+      mapPolicy(r, r.active_version_id ? versionMap.get(String(r.active_version_id)) || null : null)
     );
   }
 
@@ -708,7 +708,7 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
 
       let policyId: string;
       let previousVersionId: string | null = null;
-      let previousRules: any = null;
+      let previousRules: TextbookPolicyVersionRecord['rules'] | null = null;
       let nextVersionNumber = 1;
 
       if (existingRes.rowCount && existingRes.rows[0]) {
@@ -1402,7 +1402,7 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
           actorName,
           actor.role,
           `Flagged ${res.rowCount || 0} textbook(s) for review due to curriculum change: ${reason}`,
-          JSON.stringify({ textbookIds: res.rows.map((r: any) => r.id), reason })
+          JSON.stringify({ textbookIds: res.rows.map((r: Record<string, unknown>) => String(r.id)), reason })
         ]
       );
       return res.rowCount || 0;

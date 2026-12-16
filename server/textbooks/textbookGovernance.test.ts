@@ -7,7 +7,6 @@ import express from 'express';
 import http from 'node:http';
 import type {
   GovernedIllustrationMetadata,
-  ResolvedEffectiveTextbookPolicy,
   TextbookGenerationPolicyRecord,
   TextbookPolicyRulesPayload,
   TextbookPolicyVersionRecord
@@ -493,8 +492,8 @@ test('Acceptance 5-6: Specific policy may strengthen requirements but NEVER weak
         reviewEligibleMin: 65 // clamped to 90
       },
       globalSafeguards: {
-        humanAcademicApprovalRequired: false as any,
-        forbidOfficialNerdcApprovalClaim: false as any
+        humanAcademicApprovalRequired: false as unknown as true,
+        forbidOfficialNerdcApprovalClaim: false as unknown as true
       }
     }
   });
@@ -539,7 +538,7 @@ test('Acceptance 7-8: Missing Global policy or disabled policy cleanly blocks ge
         classLevelPolicy: null,
         subjectClassPolicy: null
       }),
-    (err: any) => err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof CentralTextbookError && _e.code === 'VALIDATION_ERROR'; }
   );
 
   const disabledSubjectPolicy = makePolicy({
@@ -567,7 +566,7 @@ test('Acceptance 7-8: Missing Global policy or disabled policy cleanly blocks ge
         classLevelPolicy: null,
         subjectClassPolicy: disabledSubjectPolicy
       }),
-    (err: any) => err instanceof CentralTextbookError && err.code === 'FORBIDDEN'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof CentralTextbookError && _e.code === 'FORBIDDEN'; }
   );
 });
 
@@ -811,21 +810,25 @@ test('Acceptance 17-18: Publishing service strictly rejects unapproved textbooks
     approvedAt: new Date().toISOString()
   });
 
-  const fakeRepo: any = {
-    async getTextbookById(_actor: any, id: string) {
+  const fakeRepo = {
+    async getTextbookById(_actor: unknown, id: string) {
       return id === testBook.id ? testBook : unapprovedBook;
     }
-  };
-  const publisher = new CentralTextbookPublishingService({} as any, fakeRepo, {} as any);
+  } as unknown as ConstructorParameters<typeof CentralTextbookPublishingService>[1];
+  const publisher = new CentralTextbookPublishingService(
+    {} as unknown as ConstructorParameters<typeof CentralTextbookPublishingService>[0],
+    fakeRepo,
+    {} as unknown as ConstructorParameters<typeof CentralTextbookPublishingService>[2]
+  );
 
   await assert.rejects(
     () => publisher.publishTextbook(SUPER_ADMIN, unapprovedBook.id),
-    (err: any) => err instanceof CentralTextbookError && err.code === 'APPROVAL_REQUIRED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof CentralTextbookError && _e.code === 'APPROVAL_REQUIRED'; }
   );
 
   await assert.rejects(
     () => publisher.publishTextbook(SUPER_ADMIN, testBook.id),
-    (err: any) => err instanceof CentralTextbookError && err.code === 'VALIDATION_ERROR'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e instanceof CentralTextbookError && _e.code === 'VALIDATION_ERROR'; }
   );
 });
 
@@ -846,14 +849,14 @@ test('Acceptance 19: diffPolicyRules detects exact changed fields for immutable 
 });
 
 test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test generation and targeted chapter remediation through single engine', async () => {
-  const savedContexts: any[] = [];
-  const savedReports: any[] = [];
+  const savedContexts: Array<Record<string, unknown>> = [];
+  const savedReports: Array<Record<string, unknown>> = [];
   let lastRemediationPrompt = '';
   let storedBook: CentralTextbookDetail | undefined;
 
-  const fakeCurriculumPort: any = {
+  const fakeCurriculumPort = {
     async getSubjectForApprovedPublishedCurriculum() {
-      const subject: CurriculumSubjectDetail = {
+      const subject = {
         id: 'subj-math',
         code: 'MTH',
         name: 'Mathematics',
@@ -875,7 +878,7 @@ test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test 
         },
         topics: SAMPLE_TOPICS,
         competencies: []
-      } as any;
+      } as unknown as CurriculumSubjectDetail;
       return {
         subject,
         grade: { id: 'cg-p2', code: 'P2', name: 'Primary 2' },
@@ -883,46 +886,70 @@ test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test 
         competencies: []
       };
     }
-  };
+  } as unknown as ConstructorParameters<typeof CentralTextbookGenerationService>[1];
 
-  const fakeTextbookRepo: any = {
+  const fakeTextbookRepo = {
     async findGenerationJobByIdempotencyKey() {
       return undefined;
     },
-    async createGenerationJob(_actor: any, input: any) {
+    async createGenerationJob(_actor: unknown, input: Record<string, unknown>) {
       return { id: `job-${Date.now()}-${Math.random()}`, ...input, status: 'queued', attemptCount: 0, maxAttempts: 2 };
     },
-    async updateGenerationJob(_actor: any, id: string, patch: any) {
+    async updateGenerationJob(_actor: unknown, id: string, patch: Record<string, unknown>) {
       return { id, ...patch };
     },
-    async createTextbookDraft(_actor: any, input: any) {
+    async createTextbookDraft(
+      _actor: unknown,
+      input: {
+        id?: string;
+        isTestGeneration?: boolean;
+        policyVersionIds?: string[];
+        chapters: Array<Record<string, unknown>>;
+      }
+    ) {
       storedBook = makeSampleTextbook({
         id: input.id,
         isTestGeneration: Boolean(input.isTestGeneration),
         policyVersionIds: input.policyVersionIds || [],
-        chapters: input.chapters.map((c: any) => ({ ...c, status: 'draft', sections: [], revisionExercises: [] }))
+        chapters: input.chapters.map(c => ({ ...c, status: 'draft', sections: [], revisionExercises: [] })) as unknown as CentralTextbookDetail['chapters']
       });
       return storedBook;
     },
     async getTextbookById() {
       return storedBook;
     },
-    async saveChapterSections(_actor: any, _tbId: string, chapterId: string, sections: any[], extras: any) {
+    async saveChapterSections(
+      _actor: unknown,
+      _tbId: string,
+      chapterId: string,
+      sections: Array<Record<string, unknown>>,
+      extras: {
+        chapterSummary?: string;
+        revisionExercises?: CentralTextbookDetail['chapters'][number]['revisionExercises'];
+      }
+    ) {
       const ch = storedBook!.chapters.find(c => c.id === chapterId)!;
-      ch.sections = sections.map((s: any) => ({ ...s, contentBlocks: [], reviewStatus: 'pending', updatedAt: new Date().toISOString() }));
+      ch.sections = sections.map(s => ({
+        ...s,
+        contentBlocks: [],
+        reviewStatus: 'pending',
+        updatedAt: new Date().toISOString()
+      })) as unknown as CentralTextbookDetail['chapters'][number]['sections'];
       ch.chapterSummary = extras.chapterSummary || ch.chapterSummary;
       ch.revisionExercises = extras.revisionExercises || [];
       return ch;
     }
-  };
+  } as unknown as ConstructorParameters<typeof CentralTextbookGenerationService>[2];
 
-  const fakeCoverage: any = { async recomputeAndPersistCoverage() {} };
+  const fakeCoverage = { async recomputeAndPersistCoverage() {} } as unknown as ConstructorParameters<
+    typeof CentralTextbookGenerationService
+  >[3];
 
-  const fakeGovernanceRepo: any = {
+  const fakeGovernanceRepo = {
     async findApplicablePoliciesForScope() {
       return { globalPolicy: GLOBAL_POLICY, classLevelPolicy: null, subjectClassPolicy: null };
     },
-    async saveResolvedGenerationContext(_actor: any, input: any) {
+    async saveResolvedGenerationContext(_actor: unknown, input: Record<string, unknown>) {
       const rec = { id: `ctx-${savedContexts.length + 1}`, ...input };
       savedContexts.push(rec);
       return rec;
@@ -930,17 +957,17 @@ test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test 
     async getIllustrationsForTextbook() {
       return [];
     },
-    async saveIndependentQaReport(_actor: any, report: any) {
+    async saveIndependentQaReport(_actor: unknown, report: Record<string, unknown>) {
       savedReports.push(report);
       return { ...report, id: `qa-${savedReports.length}` };
     },
     async recordGovernanceAuditLog() {}
-  };
+  } as unknown as ConstructorParameters<typeof CentralTextbookGenerationService>[5];
 
   const sampleBook = makeSampleTextbook();
-  const fakeAiAdapter: any = {
+  const fakeAiAdapter = {
     getExecutionMetadata: () => ({ model: 'gemini-4-hydrogen', promptVersion: 'v2.nerdc-grounded', generationConfig: {} }),
-    async generateOutline(input: any) {
+    async generateOutline(input: { compiledSystemInstruction?: string }) {
       assert.ok(input.compiledSystemInstruction?.includes('POLICY-GLOBAL-CORE'));
       return {
         title: sampleBook.title,
@@ -958,7 +985,7 @@ test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test 
         ]
       };
     },
-    async generateChapterSections(input: any) {
+    async generateChapterSections(input: { remediationGuidance?: string }) {
       if (input.remediationGuidance) lastRemediationPrompt = input.remediationGuidance;
       return {
         chapterSummary: sampleBook.chapters[0].chapterSummary,
@@ -966,10 +993,10 @@ test('Acceptance 18 & 21: CentralTextbookGenerationService runs controlled test 
         sections: sampleBook.chapters[0].sections
       };
     }
-  };
+  } as unknown as ConstructorParameters<typeof CentralTextbookGenerationService>[4];
 
   const genService = new CentralTextbookGenerationService(
-    {} as any,
+    {} as unknown as ConstructorParameters<typeof CentralTextbookGenerationService>[0],
     fakeCurriculumPort,
     fakeTextbookRepo,
     fakeCoverage,
@@ -1013,7 +1040,7 @@ test('Acceptance 20: Tenant principals receive HTTP 403 on all /api/v1/platform/
     '/api/v1/platform/textbook-governance',
     createTextbookGovernanceRouter({
       requireSuperAdmin: (_req, _res, next) => next(),
-      getTextbookService: () => ({}) as any
+      getTextbookService: () => ({}) as unknown as ReturnType<Parameters<typeof createTextbookGovernanceRouter>[0]['getTextbookService']>
     })
   );
 
@@ -1025,7 +1052,7 @@ test('Acceptance 20: Tenant principals receive HTTP 403 on all /api/v1/platform/
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/v1/platform/textbook-governance/dashboard`);
     assert.equal(res.status, 403);
-    const body = (await res.json()) as any;
+    const body = (await res.json()) as { code?: string };
     assert.equal(body.code, 'FORBIDDEN');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

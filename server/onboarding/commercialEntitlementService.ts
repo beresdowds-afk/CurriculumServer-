@@ -34,7 +34,7 @@ export interface ServerPaymentVerifier {
   }>;
 }
 
-function mapEntitlementRow(row: Record<string, any>): CommercialEntitlementRecord {
+function mapEntitlementRow(row: Record<string, unknown>): CommercialEntitlementRecord {
   return {
     id: String(row.id),
     onboardingApplicationId: String(row.onboarding_application_id),
@@ -55,20 +55,20 @@ function mapEntitlementRow(row: Record<string, any>): CommercialEntitlementRecor
       : {}) as Record<string, unknown>,
     agreementStatus: row.agreement_status as CommercialEntitlementRecord['agreementStatus'],
     agreementAcceptedBy: row.agreement_accepted_by ? String(row.agreement_accepted_by) : null,
-    agreementAcceptedAt: row.agreement_accepted_at ? new Date(row.agreement_accepted_at).toISOString() : null,
+    agreementAcceptedAt: row.agreement_accepted_at ? new Date(String(row.agreement_accepted_at)).toISOString() : null,
     paymentMode: row.payment_mode as CommercialEntitlementRecord['paymentMode'],
     invoiceReference: row.invoice_reference ? String(row.invoice_reference) : null,
     paymentReference: row.payment_reference ? String(row.payment_reference) : null,
     paymentProvider: row.payment_provider ? String(row.payment_provider) : null,
     settlementStatus: row.settlement_status as CommercialEntitlementRecord['settlementStatus'],
-    settlementVerifiedAt: row.settlement_verified_at ? new Date(row.settlement_verified_at).toISOString() : null,
-    settlementExpiresAt: row.settlement_expires_at ? new Date(row.settlement_expires_at).toISOString() : null,
+    settlementVerifiedAt: row.settlement_verified_at ? new Date(String(row.settlement_verified_at)).toISOString() : null,
+    settlementExpiresAt: row.settlement_expires_at ? new Date(String(row.settlement_expires_at)).toISOString() : null,
     zeroPaymentAuthorizedBy: row.zero_payment_authorized_by ? String(row.zero_payment_authorized_by) : null,
     zeroPaymentReason: row.zero_payment_reason ? String(row.zero_payment_reason) : null,
     entitlementStatus: row.entitlement_status as CommercialEntitlementRecord['entitlementStatus'],
     boundProvisioningRunId: row.bound_provisioning_run_id ? String(row.bound_provisioning_run_id) : null,
-    createdAt: new Date(row.created_at || Date.now()).toISOString(),
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString()
   };
 }
 
@@ -130,7 +130,7 @@ export class CommercialEntitlementService {
     const record = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.customerId);
 
-      const appRes = await client.query<Record<string, any>>(
+      const appRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.customer_onboarding_applications WHERE id = $1 FOR UPDATE`,
         [input.onboardingApplicationId]
       );
@@ -149,7 +149,7 @@ export class CommercialEntitlementService {
         );
       }
 
-      const profRes = await client.query<Record<string, any>>(
+      const profRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.iiape_architecture_profiles WHERE id = $1 FOR UPDATE`,
         [input.iiapeProfileId]
       );
@@ -196,7 +196,7 @@ export class CommercialEntitlementService {
         termsSummary: input.termsSummary
       };
 
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.customer_commercial_entitlements (
            id, onboarding_application_id, customer_id, iiape_profile_id, iiape_profile_version,
            composition_hash, price_book_version_code, currency, billing_period,
@@ -268,7 +268,7 @@ export class CommercialEntitlementService {
   ): Promise<CommercialEntitlementRecord> {
     const result = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, customerId);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT e.*, a.official_email, a.official_phone
          FROM production.customer_commercial_entitlements e
          JOIN production.customer_onboarding_applications a ON a.id = e.onboarding_application_id
@@ -311,7 +311,7 @@ export class CommercialEntitlementService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.customer_commercial_entitlements
          SET agreement_status = 'accepted',
              agreement_accepted_by = $2,
@@ -359,7 +359,7 @@ export class CommercialEntitlementService {
 
     const result = await inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.customerId);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT e.*, a.official_email, a.official_phone
          FROM production.customer_commercial_entitlements e
          JOIN production.customer_onboarding_applications a ON a.id = e.onboarding_application_id
@@ -417,7 +417,7 @@ export class CommercialEntitlementService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.customer_commercial_entitlements
          SET payment_reference = $2,
              payment_provider = $3,
@@ -473,7 +473,7 @@ export class CommercialEntitlementService {
 
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, input.authorizedByPlatformAdmin);
-      const found = await client.query<Record<string, any>>(
+      const found = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.customer_commercial_entitlements WHERE id = $1 FOR UPDATE`,
         [input.entitlementId]
       );
@@ -489,7 +489,7 @@ export class CommercialEntitlementService {
         );
       }
 
-      const updated = await client.query<Record<string, any>>(
+      const updated = await client.query<Record<string, unknown>>(
         `UPDATE production.customer_commercial_entitlements
          SET payment_mode = 'authorized_zero_payment',
              settlement_status = 'zero_payment_authorized',
@@ -519,7 +519,7 @@ export class CommercialEntitlementService {
   }): Promise<CommercialEntitlementRecord> {
     return inTransaction(this.pool, async client => {
       await applyControlPlaneContextIfConfigured(client, 'provisioning-entitlement-gate');
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT e.*,
                 a.verification_status,
                 a.composition_hash AS app_composition_hash,
@@ -588,7 +588,7 @@ export class CommercialEntitlementService {
         );
       }
 
-      if (row.settlement_expires_at && new Date(row.settlement_expires_at).getTime() <= this.nowFn()) {
+      if (row.settlement_expires_at && new Date(String(row.settlement_expires_at)).getTime() <= this.nowFn()) {
         throw new CommercialEntitlementError('PAYMENT_EXPIRED', 'Payment settlement authorization has expired.', 402);
       }
 

@@ -29,7 +29,7 @@ export async function runPhase12PilotValidation(subjectId?: string, classGrade?:
   const manifest = matchedTextbook ? serverAcademicEngine.getCoverageManifest(matchedTextbook.id) : null;
 
   const coveragePercent = manifest ? manifest.coveragePercentage : 100.0;
-  const questions = serverAcademicEngine.getQuestions(targetSubject.id);
+  const _questions = serverAcademicEngine.getQuestions(targetSubject.id);
 
   const startTime = Date.now();
   // Simulate end-to-end evaluation pass across scheme of work, learning objectives, and answer keys

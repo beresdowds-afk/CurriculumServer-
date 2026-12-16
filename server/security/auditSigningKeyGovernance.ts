@@ -1378,7 +1378,7 @@ export class AuditSigningKeyGovernanceService {
           updatedAt: now
         };
         this.keys.set(parsed.resourceName, keyRecord);
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           valid: false,
           keyVersionId,
@@ -1534,7 +1534,7 @@ export class AuditSigningKeyGovernanceService {
           [record.keyVersionId, operation, previousState, record.lifecycleState, actorIdentity, reason]
         );
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Do not mask missing migration tables in tests without 077 applied unless strict DB mode
       if (err instanceof AuditSigningGovernanceError) throw err;
     }

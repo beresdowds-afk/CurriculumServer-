@@ -4,31 +4,13 @@ import {
   OptionalFeatureKey,
   CurriculumFlowBundleKey 
 } from '../types';
-import { 
-  X, 
-  Sliders, 
-  Sparkles, 
-  Brain, 
-  ScanFace, 
-  Lock, 
-  Building2, 
-  UserCheck, 
-  Globe, 
-  Server, 
-  MessageSquare, 
-  ShieldCheck, 
-  Check, 
+import {
+  X,
+  Lock,
+  Check,
   Save,
-  Zap,
   Info,
-  DollarSign,
-  AlertCircle,
-  Layers,
-  CheckCircle2,
-  BookOpen,
-  Receipt,
-  Users,
-  Award
+  Layers
 } from 'lucide-react';
 import { OPTIONAL_FEATURE_DEFINITIONS } from '../mockCurriculumServerData';
 import { CURRICULUM_FLOW_BUNDLES, calculateBundlePricing } from '../data/bundleArchitectureData';

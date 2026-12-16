@@ -1,39 +1,30 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { jsPDF } from 'jspdf';
-import { 
-  NerdcCurriculumDiff, 
-  CurriculumGranularChange, 
+import {
+  NerdcCurriculumDiff,
   CurriculumChangeCategory,
   EducationLevel,
-  SubjectField 
+  SubjectField
 } from '../types';
-import { 
-  FileText, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  AlertTriangle, 
-  RefreshCw, 
-  Download, 
-  Printer, 
-  Calendar, 
-  ShieldCheck, 
-  BookOpen, 
-  ChevronDown, 
-  ChevronRight, 
-  Sparkles, 
-  ExternalLink,
+import {
+  FileText,
+  Search,
+  CheckCircle2,
+  RefreshCw,
+  Download,
+  Printer,
+  Calendar,
+  ShieldCheck,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  Sparkles,
   Award,
   Layers,
-  ArrowRight,
-  Sliders,
   Clock,
-  Eye,
-  FileCheck2,
   Tag,
   FileSpreadsheet,
   X,
-  Lock,
   Check
 } from 'lucide-react';
 import { NerdcAnnualWorkerModal } from './NerdcAnnualWorkerModal';
@@ -46,8 +37,8 @@ interface CurriculumChangesAuditViewProps {
 }
 
 export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProps> = ({
-  initialSubjectFilter,
-  onOpenSubjectDetails
+  initialSubjectFilter: _initialSubjectFilter,
+  onOpenSubjectDetails: _onOpenSubjectDetails
 }) => {
   const [diffs, setDiffs] = useState<NerdcCurriculumDiff[]>([]);
   const [revisionTag, setRevisionTag] = useState<string>('NERDC-GAZETTE-2025/2026-AUG-V1');
@@ -60,7 +51,7 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
   // Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedLevel, setSelectedLevel] = useState<EducationLevel>('all');
-  const [selectedField, setSelectedField] = useState<SubjectField | 'all'>('all');
+  const [selectedField, _setSelectedField] = useState<SubjectField | 'all'>('all');
   const [selectedChangeType, setSelectedChangeType] = useState<string>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [expandedSubjectIds, setExpandedSubjectIds] = useState<Set<string>>(new Set(['sss-general-mathematics', 'sss-data-processing', 'jss-english-studies']));
@@ -143,8 +134,8 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
         setReviewSuccessMsg(`Change ${changeId} marked ${decision} by Editorial Director`);
         setTimeout(() => setReviewSuccessMsg(null), 4000);
       }
-    } catch (err: any) {
-      alert('Review failed: ' + err.message);
+    } catch (err: unknown) {
+      alert('Review failed: ' + (err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -171,8 +162,8 @@ export const CurriculumChangesAuditView: React.FC<CurriculumChangesAuditViewProp
       } else {
         alert(data.error || 'Failed to trigger worker sync');
       }
-    } catch (err: any) {
-      alert('Error triggering sync: ' + err.message);
+    } catch (err: unknown) {
+      alert('Error triggering sync: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsSyncing(false);
     }

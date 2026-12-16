@@ -54,7 +54,7 @@ if (command === 'validate-request') {
     `Initiated by: ${process.env.GITHUB_ACTOR || 'unknown'}`
   ].join('\n'));
 } else if (command === 'verify-preflight') {
-  const request = requestFromEnv();
+  const _request = requestFromEnv();
   const repositoryState = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
     encoding: 'utf8'
   }).trim() ? 'dirty' : 'clean';

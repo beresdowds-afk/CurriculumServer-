@@ -545,23 +545,23 @@ export class QaExecutionEngine {
              WHERE tenant_id = $1 ORDER BY completed_at DESC LIMIT 50`,
             [principal.tenantId]
           );
-      return res.rows.map((r: Record<string, any>) => ({
-        id: r.id,
-        tenantId: r.tenant_id,
-        applicationInstanceId: r.application_instance_id,
-        triggeredBy: r.triggered_by,
-        triggerMode: r.trigger_mode,
-        targetFeatures: r.target_features ?? [],
-        suitesExecuted: r.suites_executed ?? [],
-        overallStatus: r.overall_status,
+      return res.rows.map((r: Record<string, unknown>): QaExecutionRunRecord => ({
+        id: String(r.id),
+        tenantId: String(r.tenant_id),
+        applicationInstanceId: String(r.application_instance_id),
+        triggeredBy: String(r.triggered_by),
+        triggerMode: String(r.trigger_mode) as QaExecutionRunRecord['triggerMode'],
+        targetFeatures: Array.isArray(r.target_features) ? r.target_features.map(String) : [],
+        suitesExecuted: Array.isArray(r.suites_executed) ? (r.suites_executed as QaExecutionRunRecord['suitesExecuted']) : [],
+        overallStatus: String(r.overall_status) as QaExecutionRunRecord['overallStatus'],
         totalChecks: Number(r.total_checks),
         passedChecks: Number(r.passed_checks),
         failedChecks: Number(r.failed_checks),
         degradedChecks: Number(r.degraded_checks),
         criticalBlockers: Number(r.critical_blockers),
         releaseBlocked: Boolean(r.release_blocked),
-        startedAt: new Date(r.started_at).toISOString(),
-        completedAt: new Date(r.completed_at).toISOString()
+        startedAt: new Date(String(r.started_at)).toISOString(),
+        completedAt: new Date(String(r.completed_at)).toISOString()
       }));
     });
   }
@@ -578,7 +578,7 @@ export class QaExecutionEngine {
         `SELECT * FROM production.qa_execution_runs WHERE tenant_id = $1 AND id = $2`,
         [principal.tenantId, runId]
       );
-      const r = runRes.rows[0];
+      const r = runRes.rows[0] as Record<string, unknown> | undefined;
       if (!r) {
         throw new QaExecutionError('QA_RUN_NOT_FOUND', 'QA execution run not found for this tenant.', 404);
       }
@@ -589,35 +589,35 @@ export class QaExecutionEngine {
         [principal.tenantId, runId]
       );
       return {
-        id: r.id,
-        tenantId: r.tenant_id,
-        applicationInstanceId: r.application_instance_id,
-        triggeredBy: r.triggered_by,
-        triggerMode: r.trigger_mode,
-        targetFeatures: r.target_features ?? [],
-        suitesExecuted: r.suites_executed ?? [],
-        overallStatus: r.overall_status,
+        id: String(r.id),
+        tenantId: String(r.tenant_id),
+        applicationInstanceId: String(r.application_instance_id),
+        triggeredBy: String(r.triggered_by),
+        triggerMode: String(r.trigger_mode) as QaExecutionRunRecord['triggerMode'],
+        targetFeatures: Array.isArray(r.target_features) ? r.target_features.map(String) : [],
+        suitesExecuted: Array.isArray(r.suites_executed) ? (r.suites_executed as QaExecutionRunRecord['suitesExecuted']) : [],
+        overallStatus: String(r.overall_status) as QaExecutionRunRecord['overallStatus'],
         totalChecks: Number(r.total_checks),
         passedChecks: Number(r.passed_checks),
         failedChecks: Number(r.failed_checks),
         degradedChecks: Number(r.degraded_checks),
         criticalBlockers: Number(r.critical_blockers),
         releaseBlocked: Boolean(r.release_blocked),
-        startedAt: new Date(r.started_at).toISOString(),
-        completedAt: new Date(r.completed_at).toISOString(),
-        checks: chkRes.rows.map((c: Record<string, any>) => ({
-          id: c.id,
-          suiteId: c.suite_id,
-          checkCode: c.check_code,
-          checkName: c.check_name,
-          featureId: c.feature_id ?? null,
-          severity: c.severity,
-          status: c.status,
+        startedAt: new Date(String(r.started_at)).toISOString(),
+        completedAt: new Date(String(r.completed_at)).toISOString(),
+        checks: chkRes.rows.map((c: Record<string, unknown>) => ({
+          id: String(c.id),
+          suiteId: String(c.suite_id) as QaSuiteId,
+          checkCode: String(c.check_code),
+          checkName: String(c.check_name),
+          featureId: c.feature_id != null ? String(c.feature_id) : null,
+          severity: String(c.severity) as NonNullable<QaExecutionRunRecord['checks']>[number]['severity'],
+          status: String(c.status) as NonNullable<QaExecutionRunRecord['checks']>[number]['status'],
           isReleaseBlocker: Boolean(c.is_release_blocker),
           durationMs: Number(c.duration_ms),
-          summary: c.summary,
-          evidenceJson: c.evidence_json ?? {},
-          executedAt: new Date(c.executed_at).toISOString()
+          summary: String(c.summary),
+          evidenceJson: (c.evidence_json && typeof c.evidence_json === 'object' ? c.evidence_json : {}) as Record<string, unknown>,
+          executedAt: new Date(String(c.executed_at)).toISOString()
         }))
       };
     });

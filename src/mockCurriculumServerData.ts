@@ -8,7 +8,6 @@ import {
   PromoDiscountOffer,
   PricingChangeAuditLog
 } from './types';
-import { INITIAL_SCHOOL_BRAND } from './data/brandManagementData';
 
 export const INITIAL_SUBSCRIPTION_PLANS: SubscriptionPlanOffer[] = [
   {

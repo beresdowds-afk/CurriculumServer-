@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback } from 'react';
 export interface PwaMutation {
   id: string;
   type: string;
-  payload: any;
+  payload: unknown;
   timestamp: number;
   tenantId?: string;
   appType: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance';
@@ -21,7 +21,7 @@ export interface PwaSyncState {
 class PwaSyncManager {
   private listeners: ((state: PwaSyncState) => void)[] = [];
   private broadcastChannel: BroadcastChannel | null = null;
-  private syncInterval: any = null;
+  private syncInterval: ReturnType<typeof setInterval> | null = null;
   private state: PwaSyncState = {
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
     isSyncing: false,
@@ -71,7 +71,7 @@ class PwaSyncManager {
     if (this.broadcastChannel) {
       try {
         this.broadcastChannel.postMessage({ type: 'SYNC_STATE_UPDATE', state: currentState });
-      } catch (e) {
+      } catch (_e) {
         // Ignore cross-frame postMessage restriction
       }
     }
@@ -92,7 +92,7 @@ class PwaSyncManager {
     try {
       const queue = JSON.parse(localStorage.getItem('curriculum_pwa_mutation_queue') || '[]');
       this.state.pendingMutationsCount = queue.length;
-    } catch (e) {
+    } catch (_e) {
       this.state.pendingMutationsCount = 0;
     }
   }
@@ -106,7 +106,7 @@ class PwaSyncManager {
     }
   }
 
-  public queueMutation(type: string, payload: any, appType: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance', tenantId?: string) {
+  public queueMutation(type: string, payload: unknown, appType: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance', tenantId?: string) {
     const mutation: PwaMutation = {
       id: `mut_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       type,
@@ -257,10 +257,10 @@ class PwaSyncManager {
 
       this.state.lastSyncedAt = Date.now();
       this.state.syncError = null;
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.state.syncError = 'Sync operational warning: Operating with cached offline state.';
-      if (typeof error?.message === 'string' && !error.message.includes('non-JSON')) {
-        console.warn('PWA sync roundtrip warning:', error.message);
+      if (typeof (error instanceof Error ? error.message : String(error)) === 'string' && !(error instanceof Error ? error.message : String(error)).includes('non-JSON')) {
+        console.warn('PWA sync roundtrip warning:', (error instanceof Error ? error.message : String(error)));
       }
     } finally {
       this.state.isSyncing = false;
@@ -291,7 +291,7 @@ export function usePwaSync() {
     pwaSyncManager.triggerSync();
   }, []);
 
-  const queueAction = useCallback((type: string, payload: any, appType: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance', tenantId?: string) => {
+  const queueAction = useCallback((type: string, payload: unknown, appType: 'curriculum_server' | 'curriculum_flow' | 'provisioned_instance', tenantId?: string) => {
     pwaSyncManager.queueMutation(type, payload, appType, tenantId);
   }, []);
 

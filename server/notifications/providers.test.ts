@@ -26,7 +26,7 @@ const env = {
 
 test('configured adapters use exact provider endpoints and report only acceptance', async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
-  let pushOptions: any;
+  let pushOptions: Parameters<NonNullable<ProviderTransport['push']>>[2];
   const transport: ProviderTransport = {
     fetch: async (url, init) => {
       calls.push({ url: String(url), init: init! });
@@ -50,7 +50,7 @@ test('configured adapters use exact provider endpoints and report only acceptanc
   assert.equal(calls[2].url, 'https://api.sendchamp.com/api/v1/whatsapp/message/send');
   assert.deepEqual(JSON.parse(String(calls[2].init.body)), { message: 'Hello', type: 'text', sender: '2348012345678', recipient: ['2348012345678'] });
   assert.equal((calls[1].init.headers as Record<string, string>).Authorization, 'Bearer test-sendchamp-key');
-  assert.equal(pushOptions.vapidDetails.publicKey, vapid.publicKey);
+  assert.equal(pushOptions?.vapidDetails?.publicKey, vapid.publicKey);
 });
 
 test('missing and invalid configuration fails closed without invoking transports', async () => {
@@ -71,7 +71,7 @@ test('missing and invalid configuration fails closed without invoking transports
     { status: 'failed', errorCode: 'provider_not_configured', retryable: false });
   assert.throws(() => validatePushSubscription({ ...subscription, endpoint: 'https://127.0.0.1/private' }), /INVALID_PUSH_SUBSCRIPTION/);
   assert.throws(() => validatePushSubscription({ ...subscription, keys: { ...subscription.keys, auth: 'bad' } }), /INVALID_PUSH_KEY/);
-  assert.throws(() => validateNotificationRequest({ channel: 'sms', to: '+2348012345678', message: 'Hi', extra: 'unexpected' } as any), /INVALID_NOTIFICATION/);
+  assert.throws(() => validateNotificationRequest({ channel: 'sms', to: '+2348012345678', message: 'Hi', extra: 'unexpected' } as unknown as Parameters<typeof validateNotificationRequest>[0]), /INVALID_NOTIFICATION/);
 });
 
 test('rejects invalid requests, provider errors, ambiguous success and hung transport', async () => {

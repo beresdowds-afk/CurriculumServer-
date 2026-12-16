@@ -240,8 +240,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       if (firstRejection && results[2].status === 'rejected') {
         setError(firstRejection.reason?.message || 'Unable to load CS-SCME governance data (verify Platform Admin permissions).');
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to reach CS-SCME control plane.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Unable to reach CS-SCME control plane.');
     } finally {
       setLoading(false);
     }
@@ -257,8 +257,8 @@ export const ScmeSecurityPortal: React.FC = () => {
     try {
       const detail = await scmeClient.getCredentialDetail(credentialId);
       setCredentialDetail(detail);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to load credential detail and version history.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to load credential detail and version history.');
     } finally {
       setDetailLoading(false);
     }
@@ -322,8 +322,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       setActionBanner('Credential registered and encrypted in CS-SCME. Raw secret material is never persisted or returned on read APIs.');
       setSection('inventory');
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Credential registration failed.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Credential registration failed.');
     }
   };
 
@@ -352,8 +352,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       setPolicyForm(prev => ({ ...prev, policyName: '' }));
       setActionBanner('Workload access policy saved and recorded in the tamper-evident audit ledger.');
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create access policy.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to create access policy.');
     }
   };
 
@@ -370,8 +370,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       setRotPolicyForm(prev => ({ ...prev, policyName: '' }));
       setActionBanner('Rotation policy saved.');
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create rotation policy.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to create rotation policy.');
     }
   };
 
@@ -392,8 +392,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       setApprovalForm(prev => ({ ...prev, requesterId: '', justification: '' }));
       setActionBanner(`Dual-control approval '${issued.approvalId}' issued (expires ${new Date(issued.expiresAt).toLocaleTimeString()}).`);
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to issue dual-control approval.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to issue dual-control approval.');
     }
   };
 
@@ -424,8 +424,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       });
       setActionBanner('Service integration registered in CS-SCME.');
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to register service integration.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to register service integration.');
     }
   };
 
@@ -438,8 +438,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       setDepForm({ consumingService: '', dependencyType: 'runtime_service', criticality: 'high', notes: '' });
       await openCredentialDetail(credentialDetail.credential.id);
       await loadAllData();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to add credential dependency.');
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || 'Failed to add credential dependency.');
     }
   };
 
@@ -461,8 +461,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       if (credentialDetail?.credential.id === cred.id) {
         await openCredentialDetail(cred.id);
       }
-    } catch (err: any) {
-      setError(err?.message || `Failed to ${action} credential.`);
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || `Failed to ${action} credential.`);
     }
   };
 
@@ -529,8 +529,8 @@ export const ScmeSecurityPortal: React.FC = () => {
       if (credentialDetail?.credential.id === targetId) {
         await openCredentialDetail(targetId);
       }
-    } catch (err: any) {
-      setError(err?.message || `Failed to execute ${modalMode}.`);
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : String(err)) || `Failed to execute ${modalMode}.`);
     }
   };
 
@@ -1479,7 +1479,7 @@ export const ScmeSecurityPortal: React.FC = () => {
               <label className="text-slate-400 block mb-1">Authorized Operation</label>
               <select
                 value={approvalForm.operationType}
-                onChange={e => setApprovalForm({ ...approvalForm, operationType: e.target.value as any })}
+                onChange={e => setApprovalForm({ ...approvalForm, operationType: e.target.value as typeof approvalForm.operationType })}
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-mono"
               >
                 <option value="secret_rotation_privileged">secret_rotation_privileged</option>

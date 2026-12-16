@@ -4,23 +4,15 @@ import {
   StandardLessonNote, 
   LessonApprovalStatus 
 } from '../types';
-import { MOCK_USERS, MOCK_LESSON_NOTES } from '../data/curriculumFlowData';
-import { 
-  FileCheck2, 
-  CheckCircle2, 
-  Clock, 
-  AlertCircle, 
-  Send, 
-  UserCheck, 
-  Sparkles, 
-  Eye, 
-  Printer, 
-  Copy, 
-  Check, 
+import {
+  CheckCircle2,
+  Send,
+  Sparkles,
+  Printer,
+  Copy,
+  Check,
   ShieldCheck,
-  Award,
-  ChevronRight,
-  BookOpen
+  Award
 } from 'lucide-react';
 
 interface LessonApprovalChainTabProps {

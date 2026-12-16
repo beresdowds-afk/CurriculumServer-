@@ -1,17 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  UserProfile, 
-  UserRole,
-  SchoolBrandProfile 
-} from '../types';
-import { 
-  BookOpen, 
-  ShieldCheck, 
-  Sparkles, 
-  UserCheck, 
-  Layers, 
-  Lock, 
-  CheckCircle2, 
+import { UserProfile, SchoolBrandProfile } from '../types';
+import {
+  BookOpen,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  Layers,
+  Lock,
+  CheckCircle2,
   FileCheck2,
   CalendarCheck2,
   Activity,
@@ -26,26 +22,19 @@ import {
   Palette,
   School,
   Search,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   X,
   PanelLeftClose,
   PanelLeftOpen,
-  Sparkle,
-  Radio,
   Server,
   Globe,
   Cpu,
   Code,
   Sliders,
-  Terminal,
   UserPlus,
   Printer,
   Award,
-  FileText,
   Bus,
-  Tag,
   BadgePercent
 } from 'lucide-react';
 import { MainTabType } from './Navbar';

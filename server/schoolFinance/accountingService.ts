@@ -150,81 +150,81 @@ function expectedNormalBalance(type: AccountType): NormalBalance {
   return type === 'asset' || type === 'expense' ? 'debit' : 'credit';
 }
 
-function mapAccount(row: Record<string, any>): ChartOfAccountRecord {
+function mapAccount(row: Record<string, unknown>): ChartOfAccountRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id,
-    accountCode: row.account_code,
-    accountName: row.account_name,
-    accountType: row.account_type,
-    normalBalance: row.normal_balance,
-    currency: row.currency,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: String(row.school_id),
+    accountCode: String(row.account_code),
+    accountName: String(row.account_name),
+    accountType: String(row.account_type) as ChartOfAccountRecord['accountType'],
+    normalBalance: String(row.normal_balance) as ChartOfAccountRecord['normalBalance'],
+    currency: String(row.currency),
     active: Boolean(row.active),
-    createdAt: new Date(row.created_at).toISOString()
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
-function mapExpense(row: Record<string, any>): ExpenseRecord {
+function mapExpense(row: Record<string, unknown>): ExpenseRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id,
-    expenseNumber: row.expense_number,
-    category: row.category,
-    vendorName: row.vendor_name,
-    description: row.description,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: String(row.school_id),
+    expenseNumber: String(row.expense_number),
+    category: String(row.category),
+    vendorName: String(row.vendor_name),
+    description: String(row.description),
     amountMinor: Number(row.amount_minor),
-    currency: row.currency,
-    expenseAccountId: row.expense_account_id,
-    paymentAccountId: row.payment_account_id,
-    voucherStorageObjectId: row.voucher_storage_object_id ?? null,
-    status: row.status,
-    requestedBy: row.requested_by,
-    approvedBy: row.approved_by ?? null,
-    approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null,
-    journalEntryId: row.journal_entry_id ?? null,
-    createdAt: new Date(row.created_at).toISOString()
+    currency: String(row.currency),
+    expenseAccountId: String(row.expense_account_id),
+    paymentAccountId: String(row.payment_account_id),
+    voucherStorageObjectId: row.voucher_storage_object_id != null ? String(row.voucher_storage_object_id) : null,
+    status: String(row.status) as ExpenseRecord['status'],
+    requestedBy: String(row.requested_by),
+    approvedBy: row.approved_by != null ? String(row.approved_by) : null,
+    approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : null,
+    journalEntryId: row.journal_entry_id != null ? String(row.journal_entry_id) : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
-function mapPayroll(row: Record<string, any>): PayrollRunRecord {
+function mapPayroll(row: Record<string, unknown>): PayrollRunRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id,
-    payPeriod: row.pay_period,
-    currency: row.currency,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: String(row.school_id),
+    payPeriod: String(row.pay_period),
+    currency: String(row.currency),
     staffCount: Number(row.staff_count),
     totalGrossMinor: Number(row.total_gross_minor),
     totalDeductionsMinor: Number(row.total_deductions_minor),
     totalNetMinor: Number(row.total_net_minor),
-    lineItems: Array.isArray(row.line_items) ? row.line_items : [],
-    status: row.status,
-    preparedBy: row.prepared_by,
-    approvedBy: row.approved_by ?? null,
-    approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null,
-    journalEntryId: row.journal_entry_id ?? null,
-    createdAt: new Date(row.created_at).toISOString()
+    lineItems: Array.isArray(row.line_items) ? (row.line_items as PayrollRunRecord['lineItems']) : [],
+    status: String(row.status) as PayrollRunRecord['status'],
+    preparedBy: String(row.prepared_by),
+    approvedBy: row.approved_by != null ? String(row.approved_by) : null,
+    approvedAt: row.approved_at ? new Date(String(row.approved_at)).toISOString() : null,
+    journalEntryId: row.journal_entry_id != null ? String(row.journal_entry_id) : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
-function mapDisbursement(row: Record<string, any>): DisbursementRecord {
+function mapDisbursement(row: Record<string, unknown>): DisbursementRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id,
-    disbursementType: row.disbursement_type,
-    referenceId: row.reference_id,
-    beneficiaryName: row.beneficiary_name,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: String(row.school_id),
+    disbursementType: String(row.disbursement_type) as DisbursementRecord['disbursementType'],
+    referenceId: String(row.reference_id),
+    beneficiaryName: String(row.beneficiary_name),
     amountMinor: Number(row.amount_minor),
-    currency: row.currency,
-    status: row.status,
-    requestedBy: row.requested_by,
-    authorizedBy: row.authorized_by ?? null,
-    authorizedAt: row.authorized_at ? new Date(row.authorized_at).toISOString() : null,
-    providerPayoutReference: row.provider_payout_reference ?? null,
-    createdAt: new Date(row.created_at).toISOString()
+    currency: String(row.currency),
+    status: String(row.status) as DisbursementRecord['status'],
+    requestedBy: String(row.requested_by),
+    authorizedBy: row.authorized_by != null ? String(row.authorized_by) : null,
+    authorizedAt: row.authorized_at ? new Date(String(row.authorized_at)).toISOString() : null,
+    providerPayoutReference: row.provider_payout_reference != null ? String(row.provider_payout_reference) : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
@@ -489,8 +489,8 @@ export class SchoolFinanceAccountingService {
          WHERE tenant_id = $1 AND journal_entry_id = $2`,
         [principal.tenantId, journalId]
       );
-      const reversedLines: JournalLineInput[] = linesRes.rows.map((l: Record<string, any>) => ({
-        accountId: l.account_id,
+      const reversedLines: JournalLineInput[] = linesRes.rows.map((l: Record<string, unknown>) => ({
+        accountId: String(l.account_id),
         debitMinor: Number(l.credit_minor),
         creditMinor: Number(l.debit_minor),
         memo: `Reversal of ${orig.journal_number}: ${l.memo || reason.trim()}`
@@ -542,12 +542,12 @@ export class SchoolFinanceAccountingService {
           currency: h.currency,
           postedBy: h.posted_by,
           postedAt: new Date(h.posted_at).toISOString(),
-          lines: lines.rows.map((l: Record<string, any>) => ({
-            id: l.id,
-            accountId: l.account_id,
+          lines: lines.rows.map((l: Record<string, unknown>) => ({
+            id: String(l.id),
+            accountId: String(l.account_id),
             debitMinor: Number(l.debit_minor),
             creditMinor: Number(l.credit_minor),
-            memo: l.memo ?? null
+            memo: l.memo != null ? String(l.memo) : null
           }))
         });
       }

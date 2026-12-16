@@ -118,6 +118,46 @@ export interface ProvisioningExecutionResult {
   blockedReason?: string;
 }
 
+interface DeviceCatalogueDbRow {
+  id: string;
+  manufacturer: string;
+  model: string;
+  category: AttendanceDeviceCategory;
+  modalities: string[] | null;
+  communication_protocols: string[] | null;
+  integration_method: AdapterIntegrationMethod;
+  firmware_compatibility: Record<string, unknown> | null;
+  supported_event_types: string[] | null;
+  offline_sync: boolean | null;
+  credential_management: boolean | null;
+  configuration_capabilities: string[] | null;
+  adapter_id: string | null;
+  adapter_version: string | null;
+  verification_status: AdapterVerificationStatus;
+  verification_evidence: Record<string, unknown> | null;
+  operational_limitations: string[] | null;
+  enabled: boolean | null;
+  adapter_enabled?: boolean | null;
+  adapter_verification_status?: string | null;
+}
+
+interface ProvisioningRequestFullRow extends AttendanceProvisioningRequestRecord {
+  intended_locations?: string[] | null;
+  intended_population: string;
+  attendance_use_cases: string[];
+  preferred_integration_method: AdapterIntegrationMethod;
+  required_capabilities?: string[] | null;
+}
+
+interface DeviceAllocationJoinedRow {
+  device_id: string;
+  device_identity: string;
+  location_id: string;
+  approved_location: string;
+  credential_version: number | string;
+  status: string;
+}
+
 function validateRequest(input: CreateAttendanceProvisioningRequest): CreateAttendanceProvisioningRequest {
   if (!input || typeof input !== 'object' ||
       !['rfid', 'fingerprint', 'facial', 'combined'].includes(input.deviceCategory) ||
@@ -385,7 +425,7 @@ export class AttendanceProvisioningRepository {
   ) {
     if (!uuid.test(modelId)) throw new Error('INVALID_DEVICE_MODEL_ID');
     return withControlPlaneTransaction(this.pool, principal, async client => {
-      const existing = await client.query<any>(
+      const existing = await client.query<DeviceCatalogueDbRow>(
         'SELECT * FROM attendance.device_catalogue WHERE id = $1 FOR UPDATE',
         [modelId]
       );
@@ -716,7 +756,7 @@ export class AttendanceProvisioningRepository {
          WHERE request_id = $1 AND idempotency_key = $2`,
         [requestId, idempotencyKey]
       );
-      const current = await client.query<any>(
+      const current = await client.query<ProvisioningRequestFullRow>(
         'SELECT * FROM attendance.provisioning_requests WHERE id = $1 FOR UPDATE',
         [requestId]
       );
@@ -745,9 +785,9 @@ export class AttendanceProvisioningRepository {
         assertAttendanceProvisioningTransition('retry_pending', 'compatibility_check');
       }
 
-      let modelRow: any;
+      let modelRow: DeviceCatalogueDbRow | undefined;
       if (request.device_model_id) {
-        const modelRes = await client.query(
+        const modelRes = await client.query<DeviceCatalogueDbRow>(
           `SELECT c.*, a.enabled AS adapter_enabled, a.verification_status AS adapter_verification_status
            FROM attendance.device_catalogue c
            LEFT JOIN attendance.device_adapters a
@@ -792,8 +832,8 @@ export class AttendanceProvisioningRepository {
           adapterId: modelRow.adapter_id,
           adapterVersion: modelRow.adapter_version ?? undefined,
           integrationMethod: request.preferred_integration_method,
-          eventTypes: request.attendance_use_cases,
-          modalities: modelRow.modalities ?? [],
+          eventTypes: request.attendance_use_cases as Parameters<AttendanceAdapterRegistry['checkCompatibility']>[0]['eventTypes'],
+          modalities: (modelRow.modalities ?? []) as Parameters<AttendanceAdapterRegistry['checkCompatibility']>[0]['modalities'],
           firmwareVersion,
           requiresOfflineSync
         });
@@ -877,20 +917,28 @@ export class AttendanceProvisioningRepository {
     const membershipCheck = uuid.test(principal.userId || '');
 
     return withControlPlaneTransaction(this.pool, principal, async client => {
-      const duplicate = await client.query<{ new_state: string; safe_details: any }>(
+      const duplicate = await client.query<{
+        new_state: string;
+        safe_details: {
+          blocked?: boolean;
+          pendingStep?: AttendanceProvisioningStep;
+          blockedReason?: string;
+        } | null;
+      }>(
         `SELECT new_state, safe_details FROM attendance.provisioning_audit_events
          WHERE request_id = $1 AND idempotency_key = $2`,
         [requestId, idempotencyKey]
       );
-      const currentRes = await client.query<any>(
+      const currentRes = await client.query<ProvisioningRequestFullRow>(
         'SELECT * FROM attendance.provisioning_requests WHERE id = $1 FOR UPDATE',
         [requestId]
       );
-      let request = currentRes.rows[0];
-      if (!request) throw new Error('ATTENDANCE_PROVISIONING_REQUEST_NOT_FOUND');
+      const initialRequest = currentRes.rows[0];
+      if (!initialRequest) throw new Error('ATTENDANCE_PROVISIONING_REQUEST_NOT_FOUND');
+      let request: AttendanceProvisioningRequestRecord = initialRequest;
 
       if (duplicate.rows[0]) {
-        const allocRows = await client.query<any>(
+        const allocRows = await client.query<DeviceAllocationJoinedRow>(
           `SELECT a.device_id, d.device_identity, a.location_id, d.approved_location,
                   COALESCE(c.credential_version, 1) AS credential_version, d.status
            FROM attendance.device_allocations a
@@ -941,9 +989,9 @@ export class AttendanceProvisioningRepository {
         throw new Error('ATTENDANCE_CAPABILITY_NOT_REQUESTED');
       }
 
-      let modelRow: any;
+      let modelRow: DeviceCatalogueDbRow | undefined;
       if (request.device_model_id) {
-        const modelRes = await client.query(
+        const modelRes = await client.query<DeviceCatalogueDbRow>(
           `SELECT c.*, a.enabled AS adapter_enabled, a.verification_status AS adapter_verification_status
            FROM attendance.device_catalogue c
            LEFT JOIN attendance.device_adapters a
@@ -978,7 +1026,7 @@ export class AttendanceProvisioningRepository {
       }
 
       const allocatedDevices: ProvisioningExecutionResult['allocatedDevices'] = [];
-      const existingAllocations = await client.query<any>(
+      const existingAllocations = await client.query<DeviceAllocationJoinedRow>(
         `SELECT a.device_id, d.device_identity, a.location_id, d.approved_location,
                 COALESCE(c.credential_version, 1) AS credential_version, d.status
          FROM attendance.device_allocations a
@@ -1003,12 +1051,12 @@ export class AttendanceProvisioningRepository {
 
       // 2. Perform device allocation and ServerSecretVault credential issuance
       if (request.state === 'allocation_pending') {
-        const intendedLocations: string[] = Array.isArray(request.intended_locations)
-          ? request.intended_locations
+        const intendedLocations: string[] = Array.isArray(initialRequest.intended_locations)
+          ? initialRequest.intended_locations
           : ['Main Entrance'];
         const remaining = Math.max(0, request.quantity - allocatedDevices.length);
-        const modalities = mapCategoryModalities(request.device_category, modelRow.modalities);
-        const allowedEvents: string[] = request.attendance_use_cases;
+        const modalities = mapCategoryModalities(request.device_category, modelRow.modalities ?? undefined);
+        const allowedEvents: string[] = initialRequest.attendance_use_cases;
 
         for (let i = 0; i < remaining; i++) {
           const locationName = intendedLocations[(allocatedDevices.length) % intendedLocations.length];
@@ -1041,7 +1089,7 @@ export class AttendanceProvisioningRepository {
               locationName,
               locationId,
               allowedEvents,
-              request.intended_population,
+              initialRequest.intended_population,
               modelRow.id,
               modelRow.adapter_id,
               modelRow.adapter_version,

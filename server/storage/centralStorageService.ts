@@ -113,15 +113,15 @@ export interface StorageObjectRecord {
   createdAt: string;
 }
 
-function mapEntitlement(row: Record<string, any>): StorageEntitlementRecord {
+function mapEntitlement(row: Record<string, unknown>): StorageEntitlementRecord {
   const quotaBytes = Number(row.quota_bytes);
   const usedBytes = Number(row.used_bytes);
   const remainingBytes = Math.max(0, quotaBytes - usedBytes);
   const utilizationPercent = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 10000) / 100) : 0;
   return {
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    strategy: row.strategy,
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    strategy: String(row.strategy) as StorageEntitlementRecord['strategy'],
     quotaBytes,
     usedBytes,
     remainingBytes,
@@ -130,52 +130,52 @@ function mapEntitlement(row: Record<string, any>): StorageEntitlementRecord {
     retentionDays: Number(row.retention_days),
     enforceChecksum: Boolean(row.enforce_checksum),
     enforceMalwareScan: Boolean(row.enforce_malware_scan),
-    allowedConsumerModules: Array.isArray(row.allowed_consumer_modules) ? row.allowed_consumer_modules : [],
-    status: row.status,
-    decommissionApprovedBy: row.decommission_approved_by ?? null,
-    decommissionApprovedAt: row.decommission_approved_at ? new Date(row.decommission_approved_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    allowedConsumerModules: Array.isArray(row.allowed_consumer_modules) ? (row.allowed_consumer_modules as StorageEntitlementRecord['allowedConsumerModules']) : [],
+    status: String(row.status) as StorageEntitlementRecord['status'],
+    decommissionApprovedBy: row.decommission_approved_by != null ? String(row.decommission_approved_by) : null,
+    decommissionApprovedAt: row.decommission_approved_at ? new Date(String(row.decommission_approved_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapAllocation(row: Record<string, any>): StorageAllocationRecord {
+function mapAllocation(row: Record<string, unknown>): StorageAllocationRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    provider: row.provider,
-    bucketOrFolderIdentifier: row.bucket_or_folder_identifier,
-    namespacePrefix: row.namespace_prefix,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    provider: String(row.provider) as StorageAllocationRecord['provider'],
+    bucketOrFolderIdentifier: String(row.bucket_or_folder_identifier),
+    namespacePrefix: String(row.namespace_prefix),
     hasEncryptedCredentials: typeof row.credential_envelope === 'string' && row.credential_envelope.startsWith('v1.'),
     credentialVersion: Number(row.credential_version),
-    encryptionAlgorithm: row.encryption_algorithm,
-    status: row.status,
-    verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
-    lastBackupVerifiedAt: row.last_backup_verified_at ? new Date(row.last_backup_verified_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    encryptionAlgorithm: String(row.encryption_algorithm),
+    status: String(row.status) as StorageAllocationRecord['status'],
+    verifiedAt: row.verified_at ? new Date(String(row.verified_at)).toISOString() : null,
+    lastBackupVerifiedAt: row.last_backup_verified_at ? new Date(String(row.last_backup_verified_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapObject(row: Record<string, any>): StorageObjectRecord {
+function mapObject(row: Record<string, unknown>): StorageObjectRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    allocationId: row.allocation_id,
-    consumerModule: row.consumer_module,
-    objectKey: row.object_key,
-    fileName: row.file_name,
-    mimeType: row.mime_type,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    allocationId: String(row.allocation_id),
+    consumerModule: String(row.consumer_module) as StorageObjectRecord['consumerModule'],
+    objectKey: String(row.object_key),
+    fileName: String(row.file_name),
+    mimeType: String(row.mime_type),
     sizeBytes: Number(row.size_bytes),
-    sha256Hex: row.sha256_hex,
+    sha256Hex: String(row.sha256_hex),
     versionNumber: Number(row.version_number),
-    malwareScanStatus: row.malware_scan_status,
-    malwareScannedAt: row.malware_scanned_at ? new Date(row.malware_scanned_at).toISOString() : null,
-    status: row.status,
-    uploadedBy: row.uploaded_by ?? null,
-    createdAt: new Date(row.created_at).toISOString()
+    malwareScanStatus: String(row.malware_scan_status) as StorageObjectRecord['malwareScanStatus'],
+    malwareScannedAt: row.malware_scanned_at ? new Date(String(row.malware_scanned_at)).toISOString() : null,
+    status: String(row.status) as StorageObjectRecord['status'],
+    uploadedBy: row.uploaded_by != null ? String(row.uploaded_by) : null,
+    createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 

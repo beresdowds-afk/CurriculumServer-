@@ -222,13 +222,14 @@ export function resolveApplicationInstanceIdFromRequest(req: Request): string {
   const queryVal = typeof req.query.applicationInstanceId === 'string'
     ? req.query.applicationInstanceId.trim()
     : '';
-  const bodyVal = req.body && typeof req.body === 'object' && typeof (req.body as any).applicationInstanceId === 'string'
-    ? (req.body as any).applicationInstanceId.trim()
+  const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  const bodyVal = rawBody && typeof rawBody.applicationInstanceId === 'string'
+    ? rawBody.applicationInstanceId.trim()
     : '';
   return headerVal || queryVal || bodyVal || '';
 }
 
-function mapStateRow(row: Record<string, any>): InstanceFeatureRecord {
+function mapStateRow(row: Record<string, unknown>): InstanceFeatureRecord {
   return {
     tenantId: String(row.tenant_id),
     applicationInstanceId: String(row.application_instance_id),
@@ -246,10 +247,10 @@ function mapStateRow(row: Record<string, any>): InstanceFeatureRecord {
     degradedReason: row.degraded_reason ? String(row.degraded_reason) : null,
     suspendedReason: row.suspended_reason ? String(row.suspended_reason) : null,
     retentionPolicyOnDisable: (row.retention_policy_on_disable || 'preserve_tenant_data_read_locked') as InstanceFeatureRecord['retentionPolicyOnDisable'],
-    installedAt: row.installed_at ? new Date(row.installed_at).toISOString() : null,
-    configuredAt: row.configured_at ? new Date(row.configured_at).toISOString() : null,
-    activatedAt: row.activated_at ? new Date(row.activated_at).toISOString() : null,
-    updatedAt: new Date(row.updated_at || Date.now()).toISOString()
+    installedAt: row.installed_at ? new Date(String(row.installed_at)).toISOString() : null,
+    configuredAt: row.configured_at ? new Date(String(row.configured_at)).toISOString() : null,
+    activatedAt: row.activated_at ? new Date(String(row.activated_at)).toISOString() : null,
+    updatedAt: new Date(row.updated_at ? String(row.updated_at) : Date.now()).toISOString()
   };
 }
 
@@ -269,7 +270,7 @@ export class FeatureLifecycleService {
         400
       );
     }
-    const res = await client.query<Record<string, any>>(
+    const res = await client.query<Record<string, unknown>>(
       `SELECT * FROM production.instance_feature_states
        WHERE tenant_id = $1 AND application_instance_id = $2 AND feature_id = $3`,
       [tenantId, applicationInstanceId, featureId]
@@ -300,7 +301,7 @@ export class FeatureLifecycleService {
     applicationInstanceId: string
   ): Promise<InstanceFeatureRecord[]> {
     const run = async (client: DatabaseClient) => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.instance_feature_states
          WHERE tenant_id = $1 AND application_instance_id = $2
          ORDER BY feature_id ASC`,
@@ -319,7 +320,7 @@ export class FeatureLifecycleService {
     featureId?: ReusableFeatureId
   ): Promise<InstanceFeatureTransitionEvent[]> {
     return withTenantTransaction(this.pool, principal, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.instance_feature_events
          WHERE tenant_id = $1 AND application_instance_id = $2
            AND ($3::text IS NULL OR feature_id = $3)
@@ -337,7 +338,7 @@ export class FeatureLifecycleService {
         actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
         reason: row.reason ? String(row.reason) : null,
         metadata: (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<string, unknown>,
-        createdAt: new Date(row.created_at).toISOString()
+        createdAt: new Date(String(row.created_at)).toISOString()
       }));
     });
   }
@@ -371,7 +372,7 @@ export class FeatureLifecycleService {
       : principal.tenantId;
 
     const runTx = async (client: DatabaseClient): Promise<InstanceFeatureRecord> => {
-      const existingRes = await client.query<Record<string, any>>(
+      const existingRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.instance_feature_states
          WHERE tenant_id = $1 AND application_instance_id = $2 AND feature_id = $3
          FOR UPDATE`,
@@ -486,7 +487,7 @@ export class FeatureLifecycleService {
         `auth:${readiness.authorizationVerified}`
       ];
 
-      const upsertRes = await client.query<Record<string, any>>(
+      const upsertRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.instance_feature_states (
            tenant_id, application_instance_id, feature_id, school_id,
            template_id, template_version, lifecycle_state, entitled, enabled,

@@ -751,7 +751,7 @@ export function loadCheckpointsFromDirectory(directory: string): {
         continue;
       }
       checkpoints.push(parsed);
-    } catch (err: any) {
+    } catch (err: unknown) {
       failures.push({
         source: filename,
         reason: `Unparseable checkpoint JSON (possible interrupted write or corruption): ${err instanceof Error ? err.message : String(err)}`

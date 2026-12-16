@@ -10,17 +10,11 @@ import {
   KeyRound,
   ArrowRight,
   CheckCircle2,
-  Building2,
-  Sparkles,
   GraduationCap,
   BarChart3,
-  Globe,
   ChevronDown,
   ChevronUp,
-  FileCode,
-  Terminal,
   HardDrive,
-  Users,
   ExternalLink,
   Laptop,
   RefreshCw,
@@ -100,10 +94,10 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
     try {
       const response = await commercialBillingClient.getActiveCatalog();
       setPublishedCatalog(response.catalog);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPublishedCatalog(null);
       setPricingLoadError(
-        err?.message || 'Published commercial pricing could not be reached. Request a verified quotation below.'
+        (err instanceof Error ? err.message : String(err)) || 'Published commercial pricing could not be reached. Request a verified quotation below.'
       );
     } finally {
       setIsLoadingPricing(false);

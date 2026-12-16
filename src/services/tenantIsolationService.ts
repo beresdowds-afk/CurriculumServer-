@@ -1,4 +1,4 @@
-import { TenantSchoolApp, OptionalFeatureKey, FeatureEntitlementState } from '../types';
+import { TenantSchoolApp, OptionalFeatureKey } from '../types';
 
 export interface TenantStoragePathInfo {
   tenantId: string;

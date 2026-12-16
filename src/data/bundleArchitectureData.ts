@@ -1,8 +1,7 @@
-import { 
-  CurriculumFlowBundle, 
-  CurriculumFlowBundleKey, 
-  CurriculumFlowBundleFeature,
-  BundleUpgradeRequest 
+import {
+  CurriculumFlowBundle,
+  CurriculumFlowBundleKey,
+  BundleUpgradeRequest
 } from '../types';
 import {
   CANONICAL_FEATURE_SUITES,

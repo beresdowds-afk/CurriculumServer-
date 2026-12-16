@@ -36,9 +36,9 @@ async function main() {
 
   // Seed optional policy overrides identically across replicas
   if (process.env.POLICY_OVERRIDES_JSON) {
-    const overrides = JSON.parse(process.env.POLICY_OVERRIDES_JSON) as Array<Record<string, unknown>>;
+    const overrides = JSON.parse(process.env.POLICY_OVERRIDES_JSON) as Array<Parameters<typeof manager.policyEngine.createOrVersionPolicy>[0]>;
     for (const policy of overrides) {
-      await manager.policyEngine.createOrVersionPolicy(policy as any);
+      await manager.policyEngine.createOrVersionPolicy(policy);
     }
   }
 

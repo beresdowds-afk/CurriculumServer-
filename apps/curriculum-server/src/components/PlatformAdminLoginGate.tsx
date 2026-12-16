@@ -137,11 +137,12 @@ export const PlatformAdminLoginGate: React.FC<PlatformAdminLoginGateProps> = ({
         return;
       }
       setCustomError('Backend did not return a Google authorization URL.');
-    } catch (err: any) {
-      if (err?.code && ERROR_MESSAGES[err.code]) {
-        setErrorCode(err.code);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string; error?: string; message?: string };
+      if (errObj?.code && ERROR_MESSAGES[errObj.code]) {
+        setErrorCode(errObj.code);
       } else {
-        setCustomError(err?.error || err?.message || 'Unable to start Google Single Sign-On.');
+        setCustomError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to start Google Single Sign-On.');
       }
     } finally {
       setIsStartingGoogle(false);
@@ -178,8 +179,9 @@ export const PlatformAdminLoginGate: React.FC<PlatformAdminLoginGateProps> = ({
         },
         controlPlaneToken: res.token
       });
-    } catch (err: any) {
-      setCustomError(err?.error || err?.message || 'Recovery sign-in was rejected by the backend.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setCustomError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Recovery sign-in was rejected by the backend.');
     } finally {
       setIsSubmittingRecovery(false);
     }

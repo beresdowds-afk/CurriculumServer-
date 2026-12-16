@@ -629,7 +629,7 @@ export class CmagDeliveryEngine {
       });
 
       const recipientRef = envelope.recipientRef
-        || createHash('sha256').update(String((envelope.request as any).to || '')).digest('hex').slice(0, 16);
+        || createHash('sha256').update(String((envelope.request as { to?: unknown }).to || '')).digest('hex').slice(0, 16);
 
       await client.query(
         `INSERT INTO control_plane.cmag_platform_outbox (
@@ -735,7 +735,7 @@ export class CmagDeliveryEngine {
       });
 
       const recipientRef = envelope.recipientRef
-        || createHash('sha256').update(String((envelope.request as any).to || '')).digest('hex').slice(0, 16);
+        || createHash('sha256').update(String((envelope.request as { to?: unknown }).to || '')).digest('hex').slice(0, 16);
 
       await client.query(
         `INSERT INTO production.notification_outbox (
@@ -927,8 +927,8 @@ export class CmagDeliveryEngine {
 
       const transport = this.registry.getTransport();
       const outcome = channel === 'sms'
-        ? await adapter.sendSms({ ...(payload.request as any), idempotencyKey }, cfg, transport)
-        : await adapter.sendWhatsApp({ ...(payload.request as any), idempotencyKey }, cfg, transport);
+        ? await adapter.sendSms({ ...(payload.request as Parameters<typeof adapter.sendSms>[0]), idempotencyKey }, cfg, transport)
+        : await adapter.sendWhatsApp({ ...(payload.request as Parameters<typeof adapter.sendWhatsApp>[0]), idempotencyKey }, cfg, transport);
 
       if (outcome.accepted) {
         return {
@@ -1295,11 +1295,12 @@ export class CmagDeliveryEngine {
       }
 
       if ((claimed.row.channel as string) === 'web_push') {
+        const pushReq = payload.request as { subscriptionId?: string; message?: string };
         const legacyRes = await withControlPlaneTransaction(this.pool, workerPrincipal, async client => {
           const subRes = await client.query<{ encrypted_subscription: string }>(
             `SELECT encrypted_subscription FROM production.notification_subscriptions
              WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
-            [tenantId, (payload.request as any).subscriptionId]
+            [tenantId, pushReq.subscriptionId]
           );
           return subRes.rows[0]?.encrypted_subscription ?? null;
         });
@@ -1313,7 +1314,7 @@ export class CmagDeliveryEngine {
           const res = await this.registry.getEmailFallback().send({
             channel: 'web_push',
             subscription: subObj.data,
-            message: (payload.request as any).message
+            message: pushReq.message || ''
           });
           result = {
             usedProviderId: 'web_push',

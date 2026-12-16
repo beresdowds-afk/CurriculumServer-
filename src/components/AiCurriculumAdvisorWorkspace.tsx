@@ -17,8 +17,8 @@ export const AiCurriculumAdvisorWorkspace: React.FC<AiCurriculumAdvisorWorkspace
   const { record: featureRecord, loading: featureLoading, error: featureError } =
     useInstanceFeatureRecord(instanceId, 'ai_curriculum_advisor');
 
-  const [config, setConfig] = useState<Record<string, any> | null>(null);
-  const [usage, setUsage] = useState<Record<string, any> | null>(null);
+  const [config, setConfig] = useState<Record<string, unknown> | null>(null);
+  const [usage, setUsage] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -194,7 +194,7 @@ export const AiCurriculumAdvisorWorkspace: React.FC<AiCurriculumAdvisorWorkspace
               <span className="text-slate-400">Task Type</span>
               <select
                 value={taskType}
-                onChange={e => setTaskType(e.target.value as any)}
+                onChange={e => setTaskType(e.target.value as typeof taskType)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
               >
                 <option value="lesson_note">Lesson Note Draft</option>

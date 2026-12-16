@@ -1,33 +1,23 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  SubjectCurriculum, 
-  CurriculumTopic, 
-  CurriculumTheme, 
-  Term, 
+import {
+  SubjectCurriculum,
+  CurriculumTopic,
+  Term,
   ClassGrade,
-  UserProfile 
+  UserProfile
 } from '../../types';
 import { NERDC_SUBJECTS_DATABASE } from '../../data/nerdcDatabase';
-import { 
-  X, 
-  BookOpen, 
-  Download, 
-  Printer, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  FileText, 
-  Sparkles, 
-  Layers, 
-  Award, 
-  Calendar, 
-  Clock, 
-  ExternalLink,
-  ChevronDown,
-  ChevronRight,
+import {
+  X,
+  BookOpen,
+  Download,
+  Printer,
+  Search,
+  CheckCircle2,
+  Sparkles,
+  Layers,
+  Award,
   ShieldCheck,
-  Tag,
-  Share2,
   FileCheck2
 } from 'lucide-react';
 
@@ -42,7 +32,7 @@ interface TeacherCurriculumViewerModalProps {
 export const TeacherCurriculumViewerModal: React.FC<TeacherCurriculumViewerModalProps> = ({
   isOpen,
   onClose,
-  currentUser,
+  currentUser: _currentUser,
   assignedSubjectNames = [],
   onOpenLessonPlanWithTopic
 }) => {
@@ -61,7 +51,7 @@ export const TeacherCurriculumViewerModal: React.FC<TeacherCurriculumViewerModal
   const [selectedTerm, setSelectedTerm] = useState<Term | 'all'>('all');
   const [selectedGrade, setSelectedGrade] = useState<ClassGrade | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [expandedThemeId, setExpandedThemeId] = useState<string | null>(null);
+  const [_expandedThemeId, _setExpandedThemeId] = useState<string | null>(null);
   const [expandedTopicId, setExpandedTopicId] = useState<string | null>(null);
   const [activeViewMode, setActiveViewMode] = useState<'scheme' | 'objectives' | 'textbooks' | 'gazette_updates'>('scheme');
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
@@ -412,7 +402,7 @@ export const TeacherCurriculumViewerModal: React.FC<TeacherCurriculumViewerModal
                   <div>
                     <select
                       value={selectedTerm}
-                      onChange={(e) => setSelectedTerm(e.target.value as any)}
+                      onChange={(e) => setSelectedTerm(e.target.value as typeof selectedTerm)}
                       className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:ring-2 focus:ring-emerald-500 text-xs"
                     >
                       <option value="all">All Terms (Term 1, 2, 3)</option>
@@ -425,7 +415,7 @@ export const TeacherCurriculumViewerModal: React.FC<TeacherCurriculumViewerModal
                   <div>
                     <select
                       value={selectedGrade}
-                      onChange={(e) => setSelectedGrade(e.target.value as any)}
+                      onChange={(e) => setSelectedGrade(e.target.value as typeof selectedGrade)}
                       className="w-full bg-slate-800 text-slate-200 py-2 px-3 rounded-xl border border-slate-700 focus:ring-2 focus:ring-emerald-500 text-xs"
                     >
                       <option value="all">All Target Grades</option>

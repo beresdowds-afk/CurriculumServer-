@@ -1,41 +1,31 @@
 import React, { useState } from 'react';
-import { 
-  UserProfile, 
-  SecureExaminationPaper, 
+import {
+  UserProfile,
+  SecureExaminationPaper,
   SecureMarkingScheme,
-  ClassGrade,
-  SubjectCurriculum
+  ClassGrade
 } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { generateExamPdf, ExamPdfOptions } from '../services/examPdfGenerator';
 import { schoolAssessmentApiClient } from '../services/schoolAssessmentApiClient';
 import { unifiedApiClient } from '../services/unifiedApiClient';
-import { 
-  FileText, 
-  Download, 
-  Printer, 
-  Sparkles, 
-  Layers, 
-  Eye, 
-  Lock, 
-  Unlock, 
-  ShieldCheck, 
-  CheckCircle2, 
-  Copy, 
-  Check, 
-  QrCode, 
-  RefreshCw, 
-  Settings2, 
-  BookOpen, 
-  HelpCircle,
-  Clock,
+import {
+  FileText,
+  Download,
+  Printer,
+  Sparkles,
+  Layers,
+  Lock,
+  CheckCircle2,
+  Copy,
+  Check,
+  QrCode,
+  RefreshCw,
   Award,
-  Hash,
   AlertCircle,
   ShieldAlert,
   Upload,
-  GraduationCap,
-  Building2
+  GraduationCap
 } from 'lucide-react';
 
 interface PaperExamGeneratorKioskProps {
@@ -133,12 +123,12 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
               questionNumber: k.questionNumber,
               correctOption: k.correctAnswer,
               explanation: k.explanation
-            })) as any,
+            })) as unknown as SecureMarkingScheme['sectionARubric'],
             sectionBRubric: schemeResp.markingSchemes.map(m => ({
               questionNumber: m.questionNumber,
               totalMarks: m.totalMarks,
               steps: m.stepBreakdown
-            })) as any
+            })) as unknown as SecureMarkingScheme['sectionBRubric']
           };
         } else {
           // Official student paper printing strictly fetches the published immutable snapshot (never mutable drafts, zero answer keys)
@@ -161,7 +151,7 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
             title: printable.examinationIdentity.title,
             subjectName: printable.examinationIdentity.subjectReferenceId,
             classGrade: printable.examinationIdentity.classGradeName as ClassGrade,
-            term: printable.examinationIdentity.term as any,
+            term: printable.examinationIdentity.term as SecureExaminationPaper['term'],
             academicSession: printable.examinationIdentity.academicSession,
             durationMinutes: printable.examinationIdentity.durationMinutes,
             totalMarks: printable.examinationIdentity.totalMarks,
@@ -216,10 +206,11 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
       doc.save(filename);
       setDownloadSuccess(`Verified immutable snapshot PDF generated and audited: ${filename}`);
       setTimeout(() => setDownloadSuccess(null), 5000);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
       setPrintError(
-        err?.error ||
-          err?.message ||
+        errObj?.error ||
+          (err instanceof Error ? err.message : errObj.message) ||
           'Official exam printing requires an approved, published immutable snapshot.'
       );
     }
@@ -254,7 +245,7 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
         generationHash: response.exam.generationHash,
         subjectName: response.exam.subjectReferenceId,
         classGrade: response.exam.classGradeName as ClassGrade,
-        term: response.exam.term as any,
+        term: response.exam.term as SecureExaminationPaper['term'],
         academicSession: response.exam.academicSession,
         title: response.exam.title,
         durationMinutes: response.exam.durationMinutes,
@@ -317,16 +308,17 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
           `Grounded in approved textbook: ${response.textbookGrounding.textbookTitle}`,
           'Approve all constituent questions and publish an immutable snapshot before official printing.'
         ],
-        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as any,
-        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as any
+        sectionARubric: response.markingScheme.filter(m => m.section.includes('Section A')) as unknown as SecureMarkingScheme['sectionARubric'],
+        sectionBRubric: response.markingScheme.filter(m => !m.section.includes('Section A')) as unknown as SecureMarkingScheme['sectionBRubric']
       };
 
       if (onAddExam) onAddExam(newExam, newScheme);
       setSelectedExamId(newExam.id);
       setDownloadSuccess('Exam draft generated in PostgreSQL (pending_review). Approve questions and publish snapshot before official printing.');
       setTimeout(() => setDownloadSuccess(null), 5000);
-    } catch (err: any) {
-      setPrintError(err?.error || err?.message || 'Failed to generate examination draft via backend.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setPrintError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to generate examination draft via backend.');
     } finally {
       setIsCompiling(false);
     }
@@ -924,18 +916,18 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
                   </div>
 
                   <div className="space-y-4">
-                    {activeExam?.sectionA?.questions?.map((q: any, idx: number) => (
+                    {activeExam?.sectionA?.questions?.map((q, idx) => (
                       <div key={idx} className="space-y-1.5 pb-2 border-b border-slate-200">
                         <div className="flex items-start gap-2">
                           <span className="font-black text-slate-950 min-w-[20px]">{idx + 1}.</span>
-                          <p className="font-semibold text-slate-900 leading-relaxed">{q.prompt}</p>
+                          <p className="font-semibold text-slate-900 leading-relaxed">{q.prompt || q.questionText}</p>
                         </div>
 
                         {q.options && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-6 pt-1">
-                            {q.options.map((opt: string, optIdx: number) => (
+                            {q.options.map((opt, optIdx) => (
                               <div key={optIdx} className="p-1.5 rounded bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-800">
-                                {opt}
+                                {typeof opt === 'string' ? opt : `${opt.key ?? opt.label ?? ''}. ${opt.text ?? ''}`}
                               </div>
                             ))}
                           </div>
@@ -946,19 +938,19 @@ export const PaperExamGeneratorKiosk: React.FC<PaperExamGeneratorKioskProps> = (
                 </div>
 
                 {/* Section B: Theory */}
-                {activeExam?.sectionB?.questions?.length > 0 && (
+                {(activeExam?.sectionB?.questions?.length ?? 0) > 0 && (
                   <div className="space-y-4 pt-4">
                     <div className="bg-slate-900 text-white p-2.5 rounded-md flex items-center justify-between">
                       <span className="font-black text-xs uppercase tracking-wider">
-                        {activeExam.sectionB.title || 'SECTION B: STRUCTURED THEORY & ESSAY'}
+                        {activeExam.sectionB?.title || 'SECTION B: STRUCTURED THEORY & ESSAY'}
                       </span>
                       <span className="font-mono text-xs font-bold bg-slate-800 px-2 py-0.5 rounded">
-                        {activeExam.sectionB.marks || 60} MARKS
+                        {activeExam.sectionB?.marks || 60} MARKS
                       </span>
                     </div>
 
                     <div className="space-y-6">
-                      {activeExam.sectionB.questions.map((q: any, idx: number) => (
+                      {(activeExam.sectionB?.questions ?? []).map((q, idx: number) => (
                         <div key={idx} className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
                           <div className="flex items-start justify-between gap-4">
                             <span className="font-black text-slate-950 text-xs">QUESTION {idx + 1}</span>

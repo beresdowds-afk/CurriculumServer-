@@ -111,8 +111,8 @@ export interface CurriculumChangeRecord {
   category: ChangeCategory;
   itemPath: string;
   itemTitle: string;
-  previousValue: any;
-  newValue: any;
+  previousValue: unknown;
+  newValue: unknown;
   sourceEvidence: {
     documentId: string;
     sectionReference?: string;
@@ -235,5 +235,5 @@ export interface DurableCurriculumSyncJob {
   failureReason?: string;
   resultSummary?: string;
   actor: string;
-  resumableState?: Record<string, any>;
+  resumableState?: Record<string, unknown>;
 }

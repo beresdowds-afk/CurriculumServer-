@@ -199,8 +199,8 @@ export class CentralTextbookGenerationService {
         input.subjectIdOrCode,
         { versionId: input.curriculumVersionId, classGrade: input.classGrade }
       );
-    } catch (err: any) {
-      throw new CentralTextbookError('VALIDATION_ERROR', err?.message || 'Approved/published curriculum validation failed.');
+    } catch (err: unknown) {
+      throw new CentralTextbookError('VALIDATION_ERROR', (err instanceof Error ? err.message : String(err)) || 'Approved/published curriculum validation failed.');
     }
 
     const { subject, grade: gradeRecord, topicsForGrade, competencies } = curriculumPayload;
@@ -302,8 +302,8 @@ export class CentralTextbookGenerationService {
           classGrade: input.classGrade
         }
       );
-    } catch (err: any) {
-      throw new CentralTextbookError('VALIDATION_ERROR', err?.message || 'Approved/published curriculum validation failed.');
+    } catch (err: unknown) {
+      throw new CentralTextbookError('VALIDATION_ERROR', (err instanceof Error ? err.message : String(err)) || 'Approved/published curriculum validation failed.');
     }
 
     const { subject, grade: gradeRecord, competencies } = curriculumPayload;
@@ -416,7 +416,7 @@ export class CentralTextbookGenerationService {
         }
         outline = candidate;
         break;
-      } catch (err: any) {
+      } catch (err: unknown) {
         lastErr = err instanceof Error ? err : new Error(String(err));
         await this.textbookRepo.updateGenerationJob(actor, job.id, {
           status: attempt < maxAttempts ? 'paused_for_recovery' : 'failed',
@@ -666,7 +666,7 @@ export class CentralTextbookGenerationService {
         }
         generated = res;
         break;
-      } catch (err: any) {
+      } catch (err: unknown) {
         lastErr = err instanceof Error ? err : new Error(String(err));
         await this.textbookRepo.updateGenerationJob(actor, job.id, {
           status: attempt < job.maxAttempts ? 'paused_for_recovery' : 'failed',

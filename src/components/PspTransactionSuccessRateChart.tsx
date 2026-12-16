@@ -9,20 +9,7 @@ import {
   Legend, 
   CartesianGrid 
 } from 'recharts';
-import { 
-  TrendingUp, 
-  CheckCircle2, 
-  AlertTriangle, 
-  ShieldCheck, 
-  Clock, 
-  DollarSign, 
-  Layers, 
-  Sliders, 
-  ArrowUpRight, 
-  CreditCard,
-  Zap,
-  Activity
-} from 'lucide-react';
+import { TrendingUp, CheckCircle2 } from 'lucide-react';
 
 export type BillingModelCategoryFilter = 'all' | 'monthly' | 'yearly' | 'lease_to_own';
 
@@ -131,22 +118,26 @@ const HISTORICAL_PSP_METRICS: SuccessRateDataPoint[] = [
 
 export const PspTransactionSuccessRateChart: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<BillingModelCategoryFilter>('all');
-  const [hoveredData, setHoveredData] = useState<SuccessRateDataPoint | null>(null);
+  const [_hoveredData, _setHoveredData] = useState<SuccessRateDataPoint | null>(null);
 
   // Custom tooltip
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload, label }: {
+    active?: boolean;
+    payload?: Array<{ color?: string; name?: string; value?: number }>;
+    label?: string | number;
+  }) => {
     if (active && payload && payload.length) {
       return (
         <div className="bg-slate-950/95 border border-slate-800 p-4 rounded-xl shadow-2xl text-xs space-y-2 backdrop-blur-md">
           <p className="font-bold text-slate-100 border-b border-slate-800 pb-1.5">{label}</p>
           <div className="space-y-1 font-mono">
-            {payload.map((entry: any, index: number) => (
+            {payload.map((entry, index) => (
               <div key={`item-${index}`} className="flex items-center justify-between gap-4">
                 <span className="flex items-center gap-1.5" style={{ color: entry.color }}>
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
                   <span>{entry.name}:</span>
                 </span>
-                <span className="font-bold text-slate-100">{entry.value.toFixed(1)}%</span>
+                <span className="font-bold text-slate-100">{Number(entry.value ?? 0).toFixed(1)}%</span>
               </div>
             ))}
           </div>

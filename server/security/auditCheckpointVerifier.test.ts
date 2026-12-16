@@ -58,7 +58,7 @@ interface StoredEvent {
   correlation_id: string;
   ip_address: string;
   device_metadata: string;
-  redacted_metadata: Record<string, any>;
+  redacted_metadata: Record<string, unknown>;
   previous_entry_hash: string;
   entry_hash: string;
   signature: string;
@@ -131,7 +131,7 @@ class CheckpointTestAuditPool implements DatabasePool {
     state: SnapshotState,
     sql: string,
     params: unknown[] = []
-  ): Promise<QueryResult<any>> {
+  ): Promise<QueryResult<Record<string, unknown>>> {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
     if (this.failNextQueryMatching && this.failNextQueryMatching.pattern.test(normalized)) {
@@ -309,7 +309,7 @@ class CheckpointTestAuditPool implements DatabasePool {
     };
   }
 
-  public on(_event: string, _listener: (...args: any[]) => void): this {
+  public on(_event: 'error', _listener: (error: Error) => void): this {
     return this;
   }
 

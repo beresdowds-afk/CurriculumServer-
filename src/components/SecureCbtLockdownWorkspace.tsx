@@ -19,9 +19,47 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
   const { record: featureRecord, loading: featureLoading, error: featureError } =
     useInstanceFeatureRecord(instanceId, 'secure_cbt_lockdown');
 
+  interface CbtExamDto {
+    id: string;
+    title: string;
+    subject_name?: string;
+    duration_minutes?: number;
+    pass_mark?: number;
+    status: string;
+    [k: string]: unknown;
+  }
+  interface CbtInvigilatorSessionDto {
+    id: string;
+    student_id: string;
+    violation_count: number;
+    status: string;
+    [k: string]: unknown;
+  }
+  interface CbtQuestionDto {
+    id: string;
+    prompt: string;
+    marks: number;
+    options?: string[];
+    [k: string]: unknown;
+  }
+  interface CbtActiveSessionDto {
+    sessionId: string;
+    sessionToken?: string;
+    serverDeadlineAt?: string;
+    kioskModeAttested?: string;
+    questions?: CbtQuestionDto[];
+    [k: string]: unknown;
+  }
+  interface CbtSubmissionResultDto {
+    receiptHash?: string;
+    objectiveScore?: number;
+    totalScore?: number;
+    [k: string]: unknown;
+  }
+
   const [subTab, setSubTab] = useState<'candidate' | 'authoring' | 'invigilator' | 'marking'>('candidate');
-  const [exams, setExams] = useState<Record<string, any>[]>([]);
-  const [invigilatorSessions, setInvigilatorSessions] = useState<Record<string, any>[]>([]);
+  const [exams, setExams] = useState<CbtExamDto[]>([]);
+  const [invigilatorSessions, setInvigilatorSessions] = useState<CbtInvigilatorSessionDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -34,23 +72,24 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
   // Candidate session
   const [selectedExamId, setSelectedExamId] = useState('');
   const [studentId, setStudentId] = useState(defaultStudentId);
-  const [activeSession, setActiveSession] = useState<Record<string, any> | null>(null);
+  const [activeSession, setActiveSession] = useState<CbtActiveSessionDto | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
-  const [submissionResult, setSubmissionResult] = useState<Record<string, any> | null>(null);
+  const [submissionResult, setSubmissionResult] = useState<CbtSubmissionResultDto | null>(null);
   const [incidentLog, setIncidentLog] = useState<string[]>([]);
 
   const loadData = useCallback(async () => {
     if (!instanceId) return;
     try {
       const res = await reusableFeaturesClient.cbt.listExams(instanceId);
-      setExams(res.exams || []);
-      if (!selectedExamId && res.exams?.length > 0) {
-        setSelectedExamId(String(res.exams[0].id));
+      const loadedExams = (res.exams || []) as CbtExamDto[];
+      setExams(loadedExams);
+      if (!selectedExamId && loadedExams.length > 0) {
+        setSelectedExamId(String(loadedExams[0].id));
       }
       if (['principal', 'exam_officer', 'invigilator', 'super_admin', 'tenant_admin'].includes(userRole)) {
         const invRes = await reusableFeaturesClient.cbt.listInvigilatorSessions(instanceId).catch(() => ({ sessions: [] }));
-        setInvigilatorSessions(invRes.sessions || []);
+        setInvigilatorSessions((invRes.sessions || []) as CbtInvigilatorSessionDto[]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load CBT exam catalog.');
@@ -64,8 +103,9 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
   // Server-deadline synchronized timer
   useEffect(() => {
     if (!activeSession?.serverDeadlineAt || submissionResult) return;
+    const deadline = activeSession.serverDeadlineAt;
     const updateClock = () => {
-      const diff = Math.max(0, Math.floor((new Date(activeSession.serverDeadlineAt).getTime() - Date.now()) / 1000));
+      const diff = Math.max(0, Math.floor((new Date(deadline).getTime() - Date.now()) / 1000));
       setSecondsLeft(diff);
     };
     updateClock();
@@ -168,7 +208,7 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
         deviceFingerprint: fingerprint,
         kioskModeAttested: document.fullscreenElement ? 'managed_kiosk_attested' : 'standard_browser'
       });
-      setActiveSession(session);
+      setActiveSession(session as CbtActiveSessionDto);
       setNotice('Server-timed CBT session locked to this device.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start CBT candidate session.');
@@ -197,7 +237,7 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
         idempotencyKey: `cbt-submit-${activeSession.sessionId}`,
         submissionMode: 'candidate_submit'
       });
-      setSubmissionResult(res);
+      setSubmissionResult(res as CbtSubmissionResultDto);
       setNotice('Exam submitted with server-verified cryptographic seal.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Submission failed.');
@@ -267,7 +307,7 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
           <button
             key={tab.id}
             type="button"
-            onClick={() => setSubTab(tab.id as any)}
+            onClick={() => setSubTab(tab.id as typeof subTab)}
             className={`rounded-xl px-3.5 py-2 font-semibold transition-colors ${
               subTab === tab.id ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
             }`}
@@ -367,7 +407,7 @@ export const SecureCbtLockdownWorkspace: React.FC<SecureCbtLockdownWorkspaceProp
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {(activeSession.questions || []).map((q: any, idx: number) => (
+                  {(activeSession.questions || []).map((q, idx) => (
                     <div key={q.id} className="rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-2 text-xs">
                       <div className="font-semibold text-white">
                         Q{idx + 1}. {q.prompt} ({q.marks} marks)

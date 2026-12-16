@@ -179,7 +179,7 @@ function sanitizeAttachments(raw: unknown): LessonPlanAttachment[] {
   });
 }
 
-function mapLessonPlan(row: Record<string, any>): LessonPlanRecord {
+function mapLessonPlan(row: Record<string, unknown>): LessonPlanRecord {
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -217,7 +217,7 @@ function mapLessonPlan(row: Record<string, any>): LessonPlanRecord {
   };
 }
 
-function mapVersion(row: Record<string, any>): LessonPlanVersionRecord {
+function mapVersion(row: Record<string, unknown>): LessonPlanVersionRecord {
   return {
     id: String(row.id),
     lessonPlanId: String(row.lesson_plan_id),
@@ -233,7 +233,7 @@ function mapVersion(row: Record<string, any>): LessonPlanVersionRecord {
   };
 }
 
-function mapReviewEvent(row: Record<string, any>): LessonPlanReviewEventRecord {
+function mapReviewEvent(row: Record<string, unknown>): LessonPlanReviewEventRecord {
   return {
     id: String(row.id),
     lessonPlanId: String(row.lesson_plan_id),
@@ -396,7 +396,7 @@ export class LessonPlanningService {
     const allowSelfApproval = Boolean(input.allowSelfApproval) && actor.roles.some(r => SELF_APPROVAL_OVERRIDE_ROLES.has(r));
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
-      const inserted = await client.query<Record<string, any>>(
+      const inserted = await client.query<Record<string, unknown>>(
         `INSERT INTO production.lesson_note_records (
            tenant_id, application_instance_id, assignment_id, school_id,
            academic_session, term, class_id, class_grade_name, section,
@@ -496,7 +496,7 @@ export class LessonPlanningService {
         conditions.push(`term = $${values.length}`);
       }
 
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.lesson_note_records
          WHERE ${conditions.join(' AND ')}
          ORDER BY updated_at DESC`,
@@ -522,7 +522,7 @@ export class LessonPlanningService {
     }
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.lesson_note_records
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
         [actor.tenantId, applicationInstanceId, lessonPlanId]
@@ -535,13 +535,13 @@ export class LessonPlanningService {
         throw new LessonPlanningError('FORBIDDEN', 'You may only inspect your own lesson plans.', 403);
       }
       const [versionsRes, reviewsRes] = await Promise.all([
-        client.query<Record<string, any>>(
+        client.query<Record<string, unknown>>(
           `SELECT * FROM production.lesson_plan_versions
            WHERE tenant_id = $1 AND application_instance_id = $2 AND lesson_plan_id = $3
            ORDER BY version_number DESC`,
           [actor.tenantId, applicationInstanceId, lessonPlanId]
         ),
-        client.query<Record<string, any>>(
+        client.query<Record<string, unknown>>(
           `SELECT * FROM production.lesson_plan_review_events
            WHERE tenant_id = $1 AND application_instance_id = $2 AND lesson_plan_id = $3
            ORDER BY created_at DESC`,
@@ -576,7 +576,7 @@ export class LessonPlanningService {
     }
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
-      const currentRes = await client.query<Record<string, any>>(
+      const currentRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.lesson_note_records
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3 FOR UPDATE`,
         [actor.tenantId, applicationInstanceId, lessonPlanId]
@@ -606,7 +606,7 @@ export class LessonPlanningService {
       const nextAttachments = input.attachments !== undefined ? sanitizeAttachments(input.attachments) : current.attachments;
       const nextVersion = current.currentVersion + 1;
 
-      const updatedRes = await client.query<Record<string, any>>(
+      const updatedRes = await client.query<Record<string, unknown>>(
         `UPDATE production.lesson_note_records
          SET title = $4,
              topic_title = $5,
@@ -660,7 +660,7 @@ export class LessonPlanningService {
     }
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
-      const currentRes = await client.query<Record<string, any>>(
+      const currentRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.lesson_note_records
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3 FOR UPDATE`,
         [actor.tenantId, applicationInstanceId, lessonPlanId]
@@ -681,7 +681,7 @@ export class LessonPlanningService {
       }
 
       const action: 'submitted' | 'resubmitted' = current.approvalStatus === 'rejected' ? 'resubmitted' : 'submitted';
-      const updatedRes = await client.query<Record<string, any>>(
+      const updatedRes = await client.query<Record<string, unknown>>(
         `UPDATE production.lesson_note_records
          SET approval_status = 'submitted',
              submitted_at = now(),
@@ -752,7 +752,7 @@ export class LessonPlanningService {
     }
 
     return withTenantTransaction(this.pool, actor.tenant, async client => {
-      const currentRes = await client.query<Record<string, any>>(
+      const currentRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.lesson_note_records
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3 FOR UPDATE`,
         [actor.tenantId, applicationInstanceId, lessonPlanId]
@@ -783,7 +783,7 @@ export class LessonPlanningService {
 
       const nextStatus: LessonPlanApprovalStatus = input.decision === 'approve' ? 'approved' : 'rejected';
       const updatedRes = input.decision === 'approve'
-        ? await client.query<Record<string, any>>(
+        ? await client.query<Record<string, unknown>>(
             `UPDATE production.lesson_note_records
              SET approval_status = 'approved',
                  approved_at = now(),
@@ -796,7 +796,7 @@ export class LessonPlanningService {
              RETURNING *`,
             [actor.tenantId, applicationInstanceId, lessonPlanId, actor.userId]
           )
-        : await client.query<Record<string, any>>(
+        : await client.query<Record<string, unknown>>(
             `UPDATE production.lesson_note_records
              SET approval_status = 'rejected',
                  rejected_at = now(),

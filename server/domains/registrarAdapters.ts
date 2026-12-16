@@ -99,7 +99,10 @@ export class CloudflareRegistrarAdapter implements DomainRegistrarAdapter {
         signal: AbortSignal.timeout(10_000)
       }
     );
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as {
+      success?: boolean;
+      result?: { available?: boolean; premium?: boolean };
+    };
     if (!response.ok || body.success === false) {
       throw new RegistrarAdapterError('REGISTRAR_API_ERROR', 'Cloudflare domain availability lookup failed.', 502);
     }
@@ -141,7 +144,7 @@ export class CloudflareRegistrarAdapter implements DomainRegistrarAdapter {
         signal: AbortSignal.timeout(10_000)
       }
     );
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as { result?: { id?: string | number } };
     if (!response.ok || !body.result?.id) {
       throw new RegistrarAdapterError('REGISTRAR_API_ERROR', 'Cloudflare DNS record provisioning failed.', 502);
     }
@@ -293,7 +296,12 @@ export class GoogleCloudDomainsAdapter implements DomainRegistrarAdapter {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(10_000)
     });
-    const body = await response.json().catch(() => ({})) as Record<string, any>;
+    const body = await response.json().catch(() => ({})) as {
+      registerParameters?: {
+        availability?: string;
+        yearlyPrice?: { currencyCode?: string; units?: string | number };
+      };
+    };
     if (!response.ok || !body.registerParameters) {
       throw new RegistrarAdapterError('REGISTRAR_API_ERROR', 'Google Cloud Domains availability lookup failed.', 502);
     }

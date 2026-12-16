@@ -261,7 +261,15 @@ export class AttendanceDeviceManagementService {
       );
 
       const [capRes, countsRes] = await Promise.all([
-        client.query<any>(
+        client.query<{
+          application_instance_id: string | null;
+          status: string;
+          blocked_reason: string | null;
+          requested_configuration: Record<string, unknown> | null;
+          heartbeat_thresholds: { degradedSeconds?: number; offlineSeconds?: number } | null;
+          requested_at: Date | string | null;
+          activated_at: Date | string | null;
+        }>(
           `SELECT application_instance_id, status, blocked_reason, requested_configuration,
                   heartbeat_thresholds, requested_at, activated_at
            FROM attendance.school_capabilities
@@ -313,33 +321,39 @@ export class AttendanceDeviceManagementService {
   }
 
   private mapDeviceRow(
-    row: any,
+    row: Record<string, unknown>,
     credMap: Map<string, { credentialVersion: number; revokedAt: string | null }>
   ): SchoolAttendanceDeviceView {
-    const conn = evaluateConnectivity(row);
-    const cred = credMap.get(row.device_identity);
+    const conn = evaluateConnectivity({
+      last_heartbeat_at: (row.last_heartbeat_at as Date | string | null) ?? null,
+      degraded_threshold_seconds: row.degraded_threshold_seconds != null ? Number(row.degraded_threshold_seconds) : null,
+      offline_threshold_seconds: row.offline_threshold_seconds != null ? Number(row.offline_threshold_seconds) : null,
+      connectivity_status: row.connectivity_status ? String(row.connectivity_status) : null
+    });
+    const deviceIdentity = String(row.device_identity);
+    const cred = credMap.get(deviceIdentity);
     return {
-      id: row.id,
-      deviceIdentity: row.device_identity,
-      displayName: row.display_name || row.device_identity,
-      manufacturer: row.manufacturer ?? null,
-      model: row.model ?? null,
-      deviceType: row.device_type,
-      modalities: row.modalities ?? [],
-      approvedLocation: row.approved_location,
-      locationId: row.location_id ?? null,
-      schoolId: row.school_id,
-      applicationInstanceId: row.application_instance_id ?? null,
-      permittedPopulation: row.permitted_population,
-      allowedEventTypes: row.allowed_event_types ?? [],
-      status: row.status,
-      statusReason: row.status_reason ?? null,
-      firmwareVersion: row.firmware_version ?? null,
-      adapterId: row.adapter_id ?? null,
-      adapterVersion: row.adapter_version ?? null,
-      integrationStatus: row.adapter_verification_status ?? row.catalogue_verification_status ?? 'unverified',
-      lastHeartbeatAt: row.last_heartbeat_at ? new Date(row.last_heartbeat_at).toISOString() : null,
-      lastEventAt: row.last_event_at ? new Date(row.last_event_at).toISOString() : null,
+      id: String(row.id),
+      deviceIdentity,
+      displayName: String(row.display_name || deviceIdentity),
+      manufacturer: row.manufacturer ? String(row.manufacturer) : null,
+      model: row.model ? String(row.model) : null,
+      deviceType: String(row.device_type),
+      modalities: Array.isArray(row.modalities) ? row.modalities.map(String) : [],
+      approvedLocation: String(row.approved_location),
+      locationId: row.location_id ? String(row.location_id) : null,
+      schoolId: String(row.school_id),
+      applicationInstanceId: row.application_instance_id ? String(row.application_instance_id) : null,
+      permittedPopulation: String(row.permitted_population),
+      allowedEventTypes: Array.isArray(row.allowed_event_types) ? row.allowed_event_types.map(String) : [],
+      status: String(row.status),
+      statusReason: row.status_reason ? String(row.status_reason) : null,
+      firmwareVersion: row.firmware_version ? String(row.firmware_version) : null,
+      adapterId: row.adapter_id ? String(row.adapter_id) : null,
+      adapterVersion: row.adapter_version ? String(row.adapter_version) : null,
+      integrationStatus: String(row.adapter_verification_status ?? row.catalogue_verification_status ?? 'unverified'),
+      lastHeartbeatAt: row.last_heartbeat_at ? new Date(String(row.last_heartbeat_at)).toISOString() : null,
+      lastEventAt: row.last_event_at ? new Date(String(row.last_event_at)).toISOString() : null,
       lastSequenceNumber: row.last_sequence_number !== null && row.last_sequence_number !== undefined
         ? Number(row.last_sequence_number)
         : null,
@@ -348,12 +362,12 @@ export class AttendanceDeviceManagementService {
       credentialStatus: !cred ? 'not_issued' : cred.revokedAt ? 'revoked' : 'active',
       credentialVersion: cred?.credentialVersion ?? null,
       enrollmentAcknowledgedAt: row.enrollment_acknowledged_at
-        ? new Date(row.enrollment_acknowledged_at).toISOString()
+        ? new Date(String(row.enrollment_acknowledged_at)).toISOString()
         : null,
-      revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null,
-      decommissionedAt: row.decommissioned_at ? new Date(row.decommissioned_at).toISOString() : null,
-      createdAt: new Date(row.created_at).toISOString(),
-      updatedAt: new Date(row.updated_at).toISOString()
+      revokedAt: row.revoked_at ? new Date(String(row.revoked_at)).toISOString() : null,
+      decommissionedAt: row.decommissioned_at ? new Date(String(row.decommissioned_at)).toISOString() : null,
+      createdAt: new Date(String(row.created_at)).toISOString(),
+      updatedAt: new Date(String(row.updated_at)).toISOString()
     };
   }
 
@@ -506,7 +520,17 @@ export class AttendanceDeviceManagementService {
         PERMISSIONS.attendanceDevicesManage,
         requestedSchoolId
       );
-      const res = await client.query<any>(
+      const res = await client.query<{
+        device_identity: string;
+        status: string;
+        last_heartbeat_at: Date | string | null;
+        degraded_threshold_seconds?: number | null;
+        offline_threshold_seconds?: number | null;
+        connectivity_status?: string | null;
+        enrollment_acknowledged_at: Date | string | null;
+        adapter_verification_status: string | null;
+        adapter_enabled: boolean | null;
+      }>(
         `SELECT d.*, da.verification_status AS adapter_verification_status, da.enabled AS adapter_enabled
          FROM attendance.devices d
          LEFT JOIN attendance.device_adapters da
@@ -668,7 +692,14 @@ export class AttendanceDeviceManagementService {
         PERMISSIONS.attendanceDevicesActivate,
         requestedSchoolId
       );
-      const currentRes = await client.query<any>(
+      const currentRes = await client.query<{
+        device_identity: string;
+        status: string;
+        adapter_id: string | null;
+        adapter_version: string | null;
+        adapter_verification_status: string | null;
+        adapter_enabled: boolean | null;
+      }>(
         `SELECT d.*, da.verification_status AS adapter_verification_status, da.enabled AS adapter_enabled
          FROM attendance.devices d
          LEFT JOIN attendance.device_adapters da

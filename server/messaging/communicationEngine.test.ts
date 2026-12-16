@@ -91,7 +91,7 @@ test('CmagCommunicationEngine enforces verified guardian links, opt-outs, freque
       message: 'Child absent today',
       actorSubject: 'teacher-1'
     }),
-    (err: any) => err?.code === 'GUARDIAN_NOT_VERIFIED_FOR_STUDENT'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'GUARDIAN_NOT_VERIFIED_FOR_STUDENT'; }
   );
 
   // Sensitive guardian message without guardianId fails closed
@@ -105,7 +105,7 @@ test('CmagCommunicationEngine enforces verified guardian links, opt-outs, freque
       message: 'Fee invoice due',
       actorSubject: 'bursar-1'
     }),
-    (err: any) => err?.code === 'SENSITIVE_GUARDIAN_VERIFICATION_REQUIRED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'SENSITIVE_GUARDIAN_VERIFICATION_REQUIRED'; }
   );
 
   // Verified guardian resolves phone from DB and renders sanitized template
@@ -129,7 +129,7 @@ test('CmagCommunicationEngine enforces verified guardian links, opt-outs, freque
   });
   assert.equal(sent.channel, 'sms');
   const outbox = state.tenantOutbox.find(o => o.id === sent.outboxId)!;
-  const sealed = JSON.parse(ServerSecretVault.decrypt(outbox.encrypted_request));
+  const sealed = JSON.parse(ServerSecretVault.decrypt(String(outbox.encrypted_request)));
   assert.equal(sealed.data.request.to, '+2348033334444');
   assert.equal(sealed.data.request.message.includes('\n'), false);
 
@@ -154,7 +154,7 @@ test('CmagCommunicationEngine enforces verified guardian links, opt-outs, freque
       message: 'Checked out',
       actorSubject: 'gate-officer-1'
     }),
-    (err: any) => err?.code === 'RECIPIENT_OPTED_OUT'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e?.code === 'RECIPIENT_OPTED_OUT'; }
   );
 
   const emergency = await comms.sendTargetedMessage(principal, {
@@ -225,7 +225,7 @@ test('CmagCommunicationEngine deduplicates school-wide broadcasts and CmagEventH
     },
     end: async () => {},
     on: () => failingPool
-  } as any;
+  } as unknown as ConstructorParameters<typeof CmagEventHooks>[0];
   const failingHooks = new CmagEventHooks(failingPool);
   const safeFail = await failingHooks.emitTenantWorkflowNotification({
     tenantId: TENANT_A,

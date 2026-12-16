@@ -188,15 +188,15 @@ export class NotificationProviders {
           body: JSON.stringify(body)
         });
         if (!res.ok) return failure('provider_rejected', retryStatus(res.status));
-        let data: any;
-        try { data = await res.json(); } catch { return failure('invalid_provider_response', true); }
+        let data: { id?: unknown; status?: unknown; data?: { message_id?: unknown; id?: unknown } } | null;
+        try { data = (await res.json()) as typeof data; } catch { return failure('invalid_provider_response', true); }
         if (isEmail) {
-          return singleLine(data?.id, 256) ? { status: 'accepted' as const, providerMessageId: data.id } :
+          return singleLine(data?.id, 256) ? { status: 'accepted' as const, providerMessageId: String(data?.id) } :
             failure('invalid_provider_response', true);
         }
         if (data?.status !== 'success' && data?.status !== true) return failure('provider_rejected', false);
         const id = data?.data?.message_id ?? data?.data?.id;
-        return singleLine(id, 256) ? { status: 'accepted' as const, providerMessageId: id } : { status: 'accepted' as const };
+        return singleLine(id, 256) ? { status: 'accepted' as const, providerMessageId: String(id) } : { status: 'accepted' as const };
       })());
       return response;
     } catch { return failure('transport_error', true); }

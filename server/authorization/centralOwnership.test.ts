@@ -13,11 +13,7 @@ import { AuthorizationRepository } from './authorizationRepository';
 import { PERMISSIONS } from './permissions';
 import { ServerTenantTokenService } from '../tenantTokenService';
 import { evaluateProductionCapabilityGate } from '../capabilities/productionCapabilityRegistry';
-import {
-  evaluateCentralConnectivityPolicy,
-  signCentralOwnershipAssertion,
-  verifyCentralOwnershipAssertionToken
-} from './centralOwnershipAssertionService';
+import { evaluateCentralConnectivityPolicy, verifyCentralOwnershipAssertionToken } from './centralOwnershipAssertionService';
 import { CentralOwnershipError, CentralOwnershipService } from './centralOwnershipService';
 import { createCentralOwnershipRouter } from './centralOwnershipRoutes';
 
@@ -43,28 +39,28 @@ const VALID_SHA256 = 'a'.repeat(64);
 function createStatefulOwnershipPool() {
   const now = () => new Date();
   const state = {
-    records: [] as any[],
-    versions: [] as any[],
-    representatives: [] as any[],
-    evidence: [] as any[],
-    assertions: [] as any[],
-    transfers: [] as any[],
-    appointments: [] as any[],
-    auditLogs: [] as any[],
-    mirrors: [] as any[],
+    records: [] as Record<string, unknown>[],
+    versions: [] as Record<string, unknown>[],
+    representatives: [] as Record<string, unknown>[],
+    evidence: [] as Record<string, unknown>[],
+    assertions: [] as Record<string, unknown>[],
+    transfers: [] as Record<string, unknown>[],
+    appointments: [] as Record<string, unknown>[],
+    auditLogs: [] as Record<string, unknown>[],
+    mirrors: [] as Record<string, unknown>[],
     appInstances: [
       { tenant_id: TENANT_A, id: APP_INST_A, ownership_activation_status: 'provisioned_pending_ownership' },
       { tenant_id: TENANT_B, id: APP_INST_B, ownership_activation_status: 'provisioned_pending_ownership' }
-    ] as any[],
+    ] as Record<string, unknown>[],
     memberships: [
       { id: randomUUID(), tenant_id: TENANT_A, user_id: USER_PROP_A, user_subject: 'prop-a@school-a.ng', status: 'active', revoked_at: null },
       { id: randomUUID(), tenant_id: TENANT_B, user_id: USER_PROP_A, user_subject: 'prop-a@school-a.ng', status: 'active', revoked_at: null },
       { id: randomUUID(), tenant_id: TENANT_A, user_id: USER_NEW_OWNER, user_subject: 'new-owner@trust.ng', status: 'active', revoked_at: null }
-    ] as any[],
+    ] as Record<string, unknown>[],
     roleAssignments: [
       // Unrelated School B membership for USER_PROP_A (must NEVER be revoked when School A transfers!)
       { id: randomUUID(), tenant_id: TENANT_B, user_subject: 'prop-a@school-a.ng', role_code: 'teacher', revoked_at: null, revoked_by: null }
-    ] as any[]
+    ] as Record<string, unknown>[]
   };
 
   const query = async <R extends QueryResultRow = QueryResultRow>(
@@ -72,7 +68,7 @@ function createStatefulOwnershipPool() {
     params: unknown[] = []
   ): Promise<QueryResult<R>> => {
     const sql = rawSql.replace(/\s+/g, ' ').trim();
-    const ok = (rows: any[], rowCount = rows.length): QueryResult<R> => ({
+    const ok = (rows: unknown[], rowCount = rows.length): QueryResult<R> => ({
       rows: rows as R[],
       rowCount,
       command: 'SELECT',
@@ -240,14 +236,14 @@ function createStatefulOwnershipPool() {
     if (sql.startsWith('SELECT id FROM control_plane.school_ownership_versions')) {
       const matches = state.versions
         .filter(v => v.ownership_record_id === params[0])
-        .sort((a, b) => b.version_number - a.version_number);
+        .sort((a, b) => Number(b.version_number) - Number(a.version_number));
       return ok(matches.slice(0, 1));
     }
     if (sql.startsWith('SELECT * FROM control_plane.school_ownership_versions')) {
       return ok(
         state.versions
           .filter(v => v.ownership_record_id === params[0])
-          .sort((a, b) => b.version_number - a.version_number)
+          .sort((a, b) => Number(b.version_number) - Number(a.version_number))
       );
     }
 
@@ -333,7 +329,7 @@ function createStatefulOwnershipPool() {
         state.representatives.filter(
           r =>
             r.ownership_record_id === params[0] &&
-            (r.representative_subject.toLowerCase() === sub || r.representative_email.toLowerCase() === sub) &&
+            (String(r.representative_subject).toLowerCase() === sub || String(r.representative_email).toLowerCase() === sub) &&
             r.status === 'active' &&
             r.can_appoint_principal
         )
@@ -347,7 +343,7 @@ function createStatefulOwnershipPool() {
     }
     if (sql.startsWith('UPDATE control_plane.school_ownership_representatives SET status = \'revoked\'')) {
       for (const r of state.representatives) {
-        if (r.ownership_record_id === params[0] && ['active', 'pending', 'suspended'].includes(r.status)) {
+        if (r.ownership_record_id === params[0] && ['active', 'pending', 'suspended'].includes(String(r.status))) {
           r.status = 'revoked';
           r.revoked_at = now();
           r.revoked_reason = params[1];
@@ -357,7 +353,7 @@ function createStatefulOwnershipPool() {
     }
     if (sql.startsWith('UPDATE control_plane.school_ownership_representatives SET status = $2')) {
       for (const r of state.representatives) {
-        if (r.ownership_record_id === params[0] && ['active', 'pending'].includes(r.status)) {
+        if (r.ownership_record_id === params[0] && ['active', 'pending'].includes(String(r.status))) {
           r.status = params[1];
           if (params[1] === 'revoked') r.revoked_at = now();
           r.revoked_reason = params[2];
@@ -1080,22 +1076,24 @@ test('Acceptance 8, 9, 10, 13: Formal ownership transfer workflow preserves immu
   assert.equal(revocation.ownershipRecord.activationState, 'suspended_ownership_revoked');
 
   const revokedMirror = state.mirrors.find(m => m.tenant_id === TENANT_A);
+  assert.ok(revokedMirror);
+  type MirrorInput = NonNullable<Parameters<typeof evaluateCentralConnectivityPolicy>[0]['mirror']>;
   const offlineCheck = evaluateCentralConnectivityPolicy({
     centralReachable: false,
     operationKind: 'existing_local_session',
     mirror: {
-      tenantId: revokedMirror.tenant_id,
-      schoolInstanceId: revokedMirror.school_instance_id,
-      applicationInstanceId: revokedMirror.application_instance_id,
-      ownershipRecordId: revokedMirror.ownership_record_id,
-      ownershipRecordVersion: revokedMirror.ownership_record_version,
-      legalEntityName: revokedMirror.legal_entity_name,
-      ownershipType: revokedMirror.ownership_type,
-      verificationStatus: revokedMirror.verification_status,
-      authorisationStatus: revokedMirror.authorisation_status,
-      activationState: revokedMirror.activation_state,
-      authorisedProprietorSubjects: revokedMirror.authorised_proprietor_subjects,
-      lastCentralEventId: revokedMirror.last_central_event_id,
+      tenantId: String(revokedMirror.tenant_id),
+      schoolInstanceId: String(revokedMirror.school_instance_id),
+      applicationInstanceId: String(revokedMirror.application_instance_id),
+      ownershipRecordId: String(revokedMirror.ownership_record_id),
+      ownershipRecordVersion: Number(revokedMirror.ownership_record_version),
+      legalEntityName: String(revokedMirror.legal_entity_name),
+      ownershipType: revokedMirror.ownership_type as MirrorInput['ownershipType'],
+      verificationStatus: revokedMirror.verification_status as MirrorInput['verificationStatus'],
+      authorisationStatus: revokedMirror.authorisation_status as MirrorInput['authorisationStatus'],
+      activationState: revokedMirror.activation_state as MirrorInput['activationState'],
+      authorisedProprietorSubjects: revokedMirror.authorised_proprietor_subjects as string[],
+      lastCentralEventId: String(revokedMirror.last_central_event_id),
       reconciledAt: new Date().toISOString()
     }
   });
@@ -1110,8 +1108,8 @@ test('Acceptance 3 & 4 + Offline Fail-Closed Policy: School cannot declare/overr
   // Build express test app with school tenant principal vs super admin
   const app = express();
   app.use(express.json());
-  const fakeAuthMiddleware: any = {
-    platformAdministrator(req: any, res: any, next: any) {
+  const fakeAuthMiddleware = {
+    platformAdministrator(req: { headers: Record<string, unknown>; trustedTenantContext?: unknown }, res: { status: (code: number) => { json: (body: unknown) => unknown } }, next: () => void) {
       if (req.headers['x-test-role'] !== 'super_admin') {
         res.status(403).json({ success: false, code: 'FORBIDDEN' });
         return;
@@ -1119,7 +1117,7 @@ test('Acceptance 3 & 4 + Offline Fail-Closed Policy: School cannot declare/overr
       req.trustedTenantContext = SUPER_ADMIN;
       next();
     },
-    activeMembership(req: any, res: any, next: any) {
+    activeMembership(req: { headers: Record<string, unknown>; trustedTenantContext?: ReturnType<typeof principal>; authorizedPrincipal?: unknown }, _res: unknown, next: () => void) {
       const tid = String(req.headers['x-test-tenant'] || TENANT_A);
       req.trustedTenantContext = principal(tid, 'tenant_admin');
       req.authorizedPrincipal = createAuthorizedPrincipal({
@@ -1130,7 +1128,7 @@ test('Acceptance 3 & 4 + Offline Fail-Closed Policy: School cannot declare/overr
       });
       next();
     }
-  };
+  } as unknown as Parameters<typeof createCentralOwnershipRouter>[0]['authorizationMiddleware'];
   app.use(
     '/api/v1',
     createCentralOwnershipRouter({
@@ -1153,7 +1151,7 @@ test('Acceptance 3 & 4 + Offline Fail-Closed Policy: School cannot declare/overr
       body: JSON.stringify({ legalEntityName: 'Self-Declared Owner' })
     });
     assert.equal(declareRes.status, 403);
-    const declareBody = (await declareRes.json()) as any;
+    const declareBody = (await declareRes.json()) as { code?: string };
     assert.equal(declareBody.code, 'CENTRAL_IAM_OWNERSHIP_AUTHORITY_REQUIRED');
 
     const transferRes = await fetch(`${baseUrl}/schools/auth/ownership/transfer`, {

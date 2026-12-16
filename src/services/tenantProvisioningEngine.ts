@@ -1,9 +1,8 @@
-import { 
-  TenantSchoolApp, 
-  ProvisioningJobRun, 
-  ProvisioningStepItem, 
-  ProvisioningState, 
-  ProvisioningStepId 
+import {
+  TenantSchoolApp,
+  ProvisioningJobRun,
+  ProvisioningStepItem,
+  ProvisioningStepId
 } from '../types';
 import { TamperEvidentAuditService } from './tamperEvidentAuditService';
 import { TenantLifecycleManager } from './tenantLifecycleManager';
@@ -242,7 +241,7 @@ export function executeNextProvisioningStep(
     case 'feature_entitlements': {
       const activeCount = Object.values(tenantDraft.enabledFeatures || {}).filter(Boolean).length;
       step.logs.push(`[${timestamp}] Synced ${activeCount} active modular feature entitlements`);
-      step.logs.push(`[${timestamp}] Entitlements applied: ${Object.keys(tenantDraft.enabledFeatures || {}).filter(k => tenantDraft.enabledFeatures[k as any]).join(', ')}`);
+      step.logs.push(`[${timestamp}] Entitlements applied: ${Object.keys(tenantDraft.enabledFeatures || {}).filter(k => tenantDraft.enabledFeatures[k as keyof typeof tenantDraft.enabledFeatures]).join(', ')}`);
       currentJob.currentState = 'DOMAIN_CONFIGURING';
       break;
     }

@@ -1,22 +1,19 @@
 import React, { useState } from 'react';
-import { 
-  X, 
-  CheckCircle2, 
-  AlertCircle, 
-  FileText, 
-  Users, 
-  Calendar, 
-  CreditCard, 
-  Download, 
-  Send, 
-  Clock, 
-  ShieldCheck, 
-  UserCheck, 
-  AlertTriangle, 
-  BookOpen, 
-  ChevronRight,
-  Printer,
-  Sparkles
+import {
+  X,
+  CheckCircle2,
+  AlertCircle,
+  FileText,
+  Users,
+  Calendar,
+  CreditCard,
+  Download,
+  Send,
+  Clock,
+  ShieldCheck,
+  UserCheck,
+  AlertTriangle,
+  BookOpen
 } from 'lucide-react';
 import { MainTabType } from '../Navbar';
 
@@ -293,7 +290,7 @@ export const PrincipalModals: React.FC<PrincipalModalsProps> = ({
   const [isWhatsAppEnabled, setIsWhatsAppEnabled] = useState(true);
 
   // Behaviour incidents list
-  const [incidents, setIncidents] = useState([
+  const [incidents, _setIncidents] = useState([
     {
       id: 'inc-01',
       student: 'Samuel Adekunle',

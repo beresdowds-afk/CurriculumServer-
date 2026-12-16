@@ -333,7 +333,24 @@ export class AttendanceDeviceIngestionService {
     }
 
     return withTenantTransaction(this.pool, systemTenantPrincipal(cpRow.tenant_id), async client => {
-      const devRes = await client.query<any>(
+      const devRes = await client.query<{
+        id: string;
+        tenant_id: string;
+        school_id: string;
+        device_identity: string;
+        status: string;
+        approved_location: string;
+        location_id: string | null;
+        permitted_population: AuthenticatedDeviceContext['permittedPopulation'];
+        allowed_event_types: string[] | null;
+        modalities: string[] | null;
+        last_sequence_number: string | number | null;
+        last_event_at: Date | string | null;
+        degraded_threshold_seconds: number | string | null;
+        offline_threshold_seconds: number | string | null;
+        capability_status: string | null;
+        application_instance_id: string | null;
+      }>(
         `SELECT d.id, d.tenant_id, d.school_id, d.device_identity, d.status,
                 d.approved_location, d.location_id, d.permitted_population,
                 d.allowed_event_types, d.modalities, d.last_sequence_number,
@@ -1545,8 +1562,9 @@ export class AttendanceDeviceIngestionService {
             principal.userId
           ]
         );
-      } catch (err: any) {
-        if (err?.code === '23505') {
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { code?: string };
+        if (errObj?.code === '23505') {
           throw new AttendanceIngestionError(
             'CREDENTIAL_DIGEST_ALREADY_IN_USE',
             'This credential token is already assigned to another active member.',
@@ -1615,7 +1633,32 @@ export class AttendanceDeviceIngestionService {
         PERMISSIONS.attendanceRead,
         filters.schoolId
       );
-      const res = await client.query<any>(
+      const res = await client.query<{
+        id: string;
+        population: string;
+        student_id: string | null;
+        staff_id: string | null;
+        class_id: string | null;
+        attendance_date: string;
+        attendance_type: string;
+        status: string;
+        source_event_id: string | null;
+        last_source_event_id: string | null;
+        source_location: string | null;
+        source_type: string;
+        occurred_at: Date | string | null;
+        first_event_at: Date | string | null;
+        last_event_at: Date | string | null;
+        review_reason: string | null;
+        created_at: Date | string;
+        updated_at: Date | string;
+        admission_number: string | null;
+        student_name: string | null;
+        staff_number: string | null;
+        staff_name: string | null;
+        class_name: string | null;
+        adjustment_count: number | string | null;
+      }>(
         `SELECT r.id, r.population, r.student_id, r.staff_id, r.class_id,
                 r.attendance_date::text AS attendance_date,
                 r.attendance_type, r.status, r.source_event_id, r.last_source_event_id,
@@ -1691,7 +1734,18 @@ export class AttendanceDeviceIngestionService {
         requestedSchoolId
       );
       const [devicesRes, stateTotalsRes] = await Promise.all([
-        client.query<any>(
+        client.query<{
+          id: string;
+          device_identity: string;
+          display_name: string | null;
+          status: string;
+          approved_location: string;
+          last_heartbeat_at: Date | string | null;
+          last_event_at: Date | string | null;
+          last_sequence_number: string | number | null;
+          degraded_threshold_seconds: number | string | null;
+          offline_threshold_seconds: number | string | null;
+        }>(
           `SELECT id, device_identity, display_name, status, approved_location,
                   last_heartbeat_at, last_event_at, last_sequence_number,
                   degraded_threshold_seconds, offline_threshold_seconds

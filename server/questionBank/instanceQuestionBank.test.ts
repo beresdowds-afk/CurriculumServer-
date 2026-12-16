@@ -17,12 +17,12 @@ const tenantB = '22222222-2222-4222-8222-222222222222';
 const instanceB = 'bbbb2222-2222-4222-8222-222222222222';
 
 function createScopedPool() {
-  const questions: Array<Record<string, any>> = [];
-  const categories: Array<Record<string, any>> = [];
-  const blueprints: Array<Record<string, any>> = [];
-  const exams: Array<Record<string, any>> = [];
-  const records: Array<Record<string, any>> = [];
-  const seedInstallations: Array<Record<string, any>> = [];
+  const questions: Array<Record<string, unknown>> = [];
+  const categories: Array<Record<string, unknown>> = [];
+  const blueprints: Array<Record<string, unknown>> = [];
+  const exams: Array<Record<string, unknown>> = [];
+  const records: Array<Record<string, unknown>> = [];
+  const seedInstallations: Array<Record<string, unknown>> = [];
   const queries: Array<{ sql: string; values?: unknown[] }> = [];
 
   const instanceOwners = new Map<string, string>([
@@ -175,7 +175,7 @@ function createScopedPool() {
       const instanceId = values?.[1];
       const questionId = String(values?.[2] || '');
       const inExam = exams.some(
-        e => e.tenant_id === tenantId && e.application_instance_id === instanceId && (e.selected_question_ids || []).includes(questionId)
+        e => e.tenant_id === tenantId && e.application_instance_id === instanceId && (Array.isArray(e.selected_question_ids) ? (e.selected_question_ids as string[]) : []).includes(questionId)
       );
       const inRecord = records.some(
         r => r.tenant_id === tenantId && r.application_instance_id === instanceId && Object.prototype.hasOwnProperty.call(r.responses || {}, questionId)
@@ -186,7 +186,7 @@ function createScopedPool() {
       if (sql.includes('id = ANY($3::uuid[])')) {
         const ids = Array.isArray(values?.[2]) ? (values?.[2] as string[]) : [];
         const filtered = questions.filter(
-          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(q.id)
+          q => q.tenant_id === values?.[0] && q.application_instance_id === values?.[1] && ids.includes(String(q.id))
         );
         return { rows: filtered as unknown as R[], rowCount: filtered.length, command: 'SELECT', oid: 0, fields: [] };
       }

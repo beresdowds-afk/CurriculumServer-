@@ -356,7 +356,7 @@ export class TenantDatabaseProvisioningService {
         contract,
         operation: 'tenant_database_storage_provisioning'
       }, piamResult);
-    } catch (error) {
+    } catch (_error) {
       const responseStatus = piamResult && PIAM_VERIFICATION_STATUSES.includes(piamResult.status)
         ? piamResult.status
         : 'invalid';

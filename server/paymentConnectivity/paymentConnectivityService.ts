@@ -67,44 +67,44 @@ export type ProvisioningJobDispatcher = (
   signature: string
 ) => Promise<{ dispatched: true; executionReference: string; provisioningResult?: ProvisioningResult }>;
 
-function mapAccount(row: Record<string, any>): PaymentProviderAccountRecord {
+function mapAccount(row: Record<string, unknown>): PaymentProviderAccountRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    schoolId: row.school_id,
-    provider: row.provider,
-    merchantReference: row.merchant_reference,
-    accountReference: row.account_reference,
-    subaccountReference: row.subaccount_reference ?? null,
-    settlementAccountReference: row.settlement_account_reference ?? null,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    schoolId: String(row.school_id),
+    provider: String(row.provider) as PaymentProviderAccountRecord['provider'],
+    merchantReference: String(row.merchant_reference),
+    accountReference: String(row.account_reference),
+    subaccountReference: row.subaccount_reference != null ? String(row.subaccount_reference) : null,
+    settlementAccountReference: row.settlement_account_reference != null ? String(row.settlement_account_reference) : null,
     settlementAccountVerified: Boolean(row.settlement_account_verified),
-    webhookRegistrationReference: row.webhook_registration_reference,
+    webhookRegistrationReference: String(row.webhook_registration_reference),
     webhookSignatureConfigured: Boolean(row.webhook_signature_configured),
-    verifiedCapabilities: Array.isArray(row.verified_capabilities) ? row.verified_capabilities : [],
-    credentialSecretVersion: row.credential_secret_version,
-    accountStatus: row.account_status,
+    verifiedCapabilities: Array.isArray(row.verified_capabilities) ? (row.verified_capabilities as PaymentProviderAccountRecord['verifiedCapabilities']) : [],
+    credentialSecretVersion: String(row.credential_secret_version),
+    accountStatus: String(row.account_status) as PaymentProviderAccountRecord['accountStatus'],
     healthy: Boolean(row.healthy),
-    lastOperationId: row.last_operation_id,
-    lastProviderResponseReference: row.last_provider_response_reference,
-    syncedAt: new Date(row.synced_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    lastOperationId: String(row.last_operation_id),
+    lastProviderResponseReference: String(row.last_provider_response_reference),
+    syncedAt: new Date(String(row.synced_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapOperation(row: Record<string, any>): PaymentProviderOperationRecord {
+function mapOperation(row: Record<string, unknown>): PaymentProviderOperationRecord {
   return {
-    tenantId: row.tenant_id,
-    operationId: row.operation_id,
-    schoolId: row.school_id,
-    provider: row.provider,
-    operation: row.operation,
-    piamApprovalId: row.piam_approval_id,
-    credentialSecretVersion: row.credential_secret_version,
-    status: row.status,
-    providerResponseReference: row.provider_response_reference ?? null,
-    errorCode: row.error_code ?? null,
-    createdAt: new Date(row.created_at).toISOString(),
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null
+    tenantId: String(row.tenant_id),
+    operationId: String(row.operation_id),
+    schoolId: String(row.school_id),
+    provider: String(row.provider) as PaymentProviderOperationRecord['provider'],
+    operation: String(row.operation) as PaymentProviderOperationRecord['operation'],
+    piamApprovalId: String(row.piam_approval_id),
+    credentialSecretVersion: String(row.credential_secret_version),
+    status: String(row.status) as PaymentProviderOperationRecord['status'],
+    providerResponseReference: row.provider_response_reference != null ? String(row.provider_response_reference) : null,
+    errorCode: row.error_code != null ? String(row.error_code) : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    completedAt: row.completed_at ? new Date(String(row.completed_at)).toISOString() : null
   };
 }
 

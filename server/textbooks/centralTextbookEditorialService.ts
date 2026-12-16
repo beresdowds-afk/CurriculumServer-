@@ -46,7 +46,7 @@ export class CentralTextbookEditorialService {
       throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
     }
 
-    let requiredTopics: any[] = [];
+    let requiredTopics: Parameters<typeof this.qaEngine.evaluate>[0]['requiredTopics'] = [];
     try {
       const curriculumData = await this.curriculumPort.getSubjectForApprovedPublishedCurriculum(
         actor,
@@ -81,7 +81,7 @@ export class CentralTextbookEditorialService {
         criticalFailures: saved.criticalFailures,
         curriculumCoverage: saved.curriculumCoverage,
         requiresHumanApproval: true,
-        findings: saved.findings as any,
+        findings: saved.findings as unknown as CentralTextbookValidationReport['findings'],
         summary: {
           qaDecision: saved.qaDecision,
           weightedScore: saved.weightedScore,

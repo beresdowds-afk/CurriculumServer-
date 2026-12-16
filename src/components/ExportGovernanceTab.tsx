@@ -1,30 +1,17 @@
 import React, { useState, useMemo } from 'react';
 import { UserProfile, ClassGrade } from '../types';
-import { 
-  Download, 
-  FileText, 
-  ShieldCheck, 
-  Lock, 
-  Globe, 
-  Printer, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Search, 
-  Filter, 
-  Key, 
-  Database, 
-  Code, 
-  Copy, 
-  Check, 
-  Eye, 
-  Calendar, 
-  Building2, 
-  Layers, 
-  FileCheck2, 
-  Share2, 
-  Award,
-  Clock,
-  UserCheck
+import {
+  Download,
+  FileText,
+  ShieldCheck,
+  Lock,
+  Globe,
+  CheckCircle2,
+  Search,
+  Database,
+  Code,
+  Copy,
+  Check
 } from 'lucide-react';
 
 export type ExportFormatType = 'pdf' | 'encrypted_json' | 'csv_dump' | 'html_embed' | 'signed_transcript';
@@ -195,7 +182,7 @@ export const ExportGovernanceTab: React.FC<ExportGovernanceTabProps> = ({
   // Modal / notification states
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-  const [selectedDocForModal, setSelectedDocForModal] = useState<ExportableDocumentItem | null>(null);
+  const [_selectedDocForModal, _setSelectedDocForModal] = useState<ExportableDocumentItem | null>(null);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [selectedDocForEmbed, setSelectedDocForEmbed] = useState<ExportableDocumentItem | null>(null);
 

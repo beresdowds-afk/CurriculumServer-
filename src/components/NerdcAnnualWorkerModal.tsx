@@ -10,25 +10,22 @@ import {
   DurableCurriculumSyncJob
 } from '../types/curriculumVersioning';
 import { getSuperAdminAuthHeader } from '../services/controlPlaneToken';
-import { 
-  Calendar, 
-  Clock, 
-  RefreshCw, 
-  ShieldCheck, 
-  CheckCircle2, 
-  AlertTriangle, 
-  X, 
-  ExternalLink, 
-  Sliders, 
-  Activity, 
+import {
+  Calendar,
+  Clock,
+  RefreshCw,
+  ShieldCheck,
+  CheckCircle2,
+  X,
+  ExternalLink,
+  Sliders,
+  Activity,
   Database,
-  Lock,
   FileText,
   Upload,
   Play,
   Layers,
-  FileCheck2,
-  Check
+  FileCheck2
 } from 'lucide-react';
 
 interface NerdcAnnualWorkerModalProps {
@@ -41,17 +38,23 @@ export const NerdcAnnualWorkerModal: React.FC<NerdcAnnualWorkerModalProps> = ({
   onClose
 }) => {
   const [config, setConfig] = useState<NerdcAnnualWorkerConfig | null>(null);
-  const [reports, setReports] = useState<NerdcAnnualSyncReport[]>([]);
-  const [logs, setLogs] = useState<NerdcWorkerLog[]>([]);
+  const [_reports, setReports] = useState<NerdcAnnualSyncReport[]>([]);
+  const [_logs, setLogs] = useState<NerdcWorkerLog[]>([]);
   const [sources, setSources] = useState<CurriculumSourceRegistryEntry[]>([]);
   const [evidenceList, setEvidenceList] = useState<PreservedSourceEvidence[]>([]);
   const [jobs, setJobs] = useState<DurableCurriculumSyncJob[]>([]);
-  const [drillResults, setDrillResults] = useState<any[] | null>(null);
+  const [drillResults, setDrillResults] = useState<Array<{
+    testId: string;
+    name: string;
+    details: string;
+    evidence?: string;
+    passed: boolean;
+  }> | null>(null);
   const [isRunningDrill, setIsRunningDrill] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'sources' | 'evidence' | 'jobs' | 'drills' | 'settings'>('overview');
-  const [isLoading, setIsLoading] = useState(true);
+  const [_isLoading, setIsLoading] = useState(true);
 
   // Manual Upload State
   const [isUploading, setIsUploading] = useState(false);
@@ -135,8 +138,8 @@ export const NerdcAnnualWorkerModal: React.FC<NerdcAnnualWorkerModalProps> = ({
       } else {
         alert(data.error || 'Failed to trigger sync');
       }
-    } catch (err: any) {
-      alert('Error triggering worker sync: ' + err.message);
+    } catch (err: unknown) {
+      alert('Error triggering worker sync: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsSyncing(false);
     }
@@ -179,8 +182,8 @@ export const NerdcAnnualWorkerModal: React.FC<NerdcAnnualWorkerModalProps> = ({
       } else {
         alert(data.error || 'Upload failed');
       }
-    } catch (err: any) {
-      alert('Upload error: ' + err.message);
+    } catch (err: unknown) {
+      alert('Upload error: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsUploading(false);
     }
@@ -212,8 +215,8 @@ export const NerdcAnnualWorkerModal: React.FC<NerdcAnnualWorkerModalProps> = ({
       });
       const data = await res.json();
       setDrillResults(data.results || []);
-    } catch (err: any) {
-      alert('Failed to run drill: ' + err.message);
+    } catch (err: unknown) {
+      alert('Failed to run drill: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsRunningDrill(false);
     }

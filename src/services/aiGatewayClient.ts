@@ -48,7 +48,7 @@ export class AiGatewayClient {
   private resolveBaseUrl(): string {
     if (this.customBaseUrl) return this.customBaseUrl.replace(/\/$/, '');
     if (typeof window !== 'undefined') {
-      const metaEnv = (import.meta as any).env;
+      const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
       return (metaEnv?.VITE_API_URL || window.location.origin).replace(/\/$/, '');
     }
     return '';
@@ -88,9 +88,13 @@ export class AiGatewayClient {
       body: JSON.stringify(envelope)
     });
 
-    let body: any = null;
+    let body: (Partial<AiGatewayResponseEnvelope<TData>> & { error?: string; code?: string; correlationId?: string | null }) | null = null;
     try {
-      body = await res.json();
+      body = (await res.json()) as Partial<AiGatewayResponseEnvelope<TData>> & {
+        error?: string;
+        code?: string;
+        correlationId?: string | null;
+      };
     } catch {
       body = null;
     }

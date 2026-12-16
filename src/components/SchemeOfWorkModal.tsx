@@ -2,18 +2,16 @@ import React, { useState } from 'react';
 import { SubjectCurriculum, ClassGrade, Term, SchemeOfWorkItem } from '../types';
 import { NERDC_SUBJECTS_DATABASE } from '../data/nerdcDatabase';
 import { aiGatewayClient } from '../services/aiGatewayClient';
-import { 
-  X, 
-  Layers, 
-  Sparkles, 
-  Printer, 
-  Download, 
-  Copy, 
-  Check, 
-  Loader2, 
-  Calendar, 
-  BookOpen, 
-  AlertCircle 
+import {
+  X,
+  Layers,
+  Sparkles,
+  Printer,
+  Copy,
+  Check,
+  Loader2,
+  Calendar,
+  AlertCircle
 } from 'lucide-react';
 
 interface SchemeOfWorkModalProps {
@@ -70,9 +68,9 @@ export const SchemeOfWorkModal: React.FC<SchemeOfWorkModalProps> = ({
       });
 
       setSchemeData(result.data);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err.message || 'An error occurred while generating the scheme of work.');
+      setError((err instanceof Error ? err.message : String(err)) || 'An error occurred while generating the scheme of work.');
     } finally {
       setIsLoading(false);
     }
@@ -176,7 +174,7 @@ Evaluation: ${Array.isArray(w.evaluationGuide) ? w.evaluationGuide.join('; ') : 
                 <label className="block text-xs font-medium text-slate-300 mb-1">Class Level</label>
                 <select
                   value={classGrade}
-                  onChange={(e) => setClassGrade(e.target.value as any)}
+                  onChange={(e) => setClassGrade(e.target.value as typeof classGrade)}
                   className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500"
                 >
                   {activeSubject.targetGrades.map((g) => (
@@ -191,7 +189,7 @@ Evaluation: ${Array.isArray(w.evaluationGuide) ? w.evaluationGuide.join('; ') : 
                 <label className="block text-xs font-medium text-slate-300 mb-1">Term</label>
                 <select
                   value={term}
-                  onChange={(e) => setTerm(e.target.value as any)}
+                  onChange={(e) => setTerm(e.target.value as typeof term)}
                   className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="Term 1">First Term (12 Weeks)</option>

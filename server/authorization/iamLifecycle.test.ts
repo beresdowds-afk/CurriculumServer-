@@ -134,6 +134,7 @@ test('member invitations hash tokens, link staff records, accept once, and rejec
   await withIamEnv(async () => {
     const invitedEmail = 'new.teacher@school.edu.ng';
     let storedTokenHash: Buffer | null = null;
+    const getStoredTokenHash = (): Buffer | null => storedTokenHash;
     let status: 'pending' | 'accepted' | 'revoked' = 'pending';
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
@@ -248,7 +249,7 @@ test('member invitations hash tokens, link staff records, accept once, and rejec
     });
     assert.ok(created.invitationToken.length >= 32);
     const computedHash = hashInvitationToken(created.invitationToken);
-    assert.ok(storedTokenHash?.equals(computedHash));
+    assert.ok(getStoredTokenHash()?.equals(computedHash));
 
     const preview = await repo.getMemberInvitation(computedHash);
     assert.equal(preview?.email, invitedEmail);

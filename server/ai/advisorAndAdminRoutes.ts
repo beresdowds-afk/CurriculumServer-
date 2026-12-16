@@ -48,12 +48,12 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const config = await getService().upsertSchoolAiConfig(principal, {
           applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
           schoolId: String(body.schoolId || ''),
-          curriculumStandard: body.curriculumStandard || 'NERDC',
-          defaultModelTier: body.defaultModelTier || 'standard',
+          curriculumStandard: String(body.curriculumStandard || 'NERDC') as Parameters<ReturnType<typeof getService>['upsertSchoolAiConfig']>[1]['curriculumStandard'],
+          defaultModelTier: String(body.defaultModelTier || 'standard') as Parameters<ReturnType<typeof getService>['upsertSchoolAiConfig']>[1]['defaultModelTier'],
           monthlyTokenBudget: Number(body.monthlyTokenBudget ?? 1000000),
           softCapPercent: Number(body.softCapPercent ?? 85),
           requireTeacherReviewForLessonDrafts: body.requireTeacherReviewForLessonDrafts !== false,
@@ -73,13 +73,13 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().executeCurriculumAssist(
           principal,
           options.buildGatewayCallerFromTenantReq(req),
           {
             applicationInstanceId: resolveApplicationInstanceIdFromRequest(req),
-            taskType: body.taskType || 'lesson_note',
+            taskType: String(body.taskType || 'lesson_note') as Parameters<ReturnType<typeof getService>['executeCurriculumAssist']>[2]['taskType'],
             subject: String(body.subject || ''),
             classGrade: String(body.classGrade || ''),
             topic: String(body.topic || ''),
@@ -100,7 +100,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const body = (req.body || {}) as Record<string, any>;
+        const body = (req.body || {}) as Record<string, unknown>;
         const result = await getService().executeStudentTutor(
           principal,
           options.buildGatewayCallerFromTenantReq(req),
@@ -153,7 +153,7 @@ export function createAiAdvisorAndPlatformAdminRouter(options: CreateAiAdvisorRo
     async (req: Request, res: Response) => {
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const provider = await getService().updatePlatformProviderConfig(principal, (req.body || {}) as Record<string, any>);
+        const provider = await getService().updatePlatformProviderConfig(principal, (req.body || {}) as Record<string, unknown>);
         res.json({ success: true, provider });
       } catch (err) {
         sendAiGatewayError(res, err, req.correlationId);

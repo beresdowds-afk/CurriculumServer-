@@ -83,43 +83,43 @@ export function normalizeAndValidateDomain(rawDomain: string): string {
   return normalized;
 }
 
-function mapBinding(row: Record<string, any>): CustomDomainBindingRecord {
+function mapBinding(row: Record<string, unknown>): CustomDomainBindingRecord {
   return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    domainName: row.domain_name,
-    registrarProvider: row.registrar_provider,
-    ownershipTxtName: row.ownership_txt_name,
-    ownershipTxtValue: row.ownership_txt_value,
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    domainName: String(row.domain_name),
+    registrarProvider: String(row.registrar_provider) as CustomDomainBindingRecord['registrarProvider'],
+    ownershipTxtName: String(row.ownership_txt_name),
+    ownershipTxtValue: String(row.ownership_txt_value),
     ownershipVerified: Boolean(row.ownership_verified),
-    ownershipVerifiedAt: row.ownership_verified_at ? new Date(row.ownership_verified_at).toISOString() : null,
+    ownershipVerifiedAt: row.ownership_verified_at ? new Date(String(row.ownership_verified_at)).toISOString() : null,
     dnsPropagated: Boolean(row.dns_propagated),
-    dnsCheckedAt: row.dns_checked_at ? new Date(row.dns_checked_at).toISOString() : null,
-    tlsStatus: row.tls_status,
-    tlsIssuedAt: row.tls_issued_at ? new Date(row.tls_issued_at).toISOString() : null,
-    tlsExpiresAt: row.tls_expires_at ? new Date(row.tls_expires_at).toISOString() : null,
-    bindingStatus: row.binding_status,
-    activatedAt: row.activated_at ? new Date(row.activated_at).toISOString() : null,
-    suspendedReason: row.suspended_reason ?? null,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString()
+    dnsCheckedAt: row.dns_checked_at ? new Date(String(row.dns_checked_at)).toISOString() : null,
+    tlsStatus: String(row.tls_status) as CustomDomainBindingRecord['tlsStatus'],
+    tlsIssuedAt: row.tls_issued_at ? new Date(String(row.tls_issued_at)).toISOString() : null,
+    tlsExpiresAt: row.tls_expires_at ? new Date(String(row.tls_expires_at)).toISOString() : null,
+    bindingStatus: String(row.binding_status) as CustomDomainBindingRecord['bindingStatus'],
+    activatedAt: row.activated_at ? new Date(String(row.activated_at)).toISOString() : null,
+    suspendedReason: row.suspended_reason != null ? String(row.suspended_reason) : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
-function mapBranding(row: Record<string, any>): WhitelabelBrandingRecord {
+function mapBranding(row: Record<string, unknown>): WhitelabelBrandingRecord {
   return {
-    tenantId: row.tenant_id,
-    applicationInstanceId: row.application_instance_id,
-    portalName: row.portal_name,
-    primaryColor: row.primary_color,
-    accentColor: row.accent_color,
-    logoStorageObjectId: row.logo_storage_object_id ?? null,
-    faviconStorageObjectId: row.favicon_storage_object_id ?? null,
-    senderEmailDomain: row.sender_email_domain ?? null,
-    loginWelcomeCopy: row.login_welcome_copy ?? null,
-    footerCopyright: row.footer_copyright ?? null,
-    updatedAt: new Date(row.updated_at).toISOString()
+    tenantId: String(row.tenant_id),
+    applicationInstanceId: String(row.application_instance_id),
+    portalName: String(row.portal_name),
+    primaryColor: String(row.primary_color),
+    accentColor: String(row.accent_color),
+    logoStorageObjectId: row.logo_storage_object_id != null ? String(row.logo_storage_object_id) : null,
+    faviconStorageObjectId: row.favicon_storage_object_id != null ? String(row.favicon_storage_object_id) : null,
+    senderEmailDomain: row.sender_email_domain != null ? String(row.sender_email_domain) : null,
+    loginWelcomeCopy: row.login_welcome_copy != null ? String(row.login_welcome_copy) : null,
+    footerCopyright: row.footer_copyright != null ? String(row.footer_copyright) : null,
+    updatedAt: new Date(String(row.updated_at)).toISOString()
   };
 }
 
@@ -248,8 +248,9 @@ export class CustomDomainService {
           registrarProvider: input.registrarProvider
         });
         return mapBinding(res.rows[0]);
-      } catch (err: any) {
-        if (err?.code === '23505') {
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { code?: string };
+        if (errObj?.code === '23505') {
           throw new CustomDomainError(
             'DOMAIN_ALREADY_CLAIMED',
             `Domain "${domainName}" already has an active or pending binding.`,

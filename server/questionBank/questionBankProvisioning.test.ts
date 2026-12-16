@@ -15,6 +15,7 @@ import type { GeminiAssessmentClient } from '../assessments/geminiAssessmentClie
 import { createAuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
+import type { QueryResult } from 'pg';
 import { createVerifiedTenantPrincipal } from '../db/tenantContext';
 import { ServerSecretVault } from '../storageAndDatabaseManager';
 import { InstanceQuestionBankService } from './instanceQuestionBankService';
@@ -59,7 +60,7 @@ function makePrincipal(
       userId,
       role,
       email
-    } as any
+    } as unknown as NonNullable<Parameters<typeof createVerifiedTenantPrincipal>[0]['context']>
   });
 }
 
@@ -90,17 +91,17 @@ function makeAuthorizedActor(
  */
 class MockPostgresStore {
   instances = new Map<string, { id: string; tenant_id: string; school_id: string }>();
-  configs = new Map<string, Record<string, any>>();
-  textbooks = new Map<string, Record<string, any>>();
-  textbookVersions: Array<Record<string, any>> = [];
-  initJobs = new Map<string, Record<string, any>>();
-  questions = new Map<string, Record<string, any>>();
-  blueprints = new Map<string, Record<string, any>>();
-  exams = new Map<string, Record<string, any>>();
-  seedInstallations: Array<Record<string, any>> = [];
-  importBatches: Array<Record<string, any>> = [];
-  aiUsageLedger: Array<Record<string, any>> = [];
-  auditEvents: Array<Record<string, any>> = [];
+  configs = new Map<string, Record<string, unknown>>();
+  textbooks = new Map<string, Record<string, unknown>>();
+  textbookVersions: Array<Record<string, unknown>> = [];
+  initJobs = new Map<string, Record<string, unknown>>();
+  questions = new Map<string, Record<string, unknown>>();
+  blueprints = new Map<string, Record<string, unknown>>();
+  exams = new Map<string, Record<string, unknown>>();
+  seedInstallations: Array<Record<string, unknown>> = [];
+  importBatches: Array<Record<string, unknown>> = [];
+  aiUsageLedger: Array<Record<string, unknown>> = [];
+  auditEvents: Array<Record<string, unknown>> = [];
 
   constructor() {
     this.instances.set(`${TENANT_A_ID}:${INSTANCE_A_ID}`, {
@@ -120,8 +121,11 @@ class MockPostgresStore {
     const executeQuery = async (
       sql: string,
       params: unknown[] = [],
-      txState: { currentTenantId: string | null; snapshot?: any }
-    ): Promise<{ rows: any[]; rowCount: number }> => {
+      txState: {
+        currentTenantId: string | null;
+        snapshot?: { questions: Map<string, Record<string, unknown>>; importBatches: Array<Record<string, unknown>> };
+      }
+    ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
 
       if (/^BEGIN$/i.test(normalized)) {
@@ -360,7 +364,7 @@ class MockPostgresStore {
       if (/SELECT \* FROM production\.instance_school_textbook_versions/i.test(normalized)) {
         const rows = this.textbookVersions
           .filter(v => v.tenant_id === params[0] && v.application_instance_id === params[1] && v.textbook_id === params[2])
-          .sort((a, b) => b.version_number - a.version_number);
+          .sort((a, b) => Number(b.version_number) - Number(a.version_number));
         return { rows, rowCount: rows.length };
       }
 
@@ -417,7 +421,7 @@ class MockPostgresStore {
       if (/UPDATE production\.instance_qb_initialization_jobs/i.test(normalized)) {
         if (normalized.includes("status = 'cancelled'") && normalized.includes("FEATURE_DISABLED")) {
           for (const j of this.initJobs.values()) {
-            if (j.tenant_id === params[0] && j.application_instance_id === params[1] && ['queued', 'paused'].includes(j.status)) {
+            if (j.tenant_id === params[0] && j.application_instance_id === params[1] && ['queued', 'paused'].includes(String(j.status))) {
               j.status = 'cancelled';
               j.error_code = 'FEATURE_DISABLED';
             }
@@ -427,7 +431,7 @@ class MockPostgresStore {
         const row = this.initJobs.get(`${params[0]}:${params[2]}`);
         if (!row || row.application_instance_id !== params[1]) return { rows: [], rowCount: 0 };
         if (normalized.includes('retry_count = retry_count + 1')) {
-          row.retry_count += 1;
+          row.retry_count = Number(row.retry_count || 0) + 1;
           row.failed_items_count = 0;
           row.status = 'queued';
           row.error_code = null;
@@ -435,7 +439,7 @@ class MockPostgresStore {
           return { rows: [row], rowCount: 1 };
         }
         if (normalized.includes("status = 'cancelled'")) {
-          if (!['queued', 'running', 'paused'].includes(row.status)) return { rows: [], rowCount: 0 };
+          if (!['queued', 'running', 'paused'].includes(String(row.status))) return { rows: [], rowCount: 0 };
           row.status = 'cancelled';
           row.error_code = 'CANCELLED_BY_ADMIN';
           row.error_message = 'Cancelled by authorized school administrator.';
@@ -484,7 +488,7 @@ class MockPostgresStore {
 
       // 7. instance_question_bank_items
       if (/SELECT review_status, source_type, content_source_mode, COUNT/i.test(normalized)) {
-        const groups = new Map<string, any>();
+        const groups = new Map<string, { review_status: unknown; source_type: unknown; content_source_mode: unknown; cnt: string }>();
         for (const q of this.questions.values()) {
           if (q.tenant_id !== params[0] || q.application_instance_id !== params[1] || q.archived_at) continue;
           const gk = `${q.review_status}|${q.source_type}|${q.content_source_mode || ''}`;
@@ -511,7 +515,7 @@ class MockPostgresStore {
         // Inspect column names from SQL to map params accurately
         const colMatch = normalized.match(/\(([^)]+)\)\s*VALUES/i);
         const cols = colMatch ? colMatch[1].split(',').map(c => c.trim()) : [];
-        const row: Record<string, any> = {
+        const row: Record<string, unknown> = {
           id: crypto.randomUUID(),
           version: 1,
           exposure_count: 0,
@@ -560,7 +564,7 @@ class MockPostgresStore {
         if (normalized.includes('id = ANY($3::uuid[])')) {
           const ids = new Set((params[2] as string[]) || []);
           const rows = [...this.questions.values()].filter(
-            q => q.tenant_id === tenantId && q.application_instance_id === instId && ids.has(q.id)
+            q => q.tenant_id === tenantId && q.application_instance_id === instId && ids.has(String(q.id))
           );
           return { rows, rowCount: rows.length };
         }
@@ -746,15 +750,21 @@ class MockPostgresStore {
         return { rows: [row], rowCount: 1 };
       }
 
-      return { rows: [], rowCount: 0 } as any;
+      return { rows: [], rowCount: 0 };
     };
 
+    const wrapResult = <R extends Record<string, unknown>>(
+      res: { rows: Array<Record<string, unknown>>; rowCount: number }
+    ): QueryResult<R> => ({ rows: res.rows as R[], rowCount: res.rowCount, command: 'SELECT', oid: 0, fields: [] });
+
     const mockPool: DatabasePool = {
-      query: (sql, params) => executeQuery(sql, params, { currentTenantId: null }) as any,
+      query: async <R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+        wrapResult<R>(await executeQuery(sql, params, { currentTenantId: null })),
       connect: async (): Promise<DatabaseClient> => {
         const txState = { currentTenantId: null as string | null };
         return {
-          query: (sql, params) => executeQuery(sql, params, txState) as any,
+          query: async <R extends Record<string, unknown> = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+            wrapResult<R>(await executeQuery(sql, params, txState)),
           release: () => {}
         };
       },
@@ -779,7 +789,7 @@ test('Scenario 1: Feature disabled performs zero question-bank population, zero 
           aiInvocations += 1;
           throw new Error('Should not be called');
         }
-      } as any,
+      } as unknown as SchoolAssessmentGenerationService,
       resolveSchoolId: async () => SCHOOL_A_ID
     })
   });
@@ -1293,14 +1303,20 @@ test('Scenario 8, 12 & 19: School-owned textbook isolation, version history, sto
   const rawDbRow = store.configs.get(`${TENANT_B_ID}:${INSTANCE_B_ID}`);
   assert.ok(rawDbRow?.backup_credential_envelope);
   assert.notEqual(rawDbRow.backup_credential_envelope, rawSecret);
-  assert.equal(ServerSecretVault.decrypt(rawDbRow.backup_credential_envelope), rawSecret);
+  assert.equal(ServerSecretVault.decrypt(String(rawDbRow.backup_credential_envelope)), rawSecret);
 });
 
 test('Scenario 9: Central approved-textbook retrieval rejects draft/unapproved central textbooks', async () => {
   const draftPool: DatabasePool = {
-    query: (async () => ({ rows: [], rowCount: 0, command: '', oid: 0, fields: [] })) as any,
+    query: async <R extends Record<string, unknown> = Record<string, unknown>>(): Promise<QueryResult<R>> => ({
+      rows: [],
+      rowCount: 0,
+      command: '',
+      oid: 0,
+      fields: []
+    }),
     connect: async (): Promise<DatabaseClient> => ({
-      query: (async (sql: string) => {
+      query: async <R extends Record<string, unknown> = Record<string, unknown>>(sql: string): Promise<QueryResult<R>> => {
         // Adapter SQL strictly filters publication_status = 'published' AND editorial_approval_status = 'approved'
         assert.ok(
           !sql.includes('FROM production.central_textbooks') ||
@@ -1308,7 +1324,7 @@ test('Scenario 9: Central approved-textbook retrieval rejects draft/unapproved c
           'Central textbook retrieval must strictly enforce published + approved status'
         );
         return { rows: [], rowCount: 0, command: '', oid: 0, fields: [] };
-      }) as any,
+      },
       release: () => {}
     }),
     on: () => draftPool,
@@ -1322,7 +1338,7 @@ test('Scenario 9: Central approved-textbook retrieval rejects draft/unapproved c
         subjectReferenceId: 'Mathematics',
         classGradeName: 'SS 1'
       }),
-    (err: any) => err.code === 'INSUFFICIENT_APPROVED_TEXTBOOK_CONTENT'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e.code === 'INSUFFICIENT_APPROVED_TEXTBOOK_CONTENT'; }
   );
 });
 
@@ -1335,7 +1351,10 @@ test('Scenario 10, 13 & 20: Mode B Gemini provenance, checkpointed job failure/r
   const generatedPairs: string[] = [];
 
   const mockAssessmentService = {
-    generateSchoolQuestions: async (_actor: any, req: any) => {
+    generateSchoolQuestions: async (
+      _actor: unknown,
+      req: { subjectReferenceId: string; classGradeName: string; count: number; idempotencyKey?: string }
+    ) => {
       callNumber += 1;
       // Fail on the 2nd batch on first attempt so we can verify checkpoint resume on retry!
       if (callNumber === 2) {
@@ -1382,7 +1401,7 @@ test('Scenario 10, 13 & 20: Mode B Gemini provenance, checkpointed job failure/r
     pool,
     questionBankService: qbService,
     getSchoolAssessmentRuntime: () => ({
-      service: mockAssessmentService as any,
+      service: mockAssessmentService as unknown as SchoolAssessmentGenerationService,
       resolveSchoolId: async () => SCHOOL_A_ID
     })
   });
@@ -1533,7 +1552,7 @@ test('Scenario 14 & 15: Review workflow (including changes_requested) and Assess
   // Verify eligibility gate explicitly blocks changes_requested
   const blockedEval = evaluateQuestionsEligibilityForExam(
     [q1.id],
-    [q1Changes as any],
+    [q1Changes as unknown as Parameters<typeof evaluateQuestionsEligibilityForExam>[1][number]],
     { tenantId: TENANT_A_ID, applicationInstanceId: INSTANCE_A_ID, subjectReferenceId: 'Mathematics', classGradeName: 'SS 1' }
   );
   assert.equal(blockedEval.eligible, false);
@@ -1561,7 +1580,7 @@ test('Scenario 14 & 15: Review workflow (including changes_requested) and Assess
   // Constructing exam while zero questions are approved fails closed
   await assert.rejects(
     () => qbService.constructExamFromBlueprint(tenantA, INSTANCE_A_ID, bp.id, {}, actorA),
-    (err: any) => err.code === 'UNAPPROVED_QUESTIONS_BLOCKED'
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e.code === 'UNAPPROVED_QUESTIONS_BLOCKED'; }
   );
 
   // Approve Q1 only (leave Q2 pending_review) -> blueprint constructs exam with ONLY approved Q1 and reports shortfall warning for theory
@@ -1584,9 +1603,9 @@ test('Scenario 14 & 15: Review workflow (including changes_requested) and Assess
 });
 
 test('Scenario 16, 17 & 18: Immutable examination snapshot publication, confidential marking-scheme RBAC, and student-safe delivery', async () => {
-  const snapshots = new Map<string, any>();
+  const snapshots = new Map<string, Record<string, unknown>>();
   const examId = crypto.randomUUID();
-  const examRecord: any = {
+  const examRecord: Record<string, unknown> = {
     id: examId,
     tenantId: TENANT_A_ID,
     schoolId: SCHOOL_A_ID,
@@ -1638,8 +1657,11 @@ test('Scenario 16, 17 & 18: Immutable examination snapshot publication, confiden
   const snapshotId = crypto.randomUUID();
   let markingSchemeAuditCount = 0;
 
-  const mockRepo: any = {
-    publishImmutableExamSnapshot: async (_tenant: any, input: any) => {
+  const mockRepo = {
+    publishImmutableExamSnapshot: async (
+      _tenant: unknown,
+      input: { examId: string; schoolId: string; applicationInstanceId: string; publishedBy: string }
+    ) => {
       const studentQuestion = {
         questionNumber: 1,
         questionId: approvedQuestion.id,
@@ -1687,7 +1709,7 @@ test('Scenario 16, 17 & 18: Immutable examination snapshot publication, confiden
       return snapshot;
     },
     getPublishedExamSnapshot: async (
-      _tenant: any,
+      _tenant: unknown,
       _instanceId: string,
       requestedExamId: string,
       options: { includeConfidentialKeys: boolean }
@@ -1701,11 +1723,11 @@ test('Scenario 16, 17 & 18: Immutable examination snapshot publication, confiden
     recordMarkingSchemeAccessAudit: async () => {
       markingSchemeAuditCount += 1;
     }
-  };
+  } as unknown as ConstructorParameters<typeof SchoolAssessmentGenerationService>[0];
 
   const service = new SchoolAssessmentGenerationService(
     mockRepo,
-    {} as any,
+    {} as unknown as ConstructorParameters<typeof SchoolAssessmentGenerationService>[1],
     {} as GeminiAssessmentClient
   );
 
@@ -1739,15 +1761,15 @@ test('Scenario 16, 17 & 18: Immutable examination snapshot publication, confiden
   // Scenario 18: Student-safe delivery strips all answer keys and marking rubrics
   const studentView = await service.getStudentSafeSnapshot(studentActor, examId);
   assert.equal(studentView.studentQuestions.length, 1);
-  assert.equal((studentView.studentQuestions[0] as any).correctAnswer, undefined);
-  assert.equal((studentView.studentQuestions[0] as any).markingRubric, undefined);
-  assert.equal((studentView as any).answerKeys, undefined);
-  assert.equal((studentView as any).markingSchemes, undefined);
+  assert.equal((studentView.studentQuestions[0] as unknown as Record<string, unknown>).correctAnswer, undefined);
+  assert.equal((studentView.studentQuestions[0] as unknown as Record<string, unknown>).markingRubric, undefined);
+  assert.equal((studentView as unknown as Record<string, unknown>).answerKeys, undefined);
+  assert.equal((studentView as unknown as Record<string, unknown>).markingSchemes, undefined);
 
   // Scenario 17: Student denied confidential marking scheme; Principal allowed & audited
   await assert.rejects(
     () => service.getConfidentialMarkingScheme(studentActor, examId),
-    (err: any) => err.code === 'FORBIDDEN' || err.statusCode === 403
+    (err: unknown) => { const _e = err as { code?: string; status?: number; statusCode?: number; httpStatus?: number; message?: string; details?: Record<string, unknown> }; return _e.code === 'FORBIDDEN' || _e.statusCode === 403; }
   );
   const markingScheme = await service.getConfidentialMarkingScheme(principalActor, examId);
   assert.equal(markingScheme.answerKeys?.length, 1);

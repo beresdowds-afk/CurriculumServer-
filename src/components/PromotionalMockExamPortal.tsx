@@ -15,27 +15,15 @@ import {
   INITIAL_MOCK_EXAMS, 
   INITIAL_MOCK_SCORES 
 } from '../data/promotionalMockExamData';
-import { 
-  Award, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Sliders, 
-  BookOpen, 
-  TrendingUp, 
-  FileText, 
-  ShieldAlert, 
-  Users, 
-  Printer, 
-  Plus, 
-  Check, 
-  Sparkles,
+import {
+  Award,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  ShieldAlert,
+  Printer,
+  Plus,
   Search,
-  Filter,
-  BarChart3,
-  Calendar,
-  Clock,
-  Building2,
   CalendarPlus,
   Trash2,
   Send,
@@ -152,14 +140,14 @@ interface PromotionalMockExamPortalProps {
 
 export const PromotionalMockExamPortal: React.FC<PromotionalMockExamPortalProps> = ({
   currentUser,
-  brandProfile,
-  activeTenant
+  brandProfile: _brandProfile,
+  activeTenant: _activeTenant
 }) => {
   const [activeTab, setActiveTab] = useState<'promotion_deliberations' | 'promotion_rules' | 'mock_exams' | 'mock_analytics'>('promotion_deliberations');
-  const [promotionRules, setPromotionRules] = useState<PromotionRuleCriteria[]>(DEFAULT_PROMOTION_RULES);
+  const [promotionRules, _setPromotionRules] = useState<PromotionRuleCriteria[]>(DEFAULT_PROMOTION_RULES);
   const [candidates, setCandidates] = useState<StudentPromotionRecord[]>(INITIAL_PROMOTION_CANDIDATES);
-  const [mockExams, setMockExams] = useState<MockExamSchedule[]>(INITIAL_MOCK_EXAMS);
-  const [mockScores, setMockScores] = useState<MockCandidateScore[]>(INITIAL_MOCK_SCORES);
+  const [mockExams, _setMockExams] = useState<MockExamSchedule[]>(INITIAL_MOCK_EXAMS);
+  const [mockScores, _setMockScores] = useState<MockCandidateScore[]>(INITIAL_MOCK_SCORES);
   
   const [selectedTargetGrade, setSelectedTargetGrade] = useState<string>('SS 2');
   const [searchQuery, setSearchQuery] = useState<string>('');

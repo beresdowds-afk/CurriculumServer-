@@ -152,12 +152,13 @@ test('Bidirectional cross-application setActiveApplication always navigates to c
   assert.equal(getCanonicalApplicationUrl('curriculum_server'), 'https://curriculumserver.com.ng/');
   assert.equal(getCanonicalApplicationUrl('curriculum_flow'), 'https://curriculumflow.com.ng/');
 
-  const previousWindow = (globalThis as any).window;
+  const globalWindowHost = globalThis as unknown as { window?: unknown };
+  const previousWindow = globalWindowHost.window;
   const previousIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
 
   const runWithMockWindow = (hostname: string, href: string, fn: () => void) => {
     const assigned: string[] = [];
-    (globalThis as any).window = {
+    globalWindowHost.window = {
       location: {
         hostname,
         href,
@@ -209,7 +210,7 @@ test('Bidirectional cross-application setActiveApplication always navigates to c
       );
     }
   } finally {
-    (globalThis as any).window = previousWindow;
+    globalWindowHost.window = previousWindow;
     globalThis.__CURRICULUM_APP_IDENTITY__ = previousIdentity;
   }
 });

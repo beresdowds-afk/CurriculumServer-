@@ -1,28 +1,20 @@
 import React, { useState } from 'react';
-import { 
-  GraduationCap, 
-  BookOpen, 
-  Users, 
-  FileText, 
-  Calendar, 
-  CreditCard, 
-  Clock, 
-  CheckCircle2, 
-  ArrowRight, 
-  ShieldCheck, 
-  Sparkles, 
-  MessageSquare, 
-  ScanFace, 
-  Laptop, 
-  KeyRound, 
-  School, 
-  Award, 
-  ChevronRight, 
-  HelpCircle,
+import {
+  GraduationCap,
+  BookOpen,
+  FileText,
+  CreditCard,
+  ArrowRight,
+  ShieldCheck,
+  Sparkles,
+  ScanFace,
+  Laptop,
+  KeyRound,
+  School,
+  Award,
   ExternalLink,
   ChevronDown,
-  ChevronUp,
-  UserCheck
+  ChevronUp
 } from 'lucide-react';
 import { UserRole } from '../types';
 import { unifiedApiClient } from '../services/unifiedApiClient';
@@ -119,8 +111,9 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
       } else {
         onSelectRoleLogin(selectedRole);
       }
-    } catch (err: any) {
-      setLoginError(err?.error || err?.message || 'Authentication failed. Check credentials or launch the role workspace.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setLoginError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Authentication failed. Check credentials or launch the role workspace.');
     } finally {
       setLoginLoading(false);
     }

@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
 
 export interface ProductionHardeningReport {
   timestamp: string;

@@ -1,30 +1,21 @@
 import React, { useState } from 'react';
-import { 
-  X, 
-  CheckCircle2, 
-  AlertCircle, 
-  FileText, 
-  Users, 
-  Calendar, 
-  Download, 
-  Send, 
-  Clock, 
-  ShieldCheck, 
-  UserCheck, 
-  AlertTriangle, 
-  BookOpen, 
-  ChevronRight, 
-  Printer, 
+import {
+  X,
+  CheckCircle2,
+  FileText,
+  Users,
+  Calendar,
+  Send,
+  Clock,
+  UserCheck,
+  BookOpen,
+  ChevronRight,
   Sparkles,
   UploadCloud,
   Check,
   Award,
   Layers,
-  GraduationCap,
-  MessageSquare,
-  HelpCircle,
-  Search,
-  Filter
+  GraduationCap
 } from 'lucide-react';
 import { MainTabType } from '../Navbar';
 
@@ -138,7 +129,7 @@ export const TeacherModals: React.FC<TeacherModalsProps> = ({
   const [lessonClass, setLessonClass] = useState('JSS 2A');
   const [lessonWeek, setLessonWeek] = useState('Week 6');
   const [lessonTopic, setLessonTopic] = useState('Algebraic Expressions - Factorisation of Simple Binomials');
-  const [lessonDuration, setLessonDuration] = useState('40 Minutes (Single Period)');
+  const [_lessonDuration, _setLessonDuration] = useState('40 Minutes (Single Period)');
   const [behavioralObjectives, setBehavioralObjectives] = useState(
     'By the end of the 40-minute lesson, students should be able to:\n1. Identify common numerical and variable factors in algebraic binomials.\n2. Factorise expressions of the form ax + ay = a(x + y) with 90% accuracy.'
   );
@@ -161,7 +152,7 @@ export const TeacherModals: React.FC<TeacherModalsProps> = ({
   const [resourceCategory, setResourceCategory] = useState<'scheme_of_work' | 'past_questions' | 'worksheet' | 'lesson_slides'>('worksheet');
   const [resourceTitle, setResourceTitle] = useState('JSS 2 Algebraic Expressions Practice Worksheet 04');
   const [resourceClass, setResourceClass] = useState('JSS 2');
-  const [resourceSubject, setResourceSubject] = useState('General Mathematics');
+  const [_resourceSubject, _setResourceSubject] = useState('General Mathematics');
 
   return (
     <>
@@ -597,7 +588,7 @@ export const TeacherModals: React.FC<TeacherModalsProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
                   <select
                     value={resourceCategory}
-                    onChange={(e) => setResourceCategory(e.target.value as any)}
+                    onChange={(e) => setResourceCategory(e.target.value as typeof resourceCategory)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-emerald-600"
                   >
                     <option value="worksheet">Practice Worksheet</option>

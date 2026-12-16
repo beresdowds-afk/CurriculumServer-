@@ -5,36 +5,30 @@ import {
   CurriculumFlowBundleKey,
   CurriculumFlowBundle
 } from '../types';
-import { 
-  CURRICULUM_FLOW_BUNDLES, 
-  calculateBundlePricing 
-} from '../data/bundleArchitectureData';
+import { CURRICULUM_FLOW_BUNDLES } from '../data/bundleArchitectureData';
 import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
-import { 
-  Layers, 
-  ShieldCheck, 
-  Users, 
-  BookOpen, 
-  Award, 
-  Building2, 
-  Sparkles, 
-  Activity, 
-  CheckCircle2, 
-  Lock, 
-  Sliders, 
-  Check, 
-  X, 
-  ArrowRight, 
+import {
+  Layers,
+  ShieldCheck,
+  Users,
+  BookOpen,
+  Award,
+  Building2,
+  Sparkles,
+  Activity,
+  CheckCircle2,
+  Lock,
+  Sliders,
+  Check,
+  X,
+  ArrowRight,
   ArrowDown,
-  Info, 
-  AlertCircle, 
-  RotateCw, 
-  Save, 
-  Tag, 
-  CreditCard, 
-  FileCheck2, 
-  CalendarCheck2, 
-  ScanFace, 
+  Save,
+  Tag,
+  CreditCard,
+  FileCheck2,
+  CalendarCheck2,
+  ScanFace,
   GraduationCap,
   Receipt,
   DollarSign,
@@ -50,7 +44,7 @@ interface PrincipalFeatureGovernanceTabProps {
   onUpdateTenantFeatures?: (updatedTenant: TenantSchoolApp) => void;
   onUpdateTenant?: (updatedTenant: TenantSchoolApp) => void;
   onRequestBundleUpgrade?: (bundleKey: CurriculumFlowBundleKey) => void;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export const PrincipalFeatureGovernanceTab: React.FC<PrincipalFeatureGovernanceTabProps> = ({
@@ -74,7 +68,7 @@ export const PrincipalFeatureGovernanceTab: React.FC<PrincipalFeatureGovernanceT
       accounts_billing: true
     },
     inAppFeatureOverrides: {}
-  } as any;
+  } as unknown as TenantSchoolApp;
 
   const handleUpdate = (updated: TenantSchoolApp) => {
     if (onUpdateTenantFeatures) onUpdateTenantFeatures(updated);

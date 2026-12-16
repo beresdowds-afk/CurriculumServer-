@@ -196,8 +196,8 @@ export async function recordIdempotentCmagUsage(
       ]
     );
     insertedEvent = (eventInsert.rowCount ?? eventInsert.rows.length) > 0;
-  } catch (err: any) {
-    const msg = String(err?.message || '');
+  } catch (err: unknown) {
+    const msg = String((err instanceof Error ? err.message : String(err)) || '');
     if (!/cmag_usage_events|unsupported|does not exist/i.test(msg)) {
       throw err;
     }
@@ -240,8 +240,8 @@ export async function recordIdempotentCmagUsage(
       ]
     );
     dailyAggregated = true;
-  } catch (err: any) {
-    const msg = String(err?.message || '');
+  } catch (err: unknown) {
+    const msg = String((err instanceof Error ? err.message : String(err)) || '');
     if (!/cmag_usage_daily|unsupported|does not exist/i.test(msg)) {
       throw err;
     }

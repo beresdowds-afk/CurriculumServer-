@@ -147,7 +147,7 @@ export interface NerdcWorkerLog {
   level: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR' | 'DIFF';
   message: string;
   stage?: NerdcSyncStage;
-  details?: any;
+  details?: unknown;
 }
 
 export type CurriculumChangeCategory = 
@@ -436,6 +436,14 @@ export interface QuestionBankItem {
   usageCount: number;
   isVariableTemplate?: boolean;
   variableFormula?: string;
+  reviewStatus?: string;
+  sourceType?: string;
+  explanation?: string;
+  markingRubric?: Array<{
+    stepDescription?: string;
+    marksAwarded?: number;
+    [k: string]: unknown;
+  }>;
 }
 
 export interface VariableQuestionVariant {
@@ -515,8 +523,33 @@ export interface SecureExaminationPaper {
     marks: number;
     questions: ExamQuestionItem[];
   }[];
-  sectionA?: any;
-  sectionB?: any;
+  sectionA?: {
+    title?: string;
+    instructions?: string;
+    marks?: number;
+    questions?: Array<Omit<Partial<ExamQuestionItem>, 'options'> & {
+      prompt?: string;
+      questionText?: string;
+      questionNumber?: number;
+      options?: Array<string | { key?: string; text?: string; label?: string }>;
+      marks?: number;
+      topic?: string;
+      section?: string;
+      cognitiveLevel?: string;
+    }>;
+  };
+  sectionB?: {
+    title?: string;
+    instructions?: string;
+    marks?: number;
+    questions?: Array<Partial<ExamQuestionItem> & {
+      prompt?: string;
+      questionText?: string;
+      questionNumber?: number;
+      marks?: number;
+      subQuestions?: Array<{ label?: string; text?: string; marks?: number }>;
+    }>;
+  };
   
   // Institutional Branding & Governance
   schoolName?: string;
@@ -552,6 +585,21 @@ export interface SecureExaminationPaper {
   markingSchemeUnlocked: boolean;
 }
 
+export interface SectionARubricItem {
+  questionNumber: number;
+  correctOption: string;
+  explanation?: string;
+  marks?: number;
+}
+
+export interface SectionBRubricItem {
+  questionNumber: number;
+  totalMarks: number;
+  steps?: Array<{ step: string; allocatedMarks: string }>;
+  partialCreditRules?: string;
+  modelAnswer?: string;
+}
+
 export interface SecureMarkingScheme {
   id: string;
   examId: string;
@@ -569,8 +617,8 @@ export interface SecureMarkingScheme {
   principalName?: string;
   subjectTeacherName?: string;
   items?: MarkingSchemeItem[];
-  sectionARubric?: any[];
-  sectionBRubric?: any[];
+  sectionARubric?: SectionARubricItem[];
+  sectionBRubric?: SectionBRubricItem[];
   createdAt?: string;
   isReleasedToTeachers?: boolean;
   isConfidential?: boolean;
@@ -1570,7 +1618,7 @@ export interface PaymentChannelDetails {
   authorizationCode?: string;
   proofOfPaymentUrl?: string;
   tellerNumber?: string;
-  channelSpecificPayload?: Record<string, any>;
+  channelSpecificPayload?: Record<string, unknown>;
 }
 
 export interface PaymentTransaction {
@@ -2408,7 +2456,7 @@ export interface PspPaymentWebhookEvent {
   originIp: string;
   latencyMs: number;
   timestamp: string;
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
   rawExecutionLog: string[];
 }
 
@@ -2814,7 +2862,7 @@ export interface BackgroundJob {
   retryCount: number;
   maxRetries: number;
   payloadSummary: string;
-  resultPayload?: any;
+  resultPayload?: unknown;
 }
 
 export interface PlatformAuditRecord {
@@ -2926,7 +2974,7 @@ export interface PlatformWebhookDeliveryLog {
   subscriptionId: string;
   tenantId: string;
   event: WebhookEventType;
-  payload: any;
+  payload: unknown;
   signature: string;
   status: 'delivered' | 'retrying' | 'failed';
   httpStatusCode?: number;

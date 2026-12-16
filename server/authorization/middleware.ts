@@ -73,7 +73,7 @@ export interface VerifiedInternalServicePrincipal {
 export interface PlatformPermissionCheckOptions {
   readonly resourceType?: string;
   readonly operation?: string;
-  readonly resolveResourceId?: (req: Request) => string;
+  readonly resolveResourceId?: (req: Request) => string | undefined;
 }
 
 export interface PlatformAdminProfileResolution {
@@ -222,7 +222,7 @@ function recordPlatformAuthzAudit(input: {
     actorId: input.actorId || input.actor,
     actorRole: input.actorRole,
     tenantId: input.tenantId || 'platform_control_plane',
-    action: input.action as any,
+    action: input.action as Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'],
     target: input.resourceId,
     resourceType: input.resourceType,
     resourceId: input.resourceId,
@@ -790,7 +790,7 @@ export function createAuthorizationMiddleware(deps: AuthorizationMiddlewareDepen
     let resolvedRoles: readonly string[] = [PLATFORM_ADMIN_ROLE];
     let resolvedPermissions: readonly string[] = [PLATFORM_PERMISSIONS.controlPlaneAll];
     let adminId = context.userId || email;
-    let mfaVerified = Boolean((context as any).mfaAssurance?.evidenceHash);
+    let mfaVerified = Boolean((context as { mfaAssurance?: { evidenceHash?: string } }).mfaAssurance?.evidenceHash);
     let allowed = false;
 
     try {

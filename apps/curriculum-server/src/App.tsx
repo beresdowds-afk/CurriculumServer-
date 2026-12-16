@@ -111,7 +111,7 @@ export const CurriculumServerApp: React.FC = () => {
             badgeText: plan.badgeText,
             isActive: true,
             status: 'published',
-            includedBundles: plan.includedSuites as any,
+            includedBundles: plan.includedSuites as SubscriptionPlanOffer['includedBundles'],
             includedFeatures: plan.features,
             colorScheme: 'from-blue-700 to-indigo-900',
             iconName: 'School',
@@ -246,10 +246,11 @@ export const CurriculumServerApp: React.FC = () => {
         } else {
           setAdminSession(session);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const errObj = (err ?? {}) as { code?: string };
         if (!isMounted) return;
-        if (err?.code) {
-          setAuthErrorCode(err.code);
+        if (errObj?.code) {
+          setAuthErrorCode(errObj.code);
         }
         setAdminSession({
           authenticated: false,
@@ -286,7 +287,11 @@ export const CurriculumServerApp: React.FC = () => {
             setTenants(unique);
           }
           if (liveMetrics) {
-            const m = liveMetrics as any;
+            const m = liveMetrics as Partial<typeof saasMetrics> & {
+              totalProvisionedTenants?: number;
+              activeStudentsAcrossFleet?: number;
+              activeInstances?: { active?: number };
+            };
             setSaasMetrics(prev => ({
               ...prev,
               ...liveMetrics,
@@ -571,8 +576,9 @@ export const CurriculumServerApp: React.FC = () => {
       if (started?.authorizationUrl) {
         window.location.assign(started.authorizationUrl);
       }
-    } catch (err: any) {
-      setAuthErrorCode(err?.code || null);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string };
+      setAuthErrorCode(errObj?.code || null);
       setIsAuthActionBusy(false);
     }
   };
@@ -589,8 +595,9 @@ export const CurriculumServerApp: React.FC = () => {
         });
         setAuthNotice('Google identity unlinked and active Google sessions revoked.');
       }
-    } catch (err: any) {
-      setAuthErrorCode(err?.code || null);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { code?: string };
+      setAuthErrorCode(errObj?.code || null);
     } finally {
       setIsAuthActionBusy(false);
     }

@@ -37,13 +37,13 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockEdgeSyncPool(): DatabasePool {
-  const nodes = new Map<string, Record<string, any>>();
-  const mutations: Record<string, any>[] = [];
-  const conflicts = new Map<string, Record<string, any>>();
+  const nodes = new Map<string, Record<string, unknown>>();
+  const mutations: Record<string, unknown>[] = [];
+  const conflicts = new Map<string, Record<string, unknown>>();
   let seqCounter = 0;
 
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -82,7 +82,7 @@ function createMockEdgeSyncPool(): DatabasePool {
         const row = nodes.get(`${params[0]}:${params[1]}`);
         if (!row || row.status !== 'active') return { rows: [], rowCount: 0 };
         row.hmac_secret_hash = params[2];
-        row.credential_version += 1;
+        row.credential_version = Number(row.credential_version) + 1;
         return { rows: [row], rowCount: 1 };
       }
       if (s.startsWith('UPDATE production.edge_sync_nodes') && s.includes("status = 'revoked'")) {
@@ -96,7 +96,7 @@ function createMockEdgeSyncPool(): DatabasePool {
         const row = nodes.get(`${params[0]}:${params[1]}`);
         if (row) {
           row.last_sync_at = new Date().toISOString();
-          row.last_sequence_ack = Math.max(row.last_sequence_ack, Number(params[2]));
+          row.last_sequence_ack = Math.max(Number(row.last_sequence_ack), Number(params[2]));
         }
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
       }
@@ -112,7 +112,7 @@ function createMockEdgeSyncPool(): DatabasePool {
             m => m.tenant_id === params[0] && m.application_instance_id === params[1] &&
                  m.entity_type === params[2] && m.entity_id === params[3] && m.status === 'applied'
           )
-          .sort((a, b) => b.applied_version - a.applied_version);
+          .sort((a, b) => Number(b.applied_version) - Number(a.applied_version));
         return { rows: matching.slice(0, 1), rowCount: matching.length ? 1 : 0 };
       }
       if (s.startsWith('INSERT INTO production.edge_sync_mutations')) {
@@ -130,7 +130,7 @@ function createMockEdgeSyncPool(): DatabasePool {
               operation: 'upsert',
               base_version: params[6],
               applied_version: params[7],
-              payload: JSON.parse(params[8]),
+              payload: JSON.parse(String(params[8])),
               status: 'applied',
               server_sequence: seqCounter,
               processed_at: new Date().toISOString()
@@ -146,7 +146,7 @@ function createMockEdgeSyncPool(): DatabasePool {
               operation: params[6],
               base_version: params[7],
               applied_version: params[8],
-              payload: JSON.parse(params[9]),
+              payload: JSON.parse(String(params[9])),
               status: params[10],
               server_sequence: seqCounter,
               processed_at: new Date().toISOString()
@@ -165,8 +165,8 @@ function createMockEdgeSyncPool(): DatabasePool {
           entity_id: params[5],
           expected_base_version: params[6],
           actual_server_version: params[7],
-          edge_payload: JSON.parse(params[8]),
-          server_payload: JSON.parse(params[9]),
+          edge_payload: JSON.parse(String(params[8])),
+          server_payload: JSON.parse(String(params[9])),
           resolution_status: 'open',
           resolved_by: null,
           resolved_at: null,
@@ -179,7 +179,7 @@ function createMockEdgeSyncPool(): DatabasePool {
       if (s.includes('FROM production.edge_sync_mutations') && s.includes('server_sequence > $3')) {
         const matching = mutations.filter(
           m => m.tenant_id === params[0] && m.application_instance_id === params[1] &&
-               m.status === 'applied' && m.server_sequence > Number(params[2])
+               m.status === 'applied' && Number(m.server_sequence) > Number(params[2])
         );
         return { rows: matching.slice(0, Number(params[3])), rowCount: matching.length };
       }
@@ -213,8 +213,8 @@ function createMockEdgeSyncPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }

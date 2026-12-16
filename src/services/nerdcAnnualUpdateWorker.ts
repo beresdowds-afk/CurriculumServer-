@@ -1,9 +1,8 @@
-import { 
-  NerdcAnnualWorkerConfig, 
-  NerdcAnnualSyncReport, 
-  NerdcWorkerLog, 
-  NerdcCurriculumDiff,
-  CurriculumGranularChange
+import {
+  NerdcAnnualWorkerConfig,
+  NerdcAnnualSyncReport,
+  NerdcWorkerLog,
+  NerdcCurriculumDiff
 } from '../types';
 import { NERDC_SUBJECTS_DATABASE, NERDC_STATS } from '../data/nerdcDatabase';
 
@@ -563,7 +562,7 @@ export class NerdcAnnualUpdateWorkerService {
 
       this.addLog('SUCCESS', 'checksum_verification', `Sync job [${syncId}] completed successfully. Checksum: sha256-${digest.slice(0, 16)}... Duration: ${elapsed}ms`);
       return report;
-    } catch (err: any) {
+    } catch (err: unknown) {
       const elapsed = Date.now() - startMs;
       const failedReport: NerdcAnnualSyncReport = {
         executionId: syncId,
@@ -578,7 +577,7 @@ export class NerdcAnnualUpdateWorkerService {
         logs: this.logs.slice(-5)
       };
       this.syncHistory.unshift(failedReport);
-      this.addLog('ERROR', 'portal_handshake', `Sync job [${syncId}] failed: ${err?.message || 'Unknown error'}`);
+      this.addLog('ERROR', 'portal_handshake', `Sync job [${syncId}] failed: ${(err instanceof Error ? err.message : String(err)) || 'Unknown error'}`);
       throw err;
     } finally {
       this.isSyncing = false;

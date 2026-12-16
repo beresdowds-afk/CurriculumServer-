@@ -1678,6 +1678,7 @@ export function executeContractPlan(contract, plan, options = {}) {
   validateAuthoritativeContract(contract, options.expectedEnvironment ?? null, nowMs);
 
   const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+  /** @type {Array<{ resourceType: string; resourceIdentifier: string; providerResourceId: string; projectId: string; region: string; operation: string; verificationMethod: string; observedAt: string; verified: boolean; complianceStatus: string; afterState?: Record<string, unknown>; observedConfigHash: string }>} */
   const verifiedResources = [];
   const seenStepKeys = new Set();
   const seenResourceMutations = new Set();
@@ -1687,7 +1688,7 @@ export function executeContractPlan(contract, plan, options = {}) {
   if (steps.length === 0) {
     return {
       outcome: 'failed',
-      verifiedResources: [],
+      verifiedResources,
       error: 'Authoritative execution plan contains zero executable steps.'
     };
   }

@@ -12,16 +12,16 @@ process.env.STORAGE_VAULT_KEYS = JSON.stringify({ test: Buffer.alloc(32, 7).toSt
 
 const tenant = randomUUID();
 const userId = randomUUID();
-const principal = createVerifiedTenantPrincipal({ valid: true, context: { tenantId: tenant, role: 'tenant_admin', userId } as any });
+const principal = createVerifiedTenantPrincipal({ valid: true, context: { tenantId: tenant, role: 'tenant_admin', userId } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context'] });
 
 // A narrow database double tests service transitions without pretending to test PostgreSQL RLS.
 class FakeDatabase {
-  outbox: any;
-  subscription: any;
-  attempts: any[] = [];
-  async query(sql: string, values: any[] = []): Promise<any> {
+  outbox: Record<string, unknown> = {};
+  subscription: Record<string, unknown> | undefined;
+  attempts: Record<string, unknown>[] = [];
+  async query(sql: string, values: unknown[] = []): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
     const text = sql.replace(/\s+/g, ' ').trim();
-    const result = (rows: any[] = [], rowCount = rows.length) => ({ rows, rowCount });
+    const result = (rows: Record<string, unknown>[] = [], rowCount = rows.length) => ({ rows, rowCount });
     if (/^(BEGIN|COMMIT|ROLLBACK|SELECT set_config)/.test(text)) return result();
     if (text.startsWith('INSERT INTO production.notification_subscriptions')) {
       this.subscription = { tenant_id: values[0], id: values[1], owner_id: values[2], encrypted_subscription: values[3], revoked_at: null };
@@ -40,7 +40,7 @@ class FakeDatabase {
       return result([], 1);
     }
     if (text.startsWith('SELECT * FROM production.notification_outbox')) {
-      return result(this.outbox?.tenant_id === values[0] && this.outbox.status === 'queued' ? [{ ...this.outbox }] : []);
+      return result(this.outbox.tenant_id === values[0] && this.outbox.status === 'queued' ? [{ ...this.outbox }] : []);
     }
     if (text.startsWith('UPDATE production.notification_outbox SET attempt_count')) {
       Object.assign(this.outbox, { attempt_count: values[2], lease_token: values[3], lease_until: new Date(Date.now() + 60_000) });
@@ -57,7 +57,7 @@ class FakeDatabase {
     }
     if (text.startsWith('UPDATE production.notification_attempts SET status = $4')) {
       const attempt = this.attempts.find(a => a.lease_token === values[2] && a.status === 'pending');
-      Object.assign(attempt, { status: values[3], error_code: values[4], provider_message_id: values[5] });
+      if (attempt) Object.assign(attempt, { status: values[3], error_code: values[4], provider_message_id: values[5] });
       return result([], 1);
     }
     if (text.startsWith('UPDATE production.notification_attempts SET status = \'failed\'')) {
@@ -71,7 +71,7 @@ class FakeDatabase {
     }
     throw new Error(`Unexpected SQL: ${text}`);
   }
-  async connect(): Promise<any> { return { query: this.query.bind(this), release() {} }; }
+  async connect(): Promise<{ query: FakeDatabase['query']; release: () => void }> { return { query: this.query.bind(this), release() {} }; }
 }
 
 test('outbox encrypts messages and records retries then provider acceptance', async () => {
@@ -84,7 +84,7 @@ test('outbox encrypts messages and records retries then provider acceptance', as
   const service = new NotificationService(db as unknown as DatabasePool, principal, { send: async request => { requests.push(request); return results.shift()!; } });
   const queued = await service.enqueue({ channel: 'sms', to: '+2348012345678', message: 'private message' });
   assert.equal(queued.status, 'queued');
-  assert.ok(!db.outbox.encrypted_request.includes('private message'));
+  assert.ok(!String(db.outbox.encrypted_request).includes('private message'));
   assert.deepEqual(await service.dispatchOne(), { id: queued.id, status: 'queued' });
   assert.equal(db.outbox.delay, 30);
   assert.equal(db.attempts[0].status, 'failed');
@@ -102,8 +102,8 @@ test('subscriptions are encrypted, owner-revocable and expired leases are bounde
   const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/private-token',
     keys: { p256dh: key.getPublicKey().toString('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') } };
   const saved = await service.subscribe(subscription);
-  assert.ok(!db.subscription.encrypted_subscription.includes('private-token'));
-  const otherPrincipal = createVerifiedTenantPrincipal({ valid: true, context: { tenantId: tenant, role: 'tenant_admin', userId: randomUUID() } as any });
+  assert.ok(!String(db.subscription?.encrypted_subscription).includes('private-token'));
+  const otherPrincipal = createVerifiedTenantPrincipal({ valid: true, context: { tenantId: tenant, role: 'tenant_admin', userId: randomUUID() } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context'] });
   const otherService = new NotificationService(db as unknown as DatabasePool, otherPrincipal);
   assert.equal(await otherService.revokeSubscription(saved.id), false);
   const item = await service.enqueue({ channel: 'web_push', subscriptionId: saved.id, message: 'hello' }, { maxAttempts: 1 });
@@ -116,7 +116,7 @@ test('subscriptions are encrypted, owner-revocable and expired leases are bounde
   db.outbox.lease_token = randomUUID();
   db.attempts.push({ notification_id: other.id, lease_token: db.outbox.lease_token, status: 'pending' });
   assert.deepEqual(await service.dispatchOne(), { id: other.id, status: 'failed' });
-  assert.equal(db.attempts.at(-1).error_code, 'lease_expired');
+  assert.equal(db.attempts.at(-1)?.error_code, 'lease_expired');
 });
 
 test('transient errors exhaust the retry limit and stale workers cannot finalize', async () => {
@@ -138,5 +138,5 @@ test('transient errors exhaust the retry limit and stale workers cannot finalize
   await stale.enqueue({ channel: 'sms', to: '+2348012345678', message: 'Hi' });
   await assert.rejects(stale.dispatchOne(), /NOTIFICATION_LEASE_LOST/);
   assert.equal(db.outbox.status, 'queued');
-  assert.equal(db.attempts.at(-1).status, 'pending');
+  assert.equal(db.attempts.at(-1)?.status, 'pending');
 });

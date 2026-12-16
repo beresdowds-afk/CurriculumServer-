@@ -1,11 +1,10 @@
-import { 
-  GovernedInstanceRecord, 
-  GovernedLifecycleState, 
-  ArchitectureDeploymentTier, 
-  VersionManifest, 
-  InstanceMonitoringTelemetry, 
-  ArchitectureMigrationJob, 
-  CustomerSelfServiceRequest 
+import {
+  GovernedInstanceRecord,
+  GovernedLifecycleState,
+  ArchitectureDeploymentTier,
+  InstanceMonitoringTelemetry,
+  ArchitectureMigrationJob,
+  CustomerSelfServiceRequest
 } from '../types/instanceLifecycle';
 import { unifiedApiClient } from './unifiedApiClient';
 
@@ -132,7 +131,7 @@ export class InstanceLifecycleClient {
     requestType: CustomerSelfServiceRequest['requestType'];
     title: string;
     description: string;
-    requestedParameters?: Record<string, any>;
+    requestedParameters?: Record<string, unknown>;
   }): Promise<CustomerSelfServiceRequest> {
     const res = await unifiedApiClient.post<CustomerSelfServiceRequest>(
       '/api/v1/flow/customer/self-service/request',

@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import { FeatureLifecycleError, FeatureLifecycleService } from '../features/featureLifecycleService';
@@ -244,7 +244,7 @@ export class SecureCbtLockdownService {
       let sourceMode: 'snapshot_bound' | 'approved_question_bank' | 'legacy_inline' = 'legacy_inline';
 
       if (isSnapshotBound) {
-        const snapRes = await client.query<Record<string, any>>(
+        const snapRes = await client.query<Record<string, unknown>>(
           input.examSnapshotId
             ? `SELECT * FROM production.instance_exam_snapshots
                WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3 AND publication_status = 'published'
@@ -312,7 +312,7 @@ export class SecureCbtLockdownService {
         });
       } else if (isQuestionBankBound) {
         const requestedIds = input.questionIds || [];
-        const qRes = await client.query<Record<string, any>>(
+        const qRes = await client.query<Record<string, unknown>>(
           `SELECT id, tenant_id, application_instance_id, subject_reference_id, class_grade_name,
                   review_status, archived_at, source_type, copyright_status, stem, question_type,
                   options, correct_answer, marks, version
@@ -379,7 +379,7 @@ export class SecureCbtLockdownService {
         throw new CbtLockdownError('VALIDATION_ERROR', 'Total exam marks must be positive.', 400);
       }
 
-      const examRes = await client.query<Record<string, any>>(
+      const examRes = await client.query<Record<string, unknown>>(
         `INSERT INTO production.cbt_exams (
            tenant_id, application_instance_id, school_id, title,
            subject_id, subject_name, class_id, academic_session, term,
@@ -471,7 +471,7 @@ export class SecureCbtLockdownService {
     this.assertStaffRole(principal, 'approve or release CBT examinations');
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const examRes = await client.query<Record<string, any>>(
+      const examRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_exams
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3
          FOR UPDATE`,
@@ -548,7 +548,7 @@ export class SecureCbtLockdownService {
     const result = await withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
-      const examRes = await client.query<Record<string, any>>(
+      const examRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_exams
          WHERE tenant_id = $1 AND application_instance_id = $2 AND id = $3`,
         [principal.tenantId, input.applicationInstanceId, input.examId]
@@ -562,8 +562,8 @@ export class SecureCbtLockdownService {
       }
 
       const nowMs = Date.now();
-      const startWindow = new Date(exam.scheduled_start_at).getTime();
-      const endWindow = new Date(exam.scheduled_end_at).getTime();
+      const startWindow = new Date(String(exam.scheduled_start_at)).getTime();
+      const endWindow = new Date(String(exam.scheduled_end_at)).getTime();
       if (nowMs < startWindow || nowMs > endWindow) {
         throw new CbtLockdownError('FORBIDDEN', 'Exam schedule window is not currently active.', 403);
       }
@@ -578,7 +578,7 @@ export class SecureCbtLockdownService {
         throw new CbtLockdownError('FORBIDDEN', 'Candidate is not eligible for this examination.', 403);
       }
 
-      const existingRes = await client.query<Record<string, any>>(
+      const existingRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions
          WHERE tenant_id = $1 AND exam_id = $2 AND student_id = $3 AND status IN ('active', 'paused')
          FOR UPDATE`,
@@ -594,7 +594,7 @@ export class SecureCbtLockdownService {
           };
         }
 
-        const reconnectRes = await client.query<Record<string, any>>(
+        const reconnectRes = await client.query<Record<string, unknown>>(
           `UPDATE production.cbt_candidate_sessions
            SET reconnect_count = reconnect_count + 1, last_heartbeat_at = now()
            WHERE tenant_id = $1 AND id = $2
@@ -618,7 +618,7 @@ export class SecureCbtLockdownService {
           questionNumber: q.questionNumber
           // correctOption NEVER returned to candidate client
         }));
-        const savedAnsRes = await client.query<Record<string, any>>(
+        const savedAnsRes = await client.query<Record<string, unknown>>(
           `SELECT question_id, selected_option, written_response, flagged_by_student, saved_at
            FROM production.cbt_candidate_answers
            WHERE tenant_id = $1 AND session_id = $2`,
@@ -632,7 +632,7 @@ export class SecureCbtLockdownService {
           savedAt: r.saved_at ? new Date(String(r.saved_at)).toISOString() : undefined
         }));
 
-        const deadlineSec = Math.floor(new Date(reconnectRes.rows[0].server_deadline_at).getTime() / 1000);
+        const deadlineSec = Math.floor(new Date(String(reconnectRes.rows[0].server_deadline_at)).getTime() / 1000);
         const token = signCandidateSessionToken({
           sessionId: String(existing.id),
           tenantId: principal.tenantId,
@@ -646,7 +646,7 @@ export class SecureCbtLockdownService {
           resumed: true,
           reconnectCount: Number(reconnectRes.rows[0].reconnect_count),
           serverNow: new Date().toISOString(),
-          serverDeadlineAt: new Date(reconnectRes.rows[0].server_deadline_at).toISOString(),
+          serverDeadlineAt: new Date(String(reconnectRes.rows[0].server_deadline_at)).toISOString(),
           questions: resumedQuestions,
           savedAnswers,
           examSnapshotId: exam.exam_snapshot_id ? String(exam.exam_snapshot_id) : null,
@@ -720,7 +720,13 @@ export class SecureCbtLockdownService {
         serverNow: new Date().toISOString(),
         serverDeadlineAt: serverDeadline.toISOString(),
         questions,
-        savedAnswers: [],
+        savedAnswers: [] as Array<{
+          questionId: string;
+          selectedOption?: string;
+          writtenResponse?: string;
+          flaggedByStudent: boolean;
+          savedAt?: string;
+        }>,
         examSnapshotId: exam.exam_snapshot_id ? String(exam.exam_snapshot_id) : null,
         snapshotSha256: exam.snapshot_sha256 ? String(exam.snapshot_sha256) : null,
         lockdownPolicy: cfg,
@@ -776,7 +782,7 @@ export class SecureCbtLockdownService {
 
     return withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const sessRes = await client.query<Record<string, any>>(
+      const sessRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND id = $2`,
         [principal.tenantId, input.sessionId]
       );
@@ -792,7 +798,7 @@ export class SecureCbtLockdownService {
         throw new CbtLockdownError('SESSION_LOCKED', `Session is '${sess.status}' and cannot save answers.`, 409);
       }
       const deadlineWithGrace =
-        new Date(sess.server_deadline_at).getTime() + (cfg.graceSubmitWindowSeconds || 60) * 1000;
+        new Date(String(sess.server_deadline_at)).getTime() + (cfg.graceSubmitWindowSeconds || 60) * 1000;
       if (Date.now() > deadlineWithGrace) {
         throw new CbtLockdownError('DEADLINE_EXPIRED', 'Server exam deadline expired; answer autosave rejected.', 409);
       }
@@ -854,7 +860,7 @@ export class SecureCbtLockdownService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const sessRes = await client.query<Record<string, any>>(
+      const sessRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, input.sessionId]
       );
@@ -928,7 +934,7 @@ export class SecureCbtLockdownService {
     }
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
-      const sessRes = await client.query<Record<string, any>>(
+      const sessRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, input.sessionId]
       );
@@ -1008,7 +1014,7 @@ export class SecureCbtLockdownService {
     return withTenantTransaction(this.pool, principal, async client => {
       const cfg = await this.ensureActive(client, principal.tenantId, input.applicationInstanceId);
 
-      const existingSub = await client.query<Record<string, any>>(
+      const existingSub = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_submissions
          WHERE tenant_id = $1 AND session_id = $2`,
         [principal.tenantId, input.sessionId]
@@ -1030,7 +1036,7 @@ export class SecureCbtLockdownService {
         throw new CbtLockdownError('CONFLICT', 'This CBT session has already been submitted.', 409);
       }
 
-      const sessRes = await client.query<Record<string, any>>(
+      const sessRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM production.cbt_candidate_sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [principal.tenantId, input.sessionId]
       );
@@ -1047,12 +1053,12 @@ export class SecureCbtLockdownService {
       }
 
       const deadlineWithGrace =
-        new Date(sess.server_deadline_at).getTime() + (cfg.graceSubmitWindowSeconds || 60) * 1000;
+        new Date(String(sess.server_deadline_at)).getTime() + (cfg.graceSubmitWindowSeconds || 60) * 1000;
       if (Date.now() > deadlineWithGrace && input.submissionMode === 'candidate_submit') {
         throw new CbtLockdownError('DEADLINE_EXPIRED', 'Server deadline + grace period expired.', 409);
       }
 
-      const answersRes = await client.query<Record<string, any>>(
+      const answersRes = await client.query<Record<string, unknown>>(
         `SELECT question_id, selected_option, written_response
          FROM production.cbt_candidate_answers
          WHERE tenant_id = $1 AND session_id = $2`,
@@ -1211,7 +1217,7 @@ export class SecureCbtLockdownService {
   async listExams(principal: VerifiedTenantPrincipal, applicationInstanceId: string) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT id, title, subject_id, subject_name, academic_session, term,
                 duration_minutes, total_marks, pass_mark, scheduled_start_at, scheduled_end_at, status,
                 exam_configuration_id, exam_snapshot_id, snapshot_sha256, source_mode
@@ -1231,7 +1237,7 @@ export class SecureCbtLockdownService {
   ) {
     return withTenantTransaction(this.pool, principal, async client => {
       await this.ensureActive(client, principal.tenantId, applicationInstanceId);
-      const res = await client.query<Record<string, any>>(
+      const res = await client.query<Record<string, unknown>>(
         `SELECT id, exam_id, student_id, status, started_at, server_deadline_at,
                 last_heartbeat_at, reconnect_count, violation_count, flagged_for_review, kiosk_mode_attested
          FROM production.cbt_candidate_sessions

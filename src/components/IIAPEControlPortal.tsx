@@ -5,20 +5,9 @@ import {
   InstanceRequestType 
 } from '../types/iiapEngine';
 import { IIAPEngineService } from '../services/iiapEngineService';
-import { 
-  Cpu, 
-  Server, 
-  ShieldCheck, 
-  Layers, 
-  CheckCircle2, 
-  Sliders, 
-  Zap, 
-  DollarSign, 
-  FileText, 
-  AlertTriangle, 
-  Plus, 
-  ArrowRight, 
-  History,
+import {
+  Zap,
+  FileText,
   Check
 } from 'lucide-react';
 
@@ -30,14 +19,14 @@ export const IIAPEControlPortal: React.FC = () => {
   const [customerName, setCustomerName] = useState('Greenwood High School, Abuja');
   const [instanceType, setInstanceType] = useState<InstanceRequestType>('full_school_management');
   const [expectedStudents, setExpectedStudents] = useState(1500);
-  const [expectedFaculty, setExpectedFaculty] = useState(90);
+  const [expectedFaculty, _setExpectedFaculty] = useState(90);
   const [expectedConcurrentUsers, setExpectedConcurrentUsers] = useState(250);
   const [dataVolumeGb, setDataVolumeGb] = useState(25);
-  const [availabilitySla, setAvailabilitySla] = useState<'99.5' | '99.9' | '99.99'>('99.9');
-  const [requiresDedicatedDb, setRequiresDedicatedDb] = useState(true);
-  const [requiresCustomDomain, setRequiresCustomDomain] = useState(true);
+  const [availabilitySla, _setAvailabilitySla] = useState<'99.5' | '99.9' | '99.99'>('99.9');
+  const [requiresDedicatedDb, _setRequiresDedicatedDb] = useState(true);
+  const [requiresCustomDomain, _setRequiresCustomDomain] = useState(true);
   const [securityTier, setSecurityTier] = useState<'standard' | 'strict' | 'sovereign'>('strict');
-  const [budgetPreference, setBudgetPreference] = useState<'economy' | 'balanced' | 'performance_unbounded'>('balanced');
+  const [budgetPreference, _setBudgetPreference] = useState<'economy' | 'balanced' | 'performance_unbounded'>('balanced');
   const [isGenerating, setIsGenerating] = useState(false);
 
   const handleRunAssessment = (e: React.FormEvent) => {
@@ -166,7 +155,7 @@ export const IIAPEControlPortal: React.FC = () => {
                 <label className="text-xs font-bold text-slate-300 block mb-1">Security Tier</label>
                 <select
                   value={securityTier}
-                  onChange={(e) => setSecurityTier(e.target.value as any)}
+                  onChange={(e) => setSecurityTier(e.target.value as typeof securityTier)}
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-purple-500"
                 >
                   <option value="standard">Standard SaaS</option>

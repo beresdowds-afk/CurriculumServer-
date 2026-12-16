@@ -9,75 +9,59 @@ import {
 import { customerOnboardingClient } from '../services/customerOnboardingClient';
 import { UniversalInstanceRecord, UniversalInstanceType } from '../types/customerOnboarding';
 import { ScmeSecurityPortal } from './ScmeSecurityPortal';
-import { 
-  Server, 
-  Building2, 
-  CreditCard, 
-  Key, 
-  Sliders, 
-  Award, 
-  Sparkles, 
-  TrendingUp, 
-  Users, 
-  HardDrive, 
-  ShieldCheck, 
+import {
+  Server,
+  Building2,
+  CreditCard,
+  Key,
+  Sliders,
+  Award,
+  Sparkles,
+  TrendingUp,
+  Users,
+  HardDrive,
+  ShieldCheck,
   Shield,
-  Search, 
-  Filter, 
-  Plus, 
-  ExternalLink, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  Globe, 
-  Download, 
-  RotateCw, 
-  ChevronRight, 
-  Activity, 
-  DollarSign, 
-  Eye, 
-  Coins, 
+  Search,
+  Plus,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Globe,
+  RotateCw,
+  DollarSign,
+  Eye,
+  Coins,
   Calendar,
   Layers,
-  ArrowUpRight,
   Database,
   Lock,
   Cpu,
-  FileSpreadsheet,
   Check,
-  Brain,
-  ScanFace,
-  Building,
   KeyRound,
   Play,
   Copy,
   Send,
   Radio,
-  FileText,
   Table,
   LayoutGrid,
-  CheckCheck,
-  XCircle,
-  HelpCircle,
   Zap,
-  ArrowRight,
   Bot,
   Layout
 } from 'lucide-react';
-import { 
-  ResponsiveContainer, 
-  AreaChart, 
-  Area, 
-  BarChart, 
-  Bar, 
-  PieChart, 
-  Pie, 
-  Cell, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  CartesianGrid,
-  Legend
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid
 } from 'recharts';
 import { OPTIONAL_FEATURE_DEFINITIONS, INITIAL_SAAS_METRICS } from '../mockCurriculumServerData';
 import { InstanceLifecycleCenter } from './InstanceLifecycleCenter';
@@ -274,11 +258,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
         message: `IIAPE Architecture Profile executed successfully for ${record.organization.organizationName}. Database schema and storage bucket provisioned. Ready for final activation checks.`
       });
       await refreshUniversalRequests();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setActionFeedbackMsg({
         id: record.instanceId,
         type: 'error',
-        message: err.message || 'Provisioning execution failed.'
+        message: (err instanceof Error ? err.message : String(err)) || 'Provisioning execution failed.'
       });
     } finally {
       setActionLoadingId(null);
@@ -307,14 +291,14 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
         setActionFeedbackMsg({
           id: record.instanceId,
           type: 'error',
-          message: (res as any).error || 'Mandatory verification checks failed. Ensure DB, storage, security and DNS are healthy.'
+          message: (res as { error?: string }).error || 'Mandatory verification checks failed. Ensure DB, storage, security and DNS are healthy.'
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setActionFeedbackMsg({
         id: record.instanceId,
         type: 'error',
-        message: err.message || 'Activation failed.'
+        message: (err instanceof Error ? err.message : String(err)) || 'Activation failed.'
       });
     } finally {
       setActionLoadingId(null);
@@ -339,11 +323,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
       });
       setReviewModalRequest(null);
       await refreshUniversalRequests();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setActionFeedbackMsg({
         id: reviewModalRequest.instanceId,
         type: 'error',
-        message: err.message || 'Review submission failed.'
+        message: (err instanceof Error ? err.message : String(err)) || 'Review submission failed.'
       });
     } finally {
       setActionLoadingId(null);
@@ -503,7 +487,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
             <Users className="w-4 h-4 text-indigo-400" />
           </div>
           <p className="text-xl font-black text-white">
-            {(metrics?.totalManagedStudents ?? (metrics as any)?.activeStudentsAcrossFleet ?? 0).toLocaleString()}
+            {(metrics?.totalManagedStudents ?? (metrics as { activeStudentsAcrossFleet?: number } | null)?.activeStudentsAcrossFleet ?? 0).toLocaleString()}
           </p>
           <span className="text-[10px] text-slate-400 block mt-1">Across 5 Isolated Schemas</span>
         </div>
@@ -597,7 +581,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                     <YAxis stroke="#64748b" tick={{ fontSize: 11 }} tickFormatter={(v) => `₦${(v / 1000000).toFixed(1)}M`} />
                     <Tooltip 
                       contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
-                      formatter={(value: any) => [`₦${Number(value).toLocaleString()}`, '']}
+                      formatter={(value: unknown) => [`₦${Number(value).toLocaleString()}`, '']}
                     />
                     <Area type="monotone" dataKey="mrr" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#mrrGrad)" name="Monthly MRR" />
                     <Area type="monotone" dataKey="leaseEquity" stroke="#a855f7" strokeWidth={2.5} fillOpacity={1} fill="url(#equityGrad)" name="Lease Equity Pool" />
@@ -696,7 +680,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               {/* Business Model Filter */}
               <select
                 value={modelFilter}
-                onChange={(e) => setModelFilter(e.target.value as any)}
+                onChange={(e) => setModelFilter(e.target.value as typeof modelFilter)}
                 className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 focus:outline-none focus:border-emerald-500 cursor-pointer"
               >
                 <option value="all">All Models</option>
@@ -708,7 +692,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               {/* Status Filter */}
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
                 className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 focus:outline-none focus:border-emerald-500 cursor-pointer"
               >
                 <option value="all">All Statuses</option>
@@ -826,7 +810,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
                             { key: 'assessment', label: 'Assess', activeColor: 'bg-purple-950 text-purple-300 border-purple-700' },
                             { key: 'accounts_billing', label: 'Billing', activeColor: 'bg-amber-950 text-amber-300 border-amber-700' }
                           ].map(b => {
-                            const isBundleActive = tenant.licensedBundles ? !!tenant.licensedBundles[b.key as any] : true;
+                            const isBundleActive = tenant.licensedBundles ? !!tenant.licensedBundles[b.key as keyof typeof tenant.licensedBundles] : true;
                             return (
                               <span
                                 key={b.key}
@@ -1133,7 +1117,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
               ].map(f => (
                 <button
                   key={f.id}
-                  onClick={() => setUniversalTypeFilter(f.id as any)}
+                  onClick={() => setUniversalTypeFilter(f.id as typeof universalTypeFilter)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
                     universalTypeFilter === f.id
                       ? 'bg-emerald-950 text-emerald-300 border-emerald-800 shadow-sm'
@@ -1189,7 +1173,7 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
             <div className="grid grid-cols-1 gap-4">
               {filteredUniversalRequests.map(req => {
                 const isCustom = req.instanceType === 'custom_architecture';
-                const isFeature = req.instanceType === 'feature_collection';
+                const _isFeature = req.instanceType === 'feature_collection';
                 const isSchool = req.instanceType === 'full_school_management';
                 const isLoading = actionLoadingId === req.instanceId;
 

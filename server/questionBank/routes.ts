@@ -35,8 +35,11 @@ function instanceIdFromReq(req: Request): string {
   return (req as Request & { applicationInstanceId?: string }).applicationInstanceId || extractApplicationInstanceId(req);
 }
 
-function tenantFromReq(req: Request) {
-  return (req as Request & { trustedTenantContext?: any }).trustedTenantContext;
+function tenantFromReq(req: Request): TenantPrincipal {
+  if (!req.trustedTenantContext) {
+    throw new InstanceQuestionBankError('FORBIDDEN', 'Verified tenant context is required.');
+  }
+  return req.trustedTenantContext;
 }
 
 function handleInstanceQuestionBankError(req: Request, res: Response, err: unknown, fallbackMessage: string) {
@@ -474,7 +477,7 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
         .update(`${caller.tenantId || 'tenant'}:${caller.applicationInstanceId || 'instance'}:${Date.now()}:${randomBytes(8).toString('hex')}`)
         .digest('hex')
         .slice(0, 24);
-      const gatewayResult = await deps.centralAiGatewayService.execute<{ questions: any[] }>({
+      const gatewayResult = await deps.centralAiGatewayService.execute<{ questions: Array<Record<string, unknown>> }>({
         caller,
         envelope: {
           applicationId: 'SCHOOL_INSTANCE',
@@ -500,20 +503,21 @@ export function createQuestionBankRouter(deps: QuestionBankRouterDeps): express.
       const tenant = tenantFromReq(req);
       const instanceId = instanceIdFromReq(req);
       const actor = actorFromReq(req);
-      for (const item of gatewayResult.data.questions || []) {
+      for (const rawItem of gatewayResult.data.questions || []) {
+        const item = rawItem as Record<string, unknown>;
         const saved = await qbService.createQuestion(tenant, instanceId, {
           subjectReferenceId: subjectId || subjectName,
           classGradeName: classGrade,
           topicReferenceId: topic || (questionKind === 'practical' ? 'practical-general' : 'general'),
           questionType: effectiveType,
-          stem: item.stem,
-          ...(questionKind === 'objective' ? { options: item.options } : {}),
-          correctAnswer: item.correctAnswer || (questionKind === 'objective' ? 'A' : 'See model answer'),
-          explanation: item.explanation || '',
-          ...(questionKind !== 'objective' ? { markingRubric: item.markingRubric || [] } : {}),
-          marks: questionKind === 'objective' ? 2 : (item.marks || (questionKind === 'practical' ? 10 : 8)),
-          difficulty: item.difficulty || 'Medium',
-          cognitiveDemand: item.cognitiveDemand || (questionKind === 'practical' ? 'Analysis' : 'Application'),
+          stem: String(item.stem || ''),
+          ...(questionKind === 'objective' ? { options: item.options as Parameters<typeof qbService.createQuestion>[2]['options'] } : {}),
+          correctAnswer: String(item.correctAnswer || (questionKind === 'objective' ? 'A' : 'See model answer')),
+          explanation: String(item.explanation || ''),
+          ...(questionKind !== 'objective' ? { markingRubric: (Array.isArray(item.markingRubric) ? item.markingRubric : []) as Parameters<typeof qbService.createQuestion>[2]['markingRubric'] } : {}),
+          marks: questionKind === 'objective' ? 2 : (typeof item.marks === 'number' ? item.marks : (questionKind === 'practical' ? 10 : 8)),
+          difficulty: String(item.difficulty || 'Medium') as Parameters<typeof qbService.createQuestion>[2]['difficulty'],
+          cognitiveDemand: String(item.cognitiveDemand || (questionKind === 'practical' ? 'Analysis' : 'Application')),
           sourceType: 'ai_practice',
           sourceReference: `Central AI Gateway Question Bank Generator (seed:${schoolVariationSeed})`,
           creationMethod: 'ai_assisted',

@@ -13,7 +13,7 @@ export interface EnterpriseAuditEvent extends PlatformAuditRecord {
   outcome?: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
   reason?: string;
   correlationId?: string;
-  redactedMetadata?: Record<string, any>;
+  redactedMetadata?: Record<string, unknown>;
 }
 
 export type TamperEvidentAuditEntry = EnterpriseAuditEvent;
@@ -81,7 +81,7 @@ export interface AuditLogOptions {
   outcome?: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
   reason?: string;
   correlationId?: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface IServerAuditBackend {
@@ -167,7 +167,7 @@ function sha256Bytes(ascii: string): number[] {
     hash = hash.slice(0, 8);
 
     for (i = 0; i < 64; i++) {
-      const i2 = i + j;
+      const _i2 = i + j;
       const w15 = w[i - 15], w2 = w[i - 2];
       const a = hash[0], e = hash[4];
       const temp1 = hash[7]
@@ -238,7 +238,7 @@ export function computeHmacSha256Hex(keyStr: string, message: string): string {
 /**
  * Deterministically serializes an object with sorted keys
  */
-export function canonicalDeterministicStringify(obj: any): string {
+export function canonicalDeterministicStringify(obj: unknown): string {
   if (obj === null || typeof obj !== 'object') {
     return JSON.stringify(obj);
   }
@@ -365,7 +365,7 @@ export function sanitizeMetadataValue(
   value: unknown,
   depth = 0,
   seen: WeakSet<object> = new WeakSet()
-): any {
+): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'boolean' || typeof value === 'number') {
     return Number.isFinite(value as number) || typeof value === 'boolean' ? value : null;
@@ -416,7 +416,7 @@ export function sanitizeMetadataValue(
       return items;
     }
 
-    const cleaned: Record<string, any> = {};
+    const cleaned: Record<string, unknown> = {};
     const entries = Object.entries(value as Record<string, unknown>);
     let count = 0;
     for (const [k, v] of entries) {
@@ -444,12 +444,14 @@ export function sanitizeMetadataValue(
 /**
  * Redacts sensitive credentials recursively across nested objects and arrays.
  */
-export function redactSensitiveMetadata(metadata?: Record<string, any>): Record<string, any> {
+export function redactSensitiveMetadata(metadata?: Record<string, unknown>): Record<string, unknown> {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
     return {};
   }
   const sanitized = sanitizeMetadataValue(metadata, 0, new WeakSet());
-  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
+  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)
+    ? (sanitized as Record<string, unknown>)
+    : {};
 }
 
 export interface SanitizedAuditInput {
@@ -469,7 +471,7 @@ export interface SanitizedAuditInput {
   outcome: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
   reason: string;
   correlationId?: string;
-  redactedMetadata: Record<string, any>;
+  redactedMetadata: Record<string, unknown>;
 }
 
 export const UNKNOWN_CLIENT_IP = 'unknown';
@@ -531,7 +533,7 @@ export function sanitizeAuditInput(
     raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
       ? raw.metadata
       : raw.redactedMetadata && typeof raw.redactedMetadata === 'object' && !Array.isArray(raw.redactedMetadata)
-        ? (raw.redactedMetadata as Record<string, any>)
+        ? (raw.redactedMetadata as Record<string, unknown>)
         : {};
   const redactedMetadata = redactSensitiveMetadata(rawMetaSource);
 
@@ -572,8 +574,8 @@ export function buildCanonicalAuditPayload(input: {
   details: string;
   tenantId?: string;
   outcome?: string;
-  redactedMetadata?: Record<string, any>;
-}): Record<string, any> {
+  redactedMetadata?: Record<string, unknown>;
+}): Record<string, unknown> {
   return {
     sequenceNumber: input.sequenceNumber,
     previousEntryHash: input.previousEntryHash,
@@ -676,7 +678,7 @@ export class TamperEvidentAuditService {
   /**
    * Sets the authoritative server-side storage backend (called on Node startup)
    */
-  static setServerBackend(backend: IServerAuditBackend): void {
+  static setServerBackend(backend: IServerAuditBackend | null): void {
     SERVER_BACKEND = backend;
   }
 

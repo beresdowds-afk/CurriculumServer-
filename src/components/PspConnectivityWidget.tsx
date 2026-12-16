@@ -1,17 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Activity, 
-  Wifi, 
-  RotateCw, 
-  CheckCircle2, 
-  AlertCircle, 
-  ShieldCheck, 
-  Zap, 
-  Lock, 
-  Server, 
-  ArrowUpRight,
-  Sparkles
-} from 'lucide-react';
+import { Activity, RotateCw } from 'lucide-react';
 
 export interface EndpointHealthStatus {
   id: string;
@@ -38,7 +26,7 @@ export const PspConnectivityWidget: React.FC<PspConnectivityWidgetProps> = ({
 }) => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [countdown, setCountdown] = useState(10);
-  const [pulseKey, setPulseKey] = useState(0);
+  const [_pulseKey, setPulseKey] = useState(0);
   const [endpoints, setEndpoints] = useState<EndpointHealthStatus[]>([
     {
       id: 'ep-paystack-core',

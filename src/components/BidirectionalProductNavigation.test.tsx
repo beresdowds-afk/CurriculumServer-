@@ -16,7 +16,7 @@ import { createCurriculumFlowApp } from '../../apps/curriculum-flow/server';
 
 const REPO_ROOT = process.cwd();
 
-async function requestLocal(app: any, reqPath: string): Promise<{ status: number; contentType: string; cacheControl: string; body: string }> {
+async function requestLocal(app: http.RequestListener, reqPath: string): Promise<{ status: number; contentType: string; cacheControl: string; body: string }> {
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();

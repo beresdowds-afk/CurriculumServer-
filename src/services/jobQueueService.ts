@@ -173,7 +173,7 @@ export class TenantJobQueueManager {
     return { job: newJob };
   }
 
-  updateJobProgress(jobId: string, progress: number, status?: JobStatus, resultPayload?: any, error?: string): void {
+  updateJobProgress(jobId: string, progress: number, status?: JobStatus, resultPayload?: unknown, error?: string): void {
     const job = this.jobs.find(j => j.jobId === jobId);
     if (job) {
       job.progressPercent = progress;

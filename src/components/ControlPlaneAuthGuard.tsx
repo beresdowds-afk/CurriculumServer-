@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldAlert, Lock, ArrowLeft, KeyRound, UserCheck, CheckCircle2, ShieldCheck, Globe, Server } from 'lucide-react';
+import { ShieldAlert, Lock, ArrowLeft, KeyRound, UserCheck, Globe, Server } from 'lucide-react';
 import { UserProfile } from '../types';
 
 interface ControlPlaneAuthGuardProps {

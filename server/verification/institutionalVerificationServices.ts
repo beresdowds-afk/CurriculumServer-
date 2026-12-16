@@ -29,7 +29,6 @@ import {
   getJurisdictionVerificationConfig,
   inferNigerianCacCompanyType,
   isCacRequiredForEntity,
-  normalizeCorporateRegistrationNumber,
   normalizeJurisdictionCode
 } from './jurisdictionRegistry';
 import {
@@ -314,7 +313,7 @@ export class InstitutionLegalVerificationService {
 
     // Check expired evidence first
     if (entity.evidenceExpiresAt && new Date(entity.evidenceExpiresAt).getTime() < now.getTime()) {
-      const expired = await this.repository.saveLegalEntity({
+      const _expired = await this.repository.saveLegalEntity({
         ...entity,
         verificationStatus: 'expired',
         reviewNotes: 'Legal entity evidence document has expired and must be renewed.',

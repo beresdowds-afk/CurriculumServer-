@@ -80,7 +80,16 @@ export const QuestionBankProvisioningWorkspace: React.FC<QuestionBankProvisionin
   const [textbooks, setTextbooks] = useState<SchoolOwnedTextbookDto[]>([]);
   const [seedDatasets, setSeedDatasets] = useState<CuratedSeedDatasetSummary[]>([]);
   const [questions, setQuestions] = useState<GeneratedAssessmentQuestionDto[]>([]);
-  const [blueprints, setBlueprints] = useState<Array<Record<string, any>>>([]);
+  interface BlueprintSummaryDto {
+    id: string;
+    title: string;
+    subjectReferenceId: string;
+    classGradeName: string;
+    term: string;
+    totalMarks: number;
+    [k: string]: unknown;
+  }
+  const [blueprints, setBlueprints] = useState<BlueprintSummaryDto[]>([]);
 
   // Configuration Form State
   const [enabled, setEnabled] = useState(false);
@@ -167,7 +176,7 @@ export const QuestionBankProvisioningWorkspace: React.FC<QuestionBankProvisionin
       setTextbooks(tbs);
       setSeedDatasets(datasets);
       setQuestions(qList);
-      setBlueprints(bpList);
+      setBlueprints((bpList || []) as BlueprintSummaryDto[]);
     } catch (err) {
       setError(
         err instanceof Error
@@ -1166,7 +1175,7 @@ export const QuestionBankProvisioningWorkspace: React.FC<QuestionBankProvisionin
               />
               <select
                 value={tbKind}
-                onChange={e => setTbKind(e.target.value as any)}
+                onChange={e => setTbKind(e.target.value as typeof tbKind)}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
               >
                 <option value="textbook">Textbook</option>

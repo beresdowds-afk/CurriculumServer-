@@ -44,9 +44,9 @@ function makePrincipal(tenantId = randomUUID(), userId = randomUUID()) {
 }
 
 function createMockPaymentPool(): DatabasePool {
-  const ops = new Map<string, Record<string, any>>();
+  const ops = new Map<string, Record<string, unknown>>();
   const client = {
-    async query(sql: string, params: any[] = []) {
+    async query(sql: string, params: unknown[] = []) {
       const s = sql.trim();
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK' || s.startsWith('SELECT set_config')) {
         return { rows: [], rowCount: 0 };
@@ -86,8 +86,8 @@ function createMockPaymentPool(): DatabasePool {
     release() {}
   };
   return {
-    connect: async () => client as any,
-    query: client.query as any,
+    connect: async () => client,
+    query: client.query,
     end: async () => {}
   } as unknown as DatabasePool;
 }
@@ -145,7 +145,7 @@ test('live payment provider adapters fail closed on missing credentials and pars
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     );
 
-  const syncedPayloads: any[] = [];
+  const syncedPayloads: Record<string, unknown>[] = [];
   const service = new PaymentProviderProvisioningService(
     createLivePaymentProviderAdapters(mockFetch as typeof fetch),
     {

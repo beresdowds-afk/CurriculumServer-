@@ -15,7 +15,7 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
   const { record: featureRecord, loading: featureLoading, error: featureError } =
     useInstanceFeatureRecord(instanceId, 'bursary_psp_multi_split');
 
-  const [overview, setOverview] = useState<Record<string, any> | null>(null);
+  const [overview, setOverview] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [selectedRuleId, setSelectedRuleId] = useState('');
   const [payerEmail, setPayerEmail] = useState('guardian@school.edu.ng');
-  const [checkoutInfo, setCheckoutInfo] = useState<Record<string, any> | null>(null);
+  const [checkoutInfo, setCheckoutInfo] = useState<Record<string, unknown> | null>(null);
 
   // Reconciliation
   const [settledMinor, setSettledMinor] = useState(15000000);
@@ -46,8 +46,10 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
     try {
       const data = await reusableFeaturesClient.bursary.getOverview(instanceId, schoolId);
       setOverview(data);
-      if (!selectedInvoiceId && data.invoices?.length > 0) setSelectedInvoiceId(String(data.invoices[0].id));
-      if (!selectedRuleId && data.allocationRules?.length > 0) setSelectedRuleId(String(data.allocationRules[0].id));
+      const invoicesList = Array.isArray(data.invoices) ? (data.invoices as Array<{ id?: unknown }>) : [];
+      const rulesList = Array.isArray(data.allocationRules) ? (data.allocationRules as Array<{ id?: unknown }>) : [];
+      if (!selectedInvoiceId && invoicesList.length > 0) setSelectedInvoiceId(String(invoicesList[0].id));
+      if (!selectedRuleId && rulesList.length > 0) setSelectedRuleId(String(rulesList[0].id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Bursary PSP Multi-Split ledger.');
     } finally {
@@ -81,9 +83,10 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
           { beneficiaryCode: 'PTA-DEV', beneficiaryName: 'PTA Capital Development', shareBps: Number(ptaBps), subaccountCode: 'ACCT_PTA_02' }
         ]
       });
-      setSelectedRuleId(String(res.rule.id));
+      const rule = (res.rule ?? {}) as { id?: unknown; externalSplitSupported?: boolean };
+      setSelectedRuleId(String(rule.id ?? ''));
       setNotice(
-        `Allocation rule created (pending proprietor approval). External split supported by ${provider}: ${res.rule.externalSplitSupported ? 'Yes' : 'Internal Ledger Allocation'}.`
+        `Allocation rule created (pending proprietor approval). External split supported by ${provider}: ${rule.externalSplitSupported ? 'Yes' : 'Internal Ledger Allocation'}.`
       );
       await loadOverview();
     } catch (err) {
@@ -121,8 +124,9 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
         dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
         items: [{ itemCode: 'TUITION-T1', description: 'Term 1 Tuition & Levy', quantity: 1, unitAmountMinor: Number(invoiceAmountMinor) }]
       });
-      setSelectedInvoiceId(String(res.invoice.invoiceId));
-      setNotice(`Invoice ${res.invoice.invoiceNumber} issued & posted to double-entry ledger.`);
+      const invoice = (res.invoice ?? {}) as { invoiceId?: unknown; invoiceNumber?: unknown };
+      setSelectedInvoiceId(String(invoice.invoiceId ?? ''));
+      setNotice(`Invoice ${String(invoice.invoiceNumber ?? '')} issued & posted to double-entry ledger.`);
       await loadOverview();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue student invoice.');
@@ -143,8 +147,9 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
         customerEmail: payerEmail,
         idempotencyKey: `pay-${selectedInvoiceId}-${Date.now()}`
       });
-      setCheckoutInfo(res.payment);
-      setNotice(`PSP payment initialized (${res.payment.reference}). Execution mode: ${res.payment.splitExecutionMode}.`);
+      const payment = (res.payment ?? null) as (Record<string, unknown> & { reference?: unknown; splitExecutionMode?: unknown }) | null;
+      setCheckoutInfo(payment);
+      setNotice(`PSP payment initialized (${String(payment?.reference ?? '')}). Execution mode: ${String(payment?.splitExecutionMode ?? '')}.`);
       await loadOverview();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PSP checkout initialization failed.');
@@ -159,7 +164,8 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
         provider,
         settledMinor: Number(settledMinor)
       });
-      setNotice(`Reconciliation status: ${res.reconciliation.status} (discrepancy: ${res.reconciliation.discrepancyMinor} minor units).`);
+      const rec = (res.reconciliation ?? {}) as { status?: unknown; discrepancyMinor?: unknown };
+      setNotice(`Reconciliation status: ${String(rec.status ?? '')} (discrepancy: ${String(rec.discrepancyMinor ?? 0)} minor units).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reconciliation failed.');
     }
@@ -176,11 +182,50 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
     }
   };
 
-  const invoices: Record<string, any>[] = overview?.invoices || [];
-  const rules: Record<string, any>[] = overview?.allocationRules || [];
-  const journals: Record<string, any>[] = overview?.ledgerJournals || [];
-  const receipts: Record<string, any>[] = overview?.receipts || [];
-  const deadLetters: Record<string, any>[] = overview?.deadLetters || [];
+  interface BursaryInvoiceRow {
+    id: string;
+    invoice_number: string;
+    net_amount_minor: number | string;
+    currency: string;
+    status: string;
+    [k: string]: unknown;
+  }
+  interface BursaryRuleRow {
+    id: string;
+    rule_name: string;
+    provider: string;
+    status: string;
+    external_split_supported?: boolean;
+    [k: string]: unknown;
+  }
+  interface BursaryJournalRow {
+    id: string;
+    source_type: string;
+    total_debit_minor: number | string;
+    total_credit_minor: number | string;
+    currency: string;
+    [k: string]: unknown;
+  }
+  interface BursaryReceiptRow {
+    id: string;
+    receipt_number: string;
+    amount_minor: number | string;
+    currency: string;
+    [k: string]: unknown;
+  }
+  interface BursaryDeadLetterRow {
+    id: string;
+    provider: string;
+    failure_reason: string;
+    resolved?: boolean;
+    [k: string]: unknown;
+  }
+
+  const invoices = (Array.isArray(overview?.invoices) ? overview.invoices : []) as BursaryInvoiceRow[];
+  const rules = (Array.isArray(overview?.allocationRules) ? overview.allocationRules : []) as BursaryRuleRow[];
+  const journals = (Array.isArray(overview?.ledgerJournals) ? overview.ledgerJournals : []) as BursaryJournalRow[];
+  const receipts = (Array.isArray(overview?.receipts) ? overview.receipts : []) as BursaryReceiptRow[];
+  const deadLetters = (Array.isArray(overview?.deadLetters) ? overview.deadLetters : []) as BursaryDeadLetterRow[];
 
   return (
     <div className="space-y-6">
@@ -227,7 +272,7 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
           <div className="grid grid-cols-3 gap-3">
             <label className="space-y-1">
               <span className="text-slate-400">PSP Provider</span>
-              <select value={provider} onChange={e => setProvider(e.target.value as any)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white">
+              <select value={provider} onChange={e => setProvider(e.target.value as typeof provider)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white">
                 <option value="paystack">Paystack (External Split)</option>
                 <option value="flutterwave">Flutterwave (External Split)</option>
                 <option value="opay">OPay (Internal Split Ledger)</option>
@@ -331,9 +376,9 @@ export const BursaryMultiSplitWorkspace: React.FC<BursaryMultiSplitWorkspaceProp
             </button>
             {checkoutInfo && (
               <div className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 p-3 font-mono text-[11px] space-y-1">
-                <div>Ref: {checkoutInfo.reference}</div>
-                <div>Mode: {checkoutInfo.splitExecutionMode}</div>
-                <div>Checkout URL: {checkoutInfo.authorizationUrl}</div>
+                <div>Ref: {String(checkoutInfo.reference ?? '')}</div>
+                <div>Mode: {String(checkoutInfo.splitExecutionMode ?? '')}</div>
+                <div>Checkout URL: {String(checkoutInfo.authorizationUrl ?? '')}</div>
               </div>
             )}
           </form>

@@ -168,15 +168,16 @@ export function stripSensitiveGcpFields(input: unknown): Record<string, unknown>
   return clean;
 }
 
-export function classifyGcpHttpError(status: number, body?: Record<string, any>): {
+export function classifyGcpHttpError(status: number, body?: Record<string, unknown>): {
   category: CsIimeErrorCategory;
   retryable: boolean;
   code: string;
   message: string;
 } {
-  const apiStatus = String(body?.error?.status || '');
+  const bodyErr = body?.error && typeof body.error === 'object' ? (body.error as { status?: unknown; message?: unknown }) : null;
+  const apiStatus = String(bodyErr?.status || '');
   const apiMessage = redactSensitiveOutput(
-    String(body?.error?.message || body?.error_description || body?.message || `GCP API returned HTTP ${status}`)
+    String(bodyErr?.message || body?.error_description || body?.message || `GCP API returned HTTP ${status}`)
   );
 
   if (status === 401 || status === 403 || apiStatus === 'PERMISSION_DENIED' || apiStatus === 'UNAUTHENTICATED') {
@@ -265,7 +266,7 @@ export interface GcpHttpResponse {
   readonly status: number;
   readonly url: string;
   readonly method: string;
-  readonly body: Record<string, any>;
+  readonly body: Record<string, unknown>;
   readonly unavailable?: boolean;
   readonly durationMs: number;
 }
@@ -277,7 +278,7 @@ export interface GcpLroPollResult {
   readonly operationName: string;
   readonly endpointCalled: string;
   readonly polls: number;
-  readonly response?: Record<string, any>;
+  readonly response?: Record<string, unknown>;
   readonly errorCode?: string;
   readonly errorMessage?: string;
 }
@@ -352,7 +353,7 @@ export class GcpRestTransport {
       signal: AbortSignal.timeout(this.requestTimeoutMs)
     });
 
-    const parsed = (await response.json().catch(() => ({}))) as Record<string, any>;
+    const parsed = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     return {
       ok: response.ok,
       status: response.status,
@@ -404,7 +405,7 @@ export class GcpRestTransport {
     service: 'cloudresourcemanager' | 'serviceusage' | 'iam' | 'sqladmin' | 'artifactregistry' | 'run';
     operationName: string;
     projectId?: string;
-    initialBody?: Record<string, any>;
+    initialBody?: Record<string, unknown>;
     maxPolls?: number;
     pollIntervalMs?: number;
   }): Promise<GcpLroPollResult> {
@@ -412,11 +413,14 @@ export class GcpRestTransport {
     const maxPolls = Math.max(1, input.maxPolls ?? this.lroMaxPolls);
     const pollIntervalMs = Math.max(0, input.pollIntervalMs ?? this.lroPollIntervalMs);
 
-    const evaluateBody = (body: Record<string, any>, polls: number): GcpLroPollResult | null => {
+    const evaluateBody = (body: Record<string, unknown>, polls: number): GcpLroPollResult | null => {
       if (input.service === 'sqladmin') {
         const sqlStatus = String(body.status || '').toUpperCase();
         if (sqlStatus === 'DONE') {
-          const sqlErrors = Array.isArray(body.error?.errors) ? body.error.errors : [];
+          const sqlErrObj = body.error && typeof body.error === 'object'
+            ? (body.error as { errors?: Array<{ code?: unknown; message?: unknown }>; message?: unknown })
+            : null;
+          const sqlErrors = Array.isArray(sqlErrObj?.errors) ? sqlErrObj.errors : [];
           if (sqlErrors.length > 0 || body.error) {
             const firstErr = sqlErrors[0];
             return {
@@ -428,7 +432,7 @@ export class GcpRestTransport {
               polls,
               errorCode: String(firstErr?.code || 'SQL_LRO_FAILED'),
               errorMessage: redactSensitiveOutput(
-                String(firstErr?.message || body.error?.message || 'Cloud SQL operation failed.')
+                String(firstErr?.message || sqlErrObj?.message || 'Cloud SQL operation failed.')
               )
             };
           }
@@ -447,6 +451,9 @@ export class GcpRestTransport {
 
       if (body.done === true) {
         if (body.error) {
+          const gcpErrObj = body.error && typeof body.error === 'object'
+            ? (body.error as { status?: unknown; code?: unknown; message?: unknown })
+            : null;
           return {
             completed: true,
             timedOut: false,
@@ -454,8 +461,8 @@ export class GcpRestTransport {
             operationName: input.operationName,
             endpointCalled: url,
             polls,
-            errorCode: String(body.error.status || body.error.code || 'GCP_LRO_FAILED'),
-            errorMessage: redactSensitiveOutput(String(body.error.message || 'GCP Long-Running Operation failed.'))
+            errorCode: String(gcpErrObj?.status || gcpErrObj?.code || 'GCP_LRO_FAILED'),
+            errorMessage: redactSensitiveOutput(String(gcpErrObj?.message || 'GCP Long-Running Operation failed.'))
           };
         }
         return {
@@ -586,7 +593,7 @@ export interface CsIimeGcpResourceAdapter {
   mutate(input: CsIimeResourceAdapterInput): Promise<CsIimeResourceMutationOutcome>;
   delete(input: CsIimeResourceAdapterInput): Promise<CsIimeResourceMutationOutcome>;
   verify(input: CsIimeResourceAdapterInput): Promise<CsIimeOperationVerificationReport>;
-  classifyError(status: number, body?: Record<string, any>): {
+  classifyError(status: number, body?: Record<string, unknown>): {
     category: CsIimeErrorCategory;
     retryable: boolean;
     code: string;
@@ -1643,7 +1650,7 @@ export class GcpIamPolicyResourceAdapter implements CsIimeGcpResourceAdapter {
 
     const bindings: GcpIamBindingSpec[] = [];
     for (const raw of rawList) {
-      const obj = raw as Record<string, any>;
+      const obj = raw as Record<string, unknown>;
       const role = String(obj.role || '').trim();
       const member = String(obj.member || obj.principal || '').trim();
       if (!role || !member) {
@@ -1658,7 +1665,9 @@ export class GcpIamPolicyResourceAdapter implements CsIimeGcpResourceAdapter {
       bindings.push({
         role,
         member,
-        ...(obj.condition && typeof obj.condition === 'object' ? { condition: obj.condition } : {})
+        ...(obj.condition && typeof obj.condition === 'object'
+          ? { condition: obj.condition as NonNullable<GcpIamBindingSpec['condition']> }
+          : {})
       });
     }
     return bindings;
@@ -2359,7 +2368,7 @@ export class GcpCloudSqlUserResourceAdapter implements CsIimeGcpResourceAdapter 
       const c = classifyGcpHttpError(resp.status, resp.body);
       return { exists: false, endpointCalled: url, httpStatus: resp.status, providerResourceId: null, state: null, lifecycleState: 'ERROR', errorCategory: c.category, errorMessage: c.message };
     }
-    const items = Array.isArray(resp.body?.items) ? (resp.body.items as Record<string, any>[]) : [];
+    const items = Array.isArray(resp.body?.items) ? (resp.body.items as Record<string, unknown>[]) : [];
     const found = items.find(u => String(u.name || '') === userName);
     if (!found) {
       return { exists: false, endpointCalled: url, httpStatus: 200, providerResourceId: null, state: null, lifecycleState: 'MISSING' };
@@ -2795,7 +2804,10 @@ export class GcpStorageBucketResourceAdapter implements CsIimeGcpResourceAdapter
         observedState: null
       });
     }
-    const iamCfg = (state.state.iamConfiguration as Record<string, any> | undefined) ?? {};
+    const iamCfg = (state.state.iamConfiguration as {
+      uniformBucketLevelAccess?: { enabled?: boolean };
+      publicAccessPrevention?: string;
+    } | undefined) ?? {};
     const ubla = Boolean(iamCfg.uniformBucketLevelAccess?.enabled);
     const pap = iamCfg.publicAccessPrevention === 'enforced';
     const drift: CsIimeOperationDriftItem[] = [];

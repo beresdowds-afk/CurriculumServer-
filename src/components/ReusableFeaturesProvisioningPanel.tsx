@@ -4,10 +4,8 @@ import {
   CheckCircle2,
   History,
   Layers,
-  Lock,
   RefreshCw,
-  ShieldCheck,
-  Sliders
+  ShieldCheck
 } from 'lucide-react';
 import {
   REUSABLE_FEATURE_IDS,

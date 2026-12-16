@@ -1,65 +1,47 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  UserProfile, 
-  ClassGroup, 
-  Teacher, 
-  Student, 
-  StudentSubjectScore, 
-  ClassAcademicRecord, 
-  StudentTermSummary, 
-  ScoreGrade, 
-  Term, 
-  RLSPermissionEvaluation, 
-  ScoreAuditRecord 
+import {
+  UserProfile,
+  ClassGroup,
+  Teacher,
+  Student,
+  StudentSubjectScore,
+  ClassAcademicRecord,
+  StudentTermSummary,
+  Term,
+  RLSPermissionEvaluation,
+  ScoreAuditRecord
 } from '../types';
 import { INITIAL_CLASS_GROUPS, INITIAL_STUDENTS, INITIAL_TEACHERS } from '../data/schoolManagementData';
 import { MOCK_USERS } from '../data/curriculumFlowData';
-import { 
-  BookOpen, 
-  ShieldCheck, 
-  Sparkles, 
-  Users, 
-  Lock, 
-  Unlock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  FileText, 
-  Printer, 
-  Download, 
-  Search, 
-  Filter, 
-  Award, 
-  TrendingUp, 
-  Check, 
-  X, 
-  Edit3, 
-  Eye, 
-  Save, 
-  Layers, 
-  ShieldAlert, 
-  Clock, 
-  Star, 
-  Calendar, 
-  Send, 
-  HelpCircle, 
-  BarChart3, 
-  Sliders, 
-  GraduationCap,
-  PieChart as PieChartIcon,
-  ChevronDown,
+import {
+  BookOpen,
+  ShieldCheck,
+  Lock,
+  Unlock,
+  CheckCircle2,
+  AlertTriangle,
+  FileText,
+  Printer,
+  Search,
+  Award,
+  X,
+  Edit3,
+  Save,
+  Layers,
+  ShieldAlert,
+  BarChart3,
+  Sliders,
   History
 } from 'lucide-react';
-import { 
-  ResponsiveContainer, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip as RechartsTooltip, 
-  Legend, 
-  Cell, 
-  ReferenceLine 
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RechartsTooltip,
+  Cell
 } from 'recharts';
 import { 
   evaluateRLSAccess, 
@@ -82,7 +64,7 @@ interface AcademicRecordsTabProps {
   onLockSubjectScores?: (subjectId: string, classGroupId: string) => void;
   onUnlockSubjectScores?: (subjectId: string, classGroupId: string) => void;
   onApproveBroadsheet?: (classRecordId: string) => void;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
@@ -98,7 +80,7 @@ export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
   onLockSubjectScores = (_subjectId: string, _groupId: string) => {},
   onUnlockSubjectScores = (_subjectId: string, _groupId: string) => {},
   onApproveBroadsheet = (_recordId: string) => {},
-  onNavigateTab = (_tab: any) => {}
+  onNavigateTab: _onNavigateTab = (_tab: string) => {}
 }) => {
   // Navigation Sub-Tabs
   const [activeSubTab, setActiveSubTab] = useState<
@@ -167,7 +149,7 @@ export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
         role: 'teacher' as const,
         avatar: t.avatar,
         assignedSubjects: t.subjects,
-        assignedClasses: t.assignedClassGroupNames as any,
+        assignedClasses: t.assignedClassGroupNames as UserProfile['assignedClasses'],
         department: t.department
       };
     }
@@ -1353,9 +1335,10 @@ export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
                 <BarChart
                   data={gradeDistributionData.chartData}
                   margin={{ top: 20, right: 20, left: 0, bottom: 20 }}
-                  onClick={(e: any) => {
-                    if (e && e.activePayload && e.activePayload.length > 0) {
-                      const clickedKey = e.activePayload[0].payload.bracketKey;
+                  onClick={(e: unknown) => {
+                    const chartEvt = e as { activePayload?: Array<{ payload?: { bracketKey?: string } }> } | null;
+                    if (chartEvt && chartEvt.activePayload && chartEvt.activePayload.length > 0) {
+                      const clickedKey = chartEvt.activePayload[0].payload?.bracketKey ?? null;
                       setSelectedHistogramBracket(selectedHistogramBracket === clickedKey ? null : clickedKey);
                     }
                   }}
@@ -1399,7 +1382,7 @@ export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
                               <div className="pt-2 border-t border-slate-800 space-y-1">
                                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Students in Bracket:</span>
                                 <div className="space-y-0.5 max-h-32 overflow-y-auto custom-scrollbar">
-                                  {data.students.map((st: any, idx: number) => (
+                                  {(data.students as Array<{ studentName: string; score: number; grade: string }>).map((st, idx) => (
                                     <div key={idx} className="text-[11px] text-slate-300 flex justify-between">
                                       <span>{st.studentName}</span>
                                       <span className="font-mono font-bold" style={{ color: data.color }}>{st.score}% ({st.grade})</span>
@@ -1938,7 +1921,7 @@ export const AcademicRecordsTab: React.FC<AcademicRecordsTabProps> = ({
                 <label className="block text-slate-400 font-bold uppercase text-[10px] mb-1">Select Action</label>
                 <select
                   value={batchActionType}
-                  onChange={(e) => setBatchActionType(e.target.value as any)}
+                  onChange={(e) => setBatchActionType(e.target.value as typeof batchActionType)}
                   className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-3 py-2 focus:border-emerald-500 font-medium"
                 >
                   <option value="fill_ca1">Set CA 1 (1st Continuous Assessment) - Max 15</option>

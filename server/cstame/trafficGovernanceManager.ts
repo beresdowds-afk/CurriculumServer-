@@ -21,7 +21,6 @@ import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
   buildCsTameEnforcementKey,
-  type CsTameDeploymentModel,
   type CsTameEvaluationDecision,
   type CsTameEvaluationRequest,
   type CsTameFairnessReport,

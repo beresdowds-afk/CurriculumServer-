@@ -90,8 +90,8 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
         setAssignments(list);
         if (initialAssignmentId && list.some((a) => a.id === initialAssignmentId)) {
           setSelectedAssignmentId(initialAssignmentId);
-        } else if (list.length > 0 && !selectedAssignmentId) {
-          setSelectedAssignmentId(list[0].id);
+        } else if (list.length > 0) {
+          setSelectedAssignmentId(prev => prev || list[0].id);
         }
       })
       .catch(() => {
@@ -113,8 +113,8 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
     let active = true;
     const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
     if (activeAssignment) {
-      setClassGrade((activeAssignment.classGradeName as ClassGrade) || classGrade);
-      setTerm((activeAssignment.term as Term) || term);
+      setClassGrade(prev => (activeAssignment.classGradeName as ClassGrade) || prev);
+      setTerm(prev => (activeAssignment.term as Term) || prev);
     }
 
     teachingEvidenceApiClient
@@ -212,9 +212,9 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
 
       setLessonPlan(result.data);
       setLastGatewayRequestId(result.requestId || null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err.message || 'An error occurred while generating the lesson plan.');
+      setError((err instanceof Error ? err.message : String(err)) || 'An error occurred while generating the lesson plan.');
     } finally {
       setIsLoading(false);
     }
@@ -242,8 +242,9 @@ export const LessonPlanModal: React.FC<LessonPlanModalProps> = ({
       if (onLessonNoteSaved) {
         onLessonNoteSaved(res.lessonNote);
       }
-    } catch (err: any) {
-      setSaveError(err?.error || err?.message || 'Failed to save lesson note to assignment.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setSaveError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to save lesson note to assignment.');
     } finally {
       setIsSavingNote(false);
     }

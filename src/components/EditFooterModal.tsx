@@ -66,14 +66,22 @@ export const EditFooterModal: React.FC<EditFooterModalProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const snapshotRef = useRef<FooterEditableFields>(initialValues);
 
+  const { copyrightText, institutionalAddress, email, phoneNumber } = initialValues;
+
   useEffect(() => {
     if (isOpen) {
-      snapshotRef.current = { ...initialValues };
-      setFormValues({ ...initialValues });
+      const nextInitialValues: FooterEditableFields = {
+        copyrightText,
+        institutionalAddress,
+        email,
+        phoneNumber
+      };
+      snapshotRef.current = nextInitialValues;
+      setFormValues(nextInitialValues);
       setErrorMsg(null);
       setSavedBanner(null);
     }
-  }, [isOpen, initialValues.copyrightText, initialValues.institutionalAddress, initialValues.email, initialValues.phoneNumber]);
+  }, [isOpen, copyrightText, institutionalAddress, email, phoneNumber]);
 
   if (!isOpen) return null;
 

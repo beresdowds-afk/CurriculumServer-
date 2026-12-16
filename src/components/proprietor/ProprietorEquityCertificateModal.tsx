@@ -1,16 +1,10 @@
 import React from 'react';
 import { TenantSchoolApp } from '../../types';
-import { 
-  X, 
-  Printer, 
-  Award, 
-  ShieldCheck, 
-  CheckCircle2, 
-  Building2, 
-  Lock, 
-  FileText, 
-  QrCode, 
-  Download 
+import {
+  X,
+  Printer,
+  Award,
+  QrCode
 } from 'lucide-react';
 
 interface ProprietorEquityCertificateModalProps {

@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express, { type RequestHandler } from 'express';
+import type { QueryResultRow } from 'pg';
 import { createAuthorizedPrincipal, type AuthorizedPrincipal } from '../authorization/authorizedPrincipal';
 import { PERMISSIONS } from '../authorization/permissions';
 import { createApiCapabilityGateMiddleware } from '../capabilities/productionCapabilityMiddleware';
@@ -484,7 +485,7 @@ function createFinanceMockPool(seed: {
     async connect() {
       return client;
     },
-    async query<R = Record<string, unknown>>(sql: string, params: unknown[] = []) {
+    async query<R extends QueryResultRow = Record<string, unknown>>(sql: string, params: unknown[] = []) {
       return client.query<R>(sql, params);
     },
     async end() {},
@@ -650,7 +651,7 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
     const address = server.address() as AddressInfo;
     const baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
-    async function api(method: string, path: string, actorKey: string, body?: unknown, headers?: Record<string, string>) {
+    async function api<T = { id?: string; status?: string; state?: string; is_default?: boolean; has_provider_reference?: boolean; deduplicated?: boolean; effectivePolicy?: { id: string }; [key: string]: unknown }>(method: string, path: string, actorKey: string, body?: unknown, headers?: Record<string, string>) {
       const res = await fetch(`${baseUrl}${path}`, {
         method,
         headers: {
@@ -660,12 +661,12 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
         },
         body: body !== undefined ? JSON.stringify(body) : undefined
       });
-      return { status: res.status, headers: res.headers, json: await res.json() as any };
+      return { status: res.status, headers: res.headers, json: await res.json() as { code?: string; data: T } };
     }
     // Multi-school scoped bursar only sees schoolA1
-    const scopedSchools = await api('GET', '/school-finance/schools', 'bursarA1');
+    const scopedSchools = await api<Array<{ id: string }>>('GET', '/school-finance/schools', 'bursarA1');
     assert.equal(scopedSchools.status, 200);
-    assert.deepEqual(scopedSchools.json.data.map((s: any) => s.id), [schoolA1]);
+    assert.deepEqual(scopedSchools.json.data.map((s) => s.id), [schoolA1]);
 
     // Blocked from schoolA2
     assert.equal((await api('GET', `/school-finance/schools/${schoolA2}/fee-policies`, 'bursarA1')).status, 403);
@@ -706,7 +707,7 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
     assert.equal((await api('POST', `/school-finance/schools/${schoolA1}/fee-policies/${v2Id}/approve`, 'principalA1')).status, 200);
 
     const effEarly = await api('GET', `/school-finance/schools/${schoolA1}/fee-policies/effective?academicSession=2026%2F2027&term=First%20term&asOfDate=2026-09-05`, 'bursarA1');
-    assert.equal(effEarly.json.data.effectivePolicy.id, v1Id);
+    assert.equal(effEarly.json.data.effectivePolicy?.id, v1Id);
 
     const supRes = await api('POST', `/school-finance/schools/${schoolA1}/fee-policies/${v1Id}/supersede`, 'principalA1', {
       action: 'superseded',
@@ -720,7 +721,7 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
     assert.equal(effAfterSupEarly.json.data.status, 'NO_EFFECTIVE_APPROVED_POLICY');
 
     const effMid = await api('GET', `/school-finance/schools/${schoolA1}/fee-policies/effective?academicSession=2026%2F2027&term=First%20term&asOfDate=2026-09-16`, 'bursarA1');
-    assert.equal(effMid.json.data.effectivePolicy.id, v2Id);
+    assert.equal(effMid.json.data.effectivePolicy?.id, v2Id);
 
     // Settlement accounts lifecycle + Cache-Control: no-store
     const setReq1 = await api('POST', `/school-finance/schools/${schoolA1}/settlement-accounts`, 'principalA1', {
@@ -787,19 +788,19 @@ test('Prompt 2 & 3 HTTP routes enforce RBAC, versioning, effective resolution, v
 
     // Activating req2 replaces req1 atomically
     assert.equal((await api('POST', `/school-finance/schools/${schoolA1}/settlement-accounts/${req2Id}/activate`, 'proprietorA')).status, 200);
-    const listAfterReplace = await api('GET', `/school-finance/schools/${schoolA1}/settlement-accounts`, 'proprietorA');
-    const r1 = listAfterReplace.json.data.find((x: any) => x.id === req1Id);
-    const r2 = listAfterReplace.json.data.find((x: any) => x.id === req2Id);
-    assert.equal(r1.state, 'replaced');
-    assert.equal(r1.is_default, false);
-    assert.equal(r2.state, 'active');
-    assert.equal(r2.is_default, true);
+    const listAfterReplace = await api<Array<{ id: string; state?: string; is_default?: boolean }>>('GET', `/school-finance/schools/${schoolA1}/settlement-accounts`, 'proprietorA');
+    const r1 = listAfterReplace.json.data.find((x) => x.id === req1Id);
+    const r2 = listAfterReplace.json.data.find((x) => x.id === req2Id);
+    assert.equal(r1?.state, 'replaced');
+    assert.equal(r1?.is_default, false);
+    assert.equal(r2?.state, 'active');
+    assert.equal(r2?.is_default, true);
 
     // Events timeline & no plaintext NUBAN in audit events
-    const evRes = await api('GET', `/school-finance/schools/${schoolA1}/settlement-accounts/${req1Id}/events`, 'proprietorA');
+    const evRes = await api<Array<{ event_type: string }>>('GET', `/school-finance/schools/${schoolA1}/settlement-accounts/${req1Id}/events`, 'proprietorA');
     assert.equal(evRes.status, 200);
-    assert.ok(evRes.json.data.some((e: any) => e.event_type === 'verification_failed'));
-    assert.ok(evRes.json.data.some((e: any) => e.event_type === 'replaced'));
+    assert.ok(evRes.json.data.some((e) => e.event_type === 'verification_failed'));
+    assert.ok(evRes.json.data.some((e) => e.event_type === 'replaced'));
     assert.ok(!JSON.stringify(auditEvents).includes('0123456789'));
     assert.ok(!JSON.stringify(auditEvents).includes('9876543210'));
 

@@ -1,14 +1,13 @@
 import React from 'react';
 import { SubjectCurriculum } from '../types';
-import { 
-  BookOpen, 
-  Layers, 
-  FileText, 
-  Sparkles, 
-  Clock, 
-  CheckCircle2, 
-  ChevronRight,
-  ShieldAlert
+import {
+  BookOpen,
+  Layers,
+  FileText,
+  Sparkles,
+  Clock,
+  CheckCircle2,
+  ChevronRight
 } from 'lucide-react';
 
 interface SubjectCardProps {

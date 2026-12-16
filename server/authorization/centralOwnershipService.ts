@@ -89,6 +89,184 @@ function toIso(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+interface OwnershipRecordDbRow {
+  id: string;
+  school_instance_id: string;
+  tenant_id: string;
+  application_instance_id: string;
+  school_registered_name: string;
+  legal_entity_id: string;
+  legal_entity_name: string;
+  legal_entity_registration_number: string | null;
+  ownership_type: OwnershipEntityType;
+  verification_status: SchoolOwnershipRecord['verificationStatus'];
+  authorisation_status: SchoolOwnershipRecord['authorisationStatus'];
+  activation_state: SchoolActivationState;
+  registration_transaction_id: string;
+  verified_by: string | null;
+  verification_date: Date | string | null;
+  effective_date: Date | string | null;
+  review_or_expiry_date: Date | string | null;
+  current_version: number | string;
+  previous_version_id: string | null;
+  local_proprietor_activated: boolean;
+  local_proprietor_user_id: string | null;
+  suspension_reason: string | null;
+  revocation_reason: string | null;
+  dispute_reference: string | null;
+  institutional_activation_approved?: boolean | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface LocalMirrorDbRow {
+  tenant_id: string;
+  school_instance_id: string;
+  application_instance_id: string;
+  ownership_record_id: string;
+  ownership_record_version: number | string;
+  legal_entity_name: string;
+  ownership_type: OwnershipEntityType;
+  verification_status: LocalOwnershipMirrorRecord['verificationStatus'];
+  authorisation_status: LocalOwnershipMirrorRecord['authorisationStatus'];
+  activation_state: SchoolActivationState;
+  authorised_proprietor_subjects: string[] | null;
+  last_central_event_id: string;
+  reconciled_at: Date | string | null;
+}
+
+interface RepresentativeDbRow {
+  id: string;
+  ownership_record_id: string;
+  school_instance_id: string;
+  tenant_id: string;
+  representative_subject: string;
+  representative_email: string;
+  representative_full_name: string;
+  representative_role_title: string;
+  authority_scope: string[] | null;
+  can_appoint_principal: boolean;
+  can_approve_transfers: boolean;
+  is_primary_proprietor: boolean;
+  status: AuthorisedRepresentativeRecord['status'];
+  verification_transaction_id: string;
+  valid_from: Date | string;
+  valid_until: Date | string | null;
+  revoked_at: Date | string | null;
+  revoked_reason: string | null;
+  created_at: Date | string;
+}
+
+interface EvidenceDbRow {
+  id: string;
+  ownership_record_id: string;
+  evidence_type: OwnershipEvidenceReference['evidenceType'];
+  document_reference: string;
+  sha256_checksum: string;
+  storage_vault_uri: string;
+  issuer_authority: string | null;
+  verification_status: OwnershipEvidenceReference['verificationStatus'];
+  verified_by: string | null;
+  verified_at: Date | string | null;
+  expires_at: Date | string | null;
+  created_at: Date | string;
+}
+
+interface TransferDbRow {
+  id: string;
+  ownership_record_id: string;
+  school_instance_id: string;
+  tenant_id: string;
+  application_instance_id: string;
+  transfer_transaction_id: string;
+  status: OwnershipTransferStatus;
+  from_legal_entity_id: string;
+  from_legal_entity_name: string;
+  from_owner_subject: string;
+  to_legal_entity_id: string;
+  to_legal_entity_name: string;
+  to_ownership_type: OwnershipEntityType;
+  to_owner_subject: string;
+  to_owner_email: string;
+  to_owner_full_name: string;
+  new_owner_identity_verified: boolean;
+  transfer_evidence_verified: boolean;
+  evidence_reference_ids: string[] | null;
+  required_approvers: string[] | null;
+  recorded_approvals: OwnershipTransferRequestRecord['recordedApprovals'] | null;
+  dispute_reason: string | null;
+  initiated_by: string;
+  initiated_at: Date | string;
+  completed_at: Date | string | null;
+  updated_at: Date | string;
+}
+
+interface AppointmentDbRow {
+  id: string;
+  ownership_record_id: string;
+  school_instance_id: string;
+  tenant_id: string;
+  application_instance_id: string;
+  role: PrivilegedAppointmentRole;
+  appointee_subject: string;
+  appointee_email: string;
+  appointee_full_name: string;
+  appointing_authority_subject: string;
+  appointing_authority_type: PrivilegedAppointmentRecord['appointingAuthorityType'];
+  authority_scope: string[] | null;
+  status: PrivilegedAppointmentRecord['status'];
+  effective_date: Date | string;
+  expiry_date: Date | string | null;
+  verification_transaction_id: string;
+  local_registration_completed: boolean;
+  revoked_at: Date | string | null;
+  revoked_reason: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface AssertionDbRow {
+  assertion_id: string;
+  tenant_id: string;
+  school_instance_id: string;
+  payload_sha256: string;
+  representative_id: string | null;
+  consumed_at: Date | string | null;
+  revoked_at: Date | string | null;
+}
+
+interface OwnershipVersionDbRow {
+  id: string;
+  ownership_record_id: string;
+  version_number: number | string;
+  previous_version_id: string | null;
+  legal_entity_id: string;
+  legal_entity_name: string;
+  ownership_type: OwnershipEntityType;
+  verification_status: SchoolOwnershipVersionRecord['verificationStatus'];
+  authorisation_status: SchoolOwnershipVersionRecord['authorisationStatus'];
+  activation_state: SchoolActivationState;
+  change_type: SchoolOwnershipVersionRecord['changeType'];
+  change_reason: string;
+  transaction_id: string;
+  actor_subject: string;
+  snapshot_payload: Record<string, unknown> | null;
+  created_at: Date | string;
+}
+
+interface OwnershipAuditDbRow {
+  id: string;
+  ownership_record_id: string | null;
+  school_instance_id: string | null;
+  tenant_id: string | null;
+  actor_subject: string;
+  actor_role: string;
+  action: string;
+  transaction_id: string | null;
+  details: Record<string, unknown> | null;
+  occurred_at: Date | string;
+}
+
 export class CentralOwnershipService {
   constructor(
     private readonly pool: DatabasePool,
@@ -184,7 +362,7 @@ export class CentralOwnershipService {
     ownershipRecordId: string,
     centralEventId: string
   ): Promise<LocalOwnershipMirrorRecord> {
-    const recRes = await client.query<any>(
+    const recRes = await client.query<OwnershipRecordDbRow>(
       `SELECT * FROM control_plane.school_ownership_records WHERE id = $1`,
       [ownershipRecordId]
     );
@@ -202,7 +380,7 @@ export class CentralOwnershipService {
     );
     const activeSubjects = repRes.rows.map(r => r.representative_subject);
 
-    const upserted = await client.query<any>(
+    const upserted = await client.query<LocalMirrorDbRow>(
       `INSERT INTO production.school_local_ownership_mirrors
          (tenant_id, school_instance_id, application_instance_id, ownership_record_id,
           ownership_record_version, legal_entity_name, ownership_type,
@@ -264,14 +442,14 @@ export class CentralOwnershipService {
 
   private async hydrateOwnershipRecordTx(
     client: DatabaseClient,
-    row: any
+    row: OwnershipRecordDbRow
   ): Promise<SchoolOwnershipRecord> {
-    const reps = await client.query<any>(
+    const reps = await client.query<RepresentativeDbRow>(
       `SELECT * FROM control_plane.school_ownership_representatives
        WHERE ownership_record_id = $1 ORDER BY is_primary_proprietor DESC, created_at ASC`,
       [row.id]
     );
-    const evs = await client.query<any>(
+    const evs = await client.query<EvidenceDbRow>(
       `SELECT * FROM control_plane.school_ownership_evidence
        WHERE ownership_record_id = $1 ORDER BY created_at DESC`,
       [row.id]
@@ -309,7 +487,7 @@ export class CentralOwnershipService {
     };
   }
 
-  private mapRepresentative(r: any): AuthorisedRepresentativeRecord {
+  private mapRepresentative(r: RepresentativeDbRow): AuthorisedRepresentativeRecord {
     return {
       id: r.id,
       ownershipRecordId: r.ownership_record_id,
@@ -333,7 +511,7 @@ export class CentralOwnershipService {
     };
   }
 
-  private mapEvidence(e: any): OwnershipEvidenceReference {
+  private mapEvidence(e: EvidenceDbRow): OwnershipEvidenceReference {
     return {
       id: e.id,
       ownershipRecordId: e.ownership_record_id,
@@ -350,7 +528,7 @@ export class CentralOwnershipService {
     };
   }
 
-  private mapTransfer(row: any): OwnershipTransferRequestRecord {
+  private mapTransfer(row: TransferDbRow): OwnershipTransferRequestRecord {
     return {
       id: row.id,
       ownershipRecordId: row.ownership_record_id,
@@ -381,7 +559,7 @@ export class CentralOwnershipService {
     };
   }
 
-  private mapAppointment(row: any): PrivilegedAppointmentRecord {
+  private mapAppointment(row: AppointmentDbRow): PrivilegedAppointmentRecord {
     return {
       id: row.id,
       ownershipRecordId: row.ownership_record_id,
@@ -458,7 +636,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const inserted = await client.query<any>(
+      const inserted = await client.query<OwnershipRecordDbRow>(
         `INSERT INTO control_plane.school_ownership_records
            (school_instance_id, tenant_id, application_instance_id,
             school_registered_name, legal_entity_id, legal_entity_name,
@@ -593,7 +771,7 @@ export class CentralOwnershipService {
         throw new CentralOwnershipError('OWNERSHIP_RECORD_NOT_FOUND', 'Central ownership record not found.', 404);
       }
       const status = input.verifyImmediately ? 'verified' : 'pending';
-      const ins = await client.query<any>(
+      const ins = await client.query<EvidenceDbRow>(
         `INSERT INTO control_plane.school_ownership_evidence
            (ownership_record_id, evidence_type, document_reference, sha256_checksum,
             storage_vault_uri, issuer_authority, verification_status, verified_by,
@@ -661,7 +839,7 @@ export class CentralOwnershipService {
     const txId = `OWN-REP-${randomUUID().slice(0, 12).toUpperCase()}`;
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [recordId]
       );
@@ -674,7 +852,7 @@ export class CentralOwnershipService {
       }
 
       const status = input.activateImmediately && rec.verification_status === 'verified' ? 'active' : 'pending';
-      const ins = await client.query<any>(
+      const ins = await client.query<RepresentativeDbRow>(
         `INSERT INTO control_plane.school_ownership_representatives
            (ownership_record_id, school_instance_id, tenant_id,
             representative_subject, representative_email, representative_full_name,
@@ -754,7 +932,7 @@ export class CentralOwnershipService {
     const txId = `OWN-VER-${randomUUID().slice(0, 12).toUpperCase()}`;
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [recordId]
       );
@@ -845,7 +1023,7 @@ export class CentralOwnershipService {
         }
       });
 
-      const updated = await client.query<any>(
+      const updated = await client.query<OwnershipRecordDbRow>(
         `UPDATE control_plane.school_ownership_records
          SET verification_status = 'verified',
              authorisation_status = 'authorised',
@@ -912,7 +1090,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1`,
         [recordId]
       );
@@ -929,12 +1107,12 @@ export class CentralOwnershipService {
       }
 
       const repRes = input.representativeId
-        ? await client.query<any>(
+        ? await client.query<RepresentativeDbRow>(
             `SELECT * FROM control_plane.school_ownership_representatives
              WHERE ownership_record_id = $1 AND id = $2 AND status = 'active'`,
             [recordId, assertUuid(input.representativeId, 'representativeId')]
           )
-        : await client.query<any>(
+        : await client.query<RepresentativeDbRow>(
             `SELECT * FROM control_plane.school_ownership_representatives
              WHERE ownership_record_id = $1 AND status = 'active'
              ORDER BY is_primary_proprietor DESC, created_at ASC LIMIT 1`,
@@ -1101,7 +1279,7 @@ export class CentralOwnershipService {
 
     return withControlPlaneTransaction(this.pool, controlPlaneSystemActor, async client => {
       // 1. Verify assertion in central anti-replay / revocation store
-      const assRes = await client.query<any>(
+      const assRes = await client.query<AssertionDbRow>(
         `SELECT * FROM control_plane.school_ownership_assertions
          WHERE assertion_id = $1 FOR UPDATE`,
         [payload.assertionId]
@@ -1124,7 +1302,7 @@ export class CentralOwnershipService {
       }
 
       // 2. Re-verify live authoritative ownership record (stale assertions cannot override newer revocations/transfers)
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [payload.ownershipRecordId]
       );
@@ -1273,7 +1451,7 @@ export class CentralOwnershipService {
     const instanceId = assertUuid(schoolInstanceId, 'schoolInstanceId');
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const res = await client.query<any>(
+      const res = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE school_instance_id = $1`,
         [instanceId]
       );
@@ -1354,7 +1532,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1`,
         [recordId]
       );
@@ -1407,7 +1585,7 @@ export class CentralOwnershipService {
           : ['school.ict.operate', 'school.auth.configure_local'];
       const effectiveScopes = requestedScopes.length > 0 ? requestedScopes : defaultScope;
 
-      const ins = await client.query<any>(
+      const ins = await client.query<AppointmentDbRow>(
         `INSERT INTO control_plane.school_privileged_appointments
            (ownership_record_id, school_instance_id, tenant_id, application_instance_id,
             role, appointee_subject, appointee_email, appointee_full_name,
@@ -1488,7 +1666,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [recordId]
       );
@@ -1508,7 +1686,7 @@ export class CentralOwnershipService {
       );
       const fromOwnerSubject = currentRepRes.rows[0]?.representative_subject || rec.legal_entity_id;
 
-      const ins = await client.query<any>(
+      const ins = await client.query<TransferDbRow>(
         `INSERT INTO control_plane.school_ownership_transfers
            (ownership_record_id, school_instance_id, tenant_id, application_instance_id,
             transfer_transaction_id, status,
@@ -1576,7 +1754,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const trRes = await client.query<any>(
+      const trRes = await client.query<TransferDbRow>(
         `SELECT * FROM control_plane.school_ownership_transfers WHERE id = $1 FOR UPDATE`,
         [id]
       );
@@ -1589,7 +1767,7 @@ export class CentralOwnershipService {
       }
 
       if (input.markDisputedReason?.trim()) {
-        const updatedTr = await client.query<any>(
+        const updatedTr = await client.query<TransferDbRow>(
           `UPDATE control_plane.school_ownership_transfers
            SET status = 'disputed', dispute_reason = $2, updated_at = now()
            WHERE id = $1 RETURNING *`,
@@ -1597,7 +1775,7 @@ export class CentralOwnershipService {
         );
 
         // Place ownership record into restricted review state on legal dispute
-        const recRes = await client.query<any>(
+        const recRes = await client.query<OwnershipRecordDbRow>(
           `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
           [tr.ownership_record_id]
         );
@@ -1671,7 +1849,7 @@ export class CentralOwnershipService {
         nextStatus = 'new_owner_verified';
       }
 
-      const updated = await client.query<any>(
+      const updated = await client.query<TransferDbRow>(
         `UPDATE control_plane.school_ownership_transfers
          SET new_owner_identity_verified = $2,
              transfer_evidence_verified = $3,
@@ -1719,7 +1897,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const trRes = await client.query<any>(
+      const trRes = await client.query<TransferDbRow>(
         `SELECT * FROM control_plane.school_ownership_transfers WHERE id = $1 FOR UPDATE`,
         [id]
       );
@@ -1738,7 +1916,7 @@ export class CentralOwnershipService {
         );
       }
 
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [tr.ownership_record_id]
       );
@@ -1772,7 +1950,7 @@ export class CentralOwnershipService {
       );
 
       // 4. Register new active primary representative for the new legal owner
-      const newRepRes = await client.query<any>(
+      const newRepRes = await client.query<RepresentativeDbRow>(
         `INSERT INTO control_plane.school_ownership_representatives
            (ownership_record_id, school_instance_id, tenant_id,
             representative_subject, representative_email, representative_full_name,
@@ -1828,7 +2006,7 @@ export class CentralOwnershipService {
         }
       });
 
-      const updatedRec = await client.query<any>(
+      const updatedRec = await client.query<OwnershipRecordDbRow>(
         `UPDATE control_plane.school_ownership_records
          SET legal_entity_id = $2,
              legal_entity_name = $3,
@@ -1855,7 +2033,7 @@ export class CentralOwnershipService {
         ]
       );
 
-      const updatedTr = await client.query<any>(
+      const updatedTr = await client.query<TransferDbRow>(
         `UPDATE control_plane.school_ownership_transfers
          SET status = 'completed', completed_at = now(), updated_at = now()
          WHERE id = $1 RETURNING *`,
@@ -1970,7 +2148,7 @@ export class CentralOwnershipService {
     const actorSub = actorLabel(actor);
 
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1 FOR UPDATE`,
         [recordId]
       );
@@ -2039,7 +2217,7 @@ export class CentralOwnershipService {
         }
       });
 
-      const updated = await client.query<any>(
+      const updated = await client.query<OwnershipRecordDbRow>(
         `UPDATE control_plane.school_ownership_records
          SET verification_status = $2,
              authorisation_status = $3,
@@ -2098,7 +2276,7 @@ export class CentralOwnershipService {
   async listOwnershipRecords(actor: VerifiedTenantPrincipal): Promise<SchoolOwnershipRecord[]> {
     assertSuperAdmin(actor);
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const res = await client.query<any>(
+      const res = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records ORDER BY updated_at DESC`
       );
       const records: SchoolOwnershipRecord[] = [];
@@ -2122,7 +2300,7 @@ export class CentralOwnershipService {
     assertSuperAdmin(actor);
     const id = assertUuid(ownershipRecordId, 'ownershipRecordId');
     return withControlPlaneTransaction(this.pool, actor, async client => {
-      const recRes = await client.query<any>(
+      const recRes = await client.query<OwnershipRecordDbRow>(
         `SELECT * FROM control_plane.school_ownership_records WHERE id = $1`,
         [id]
       );
@@ -2130,19 +2308,19 @@ export class CentralOwnershipService {
         throw new CentralOwnershipError('OWNERSHIP_RECORD_NOT_FOUND', 'Central ownership record not found.', 404);
       }
       const record = await this.hydrateOwnershipRecordTx(client, recRes.rows[0]);
-      const vers = await client.query<any>(
+      const vers = await client.query<OwnershipVersionDbRow>(
         `SELECT * FROM control_plane.school_ownership_versions WHERE ownership_record_id = $1 ORDER BY version_number DESC`,
         [id]
       );
-      const xfrs = await client.query<any>(
+      const xfrs = await client.query<TransferDbRow>(
         `SELECT * FROM control_plane.school_ownership_transfers WHERE ownership_record_id = $1 ORDER BY initiated_at DESC`,
         [id]
       );
-      const apts = await client.query<any>(
+      const apts = await client.query<AppointmentDbRow>(
         `SELECT * FROM control_plane.school_privileged_appointments WHERE ownership_record_id = $1 ORDER BY created_at DESC`,
         [id]
       );
-      const logs = await client.query<any>(
+      const logs = await client.query<OwnershipAuditDbRow>(
         `SELECT * FROM control_plane.school_ownership_audit_logs WHERE ownership_record_id = $1 ORDER BY occurred_at DESC LIMIT 100`,
         [id]
       );
@@ -2201,7 +2379,7 @@ export class CentralOwnershipService {
     };
   }> {
     const mirror = await withTenantTransaction(this.pool, tenant, async client => {
-      const res = await client.query<any>(
+      const res = await client.query<LocalMirrorDbRow>(
         `SELECT * FROM production.school_local_ownership_mirrors
          WHERE tenant_id = $1
          ORDER BY reconciled_at DESC LIMIT 1`,

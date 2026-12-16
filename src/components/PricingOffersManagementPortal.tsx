@@ -22,45 +22,28 @@ import type {
   CommercialPromoOffer,
   PriceBookItem
 } from '../../packages/shared-types/src/commercialBillingArchitecture';
-import { 
-  Tag, 
-  BadgePercent, 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  Search, 
-  Filter, 
-  Check, 
-  X, 
-  Save, 
-  RotateCcw, 
-  Download, 
-  Upload, 
-  TrendingUp, 
-  DollarSign, 
-  Layers, 
-  Sparkles, 
-  Globe, 
-  ShieldCheck, 
-  Users, 
-  Building2, 
-  Server, 
-  Lock, 
-  AlertTriangle, 
-  Calendar, 
-  Clock, 
-  ArrowUpRight, 
-  Copy, 
-  Eye, 
-  HardDrive,
-  Cpu,
+import {
+  Tag,
+  BadgePercent,
+  Plus,
+  Edit3,
+  Trash2,
+  Search,
+  X,
+  Save,
+  Download,
+  TrendingUp,
+  DollarSign,
+  Layers,
+  Sparkles,
+  Globe,
+  ShieldCheck,
+  Building2,
+  AlertTriangle,
   Zap,
-  HelpCircle,
   BarChart3,
   CheckCircle2,
-  Sliders,
-  ChevronRight,
-  ExternalLink
+  Sliders
 } from 'lucide-react';
 
 export type PricingManagementTab = 
@@ -120,9 +103,9 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     try {
       const data = await commercialBillingClient.getAdminPriceBook();
       setPriceBookBundle(data);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setBundleError(
-        err?.message ||
+        (err instanceof Error ? err.message : String(err)) ||
           'Unable to load the Authoritative Price Book. Platform Administrator authentication is required.'
       );
     } finally {
@@ -153,7 +136,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     return workingBook.items
       .filter(item => item.itemCategory === 'subscription_plan')
       .map(item => {
-        const meta = (item.metadata || {}) as Record<string, any>;
+        const meta = (item.metadata || {}) as Record<string, unknown>;
         const tierKey = String(meta.tierKey || 'custom') as SubscriptionPlanOffer['tierKey'];
         const monthly =
           typeof item.monthlyPriceNgn === 'number'
@@ -218,7 +201,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       item => item.itemCategory === 'application_suite' && item.isActive
     );
     return suiteItems.map(item => {
-      const meta = (item.metadata || {}) as Record<string, any>;
+      const meta = (item.metadata || {}) as Record<string, unknown>;
       const suiteKey = String(
         meta.suiteKey ||
           item.serviceId.replace(/^SUITE_/, '').toLowerCase()
@@ -254,7 +237,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     return workingBook.items
       .filter(item => item.itemCategory === 'optional_feature' && item.isActive)
       .map(item => {
-        const meta = (item.metadata || {}) as Record<string, any>;
+        const meta = (item.metadata || {}) as Record<string, unknown>;
         const yearly = item.threeTermPriceNgn ?? item.amountNgn ?? 0;
         const monthly =
           typeof item.monthlyPriceNgn === 'number'
@@ -289,7 +272,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
     return workingBook.items
       .filter(item => item.itemCategory === 'domain_service' && item.isActive)
       .map(item => {
-        const meta = (item.metadata || {}) as Record<string, any>;
+        const meta = (item.metadata || {}) as Record<string, unknown>;
         const tld = String(meta.tld || item.displayName.match(/\.[a-z.]+/i)?.[0] || item.serviceId);
         const renewPrice = Number(meta.renewPriceNGN || item.amountNgn);
         const wholesale = item.estimatedProviderCostNgn || 0;
@@ -331,7 +314,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       applicableCategory: 'subscription_plans',
       minOrderValueNGN: promo.minOrderNgn,
       startDate: promo.effectiveFrom,
-      expiryDate: promo.effectiveTo,
+      expiryDate: promo.effectiveTo ?? '',
       usageLimit: promo.usageLimit || 100,
       usedCount: promo.usedCount || 0,
       isActive: promo.isActive,
@@ -384,7 +367,17 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
   const [sandboxPsp, setSandboxPsp] = useState<'Paystack' | 'Flutterwave' | 'OPay' | 'Direct Bank Wire'>('Paystack');
   const [sandboxTenant, setSandboxTenant] = useState("King's College Lagos");
   const [sandboxAmount, setSandboxAmount] = useState('1200000');
-  const [sandboxTestTransactions, setSandboxTestTransactions] = useState<any[]>([
+  const [sandboxTestTransactions, setSandboxTestTransactions] = useState<Array<{
+    id: string;
+    invoiceNumber: string;
+    tenantName: string;
+    amount: number;
+    psp: string;
+    reference: string;
+    status: string;
+    responseCode: string;
+    timestamp: string;
+  }>>([
     {
       id: 'tx_test_01',
       invoiceNumber: 'INV-CS-2026-TEST-91',
@@ -508,7 +501,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
         createdBy: currentUser.email || 'admin@curriculumserver.ng',
         metadata: {
           ...(existingItem?.metadata || {}),
-          planId: (existingItem?.metadata as any)?.planId || plan.id,
+          planId: ((existingItem?.metadata as Record<string, unknown> | undefined)?.planId as string | undefined) || plan.id,
           tierKey: plan.tierKey,
           tagline: plan.tagline,
           badgeText: plan.badgeText,
@@ -536,8 +529,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       setEditingPlan(null);
       setIsCreatingPlan(false);
       showToast(`Saved "${plan.name}" to the Authoritative Price Book draft (approve & publish to update homepage).`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to save subscription plan to Authoritative Price Book.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to save subscription plan to Authoritative Price Book.');
     } finally {
       setIsMutating(false);
     }
@@ -554,8 +547,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       await refreshPriceBookBundle();
       setDeleteTarget(null);
       showToast(`Archived plan "${name}" in Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to archive subscription plan.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to archive subscription plan.');
     } finally {
       setIsMutating(false);
     }
@@ -574,8 +567,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       );
       await refreshPriceBookBundle();
       showToast(`${existingItem.displayName} marked ${nextActive ? 'active' : 'paused'} in working draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to toggle plan status.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to toggle plan status.');
     } finally {
       setIsMutating(false);
     }
@@ -635,8 +628,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       setEditingAddon(null);
       setIsCreatingAddon(false);
       showToast(`Saved add-on "${addon.name}" to Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to save add-on module.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to save add-on module.');
     } finally {
       setIsMutating(false);
     }
@@ -653,8 +646,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       await refreshPriceBookBundle();
       setDeleteTarget(null);
       showToast(`Archived add-on "${name}" in Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to archive add-on module.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to archive add-on module.');
     } finally {
       setIsMutating(false);
     }
@@ -667,7 +660,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       const existingItem = workingBook?.items.find(
         i =>
           i.itemCategory === 'application_suite' &&
-          ((i.metadata as any)?.suiteKey === bundle.key ||
+          ((i.metadata as Record<string, unknown> | undefined)?.suiteKey === bundle.key ||
             i.serviceId.toLowerCase().includes(bundle.key.toLowerCase()))
       );
       const serviceId = existingItem?.serviceId || `SUITE_${bundle.key.toUpperCase()}`;
@@ -714,8 +707,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       await refreshPriceBookBundle();
       setEditingBundle(null);
       showToast(`Saved application suite "${bundle.name}" to Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to save application suite pricing.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to save application suite pricing.');
     } finally {
       setIsMutating(false);
     }
@@ -773,8 +766,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       setEditingTld(null);
       setIsCreatingTld(false);
       showToast(`Saved domain extension "${tld.tld}" to Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to save domain TLD tariff.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to save domain TLD tariff.');
     } finally {
       setIsMutating(false);
     }
@@ -787,7 +780,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       const match = workingBook?.items.find(
         i =>
           i.itemCategory === 'domain_service' &&
-          (i.serviceId === tldIdOrName || (i.metadata as any)?.tld === tldIdOrName || i.displayName.includes(tldIdOrName))
+          (i.serviceId === tldIdOrName || (i.metadata as Record<string, unknown> | undefined)?.tld === tldIdOrName || i.displayName.includes(tldIdOrName))
       );
       if (match) {
         await commercialBillingClient.archivePriceBookItem(
@@ -798,8 +791,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       }
       setDeleteTarget(null);
       showToast(`Archived domain extension "${tldIdOrName}" in Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to archive domain extension.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to archive domain extension.');
     } finally {
       setIsMutating(false);
     }
@@ -833,8 +826,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       setEditingPromo(null);
       setIsCreatingPromo(false);
       showToast(`Saved promotional offer "${payload.code}" to Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to save promotional campaign.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to save promotional campaign.');
     } finally {
       setIsMutating(false);
     }
@@ -851,8 +844,8 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
       await refreshPriceBookBundle();
       setDeleteTarget(null);
       showToast(`Removed promo campaign "${code}" from Authoritative Price Book draft.`);
-    } catch (err: any) {
-      setBundleError(err?.message || 'Failed to remove promotional campaign.');
+    } catch (err: unknown) {
+      setBundleError((err instanceof Error ? err.message : String(err)) || 'Failed to remove promotional campaign.');
     } finally {
       setIsMutating(false);
     }
@@ -1772,7 +1765,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
                     <label className="block text-slate-400 font-medium mb-1">Select Payment Service Provider (PSP)</label>
                     <select
                       value={sandboxPsp}
-                      onChange={e => setSandboxPsp(e.target.value as any)}
+                      onChange={e => setSandboxPsp(e.target.value as typeof sandboxPsp)}
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
                     >
                       <option value="Paystack">Paystack Automated Gateway (Split Code & Webhooks)</option>
@@ -1912,7 +1905,7 @@ export const PricingOffersManagementPortal: React.FC<PricingOffersManagementPort
                 <label className="text-xs font-bold text-slate-300">Tier Key</label>
                 <select
                   value={editingPlan.tierKey}
-                  onChange={e => setEditingPlan({ ...editingPlan, tierKey: e.target.value as any })}
+                  onChange={e => setEditingPlan({ ...editingPlan, tierKey: e.target.value as typeof editingPlan.tierKey })}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
                 >
                   <option value="starter">Starter</option>

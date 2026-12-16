@@ -52,13 +52,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Logged event ${entry.id} (Seq: ${entry.sequenceNumber}). Confirmed durable write to ledger.jsonl.`,
       securityProof: 'Record immediately written to append-only disk stream with mode 0o600.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-01',
       name: 'Audit Event Durable Append-Only Persistence',
       category: 'persistence',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -78,13 +78,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Initialized new ServerAuditLedger instance. Loaded ${records.length} persisted records from disk without data loss.`,
       securityProof: 'Reconstructed verified state directly from immutable ledger.jsonl file.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-02',
       name: 'Audit History Surviving Process & Server Restart',
       category: 'persistence',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -114,13 +114,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Verified continuous cryptographic chain across ${integrity.totalRecords} records. Chain root: ${integrity.lastVerifiedHash?.substring(0, 16)}...`,
       securityProof: 'Each record entryHash = SHA256(canonicalPayload) and matches previousEntryHash pointer.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-03',
       name: 'SHA-256 HMAC Hash-Chain Integrity Verification',
       category: 'cryptography',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -152,13 +152,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Tampered payload at sequence ${originalEntry.sequenceNumber}. Verification caught corruption: '${integrityCheck.reason}'.`,
       securityProof: 'Deterministic canonical SHA-256 recomputation detected payload alteration.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-04',
       name: 'Payload Modification Tamper Detection',
       category: 'tamper_detection',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -184,17 +184,17 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       testId: 'TEST-AUD-05',
       name: 'Event Deletion Detection',
       category: 'tamper_detection',
-      passed: caught,
+      passed: Boolean(caught),
       details: `Deleted sequence ${deletedEntry.sequenceNumber}. Verification detected chain break: '${integrityCheck.reason}'.`,
       securityProof: 'Sequential sequenceNumber and hash-pointer checks prevent silent deletion of records.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-05',
       name: 'Event Deletion Detection',
       category: 'tamper_detection',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -223,13 +223,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Swapped record positions 3 and 4. Verifier detected disorder: '${integrityCheck.reason}'.`,
       securityProof: 'Strict monotonic sequence number check rejects reordering attacks.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-06',
       name: 'Event Reordering Detection',
       category: 'tamper_detection',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -249,13 +249,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Found ${checkpoints.length} signed checkpoints. Latest checkpoint ID: ${latest?.checkpointId} covering sequences ${latest?.startSequence}..${latest?.endSequence}.`,
       securityProof: 'Checkpoints committed with independent HMAC signatures stored in isolated checkpoints/ directory.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-07',
       name: 'Periodic Signed Checkpoints & Independent Archival',
       category: 'checkpoints',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -271,7 +271,7 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
     fs.writeFileSync(LEDGER_STREAM_FILE, lines.join('\n') + '\n');
 
     const integrityCheck = testLedger.verifyLedgerIntegrity();
-    const caught = !integrityCheck.isValid && integrityCheck.reason?.includes('signature');
+    const caught = Boolean(!integrityCheck.isValid && integrityCheck.reason?.includes('signature'));
 
     // Restore original
     lines[targetIdx] = JSON.stringify(entry);
@@ -285,13 +285,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Injected forged signature into record ${entry.sequenceNumber}. Verifier rejected entry: '${integrityCheck.reason}'.`,
       securityProof: 'Timing-safe HMAC-SHA256 comparison rejected forged signature.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-08',
       name: 'Cryptographic Signature Forgery Rejection',
       category: 'cryptography',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -310,13 +310,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Scoped query for 'tenant-alpha' returned ${alphaEvents.length} events (0 from beta). Scoped query for 'tenant-beta' returned ${betaEvents.length} events (0 from alpha).`,
       securityProof: 'Tenant filtering strictly confines audit retrieval to authorized tenant boundary.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-09',
       name: 'Cross-Tenant Audit Log Boundary Isolation',
       category: 'access_control',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }
@@ -342,13 +342,13 @@ export async function runAuditLedgerTestSuite(options?: { baseDir?: string }): P
       details: `Generated authorized audit report for tenant-alpha. Export bundle contains ${parsed.records.length} records and cryptographic integrity proof.`,
       securityProof: 'Export package includes verifiable chain signature and timestamped digest.'
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     results.push({
       testId: 'TEST-AUD-10',
       name: 'Cryptographic Audit Report Export (JSON & CSV)',
       category: 'export',
       passed: false,
-      details: `Failed: ${err.message}`,
+      details: `Failed: ${(err instanceof Error ? err.message : String(err))}`,
       securityProof: 'FAILED'
     });
   }

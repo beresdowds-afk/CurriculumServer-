@@ -296,19 +296,19 @@ export class IndependentLogisticsService {
              ORDER BY roll_call_date DESC, recorded_at DESC LIMIT 200`,
             [principal.tenantId, schoolId]
           );
-      return res.rows.map((row: Record<string, any>) => ({
-        id: row.id,
-        tenantId: row.tenant_id,
-        schoolId: row.school_id,
-        buildingId: row.building_id,
+      return res.rows.map((row: Record<string, unknown>): CurfewRollCallRecord => ({
+        id: String(row.id),
+        tenantId: String(row.tenant_id),
+        schoolId: String(row.school_id),
+        buildingId: String(row.building_id),
         rollCallDate: String(row.roll_call_date).slice(0, 10),
-        curfewTime: row.curfew_time,
-        studentId: row.student_id,
-        presenceStatus: row.presence_status,
-        exeatRequestId: row.exeat_request_id ?? null,
-        notes: row.notes ?? null,
-        recordedBy: row.recorded_by,
-        recordedAt: new Date(row.recorded_at).toISOString()
+        curfewTime: String(row.curfew_time),
+        studentId: String(row.student_id),
+        presenceStatus: String(row.presence_status) as CurfewRollCallRecord['presenceStatus'],
+        exeatRequestId: row.exeat_request_id != null ? String(row.exeat_request_id) : null,
+        notes: row.notes != null ? String(row.notes) : null,
+        recordedBy: String(row.recorded_by),
+        recordedAt: new Date(String(row.recorded_at)).toISOString()
       }));
     });
   }

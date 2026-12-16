@@ -29,7 +29,6 @@ import {
   CFIPRE_APPLICATIONS,
   CFIPRE_APPLICATION_SUITES,
   getCfipre15Feature,
-  getCfipreApplication,
   resolveCfipreFeatureIdentifier
 } from '../cfipre/canonical15FeatureManifest';
 import {
@@ -89,7 +88,7 @@ export interface ExtendedApplicationDefinition extends Omit<CfipreApplicationDef
 }
 
 export const SAMPLE_DEMO_APPLICATION_DEFINITION: ExtendedApplicationDefinition = {
-  applicationId: SAMPLE_DEMO_APPLICATION_ID as any,
+  applicationId: SAMPLE_DEMO_APPLICATION_ID,
   displayName: 'Curriculum Flow Sample & Demo School Application',
   version: '1.0.0',
   provisionable: true,
@@ -693,8 +692,8 @@ export function evaluateFeatureCompatibility(
       const a = resolvedApps[i];
       const b = resolvedApps[j];
       if (
-        a.incompatibleWithApplications.includes(b.applicationId as any) ||
-        b.incompatibleWithApplications.includes(a.applicationId as any)
+        (a.incompatibleWithApplications as readonly string[]).includes(b.applicationId) ||
+        (b.incompatibleWithApplications as readonly string[]).includes(a.applicationId)
       ) {
         blockingReasons.push(
           `Target applications '${a.applicationId}' and '${b.applicationId}' are mutually incompatible.`

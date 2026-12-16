@@ -59,9 +59,10 @@ export const CurriculumFlowOperationsConsole: React.FC<CurriculumFlowOperationsC
       ]);
       setOverview(ov);
       setProvisioningStatus(prov);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
       setError(
-        err?.error || err?.message || 'Unable to load Curriculum Flow operational telemetry from unified-backend.'
+        errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load Curriculum Flow operational telemetry from unified-backend.'
       );
     } finally {
       setLoading(false);

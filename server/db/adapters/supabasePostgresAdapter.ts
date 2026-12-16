@@ -33,7 +33,7 @@ export interface ResolvedAdapterConfig {
 export function resolveSupabasePostgresConfig(
   parsed: ParsedPostgresConnectionInput
 ): ResolvedAdapterConfig {
-  const { env, host, port, sslMode, rawPoolMode, parsedUrl, isUnixSocket, isCloudSqlSocket } = parsed;
+  const { env, host: _host, port, sslMode, rawPoolMode, parsedUrl, isUnixSocket, isCloudSqlSocket } = parsed;
 
   if (isCloudSqlSocket || env.CLOUD_SQL_CONNECTION_NAME?.trim()) {
     throw configError(

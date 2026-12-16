@@ -42,7 +42,7 @@ export class TenantLifecycleManager {
     const previousState = tenant.status;
     const updatedTenant = { ...tenant, status: targetState };
 
-    let auditAction: any = 'admin_action';
+    let auditAction: Parameters<typeof TamperEvidentAuditService.logPlatformAction>[0]['action'] = 'admin_action';
     if (targetState === 'suspended') auditAction = 'tenant_suspended';
     else if (targetState === 'active') auditAction = 'tenant_reactivated';
     else if (targetState === 'archived') auditAction = 'tenant_archived';
@@ -66,8 +66,8 @@ export class TenantLifecycleManager {
   /** Backup creation fails closed until a provider is configured. */
   static createBackupSnapshot(
     tenant: TenantSchoolApp,
-    isAutomated: boolean = false,
-    actorName: string = 'System Nightly Daemon'
+    _isAutomated: boolean = false,
+    _actorName: string = 'System Nightly Daemon'
   ): TenantBackupSnapshot {
     return globalBackupService.createManualSnapshot(tenant.id, tenant.schoolName);
   }
@@ -81,7 +81,7 @@ export class TenantLifecycleManager {
   static restoreFromSnapshot(
     tenant: TenantSchoolApp,
     snapshotId: string,
-    actorName: string = 'Platform Administrator'
+    _actorName: string = 'Platform Administrator'
   ): { success: boolean; message: string; verifiedChecksum: string } {
     const res = globalBackupService.simulateRestoreSnapshot(snapshotId);
     return {

@@ -10,7 +10,6 @@ import {
   type ScopeAssessmentType
 } from '../services/teachingEvidenceApiClient';
 import {
-  CheckCircle2,
   Sparkles,
   RefreshCw,
   Printer,
@@ -80,13 +79,13 @@ export const TaughtAssessmentTab: React.FC<TaughtAssessmentTabProps> = ({
       .then((list) => {
         if (!active) return;
         setAssignments(list);
-        if (list.length > 0 && !selectedAssignmentId) {
-          setSelectedAssignmentId(list[0].id);
+        if (list.length > 0) {
+          setSelectedAssignmentId(prev => prev || list[0].id);
         }
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!active) return;
-        setLoadError(err?.error || err?.message || 'Failed to load teaching assignments.');
+        setLoadError((err instanceof Error ? (err instanceof Error ? err.message : String(err)) : (err as { error?: string; message?: string })?.error || (err as { message?: string })?.message) || 'Failed to load teaching assignments.');
       })
       .finally(() => {
         if (active) setIsLoadingAssignments(false);
@@ -135,10 +134,10 @@ export const TaughtAssessmentTab: React.FC<TaughtAssessmentTabProps> = ({
         const latestAuthorized = auths.find((a) => a.status === 'authorized') || null;
         setActiveAuthorization(latestAuthorized);
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!active) return;
         setEvidence(null);
-        setActionError(err?.error || err?.message || 'Failed to retrieve verified teaching evidence.');
+        setActionError((err instanceof Error ? (err instanceof Error ? err.message : String(err)) : (err as { error?: string; message?: string })?.error || (err as { message?: string })?.message) || 'Failed to retrieve verified teaching evidence.');
       })
       .finally(() => {
         if (active) setIsLoadingEvidence(false);
@@ -222,9 +221,10 @@ export const TaughtAssessmentTab: React.FC<TaughtAssessmentTabProps> = ({
         assignmentId: selectedAssignmentId
       });
       setAuthorizations(updatedList);
-    } catch (err: any) {
-      setActionError(err?.error || err?.message || 'Scope authorization rejected.');
-      setInsufficientDetails(err?.details || null);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string; details?: Record<string, unknown> };
+      setActionError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Scope authorization rejected.');
+      setInsufficientDetails(errObj?.details || null);
     } finally {
       setIsAuthorizing(false);
     }
@@ -246,9 +246,10 @@ export const TaughtAssessmentTab: React.FC<TaughtAssessmentTabProps> = ({
         activeAuthorization.id
       );
       setGeneratedAssessment(assessment);
-    } catch (err: any) {
-      setActionError(err?.error || err?.message || 'Taught assessment generation rejected.');
-      setInsufficientDetails(err?.details || null);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string; details?: Record<string, unknown> };
+      setActionError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Taught assessment generation rejected.');
+      setInsufficientDetails(errObj?.details || null);
     } finally {
       setIsGenerating(false);
     }
@@ -268,8 +269,9 @@ export const TaughtAssessmentTab: React.FC<TaughtAssessmentTabProps> = ({
       if (activeAuthorization?.id === authId) {
         setActiveAuthorization(null);
       }
-    } catch (err: any) {
-      setActionError(err?.error || err?.message || 'Failed to revoke scope authorization.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setActionError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Failed to revoke scope authorization.');
     }
   };
 

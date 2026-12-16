@@ -1,9 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { 
-  UserProfile, 
-  SchoolBrandProfile, 
-  LogoShape, 
-  BrandPresetTheme,
+import {
+  UserProfile,
+  SchoolBrandProfile,
+  LogoShape,
   BrandRevisionEntry
 } from '../types';
 import { 
@@ -11,44 +10,36 @@ import {
   BRAND_COLOR_PRESETS, 
   BrandColorPreset 
 } from '../data/brandManagementData';
-import { 
-  Building2, 
-  Upload, 
-  Image as ImageIcon, 
-  ShieldCheck, 
-  Sparkles, 
-  Phone, 
-  Mail, 
-  MapPin, 
-  Globe, 
-  Share2, 
-  CheckCircle2, 
-  AlertCircle, 
-  Clock, 
-  Printer, 
-  Eye, 
-  Save, 
-  Send, 
-  RotateCcw, 
-  School, 
-  FileText, 
-  CreditCard, 
-  GraduationCap, 
-  QrCode, 
-  ExternalLink, 
-  Copy, 
-  Check, 
-  Layers, 
-  Palette, 
-  Smartphone, 
-  Lock, 
+import {
+  Building2,
+  Upload,
+  ShieldCheck,
+  Sparkles,
+  Phone,
+  Mail,
+  MapPin,
+  Globe,
+  Share2,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Eye,
+  Save,
+  Send,
+  RotateCcw,
+  School,
+  FileText,
+  CreditCard,
+  GraduationCap,
+  QrCode,
+  ExternalLink,
+  Check,
+  Smartphone,
+  Lock,
   Award,
-  Hash,
   PenTool,
   Compass,
-  Radio,
-  FileCheck,
-  Server
+  Radio
 } from 'lucide-react';
 import { BrandSystemPortal } from './BrandSystemPortal';
 
@@ -57,7 +48,7 @@ interface BrandManagementTabProps {
   brandProfile: SchoolBrandProfile;
   onUpdateBrand: (updatedBrand: SchoolBrandProfile) => void;
   onPublishBrand: (publishedBrand: SchoolBrandProfile) => void;
-  onNavigateTab?: (tab: any) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 type SubTabKey = 'identity_crest' | 'brand_system' | 'contacts' | 'address_geo' | 'social_channels' | 'live_previews' | 'audit_history';
@@ -77,7 +68,7 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [publishNotes, setPublishNotes] = useState('');
   const [showSaveNotification, setShowSaveNotification] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [_copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sigInputRef = useRef<HTMLInputElement>(null);
@@ -94,7 +85,7 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
   const hasUnsavedChanges = JSON.stringify(formData) !== JSON.stringify(brandProfile);
 
   // Handle Text Field Change
-  const handleChange = (field: keyof SchoolBrandProfile, value: any) => {
+  const handleChange = <K extends keyof SchoolBrandProfile>(field: K, value: SchoolBrandProfile[K]) => {
     setFormData(prev => ({
       ...prev,
       [field]: value,
@@ -103,10 +94,13 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
   };
 
   // Handle Nested Field Changes
-  const handleNestedChange = <K extends 'contact' | 'address' | 'socialMedia' | 'examCentreNumbers' | 'brandTheme'>(
+  const handleNestedChange = <
+    K extends 'contact' | 'address' | 'socialMedia' | 'examCentreNumbers' | 'brandTheme',
+    F extends keyof NonNullable<SchoolBrandProfile[K]>
+  >(
     section: K,
-    key: keyof SchoolBrandProfile[K],
-    value: any
+    key: F,
+    value: NonNullable<SchoolBrandProfile[K]>[F]
   ) => {
     setFormData(prev => ({
       ...prev,
@@ -183,7 +177,7 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
     }, 4000);
   };
 
-  const handleCopy = (text: string, key: string) => {
+  const _handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
@@ -628,13 +622,13 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
                     Vector Emblem Motif:
                   </label>
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
-                    {[
+                    {([
                       { key: 'school', label: 'Academy', icon: <School className="w-4 h-4" /> },
                       { key: 'book', label: 'Knowledge', icon: <FileText className="w-4 h-4" /> },
                       { key: 'graduation', label: 'Scholar', icon: <GraduationCap className="w-4 h-4" /> },
                       { key: 'award', label: 'Excellence', icon: <Award className="w-4 h-4" /> },
                       { key: 'landmark', label: 'Heritage', icon: <Building2 className="w-4 h-4" /> }
-                    ].map((iconItem) => (
+                    ] as const).map((iconItem) => (
                       <button
                         key={iconItem.key}
                         type="button"
@@ -1250,7 +1244,8 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
                     value={formData.address.geoCoordinates?.latitude || 6.4281}
                     onChange={(e) => handleNestedChange('address', 'geoCoordinates', {
                       ...formData.address.geoCoordinates,
-                      latitude: parseFloat(e.target.value) || 0
+                      latitude: parseFloat(e.target.value) || 0,
+                      longitude: formData.address.geoCoordinates?.longitude ?? 3.4219
                     })}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
                   />
@@ -1264,6 +1259,7 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
                     value={formData.address.geoCoordinates?.longitude || 3.4219}
                     onChange={(e) => handleNestedChange('address', 'geoCoordinates', {
                       ...formData.address.geoCoordinates,
+                      latitude: formData.address.geoCoordinates?.latitude ?? 6.4281,
                       longitude: parseFloat(e.target.value) || 0
                     })}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
@@ -1277,6 +1273,8 @@ export const BrandManagementTab: React.FC<BrandManagementTabProps> = ({
                     value={formData.address.geoCoordinates?.googleMapsUrl || ''}
                     onChange={(e) => handleNestedChange('address', 'geoCoordinates', {
                       ...formData.address.geoCoordinates,
+                      latitude: formData.address.geoCoordinates?.latitude ?? 6.4281,
+                      longitude: formData.address.geoCoordinates?.longitude ?? 3.4219,
                       googleMapsUrl: e.target.value
                     })}
                     placeholder="https://maps.google.com/?q=6.4281,3.4219"

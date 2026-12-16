@@ -64,8 +64,9 @@ export const PublicRecruitmentPortal: React.FC<PublicRecruitmentPortalProps> = (
     try {
       const data = await unifiedApiClient.getPublicHrPortal(tenantId, applicationInstanceId);
       setPortal(data);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Unable to load this school recruitment portal.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Unable to load this school recruitment portal.');
     } finally {
       setLoading(false);
     }
@@ -121,8 +122,9 @@ export const PublicRecruitmentPortal: React.FC<PublicRecruitmentPortalProps> = (
         trackingSecret: result.trackingSecret,
         stage: result.application.stage
       });
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Application submission failed.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Application submission failed.');
     } finally {
       setSubmitting(false);
     }
@@ -139,8 +141,9 @@ export const PublicRecruitmentPortal: React.FC<PublicRecruitmentPortalProps> = (
         trackingSecret: trackSecret.trim()
       });
       setTrackResult(result);
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not verify application reference and secret.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not verify application reference and secret.');
       setTrackResult(null);
     } finally {
       setSubmitting(false);
@@ -159,8 +162,9 @@ export const PublicRecruitmentPortal: React.FC<PublicRecruitmentPortalProps> = (
       setTrackResult(prev =>
         prev ? { ...prev, stage: res.stage, withdrawnAt: res.withdrawnAt } : null
       );
-    } catch (err: any) {
-      setError(err?.error || err?.message || 'Could not withdraw application.');
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Could not withdraw application.');
     } finally {
       setSubmitting(false);
     }

@@ -28,8 +28,8 @@ function assertId(id: string): void {
 function seal(tenantId: string, id: string, kind: string, data: unknown): string {
   return ServerSecretVault.encrypt(JSON.stringify({ tenantId, id, kind, data }));
 }
-function open(tenantId: string, id: string, kind: string, ciphertext: string): any {
-  const value = JSON.parse(ServerSecretVault.decrypt(ciphertext));
+function open<T = unknown>(tenantId: string, id: string, kind: string, ciphertext: string): T {
+  const value = JSON.parse(ServerSecretVault.decrypt(ciphertext)) as { tenantId?: unknown; id?: unknown; kind?: unknown; data: T };
   if (value?.tenantId !== tenantId || value?.id !== id || value?.kind !== kind) throw new Error('INVALID_ENCRYPTED_SCOPE');
   return value.data;
 }

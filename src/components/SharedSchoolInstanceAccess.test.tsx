@@ -46,7 +46,7 @@ function collectFilesRecursive(dir: string, matcher: (filename: string) => boole
 }
 
 async function requestLocal(
-  app: any,
+  app: http.RequestListener,
   reqPath: string
 ): Promise<{ status: number; headers: Headers; body: string }> {
   const server = http.createServer(app);
@@ -130,12 +130,13 @@ test('Test B: Curriculum Server Access — preview handoff preserves exact insta
   assert.equal(parsedHandoff.searchParams.get('from'), 'curriculum_server');
 
   // 4. setActiveApplication from Curriculum Server navigates to canonical Flow instance handoff URL
-  const previousWindow = (globalThis as any).window;
+  const globalWithWindow = globalThis as unknown as { window?: unknown };
+  const previousWindow = globalWithWindow.window;
   const previousIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
   try {
     lockProductionApplicationIdentity('curriculum_server');
     const assigned: string[] = [];
-    (globalThis as any).window = {
+    globalWithWindow.window = {
       location: {
         hostname: 'curriculumserver.com.ng',
         href: 'https://curriculumserver.com.ng/',
@@ -178,7 +179,7 @@ test('Test B: Curriculum Server Access — preview handoff preserves exact insta
       'curriculum_server'
     );
   } finally {
-    (globalThis as any).window = previousWindow;
+    globalWithWindow.window = previousWindow;
     globalThis.__CURRICULUM_APP_IDENTITY__ = previousIdentity;
   }
 });
@@ -245,16 +246,17 @@ test('Test C: Curriculum Flow Access — SchoolLandingGovernanceTab and Curricul
   assert.match(flowAppSource, /onPreviewSchoolInstance=\{\(\)\s*=>\s*handlePreviewSchoolInstance\(\)\}/);
 
   // 4. setActiveApplication('instance_homepage', id, { originApp: 'curriculum_flow' }) on curriculumflow.com.ng transitions in-app
-  const previousWindow = (globalThis as any).window;
+  const globalWithWindow = globalThis as unknown as { window?: unknown };
+  const previousWindow = globalWithWindow.window;
   const previousIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
   try {
     lockProductionApplicationIdentity('curriculum_flow');
     const pushedUrls: string[] = [];
-    const dispatched: Array<{ type: string; detail: any }> = [];
+    const dispatched: Array<{ type: string; detail: unknown }> = [];
     const sessionStore = new Map<string, string>();
     const localStore = new Map<string, string>();
 
-    (globalThis as any).window = {
+    globalWithWindow.window = {
       location: {
         hostname: 'curriculumflow.com.ng',
         href: 'https://curriculumflow.com.ng/',
@@ -297,7 +299,7 @@ test('Test C: Curriculum Flow Access — SchoolLandingGovernanceTab and Curricul
       originApp: 'curriculum_flow'
     });
   } finally {
-    (globalThis as any).window = previousWindow;
+    globalWithWindow.window = previousWindow;
     globalThis.__CURRICULUM_APP_IDENTITY__ = previousIdentity;
   }
 });
@@ -344,7 +346,16 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
 
   // 4. Returning to Curriculum Server from instance view navigates strictly to https://curriculumserver.com.ng/
   //    Returning to Curriculum Flow clears instance query params cleanly
-  const previousWindow = (globalThis as any).window;
+  const globalWithWindow = globalThis as unknown as {
+    window?: {
+      location: { hostname: string; href: string; search: string; assign: (url: string) => void };
+      sessionStorage: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem: (k: string) => void };
+      history: { pushState: (_s: unknown, _t: string, url: string) => void };
+      dispatchEvent: () => void;
+      scrollTo: () => void;
+    };
+  };
+  const previousWindow = globalWithWindow.window;
   const previousIdentity = globalThis.__CURRICULUM_APP_IDENTITY__;
   try {
     lockProductionApplicationIdentity('curriculum_flow');
@@ -352,7 +363,7 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
     const pushed: string[] = [];
     const sessionStore = new Map<string, string>([['cs_instance_return_origin', 'curriculum_server']]);
 
-    (globalThis as any).window = {
+    const mockWindow = {
       location: {
         hostname: 'curriculumflow.com.ng',
         href: 'https://curriculumflow.com.ng/?app=instance&instance=tenant-apex-01&from=curriculum_server',
@@ -368,6 +379,7 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
       dispatchEvent: () => {},
       scrollTo: () => {}
     };
+    globalWithWindow.window = mockWindow;
 
     setActiveApplication('curriculum_server');
     assert.deepEqual(assigned, [CANONICAL_LANDING_URLS.SERVER]);
@@ -379,8 +391,8 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
     assert.deepEqual(assigned, [CANONICAL_LANDING_URLS.FLOW]);
 
     // Returning to Curriculum Flow on preview/run.app host clears app/instance/domain/from cleanly
-    (globalThis as any).window.location.hostname = 'curriculum-flow-abc-ew.a.run.app';
-    (globalThis as any).window.location.href =
+    mockWindow.location.hostname = 'curriculum-flow-abc-ew.a.run.app';
+    mockWindow.location.href =
       'https://curriculum-flow-abc-ew.a.run.app/?app=instance&instance=tenant-apex-01&from=curriculum_flow';
     setActiveApplication('curriculum_flow');
     assert.equal(pushed.length, 1);
@@ -390,7 +402,7 @@ test('Test D: Return Navigation & Strict Origin Allowlist Validation — no open
     assert.equal(cleaned.searchParams.has('domain'), false);
     assert.equal(cleaned.searchParams.has('from'), false);
   } finally {
-    (globalThis as any).window = previousWindow;
+    globalWithWindow.window = previousWindow;
     globalThis.__CURRICULUM_APP_IDENTITY__ = previousIdentity;
   }
 });

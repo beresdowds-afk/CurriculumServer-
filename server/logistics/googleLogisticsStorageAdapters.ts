@@ -40,7 +40,7 @@ type Fetch = (
   init?: RequestInit & { duplex?: 'half' }
 ) => Promise<Response>;
 
-interface GoogleAdapterDependencies {
+interface _GoogleAdapterDependencies {
   tokens: GoogleAccessTokenProvider;
   fetcher?: Fetch;
 }

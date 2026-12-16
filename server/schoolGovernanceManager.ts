@@ -1,12 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { lazySingleton } from './lazySingleton';
-import { 
-  UniversalInstanceRecord, 
-  InstanceGovernanceHierarchy, 
-  SchoolStaffAppointment,
-  ProvisionerRole 
-} from '../src/types/customerOnboarding';
+import { InstanceGovernanceHierarchy } from '../src/types/customerOnboarding';
 import { TamperEvidentAuditService } from '../src/services/tamperEvidentAuditService';
 import { customerOnboardingManager, type CustomerOnboardingManager } from './customerOnboardingManager';
 import {
@@ -60,7 +55,7 @@ export class SchoolGovernanceManager {
       if (fs.existsSync(this.hierarchyStoreFile)) {
         this.hierarchies = JSON.parse(fs.readFileSync(this.hierarchyStoreFile, 'utf8'));
       }
-    } catch (e) {
+    } catch (_e) {
       this.hierarchies = {};
     }
   }
@@ -295,7 +290,7 @@ export class SchoolGovernanceManager {
         name: hierarchy.ictTechnician.name,
         email: hierarchy.ictTechnician.email,
         phone: hierarchy.ictTechnician.phone,
-        appointedByRole: callerRole as any,
+        appointedByRole: callerRole as typeof hierarchy.appointmentHistory[number]['appointedByRole'],
         appointedByName: callerName,
         appointedAt: new Date().toISOString(),
         status: 'reassigned',
@@ -309,7 +304,7 @@ export class SchoolGovernanceManager {
       name: technicianData.name,
       email: technicianData.email,
       phone: technicianData.phone,
-      appointedBy: callerRole as any,
+      appointedBy: callerRole as NonNullable<typeof hierarchy.ictTechnician>['appointedBy'],
       appointedByName: callerName,
       appointedAt: new Date().toISOString(),
       isDualRoleWithPrincipal: isDual
@@ -324,7 +319,7 @@ export class SchoolGovernanceManager {
       name: technicianData.name,
       email: technicianData.email,
       phone: technicianData.phone,
-      appointedByRole: callerRole as any,
+      appointedByRole: callerRole as typeof hierarchy.appointmentHistory[number]['appointedByRole'],
       appointedByName: callerName,
       appointedAt: new Date().toISOString(),
       isAlsoIctTechnician: isDual,

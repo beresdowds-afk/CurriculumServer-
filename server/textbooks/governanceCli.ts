@@ -72,7 +72,7 @@ async function runMigrate(dryRun: boolean): Promise<void> {
   try {
     const migrationsDir = `${process.cwd()}/src/db/migrations`;
     const migrations = await discoverMigrations(migrationsDir);
-    const before = await inspectMigrations(pool as any, migrations);
+    const before = await inspectMigrations(pool as unknown as Parameters<typeof inspectMigrations>[0], migrations);
     const pendingBefore = before.filter(m => m.status !== 'applied');
     if (dryRun) {
       console.log(`[textbook-db-migrate] DRY RUN: ${before.length} discovered, ${pendingBefore.length} pending.`);
@@ -81,7 +81,7 @@ async function runMigrate(dryRun: boolean): Promise<void> {
       }
       return;
     }
-    const status = await applyMigrations(pool as any, migrations, { dryRun: false });
+    const status = await applyMigrations(pool as unknown as Parameters<typeof applyMigrations>[0], migrations, { dryRun: false });
     const mig055 = status.find(m => m.version === 55);
     if (!mig055 || mig055.status !== 'applied') {
       throw new Error('Migration 055 (textbook_generation_governance_control_plane) is not applied.');

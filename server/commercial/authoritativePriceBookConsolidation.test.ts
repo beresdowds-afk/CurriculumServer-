@@ -54,7 +54,7 @@ async function withCommercialHttpServer<T>(
       email,
       role,
       tenantId: 'platform'
-    } as any;
+    } as unknown as typeof req.tenantContext;
     next();
   };
 
@@ -70,7 +70,7 @@ async function withCommercialHttpServer<T>(
       email,
       role: 'school_admin',
       tenantId
-    } as any;
+    } as unknown as typeof req.tenantContext;
     next();
   };
 
@@ -144,13 +144,20 @@ test('Category A: Admin API enforces auth, syncs single backend record, and elim
       headers: adminHeaders
     });
     assert.equal(initialRes.status, 200);
-    const initialBody = (await initialRes.json()) as any;
+    interface AdminPriceBookResponse {
+      success: boolean;
+      data: {
+        publishedPriceBook: { items: Array<{ serviceId: string; monthlyPriceNgn?: number; amountNgn?: number; [key: string]: unknown }> } | null;
+        workingDraftPriceBook: { items: Array<{ serviceId: string; monthlyPriceNgn?: number; amountNgn?: number; [key: string]: unknown }> } | null;
+      };
+    }
+    const initialBody = (await initialRes.json()) as AdminPriceBookResponse;
     assert.equal(initialBody.success, true);
     assert.equal(initialBody.data.publishedPriceBook, null);
     assert.ok(initialBody.data.workingDraftPriceBook);
 
     const starterPlan = initialBody.data.workingDraftPriceBook.items.find(
-      (i: any) => i.serviceId === 'PLAN_STARTER_ACADEMY'
+      i => i.serviceId === 'PLAN_STARTER_ACADEMY'
     );
     assert.ok(starterPlan, 'Canonical subscription_plan item PLAN_STARTER_ACADEMY must exist in Authoritative Price Book');
 
@@ -173,17 +180,17 @@ test('Category A: Admin API enforces auth, syncs single backend record, and elim
     const reloadedRes = await fetch(`${baseUrl}/api/v1/admin/commercial/price-book`, {
       headers: adminHeaders
     });
-    const reloadedBody = (await reloadedRes.json()) as any;
-    const syncedStarter = reloadedBody.data.workingDraftPriceBook.items.find(
-      (i: any) => i.serviceId === 'PLAN_STARTER_ACADEMY'
+    const reloadedBody = (await reloadedRes.json()) as AdminPriceBookResponse;
+    const syncedStarter = reloadedBody.data.workingDraftPriceBook?.items.find(
+      i => i.serviceId === 'PLAN_STARTER_ACADEMY'
     );
-    assert.equal(syncedStarter.monthlyPriceNgn, 195000);
-    assert.equal(syncedStarter.amountNgn, 1950000);
+    assert.equal(syncedStarter?.monthlyPriceNgn, 195000);
+    assert.equal(syncedStarter?.amountNgn, 1950000);
 
     // 5. Public endpoint STILL does not expose unapproved draft prices
     const pubRes = await fetch(`${baseUrl}/api/v1/commercial/catalog/active`);
     assert.equal(pubRes.status, 200);
-    const pubBody = (await pubRes.json()) as any;
+    const pubBody = (await pubRes.json()) as { data: { catalog: { available: boolean; publicPlans: unknown[] } } };
     assert.equal(pubBody.data.catalog.available, false);
     assert.deepEqual(pubBody.data.catalog.publicPlans, []);
   });
@@ -230,7 +237,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       { method: 'POST', headers: financeHeaders, body: JSON.stringify({ reason: 'Attempt bypass' }) }
     );
     assert.equal(directPub.status, 409);
-    assert.equal(((await directPub.json()) as any).code, 'INVALID_LIFECYCLE_TRANSITION');
+    assert.equal(((await directPub.json()) as Record<string, unknown>).code, 'INVALID_LIFECYCLE_TRANSITION');
 
     // 2. Submit draft -> pending_approval (locks editing!)
     const submitRes = await fetch(
@@ -238,7 +245,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       { method: 'POST', headers: makerHeaders, body: JSON.stringify({ reason: 'Ready for Finance approval' }) }
     );
     assert.equal(submitRes.status, 200);
-    assert.equal(((await submitRes.json()) as any).data.status, 'pending_approval');
+    assert.equal(((await submitRes.json()) as { data: { status: string } }).data.status, 'pending_approval');
 
     const lockedEdit = await fetch(`${baseUrl}/api/v1/admin/commercial/price-book/items`, {
       method: 'PUT',
@@ -249,7 +256,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       })
     });
     assert.equal(lockedEdit.status, 409);
-    assert.equal(((await lockedEdit.json()) as any).code, 'PRICE_BOOK_VERSION_LOCKED');
+    assert.equal(((await lockedEdit.json()) as Record<string, unknown>).code, 'PRICE_BOOK_VERSION_LOCKED');
 
     // 3. Maker CANNOT approve their own submission (409 DUAL_APPROVAL_REQUIRED)
     const selfApprove = await fetch(
@@ -257,7 +264,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       { method: 'POST', headers: makerHeaders, body: JSON.stringify({ reason: 'Self-approval attempt' }) }
     );
     assert.equal(selfApprove.status, 409);
-    assert.equal(((await selfApprove.json()) as any).code, 'DUAL_APPROVAL_REQUIRED');
+    assert.equal(((await selfApprove.json()) as Record<string, unknown>).code, 'DUAL_APPROVAL_REQUIRED');
 
     // 4. Reject requires a non-empty reason; rejecting returns to rejected without affecting public catalog
     const rejectMissingReason = await fetch(
@@ -275,7 +282,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       }
     );
     assert.equal(rejectOk.status, 200);
-    assert.equal(((await rejectOk.json()) as any).data.status, 'rejected');
+    assert.equal(((await rejectOk.json()) as { data: { status: string } }).data.status, 'rejected');
 
     // 5. Re-submit -> Finance approves -> Publish v1 live
     const resubmit = await fetch(
@@ -289,7 +296,7 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
       { method: 'POST', headers: financeHeaders, body: JSON.stringify({ reason: 'Finance sign-off complete' }) }
     );
     assert.equal(approveOk.status, 200);
-    assert.equal(((await approveOk.json()) as any).data.status, 'approved');
+    assert.equal(((await approveOk.json()) as { data: { status: string } }).data.status, 'approved');
 
     const publishV1 = await fetch(
       `${baseUrl}/api/v1/admin/commercial/price-book/versions/${initialDraft.id}/publish`,
@@ -298,9 +305,19 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
     assert.equal(publishV1.status, 200);
 
     // 6. Verify public catalog strictly exposes ONLY sanitized published fields
+    interface PublicCatalogResponse {
+      data: {
+        catalog: {
+          available: boolean;
+          priceBookVersionId?: string;
+          publicPlans: Array<{ serviceId: string; pricing: { monthlyNgn: number | null } }>;
+        };
+        paymentExecutionStatus: { livePaymentsEnabled: boolean };
+      };
+    }
     const pubV1Res = await fetch(`${baseUrl}/api/v1/commercial/catalog/active`);
     assert.equal(pubV1Res.status, 200);
-    const pubV1Body = (await pubV1Res.json()) as any;
+    const pubV1Body = (await pubV1Res.json()) as PublicCatalogResponse;
     const rawJson = JSON.stringify(pubV1Body);
     assert.equal(pubV1Body.data.catalog.available, true);
     assert.equal(pubV1Body.data.catalog.publicPlans.length, 3);
@@ -323,11 +340,11 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
     assert.equal(forkEditRes.status, 200);
 
     // Live public catalog MUST still show v1 (180,000), NOT draft v2 (215,000)!
-    const pubStillV1 = (await (await fetch(`${baseUrl}/api/v1/commercial/catalog/active`)).json()) as any;
+    const pubStillV1 = (await (await fetch(`${baseUrl}/api/v1/commercial/catalog/active`)).json()) as PublicCatalogResponse;
     const liveStarterBeforeV2 = pubStillV1.data.catalog.publicPlans.find(
-      (p: any) => p.serviceId === 'PLAN_STARTER_ACADEMY'
+      p => p.serviceId === 'PLAN_STARTER_ACADEMY'
     );
-    assert.equal(liveStarterBeforeV2.pricing.monthlyNgn, 180000);
+    assert.equal(liveStarterBeforeV2?.pricing.monthlyNgn, 180000);
 
     // 8. Approve & publish v2 -> v1 is atomically superseded and v2 goes live immediately
     const draftV2 = engine.getWorkingDraftPriceBook()!;
@@ -338,11 +355,11 @@ test('Category B: Governed lifecycle enforces maker-checker, rejection safety, a
     assert.equal(v1After.status, 'superseded');
     assert.equal(v1After.supersededByVersionId, draftV2.id);
 
-    const pubV2 = (await (await fetch(`${baseUrl}/api/v1/commercial/catalog/active`)).json()) as any;
+    const pubV2 = (await (await fetch(`${baseUrl}/api/v1/commercial/catalog/active`)).json()) as PublicCatalogResponse;
     const liveStarterAfterV2 = pubV2.data.catalog.publicPlans.find(
-      (p: any) => p.serviceId === 'PLAN_STARTER_ACADEMY'
+      p => p.serviceId === 'PLAN_STARTER_ACADEMY'
     );
-    assert.equal(liveStarterAfterV2.pricing.monthlyNgn, 215000);
+    assert.equal(liveStarterAfterV2?.pricing.monthlyNgn, 215000);
     assert.equal(pubV2.data.catalog.priceBookVersionId, draftV2.id);
 
     // 9. Historical version & audit logs remain intact
@@ -489,7 +506,9 @@ test('Category D: Checkout/registration resolves authoritative published prices,
       })
     });
     assert.equal(okRes.status, 200);
-    const okBody = (await okRes.json()) as any;
+    const okBody = (await okRes.json()) as {
+      data: { authoritativeAmountNgn: number; vatRatePercent: number; grossAmountNgn: number };
+    };
     assert.equal(okBody.data.authoritativeAmountNgn, 3192000);
     assert.equal(okBody.data.vatRatePercent, 7.5);
     assert.equal(okBody.data.grossAmountNgn, Math.round(3192000 * 1.075));
@@ -506,7 +525,7 @@ test('Category D: Checkout/registration resolves authoritative published prices,
       })
     });
     assert.equal(tamperRes.status, 409);
-    assert.equal(((await tamperRes.json()) as any).code, 'CLIENT_PRICE_TAMPERING_DETECTED');
+    assert.equal(((await tamperRes.json()) as Record<string, unknown>).code, 'CLIENT_PRICE_TAMPERING_DETECTED');
 
     // 3. Create a signed subscription contract under v1
     const schoolHeaders = {
@@ -528,7 +547,7 @@ test('Category D: Checkout/registration resolves authoritative published prices,
       })
     });
     assert.equal(subRes.status, 201);
-    const subBody = (await subRes.json()) as any;
+    const subBody = (await subRes.json()) as { data: { subscription: { contractTotalNgn: number } } };
     const originalContractTotal = subBody.data.subscription.contractTotalNgn;
 
     // 4. Publish new price book v2 -> stale v1 checkout MUST return HTTP 409 PRICE_BOOK_VERSION_CHANGED
@@ -550,7 +569,11 @@ test('Category D: Checkout/registration resolves authoritative published prices,
       })
     });
     assert.equal(staleRes.status, 409);
-    const staleBody = (await staleRes.json()) as any;
+    const staleBody = (await staleRes.json()) as {
+      code: string;
+      requiresReconfirmation: boolean;
+      currentPriceBookVersionId: string;
+    };
     assert.equal(staleBody.code, 'PRICE_BOOK_VERSION_CHANGED');
     assert.equal(staleBody.requiresReconfirmation, true);
     assert.equal(staleBody.currentPriceBookVersionId, v2.id);
@@ -560,7 +583,7 @@ test('Category D: Checkout/registration resolves authoritative published prices,
       headers: schoolHeaders
     });
     assert.equal(profileRes.status, 200);
-    const profileBody = (await profileRes.json()) as any;
+    const profileBody = (await profileRes.json()) as { data: { subscriptions: Array<{ contractTotalNgn: number }> } };
     assert.equal(profileBody.data.subscriptions[0].contractTotalNgn, originalContractTotal);
   });
 });
@@ -610,91 +633,92 @@ test('Category E: Published price books survive restart, persist durably to Post
     }
   >();
   let failNextCommit = false;
-  const mockPool: any = {
-    async query(sql: string, params: any[] = []) {
-      const normalized = sql.replace(/\s+/g, ' ').trim();
-      if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
-        return { rows: [], rowCount: 0 };
-      }
-      if (normalized.startsWith("SELECT set_config(") || normalized.startsWith('SELECT pg_advisory_xact_lock')) {
-        return { rows: [], rowCount: 0 };
-      }
-      if (normalized.includes('control_plane.durable_engine_states')) {
-        if (normalized.startsWith('SELECT')) {
-          const pk = `${params[0]}::${params[1]}::${params[2]}`;
-          const row = pgRows.get(pk);
-          return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
-        }
-        if (normalized.startsWith('INSERT INTO control_plane.durable_engine_states')) {
-          const [engineName, tenantScope, stateKey, payloadJson, payloadSha256, updatedBy] = params as [
-            string,
-            string,
-            string,
-            string,
-            string,
-            string
-          ];
-          const pk = `${engineName}::${tenantScope}::${stateKey}`;
-          const existing = pgRows.get(pk);
-          const now = new Date().toISOString();
-          const next = existing
-            ? {
-                ...existing,
-                payload_json: payloadJson,
-                payload_sha256: payloadSha256,
-                version: existing.version + 1,
-                updated_by: updatedBy,
-                updated_at: now
-              }
-            : {
-                engine_name: engineName,
-                tenant_scope: tenantScope,
-                state_key: stateKey,
-                payload_json: payloadJson,
-                payload_sha256: payloadSha256,
-                version: 1,
-                updated_by: updatedBy,
-                created_at: now,
-                updated_at: now
-              };
-          pgRows.set(pk, next);
-          return { rows: [next], rowCount: 1 };
-        }
-        if (normalized.startsWith('UPDATE control_plane.durable_engine_states')) {
-          const [engineName, tenantScope, stateKey, payloadJson, payloadSha256, updatedBy, expectedVersion] =
-            params as [string, string, string, string, string, string, number];
-          const pk = `${engineName}::${tenantScope}::${stateKey}`;
-          const existing = pgRows.get(pk);
-          if (!existing || existing.version !== expectedVersion) {
-            return { rows: [], rowCount: 0 };
-          }
-          const updated = {
-            ...existing,
-            payload_json: payloadJson,
-            payload_sha256: payloadSha256,
-            version: existing.version + 1,
-            updated_by: updatedBy,
-            updated_at: new Date().toISOString()
-          };
-          pgRows.set(pk, updated);
-          return { rows: [updated], rowCount: 1 };
-        }
-      }
+  const runMockQuery = async (sql: string, params: unknown[] = []) => {
+    const normalized = sql.replace(/\s+/g, ' ').trim();
+    if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
       return { rows: [], rowCount: 0 };
-    },
+    }
+    if (normalized.startsWith("SELECT set_config(") || normalized.startsWith('SELECT pg_advisory_xact_lock')) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (normalized.includes('control_plane.durable_engine_states')) {
+      if (normalized.startsWith('SELECT')) {
+        const pk = `${params[0]}::${params[1]}::${params[2]}`;
+        const row = pgRows.get(pk);
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (normalized.startsWith('INSERT INTO control_plane.durable_engine_states')) {
+        const [engineName, tenantScope, stateKey, payloadJson, payloadSha256, updatedBy] = params as [
+          string,
+          string,
+          string,
+          string,
+          string,
+          string
+        ];
+        const pk = `${engineName}::${tenantScope}::${stateKey}`;
+        const existing = pgRows.get(pk);
+        const now = new Date().toISOString();
+        const next = existing
+          ? {
+              ...existing,
+              payload_json: payloadJson,
+              payload_sha256: payloadSha256,
+              version: existing.version + 1,
+              updated_by: updatedBy,
+              updated_at: now
+            }
+          : {
+              engine_name: engineName,
+              tenant_scope: tenantScope,
+              state_key: stateKey,
+              payload_json: payloadJson,
+              payload_sha256: payloadSha256,
+              version: 1,
+              updated_by: updatedBy,
+              created_at: now,
+              updated_at: now
+            };
+        pgRows.set(pk, next);
+        return { rows: [next], rowCount: 1 };
+      }
+      if (normalized.startsWith('UPDATE control_plane.durable_engine_states')) {
+        const [engineName, tenantScope, stateKey, payloadJson, payloadSha256, updatedBy, expectedVersion] =
+          params as [string, string, string, string, string, string, number];
+        const pk = `${engineName}::${tenantScope}::${stateKey}`;
+        const existing = pgRows.get(pk);
+        if (!existing || existing.version !== expectedVersion) {
+          return { rows: [], rowCount: 0 };
+        }
+        const updated = {
+          ...existing,
+          payload_json: payloadJson,
+          payload_sha256: payloadSha256,
+          version: existing.version + 1,
+          updated_by: updatedBy,
+          updated_at: new Date().toISOString()
+        };
+        pgRows.set(pk, updated);
+        return { rows: [updated], rowCount: 1 };
+      }
+    }
+    return { rows: [], rowCount: 0 };
+  };
+  const mockPool = {
+    query: runMockQuery,
     async connect() {
       return {
-        async query(sql: string, params?: any[]) {
+        async query(sql: string, params?: unknown[]) {
           if (failNextCommit && sql.includes('INSERT INTO billing.price_book_versions')) {
             failNextCommit = false;
             throw new Error('SIMULATED_PG_TX_ERROR');
           }
-          return mockPool.query(sql, params);
+          return runMockQuery(sql, params);
         },
         release() {}
       };
     }
-  };
+  } as unknown as NonNullable<NonNullable<ConstructorParameters<typeof CommercialPlatformEngine>[0]>['pool']>;
 
   const pgEngineA = new CommercialPlatformEngine({ persistencePath: null, pool: mockPool });
   const pgEngineB = new CommercialPlatformEngine({ persistencePath: null, pool: mockPool });
@@ -777,7 +801,7 @@ test('Category E: Published price books survive restart, persist durably to Post
 
   // 3. Verify relational billing.* ACID sync helper executes inside BEGIN/COMMIT and rolls back on error
   const executedSql: string[] = [];
-  const txPool: any = {
+  const txPool = {
     async connect() {
       return {
         async query(sql: string) {
@@ -794,7 +818,7 @@ test('Category E: Published price books survive restart, persist durably to Post
         release() {}
       };
     }
-  };
+  } as unknown as Parameters<typeof syncPriceBookVersionAtomic>[0];
 
   await syncPriceBookVersionAtomic(txPool, pubResult.published, pgEngineA.getAuditLogs());
   assert.equal(executedSql[0], 'BEGIN');

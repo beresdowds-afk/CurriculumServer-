@@ -159,7 +159,7 @@ test('CmagDeliveryEngine handles idempotency, retries, dead-lettering, manual re
   }
   const scHealth = state.providerHealth.get('sendchamp:sms');
   assert.equal(scHealth?.circuit_state, 'open');
-  assert.ok(scHealth?.consecutive_failures >= 5);
+  assert.ok(Number(scHealth?.consecutive_failures) >= 5);
 });
 
 test('CmagDeliveryEngine enforces tenant quotas, isolates tenant encryption scope, and processes monotonic anti-replay webhooks', async () => {

@@ -75,7 +75,19 @@ export class ServerSchoolManager {
       } else {
         // Seed default students mapped to initial tenants
         const initialTenantId = this.tenants[0]?.id || 'tenant_apex_001';
-        this.students = MOCK_STUDENT_PROFILES.map((s: any, idx) => ({
+        this.students = (MOCK_STUDENT_PROFILES as Array<{
+          studentId?: string;
+          id?: string;
+          admissionNumber?: string;
+          studentName?: string;
+          name?: string;
+          classGrade?: string;
+          gender?: string;
+          parentName?: string;
+          parentPhone?: string;
+          parentGuardian?: { name?: string; phone?: string };
+          bursaryStatus?: { outstandingBalanceNgn?: number };
+        }>).map((s, idx) => ({
           id: s.studentId || s.id || `stu_${idx + 1}`,
           tenantId: initialTenantId,
           admissionNumber: s.admissionNumber || `ADM-2026-${1000 + idx}`,
@@ -138,7 +150,7 @@ export class ServerSchoolManager {
       schoolName: tenant.schoolName,
       tagline: tenant.brandProfile?.motto || 'Excellence in Academics & Moral Guidance',
       subdomain: tenant.subdomain,
-      domain: (tenant as any).domain || tenant.customDomain || `${tenant.subdomain}.curriculumflow.com.ng`,
+      domain: (tenant as TenantSchoolApp & { domain?: string }).domain || tenant.customDomain || `${tenant.subdomain}.curriculumflow.com.ng`,
       principalName: tenant.principalName,
       studentCapacity: tenant.studentCapacity,
       enrolledStudentsCount: tenant.activeStudentsCount,
@@ -190,7 +202,7 @@ export class ServerSchoolManager {
       spanner_audit_trail: data.enabledModules.includes('spanner_audit_trail')
     };
 
-    const newTenant: any = {
+    const newTenant = {
       id,
       appId,
       schoolName: data.schoolName,
@@ -208,7 +220,7 @@ export class ServerSchoolManager {
       billingCycle: data.businessModel === 'yearly' ? 'yearly' : 'monthly',
       status: 'active',
       subscriptionTier: data.businessModel === 'lease_to_own' ? 'Apex Enterprise' : 'Pro College',
-      enabledFeatures: enabledFeaturesMap as any,
+      enabledFeatures: enabledFeaturesMap as unknown as TenantSchoolApp['enabledFeatures'],
       provisionedAt: new Date().toISOString(),
       provisionedByRole: data.provisionedByRole || 'proprietor',
       proprietorName: data.proprietorName || (data.provisionedByRole === 'proprietor' ? data.principalName : undefined),
@@ -261,7 +273,7 @@ export class ServerSchoolManager {
           studentPortalUrl: `https://${data.subdomain}.curriculumflow.com.ng`
         }
       }
-    };
+    } as unknown as TenantSchoolApp;
 
     this.tenants.unshift(newTenant);
     this.saveTenants();
@@ -346,7 +358,15 @@ export class ServerSchoolManager {
     if (isProductionPersistenceMode()) return [];
 
     // If tenant has no specific students yet, synthesize a seeded directory for that tenant
-    const seeded: SchoolStudentSummary[] = MOCK_STUDENT_PROFILES.map((s: any, idx) => ({
+    const seeded: SchoolStudentSummary[] = (MOCK_STUDENT_PROFILES as Array<{
+      studentName?: string;
+      name?: string;
+      classGrade?: string;
+      gender?: string;
+      parentName?: string;
+      parentPhone?: string;
+      parentGuardian?: { name?: string; phone?: string };
+    }>).map((s, idx) => ({
       id: `stu_${cleanId.slice(0, 8)}_${idx + 1}`,
       tenantId: cleanId,
       admissionNumber: `ADM-${new Date().getFullYear()}-${1000 + idx}`,
@@ -364,7 +384,7 @@ export class ServerSchoolManager {
     return seeded;
   }
 
-  public getMetrics(): any {
+  public getMetrics() {
     const active = this.tenants.filter(t => t.status === 'active').length;
     const suspended = this.tenants.filter(t => t.status === 'suspended').length;
     const pending = this.tenants.filter(t => (t.status as string) === 'pending' || t.status === 'trialing').length;
