@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
 #
-# Curriculum Server — PostgreSQL 16 Database Provisioning & Migration Script
+# Curriculum Server — PostgreSQL 17 Database Provisioning & Migration Script
+#
+# Sole canonical shared platform PostgreSQL provisioning & migration authority.
+# (Overlapping shared platform provisioning in deploy/deploy-central-curriculum-textbook-databases.sh
+# has been retired in favour of this script.)
 #
 # Covers Stage 1 (Control Plane, Production Tenant Boundary, Verified HMAC Contexts,
-# Central Shared Services Entitlements 001–014) and Stage 2 (Central Curriculum DB,
-# Central Textbook DB, Usage Metering, and Strictly Isolated Instance Question Bank 015).
+# Central Shared Services Entitlements 001–014) through Migration 086 (Central Curriculum DB,
+# Central Textbook DB, Usage Metering, Isolated Instance Question Bank, CS-IIME, CS-SCME,
+# Institutional Verification, and Durable Engine State).
 #
 # Modes:
 #   --mode=supabase-postgres (Default) Reconcile non-owner runtime role, schemas,
-#                            pgcrypto/extensions compatibility, migrations 001–082,
+#                            pgcrypto/extensions compatibility, migrations 001–086,
 #                            HMAC context key, anon/authenticated isolation, and
-#                            Forced RLS verification against Supabase PostgreSQL
+#                            Forced RLS verification against Supabase PostgreSQL 17+
 #                            ($MIGRATION_DATABASE_URL on port 5432).
 #   --mode=direct-postgres   Same direct/session-pooled PostgreSQL provisioning against
-#                            any standard PostgreSQL 16+ endpoint ($MIGRATION_DATABASE_URL).
+#                            any standard PostgreSQL 17+ endpoint ($MIGRATION_DATABASE_URL).
 #   --mode=gcp-cloudsql      Optional alternative provider: reconcile GCP Cloud SQL
-#                            PostgreSQL 16 instance, databases, Secret Manager URLs, and
-#                            run migrations via Cloud SQL Auth Proxy.
+#                            PostgreSQL 17 (POSTGRES_17) instance, databases, Secret
+#                            Manager URLs, and run migrations via Cloud SQL Auth Proxy.
 #
-# Safety:
-#   Default action is --dry-run unless --apply is passed.
-#   Interactive confirmation is required for --mode=gcp-cloudsql --apply unless --yes is set
-#   (e.g. from GitHub Actions automation).
+# Safety & Governance:
+#   - Documented minimum PostgreSQL version: PostgreSQL 17 (enforced via server_version_num >= 170000).
+#   - Default action is --dry-run unless --apply is passed.
+#   - Authoritative execution plane: Google Cloud Build
+#     (deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml) gated by CS-IIME,
+#     independent PIAM verification, and native Cloud Build human approval.
+#   - Interactive confirmation is required for --mode=gcp-cloudsql --apply unless --yes is set
+#     (e.g. from authorized Google Cloud Build / CS-IIME + PIAM automation).
 #
 # Usage:
 #   chmod +x deploy/provision-postgresql-databases.sh
@@ -43,12 +52,13 @@ SKIP_MIGRATE="false"
 SEED_NERDC_BASELINE="false"
 
 # Scope Governance:
-#   - Strictly PostgreSQL-only provisioning & migration script.
+#   - Strictly PostgreSQL 17+ provisioning & migration script.
 #   - Firestore is EXPRESSLY EXCLUDED; central Firebase Auth/Storage are out of scope here.
 #   - WIF / CI service-account bindings are unchanged.
-#   - Instance-name discrepancy note (preserved without silent renaming): this script and
+#   - Instance-name discrepancy note (preserved without silent renaming): this script,
+#     deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml, and legacy
 #     .github/workflows/provision-postgresql-databases.yml default to `curriculum-postgres-prod`,
-#     while Phase 1 / infrastructure planning docs reference `curriculum-postgres-primary`.
+#     while Phase 1 / CS-IIME IAM spec docs reference `curriculum-postgres-primary`.
 #     Tracked explicitly for separate operator reconciliation.
 # GCP / Cloud SQL defaults aligned with deploy/provision-curriculum-gcp-foundation.sh
 PROJECT_ID="${PROJECT_ID:-curious-subject-477114-e4}"
@@ -93,7 +103,7 @@ cleanup() {
 trap cleanup EXIT
 
 usage() {
-  sed -n '2,26p' "$0"
+  sed -n '2,38p' "$0"
 }
 
 for arg in "$@"; do
@@ -568,27 +578,32 @@ SELECT
       AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = s.schema_name)
       AND has_schema_privilege(r.rolname, s.schema_name, 'USAGE')
   ) ||
+  '|pg_major=' || (current_setting('server_version_num')::int / 10000) ||
+  '|pgcrypto_hmac=' || production.pgcrypto_hmac_available() ||
   '|migrations_applied=' || (SELECT count(*) FROM control_plane.schema_migrations WHERE status = 'applied');
 ")"
 
   echo "  [VERIFIED] Runtime SQL check: ${verification_output}"
 
-  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|scme_rls=([0-9]+)\|central_audit_rls=([0-9]+)\|institutional_verification_rls=([0-9]+)\|supabase_api_exposure=([0-9]+)\|migrations_applied=([0-9]+)$ ]] ||
-    die "Database verification failed security/schema invariants: ${verification_output}"
+  [[ "$verification_output" =~ ^86/86\|rls=86\|owned_by_runtime=0\|super=f\|bypassrls=f\|hmac_key_configured=t\|runtime_key_priv=f\|shared_perms=([0-9]+)\|csiime_rls=([0-9]+)\|scme_rls=([0-9]+)\|central_audit_rls=([0-9]+)\|institutional_verification_rls=([0-9]+)\|supabase_api_exposure=([0-9]+)\|pg_major=([0-9]+)\|pgcrypto_hmac=t\|migrations_applied=([0-9]+)$ ]] ||
+    die "Database verification failed security/schema/PostgreSQL 17 invariants: ${verification_output}"
   local shared_perms_count="${BASH_REMATCH[1]}"
   local csiime_rls_count="${BASH_REMATCH[2]}"
   local scme_rls_count="${BASH_REMATCH[3]}"
   local central_audit_rls_count="${BASH_REMATCH[4]}"
   local institutional_verification_rls_count="${BASH_REMATCH[5]}"
   local supabase_api_exposure_count="${BASH_REMATCH[6]}"
-  local migrations_applied_count="${BASH_REMATCH[7]}"
+  local verified_pg_major="${BASH_REMATCH[7]}"
+  local migrations_applied_count="${BASH_REMATCH[8]}"
+  (( verified_pg_major >= 17 )) || die "PostgreSQL 17+ is required; verified server major version ${verified_pg_major}"
   (( shared_perms_count >= 12 )) || die "Expected >= 12 shared permissions, found ${shared_perms_count}"
   (( csiime_rls_count >= 8 )) || die "Expected >= 8 CS-IIME tables with Forced RLS, found ${csiime_rls_count}"
   (( scme_rls_count >= 14 )) || die "Expected >= 14 CS-SCME tables with Forced RLS, found ${scme_rls_count}"
   (( central_audit_rls_count >= 5 )) || die "Expected >= 5 Central Audit tables with Forced RLS, found ${central_audit_rls_count}"
   (( institutional_verification_rls_count == 9 )) || die "Expected 9 Migration 082 institutional verification tables with Forced RLS, found ${institutional_verification_rls_count}"
   (( supabase_api_exposure_count == 0 )) || die "Expected 0 Supabase anon/authenticated internal schema USAGE grants, found ${supabase_api_exposure_count}"
-  (( migrations_applied_count >= 82 )) || die "Expected >= 82 applied migrations, found ${migrations_applied_count}"
+  (( migrations_applied_count >= 82 )) || die "Expected >= 82 baseline applied migrations, found ${migrations_applied_count}"
+  (( migrations_applied_count >= 86 )) || die "Expected >= 86 applied migrations (001–086), found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {
@@ -692,9 +707,12 @@ run_direct_postgres_mode() {
   log "Mode: ${MODE} | Action: ${ACTION} | VerifyOnly: ${VERIFY_ONLY}"
 
   local migration_url="${MIGRATION_DATABASE_URL:-}"
-  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (direct or Supavisor session-pooled PostgreSQL URL on port 5432) must be explicitly set in ${MODE} mode; falling back to runtime DATABASE_URL is prohibited."
+  [[ -n "$migration_url" ]] || die "MIGRATION_DATABASE_URL (direct or Supavisor session-pooled PostgreSQL 17+ URL on port 5432) must be explicitly set in ${MODE} mode; falling back to runtime DATABASE_URL is prohibited."
   if [[ -n "${DATABASE_URL:-}" && "$migration_url" == "${DATABASE_URL}" ]]; then
     die "MIGRATION_DATABASE_URL must use separate privileged migration credentials and must not match runtime DATABASE_URL."
+  fi
+  if [[ -n "${RUNTIME_DATABASE_URL:-}" && "$migration_url" == "${RUNTIME_DATABASE_URL}" ]]; then
+    die "MIGRATION_DATABASE_URL must use separate privileged migration credentials and must not match RUNTIME_DATABASE_URL."
   fi
 
   CHECK_URL="$migration_url" node -e "

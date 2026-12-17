@@ -1,7 +1,7 @@
 {
   "schemaVersion": "2.0.0",
   "governanceToolVersion": "2.0.0",
-  "generatedAtUtc": "2026-12-15T09:25:25Z",
+  "generatedAtUtc": "2026-12-17T13:33:00Z",
   "isExecutionAllowList": false,
   "executionAuthority": "CS-IIME",
   "readinessAuthority": "CFIPRE",
@@ -40,7 +40,7 @@
     },
     {
       "path": "deploy/deploy-central-curriculum-textbook-databases.sh",
-      "sha256": "39bb5fd80d2ea850b3b96682c5eb6eb75ceaa9b2f0a48411c7113a849c67754f",
+      "sha256": "d27815a783d99b44ddce2053579b9f402520413a06b676429bd3cebdcdee87e7",
       "baselineSha256": null,
       "category": "CENTRAL_CURRICULUM_TEXTBOOK_DATABASE",
       "risk": "CRITICAL",
@@ -54,8 +54,8 @@
       "remediationStatus": "REMEDIATION_REQUIRED",
       "conflictStatus": "OVERLAP_CONFLICT_WITH_PROVISION_POSTGRESQL",
       "executionApprovalStatus": "ASSESSMENT_ONLY_NOT_EXECUTION_ALLOWLIST",
-      "controls": "BLOCKED from automatic production execution until overlap with deploy/provision-postgresql-databases.sh is resolved; lacks explicit supabase-postgres guard and permits PGHOST/PGPASSWORD fallback.",
-      "notes": "Duplicates central_curriculum/central_textbooks schema provisioning, migrations, and NERDC baseline seeding already owned by deploy/provision-postgresql-databases.sh."
+      "controls": "Stage 1 PG17 alignment retired mutating --apply/--seed-nerdc-baseline, removed PGHOST/PGPASSWORD fallback, enforced explicit MIGRATION_DATABASE_URL != DATABASE_URL and PG17+, and preserved read-only verification; remains BLOCKED from automatic production execution until all governance conflicts are formally signed off.",
+      "notes": "Overlapping shared platform provisioning retired in favour of canonical deploy/provision-postgresql-databases.sh; retained strictly for read-only Central Curriculum/Textbook domain verification while remaining BLOCKED_UNTIL_OVERLAP_RESOLVED in baseline governance."
     },
     {
       "path": "deploy/provision-curriculum-gcp-foundation.sh",
@@ -78,7 +78,7 @@
     },
     {
       "path": "deploy/provision-postgresql-databases.sh",
-      "sha256": "a245228d4bfc8cc9b5d4040c554c127300d70efc47cce4b31ea93d11edf702e1",
+      "sha256": "14150e9fad2ad3858f1b7b1b63427516fb2ef8f43b83737b7f27073067913eec",
       "baselineSha256": null,
       "category": "DATABASE_INFRASTRUCTURE_AND_MIGRATION",
       "risk": "CRITICAL",
@@ -92,8 +92,8 @@
       "remediationStatus": "REMEDIATION_REQUIRED",
       "conflictStatus": "OVERLAP_AND_NAMING_CONFLICT",
       "executionApprovalStatus": "ASSESSMENT_ONLY_NOT_EXECUTION_ALLOWLIST",
-      "controls": "Defaults to --mode=supabase-postgres --dry-run; Cloud SQL mode only for explicitly approved dedicated/standalone deployments; separate MIGRATION_DATABASE_URL required; reconcile 10 schemas and Forced RLS before any apply.",
-      "notes": "Canonical platform DB/schema/role/migration script. Known conflicts: (1) overlaps with deploy/deploy-central-curriculum-textbook-databases.sh; (2) defaults CLOUD_SQL_INSTANCE=curriculum-postgres-prod vs curriculum-postgres-primary in CS-IIME IAM spec."
+      "controls": "Defaults to --mode=supabase-postgres --dry-run and PostgreSQL 17+ (POSTGRES_17 for approved dedicated Cloud SQL); enforces MIGRATION_DATABASE_URL != DATABASE_URL/RUNTIME_DATABASE_URL, 10 schemas, Forced RLS, and pgcrypto HMAC verification via Cloud Build + CS-IIME + PIAM + human approval.",
+      "notes": "Sole canonical platform DB/schema/role/migration script (PG17 aligned). Remaining open item: defaults CLOUD_SQL_INSTANCE=curriculum-postgres-prod vs curriculum-postgres-primary in CS-IIME IAM spec; tracked transparently for operator reconciliation."
     },
     {
       "path": "scripts/governance/shell-script-governance.sh",
