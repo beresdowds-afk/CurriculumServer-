@@ -1,0 +1,1014 @@
+CURRICULUM SERVER
+
+AUTHORITATIVE CLOUD BUILD, DEPLOYMENT AND PLATFORM AUTOMATION REMEDIATION
+
+1. YOUR ROLE AND ASSIGNMENT
+
+Act as the senior cloud-platform architect, DevOps engineer and repository remediation specialist responsible for the Curriculum Server platform.
+
+Your assignment is to reconcile the existing repository, Cloud Build architecture, Artifact Registry images, Cloud Run services, runtime identities, shell-script automation and GCP configuration with the established Curriculum Server architecture and operating decisions.
+
+This is not a request to redesign the platform.
+
+The architecture, component responsibilities, service names, established image mappings, deployment conventions and governance boundaries described below are the authoritative baseline.
+
+Your responsibility is to:
+
+1. Inspect the actual current implementation.
+2. Identify deviations from the established architecture.
+3. Establish the exact root causes of observed failures.
+4. Recommend minimal, evidence-backed corrections.
+5. Implement approved changes in controlled stages.
+6. Verify the resulting platform operationally.
+
+Do not invent missing configuration, reinterpret predetermined functions or replace established components with generic alternatives.
+
+Begin with READ-ONLY inspection. Do not edit files, create triggers, change IAM, deploy services or execute privileged operations until the appropriate stage has been reviewed and approved.
+
+---
+
+2. FIXED PROJECT AND REPOSITORY IDENTITY
+
+GitHub repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+The trailing hyphen is important.
+
+GCP project:
+
+- Project ID: "curious-subject-477114-e4"
+- Project number: "797788066041"
+- Primary region: "europe-west1"
+
+GitHub is the source-code and version-control repository.
+
+Google Cloud Build is the authoritative execution engine.
+
+Do not silently substitute another repository, project, region, service name, application directory or identity.
+
+---
+
+3. BINDING ARCHITECTURE AND OPERATING DECISIONS
+
+3.1 GitHub and Cloud Build responsibilities
+
+GitHub is responsible for:
+
+- Source-code storage.
+- Version history.
+- Branches and pull requests.
+- Delivering source changes to Cloud Build.
+
+Cloud Build is responsible for:
+
+- Repository validation.
+- Application builds.
+- Artifact publication.
+- Platform service deployment.
+- Approved platform automation.
+- Governed shell-script execution.
+- Infrastructure execution workflows.
+- Provisioning workflows subject to their approval policies.
+
+GitHub Actions must not remain a required execution or deployment dependency.
+
+Do not create another GitHub Actions-based deployment architecture.
+
+3.2 Automatic platform enablement is intentional
+
+The platform is designed to support automatic execution when approved changes are pushed to "main".
+
+Some services, jobs and designated ".sh" scripts are intended to execute automatically when their configured source changes are pushed to "main", thereby enabling and maintaining the platform.
+
+Do not disable this intended automatic behaviour.
+
+Do not convert every platform deployment into a manual operation.
+
+Distinguish four categories:
+
+1. Automatic platform build, validation and deployment.
+2. Automatic scripts operating within already-approved shared infrastructure.
+3. Governed infrastructure changes requiring additional authorization.
+4. Standalone school-instance provisioning.
+
+A push to "main" is a source-change event. It is not, by itself, authorization to create new infrastructure or provision a school.
+
+Inspect actual script contents, call sites, execution wrappers and governance registries. Do not infer script behaviour from filenames.
+
+For every automatically executed script establish:
+
+- Purpose and side effects.
+- Read-only, dry-run, platform operation or mutating infrastructure classification.
+- Triggering conditions.
+- Execution identity.
+- Required permissions.
+- Governance classification.
+- CS-IIME authorization requirements.
+- PIAM authorization requirements.
+- Human approval requirements.
+- Execution evidence and audit records.
+
+Preserve automatic execution wherever the established policy permits it.
+
+3.3 Approval requirements
+
+Apply these distinctions exactly.
+
+A. Existing approved shared infrastructure
+
+Routine operations within already-approved shared GCP infrastructure may execute automatically when established policies and permissions permit.
+
+Do not impose blanket human approval on every deployment or routine operation.
+
+B. New shared GCP infrastructure
+
+Creation of new shared GCP infrastructure requires human approval before execution.
+
+C. Standalone school infrastructure
+
+Every standalone school-instance provisioning operation requires explicit human-in-the-loop approval.
+
+Approval must be associated with:
+
+- The actual school.
+- The proposed resource plan.
+- The proposed infrastructure changes.
+- The plan version being approved.
+
+Material changes to an approved plan require renewed approval.
+
+Without the required approval, the provisioning operation must not execute.
+
+Do not confuse automatic platform enablement with autonomous school provisioning.
+
+3.4 PIAM and CS-IIME are independent authorities
+
+PIAM remains the independent authorization authority.
+
+CS-IIME remains the governed infrastructure execution, script intelligence and migration authority.
+
+Cloud Build is the execution engine. It does not replace PIAM or CS-IIME.
+
+A successful Cloud Build, GitHub push, test result or service-account permission must never be interpreted as PIAM authorization.
+
+Verify that:
+
+- PIAM decisions are independently obtained and verifiable.
+- CS-IIME validates the intended script, script identity/hash, execution decision, authorization and approval evidence.
+- Execution records identify the requested operation and outcome.
+- Missing, failed, expired or mismatched authorization prevents protected execution.
+- Replay protection and evidence integrity are enforced where required.
+- Read-only governance audits remain read-only.
+
+Do not merge PIAM authorization and CS-IIME execution into one implied approval.
+
+3.5 Unified Backend coordination
+
+Unified Backend is the platform backend coordination and integration component.
+
+It may coordinate services, jobs, workflows and execution requests, but the services and jobs remain distinct components with distinct responsibilities and identities.
+
+Do not collapse the provisioning agent, Curriculum Flow, Curriculum Server, SCME, PIAM or CS-IIME into one undifferentiated service.
+
+Do not permit Unified Backend to bypass PIAM, CS-IIME or mandatory provisioning approvals.
+
+3.6 PostgreSQL support
+
+PostgreSQL 17 is the intended platform standard.
+
+Preserve all three supported database modes:
+
+- "supabase-postgres"
+- "direct-postgres"
+- "gcp-cloudsql"
+
+Cloud SQL must not become compulsory.
+
+Preserve:
+
+- Existing migration history.
+- Migration checksums.
+- Tenant isolation.
+- RLS policies.
+- Database compatibility and configuration selection.
+
+Investigate remaining PostgreSQL 15 or 16 references. Determine whether they are active compatibility paths, historical documentation or obsolete configuration before changing them.
+
+Do not create a production database as a test.
+
+---
+
+4. AUTHORITATIVE SERVICE AND APPLICATION MAPPINGS
+
+The following Cloud Run service names are predetermined.
+
+Component| Intended Cloud Run service
+Curriculum Server| "curriculum-server"
+Curriculum Flow| "curriculum-flow"
+Unified Backend| "unified-backend"
+Provisioning Agent| "curriculum-provisioning-agent"
+Curriculum SCME| "curriculum-scme"
+
+Do not silently substitute:
+
+- "curriculum-backend" for "unified-backend".
+- "curriculumflow" for "curriculum-flow".
+- A legacy Git-based service name for "curriculum-server".
+
+If alternative names exist in GCP, triggers or the repository, treat them as discrepancies requiring reconciliation.
+
+4.1 Curriculum Server
+
+Intended service:
+
+"curriculum-server"
+
+Intended application image:
+
+"curriculum-server"
+
+Established application directory and Dockerfile:
+
+"apps/curriculum-server/Dockerfile"
+
+Established application build output:
+
+"dist/server-app"
+
+Intended function:
+
+Central Curriculum Server platform and control-plane application.
+
+Established runtime identity:
+
+"vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Verify the current repository and live service configuration. Do not replace the dedicated Dockerfile with a root Dockerfile or generic build process without proving that the production application and entry point are preserved.
+
+4.2 Curriculum Flow
+
+Intended service:
+
+"curriculum-flow"
+
+Intended application image:
+
+"curriculum-flow"
+
+Established application directory and Dockerfile:
+
+"apps/curriculum-flow/Dockerfile"
+
+Established application build output:
+
+"dist/flow-app"
+
+Intended function:
+
+Distinct provisioning and onboarding interface/workflow.
+
+Established runtime identity:
+
+"cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Do not confuse "curriculum-flow" with the obsolete "curriculumflow" service.
+
+4.3 Unified Backend
+
+Intended service:
+
+"unified-backend"
+
+Intended function:
+
+Backend coordination and service integration.
+
+Established runtime identity:
+
+"backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Inspect the actual application directory, Dockerfile, package/build output, entry point and deployment configuration to establish its exact production image package name.
+
+Do not use "curriculum-backend" as a replacement service name without evidence and explicit approval.
+
+Do not deploy the previously observed placeholder image:
+
+"gcr.io/cloudrun/placeholder"
+
+4.4 Provisioning Agent
+
+Intended service:
+
+"curriculum-provisioning-agent"
+
+Intended function:
+
+Dedicated provisioning-agent responsibilities within the platform orchestration and authorization architecture.
+
+Established runtime identity:
+
+"provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+
+Inspect the existing application directory, Dockerfile, build output, dependencies, image package name and entry point.
+
+Do not invent an image name or merge the agent into Unified Backend.
+
+4.5 Curriculum SCME
+
+Intended service:
+
+"curriculum-scme"
+
+Intended function:
+
+Dedicated infrastructure execution/script intelligence and migration capability.
+
+SCME has a specific priority: complete and successfully deploy Curriculum SCME before migrating the remaining GitHub Actions execution responsibilities to Cloud Build.
+
+Inspect the actual repository for:
+
+- SCME application directory.
+- Dedicated Dockerfile.
+- Build output.
+- Runtime entry point.
+- Dependencies.
+- Artifact Registry image package.
+- Deployment configuration.
+- Established runtime identity.
+
+Do not invent its image name or runtime identity.
+
+Do not confuse the Artifact Registry repository named "curriculum-scme" with the Cloud Run service of the same name. They are separate resource types.
+
+---
+
+5. AUTHORITATIVE ARTIFACT REGISTRY AND IMAGE CONVENTIONS
+
+5.1 Intended production Artifact Registry
+
+The previously established production registry base path is:
+
+"europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/"
+
+Established application image names:
+
+- "curriculum-server"
+- "curriculum-flow"
+
+The corresponding image paths are:
+
+"europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server"
+
+"europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-flow"
+
+For Unified Backend, Provisioning Agent and SCME, inspect their existing deployment configurations and establish the intended image package names under the approved production registry convention.
+
+Do not choose another repository merely because a legacy trigger currently writes there.
+
+Do not invent an image package name when repository evidence is missing.
+
+5.2 Tag policy
+
+The established tag convention is:
+
+- Immutable source commit tag: "$COMMIT_SHA"
+- Convenience tag: "latest"
+
+Build and publish both where appropriate.
+
+However:
+
+- Deploy the exact commit-specific artifact.
+- Verify the resulting immutable image digest.
+- Record the deployed digest against the Cloud Run revision.
+- Never use floating "latest" as the deployment authority.
+
+Do not use mutable tags as a substitute for immutable artifact verification.
+
+5.3 Legacy and candidate image paths
+
+The following paths were observed in the existing GCP environment:
+
+- "cloud-run-source-deploy/beresdowds-afk-curriculumserver-/curriculumserver--git2"
+- "cloud-run-source-deploy/curriculumserver-/curriculumserver"
+- "cloud-run-source-deploy/curriculumserver/curriculum-server"
+
+These are not automatically approved production destinations.
+
+The observed Flow candidate tag:
+
+"flow-candidate-20261211"
+
+is not proof of a production release.
+
+Classify artifacts as:
+
+- Intended production.
+- Currently deployed production.
+- Candidate.
+- Legacy.
+- Obsolete.
+- Unverified.
+
+Compare their image digests with the actual Cloud Run revision images.
+
+Do not delete any image or repository during diagnosis or remediation without separate explicit approval.
+
+---
+
+6. RUNTIME IDENTITIES AND EXECUTION IDENTITIES
+
+The established runtime mappings are:
+
+Cloud Run service| Intended runtime identity
+"curriculum-server"| "vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com"
+"curriculum-flow"| "cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+"unified-backend"| "backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+"curriculum-provisioning-agent"| "provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com"
+"curriculum-scme"| Discover and verify the established identity; do not guess.
+
+These are runtime identities, not Cloud Build execution identities.
+
+The previously established intended Cloud Build identities include:
+
+- "curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com"
+- "cloudbuild-governance-sa", intended for governance and validation without deployment or provisioning privileges.
+
+Verify exact service-account emails, effective permissions and scope.
+
+Do not:
+
+- Substitute the Compute Engine default service account for dedicated identities merely because existing triggers use it.
+- Grant broad roles.
+- Change runtime identities without evidence.
+- Create unnecessary identities.
+- Give validation identities deployment or provisioning privileges.
+- Give deployment identities unrestricted privileged execution.
+
+The service account "curriculum-ci-deployer" was previously observed to exist and be active. Its precise effective IAM permissions remain to be verified.
+
+---
+
+7. EXISTING GCP EVIDENCE TO RECONCILE
+
+The following evidence was collected during read-only Termux inspections on 17 December 2026. Recheck current state before relying on it.
+
+7.1 Existing Cloud Build triggers
+
+Three enabled November 4, 2026 triggers use Developer Connect GitHub connections and push-to-main events.
+
+Provisioning Agent
+
+- Trigger ID: "3745088d-2e2c-4dae-8804-a8d19ae7858f"
+- Target service: "curriculum-provisioning-agent"
+- Repository substitution observed with trailing hyphen: "beresdowds-afk-curriculumserver-"
+
+Backend
+
+- Trigger ID: "508baaef-2d7c-43e9-8a26-dc65a5984242"
+- Target service: "curriculum-backend"
+- Repository substitution appeared to omit the trailing hyphen.
+
+Curriculum Flow
+
+- Trigger ID: "e36644c5-3052-43ea-97d0-e3b5d68a60c4"
+- Target service: "curriculum-flow"
+- Repository substitution appeared to omit the trailing hyphen.
+
+The three triggers use inline Docker build/push and Cloud Run update commands. They:
+
+- Build from a root Dockerfile.
+- Push commit-SHA and "latest" tags.
+- Use the default Compute Engine service account:
+  "797788066041-compute@developer.gserviceaccount.com"
+- Did not show native Cloud Build approval requirements in the inspected configuration.
+
+These are existing automatic platform deployment triggers. Reconcile them with the intended architecture. Do not blindly duplicate, delete or disable them.
+
+7.2 Legacy server trigger
+
+Trigger ID:
+
+"b6347245-d736-4a70-a081-0aed979d91bf"
+
+Name:
+
+"cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw"
+
+It is a push-to-main Developer Connect trigger and builds/deploys through "cloud-run-source-deploy".
+
+It successfully built during the observed period.
+
+Do not disable or delete it without explicit approval and a verified replacement.
+
+7.3 Africa South legacy trigger
+
+Trigger ID:
+
+"b3b8f0e8-c106-427d-813d-5696d83a300d"
+
+Previously identified as an unintended Africa South trigger.
+
+It was observed disabled.
+
+Treat it as a legacy cleanup candidate only. Do not delete or modify it without explicit approval.
+
+7.4 Cloud Run services
+
+The following services were observed in "europe-west1":
+
+- "curriculum-server"
+- "curriculum-flow"
+- "curriculum-provisioning-agent"
+- "curriculum-scme"
+- "curriculumflow"
+- "unified-backend"
+
+Previously observed ready revisions included:
+
+- "curriculum-server-00018-shn"
+- "curriculum-flow-00005-hxj"
+- "curriculum-provisioning-agent-00004-zkf"
+- "unified-backend-00002-k2d"
+
+"curriculumflow" is obsolete and intended for eventual deletion, subject to explicit approval.
+
+"curriculum-scme" is a Cloud Run service. The Artifact Registry repository "curriculum-scme" is a separate resource.
+
+The previously observed "unified-backend-00002-k2d" revision used:
+
+"gcr.io/cloudrun/placeholder"
+
+Do not treat this placeholder image as a valid production deployment or promote it.
+
+7.5 Artifact Registry
+
+Three Docker repositories were observed:
+
+- "cloud-run-source-deploy"
+- "curriculum-registry"
+- "curriculum-scme"
+
+"curriculum-registry" contained:
+
+"curriculum-flow"
+
+with candidate tag:
+
+"flow-candidate-20261211"
+
+The "curriculum-scme" repository had no image listed during the inspection.
+
+Do not assume SCME has a production artifact until a real build and digest have been verified.
+
+7.6 Recent Cloud Build failures
+
+Observed builds on 17 December:
+
+Component| Build ID| Result
+Provisioning Agent| "f5b70794-2ca4-4498-9b49-aa083b36265d"| FAILURE
+Legacy Server| "b855bb2e-f9b3-46f6-95a0-809fa4827289"| SUCCESS
+Flow| "ac144320-6c51-4662-a129-1c3aa44c0f98"| FAILURE
+Backend| "9a770a41-8656-48f2-bb90-8e5e7d1fd64e"| FAILURE
+
+Earlier failures were also observed for the same three components.
+
+Do not guess the root causes from status alone.
+
+Inspect:
+
+- Build steps.
+- Failure information.
+- Full logs.
+- Source commit.
+- Build substitutions.
+- Build service account.
+- Dockerfile path.
+- Image path.
+- Cloud Run deployment command.
+- API and IAM errors.
+
+7.7 Domains and network
+
+The established public domains are:
+
+- "curriculumserver.com.ng" — Curriculum Server control plane.
+- "curriculumflow.com.ng" — Curriculum Flow provisioning interface.
+
+Do not modify DNS or domain mappings as part of this remediation without explicit approval.
+
+The project previously had a dedicated VPC:
+
+- "curriculum-server-vpc"
+- Application subnet: "10.240.0.0/20"
+- Private Service Access range: "10.241.0.0/16"
+
+Do not recreate or alter this infrastructure merely to test deployments.
+
+Cloud SQL creation was previously paused due to cost concerns. Do not create a database.
+
+---
+
+8. REPOSITORY CONFIGURATIONS ALREADY IDENTIFIED
+
+Inspect the current versions of these files. Do not assume they remain unchanged.
+
+8.1 Cloud Build validation
+
+- "deploy/cloud-build/validation.cloudbuild.yaml"
+- "deploy/cloud-build/validation-triggers.yaml"
+
+Intended triggers:
+
+- "curriculum-pr-validation"
+- "curriculum-main-validation"
+- "curriculum-manual-validation"
+
+Intended validation includes:
+
+- TypeScript.
+- Lint.
+- Migration checks.
+- PIAM governance checks.
+- Unit and security tests.
+- PostgreSQL 17 integration.
+- Migration and RLS checks.
+- SCME checks.
+- Production build validation.
+
+The validation identity is intended to be "cloudbuild-governance-sa", without deployment or provisioning privileges.
+
+8.2 Application deployment configurations
+
+- "deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml"
+- "deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml"
+- "deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml"
+- "deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml"
+- "deploy/cloud-build/deployment-triggers.yaml"
+
+Intended trigger names:
+
+- "curriculum-deploy-curriculum-server"
+- "curriculum-deploy-curriculum-flow"
+- "curriculum-deploy-unified-backend"
+- "curriculum-deploy-curriculum-scme"
+
+The intended deployment identity is "curriculum-ci-deployer".
+
+The configurations are intended to use:
+
+- Correct dedicated application Dockerfiles.
+- Approved production Artifact Registry destinations.
+- Commit-specific image references.
+- Immutable digest verification.
+- Correct Cloud Run service targets.
+- Preserved runtime service accounts.
+- Existing secrets and environment configuration.
+- Health checks.
+
+Verify all of these properties.
+
+8.3 Privileged execution
+
+Inspect:
+
+"deploy/cloud-build/privileged-execution-triggers.yaml"
+
+Intended trigger names:
+
+- "curriculum-csiime-governed-execution"
+- "curriculum-csiime-destructive-decommission"
+- "curriculum-piam-governance-coordination"
+- "curriculum-provision-postgresql-databases"
+
+The intended policy includes:
+
+- Manual-only privileged execution where required.
+- Native Cloud Build approval where required.
+- "_EXECUTE_LIVE=false" by default.
+- PostgreSQL "_DRY_RUN=true" by default.
+
+Verify actual trigger registration, approval settings, service accounts, IAM and execution controls.
+
+8.4 Documentation
+
+Inspect:
+
+- "docs/infrastructure/CLOUD_BUILD_DEPLOYMENT_MIGRATION.md"
+- "docs/infrastructure/CLOUD_BUILD_FINAL_ARCHITECTURE_AND_RETIREMENT.md"
+- "docs/infrastructure/POSTGRESQL_17_MIGRATION_AND_OPERATIONS.md"
+
+Verify that documentation accurately describes current code and live GCP configuration.
+
+Do not blindly execute commands from a runbook without checking their current CLI/API compatibility and consequences.
+
+---
+
+9. GITHUB ACTIONS MIGRATION
+
+Eight legacy workflow files were previously identified:
+
+1. ".github/workflows/ci.yml"
+2. ".github/workflows/deploy-curriculum-server.yml"
+3. ".github/workflows/deploy-curriculum-flow.yml"
+4. ".github/workflows/deploy-unified-backend.yml"
+5. ".github/workflows/deploy-curriculum-scme.yml"
+6. ".github/workflows/csiime-governed-execution.yml"
+7. ".github/workflows/piam-human-in-the-loop.yml"
+8. ".github/workflows/provision-postgresql-databases.yml"
+
+Some retained WIF deployment/provisioning paths.
+
+Recent GitHub Actions failures were reported, but the relevant logs were not supplied. Do not invent their root causes.
+
+The final architecture is GitHub source-only and Cloud Build execution.
+
+However, the established sequence is:
+
+1. Complete and successfully deploy Curriculum SCME.
+2. Verify its Cloud Build deployment path.
+3. Migrate the remaining GitHub Actions execution responsibilities to Cloud Build.
+4. Verify replacement paths operationally.
+5. Obtain explicit user approval before retiring GitHub Actions workflows and credentials.
+
+Do not disable, delete or retire the workflows prematurely.
+
+Do not delete shared WIF pools or providers.
+
+Remove GitHub-specific WIF bindings or credentials only after verifying that no remaining consumers depend on them and obtaining approval.
+
+---
+
+10. REQUIRED STAGED REMEDIATION
+
+STAGE 1 — READ-ONLY REPOSITORY DIAGNOSIS
+
+Inspect the current repository.
+
+Establish:
+
+- Current branch and commit.
+- Repository root.
+- All Cloud Build configurations.
+- All trigger specifications.
+- All application directories and Dockerfiles.
+- All build outputs and runtime entry points.
+- All ".sh" scripts and their call sites.
+- Script governance registries and execution wrappers.
+- GitHub Actions workflow responsibilities.
+- Service and job definitions.
+- Unified Backend coordination.
+- SCME implementation.
+- PIAM authorization interfaces.
+- CS-IIME execution controls.
+- PostgreSQL mode selection and migrations.
+- Image names, registry destinations and deployment targets.
+- Runtime and build identities.
+
+Create a component responsibility map.
+
+Identify duplicate, conflicting, obsolete, incomplete or incorrectly wired configurations.
+
+Do not edit anything.
+
+STAGE 2 — READ-ONLY GCP RECONCILIATION
+
+Where authorized live GCP access is available, inspect:
+
+- All relevant Cloud Build triggers, enabled and disabled.
+- Source connections and repository identities.
+- Branch filters and file filters.
+- Build configurations and substitutions.
+- Execution identities and approval requirements.
+- Recent build logs and failure information.
+- Artifact Registry packages, tags and digests.
+- Cloud Run services, revisions, images and runtime identities.
+- Environment variables and secrets configuration.
+- Health and readiness.
+- Service-account IAM grants and scopes.
+- Cloud Build approval configurations.
+- Existing APIs and infrastructure dependencies.
+
+If you do not have live GCP access, explicitly state this.
+
+Do not claim live verification from repository evidence alone.
+
+Provide exact read-only commands for the user to execute where required.
+
+Do not make cloud changes.
+
+STAGE 3 — DEFINITIVE RECONCILIATION MATRIX AND REMEDIATION PROPOSAL
+
+Return a definitive matrix with:
+
+1. Component.
+2. Intended Cloud Run service.
+3. Actual Cloud Run service.
+4. Intended application directory.
+5. Intended Dockerfile.
+6. Actual Dockerfile/build configuration.
+7. Intended Artifact Registry repository.
+8. Intended image package name.
+9. Actual image package name.
+10. Intended tag convention.
+11. Actual tags.
+12. Intended deployment digest.
+13. Actual running revision and image digest.
+14. Intended runtime service account.
+15. Actual runtime service account.
+16. Trigger responsible for deployment.
+17. Trigger execution identity.
+18. Intended automatic functions and dependencies.
+19. Actual behaviour.
+20. Discrepancy.
+21. Minimum correction required.
+
+For every material finding identify the exact file, line, configuration field, build ID or GCP resource supporting it.
+
+Classify each finding:
+
+- VERIFIED
+- PARTIALLY VERIFIED
+- NOT VERIFIED
+- CONFLICTING EVIDENCE
+
+Present:
+
+- Confirmed facts.
+- Unverified assumptions.
+- Exact root causes of failures.
+- Repository-to-GCP mismatches.
+- Intended automatic platform operations.
+- Protected operations and approval requirements.
+- Prioritized minimal remediation.
+- Exact files to change.
+- Exact GCP resources potentially affected.
+- Identity and permission changes, with justification.
+- Tests and acceptance evidence.
+
+Stop and await user approval.
+
+STAGE 4 — REPOSITORY REMEDIATION
+
+Only after approval:
+
+- Create or use a dedicated feature branch.
+- Make minimal justified changes.
+- Preserve unrelated code and configuration.
+- Do not edit "main" directly.
+- Do not introduce duplicate triggers or redundant workflows.
+- Preserve automatic platform operations where policy permits.
+- Preserve PIAM independence.
+- Preserve CS-IIME authority.
+- Preserve all three PostgreSQL modes.
+- Preserve dedicated service identities and responsibilities.
+
+Provide a file-by-file change report and test results.
+
+Prepare a pull request for review.
+
+STAGE 5 — VALIDATION AND SCME COMPLETION
+
+Establish the Cloud Build validation pipeline and verify it through actual builds.
+
+Then prioritize Curriculum SCME.
+
+Verify:
+
+- Its application and Dockerfile.
+- Dependencies and production entry point.
+- Intended Artifact Registry package.
+- Immutable image tag and digest.
+- Cloud Run service target.
+- Runtime identity.
+- Environment and secrets configuration.
+- Health checks.
+- Successful live deployment.
+
+Do not use placeholders.
+
+Do not claim SCME is operational because a YAML file or trigger exists.
+
+SCME must be successfully deployed and independently verified before the broader GitHub Actions execution migration proceeds.
+
+STAGE 6 — MIGRATE REMAINING EXECUTION RESPONSIBILITIES
+
+After SCME deployment succeeds, migrate the remaining GitHub Actions execution responsibilities to Cloud Build in controlled groups.
+
+Verify:
+
+- Validation.
+- Curriculum Server deployment.
+- Curriculum Flow deployment.
+- Unified Backend deployment and coordination.
+- Provisioning Agent deployment.
+- Automatic platform scripts.
+- CS-IIME privileged execution.
+- PIAM authorization.
+- PostgreSQL dry-run and database-mode support.
+
+Maintain human approval for:
+
+- New shared infrastructure.
+- Every standalone school-instance provisioning operation.
+- Destructive or otherwise privileged operations where the established policy requires it.
+
+Do not make all platform deployments manual.
+
+STAGE 7 — OPERATIONAL SOAK TEST AND RETIREMENT
+
+Conduct documented operational verification.
+
+Verify:
+
+- Successful builds.
+- Correct deployment targets.
+- Correct immutable image digests.
+- Correct runtime identities.
+- Service health.
+- Automatic platform enablement.
+- Script governance.
+- PIAM authorization enforcement.
+- CS-IIME execution evidence.
+- School-provisioning approval enforcement.
+- Failure handling and rollback behaviour.
+
+Only after the replacements are operationally verified and the user explicitly approves:
+
+- Disable or remove corresponding GitHub Actions execution paths.
+- Remove obsolete GitHub-specific credentials or WIF bindings after verifying no consumers remain.
+- Preserve shared WIF infrastructure.
+- Retain GitHub as the source repository.
+- Document final migration evidence.
+
+---
+
+11. NON-NEGOTIABLE CHANGE CONTROLS
+
+- Read-only inspection first.
+- No direct edits to "main".
+- No unapproved GCP mutations.
+- No broad IAM grants.
+- No unnecessary service accounts.
+- No runtime identity changes without evidence and approval.
+- No deletion of triggers, images, repositories or services without explicit approval.
+- No DNS or domain-mapping changes.
+- No production database creation for testing.
+- No placeholder image deployment.
+- No autonomous standalone school provisioning.
+- No inferred PIAM approval.
+- No premature GitHub Actions retirement.
+- No unnecessary disabling of automatic platform deployments.
+- No promotion of legacy or candidate artifacts into production without verification.
+- No claim of success without live verification.
+
+Repository change approval is not blanket authorization for GCP mutations.
+
+Approval to register a trigger is not blanket authorization to execute privileged provisioning.
+
+Seek explicit approval for consequential cloud operations.
+
+---
+
+12. REQUIRED FIRST RESPONSE FORMAT
+
+Your first response must report only the read-only diagnosis and proposed minimal remediation.
+
+Use these headings:
+
+1. Current repository commit and inspection scope.
+2. Confirmed architecture and responsibility map.
+3. Intended versus actual Cloud Run services.
+4. Intended versus actual application Dockerfiles.
+5. Intended versus actual Artifact Registry images.
+6. Intended versus actual tags and image digests.
+7. Intended versus actual runtime identities.
+8. Automatic push-to-main platform operations.
+9. Shell-script execution inventory and governance.
+10. Cloud Build trigger and service mismatches.
+11. SCME readiness and deployment requirements.
+12. Build failures: verified causes versus unknown causes.
+13. PIAM and CS-IIME findings.
+14. IAM and runtime identity findings.
+15. PostgreSQL 17 and database-mode findings.
+16. Prioritized minimal remediation.
+17. Evidence still required from the user.
+
+Do not invent evidence.
+
+Do not claim to have accessed GCP if you have not.
+
+Do not start Stage 4, modify files, register triggers, change IAM or execute deployments until the user has reviewed the diagnosis and explicitly approved the relevant work.
+
+FINAL OBJECTIVE
+
+Make the existing Curriculum Server architecture operate correctly.
+
+Preserve its predetermined application and service identities, image conventions, component functions, automatic platform enablement and database options.
+
+Deploy Curriculum SCME successfully.
+
+Move build, validation, deployment and authorized execution responsibilities to Cloud Build without compromising PIAM independence, CS-IIME governance or mandatory human approval for standalone school infrastructure provisioning.
+
+The goal is not merely to make Cloud Build green. The goal is to establish the correct, secure, automated and operationally verified Curriculum Server platform.

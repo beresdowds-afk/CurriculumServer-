@@ -10,7 +10,7 @@
 #                 ZERO pull-request access)
 # Service Account: Reused `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com`
 #                  (ZERO new service accounts; strictly separated from all 4 runtime SAs
-#                  and read-only `cloudbuild-governance-sa`).
+#                  and read-only `scme-build-validator`).
 #
 # Non-Negotiable Security & Dual-Control Invariants:
 #   1. Accepts ONLY minimal execution references (`_DISPATCH_ID`, `_EXECUTION_ID`,

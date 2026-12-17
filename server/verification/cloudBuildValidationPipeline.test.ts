@@ -122,7 +122,7 @@ test('Cloud Build validation trigger specification enforces canonical repo, non-
   const saBindings = triggersYaml.match(/^\s*serviceAccount:\s*(.+)$/gm) ?? [];
   assert.equal(saBindings.length, 3, 'All three validation triggers must explicitly declare a least-privilege serviceAccount');
   for (const line of saBindings) {
-    assert.match(line, /cloudbuild-governance-sa@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
+    assert.match(line, /scme-build-validator@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
     assert.doesNotMatch(line, /curriculum-ci-deployer/);
     assert.doesNotMatch(line, /vertex-express/);
     assert.doesNotMatch(line, /-runtime@/);
@@ -178,7 +178,7 @@ test('assertValidationIdentityBoundary rejects all privileged/runtime/default SA
   }
 
   const allowed = assertValidationIdentityBoundary(
-    `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     'pull_request'
   );
   assert.equal(allowed.allowed, true);
@@ -209,7 +209,7 @@ test('buildValidationReport and CLI emit-report produce structured authoritative
     pullRequestNumber: '42',
     triggerContext: 'pull_request',
     validationScope: 'full',
-    executionIdentity: `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    executionIdentity: `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     suites: [
       { name: 'typescript-strict-null-typecheck', status: 'PASS' },
       { name: 'eslint-zero-warnings', status: 'PASS' }
@@ -232,7 +232,7 @@ test('buildValidationReport and CLI emit-report produce structured authoritative
     cloudBuildId: 'test-build-002',
     triggerContext: 'main_branch',
     validationScope: 'full',
-    executionIdentity: `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+    executionIdentity: `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
     suites: [
       { name: 'typescript-strict-null-typecheck', status: 'PASS' },
       { name: 'eslint-zero-warnings', status: 'FAIL' }
@@ -259,7 +259,7 @@ test('buildValidationReport and CLI emit-report produce structured authoritative
           BRANCH_NAME: 'main',
           TRIGGER_CONTEXT: 'manual',
           VALIDATION_SCOPE: 'software',
-          CB_ACTIVE_IDENTITY: `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+          CB_ACTIVE_IDENTITY: `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
           VALIDATION_SUITES_JSON: JSON.stringify([{ name: 'cli-smoke', status: 'PASS' }]),
           VALIDATION_ARTIFACTS_CSV: 'dist/server.cjs,dist/scme/server.cjs'
         }

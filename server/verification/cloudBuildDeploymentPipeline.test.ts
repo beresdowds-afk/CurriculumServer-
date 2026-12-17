@@ -115,6 +115,9 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
     } else if (serviceName === 'unified-backend') {
       assert.match(nonComment, /npm run test:migrations:static/);
       assert.match(nonComment, /server\/tenantDatabaseProvisioner\.test\.ts/);
+      assert.match(nonComment, /run\.googleapis\.com\/ingress: internal/);
+      assert.match(nonComment, /BEFORE_INGRESS="\$\(cat "\$\{OUT\}\/before-ingress\.txt"\)"/);
+      assert.match(nonComment, /--ingress=internal/);
       assert.match(nonComment, /\/healthz/);
       assert.match(nonComment, /\/api\/health/);
       assert.match(nonComment, /"mode":"api_only"/);
@@ -122,6 +125,7 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
       assert.match(nonComment, /postgres:17-alpine/, 'SCME deploy must validate durable outbox on PostgreSQL 17');
       assert.match(nonComment, /npm run test:scme/);
       assert.match(nonComment, /BEFORE_INGRESS="\$\(cat "\$\{OUT\}\/before-ingress\.txt"\)"/);
+      assert.match(nonComment, /SCME_BOOTSTRAP_INCOMPLETE/);
       assert.match(nonComment, /--ingress=internal/);
       assert.match(nonComment, /--no-allow-unauthenticated/);
       assert.match(nonComment, /get-iam-policy/);
@@ -131,7 +135,7 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
   }
 });
 
-test('Deployment trigger specification enforces native approval, zero PR access, reused deployer SA, and excludes obsolete/Secret Manager resources', () => {
+test('Deployment trigger specification enforces Decision 2 routine main automation, zero PR access, reused deployer SA, and excludes obsolete/Secret Manager resources', () => {
   const triggersYaml = readRepoFile('deploy/cloud-build/deployment-triggers.yaml');
 
   assert.match(triggersYaml, new RegExp(`projectId:\\s*${CANONICAL_PROJECT_ID}`));
@@ -178,13 +182,17 @@ test('Deployment trigger specification enforces native approval, zero PR access,
   }
 
   const approvalMatches = triggersYaml.match(/^\s*approvalRequired:\s*true$/gm) ?? [];
-  assert.equal(approvalMatches.length, 4, 'All 4 production deployment triggers must require native Cloud Build approval');
+  assert.equal(
+    approvalMatches.length,
+    0,
+    'Routine shared-platform app deploy triggers run automatically after validation on main (Decision 2); privileged triggers retain approvalRequired: true'
+  );
 
   const saMatches = triggersYaml.match(/^\s*serviceAccount:\s*(.+)$/gm) ?? [];
   assert.equal(saMatches.length, 4, 'All 4 deployment triggers must bind explicit deployer serviceAccount');
   for (const line of saMatches) {
     assert.match(line, new RegExp(CANONICAL_DEPLOYER_SA.replace(/\./g, '\\.')));
-    assert.doesNotMatch(line, /cloudbuild-governance-sa|vertex-express|-runtime@/);
+    assert.doesNotMatch(line, /scme-build-validator|cloudbuild-governance-sa|vertex-express|-runtime@/);
   }
 
   // Explicitly distinguishes out-of-scope obsolete services and Secret Manager resources
@@ -308,23 +316,40 @@ test('assertImmutableImageDigest, verifyPreservedRuntimeConfig, verifyCrossServi
     false
   );
 
-  // Runtime config preservation checks
+  // Runtime config preservation checks (including Decision 4 retained internal ingress on unified-backend)
   const preservedOk = verifyPreservedRuntimeConfig({
     serviceName: 'unified-backend',
     before: {
       envVarNames: ['NODE_ENV', 'DATABASE_PROVIDER', 'PGSSLMODE'],
       secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url', 'CONTROL_PLANE_SECRET:curriculum-control-plane-secret'],
       serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
-      ingress: 'all'
+      ingress: 'internal'
     },
     after: {
       envVarNames: ['NODE_ENV', 'DATABASE_PROVIDER', 'PGSSLMODE', 'BUILD_COMMIT_SHA'],
       secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url', 'CONTROL_PLANE_SECRET:curriculum-control-plane-secret'],
       serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
-      ingress: 'all'
+      ingress: 'internal'
     }
   });
   assert.equal(preservedOk.allowed, true);
+
+  const weakenedBackendIngress = verifyPreservedRuntimeConfig({
+    serviceName: 'unified-backend',
+    before: {
+      envVarNames: ['NODE_ENV'],
+      secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url'],
+      serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
+      ingress: 'internal'
+    },
+    after: {
+      envVarNames: ['NODE_ENV'],
+      secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url'],
+      serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
+      ingress: 'all'
+    }
+  });
+  assert.equal(weakenedBackendIngress.allowed, false);
 
   const lostSecret = verifyPreservedRuntimeConfig({
     serviceName: 'unified-backend',
@@ -332,13 +357,13 @@ test('assertImmutableImageDigest, verifyPreservedRuntimeConfig, verifyCrossServi
       envVarNames: ['NODE_ENV', 'DATABASE_PROVIDER'],
       secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url', 'CONTROL_PLANE_SECRET:curriculum-control-plane-secret'],
       serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
-      ingress: 'all'
+      ingress: 'internal'
     },
     after: {
       envVarNames: ['NODE_ENV'],
       secretReferences: ['DATABASE_URL:curriculum-postgres-runtime-url'],
       serviceAccount: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount,
-      ingress: 'all'
+      ingress: 'internal'
     }
   });
   assert.equal(lostSecret.allowed, false);

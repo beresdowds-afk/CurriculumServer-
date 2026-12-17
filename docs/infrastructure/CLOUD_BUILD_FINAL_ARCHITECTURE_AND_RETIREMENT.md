@@ -26,9 +26,9 @@ The completed migration separates responsibilities cleanly across independent co
 
 | Tier | Scope | Cloud Build Pipelines & Trigger Specs | Reused Service Identity | Pull-Request Access | Human Approval |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Tier A — Ordinary Software** | PR & `main` validation, shell-script drift audit | `deploy/cloud-build/validation.cloudbuild.yaml`, `deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml` (`validation-triggers.yaml`, `shell-script-governance-triggers.yaml`) | `cloudbuild-governance-sa` (read-only) | Yes (PR validation only, zero mutation rights) | Automated on PR / `main` |
-| **Tier A — Controlled App Delivery** | Build, publish, and deploy the 4 canonical Cloud Run apps | `deploy/cloud-build/deploy-{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}.cloudbuild.yaml` (`deployment-triggers.yaml`) | `curriculum-ci-deployer` | **None** (`^main$` push only) | **Mandatory** (`approvalRequired: true`) |
-| **Tier B — Privileged Infrastructure** | CS-IIME governed provisioning, PostgreSQL 17 provisioning, read-only PIAM governance coordination | `deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml`, `deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml`, `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` (`privileged-execution-triggers.yaml`) | `curriculum-ci-deployer` (CS-IIME / DB), `cloudbuild-governance-sa` (read-only PIAM) | **None** (manual `^main$` only) | **Mandatory** (`approvalRequired: true`) + Independent PIAM |
+| **Tier A — Ordinary Software** | PR & `main` validation, shell-script drift audit | `deploy/cloud-build/validation.cloudbuild.yaml`, `deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml` (`validation-triggers.yaml`, `shell-script-governance-triggers.yaml`) | `scme-build-validator` (read-only; subject to Stage 5 resource-level IAM check) | Yes (PR validation only, zero mutation rights) | Automated on PR / `main` |
+| **Tier A — Routine App Delivery** | Build, publish, and deploy the 4 canonical Cloud Run apps (see `AUTHORITATIVE_DEPLOYMENT_CATALOGUE.md`) | `deploy/cloud-build/deploy-{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}.cloudbuild.yaml` (`deployment-triggers.yaml`) | `curriculum-ci-deployer` | **None** (`^main$` push only) | **Automatic after validation on `main`** (Decision 2) |
+| **Tier B — Privileged Infrastructure** | CS-IIME governed provisioning, PostgreSQL 17 provisioning, read-only PIAM governance coordination | `deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml`, `deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml`, `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` (`privileged-execution-triggers.yaml`) | `curriculum-ci-deployer` (CS-IIME / DB), `scme-build-validator` (read-only PIAM) | **None** (manual `^main$` only) | **Mandatory** (`approvalRequired: true`) + Independent PIAM |
 | **Tier C — Destructive Operations** | Isolated destructive infrastructure decommission (`destructive_resource_decommission`) | `deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml` (`privileged-execution-triggers.yaml`) | `curriculum-ci-deployer` | **None** (manual `^main$` only) | **Mandatory** (`approvalRequired: true`) + Short-Lived PIAM + Separate Destructive Confirmation Token |
 
 ---
@@ -56,7 +56,7 @@ The completed migration separates responsibilities cleanly across independent co
 
 **Replaces:** `.github/workflows/piam-human-in-the-loop.yml`  
 **Cloud Build Pipeline:** `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` (trigger: `curriculum-piam-governance-coordination`)  
-**Reused Identity:** `cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com` (read-only; zero deploy or infrastructure mutation rights).
+**Reused Identity:** `scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com` (read-only; zero deploy or infrastructure mutation rights; subject to Stage 5 resource-level IAM verification).
 
 ### Preserved PIAM Independence Invariants
 1. **Zero PIAM Fabrication:** Cloud Build never sets or synthesizes `PIAM_VERIFIED`. When PIAM is unconfigured or unreachable, `scripts/piam-governance/cli.mjs piam-status` honestly reports `PIAM_UNAVAILABLE`.
@@ -90,7 +90,7 @@ The completed migration separates responsibilities cleanly across independent co
 
 ## 5. Mandatory Human Approval Implementation
 
-Native Google Cloud Build approval (`approvalConfig.approvalRequired: true`) is configured on **every** production deployment trigger (Assignment 2) and **every** privileged/governance/destructive trigger (Assignment 3). No duplicate approval system was built.
+Native Google Cloud Build approval (`approvalConfig.approvalRequired: true`) is configured on **every** privileged, governance, database-provisioning, controlled-script, standalone-school-infra, and destructive trigger (Assignment 3 / Tiers B & C). Routine shared-platform application deploys (`curriculum-deploy-{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}`) run automatically on push to `main` after validation passes (Decision 2). No duplicate approval system was built.
 
 ### Standalone School Infrastructure Operations Requiring Mandatory Human Approval
 All of the following operations are explicitly enforced by `MANDATORY_HUMAN_APPROVAL_OPERATIONS` in `scripts/cloudbuild/privilegedExecutionHelpers.ts` and `deploy/cloud-build/privileged-execution-triggers.yaml`:
@@ -113,7 +113,7 @@ All of the following operations are explicitly enforced by `MANDATORY_HUMAN_APPR
 | Service Account / Identity | Classification | Status & Assignment 3 Disposition | Allowed Scope |
 | :--- | :--- | :--- | :--- |
 | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | Privileged Build / Deploy / Provisioning | **REUSED (Active)** | Tier A app deploys (`deployment-triggers.yaml`), Tier B CS-IIME & PostgreSQL provisioning, Tier C destructive decommission (`privileged-execution-triggers.yaml`). |
-| `cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com` | Read-Only Validation & Governance | **REUSED (Active)** | Tier A PR/`main` validation (`validation-triggers.yaml`), shell-script governance audit, and read-only PIAM coordination (`curriculum-piam-governance-coordination`). Zero mutation/deploy rights. |
+| `scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com` | Read-Only Validation & Governance | **REUSED (Preferred — Stage 5 resource IAM check pending)** | Tier A PR/`main` validation (`validation-triggers.yaml`), shell-script governance audit, and read-only PIAM coordination (`curriculum-piam-governance-coordination`). Zero mutation/deploy rights; replaces nonexistent `cloudbuild-governance-sa`. |
 | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Protected App Runtime | **PRESERVED (Protected)** | Cloud Run `curriculum-server` runtime only. Strictly forbidden on Cloud Build triggers. |
 | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Protected App Runtime | **PRESERVED (Protected)** | Cloud Run `curriculum-flow` runtime only. Strictly forbidden on Cloud Build triggers. |
 | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Protected App Runtime | **PRESERVED (Protected)** | Cloud Run `unified-backend` runtime only. Strictly forbidden on Cloud Build triggers. |
@@ -136,13 +136,13 @@ All 8 legacy workflows currently remain on disk as temporary rollback references
 
 | # | Legacy GitHub Workflow | Authoritative Cloud Build Replacement Config | Cloud Build Trigger(s) | Reused SA | Tier | GitHub Secrets / Vars / Envs / WIF to Retire Post-Soak |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `.github/workflows/ci.yml` | `deploy/cloud-build/validation.cloudbuild.yaml` | `curriculum-pr-validation`, `curriculum-main-validation` | `cloudbuild-governance-sa` | Tier A | None |
+| 1 | `.github/workflows/ci.yml` | `deploy/cloud-build/validation.cloudbuild.yaml` | `curriculum-pr-validation`, `curriculum-main-validation` | `scme-build-validator` | Tier A | None |
 | 2 | `.github/workflows/deploy-curriculum-server.yml` | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml` | `curriculum-deploy-curriculum-server` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
 | 3 | `.github/workflows/deploy-curriculum-flow.yml` | `deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml` | `curriculum-deploy-curriculum-flow` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
 | 4 | `.github/workflows/deploy-unified-backend.yml` | `deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml` | `curriculum-deploy-unified-backend` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
 | 5 | `.github/workflows/deploy-curriculum-scme.yml` | `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` | `curriculum-deploy-curriculum-scme` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
 | 6 | `.github/workflows/csiime-governed-execution.yml` | `deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml` & `deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml` | `curriculum-csiime-governed-execution`, `curriculum-csiime-destructive-decommission` | `curriculum-ci-deployer` | Tier B / Tier C | Secret: `CSIIME_WORKER_AUTH_SECRET`; Var: `CSIIME_API_BASE_URL`; Envs: `csiime-privileged-staging`, `csiime-privileged-production`; WIF binding |
-| 7 | `.github/workflows/piam-human-in-the-loop.yml` | `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` | `curriculum-piam-governance-coordination` | `cloudbuild-governance-sa` | Tier B (Read-Only Governance) | Envs: `piam-review`, `provisioning-staging`, `provisioning-production` |
+| 7 | `.github/workflows/piam-human-in-the-loop.yml` | `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` | `curriculum-piam-governance-coordination` | `scme-build-validator` | Tier B (Read-Only Governance) | Envs: `piam-review`, `provisioning-staging`, `provisioning-production` |
 | 8 | `.github/workflows/provision-postgresql-databases.yml` | `deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml` | `curriculum-provision-postgresql-databases` | `curriculum-ci-deployer` | Tier B | Secrets: `MIGRATION_DATABASE_URL`, `CONTROL_PLANE_SECRET`, `RUNTIME_DB_PASSWORD`, `RUNTIME_DATABASE_URL`; Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `provisioning-production`; WIF binding |
 
 ---
@@ -206,7 +206,7 @@ All 8 legacy workflows currently remain on disk as temporary rollback references
 | 5 | PostgreSQL 17 provisioning migrated with all 3 modes | **Verified locally** (`provision-postgresql-databases.cloudbuild.yaml`, `assertDatabaseProvisioningBoundary` tests for `supabase-postgres`, `direct-postgres`, `gcp-cloudsql`, Secret Manager, no-Firestore gate). |
 | 6 | Mandatory human approval enforced on standalone school infra | **Verified locally** (`approvalRequired: true` on all 4 privileged triggers + `MANDATORY_HUMAN_APPROVAL_OPERATIONS` unit/CLI checks + anti-self-approval checks). |
 | 7 | Three-tier execution security enforced | **Verified locally** (Tier A vs Tier B vs Tier C boundary tests; PR blocked unconditionally; destructive ops isolated to Tier C with separate confirmation token). |
-| 8 | Zero new GCP service accounts created; runtime SAs protected | **Verified locally** (only `curriculum-ci-deployer` and `cloudbuild-governance-sa` used; all 4 runtime SAs, `vertex-express`, and default SAs explicitly banned). |
+| 8 | Zero new GCP service accounts created; runtime SAs protected | **Verified locally** (only existing `curriculum-ci-deployer` and `scme-build-validator` used; all 4 runtime SAs, `vertex-express`, and default SAs explicitly banned). |
 | 9 | 18-script shell governance baseline preserved (0 drift) | **Verified locally** (`shell-script-governance.sh check` — 18/18 scripts intact, zero `.sh` files added or removed). |
 | 10 | Static type-checking, ESLint, full test suite & 4-app build | **Verified locally** (`tsc --noEmit --strictNullChecks`, `npm run lint:eslint`, full `npm test`, `npm run build:all`). |
 | 11 | Complete 8-workflow GitHub Actions retirement inventory & cleanup plan | **Verified locally** (`privileged-execution-triggers.yaml`, `GITHUB_ACTIONS_RETIREMENT_MATRIX`, Section 7 & Section 8 above). |

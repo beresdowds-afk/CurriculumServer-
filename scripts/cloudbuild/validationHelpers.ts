@@ -105,7 +105,7 @@ export function assertValidationIdentityBoundary(
       allowed: false,
       principal,
       triggerContext,
-      reason: `Legacy default Cloud Build service account '${principal}' is prohibited for Cloud Build validation (${triggerContext}); use the verified least-privilege validation identity (cloudbuild-governance-sa) with zero deploy/secret permissions.`
+      reason: `Legacy default Cloud Build service account '${principal}' is prohibited for Cloud Build validation (${triggerContext}); use the verified least-privilege validation identity (scme-build-validator) with zero deploy/secret permissions.`
     };
   }
 

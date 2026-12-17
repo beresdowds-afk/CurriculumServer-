@@ -1096,7 +1096,7 @@ test('GitHub Actions retirement matrix covers all 8 workflows on disk and preser
   // Verify existing infrastructure identity inventory includes all required evaluated identities
   for (const key of [
     'curriculum-ci-deployer',
-    'cloudbuild-governance-sa',
+    'scme-build-validator',
     'provisioning-agent-runtime',
     'provisioning-controller',
     'provisioning-orchestrator',

@@ -17,8 +17,8 @@
 #
 # SAFEGUARDS:
 #   - Pull requests and non-main branches cannot execute live deployments.
-#   - Production triggers require native Cloud Build approval (`approvalRequired: true`).
-#   - `_EXECUTE_DEPLOY` defaults to `false` (controlled dry-run).
+#   - Routine push-to-main trigger executes automatically after validation (Decision 2);
+#     manual/ad-hoc runs default `_EXECUTE_DEPLOY` to `false` (controlled dry-run).
 #   - Mutable `:latest` tags are banned; deploys strictly by verified `@sha256:` digest.
 #   - Preserves existing runtime SA, env vars, Secret Manager bindings, and DNS/domain mappings.
 #   - Verifies `/healthz`, `/` non-contamination, and zero mutation of `curriculum-server`,

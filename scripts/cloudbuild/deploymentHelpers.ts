@@ -13,7 +13,7 @@ export const CANONICAL_ARTIFACT_REGISTRY_PREFIX =
 export const CANONICAL_DEPLOYER_SA =
   `curriculum-ci-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_VALIDATION_SA =
-  `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
+  `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
 export const LEGACY_FORBIDDEN_SA =
   `vertex-express@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
 
@@ -82,8 +82,8 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
     cloudBuildConfigPath: 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
     legacyGithubWorkflowPath: '.github/workflows/deploy-unified-backend.yml',
     runtimeServiceAccount: `backend-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
-    expectedIngress: 'all',
-    allowUnauthenticated: true,
+    expectedIngress: 'internal',
+    allowUnauthenticated: false,
     canonicalDomains: [],
     artifactImageUri: `${CANONICAL_ARTIFACT_REGISTRY_PREFIX}/unified-backend`,
     siblingServices: ['curriculum-server', 'curriculum-flow', 'curriculum-scme'],

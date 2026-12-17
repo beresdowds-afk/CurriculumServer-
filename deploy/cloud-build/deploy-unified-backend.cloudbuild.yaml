@@ -16,13 +16,15 @@
 #
 # SAFEGUARDS:
 #   - Pull requests and non-main branches cannot execute live deployments.
-#   - Production triggers require native Cloud Build approval (`approvalRequired: true`).
-#   - `_EXECUTE_DEPLOY` defaults to `false` (controlled dry-run).
+#   - Routine push-to-main trigger executes automatically after validation (Decision 2);
+#     manual/ad-hoc runs default `_EXECUTE_DEPLOY` to `false` (controlled dry-run).
 #   - Mutable `:latest` tags are banned; deploys strictly by verified `@sha256:` digest.
-#   - Preserves `backend-runtime`, all existing environment variables, and all existing
-#     Secret Manager integrations (never passes `--set-env-vars` / `--set-secrets` / `--clear-*`).
-#   - Verifies `/healthz`, `/api/health`, and API-only `/` (zero HTML), plus verifies
-#     `curriculum-server`, `curriculum-flow`, and `curriculum-scme` remain untouched.
+#   - Preserves `backend-runtime`, retained `--ingress=internal` (Decision 4), all
+#     existing environment variables, and all existing Secret Manager integrations
+#     (never passes `--set-env-vars` / `--set-secrets` / `--clear-*`).
+#   - Verifies `/healthz`, `/api/health`, and API-only `/` (zero HTML) via an
+#     authorized internal/VPC-reachable path (never weakening ingress to `all`),
+#     plus verifies `curriculum-server`, `curriculum-flow`, and `curriculum-scme` remain untouched.
 # ==============================================================================
 
 substitutions:
@@ -157,8 +159,9 @@ steps:
         --repo-root /workspace \
         --baseline scripts/governance/reviewed-script-baseline.json
 
-      echo "==> 2.3 Verify canonical Cloud Run manifest runtime SA invariant"
+      echo "==> 2.3 Verify canonical Cloud Run manifest runtime SA and internal ingress invariants"
       grep -q "serviceAccountName: ${CB_RUNTIME_SA}" deploy/cloud-run/unified-backend-service.yaml
+      grep -q 'run.googleapis.com/ingress: internal' deploy/cloud-run/unified-backend-service.yaml
       grep -q 'name: UNIFIED_BACKEND_API_ONLY' deploy/cloud-run/unified-backend-service.yaml
 
       echo "==> 2.4 Backend unit, security, persistence, and governance tests"
@@ -213,7 +216,7 @@ steps:
       if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
         echo "DRY_RUN_NO_DEPLOY" > "${OUT}/before-revision.txt"
         echo "${CB_RUNTIME_SA}" > "${OUT}/before-runtime-sa.txt"
-        echo "all" > "${OUT}/before-ingress.txt"
+        echo "internal" > "${OUT}/before-ingress.txt"
         echo "" > "${OUT}/before-env-vars.txt"
         echo "" > "${OUT}/before-secrets.txt"
         echo '{"curriculum-server":"DRY_RUN","curriculum-flow":"DRY_RUN","curriculum-scme":"DRY_RUN"}' > "${OUT}/before-siblings.json"
@@ -241,7 +244,7 @@ steps:
       })
       open(f"{out}/before-revision.txt", "w").write(svc.get("status", {}).get("latestReadyRevisionName", "UNAVAILABLE"))
       open(f"{out}/before-runtime-sa.txt", "w").write(spec.get("serviceAccountName", ""))
-      open(f"{out}/before-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", "all"))
+      open(f"{out}/before-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", ""))
       open(f"{out}/before-env-vars.txt", "w").write(",".join(env_vars))
       open(f"{out}/before-secrets.txt", "w").write(",".join(secrets))
       PY
@@ -249,6 +252,11 @@ steps:
       BEFORE_SA="$(cat "${OUT}/before-runtime-sa.txt")"
       if [[ "${BEFORE_SA}" != "${CB_RUNTIME_SA}" ]]; then
         echo "ERROR: Existing ${CB_SERVICE_NAME} runtime SA '${BEFORE_SA:-<unset>}' does not match canonical '${CB_RUNTIME_SA}'. Refusing to deploy."
+        exit 1
+      fi
+      BEFORE_INGRESS="$(cat "${OUT}/before-ingress.txt")"
+      if [[ "${BEFORE_INGRESS}" != "internal" ]]; then
+        echo "ERROR: Existing ${CB_SERVICE_NAME} ingress '${BEFORE_INGRESS:-<unset>}' is not 'internal'. Refusing to deploy until ingress posture is reconciled (Decision 4)."
         exit 1
       fi
 
@@ -330,11 +338,13 @@ steps:
       fi
 
       # Omitting --set-env-vars and --set-secrets preserves 100% of existing
-      # environment variables and Secret Manager bindings configured on unified-backend.
+      # environment variables and Secret Manager bindings configured on unified-backend,
+      # while explicitly preserving retained `--ingress=internal` (Decision 4).
       gcloud run deploy "${CB_SERVICE_NAME}" \
         --project="${CB_PROJECT_ID}" \
         --region="${CB_REGION}" \
         --image="${DIGEST_REF}" \
+        --ingress=internal \
         --service-account="${CB_RUNTIME_SA}" \
         --platform=managed \
         --quiet
@@ -362,7 +372,7 @@ steps:
       if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
         echo "DRY_RUN_NOT_DEPLOYED" > "${OUT}/after-revision.txt"
         echo "DRY_RUN_NOT_DEPLOYED" > "${OUT}/service-url.txt"
-        echo "all" > "${OUT}/after-ingress.txt"
+        echo "internal" > "${OUT}/after-ingress.txt"
         echo "${CB_RUNTIME_SA}" > "${OUT}/after-runtime-sa.txt"
         echo "" > "${OUT}/after-env-vars.txt"
         echo "" > "${OUT}/after-secrets.txt"
@@ -393,13 +403,14 @@ steps:
       open(f"{out}/service-url.txt", "w").write(svc.get("status", {}).get("url", ""))
       open(f"{out}/after-image.txt", "w").write(containers[0].get("image", "") if containers else "")
       open(f"{out}/after-runtime-sa.txt", "w").write(spec.get("serviceAccountName", ""))
-      open(f"{out}/after-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", "all"))
+      open(f"{out}/after-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", ""))
       open(f"{out}/after-env-vars.txt", "w").write(",".join(env_vars))
       open(f"{out}/after-secrets.txt", "w").write(",".join(secrets))
       PY
 
       DEPLOYED_IMG="$(cat "${OUT}/after-image.txt")"
       DEPLOYED_SA="$(cat "${OUT}/after-runtime-sa.txt")"
+      DEPLOYED_INGRESS="$(cat "${OUT}/after-ingress.txt")"
       SERVICE_URL="$(cat "${OUT}/service-url.txt")"
 
       if [[ "${DEPLOYED_IMG}" != "${DIGEST_REF}" ]]; then
@@ -410,6 +421,14 @@ steps:
         echo "ERROR: Deployed backend runtime SA '${DEPLOYED_SA}' violates canonical '${CB_RUNTIME_SA}'."
         exit 1
       fi
+      if [[ "${DEPLOYED_INGRESS}" != "internal" ]]; then
+        echo "ERROR: Deployed unified-backend ingress '${DEPLOYED_INGRESS}' violates retained 'internal' posture (Decision 4)."
+        exit 1
+      fi
+
+      # Note (Decision 4 / Priority 3): unified-backend retains `--ingress=internal`.
+      # Live HTTP probes below require a private Cloud Build pool or authorized
+      # VPC-connected verification runner; never weaken ingress to `all`.
 
       AUTH_ARGS=()
       if ID_TOKEN="$(gcloud auth print-identity-token --audiences="${SERVICE_URL}" 2>/dev/null)" && [[ -n "${ID_TOKEN}" ]]; then

@@ -7,6 +7,8 @@
 **Authoritative Execution Control Plane (Software Validation):** Google Cloud Build
 **GitHub Role:** Source-code repository and version-control system (VCS) only
 
+> **Stage 4 Live-GCP Reconciliation Note:** Live GCP audit confirmed that `cloudbuild-governance-sa` does not exist and will **not** be created. All active validation triggers (`deploy/cloud-build/validation-triggers.yaml`, `deploy/cloud-build/shell-script-governance-triggers.yaml`) now reuse existing `scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com` (verified project roles: `roles/logging.logWriter`, `roles/storage.objectViewer`; zero deploy/AR/secret/admin roles, subject to Stage 5 resource-level IAM verification). See `docs/infrastructure/AUTHORITATIVE_DEPLOYMENT_CATALOGUE.md` for the authoritative live-vs-repo record.
+
 ---
 
 ## 1. Scope & Architectural Boundary

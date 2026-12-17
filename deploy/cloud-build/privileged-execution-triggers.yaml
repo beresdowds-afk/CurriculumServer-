@@ -11,11 +11,11 @@
 # Repository: beresdowds-afk/CurriculumServer- (branch: main ONLY)
 #
 # THREE-TIER EXECUTION SECURITY MODEL:
-#   - Tier A (Ordinary Software Validation & Controlled App Delivery):
+#   - Tier A (Ordinary Software Validation & Routine App Delivery):
 #       * PR & main validation: deploy/cloud-build/validation-triggers.yaml
-#         (`cloudbuild-governance-sa`, zero mutation privileges).
-#       * App deployment: deploy/cloud-build/deployment-triggers.yaml
-#         (`curriculum-ci-deployer`, native Cloud Build approval, 4 app services only).
+#         (`scme-build-validator`, zero mutation privileges).
+#       * Routine shared-platform app deployment: deploy/cloud-build/deployment-triggers.yaml
+#         (`curriculum-ci-deployer`, automatic post-validation on main, 4 app services only).
 #   - Tier B (Privileged Infrastructure Execution — THIS FILE):
 #       * CS-IIME governed provisioning: `curriculum-csiime-governed-execution`
 #       * PostgreSQL database provisioning: `curriculum-provision-postgresql-databases`
@@ -29,7 +29,8 @@
 #
 # ZERO NEW SERVICE ACCOUNTS CREATED:
 #   Reuses ONLY existing `curriculum-ci-deployer` (Tier B/C privileged execution)
-#   and `cloudbuild-governance-sa` (read-only PIAM governance coordination).
+#   and `scme-build-validator` (read-only PIAM governance coordination, subject to
+#   Stage 5 resource-level IAM verification).
 #   Application runtime SAs (`cs-frontend-runtime`, `cf-frontend-runtime`,
 #   `backend-runtime`, `scme-runtime`) and existing standalone provisioning SAs
 #   are strictly protected and never repurposed as Cloud Build trigger identities.
@@ -57,7 +58,7 @@ executionTierModel:
   tierA_ordinarySoftware:
     validationTriggers: deploy/cloud-build/validation-triggers.yaml
     deploymentTriggers: deploy/cloud-build/deployment-triggers.yaml
-    validationIdentity: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    validationIdentity: scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     deploymentIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   tierB_privilegedInfrastructure:
     triggerNames:
@@ -66,7 +67,7 @@ executionTierModel:
     coordinationTriggerNames:
       - curriculum-piam-governance-coordination
     executionIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-    coordinationIdentity: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    coordinationIdentity: scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     pullRequestAccessAllowed: false
     nativeHumanApprovalRequired: true
     independentPiamVerificationRequired: true
@@ -94,7 +95,7 @@ mandatoryHumanApprovalOperations:
 serviceIdentityPolicy:
   createNewServiceAccountWithoutHumanApproval: false
   reusedPrivilegedExecutionIdentity: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
-  reusedReadOnlyGovernanceIdentity: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+  reusedReadOnlyGovernanceIdentity: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
   existingStandaloneProvisioningIdentitiesPreserved:
     - provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - provisioning-controller@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -198,12 +199,12 @@ triggers:
     tier: tier_b_piam_governance_coordination
     description: >-
       Read-only independent PIAM governance coordination and ephemeral PG17
-      acceptance pipeline on Google Cloud Build (`cloudbuild-governance-sa`).
+      acceptance pipeline on Google Cloud Build (`scme-build-validator`).
       Preserves honest PIAM availability checks (`PIAM_UNAVAILABLE` if unverified),
       never manufactures `PIAM_VERIFIED`, never self-approves, and blocks
       infrastructure execution mode unless independently verified by PIAM.
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml
     approvalConfig:
       approvalRequired: true
@@ -218,7 +219,7 @@ triggers:
       _PROJECT_ID: curious-subject-477114-e4
       _REGION: europe-west1
       _REPOSITORY: beresdowds-afk/CurriculumServer-
-      _GOVERNANCE_SA: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+      _GOVERNANCE_SA: scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
       _REQUEST_ID: UNSET
       _TENANT_ID: UNSET
       _REQUESTED_OPERATION: verify_only

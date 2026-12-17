@@ -8,7 +8,7 @@
 # Trigger:        `curriculum-piam-governance-coordination` (manual, main ONLY,
 #                 native Cloud Build `approvalConfig.approvalRequired: true`,
 #                 ZERO pull-request access)
-# Service Account: Reused `cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com`
+# Service Account: Reused `scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com`
 #                  (ZERO infrastructure write or deployment permissions).
 #
 # Non-Negotiable PIAM Independence Invariants:
@@ -29,7 +29,7 @@ substitutions:
   _PROJECT_ID: curious-subject-477114-e4
   _REGION: europe-west1
   _REPOSITORY: beresdowds-afk/CurriculumServer-
-  _GOVERNANCE_SA: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+  _GOVERNANCE_SA: scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
   _REQUEST_ID: UNSET
   _TENANT_ID: UNSET
   _REQUESTED_OPERATION: verify_only

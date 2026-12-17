@@ -16,11 +16,14 @@
 #
 # SAFEGUARDS:
 #   - Pull requests and non-main branches cannot execute live deployments.
-#   - Production triggers require native Cloud Build approval (`approvalRequired: true`).
-#   - `_EXECUTE_DEPLOY` defaults to `false` (controlled dry-run).
-#   - Mutable `:latest` tags are banned; deploys strictly by verified `@sha256:` digest.
+#   - Routine push-to-main trigger executes automatically after validation once
+#     Stage 5 readiness bootstrap is complete (Decision 2); manual/ad-hoc runs
+#     default `_EXECUTE_DEPLOY` to `false` (controlled dry-run).
+#   - Mutable `:latest` tags are banned; publishes exclusively to
+#     `curriculum-registry/curriculum-scme` and deploys strictly by verified `@sha256:` digest.
 #   - Preserves `scme-runtime`, `--ingress=internal`, `--no-allow-unauthenticated`,
-#     and all existing environment variables and Secret Manager bindings.
+#     and all existing environment variables and Secret Manager bindings (failing
+#     closed before live deploy if the 4 required SCME secrets are not yet attached).
 #   - Verifies post-deploy IAM policy contains ZERO `allUsers` or `allAuthenticatedUsers`
 #     bindings and verifies `unified-backend`, `curriculum-server`, and `curriculum-flow`
 #     remain completely unmodified.
@@ -313,6 +316,17 @@ steps:
         echo "ERROR: Existing ${CB_SERVICE_NAME} ingress '${BEFORE_INGRESS:-<unset>}' is not 'internal'. Refusing to deploy until ingress posture is reconciled."
         exit 1
       fi
+      BEFORE_SECRETS="$(cat "${OUT}/before-secrets.txt")"
+      for REQ_SECRET in \
+        "DATABASE_URL:curriculum-postgres-runtime-url" \
+        "STORAGE_VAULT_KEYS:curriculum-scme-storage-vault-keys" \
+        "STORAGE_VAULT_ACTIVE_KEY_ID:curriculum-scme-storage-vault-active-key-id" \
+        "CONTROL_PLANE_SECRET:curriculum-control-plane-secret"; do
+        if [[ ",${BEFORE_SECRETS}," != *",${REQ_SECRET},"* ]]; then
+          echo "ERROR: SCME_BOOTSTRAP_INCOMPLETE — live ${CB_SERVICE_NAME} is missing required Secret Manager binding '${REQ_SECRET}'. Complete approved Stage 5 secret/env bootstrap before deploying."
+          exit 1
+        fi
+      done
 
       UB_REV="$(gcloud run services describe "unified-backend" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
       CS_REV="$(gcloud run services describe "curriculum-server" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"

@@ -27,10 +27,11 @@
 #      Assignment 2).
 #   5. SERVICE IDENTITY POLICY: Must NEVER use `curriculum-ci-deployer`,
 #      `vertex-express`, any Cloud Run runtime SA, default Compute SA, or
-#      (for pull requests) legacy default Cloud Build SA. Reuse the existing
-#      least-privilege `cloudbuild-governance-sa` if already provisioned in GCP;
-#      if no least-privilege validation SA exists yet, obtain explicit human
-#      authorization before creating one (see docs/infrastructure/CLOUD_BUILD_VALIDATION_MIGRATION.md).
+#      (for pull requests) legacy default Cloud Build SA. Reuses the existing
+#      least-privilege `scme-build-validator` verified in GCP (visible project
+#      roles: `roles/logging.logWriter`, `roles/storage.objectViewer`; zero deploy,
+#      AR write, Secret Manager, or admin roles), conditional on Stage 5
+#      resource-level IAM preflight (see docs/infrastructure/AUTHORITATIVE_DEPLOYMENT_CATALOGUE.md).
 # ==============================================================================
 
 apiVersion: curriculum-server.governance/v1
@@ -50,13 +51,14 @@ repositoryIntegration:
   defaultBranch: main
   connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
   connectionRegion: europe-west1
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-
   notes: >-
-    Reuse the existing GitHub App / Cloud Build 2nd-gen repository connection
+    Reuse the existing GitHub App / Developer Connect 2nd-gen repository link
     for beresdowds-afk/CurriculumServer- in europe-west1 already verified active
-    by live push check-runs. GitHub remains source-code repository & VCS only.
+    in GCP. GitHub remains source-code repository & VCS only.
 
 serviceIdentityPolicy:
-  reusedIdentityCandidate: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+  reusedIdentityCandidate: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
   requireLiveIamPreflightBeforeApply: true
   createNewServiceAccountWithoutHumanApproval: false
   requiredMinimumRoles:
@@ -86,7 +88,7 @@ triggers:
       migrations/RLS/acceptance/SCME tests, production builds, and Docker dry-runs).
       Zero production deployment credentials and zero Secret Manager access.
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/validation.cloudbuild.yaml
     github:
       owner: beresdowds-afk
@@ -112,7 +114,7 @@ triggers:
       production bundle isolation checks, and Dockerfile dry-run builds without
       performing any production deployment (deployments belong to Assignment 2).
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/validation.cloudbuild.yaml
     github:
       owner: beresdowds-afk
@@ -136,7 +138,7 @@ triggers:
       curriculum-flow | unified-backend | curriculum-scme | piam) on any reviewed
       branch or commit SHA without production deployment privileges.
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/validation.cloudbuild.yaml
     manualTrigger: true
     sourceToBuild:

@@ -6,7 +6,11 @@ metadata:
     cloud.googleapis.com/location: europe-west1
     managed-by: cs-iime
   annotations:
-    run.googleapis.com/ingress: all
+    # Retained live internal ingress (Decision 4 — never weaken to `all`).
+    # Stage 5 prerequisites before live cutover: verify VPC connector / Direct VPC egress,
+    # frontend-to-backend VPC routing + Google OIDC / Cloud Run IAM invoker authentication,
+    # and private/authorized post-deployment health verification.
+    run.googleapis.com/ingress: internal
 spec:
   template:
     metadata:

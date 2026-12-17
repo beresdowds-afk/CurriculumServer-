@@ -19,15 +19,18 @@
 #      as build/deploy execution identity and preserves each service's designated
 #      runtime SA (`cs-frontend-runtime`, `cf-frontend-runtime`, `backend-runtime`,
 #      `scme-runtime`). Deployer SA NEVER becomes a runtime SA.
-#   3. NATIVE PRODUCTION APPROVAL: Every production deployment trigger sets
-#      `approvalConfig.approvalRequired: true` (using Google Cloud Build's native
-#      approval gate — zero duplicate approval systems).
+#   3. ROUTINE SHARED-PLATFORM AUTOMATION: Routine push-to-main application
+#      deployments execute automatically after successful validation (Decision 2).
+#      Mandatory human approval (`approvalRequired: true`) remains strictly enforced
+#      in `deploy/cloud-build/privileged-execution-triggers.yaml` for CS-IIME,
+#      PIAM, PostgreSQL DB provisioning, new shared infrastructure, and every
+#      standalone school-instance provisioning operation.
 #   4. ZERO PULL-REQUEST ACCESS: Pull-request builds run exclusively under
 #      Assignment 1 (`deploy/cloud-build/validation-triggers.yaml`,
-#      `cloudbuild-governance-sa`). Zero PR trigger can invoke any deployment
+#      `scme-build-validator`). Zero PR trigger can invoke any deployment
 #      pipeline or assume `curriculum-ci-deployer`.
 #   5. RESOURCE DISTINCTION PRESERVED: Strictly targets the 4 Cloud Run services
-#      above; excludes obsolete services (`curriculumflow`), unrelated services
+#      above; excludes obsolete services (`curriculumflow`), out-of-scope services
 #      (`curriculum-provisioning-agent`, `curriculum-billing-payments`), and
 #      Secret Manager resources (`curriculum-scme-storage-vault-*`, `scme-*`).
 # ==============================================================================
@@ -49,6 +52,7 @@ repositoryIntegration:
   approvedBranch: main
   connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
   connectionRegion: europe-west1
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-
 
 serviceIdentityPolicy:
   reusedDeployerIdentity: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -68,7 +72,7 @@ serviceIdentityPolicy:
     unified-backend: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     curriculum-scme: scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
   forbiddenDeployerServiceAccounts:
-    - cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    - scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     - vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
     - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
@@ -80,14 +84,12 @@ serviceIdentityPolicy:
 triggers:
   - name: curriculum-deploy-curriculum-server
     description: >-
-      Authoritative controlled production build, Artifact Registry publish, and
-      Cloud Run deployment for curriculum-server (cs-frontend-runtime). Requires
-      Cloud Build native approval; zero PR access.
+      Authoritative routine production build, Artifact Registry publish, and
+      Cloud Run deployment for curriculum-server (cs-frontend-runtime). Runs
+      automatically on push to main after validation; zero PR access.
     location: europe-west1
     serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
-    approvalConfig:
-      approvalRequired: true
     github:
       owner: beresdowds-afk
       name: CurriculumServer-
@@ -124,14 +126,12 @@ triggers:
 
   - name: curriculum-deploy-curriculum-flow
     description: >-
-      Authoritative controlled production build, Artifact Registry publish, and
-      Cloud Run deployment for curriculum-flow (cf-frontend-runtime). Requires
-      Cloud Build native approval; zero PR access.
+      Authoritative routine production build, Artifact Registry publish, and
+      Cloud Run deployment for curriculum-flow (cf-frontend-runtime). Runs
+      automatically on push to main after validation; zero PR access.
     location: europe-west1
     serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
-    approvalConfig:
-      approvalRequired: true
     github:
       owner: beresdowds-afk
       name: CurriculumServer-
@@ -168,14 +168,12 @@ triggers:
 
   - name: curriculum-deploy-unified-backend
     description: >-
-      Authoritative controlled production build, Artifact Registry publish, and
-      Cloud Run deployment for unified-backend (backend-runtime). Requires Cloud
-      Build native approval; zero PR access.
+      Authoritative routine production build, Artifact Registry publish, and
+      internal-ingress Cloud Run deployment for unified-backend (backend-runtime).
+      Runs automatically on push to main after validation; zero PR access.
     location: europe-west1
     serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
-    approvalConfig:
-      approvalRequired: true
     github:
       owner: beresdowds-afk
       name: CurriculumServer-
@@ -214,15 +212,14 @@ triggers:
 
   - name: curriculum-deploy-curriculum-scme
     description: >-
-      Authoritative controlled production build, PG17 outbox validation, Artifact
-      Registry publish, and internal-only Cloud Run deployment for curriculum-scme
-      (scme-runtime, --ingress=internal, --no-allow-unauthenticated). Requires
-      Cloud Build native approval; zero PR access.
+      Authoritative routine production build, PG17 outbox validation, Artifact
+      Registry publish (curriculum-registry/curriculum-scme), and internal-only
+      Cloud Run deployment for curriculum-scme (scme-runtime, --ingress=internal,
+      --no-allow-unauthenticated). Runs automatically on push to main after
+      validation once Stage 5 readiness bootstrap is complete; zero PR access.
     location: europe-west1
     serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
-    approvalConfig:
-      approvalRequired: true
     github:
       owner: beresdowds-afk
       name: CurriculumServer-

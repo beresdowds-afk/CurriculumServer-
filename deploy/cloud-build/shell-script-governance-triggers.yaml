@@ -20,7 +20,7 @@ triggers:
       *.sh scripts, verifies explicit policy classification, detects SHA-256 content
       drift against reviewed-script-baseline.json, and blocks unclassified/drifted scripts.
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml
     github:
       owner: beresdowds-afk
@@ -42,7 +42,7 @@ triggers:
       Scheduler to detect repository shell-script drift and publish auditable inventory
       and control reports without executing any operational scripts.
     location: europe-west1
-    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
     filename: deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml
     manualTrigger: true
     schedule:

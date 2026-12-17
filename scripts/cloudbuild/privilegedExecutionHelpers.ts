@@ -9,8 +9,8 @@
  *
  * Security & Governance Invariants:
  *  1. Three-tier security separation:
- *       - Tier A (`ordinary_software`): PR/main validation (`cloudbuild-governance-sa`)
- *         and approval-gated app deploys (`curriculum-ci-deployer`).
+ *       - Tier A (`ordinary_software`): PR/main validation (`scme-build-validator`)
+ *         and routine post-validation app deploys (`curriculum-ci-deployer`).
  *       - Tier B (`privileged_infrastructure`): CS-IIME governed contracts & DB
  *         provisioning (`curriculum-ci-deployer`, manual approval-gated, main only,
  *         zero PR access).
@@ -19,7 +19,7 @@
  *         destructive confirmation token, short-lived PIAM approval, and independent
  *         human approval.
  *  2. Zero new GCP service accounts created: reuses existing `curriculum-ci-deployer`
- *     and `cloudbuild-governance-sa`; protects all 4 application runtime SAs, legacy
+ *     and `scme-build-validator`; protects all 4 application runtime SAs, legacy
  *     `vertex-express`, dedicated Gemini SA, and default GCP compute/Cloud Build SAs.
  *  3. PIAM independence: Cloud Build can NEVER manufacture PIAM approval or approve
  *     its own execution. Requester, approver, and Cloud Build execution SA must be
@@ -40,7 +40,7 @@ export const CANONICAL_REPOSITORY = 'beresdowds-afk/CurriculumServer-';
 export const CANONICAL_BRANCH = 'main';
 
 export const CANONICAL_DEPLOYER_SA = `curriculum-ci-deployer@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
-export const CANONICAL_VALIDATION_SA = `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_VALIDATION_SA = `scme-build-validator@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`;
 
 export const PROTECTED_APPLICATION_RUNTIME_SAS = Object.freeze([
   `cs-frontend-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
@@ -73,11 +73,11 @@ export const EXISTING_INFRASTRUCTURE_IDENTITY_INVENTORY = Object.freeze({
     status: 'REUSED_ACTIVE_EXECUTION_IDENTITY' as const,
     scope: 'Application Cloud Run deploys, Artifact Registry publish, Cloud Build CS-IIME governed worker, and PostgreSQL provisioning (when authorized)'
   },
-  'cloudbuild-governance-sa': {
+  'scme-build-validator': {
     email: CANONICAL_VALIDATION_SA,
     tier: 'ordinary_software' as const,
     status: 'REUSED_READ_ONLY_VALIDATION_IDENTITY' as const,
-    scope: 'PR/main software validation, shell-script drift audit, and read-only PIAM governance coordination (zero deploy or infra write authority)'
+    scope: 'PR/main software validation, shell-script drift audit, and read-only PIAM governance coordination (visible project roles: logging.logWriter, storage.objectViewer; zero deploy or infra write authority)'
   },
   'provisioning-agent-runtime': {
     email: `provisioning-agent-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
