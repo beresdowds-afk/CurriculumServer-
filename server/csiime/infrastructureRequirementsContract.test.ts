@@ -29,7 +29,7 @@ function makeValidDeclaration(
       resourceName: 'curriculum-postgres-primary'
     },
     resourceConfiguration: {
-      databaseVersion: 'POSTGRES_16',
+      databaseVersion: 'POSTGRES_17',
       tier: 'db-custom-2-8192',
       maxConnectionsFlag: 200
     },
@@ -61,7 +61,7 @@ function makeValidDeclaration(
       estimatedMonthlyBudgetTier: 'standard',
       scaleToZeroSupported: false
     },
-    verificationCriteria: ['Instance state === RUNNABLE and POSTGRES_16 confirmed via sqladmin GET'],
+    verificationCriteria: ['Instance state === RUNNABLE and POSTGRES_17 confirmed via sqladmin GET'],
     lifecycleRequirements: {
       retentionPolicy: 'backup_before_delete',
       deletionRequiresExplicitPiam: true,

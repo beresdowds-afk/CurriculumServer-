@@ -182,7 +182,7 @@ const STORAGE_STRATEGIES = new Set<ApprovedStorageStrategy>([
   'platform_storage', 'private_drive', 'hybrid'
 ]);
 const DATABASE_CHECKS = [
-  'connected', 'postgresql16', 'runtimeNonOwner', 'runtimeNoSuperuser',
+  'connected', 'postgresql17', 'runtimeNonOwner', 'runtimeNoSuperuser',
   'runtimeNoBypassRls', 'rlsEnforced'
 ] as const;
 const PLATFORM_STORAGE_CHECKS = [

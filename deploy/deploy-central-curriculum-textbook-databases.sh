@@ -237,7 +237,7 @@ IFS='|' read -r ACTUAL_DB ACTUAL_USER ACTUAL_PG_MAJOR IN_RECOVERY <<< "$DB_CHECK
 if [[ -n "$EXPECTED_DATABASE" && "$ACTUAL_DB" != "$EXPECTED_DATABASE" ]]; then
   die "Target database mismatch! Connected to '${ACTUAL_DB}' but expected '${EXPECTED_DATABASE}'. Aborting to prevent silent DB switch."
 fi
-(( ACTUAL_PG_MAJOR >= 16 )) || die "PostgreSQL 16+ is required; connected server reported major version ${ACTUAL_PG_MAJOR}."
+(( ACTUAL_PG_MAJOR >= 17 )) || die "PostgreSQL 17+ is required; connected server reported major version ${ACTUAL_PG_MAJOR}."
 [[ "$IN_RECOVERY" == "false" ]] || die "Target database '${ACTUAL_DB}' is a read-only replica (pg_is_in_recovery() = true)."
 
 log "  Connected safely: database=${ACTUAL_DB} user=${ACTUAL_USER} pg_major=${ACTUAL_PG_MAJOR} mode=${MODE}"

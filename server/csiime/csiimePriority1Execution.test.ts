@@ -494,7 +494,7 @@ function buildSampleProvisioningRequest(overrides?: Partial<GovernedProjectProvi
     ],
     cloudSql: {
       instanceName: 'cs-alpha-pg-01',
-      databaseVersion: 'POSTGRES_16',
+      databaseVersion: 'POSTGRES_17',
       tier: 'db-custom-2-7680',
       availabilityType: 'ZONAL',
       databases: ['curriculum_platform'],

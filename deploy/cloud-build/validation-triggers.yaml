@@ -1,0 +1,174 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build Software Validation Repository & Trigger Spec
+# ==============================================================================
+# Assignment 1: Establish Google Cloud Build as the authoritative software
+# validation and build-verification execution engine, replacing GitHub Actions
+# software validation responsibilities while keeping GitHub exclusively as VCS.
+#
+# Project:    curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer-
+#
+# GOVERNANCE & SAFETY INVARIANTS:
+#   1. Declarative specification only — apply only after live preflight audit
+#      of existing triggers (`gcloud builds triggers list --region=global` and
+#      `--region=europe-west1`) and verification of the least-privilege
+#      validation service account (Section 3 Service Identity Policy).
+#   2. REUSE EXISTING REPOSITORY CONNECTION: Uses the already-connected GitHub
+#      repository `beresdowds-afk/CurriculumServer-` in `europe-west1` (do not
+#      create a duplicate GitHub App installation or repository connection).
+#   3. ZERO PRODUCTION DEPLOYMENT AUTHORITY: Every trigger in this file invokes
+#      `deploy/cloud-build/validation.cloudbuild.yaml` only. None of these
+#      triggers can deploy to Cloud Run, push to Artifact Registry, or access
+#      production Secret Manager secrets.
+#   4. NO DUPLICATE TRIGGERS: Does not duplicate existing shell-script
+#      governance triggers in `deploy/cloud-build/shell-script-governance-triggers.yaml`
+#      and does not alter existing Cloud Run deployment triggers (deferred to
+#      Assignment 2).
+#   5. SERVICE IDENTITY POLICY: Must NEVER use `curriculum-ci-deployer`,
+#      `vertex-express`, any Cloud Run runtime SA, default Compute SA, or
+#      (for pull requests) legacy default Cloud Build SA. Reuse the existing
+#      least-privilege `cloudbuild-governance-sa` if already provisioned in GCP;
+#      if no least-privilege validation SA exists yet, obtain explicit human
+#      authorization before creating one (see docs/infrastructure/CLOUD_BUILD_VALIDATION_MIGRATION.md).
+# ==============================================================================
+
+apiVersion: curriculum-server.governance/v1
+kind: CloudBuildValidationTriggerSet
+metadata:
+  projectId: curious-subject-477114-e4
+  projectNumber: "797788066041"
+  region: europe-west1
+  executionControlPlane: GOOGLE_CLOUD_BUILD
+  productionDeploymentAuthority: false
+  assignment: assignment-1-software-validation-migration
+
+repositoryIntegration:
+  provider: github
+  owner: beresdowds-afk
+  repository: CurriculumServer-
+  defaultBranch: main
+  connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
+  connectionRegion: europe-west1
+  notes: >-
+    Reuse the existing GitHub App / Cloud Build 2nd-gen repository connection
+    for beresdowds-afk/CurriculumServer- in europe-west1 already verified active
+    by live push check-runs. GitHub remains source-code repository & VCS only.
+
+serviceIdentityPolicy:
+  reusedIdentityCandidate: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+  requireLiveIamPreflightBeforeApply: true
+  createNewServiceAccountWithoutHumanApproval: false
+  requiredMinimumRoles:
+    - roles/logging.logWriter
+  optionalArtifactBucketRole:
+    role: roles/storage.objectCreator
+    resource: projects/_/buckets/curriculum-governance-audit-logs
+  explicitlyForbiddenServiceAccounts:
+    - curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    - vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - billing-payments-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - payment-provider-provisioner-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - 797788066041-compute@developer.gserviceaccount.com
+    - 797788066041@cloudbuild.gserviceaccount.com
+
+triggers:
+  - name: curriculum-pr-validation
+    description: >-
+      Authoritative Pull Request software validation gate (TypeScript strict-null,
+      ESLint, static migrations, shell-script governance, static P3 readiness,
+      PIAM governance tests, separation/unit/security tests, ephemeral PostgreSQL 17
+      migrations/RLS/acceptance/SCME tests, production builds, and Docker dry-runs).
+      Zero production deployment credentials and zero Secret Manager access.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/validation.cloudbuild.yaml
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      pullRequest:
+        branch: ^main$
+        commentControl: COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _TRIGGER_CONTEXT: pull_request
+      _VALIDATION_SCOPE: full
+    securityControls:
+      productionDeploymentPermitted: false
+      secretManagerAccessPermitted: false
+      artifactRegistryWritePermitted: false
+      externalContributorCommentGate: true
+
+  - name: curriculum-main-validation
+    description: >-
+      Authoritative main-branch post-merge software validation & build verification
+      trigger. Runs full software validation, ephemeral PostgreSQL 17 acceptance,
+      production bundle isolation checks, and Dockerfile dry-run builds without
+      performing any production deployment (deployments belong to Assignment 2).
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/validation.cloudbuild.yaml
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      push:
+        branch: ^main$
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _TRIGGER_CONTEXT: main_branch
+      _VALIDATION_SCOPE: full
+    securityControls:
+      productionDeploymentPermitted: false
+      secretManagerAccessPermitted: false
+      artifactRegistryWritePermitted: false
+
+  - name: curriculum-manual-validation
+    description: >-
+      Controlled manual software validation trigger supporting full or targeted
+      scope (_VALIDATION_SCOPE: full | software | postgres | curriculum-server |
+      curriculum-flow | unified-backend | curriculum-scme | piam) on any reviewed
+      branch or commit SHA without production deployment privileges.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/validation.cloudbuild.yaml
+    manualTrigger: true
+    sourceToBuild:
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+      repoType: GITHUB
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _TRIGGER_CONTEXT: manual
+      _VALIDATION_SCOPE: full
+    securityControls:
+      productionDeploymentPermitted: false
+      secretManagerAccessPermitted: false
+      artifactRegistryWritePermitted: false
+
+nonOverlappingExistingTriggers:
+  - file: deploy/cloud-build/shell-script-governance-triggers.yaml
+    triggers:
+      - shell-script-governance-pr-gate
+      - shell-script-governance-scheduled-audit
+      - shell-script-controlled-execution
+    relationship: >-
+      Retained intact for dedicated shell-script audit/controlled execution;
+      validation.cloudbuild.yaml runs the read-only governance baseline check
+      as part of general software validation without duplicating trigger names.
+  - scope: legacy-cloudrun-push-triggers-observed-in-gcp
+    triggers:
+      - cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw
+      - cloudrun-curriculum-flow-europe-west1-beresdowds-afk-Curricucdh
+      - cloudrun-curriculum-backend-europe-west1-beresdowds-afk-Currcyv
+      - cloudrun-curriculum-provisioning-agent-europe-west1-beresdowami
+    relationship: >-
+      Production deployment triggers are explicitly OUT OF SCOPE for Assignment 1
+      and deferred to Assignment 2. Do not modify or duplicate them here.

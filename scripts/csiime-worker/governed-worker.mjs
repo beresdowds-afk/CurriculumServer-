@@ -1052,7 +1052,7 @@ export function executeAndVerifyContractStep(contract, step, options = {}) {
       throw new Error(`Unsafe Cloud SQL instance name '${instanceName}'.`);
     }
     const desiredTier = String(cfg.tier || 'db-custom-2-7680').trim();
-    const desiredVersion = String(cfg.databaseVersion || 'POSTGRES_15').trim();
+    const desiredVersion = String(cfg.databaseVersion || 'POSTGRES_17').trim();
     if (!/^db-[a-z0-9-]+$/.test(desiredTier)) {
       throw new Error(`Unsafe Cloud SQL tier '${desiredTier}'.`);
     }

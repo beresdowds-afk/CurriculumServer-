@@ -165,7 +165,7 @@ function providers(overrides: Partial<TenantProvisioningProviders> = {}): Tenant
       providerResourceId: resource.providerResourceId,
       verifier: 'staging-provider-probe',
       checks: {
-        connected: true, postgresql16: true, runtimeNonOwner: true,
+        connected: true, postgresql17: true, runtimeNonOwner: true,
         runtimeNoSuperuser: true, runtimeNoBypassRls: true, rlsEnforced: true
       }
     }),
@@ -273,7 +273,7 @@ test('provider results, migration, and resource verification are required before
       providerResourceId: resource.providerResourceId,
       verifier: 'staging-provider-probe',
       checks: {
-        connected: true, postgresql16: true, runtimeNonOwner: true,
+        connected: true, postgresql17: true, runtimeNonOwner: true,
         runtimeNoSuperuser: true, runtimeNoBypassRls: true, rlsEnforced: false
       }
     })
@@ -289,7 +289,7 @@ test('verification must match the allocated database and confirm runtime storage
       providerResourceId: 'another-database',
       verifier: 'mock-verifier',
       checks: {
-        connected: true, postgresql16: true, runtimeNonOwner: true,
+        connected: true, postgresql17: true, runtimeNonOwner: true,
         runtimeNoSuperuser: true, runtimeNoBypassRls: true, rlsEnforced: true
       }
     })

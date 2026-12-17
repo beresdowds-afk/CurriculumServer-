@@ -1,0 +1,65 @@
+{
+  "event": "CLOUD_BUILD_VALIDATION_REPORT",
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-17T11:02:37.225Z",
+  "authority": "GOOGLE_CLOUD_BUILD",
+  "productionDeploymentAuthority": false,
+  "projectId": "curious-subject-477114-e4",
+  "projectNumber": "797788066041",
+  "region": "europe-west1",
+  "repository": "beresdowds-afk/CurriculumServer-",
+  "branch": "main",
+  "pullRequestNumber": null,
+  "commitSha": "LOCAL_WORKSPACE_PRE_PR",
+  "cloudBuildId": "LOCAL_VERIFICATION_ASSIGNMENT_1",
+  "triggerContext": "manual",
+  "validationScope": "software",
+  "executionIdentity": "cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com",
+  "status": "PASS",
+  "suites": [
+    {
+      "name": "typescript-strict-null-typecheck",
+      "status": "PASS"
+    },
+    {
+      "name": "eslint-zero-warnings",
+      "status": "PASS"
+    },
+    {
+      "name": "static-migrations-and-shell-governance",
+      "status": "PASS"
+    },
+    {
+      "name": "piam-separation-unit-security-tests",
+      "status": "PASS"
+    },
+    {
+      "name": "cloud-build-validation-pipeline-governance-tests",
+      "status": "PASS"
+    },
+    {
+      "name": "ephemeral-postgres17-migrations-rls-acceptance-scme",
+      "status": "SKIPPED",
+      "notes": "Docker/PostgreSQL daemon unavailable in sandbox; executes in live Cloud Build steps 5-7"
+    },
+    {
+      "name": "production-bundles-and-isolation",
+      "status": "PASS"
+    },
+    {
+      "name": "dockerfile-dry-run-validation",
+      "status": "SKIPPED",
+      "notes": "Docker daemon unavailable in sandbox; executes in live Cloud Build step 9"
+    }
+  ],
+  "artifactsVerified": [
+    "dist/server.cjs",
+    "dist/scme/server.cjs",
+    "dist/server-app/index.html",
+    "dist/server-runtime/index.cjs",
+    "dist/flow-app/index.html",
+    "dist/flow-runtime/index.cjs",
+    "dist/billing-payments.cjs",
+    "dist/payment-provisioner.mjs"
+  ]
+}

@@ -217,7 +217,7 @@ test('Objective 1.1: All supported governed worker adapters execute idempotently
         name: 'school1-pg',
         state: 'RUNNABLE',
         region: REGION,
-        databaseVersion: 'POSTGRES_15',
+        databaseVersion: 'POSTGRES_17',
         connectionName: `${PROJECT_ID}:${REGION}:school1-pg`,
         settings: { tier: 'db-custom-2-7680' }
       });
@@ -315,7 +315,7 @@ test('Objective 1.1: All supported governed worker adapters execute idempotently
   const steps: CsIimePlanStepSpec[] = [
     makeStep({ stepKey: 's-sa', resourceType: 'service_account', resourceIdentifier: 'school1-runner', expectedConfiguration: { displayName: 'School 1 Runner' } }),
     makeStep({ stepKey: 's-iam', resourceType: 'iam_binding', resourceIdentifier: 'school1-sql-client', expectedConfiguration: { scope: 'project', member: `serviceAccount:school1-runner@${PROJECT_ID}.iam.gserviceaccount.com`, role: 'roles/cloudsql.client' } }),
-    makeStep({ stepKey: 's-sql', resourceType: 'cloud_sql_instance', resourceIdentifier: 'school1-pg', expectedConfiguration: { tier: 'db-custom-2-7680', databaseVersion: 'POSTGRES_15' } }),
+    makeStep({ stepKey: 's-sql', resourceType: 'cloud_sql_instance', resourceIdentifier: 'school1-pg', expectedConfiguration: { tier: 'db-custom-2-7680', databaseVersion: 'POSTGRES_17' } }),
     makeStep({ stepKey: 's-db', resourceType: 'postgresql_database', resourceIdentifier: 'school1_app', expectedConfiguration: { instanceName: 'school1-pg' } }),
     makeStep({ stepKey: 's-schema', resourceType: 'postgresql_schema', resourceIdentifier: 'school1_schema', operation: 'migrate' }),
     makeStep({ stepKey: 's-gcs', resourceType: 'storage_bucket', resourceIdentifier: 'curriculum-school1-assets' }),
@@ -521,7 +521,7 @@ test('Objective 1.2: Governed worker fails closed on scope, project/region, broa
     name: 'school1-pg',
     state: 'RUNNABLE',
     region: 'us-central1',
-    databaseVersion: 'POSTGRES_15',
+    databaseVersion: 'POSTGRES_17',
     settings: { tier: 'db-custom-2-7680' }
   });
   assert.throws(
@@ -622,7 +622,7 @@ test('Objective 2.1: Cloud SQL telemetry measures real connections/CPU/memory/di
             name: 'curriculum-pg-prod',
             region: REGION,
             state: 'RUNNABLE',
-            databaseVersion: 'POSTGRES_15',
+            databaseVersion: 'POSTGRES_17',
             settings: {
               tier: 'db-custom-2-7680',
               dataDiskSizeGb: '100',

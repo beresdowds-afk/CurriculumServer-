@@ -830,7 +830,7 @@ test('WP6 all 7 engines persist durably to PostgreSQL across simulated process r
             activeContainerCount: 1
           },
           databaseAvailability: {
-            engine: 'postgresql-16',
+            engine: 'postgresql-17',
             status: 'online',
             connectionPoolUtilizationPercent: 10,
             activeConnections: 5,

@@ -256,7 +256,7 @@ export const CSIIME_14_CAPABILITY_SPECS: readonly CsIimeCapabilitySpec[] = [
     optionalFields: ['availabilityType', 'backupConfiguration', 'maxConnectionsFlag'],
     preconditions: [
       'Billing is active on project and sqladmin.googleapis.com is enabled',
-      'databaseVersion is POSTGRES_16 and region matches approved governance region (europe-west1)',
+      'databaseVersion is POSTGRES_17 and region matches approved governance region (europe-west1)',
       'max_connections aligns with CS-PROD-09 global connection budget'
     ],
     requiredGcpPermissions: ['cloudsql.instances.create', 'cloudsql.instances.get', 'cloudsql.instances.update'],

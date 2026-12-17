@@ -237,7 +237,7 @@ provision_postgresql_internals() {
   local runtime_password="$3"
   local control_plane_secret="$4"
 
-  log "Step A — Ensure PostgreSQL 16 extensions, core schemas, and non-owner runtime role"
+  log "Step A — Ensure PostgreSQL 17 extensions, core schemas, and non-owner runtime role"
 
   if [[ "$ACTION" != "apply" || "$VERIFY_ONLY" == "true" ]]; then
     echo "  [PLANNED] Ensure schemas: control_plane, production, curriculum_flow, central_curriculum, central_textbooks, public"
@@ -253,8 +253,8 @@ DECLARE
   server_major INT;
 BEGIN
   server_major := current_setting('server_version_num')::int / 10000;
-  IF server_major < 16 THEN
-    RAISE EXCEPTION 'PostgreSQL 16+ is required; found major version %', server_major;
+  IF server_major < 17 THEN
+    RAISE EXCEPTION 'PostgreSQL 17+ is required; found major version %', server_major;
   END IF;
 END \$\$;
 
@@ -274,7 +274,7 @@ BEGIN
   END IF;
 END \$\$;
 "
-    echo "  [APPLIED] PostgreSQL 16 version verified, pgcrypto + schemas ready, role '${RUNTIME_ROLE}' reconciled."
+    echo "  [APPLIED] PostgreSQL 17 version verified, pgcrypto + schemas ready, role '${RUNTIME_ROLE}' reconciled."
   fi
 
   log "Step B — Apply versioned migrations (001 through latest, including 014 Shared Services & 015 Central Curriculum/Textbooks/Instance QB)"
@@ -757,8 +757,8 @@ run_gcp_cloudsql_mode() {
 
   if [[ "$ACTION" == "apply" && "$VERIFY_ONLY" != "true" && "$AUTO_APPROVE" != "true" ]]; then
     echo
-    echo "This will provision/reconcile Cloud SQL PostgreSQL 16 (${CLOUD_SQL_INSTANCE}),"
-    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply migrations 001–082,"
+    echo "This will provision/reconcile Cloud SQL PostgreSQL 17 (${CLOUD_SQL_INSTANCE}),"
+    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply migrations 001–086,"
     echo "and verify restricted runtime role '${RUNTIME_ROLE}'."
     read -r -p "Type exactly 'APPLY POSTGRES PROVISIONING': " confirm
     [[ "$confirm" == "APPLY POSTGRES PROVISIONING" ]] || die "Confirmation failed."
@@ -774,14 +774,14 @@ run_gcp_cloudsql_mode() {
     fi
   done
 
-  log "Step 2 — Reconcile Cloud SQL PostgreSQL 16 instance (${CLOUD_SQL_INSTANCE})"
+  log "Step 2 — Reconcile Cloud SQL PostgreSQL 17 instance (${CLOUD_SQL_INSTANCE})"
   if gcloud sql instances describe "$CLOUD_SQL_INSTANCE" --project="$PROJECT_ID" >/dev/null 2>&1; then
     echo "  [PRESENT] Cloud SQL instance ${CLOUD_SQL_INSTANCE}"
   else
-    echo "  [MISSING] Cloud SQL instance ${CLOUD_SQL_INSTANCE} (POSTGRES_16, PITR enabled, ENCRYPTED_ONLY SSL)"
+    echo "  [MISSING] Cloud SQL instance ${CLOUD_SQL_INSTANCE} (POSTGRES_17, PITR enabled, ENCRYPTED_ONLY SSL)"
     run_cmd gcloud sql instances create "$CLOUD_SQL_INSTANCE" \
       --project="$PROJECT_ID" \
-      --database-version=POSTGRES_16 \
+      --database-version=POSTGRES_17 \
       --region="$REGION" \
       --tier="$CLOUD_SQL_TIER" \
       --edition="$CLOUD_SQL_EDITION" \

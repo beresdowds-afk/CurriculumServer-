@@ -190,7 +190,7 @@ export const ControlPlaneCockpit: React.FC<ControlPlaneCockpitProps> = ({
         tenantSlug: slug,
         type: 'db',
         name: `pg-shard-${slug}`,
-        image: 'postgres:16-alpine-rls',
+        image: 'postgres:17-alpine-rls',
         port: portCounter++,
         cpuPercent: Math.floor(Math.random() * 15) + 3,
         memoryMb: Math.floor(Math.random() * 320) + 310,

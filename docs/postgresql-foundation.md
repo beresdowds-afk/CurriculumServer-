@@ -22,7 +22,7 @@
 
 ### Implementation Status & Preserved Architectural Boundaries
 
-This policy statement defines the governing architecture; updating policy documentation does **not** by itself mean that every isolation model or provider orchestration path is operationally deployed in live infrastructure. Current code preserves full standard PostgreSQL 16+ portability through the existing Node.js `pg` (`PostgresRuntime`) driver and maintains the following mandatory boundaries:
+This policy statement defines the governing architecture; updating policy documentation does **not** by itself mean that every isolation model or provider orchestration path is operationally deployed in live infrastructure. Current code targets **PostgreSQL 17** with full standard PostgreSQL portability through the existing Node.js `pg` (`PostgresRuntime`) driver and maintains the following mandatory boundaries:
 
 1. **Standard PostgreSQL portability:** All database access uses standard `pg.Pool` (`server/db/postgres.ts`). The Supabase JavaScript client SDK (`@supabase/supabase-js`) is intentionally **not** used for server-side database access.
 2. **Central IAM remains authoritative:** Supabase Auth is **not** enabled or used to replace Curriculum Server Central IAM, platform administrator authorization, or tenant RBAC.
@@ -64,7 +64,7 @@ Provider selection **never** picks Cloud SQL merely because `GCP_PROJECT_ID` / `
 
 ## Database provider, TLS, and pooling settings
 
-PostgreSQL 16 or later is required for production. The `pgcrypto` extension is required for HMAC-verified database authorization contexts (`production.verified_authorization_context_kind()`, `production.current_invitation_token_hash()`).
+PostgreSQL 17 or later is required for production (live central Supabase PostgreSQL runs PostgreSQL 17; all migrations `001`–`086` and Cloud Build validation target `postgres:17-alpine`). The `pgcrypto` extension is required for HMAC-verified database authorization contexts (`production.verified_authorization_context_kind()`, `production.current_invitation_token_hash()`).
 
 ### Provider & pool mode configuration
 
@@ -176,14 +176,14 @@ Use strictly separated PostgreSQL identities:
 
 ## Local development and tests
 
-For disposable local PostgreSQL 16 verification:
+For disposable local PostgreSQL 17 verification:
 
 ```sh
 docker run --name curriculum-postgres-dev \
   -e POSTGRES_DB=curriculum_platform \
   -e POSTGRES_USER=curriculum_migrator \
   -e POSTGRES_PASSWORD='<local-only-secret>' \
-  -p 5432:5432 postgres:16
+  -p 5432:5432 postgres:17
 ```
 
 Run unit and static verification suites:
@@ -203,6 +203,6 @@ This repository does **not** automatically configure or assume Supabase plan quo
 - **Database disk size, IOPS/throughput limits, and auto-scaling policy**.
 - **Exact direct connection limit (`max_connections`) and Supavisor Transaction Pooler max client / default pool size limits** — required to reconcile `CSTAME_DB_MAX_CONNECTIONS`, `CSTAME_DB_RESERVED_HEADROOM`, and Cloud Run `maxScale * PG_POOL_MAX` (`unified-backend` + `curriculum-scme`).
 - **Daily backup retention duration** and whether the **Point-in-Time Recovery (PITR) add-on** is purchased and enabled (with exact WAL retention window matching RPO/RTO targets).
-- **Restore drill evidence** into a disposable staging Supabase project verifying migrations `001`–`081`, Forced RLS, HMAC authorization context, `anon`/`authenticated` zero-privilege isolation, and CS-SCME hydration.
+- **Restore drill evidence** into a disposable staging Supabase project running PostgreSQL 17 verifying migrations `001`–`086`, Forced RLS, HMAC authorization context, `anon`/`authenticated` zero-privilege isolation, and CS-SCME hydration. Logical dumps and restores (`pg_dump` / `pg_restore`) **must** use PostgreSQL 17+ client binaries to prevent version-mismatch dump failures.
 - **Network restrictions & TLS enforcement** (`Enforce SSL on incoming connections`) enabled in the Supabase Dashboard, plus Cloud NAT static egress IP allowlisting if IP restrictions are turned on.
 - **PostgREST Data API exposure** restricted/disabled in Supabase Dashboard (defense-in-depth alongside Migration `081` database-level `REVOKE ALL` and Forced RLS across all 9 internal schemas).

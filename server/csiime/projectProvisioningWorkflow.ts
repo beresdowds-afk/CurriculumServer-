@@ -889,7 +889,7 @@ export class CsIimeGovernedProjectProvisioningWorkflow {
             region,
             resourceIdentifier: request.cloudSql.instanceName,
             expectedConfiguration: {
-              databaseVersion: request.cloudSql.databaseVersion ?? 'POSTGRES_16',
+              databaseVersion: request.cloudSql.databaseVersion ?? 'POSTGRES_17',
               region,
               tier: request.cloudSql.tier,
               availabilityType: request.cloudSql.availabilityType ?? 'ZONAL'
@@ -1029,7 +1029,7 @@ export class CsIimeGovernedProjectProvisioningWorkflow {
             region,
             resourceIdentifier: request.cloudSql.instanceName,
             expectedConfiguration: {
-              databaseVersion: request.cloudSql.databaseVersion ?? 'POSTGRES_16',
+              databaseVersion: request.cloudSql.databaseVersion ?? 'POSTGRES_17',
               region,
               tier: request.cloudSql.tier
             },

@@ -36,7 +36,7 @@ Subsystem Declaration (WP-E)
 | 3 | `iam_configuration` | `BIND_IAM_ROLE` | High | **YES** | No | Max 3 (ETag RMW) | `POST :getIamPolicy` -> exact member+role, no `roles/owner`/`editor` |
 | 4 | `service_account_management` | `CREATE_SERVICE_ACCOUNT` | Medium | Policy-driven (No) | No | Max 3 exponential | `GET serviceAccounts/{email}` -> `disabled=false` & `uniqueId` |
 | 5 | `api_enablement` | `ENABLE_PROJECT_APIS` | Low | Policy-driven (No) | No | Max 3 exponential | `GET services/{api}` -> `state=ENABLED` for every API |
-| 6 | `cloud_sql_provisioning` | `CREATE_CLOUD_SQL_INSTANCE` | High | **YES** | No | Max 2 (no blind create) | `GET instances/{name}` -> `RUNNABLE`, `POSTGRES_16`, region & tier |
+| 6 | `cloud_sql_provisioning` | `CREATE_CLOUD_SQL_INSTANCE` | High | **YES** | No | Max 2 (no blind create) | `GET instances/{name}` -> `RUNNABLE`, `POSTGRES_17`, region & tier |
 | 7 | `database_bootstrap` | `CREATE_CLOUD_SQL_DATABASE` | Medium | Policy-driven (No) | No | Max 3 exponential | `GET databases/{db}` + CS-PROD-05 migration parity probe |
 | 8 | `storage_provisioning` | `PROVISION_STORAGE_BUCKET` | Medium | Policy-driven (No) | No | Max 3 exponential | `GET storage/v1/b/{bucket}` -> UBLA enabled & PAP `enforced` |
 | 9 | `networking_configuration` | `CONFIGURE_VPC_NETWORKING` | High | **YES** | No | Max 2 + LRO poll | `GET vpcaccess connectors/{name}` -> `READY`, network & `/28` CIDR |

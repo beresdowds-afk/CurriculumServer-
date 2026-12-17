@@ -40,7 +40,7 @@
     },
     {
       "path": "deploy/deploy-central-curriculum-textbook-databases.sh",
-      "sha256": "714b3cc4fdd072f641c1ee6a74a8b779986c3d72f0483e2c5cf324b8f861c634",
+      "sha256": "39bb5fd80d2ea850b3b96682c5eb6eb75ceaa9b2f0a48411c7113a849c67754f",
       "baselineSha256": null,
       "category": "CENTRAL_CURRICULUM_TEXTBOOK_DATABASE",
       "risk": "CRITICAL",
@@ -78,7 +78,7 @@
     },
     {
       "path": "deploy/provision-postgresql-databases.sh",
-      "sha256": "c8a2e566057ad6fd8490181ea6c1e7175e087188175c327f9975fb9f40beda01",
+      "sha256": "a245228d4bfc8cc9b5d4040c554c127300d70efc47cce4b31ea93d11edf702e1",
       "baselineSha256": null,
       "category": "DATABASE_INFRASTRUCTURE_AND_MIGRATION",
       "risk": "CRITICAL",

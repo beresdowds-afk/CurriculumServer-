@@ -2004,7 +2004,7 @@ export class GcpCloudSqlInstanceResourceAdapter implements CsIimeGcpResourceAdap
       const projectId = assertSafeProjectId(input.projectId);
       const instanceName = assertSafeSqlIdentifier(input.resourceIdentifier, 'instance');
       const cfg = input.expectedConfiguration;
-      const databaseVersion = String(cfg.databaseVersion || 'POSTGRES_16');
+      const databaseVersion = String(cfg.databaseVersion || 'POSTGRES_17');
       const region = String(cfg.region || input.region || 'europe-west1');
       const tier = String((cfg.settings as Record<string, unknown> | undefined)?.tier || cfg.tier || 'db-custom-2-7680');
       const settings = {
