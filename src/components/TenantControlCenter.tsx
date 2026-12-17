@@ -1060,7 +1060,7 @@ const TenantInspectorView: React.FC<TenantInspectorViewProps> = ({
                 <Database className="w-4 h-4 text-emerald-400" />
               </div>
               <p className="text-base font-mono font-bold text-slate-100">db_{tenant.id.replace(/[^a-zA-Z0-9_]/g, '_')}</p>
-              <p className="text-[11px] text-slate-400">Isolated PostgreSQL 16 • 48 Tables</p>
+              <p className="text-[11px] text-slate-400">Isolated PostgreSQL 17 • 48 Tables</p>
             </div>
 
             <div className="p-5 bg-slate-900 border border-slate-800 rounded-2xl space-y-2">

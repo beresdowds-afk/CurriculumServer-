@@ -182,6 +182,7 @@ steps:
         server/security/*.test.ts \
         server/sharedServices/*.test.ts \
         server/verification/*.test.ts \
+        server/tenantDatabaseProvisioner.test.ts \
         server/tenantTokenService.test.ts \
         server/schoolProvisioning.test.ts
 

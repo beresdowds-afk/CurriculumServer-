@@ -82,14 +82,21 @@ steps:
         echo "ERROR: Unexpected active SA '${ACTIVE_SA}' (expected reused '${CB_DEPLOYER_SA}')." >&2
         exit 1
       fi
-      if [[ "${CB_DRY_RUN}" != "true" && ( -n "${CB_PR_NUMBER}" || "${CB_BRANCH_NAME}" != "main" ) ]]; then
-        echo "ERROR: Live PostgreSQL provisioning is strictly restricted to protected main branch with zero PR access." >&2
+      if [[ -n "${CB_PR_NUMBER}" ]]; then
+        echo "ERROR: Pull-request builds are unconditionally prohibited from PostgreSQL provisioning (even in dry-run) to protect Secret Manager access." >&2
+        exit 1
+      fi
+      if [[ "${CB_DRY_RUN}" != "true" && "${CB_BRANCH_NAME}" != "main" ]]; then
+        echo "ERROR: Live PostgreSQL provisioning is strictly restricted to protected main branch." >&2
         exit 1
       fi
       printf '%s\n' "${ACTIVE_SA}" > "${OUT}/active-sa.txt"
 
   - id: validate-script-static-migrations-and-boundary
     name: node:22-bookworm-slim
+    volumes:
+      - name: node-runtime
+        path: /opt/node
     secretEnv: ['MIGRATION_DATABASE_URL', 'CONTROL_PLANE_SECRET']
     env:
       - 'CB_PROVISION_MODE=$_PROVISION_MODE'
@@ -104,6 +111,12 @@ steps:
       #!/usr/bin/env bash
       set -euo pipefail
 
+      # Export pinned Node.js 22 runtime (node, npm, npx + npm modules) into shared volume
+      # so Step 3 (gcr.io/google.com/cloudsdktool/cloud-sdk) can execute deploy/provision-postgresql-databases.sh
+      mkdir -p /opt/node/bin /opt/node/lib
+      cp -a /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /opt/node/bin/
+      cp -a /usr/local/lib/node_modules /opt/node/lib/
+
       export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-pg-provision/active-sa.txt)"
 
       test -f package-lock.json
@@ -115,6 +128,7 @@ steps:
       # Static provisioning script syntax, governance baseline, migration inventory & no-Firestore boundary
       test -f deploy/provision-postgresql-databases.sh
       bash -n deploy/provision-postgresql-databases.sh
+      bash -n deploy/deploy-central-curriculum-textbook-databases.sh
       bash scripts/governance/shell-script-governance.sh check --baseline scripts/governance/reviewed-script-baseline.json
       npm run test:migrations:static > /workspace/artifacts/cloudbuild-pg-provision/static-migrations.json
       npx tsx --test server/security/centralFirebaseArchitecture.test.ts
@@ -177,6 +191,7 @@ steps:
       npm run test:postgres:acceptance
       npx tsx --test \
         server/p3SecurityIntegrity.test.ts \
+        server/tenantDatabaseProvisioner.test.ts \
         server/csiime/*.test.ts \
         server/curriculum/*.test.ts \
         server/textbooks/*.test.ts \
@@ -199,6 +214,9 @@ steps:
   # ----------------------------------------------------------------------------
   - id: execute-governed-target-postgresql-provisioning
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    volumes:
+      - name: node-runtime
+        path: /opt/node
     secretEnv: ['MIGRATION_DATABASE_URL', 'CONTROL_PLANE_SECRET', 'RUNTIME_DATABASE_URL']
     env:
       - 'PROJECT_ID=$_PROJECT_ID'
@@ -214,6 +232,12 @@ steps:
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
+
+      export PATH="/opt/node/bin:${PATH}"
+      if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then
+        echo "ERROR: Pinned Node.js 22 runtime (node/npm/npx) required for deploy/provision-postgresql-databases.sh." >&2
+        exit 1
+      fi
 
       # Never echo MIGRATION_DATABASE_URL, RUNTIME_DATABASE_URL, or CONTROL_PLANE_SECRET!
       ACTION_FLAG="--dry-run"

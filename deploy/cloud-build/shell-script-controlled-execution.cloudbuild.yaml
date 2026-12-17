@@ -123,9 +123,14 @@ steps:
         }
 
         // 4. Forbidden & canonical execution identity verification
-        const shortSa = execIdentity.toLowerCase().split('@')[0];
-        if (['vertex-express', 'cs-frontend-runtime', 'cf-frontend-runtime', 'backend-runtime'].some((p) => shortSa.startsWith(p))) {
-          fail('FORBIDDEN_EXECUTION_IDENTITY', `Forbidden runtime SA '${execIdentity}' cannot execute repository shell scripts.`);
+        const normalizedExecIdentity = execIdentity.toLowerCase();
+        const shortSa = normalizedExecIdentity.split('@')[0];
+        if (
+          ['vertex-express', 'cs-frontend-runtime', 'cf-frontend-runtime', 'backend-runtime', 'scme-runtime', 'ais-gemini-key-896645ef4fc7445'].some((p) => shortSa.startsWith(p)) ||
+          normalizedExecIdentity.endsWith('@cloudbuild.gserviceaccount.com') ||
+          normalizedExecIdentity.endsWith('-compute@developer.gserviceaccount.com')
+        ) {
+          fail('FORBIDDEN_EXECUTION_IDENTITY', `Forbidden runtime or default SA '${execIdentity}' cannot execute repository shell scripts.`);
         }
         if (shortSa !== record.executionIdentity.toLowerCase()) {
           fail('UNAUTHORIZED_EXECUTION_IDENTITY', `Execution identity '${execIdentity}' does not match policy identity '${record.executionIdentity}'.`);

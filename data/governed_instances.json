@@ -40,7 +40,7 @@
         "activeContainerCount": 2
       },
       "databaseAvailability": {
-        "engine": "PostgreSQL 16 LTS",
+        "engine": "PostgreSQL 17 LTS",
         "status": "online",
         "connectionPoolUtilizationPercent": 24,
         "activeConnections": 24,
@@ -1562,7 +1562,7 @@
         "activeContainerCount": 1
       },
       "databaseAvailability": {
-        "engine": "PostgreSQL 16 LTS (Schema Isolated)",
+        "engine": "PostgreSQL 17 LTS (Schema Isolated)",
         "status": "online",
         "connectionPoolUtilizationPercent": 18,
         "activeConnections": 9,

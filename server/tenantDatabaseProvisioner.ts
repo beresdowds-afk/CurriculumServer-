@@ -647,9 +647,10 @@ export class PostgresProvisioningRepository implements ProvisioningRepository {
            (tenant_id, application_instance_id, operation_id, database_strategy, engine,
             host, port, database_name, schema_name, runtime_role_name,
             secret_manager_reference, lifecycle_state, resource_evidence)
-         VALUES ($1, $2, $3, $4, 'PostgreSQL 16', $5, $6, $7, $8, $9, $10, 'provisioning', $11::jsonb)
+         VALUES ($1, $2, $3, $4, 'PostgreSQL 17', $5, $6, $7, $8, $9, $10, 'provisioning', $11::jsonb)
          ON CONFLICT (tenant_id, application_instance_id) DO UPDATE SET
            operation_id = EXCLUDED.operation_id, database_strategy = EXCLUDED.database_strategy,
+           engine = EXCLUDED.engine,
            host = EXCLUDED.host, port = EXCLUDED.port, database_name = EXCLUDED.database_name,
            schema_name = EXCLUDED.schema_name, runtime_role_name = EXCLUDED.runtime_role_name,
            secret_manager_reference = EXCLUDED.secret_manager_reference,

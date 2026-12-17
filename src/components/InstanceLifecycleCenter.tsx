@@ -525,7 +525,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
                   <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
                     <span className="text-[10px] uppercase font-bold text-slate-500">Database Schema</span>
                     <p className="text-xl font-black text-sky-400 font-mono">{currentInstance.versionManifest.databaseSchemaVersion}</p>
-                    <span className="text-[10px] text-slate-400 block">PostgreSQL 16 LTS DDL</span>
+                    <span className="text-[10px] text-slate-400 block">PostgreSQL 17 LTS DDL</span>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
@@ -696,7 +696,7 @@ export const InstanceLifecycleCenter: React.FC<InstanceLifecycleCenterProps> = (
                       Pool: {telemetry.databaseAvailability.connectionPoolUtilizationPercent}% • Active: {telemetry.databaseAvailability.activeConnections}
                     </p>
                   </div>
-                  <span className="text-[10px] text-emerald-400 font-mono block">Status: ONLINE (PostgreSQL 16)</span>
+                  <span className="text-[10px] text-emerald-400 font-mono block">Status: ONLINE (PostgreSQL 17)</span>
                 </div>
 
                 {/* Storage */}

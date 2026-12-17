@@ -903,11 +903,11 @@ test('Option A Deployment Artifacts: Dockerfile, Cloud Run manifest, CI/CD workf
   assert.doesNotMatch(manifest, /AUDIT_SIGNING_KMS_KEY_VERSION/);
   assert.doesNotMatch(manifest, /AUDIT_CHAIN_SECRET/);
 
-  // Workflow enforces internal ingress, keyless WIF, PG 16 test job, and canonical registry
+  // Workflow enforces internal ingress, keyless WIF, PG 17 test job, and canonical registry
   assert.match(workflow, /--ingress=internal/);
   assert.match(workflow, /--no-allow-unauthenticated/);
   assert.match(workflow, /curriculum-registry\/curriculum-scme/);
-  assert.match(workflow, /postgres:16-alpine/);
+  assert.match(workflow, /postgres:17-alpine/);
   assert.equal(workflow.includes('\t'), false);
 
   // Artifact Registry discrepancy reconciled everywhere (zero remaining curriculum-images)

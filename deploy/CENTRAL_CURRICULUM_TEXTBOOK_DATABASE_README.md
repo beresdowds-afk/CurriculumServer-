@@ -24,7 +24,7 @@ Curriculum Server separates authoritative central services from school-instance-
 
 ## 3. Prerequisites
 
-- PostgreSQL 16+ (`pgcrypto` extension enabled)
+- PostgreSQL 17+ (`pgcrypto` extension enabled)
 - Node.js 20+ with repository dependencies installed (`npm install`)
 - For `--mode=cloudsql`: `cloud-sql-proxy` v2 installed and IAM `roles/cloudsql.client` authorized
 - Strong `CONTROL_PLANE_SECRET` (32+ characters, non-placeholder)

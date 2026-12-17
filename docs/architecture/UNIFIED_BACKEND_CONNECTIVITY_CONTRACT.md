@@ -81,7 +81,7 @@ Curriculum Server, Curriculum Flow, and all authorized school instances operate 
 | **Firestore** | **Not required; expressly excluded — must not be provisioned, enabled, or added as an SDK dependency** |
 | **WIF (Workload Identity Federation)** | Keyless GitHub Actions authentication for approved GCP workflows (PostgreSQL provisioning workflow remains PostgreSQL-only) |
 
-- **PostgreSQL Relational Authority**: PostgreSQL 16 LTS is the sole authoritative relational system of record. Firebase must never replace PostgreSQL or become a competing relational persistence layer.
+- **PostgreSQL Relational Authority**: PostgreSQL 17 LTS is the sole authoritative relational system of record. Firebase must never replace PostgreSQL or become a competing relational persistence layer.
 - **Single Central Firebase Authentication & Storage Boundary**: All authorized school instances share the one centrally governed Firebase Authentication environment and one centrally governed Firebase Storage service. Automatic per-school Firebase projects, per-school Firebase Authentication environments, or per-school Firebase Storage infrastructure are strictly prohibited.
 - **Firestore Expressly Excluded**: Do not create Firestore databases, add Firestore SDK dependencies, or add Firestore provisioning to GitHub Actions, WIF workflows, shell scripts, Terraform, deployment manifests, or GCP orchestration, and do not silently enable Firestore as a side effect of Firebase Auth or Storage setup.
 - **Preserved Phase 1–7 Records**: Customer organizations, school instances, student profiles, attendance ledgers, IIAPE profiles, registry catalogs, and audit chains remain intact in PostgreSQL.
@@ -287,7 +287,7 @@ The test suite in `server/unifiedConnectivityTests.ts` and static governance che
 | **ID-01** | Shared Identity | Role Boundary Enforcement | School Principal token rejected for Control Plane |
 | **ID-02** | Shared Identity | Cryptographic Tamper Protection | Tampered signature rejected immediately |
 | **TI-01** | Tenant Isolation | Strict Cross-Tenant Rejection | Tenant A token accessing Tenant B blocked & audited |
-| **DB-01** | Deployment & DB | PostgreSQL Relational Authority | PostgreSQL 16 LTS provider verified as authoritative relational store |
+| **DB-01** | Deployment & DB | PostgreSQL Relational Authority | PostgreSQL 17 LTS provider verified as authoritative relational store |
 | **DB-02** | Deployment & DB | Customer Storage Portability | Private Drive, GCS, and Hybrid rules operational |
 | **FB-AUTH-01** | Shared Identity | Central Firebase Authentication Governance | Single central Firebase Auth environment verified; zero per-school Auth provisioning; truthfully reports `not_implemented` until live integration exists |
 | **FB-STOR-01** | Deployment & DB | Central Firebase Storage Tenant Boundary | Central Firebase Storage boundary & tenant-aware access rules verified; truthfully reports `not_implemented` until live integration exists |

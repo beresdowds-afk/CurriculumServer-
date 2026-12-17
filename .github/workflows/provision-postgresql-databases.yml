@@ -83,14 +83,14 @@ env:
 
 jobs:
   verify-postgresql-provisioning:
-    name: Verify PostgreSQL 16 provisioning, migrations (001-082) & acceptance tests (GCP-independent)
+    name: Verify PostgreSQL 17 provisioning, migrations (001-082) & acceptance tests (GCP-independent)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_DB: curriculum_platform
           POSTGRES_USER: postgres
@@ -124,7 +124,7 @@ jobs:
           npm run test:migrations:static | tee artifacts/pg-provision/static-migrations.json
           npx tsx --test server/security/centralFirebaseArchitecture.test.ts | tee artifacts/pg-provision/no-firestore-boundary.log
 
-      - name: Run provisioning script & checksum verification against ephemeral PostgreSQL 16
+      - name: Run provisioning script & checksum verification against ephemeral PostgreSQL 17
         env:
           MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/curriculum_platform?sslmode=disable
           TEST_DATABASE_URL: postgres://curriculum_runtime:ci-runtime-password-32-characters@localhost:5432/curriculum_platform?sslmode=disable
@@ -280,7 +280,7 @@ jobs:
           fi
           echo "Verified keyless WIF identity: ${ACTIVE_ACCOUNT}"
 
-      - name: Provision GCP Cloud SQL PostgreSQL 16 & run migrations (001-082)
+      - name: Provision GCP Cloud SQL PostgreSQL 17 & run migrations (001-082)
         if: steps.resolve_connection_mode.outputs.resolved_mode == 'gcp-cloudsql'
         shell: bash
         env:
@@ -316,7 +316,7 @@ jobs:
         run: |
           {
             echo "### PostgreSQL Validation & Provisioning Status"
-            echo "- **Ephemeral PostgreSQL 16 Software Validation (migrations 001-082, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
+            echo "- **Ephemeral PostgreSQL 17 Software Validation (migrations 001-082, RLS, acceptance)**: \`${VERIFY_RESULT}\`"
             if [[ "${VERIFY_RESULT}" != "success" ]]; then
               echo "- **Live Infrastructure Provisioning**: \`NOT_EXECUTED (blocked by ephemeral PostgreSQL validation: ${VERIFY_RESULT})\`"
             elif [[ "${PROVISION_RESULT}" == "skipped" ]]; then

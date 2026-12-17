@@ -159,7 +159,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                 </li>
                 <li>
                   <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
-                    PostgreSQL 16 LTS
+                    PostgreSQL 17 LTS
                   </a>
                 </li>
                 <li>

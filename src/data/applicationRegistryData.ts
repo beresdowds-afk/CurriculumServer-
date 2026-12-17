@@ -75,10 +75,10 @@ export const INITIAL_REGISTERED_APPLICATIONS: RegisteredApplication[] = [
     version: '3.1.0',
     containerImageRef: 'gcr.io/curriculum-server/cbt-sovereign-engine:v3.1.0',
     supportedDeploymentTargets: ['cloud_run', 'kubernetes', 'bare_metal_edge'],
-    requiredRuntimeDependencies: ['Node.js 20 LTS', 'PostgreSQL 16+', 'WebSockets (Realtime Exam Sync)'],
+    requiredRuntimeDependencies: ['Node.js 20 LTS', 'PostgreSQL 17+', 'WebSockets (Realtime Exam Sync)'],
     databaseRequirements: {
       engine: 'postgresql',
-      minVersion: '16.0',
+      minVersion: '17.0',
       requiresIsolatedSchema: true
     },
     storageRequirements: {

@@ -9,7 +9,7 @@ export interface DatabaseInstanceRecord {
   tenantId: string;
   schoolName: string;
   strategy: DatabaseIsolationStrategy;
-  engine: 'PostgreSQL 16 LTS' | 'PostgreSQL 15 LTS';
+  engine: 'PostgreSQL 17 LTS' | 'PostgreSQL 16 LTS' | 'PostgreSQL 15 LTS';
   host: string;
   port: number;
   databaseName: string;

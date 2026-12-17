@@ -6,7 +6,7 @@
 #
 # DEPLOYMENT INPUT REQUIRED BEFORE LIVE APPLY:
 # Replace `REPLACE_WITH_IMMUTABLE_DIGEST` with the real Artifact Registry SHA-256 digest produced
-# by `.github/workflows/deploy-curriculum-scme.yml` in `curriculum-registry/curriculum-scme`.
+# by `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` in `curriculum-registry/curriculum-scme`.
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:

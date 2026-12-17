@@ -547,6 +547,23 @@ test('assertDatabaseProvisioningBoundary supports all 3 PostgreSQL modes and blo
   assert.ok(supabaseBlocked.violations.some((v) => v.includes('PIAM_APPROVAL_REQUIRED')));
   assert.ok(supabaseBlocked.violations.some((v) => v.includes('MIGRATION_DATABASE_URL_MISSING')));
 
+  // Pull-request triggers are unconditionally rejected even in dry-run (protects Secret Manager mounts)
+  const prDryRunBlocked = assertDatabaseProvisioningBoundary({
+    mode: 'supabase-postgres',
+    dryRun: true,
+    confirmGcpInfrastructure: false,
+    piamApprovalRef: 'UNSET',
+    executionIdentity: CANONICAL_DEPLOYER_SA,
+    triggerContext: 'pull_request',
+    branchName: CANONICAL_BRANCH,
+    commitSha: VALID_COMMIT_SHA,
+    prNumber: '128',
+    hasMigrationDatabaseUrl: false,
+    hasControlPlaneSecret: false
+  });
+  assert.equal(prDryRunBlocked.allowed, false);
+  assert.ok(prDryRunBlocked.violations.some((v) => v.includes('PR_DB_PROVISIONING_FORBIDDEN')));
+
   // Live direct-postgres succeeds when all controls are satisfied
   const directOk = assertDatabaseProvisioningBoundary({
     mode: 'direct-postgres',
@@ -561,6 +578,25 @@ test('assertDatabaseProvisioningBoundary supports all 3 PostgreSQL modes and blo
     hasControlPlaneSecret: true
   });
   assert.equal(directOk.allowed, true, `Unexpected violations: ${directOk.violations.join('; ')}`);
+});
+
+test('Stage 4 hardening: PostgreSQL provisioning pipeline hands off Node.js/npm/npx to Step 3, blocks PRs unconditionally, and shell-script controlled execution blocks scme-runtime & default SAs', () => {
+  const pgPipeline = readRepoFile('deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml');
+  assert.ok(pgPipeline.includes('name: node-runtime'), 'PostgreSQL provisioning pipeline must mount shared node-runtime volume');
+  assert.ok(pgPipeline.includes('/opt/node/bin'), 'Step 3 cloud-sdk must receive pinned Node.js/npm/npx binaries via /opt/node/bin');
+  assert.ok(pgPipeline.includes('bash -n deploy/deploy-central-curriculum-textbook-databases.sh'));
+  assert.ok(pgPipeline.includes('server/tenantDatabaseProvisioner.test.ts'));
+  assert.ok(pgPipeline.includes('if [[ -n "${CB_PR_NUMBER}" ]]; then'), 'Step 1 must block PRs unconditionally even in dry-run');
+
+  const shellControlled = readRepoFile('deploy/cloud-build/shell-script-controlled-execution.cloudbuild.yaml');
+  for (const forbidden of [
+    'scme-runtime',
+    'ais-gemini-key-896645ef4fc7445',
+    '@cloudbuild.gserviceaccount.com',
+    '-compute@developer.gserviceaccount.com'
+  ]) {
+    assert.ok(shellControlled.includes(forbidden), `shell-script-controlled-execution.cloudbuild.yaml must block '${forbidden}'`);
+  }
 });
 
 test('emit-privileged-audit CLI writes sanitized JSON audit record with zero secret leakage', () => {

@@ -332,10 +332,12 @@ export function assertDatabaseProvisioningBoundary(input: DatabaseProvisioningBo
     violations.push(`UNEXPECTED_DB_PROVISIONING_SA: Expected reused '${CANONICAL_DEPLOYER_SA}', got '${input.executionIdentity || '<unset>'}'.`);
   }
 
+  // Unconditionally block pull requests even in dry-run (protects Secret Manager mounts in Tier B)
+  if (prNumber !== '' || triggerContext === 'pull_request' || triggerContext === 'pr') {
+    violations.push('PR_DB_PROVISIONING_FORBIDDEN: Pull requests may NEVER invoke PostgreSQL provisioning pipelines (even in dry-run).');
+  }
+
   if (!input.dryRun) {
-    if (prNumber !== '' || triggerContext === 'pull_request' || triggerContext === 'pr') {
-      violations.push('PR_LIVE_DB_APPLY_FORBIDDEN: Pull requests may NEVER execute live database provisioning.');
-    }
     if ((input.branchName || '').trim() !== CANONICAL_BRANCH) {
       violations.push(`UNTRUSTED_DB_APPLY_BRANCH: Live PostgreSQL apply requires '${CANONICAL_BRANCH}' branch.`);
     }

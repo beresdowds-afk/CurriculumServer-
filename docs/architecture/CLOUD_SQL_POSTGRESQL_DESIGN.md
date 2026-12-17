@@ -4,7 +4,7 @@
 
 ## 1. Database Specifications
 - **Database Name**: `curriculum_platform`
-- **Database Engine**: PostgreSQL 16+ (Standard PostgreSQL logical schema; Google Cloud SQL for PostgreSQL applies only when Cloud SQL is selected for an approved standalone or dedicated deployment)
+- **Database Engine**: PostgreSQL 17+ (Standard PostgreSQL logical schema; Google Cloud SQL for PostgreSQL applies only when Cloud SQL is selected for an approved standalone or dedicated deployment)
 - **Schemas**:
   - `control_plane`: Stores SaaS platform metadata, customers, organisations, instances, application registry, feature registry, IIAPE profiles, provisioning jobs, domain records, and PIAM audit trails.
   - `curriculum_flow`: Stores institutional operational data (students, teachers, classes, subjects, assessment records, attendance logs, bursary invoices).

@@ -411,3 +411,28 @@ test('reissued contracts retain idempotency without ignoring changes to approved
   assert.equal(repository.requestHashes[0], repository.requestHashes[1]);
   assert.notEqual(repository.requestHashes[1], repository.requestHashes[2]);
 });
+
+test('PostgresProvisioningRepository records PostgreSQL 17 metadata backed by additive migration 087', async () => {
+  const { readFileSync } = await import('node:fs');
+  const path = await import('node:path');
+  const provisionerSource = readFileSync(
+    path.join(process.cwd(), 'server', 'tenantDatabaseProvisioner.ts'),
+    'utf8'
+  );
+  assert.match(provisionerSource, /'PostgreSQL 17'/);
+  assert.doesNotMatch(provisionerSource, /'PostgreSQL 16'/);
+
+  const migration087 = readFileSync(
+    path.join(
+      process.cwd(),
+      'src',
+      'db',
+      'migrations',
+      '087_tenant_database_resources_postgresql17_engine.sql'
+    ),
+    'utf8'
+  );
+  assert.match(migration087, /production\.tenant_database_resources/);
+  assert.match(migration087, /CHECK \(engine IN \('PostgreSQL 16', 'PostgreSQL 17'\)\)/);
+});
+

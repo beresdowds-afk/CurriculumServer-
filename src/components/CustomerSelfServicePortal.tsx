@@ -1080,7 +1080,7 @@ export const CustomerSelfServicePortal: React.FC<CustomerSelfServicePortalProps>
 
               <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
                 <span className="text-[10px] uppercase font-bold text-slate-500">Database Engine</span>
-                <p className="text-base font-bold text-sky-400 font-mono">PostgreSQL 16 LTS</p>
+                <p className="text-base font-bold text-sky-400 font-mono">PostgreSQL 17 LTS</p>
                 <span className="text-[10px] text-slate-400 block">Schema Isolated Shard</span>
               </div>
 

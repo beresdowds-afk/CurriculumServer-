@@ -201,7 +201,7 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
       applicationComponents: ['Curriculum Core API', 'Custom LMS Shard', 'Parent Gateway'],
       existingSystems: ['Legacy SMS'],
       apiRequirements: { restEnabled: true, graphqlEnabled: true, webhooksEnabled: apiWebhooksEnabled, rateLimitTier: 'high_throughput' as const },
-      databaseRequirements: { isolation: databaseStrategy, engine: 'PostgreSQL 16 LTS' as const, cmekRequired: cmekEnabled, pointInTimeRecovery: true },
+      databaseRequirements: { isolation: databaseStrategy, engine: 'PostgreSQL 17 LTS' as const, cmekRequired: cmekEnabled, pointInTimeRecovery: true },
       authenticationRequirements: { authProvider: 'sovereign_jwt' as const, mfaEnforced: true },
       storageRequirements: { strategy: storageStrategy, primaryProvider: storageProvider, retentionDays: 2555, encryptionAtRest: true },
       networkingRequirements: { vpcPeering: true, staticEgressIp: true, cloudArmourDDoS: true },
@@ -960,14 +960,14 @@ export const UniversalCustomerOnboardingWizard: React.FC<UniversalCustomerOnboar
           {stage === 6 && (
             <div className="space-y-4">
               <p className="text-xs text-slate-400">
-                Phase 7 Architecture Compliance: PostgreSQL 16 LTS relational authority and customer-selectable portable storage.
+                Phase 7 Architecture Compliance: PostgreSQL 17 LTS relational authority and customer-selectable portable storage.
               </p>
 
               <div className="space-y-3">
                 <label className="block text-xs font-semibold text-slate-300">Database Sharding & Isolation Strategy</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {[
-                    { id: 'shared_schema_isolated', label: 'Shared Cluster (RLS)', desc: 'PostgreSQL 16 with schema namespace & Row-Level Security' },
+                    { id: 'shared_schema_isolated', label: 'Shared Cluster (RLS)', desc: 'PostgreSQL 17 with schema namespace & Row-Level Security' },
                     { id: 'dedicated_database', label: 'Dedicated Database Shard', desc: 'Isolated PostgreSQL database instance on private VPC' },
                     { id: 'dedicated_customer_gcp_project', label: 'Customer GCP Cloud SQL', desc: 'Hardware-isolated project database with CMEK encryption' }
                   ].map(db => (

@@ -99,6 +99,14 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
       );
     }
 
+    // Pre-deploy runtime SA fail-fast guard & zero standalone school infrastructure provisioning
+    assert.match(nonComment, /BEFORE_SA="\$\(cat "\$\{OUT\}\/before-runtime-sa\.txt"\)"/, `${serviceName} must verify existing runtime SA before deploy`);
+    assert.doesNotMatch(
+      nonComment,
+      /gcloud\s+(projects\s+create|sql\s+instances\s+create|billing\s+projects\s+link|iam\s+service-accounts\s+create)|governed-worker\.mjs/,
+      `${serviceName} deployment pipeline must not invoke standalone school infrastructure provisioning`
+    );
+
     // Service-specific safeguards
     if (serviceName === 'curriculum-server' || serviceName === 'curriculum-flow') {
       assert.match(nonComment, /domain-mappings list/, `${serviceName} must verify domain mappings untouched`);
@@ -106,12 +114,14 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
       assert.match(nonComment, /npm run test:separation/);
     } else if (serviceName === 'unified-backend') {
       assert.match(nonComment, /npm run test:migrations:static/);
+      assert.match(nonComment, /server\/tenantDatabaseProvisioner\.test\.ts/);
       assert.match(nonComment, /\/healthz/);
       assert.match(nonComment, /\/api\/health/);
       assert.match(nonComment, /"mode":"api_only"/);
     } else if (serviceName === 'curriculum-scme') {
       assert.match(nonComment, /postgres:17-alpine/, 'SCME deploy must validate durable outbox on PostgreSQL 17');
       assert.match(nonComment, /npm run test:scme/);
+      assert.match(nonComment, /BEFORE_INGRESS="\$\(cat "\$\{OUT\}\/before-ingress\.txt"\)"/);
       assert.match(nonComment, /--ingress=internal/);
       assert.match(nonComment, /--no-allow-unauthenticated/);
       assert.match(nonComment, /get-iam-policy/);
@@ -485,4 +495,6 @@ test('Assignment 2 retains all four original GitHub deployment workflows intact 
   assert.match(rootCloudBuild, /curriculum-scme\)/);
   assert.match(rootCloudBuild, /--ingress=internal/);
   assert.match(rootCloudBuild, /--no-allow-unauthenticated/);
+  assert.match(rootCloudBuild, /get-iam-policy/);
+  assert.match(rootCloudBuild, /allUsers\|allAuthenticatedUsers/);
 });

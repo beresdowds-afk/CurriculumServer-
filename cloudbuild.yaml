@@ -31,7 +31,7 @@
 # - Resolves and deploys strictly by verified `@sha256:...` digest.
 # - Mutable floating "latest" tags are strictly prohibited and never created or deployed.
 # - Enforces canonical least-privilege runtime identities (`cs-frontend-runtime`,
-#   `cf-frontend-runtime`, `backend-runtime`) and rejects legacy `vertex-express` or
+#   `cf-frontend-runtime`, `backend-runtime`, `scme-runtime`) and rejects legacy `vertex-express` or
 #   `curriculum-ci-deployer`.
 # - Records source commit, Cloud Build ID (`$BUILD_ID`), application identity, image digest,
 #   and deployed Cloud Run revision for every deployment.
@@ -465,6 +465,11 @@ steps:
           SCME_INGRESS="$(gcloud run services describe "${_SCME_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(metadata.annotations["run.googleapis.com/ingress"])')"
           if [[ "${SCME_IMG}" != "${SCME_DIGEST}" || "${SCME_SA}" != "${_SCME_RUNTIME_SA}" || "${SCME_INGRESS}" != "internal" ]]; then
             echo "ERROR: curriculum-scme verification failed (img=${SCME_IMG}, sa=${SCME_SA}, ingress=${SCME_INGRESS})."
+            exit 1
+          fi
+          SCME_IAM_JSON="$(gcloud run services get-iam-policy "${_SCME_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format=json)"
+          if echo "${SCME_IAM_JSON}" | grep -Eiq '"(allUsers|allAuthenticatedUsers)"'; then
+            echo "ERROR: curriculum-scme IAM policy must never grant allUsers or allAuthenticatedUsers access."
             exit 1
           fi
           UB_AFTER="$(gcloud run services describe "${_BACKEND_SERVICE}" --project="${_PROJECT_ID}" --region="${_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"

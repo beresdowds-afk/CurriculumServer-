@@ -75,14 +75,14 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
     estimatedStudents >= 3000
       ? {
           tier: 'Dedicated Enterprise',
-          databaseProvider: 'Google Cloud SQL (PostgreSQL 16)',
+          databaseProvider: 'Google Cloud SQL (PostgreSQL 17)',
           isolationModel: 'Dedicated Cloud SQL Instance',
           computeProfile: '4 vCPU / 8 GiB RAM (Cloud Run)',
           storageProfile: 'Central Storage + Optional School GCS/Drive'
         }
       : {
           tier: estimatedStudents >= 1200 ? 'Pro Institutional (Shared)' : 'Standard Institutional (Shared)',
-          databaseProvider: 'Supabase PostgreSQL 16 (Shared)',
+          databaseProvider: 'Supabase PostgreSQL 17 (Shared)',
           isolationModel: 'Forced PostgreSQL RLS Tenant Isolation',
           computeProfile: estimatedStudents >= 1200 ? '2 vCPU / 4 GiB RAM (Cloud Run)' : '1 vCPU / 2 GiB RAM (Cloud Run)',
           storageProfile: 'Central Storage (Prefix-Isolated)'
@@ -401,7 +401,7 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
               </div>
               <h3 className="text-lg font-bold text-white">PostgreSQL Authoritative Storage</h3>
               <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                Relational schema governance with PostgreSQL 16 LTS. Dedicated schema namespaces per tenant prevent cross-tenant record leakage, maintaining statutory FERPA and NDPR compliance.
+                Relational schema governance with PostgreSQL 17 LTS. Dedicated schema namespaces per tenant prevent cross-tenant record leakage, maintaining statutory FERPA and NDPR compliance.
               </p>
             </div>
 

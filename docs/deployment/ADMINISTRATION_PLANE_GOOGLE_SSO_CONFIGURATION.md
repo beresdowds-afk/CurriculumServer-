@@ -17,7 +17,7 @@
 | **Curriculum Server Runtime Service Account** | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
 | **Curriculum Flow Frontend Service (Flow UI + `/api/*` proxy)** | `curriculum-flow` (canonical domain: `https://curriculumflow.com.ng`) |
 | **Curriculum Flow Runtime Service Account** | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` |
-| **Central Database Provider** | **Supabase PostgreSQL 16+** (`curriculum-postgres-runtime-url` on Supavisor `:6543` for runtime; `curriculum-postgres-migration-url` on `:5432` for migrations) |
+| **Central Database Provider** | **Supabase PostgreSQL 17+** (`curriculum-postgres-runtime-url` on Supavisor `:6543` for runtime; `curriculum-postgres-migration-url` on `:5432` for migrations) |
 
 **Why OAuth secrets belong ONLY on `unified-backend`:**
 Both `curriculum-server` and `curriculum-flow` serve static SPAs and transparently proxy `/api/*` (including `Set-Cookie` and `302 Location` headers via `server/security/frontendBackendProxy.ts`) to `unified-backend`. Consequently:

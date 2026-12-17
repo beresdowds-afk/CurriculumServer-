@@ -89,7 +89,7 @@ const SEED_GOVERNED_INSTANCES: GovernedInstanceRecord[] = [
         activeContainerCount: 2
       },
       databaseAvailability: {
-        engine: 'PostgreSQL 16 LTS',
+        engine: 'PostgreSQL 17 LTS',
         status: 'online',
         connectionPoolUtilizationPercent: 24,
         activeConnections: 24,
@@ -264,7 +264,7 @@ const SEED_GOVERNED_INSTANCES: GovernedInstanceRecord[] = [
         activeContainerCount: 1
       },
       databaseAvailability: {
-        engine: 'PostgreSQL 16 LTS (Schema Isolated)',
+        engine: 'PostgreSQL 17 LTS (Schema Isolated)',
         status: 'online',
         connectionPoolUtilizationPercent: 18,
         activeConnections: 9,
@@ -894,7 +894,7 @@ export class InstanceLifecycleManager {
         activeContainerCount: record.resources.minInstances || 1
       },
       databaseAvailability: {
-        engine: 'PostgreSQL 16 LTS',
+        engine: 'PostgreSQL 17 LTS',
         status: isDegraded ? 'degraded' : 'online',
         connectionPoolUtilizationPercent: isDegraded ? 78 : 22 + Math.floor(Math.random() * 5),
         activeConnections: 18 + Math.floor(Math.random() * 6),

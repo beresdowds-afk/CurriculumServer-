@@ -587,7 +587,7 @@ export const ExportGovernanceTab: React.FC<ExportGovernanceTabProps> = ({
                 <span className="text-xs font-bold uppercase tracking-wide text-indigo-600">Shard 01 Core DB</span>
                 <span className="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-medium">Encrypted</span>
               </div>
-              <div className="text-sm font-bold text-slate-900">PostgreSQL 16.2 Full Snapshot</div>
+              <div className="text-sm font-bold text-slate-900">PostgreSQL 17 Full Snapshot</div>
               <p className="text-xs text-slate-500">Includes tenants, users, student records, and grading ledgers.</p>
               <div className="pt-2 text-xs font-mono text-slate-600">Size: 48.2 MB · SHA-256 Verified</div>
               <button

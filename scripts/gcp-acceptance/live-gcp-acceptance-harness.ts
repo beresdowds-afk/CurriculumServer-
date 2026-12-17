@@ -62,7 +62,7 @@ export const LEVEL3_LIVE_GCP_ACCEPTANCE_GATES: readonly LiveGcpAcceptanceGate[] 
   {
     gateId: 'L3-GATE-03',
     blockerId: 'CS-PROD-05',
-    title: 'PostgreSQL 16 Clean Migration Acceptance (001–064) & Restricted Runtime Role RLS',
+    title: 'PostgreSQL 17 Clean Migration Acceptance (001–087) & Restricted Runtime Role RLS',
     status: 'NOT_EXECUTED',
     requiresHumanPiam: false,
     liveCommands: [

@@ -336,8 +336,8 @@ const APPROVED_SCRIPT_SPECS: readonly ScriptSeedSpec[] = [
   },
   {
     scriptId: 'provision_postgresql_databases',
-    name: 'PostgreSQL 16 Infrastructure & Role Reconciliation Script',
-    description: 'Reconciles Cloud SQL PostgreSQL 16 instance, non-owner runtime role, Secret Manager references, migrations, and Forced RLS invariants. Production apply requires PIAM.',
+    name: 'PostgreSQL 17 Infrastructure & Role Reconciliation Script',
+    description: 'Reconciles PostgreSQL 17 (Supabase default, direct PostgreSQL, or optional Cloud SQL) non-owner runtime role, Secret Manager references, migrations, and Forced RLS invariants. Production apply requires PIAM.',
     repositoryPath: 'deploy/provision-postgresql-databases.sh',
     version: '1.0.0',
     owningEngine: 'tenantDatabaseProvisioner',
@@ -354,7 +354,7 @@ const APPROVED_SCRIPT_SPECS: readonly ScriptSeedSpec[] = [
       'curriculum-control-plane-secret'
     ],
     argumentSchema: [
-      { name: 'mode', flag: '--mode', type: 'enum', required: false, allowedValues: ['gcp-cloudsql', 'direct-postgres'], description: 'Execution mode.' },
+      { name: 'mode', flag: '--mode', type: 'enum', required: false, allowedValues: ['supabase-postgres', 'direct-postgres', 'gcp-cloudsql'], description: 'Execution mode.' },
       { name: 'dry_run', flag: '--dry-run', type: 'boolean_flag', required: false, description: 'Plan-only inspection without mutating Cloud SQL.' },
       { name: 'apply', flag: '--apply', type: 'boolean_flag', required: false, description: 'Apply mutations (requires PIAM in production).' },
       { name: 'verify_only', flag: '--verify-only', type: 'boolean_flag', required: false, description: 'Verify SQL invariants only.' }

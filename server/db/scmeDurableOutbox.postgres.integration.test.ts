@@ -3,7 +3,7 @@
  *
  * IMPORTANT: Unlike `server/scme/scmeDurableOutbox.test.ts` (which uses the simulated
  * `DurablePgTestServer` harness for deterministic SIGKILL/fault injection), EVERY test
- * in this file executes against a REAL PostgreSQL 16+ / Supabase / Supavisor database
+ * in this file executes against a REAL PostgreSQL 17+ / Supabase / Supavisor database
  * via `pg.Pool` (`PostgresRuntime`).
  *
  * Gating:

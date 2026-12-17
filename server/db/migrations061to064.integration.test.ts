@@ -12,7 +12,7 @@ import {
 import { acceptanceTestOptions, databaseUrl, principal } from './testSupport';
 
 /**
- * CS-PROD-05: Real PostgreSQL 16 Migration Acceptance & Security Verification
+ * CS-PROD-05: Real PostgreSQL 17 Migration Acceptance & Security Verification
  * specifically covering migrations 001..064 (highlighting 061, 062, 063, 064),
  * checksum tamper detection, restricted non-owner runtime role enforcement,
  * forged session-variable rejection, and tenant + application-instance RLS.

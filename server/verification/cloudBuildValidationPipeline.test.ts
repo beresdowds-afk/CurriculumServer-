@@ -34,8 +34,13 @@ test('Cloud Build validation pipeline enforces strict validation-only security b
   assert.match(nonCommentYaml, /\bnpm ci\b/);
   assert.doesNotMatch(nonCommentYaml, /\bnpm install\b/);
 
-  // Must never deploy, push images, use mutable :latest tags, mount Secret Manager secrets, or depend on WIF
+  // Must never deploy, push images, use mutable :latest tags, mount Secret Manager secrets, depend on WIF, or provision standalone school infrastructure
   assert.doesNotMatch(nonCommentYaml, /\bgcloud run deploy\b/);
+  assert.doesNotMatch(nonCommentYaml, /\bgcloud projects create\b/);
+  assert.doesNotMatch(nonCommentYaml, /\bgcloud sql instances create\b/);
+  assert.doesNotMatch(nonCommentYaml, /\bgcloud billing projects link\b/);
+  assert.doesNotMatch(nonCommentYaml, /\bgcloud iam service-accounts create\b/);
+  assert.doesNotMatch(nonCommentYaml, /governed-worker\.mjs/);
   assert.doesNotMatch(nonCommentYaml, /\bdocker push\b/);
   assert.doesNotMatch(nonCommentYaml, /:latest\b/);
   assert.doesNotMatch(nonCommentYaml, /\bavailableSecrets\b/);
@@ -63,12 +68,13 @@ test('Cloud Build validation pipeline enforces strict validation-only security b
   assert.match(yaml, /@cloudbuild\.gserviceaccount\.com/);
   assert.match(yaml, /scripts\/cloudbuild\/validationHelpers\.ts assert-identity/);
 
-  // Complete software, security, governance, PostgreSQL 16, build, and Docker dry-run coverage
+  // Complete software, security, governance, PostgreSQL 17, build, and Docker dry-run coverage
   assert.match(yaml, /npm run typecheck/);
   assert.match(yaml, /npm run lint:eslint/);
   assert.match(yaml, /npm run test:migrations:static/);
   assert.match(yaml, /shell-script-governance\.sh check/);
   assert.match(yaml, /bash -n deploy\/provision-postgresql-databases\.sh/);
+  assert.match(yaml, /bash -n deploy\/deploy-central-curriculum-textbook-databases\.sh/);
   assert.match(yaml, /verify-p3-production-readiness\.ts/);
   assert.match(yaml, /scripts\/piam-governance\/\*\.test\.mjs/);
   assert.match(yaml, /npm run test:separation/);
@@ -162,12 +168,14 @@ test('assertValidationIdentityBoundary rejects all privileged/runtime/default SA
     false,
     'Default Compute SA must be rejected'
   );
-  assert.equal(
-    assertValidationIdentityBoundary(`${CANONICAL_PROJECT_NUMBER}@cloudbuild.gserviceaccount.com`, 'pull_request')
-      .allowed,
-    false,
-    'Legacy default Cloud Build SA must be rejected on pull_request'
-  );
+  for (const ctx of ['pull_request', 'main_branch', 'manual'] as const) {
+    assert.equal(
+      assertValidationIdentityBoundary(`${CANONICAL_PROJECT_NUMBER}@cloudbuild.gserviceaccount.com`, ctx)
+        .allowed,
+      false,
+      `Legacy default Cloud Build SA must be rejected on ${ctx}`
+    );
+  }
 
   const allowed = assertValidationIdentityBoundary(
     `cloudbuild-governance-sa@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,

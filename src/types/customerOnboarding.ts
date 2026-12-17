@@ -87,7 +87,7 @@ export interface CustomArchitectureSpec {
   };
   databaseRequirements: {
     isolation: DatabaseIsolationStrategy;
-    engine: 'PostgreSQL 16 LTS' | 'Cloud SQL Enterprise' | 'Customer Provided PostgreSQL';
+    engine: 'PostgreSQL 17 LTS' | 'PostgreSQL 16 LTS' | 'Cloud SQL Enterprise' | 'Customer Provided PostgreSQL';
     cmekRequired: boolean;
     pointInTimeRecovery: boolean;
   };

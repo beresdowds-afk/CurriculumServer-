@@ -119,8 +119,8 @@ steps:
         exit 1
       fi
 
-      if [[ "${CB_TRIGGER_CONTEXT}" == "pull_request" && "${ACTIVE_SA,,}" == *"@cloudbuild.gserviceaccount.com" ]]; then
-        echo "ERROR: SECURITY BOUNDARY VIOLATION — legacy default Cloud Build SA '${ACTIVE_SA}' is prohibited for pull_request validation."
+      if [[ "${ACTIVE_SA,,}" == *"@cloudbuild.gserviceaccount.com" ]]; then
+        echo "ERROR: SECURITY BOUNDARY VIOLATION — legacy default Cloud Build SA '${ACTIVE_SA}' is prohibited for software validation (${CB_TRIGGER_CONTEXT})."
         exit 1
       fi
 
@@ -172,6 +172,7 @@ steps:
 
       echo "==> 3.5 Provisioning script syntax check (read-only)"
       bash -n deploy/provision-postgresql-databases.sh
+      bash -n deploy/deploy-central-curriculum-textbook-databases.sh
 
       echo "==> 3.6 Static P3 security readiness gate (zero FAIL or BLOCKED)"
       set +e

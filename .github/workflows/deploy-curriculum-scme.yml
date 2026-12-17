@@ -172,14 +172,14 @@ jobs:
           if-no-files-found: warn
 
   validate-postgres:
-    name: Validate SCME durable persistence & outbox against PostgreSQL 16
+    name: Validate SCME durable persistence & outbox against PostgreSQL 17
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: scme_ci_user
           POSTGRES_PASSWORD: scme_ci_password
@@ -416,7 +416,7 @@ jobs:
           {
             echo "### Curriculum SCME Pipeline Status"
             echo "- **Software Validation (typecheck, ESLint, SCME tests, static migrations, bundle isolation, Dockerfile dry-run)**: \`${VALIDATE_RESULT}\`"
-            echo "- **PostgreSQL 16 Durable Outbox & Persistence Validation**: \`${VALIDATE_PG_RESULT}\`"
+            echo "- **PostgreSQL 17 Durable Outbox & Persistence Validation**: \`${VALIDATE_PG_RESULT}\`"
             if [[ "${VALIDATE_RESULT}" != "success" || "${VALIDATE_PG_RESULT}" != "success" ]]; then
               echo "- **GCP Cloud Run Deployment**: \`NOT_EXECUTED (blocked by validation)\`"
             elif [[ "${DEPLOY_RESULT}" == "skipped" ]]; then

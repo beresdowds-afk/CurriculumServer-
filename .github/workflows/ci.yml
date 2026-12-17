@@ -99,14 +99,14 @@ jobs:
           if-no-files-found: warn
 
   postgres-integration:
-    name: Ephemeral PostgreSQL 16 Migrations, RLS & Acceptance Tests (GCP-independent)
+    name: Ephemeral PostgreSQL 17 Migrations, RLS & Acceptance Tests (GCP-independent)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_DB: curriculum_platform
           POSTGRES_USER: postgres

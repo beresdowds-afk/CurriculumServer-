@@ -8751,7 +8751,7 @@ app.get('/api/v1/cbt/health', (_req: Request, res: Response) => {
     name: 'Examinations Hub & CBT Sovereign Engine',
     version: '3.1.0',
     family: 'Testing & Certification Engines',
-    runtime: 'Node.js 20 LTS + PostgreSQL 16 Isolated Schemas',
+    runtime: 'Node.js 20 LTS + PostgreSQL 17 Isolated Schemas',
     lockdownKioskReady: true,
     activeCandidatesConnected: 0,
     timestamp: new Date().toISOString()

@@ -49,14 +49,28 @@ async function verifyRuntimeRole() {
     fail(`database unavailable: ${(error as Error).message}`);
   }
   try {
-    const role = await client.query<{ rolsuper: boolean; rolbypassrls: boolean; owns: number }>(
+    const role = await client.query<{
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+      owns: number;
+      server_version_num: number;
+      pgcrypto_hmac_ok: boolean;
+    }>(
       `SELECT r.rolsuper, r.rolbypassrls,
-              (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'production' AND tableowner = current_user) AS owns
+              (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'production' AND tableowner = current_user) AS owns,
+              current_setting('server_version_num')::int AS server_version_num,
+              production.pgcrypto_hmac_available() AS pgcrypto_hmac_ok
        FROM pg_roles r WHERE r.rolname = current_user`
     );
     const row = role.rows[0];
     if (row.rolsuper || row.rolbypassrls || row.owns > 0) {
       fail('runtime role must be non-owner, non-superuser and not BYPASSRLS.');
+    }
+    if (!Number.isInteger(row.server_version_num) || row.server_version_num < 170000) {
+      fail(`PostgreSQL 17+ is required; detected server_version_num=${row.server_version_num}.`);
+    }
+    if (row.pgcrypto_hmac_ok !== true) {
+      fail('production.pgcrypto_hmac_available() returned false.');
     }
   } finally {
     await client.end();

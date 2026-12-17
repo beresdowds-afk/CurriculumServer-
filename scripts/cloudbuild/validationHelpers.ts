@@ -100,12 +100,12 @@ export function assertValidationIdentityBoundary(
     };
   }
 
-  if (triggerContext === 'pull_request' && principal.endsWith('@cloudbuild.gserviceaccount.com')) {
+  if (principal.endsWith('@cloudbuild.gserviceaccount.com')) {
     return {
       allowed: false,
       principal,
       triggerContext,
-      reason: `Legacy default Cloud Build service account '${principal}' is prohibited for untrusted pull_request validation; use a verified least-privilege validation identity with zero deploy/secret permissions.`
+      reason: `Legacy default Cloud Build service account '${principal}' is prohibited for Cloud Build validation (${triggerContext}); use the verified least-privilege validation identity (cloudbuild-governance-sa) with zero deploy/secret permissions.`
     };
   }
 

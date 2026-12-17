@@ -303,6 +303,17 @@ steps:
       open(f"{out}/before-secrets.txt", "w").write(",".join(secrets))
       PY
 
+      BEFORE_SA="$(cat "${OUT}/before-runtime-sa.txt")"
+      if [[ "${BEFORE_SA}" != "${CB_RUNTIME_SA}" ]]; then
+        echo "ERROR: Existing ${CB_SERVICE_NAME} runtime SA '${BEFORE_SA:-<unset>}' does not match canonical '${CB_RUNTIME_SA}'. Refusing to deploy."
+        exit 1
+      fi
+      BEFORE_INGRESS="$(cat "${OUT}/before-ingress.txt")"
+      if [[ "${BEFORE_INGRESS}" != "internal" ]]; then
+        echo "ERROR: Existing ${CB_SERVICE_NAME} ingress '${BEFORE_INGRESS:-<unset>}' is not 'internal'. Refusing to deploy until ingress posture is reconciled."
+        exit 1
+      fi
+
       UB_REV="$(gcloud run services describe "unified-backend" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
       CS_REV="$(gcloud run services describe "curriculum-server" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
       CF_REV="$(gcloud run services describe "curriculum-flow" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
