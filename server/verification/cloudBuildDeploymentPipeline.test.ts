@@ -15,6 +15,7 @@ import {
   CANONICAL_REPOSITORY,
   CANONICAL_VALIDATION_SA,
   LEGACY_FORBIDDEN_SA,
+  PROVISIONING_AGENT_REGISTRATION_STATUS,
   assertDeploymentExecutionBoundary,
   assertImmutableImageDigest,
   buildDeploymentAuditRecord,
@@ -149,35 +150,49 @@ test('Deployment trigger specification enforces Decision 2 routine main automati
 
   const expectedTriggers = [
     {
-      name: 'curriculum-deploy-curriculum-server',
+      name: 'curriculum-server-deploy',
       filename: 'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
       service: 'curriculum-server',
+      image: APPLICATION_DEPLOY_CONTRACTS['curriculum-server'].artifactImageUri,
       runtimeSa: APPLICATION_DEPLOY_CONTRACTS['curriculum-server'].runtimeServiceAccount
     },
     {
-      name: 'curriculum-deploy-curriculum-flow',
+      name: 'curriculum-flow-deploy',
       filename: 'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
       service: 'curriculum-flow',
+      image: APPLICATION_DEPLOY_CONTRACTS['curriculum-flow'].artifactImageUri,
       runtimeSa: APPLICATION_DEPLOY_CONTRACTS['curriculum-flow'].runtimeServiceAccount
     },
     {
-      name: 'curriculum-deploy-unified-backend',
+      name: 'unified-backend-deploy',
       filename: 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
       service: 'unified-backend',
+      image: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].artifactImageUri,
       runtimeSa: APPLICATION_DEPLOY_CONTRACTS['unified-backend'].runtimeServiceAccount
     },
     {
-      name: 'curriculum-deploy-curriculum-scme',
+      name: 'curriculum-scme-deploy',
       filename: 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
       service: 'curriculum-scme',
+      image: APPLICATION_DEPLOY_CONTRACTS['curriculum-scme'].artifactImageUri,
       runtimeSa: APPLICATION_DEPLOY_CONTRACTS['curriculum-scme'].runtimeServiceAccount
     }
   ];
 
+  const uniqueNames = new Set(expectedTriggers.map((t) => t.name));
+  const uniqueImages = new Set(expectedTriggers.map((t) => t.image));
+  assert.equal(uniqueNames.size, 4, 'All 4 active deployment triggers must have unique names');
+  assert.equal(uniqueImages.size, 4, 'All 4 active deployment services must have unique AR destinations');
+
   for (const t of expectedTriggers) {
+    assert.equal(
+      APPLICATION_DEPLOY_CONTRACTS[t.service as keyof typeof APPLICATION_DEPLOY_CONTRACTS].canonicalTriggerName,
+      t.name
+    );
     assert.match(triggersYaml, new RegExp(`name:\\s*${t.name}`));
     assert.match(triggersYaml, new RegExp(`filename:\\s*${t.filename.replace(/\//g, '\\/').replace(/\./g, '\\.')}`));
     assert.match(triggersYaml, new RegExp(`targetCloudRunService:\\s*${t.service}`));
+    assert.match(triggersYaml, new RegExp(`canonicalArtifactImage:\\s*${t.image.replace(/\//g, '\\/').replace(/\./g, '\\.')}`));
     assert.match(triggersYaml, new RegExp(`_RUNTIME_SA:\\s*${t.runtimeSa.replace(/\./g, '\\.')}`));
   }
 
@@ -188,12 +203,26 @@ test('Deployment trigger specification enforces Decision 2 routine main automati
     'Routine shared-platform app deploy triggers run automatically after validation on main (Decision 2); privileged triggers retain approvalRequired: true'
   );
 
+  // 4 active deployment triggers + 1 pending registration entry all bind curriculum-ci-deployer
   const saMatches = triggersYaml.match(/^\s*serviceAccount:\s*(.+)$/gm) ?? [];
-  assert.equal(saMatches.length, 4, 'All 4 deployment triggers must bind explicit deployer serviceAccount');
+  assert.equal(saMatches.length, 5, 'All 4 active triggers + 1 pending Provisioning Agent entry must bind explicit deployer serviceAccount');
   for (const line of saMatches) {
     assert.match(line, new RegExp(CANONICAL_DEPLOYER_SA.replace(/\./g, '\\.')));
     assert.doesNotMatch(line, /scme-build-validator|cloudbuild-governance-sa|vertex-express|-runtime@/);
   }
+
+  // Provisioning Agent is explicitly tracked without inventing an unverified image destination
+  assert.equal(PROVISIONING_AGENT_REGISTRATION_STATUS.canonicalTriggerName, 'curriculum-provisioning-agent-deploy');
+  assert.equal(PROVISIONING_AGENT_REGISTRATION_STATUS.artifactImageUri, null);
+  assert.match(triggersYaml, /pendingServiceRegistrations:/);
+  assert.match(triggersYaml, /name:\s*curriculum-provisioning-agent-deploy/);
+  assert.match(triggersYaml, /runtimeServiceAccount:\s*provisioning-agent-runtime@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
+  assert.match(triggersYaml, /artifactImageDestination:\s*UNDETERMINED_AWAITING_ENTRYPOINT_AND_DOCKERFILE/);
+
+  // Obsolete triggers explicitly flagged with exact IDs for Stage C deletion
+  assert.match(triggersYaml, /obsoleteTriggersForRemoval:/);
+  assert.match(triggersYaml, /b6347245-d736-4a70-a081-0aed979d91bf/);
+  assert.match(triggersYaml, /b3b8f0e8-c106-427d-813d-5696d83a300d/);
 
   // Explicitly distinguishes out-of-scope obsolete services and Secret Manager resources
   assert.match(triggersYaml, /curriculumflow/);

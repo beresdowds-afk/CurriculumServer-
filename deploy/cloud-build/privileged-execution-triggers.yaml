@@ -281,22 +281,22 @@ githubActionsRetirementInventory:
     - workflowFile: .github/workflows/deploy-curriculum-server.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
       cloudBuildTriggers:
-        - curriculum-deploy-curriculum-server
+        - curriculum-server-deploy
       disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
     - workflowFile: .github/workflows/deploy-curriculum-flow.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
       cloudBuildTriggers:
-        - curriculum-deploy-curriculum-flow
+        - curriculum-flow-deploy
       disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
     - workflowFile: .github/workflows/deploy-unified-backend.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
       cloudBuildTriggers:
-        - curriculum-deploy-unified-backend
+        - unified-backend-deploy
       disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
     - workflowFile: .github/workflows/deploy-curriculum-scme.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
       cloudBuildTriggers:
-        - curriculum-deploy-curriculum-scme
+        - curriculum-scme-deploy
       disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
     - workflowFile: .github/workflows/csiime-governed-execution.yml
       cloudBuildReplacement: deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml

@@ -78,11 +78,12 @@ serviceIdentityPolicy:
     - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
     - 797788066041-compute@developer.gserviceaccount.com
     - 797788066041@cloudbuild.gserviceaccount.com
 
 triggers:
-  - name: curriculum-deploy-curriculum-server
+  - name: curriculum-server-deploy
     description: >-
       Authoritative routine production build, Artifact Registry publish, and
       Cloud Run deployment for curriculum-server (cs-frontend-runtime). Runs
@@ -122,9 +123,10 @@ triggers:
       _EXECUTE_DEPLOY: "true"
       _ALLOW_NON_MAIN_DRY_RUN: "false"
     targetCloudRunService: curriculum-server
+    canonicalArtifactImage: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-server
     replacesGithubWorkflow: .github/workflows/deploy-curriculum-server.yml
 
-  - name: curriculum-deploy-curriculum-flow
+  - name: curriculum-flow-deploy
     description: >-
       Authoritative routine production build, Artifact Registry publish, and
       Cloud Run deployment for curriculum-flow (cf-frontend-runtime). Runs
@@ -164,9 +166,10 @@ triggers:
       _EXECUTE_DEPLOY: "true"
       _ALLOW_NON_MAIN_DRY_RUN: "false"
     targetCloudRunService: curriculum-flow
+    canonicalArtifactImage: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-flow
     replacesGithubWorkflow: .github/workflows/deploy-curriculum-flow.yml
 
-  - name: curriculum-deploy-unified-backend
+  - name: unified-backend-deploy
     description: >-
       Authoritative routine production build, Artifact Registry publish, and
       internal-ingress Cloud Run deployment for unified-backend (backend-runtime).
@@ -208,9 +211,10 @@ triggers:
       _EXECUTE_DEPLOY: "true"
       _ALLOW_NON_MAIN_DRY_RUN: "false"
     targetCloudRunService: unified-backend
+    canonicalArtifactImage: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/unified-backend
     replacesGithubWorkflow: .github/workflows/deploy-unified-backend.yml
 
-  - name: curriculum-deploy-curriculum-scme
+  - name: curriculum-scme-deploy
     description: >-
       Authoritative routine production build, PG17 outbox validation, Artifact
       Registry publish (curriculum-registry/curriculum-scme), and internal-only
@@ -257,13 +261,28 @@ triggers:
       _EXECUTE_DEPLOY: "true"
       _ALLOW_NON_MAIN_DRY_RUN: "false"
     targetCloudRunService: curriculum-scme
+    canonicalArtifactImage: europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-scme
     replacesGithubWorkflow: .github/workflows/deploy-curriculum-scme.yml
+
+pendingServiceRegistrations:
+  - name: curriculum-provisioning-agent-deploy
+    targetCloudRunService: curriculum-provisioning-agent
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    runtimeServiceAccount: provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    artifactImageDestination: UNDETERMINED_AWAITING_ENTRYPOINT_AND_DOCKERFILE
+    buildConfig: NONE_YET_ESTABLISHED
+    status: BLOCKED_PREREQUISITES_NOT_SATISFIED
+    blockingEvidence: >-
+      Repository contains only in-process library server/cipaAgentService.ts with no
+      standalone HTTP/worker entrypoint, no Dockerfile, no package.json build script,
+      and no Cloud Run service manifest. Live Cloud Run service runs placeholder
+      gcr.io/cloudrun/placeholder. Do not invent a wrapper or speculative image path.
 
 excludedOutOfScopeResources:
   obsoleteOrMisnamedServices:
     - curriculumflow
   unrelatedCloudRunWorkloads:
-    - curriculum-provisioning-agent
     - curriculum-billing-payments
     - curriculum-payment-provider-provisioner
   secretManagerResourcesNotCloudRunServices:
@@ -274,12 +293,22 @@ excludedOutOfScopeResources:
     - curriculum-control-plane-secret
     - scme-*
 
-legacyTriggersToReconcileOnCutover:
+obsoleteTriggersForRemoval:
   - name: cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw
-    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_CURRICULUM_SERVER_VERIFIED
+    id: b6347245-d736-4a70-a081-0aed979d91bf
+    region: europe-west1
+    reason: Targets obsolete curriculumserver--git2 service; unwanted legacy trigger
+    action: DELETE_COMPLETELY_IN_STAGE_C
+  - name: cloudrun-curriculum-server-git-africa-south1-east-forte-fabrhfg
+    id: b3b8f0e8-c106-427d-813d-5696d83a300d
+    region: europe-west1
+    reason: Unintended legacy trigger targeting wrong regional deployment configuration
+    action: DELETE_COMPLETELY_IN_STAGE_C
+
+legacyTriggersToReconcileOnCutover:
   - name: cloudrun-curriculum-flow-europe-west1-beresdowds-afk-Curricucdh
-    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_CURRICULUM_FLOW_VERIFIED
+    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_FLOW_DEPLOY_VERIFIED
   - name: cloudrun-curriculum-backend-europe-west1-beresdowds-afk-Currcyv
-    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_UNIFIED_BACKEND_VERIFIED
+    action: DISABLE_OR_REPLACE_AFTER_UNIFIED_BACKEND_DEPLOY_VERIFIED
   - name: cloudrun-curriculum-provisioning-agent-europe-west1-beresdowami
-    action: DO_NOT_TOUCH_OUT_OF_SCOPE
+    action: HOLD_UNTIL_PROVISIONING_AGENT_ENTRYPOINT_ESTABLISHED

@@ -9219,8 +9219,18 @@ app.use('/api', (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 async function startServer() {
-  // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing)
-  await auditSigningKeyGovernance.initializeFromEnvironment();
+  // Initialize dedicated Cloud KMS audit signing key governance (fails closed in production if missing).
+  // Catch boot-time configuration errors so the HTTP server can bind PORT for Cloud Run health checks
+  // while keeping all audit-signing operations strictly fail-closed (503 AUDIT_SIGNING_CONFIG_MISSING).
+  try {
+    await auditSigningKeyGovernance.initializeFromEnvironment();
+  } catch (err) {
+    const safeMsg = err instanceof Error ? err.message : 'Audit signing governance initialization failed';
+    console.error(`[AuditSigningGovernance] Startup initialization failed (fail-closed active): ${safeMsg}`);
+    if (process.env.NODE_ENV === 'production' && process.env.AUDIT_SIGNING_FAIL_FAST_ON_BOOT === 'true') {
+      throw err;
+    }
+  }
 
   // Mandatory CS-SCME startup hydration when embedded fallback is active;
   // in Option A standalone mode, SCME runs independently in `curriculum-scme`.

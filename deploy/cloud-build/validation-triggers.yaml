@@ -165,12 +165,23 @@ nonOverlappingExistingTriggers:
       Retained intact for dedicated shell-script audit/controlled execution;
       validation.cloudbuild.yaml runs the read-only governance baseline check
       as part of general software validation without duplicating trigger names.
+  - file: deploy/cloud-build/deployment-triggers.yaml
+    triggers:
+      - curriculum-server-deploy
+      - curriculum-flow-deploy
+      - unified-backend-deploy
+      - curriculum-scme-deploy
+    relationship: >-
+      Authoritative routine production deployment triggers (curriculum-ci-deployer,
+      push ^main$). Strictly separate from validation-only triggers here.
   - scope: legacy-cloudrun-push-triggers-observed-in-gcp
     triggers:
       - cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw
+      - cloudrun-curriculum-server-git-africa-south1-east-forte-fabrhfg
       - cloudrun-curriculum-flow-europe-west1-beresdowds-afk-Curricucdh
       - cloudrun-curriculum-backend-europe-west1-beresdowds-afk-Currcyv
       - cloudrun-curriculum-provisioning-agent-europe-west1-beresdowami
     relationship: >-
-      Production deployment triggers are explicitly OUT OF SCOPE for Assignment 1
-      and deferred to Assignment 2. Do not modify or duplicate them here.
+      Legacy GCP triggers; Git2 (b6347245-d736-4a70-a081-0aed979d91bf) and
+      Africa South (b3b8f0e8-c106-427d-813d-5696d83a300d) are explicitly scheduled
+      for complete deletion in Stage C. Do not duplicate them here.

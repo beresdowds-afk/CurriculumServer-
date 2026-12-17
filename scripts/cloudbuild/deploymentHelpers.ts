@@ -27,6 +27,7 @@ export type DeploymentTriggerContext = 'main_branch' | 'manual' | 'pull_request'
 
 export interface ApplicationDeployContract {
   readonly serviceName: ManagedApplicationService;
+  readonly canonicalTriggerName: string;
   readonly applicationIdentity: string;
   readonly dockerfilePath: string;
   readonly manifestPath: string;
@@ -46,6 +47,7 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
 > = {
   'curriculum-server': {
     serviceName: 'curriculum-server',
+    canonicalTriggerName: 'curriculum-server-deploy',
     applicationIdentity: 'curriculum_server',
     dockerfilePath: 'apps/curriculum-server/Dockerfile',
     manifestPath: 'deploy/cloud-run/curriculum-server-service.yaml',
@@ -61,6 +63,7 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
   },
   'curriculum-flow': {
     serviceName: 'curriculum-flow',
+    canonicalTriggerName: 'curriculum-flow-deploy',
     applicationIdentity: 'curriculum_flow',
     dockerfilePath: 'apps/curriculum-flow/Dockerfile',
     manifestPath: 'deploy/cloud-run/curriculum-flow-service.yaml',
@@ -76,6 +79,7 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
   },
   'unified-backend': {
     serviceName: 'unified-backend',
+    canonicalTriggerName: 'unified-backend-deploy',
     applicationIdentity: 'unified_backend',
     dockerfilePath: 'apps/unified-backend/Dockerfile',
     manifestPath: 'deploy/cloud-run/unified-backend-service.yaml',
@@ -91,6 +95,7 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
   },
   'curriculum-scme': {
     serviceName: 'curriculum-scme',
+    canonicalTriggerName: 'curriculum-scme-deploy',
     applicationIdentity: 'curriculum_scme',
     dockerfilePath: 'apps/scme/Dockerfile',
     manifestPath: 'deploy/cloud-run/curriculum-scme-service.yaml',
@@ -106,6 +111,16 @@ export const APPLICATION_DEPLOY_CONTRACTS: Readonly<
   }
 };
 
+export const PROVISIONING_AGENT_REGISTRATION_STATUS = Object.freeze({
+  serviceName: 'curriculum-provisioning-agent',
+  canonicalTriggerName: 'curriculum-provisioning-agent-deploy',
+  deployerServiceAccount: CANONICAL_DEPLOYER_SA,
+  runtimeServiceAccount: `provisioning-agent-runtime@${CANONICAL_PROJECT_ID}.iam.gserviceaccount.com`,
+  artifactImageUri: null as string | null,
+  status: 'BLOCKED_PREREQUISITES_NOT_SATISFIED',
+  reason: 'Repository contains only in-process library server/cipaAgentService.ts; no standalone entrypoint, Dockerfile, or Cloud Run manifest exists.'
+});
+
 export const ALL_MANAGED_APPLICATION_SERVICES: readonly ManagedApplicationService[] = [
   'curriculum-server',
   'curriculum-flow',
@@ -113,9 +128,12 @@ export const ALL_MANAGED_APPLICATION_SERVICES: readonly ManagedApplicationServic
   'curriculum-scme'
 ];
 
-export const RUNTIME_SERVICE_ACCOUNTS: readonly string[] = ALL_MANAGED_APPLICATION_SERVICES.map(
-  (svc) => APPLICATION_DEPLOY_CONTRACTS[svc].runtimeServiceAccount
-);
+export const RUNTIME_SERVICE_ACCOUNTS: readonly string[] = [
+  ...ALL_MANAGED_APPLICATION_SERVICES.map(
+    (svc) => APPLICATION_DEPLOY_CONTRACTS[svc].runtimeServiceAccount
+  ),
+  PROVISIONING_AGENT_REGISTRATION_STATUS.runtimeServiceAccount
+];
 
 export interface GovernanceCheckResult {
   allowed: boolean;

@@ -9,11 +9,13 @@
 # - Google Cloud Build is the EXCLUSIVE build, Artifact Registry publishing, and
 #   Cloud Run deployment execution engine for all four core applications.
 # - Dedicated per-application Cloud Build deployment pipelines (referenced by
-#   `deploy/cloud-build/deployment-triggers.yaml` with `approvalRequired: true`):
-#     1. curriculum-server -> deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
-#     2. curriculum-flow   -> deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
-#     3. unified-backend   -> deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
-#     4. curriculum-scme   -> deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
+#   `deploy/cloud-build/deployment-triggers.yaml`; routine push-to-main after
+#   validation, while privileged/school-infra triggers in
+#   `deploy/cloud-build/privileged-execution-triggers.yaml` enforce `approvalRequired: true`):
+#     1. curriculum-server -> deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml (trigger: curriculum-server-deploy)
+#     2. curriculum-flow   -> deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml (trigger: curriculum-flow-deploy)
+#     3. unified-backend   -> deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml (trigger: unified-backend-deploy)
+#     4. curriculum-scme   -> deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml (trigger: curriculum-scme-deploy)
 # - Root `cloudbuild.yaml` remains supported for legacy/direct controlled invocations
 #   with `_DEPLOY_TARGET` defaulting fail-closed to `UNSET`:
 #     - curriculum-server : builds, pushes, deploys, and verifies ONLY curriculum-server
@@ -343,9 +345,10 @@ steps:
             exit 1
           fi
 
-          echo "==> Deploying ${service_name} using immutable digest ${digest_ref} and canonical runtime SA ${expected_runtime_sa}"
+          echo "==> Deploying ${service_name} using immutable digest ${digest_ref}, internal ingress, and canonical runtime SA ${expected_runtime_sa}"
           gcloud run deploy "${service_name}" \
             --image="${digest_ref}" \
+            --ingress=internal \
             --service-account="${expected_runtime_sa}" \
             --region="${_REGION}" \
             --project="${_PROJECT_ID}" \
@@ -369,6 +372,12 @@ steps:
             --region="${_REGION}" \
             --format='value(spec.template.spec.serviceAccountName)')"
 
+          local deployed_ingress
+          deployed_ingress="$(gcloud run services describe "${service_name}" \
+            --project="${_PROJECT_ID}" \
+            --region="${_REGION}" \
+            --format='value(metadata.annotations["run.googleapis.com/ingress"])')"
+
           if [[ "${deployed_image}" != "${digest_ref}" ]]; then
             echo "ERROR: Deployed backend image '${deployed_image}' does not match verified digest '${digest_ref}'."
             exit 1
@@ -376,6 +385,11 @@ steps:
 
           if [[ "${deployed_sa}" != "${expected_runtime_sa}" || "${deployed_sa}" == "${_LEGACY_FORBIDDEN_SA}" || "${deployed_sa}" == "${_CI_FORBIDDEN_RUNTIME_SA}" ]]; then
             echo "ERROR: Deployed backend runtime SA '${deployed_sa}' violates canonical runtime identity '${expected_runtime_sa}'."
+            exit 1
+          fi
+
+          if [[ "${deployed_ingress}" != "internal" ]]; then
+            echo "ERROR: Deployed backend ingress '${deployed_ingress}' violated mandatory 'internal' ingress policy."
             exit 1
           fi
 
