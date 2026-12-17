@@ -1,0 +1,316 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build Privileged Execution & Governance Triggers
+# ==============================================================================
+# Assignment 3: Completes the migration of all remaining GitHub Actions execution
+# workflows to Google Cloud Build while enforcing three-tier execution security,
+# independent PIAM governance, mandatory human approval for standalone school
+# infrastructure, and controlled retirement of all 8 GitHub Actions workflows.
+#
+# Project:    curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer- (branch: main ONLY)
+#
+# THREE-TIER EXECUTION SECURITY MODEL:
+#   - Tier A (Ordinary Software Validation & Controlled App Delivery):
+#       * PR & main validation: deploy/cloud-build/validation-triggers.yaml
+#         (`cloudbuild-governance-sa`, zero mutation privileges).
+#       * App deployment: deploy/cloud-build/deployment-triggers.yaml
+#         (`curriculum-ci-deployer`, native Cloud Build approval, 4 app services only).
+#   - Tier B (Privileged Infrastructure Execution — THIS FILE):
+#       * CS-IIME governed provisioning: `curriculum-csiime-governed-execution`
+#       * PostgreSQL database provisioning: `curriculum-provision-postgresql-databases`
+#       * Independent PIAM governance coordination (read-only): `curriculum-piam-governance-coordination`
+#       * Manual main-branch triggers ONLY; ZERO pullRequest triggers; mandatory
+#         Cloud Build `approvalConfig.approvalRequired: true`.
+#   - Tier C (Destructive Infrastructure Operations — THIS FILE):
+#       * Isolated trigger: `curriculum-csiime-destructive-decommission`
+#       * Requires separate destructive confirmation token, short-lived independent
+#         PIAM approval, and explicit human Cloud Build approval (`approvalRequired: true`).
+#
+# ZERO NEW SERVICE ACCOUNTS CREATED:
+#   Reuses ONLY existing `curriculum-ci-deployer` (Tier B/C privileged execution)
+#   and `cloudbuild-governance-sa` (read-only PIAM governance coordination).
+#   Application runtime SAs (`cs-frontend-runtime`, `cf-frontend-runtime`,
+#   `backend-runtime`, `scme-runtime`) and existing standalone provisioning SAs
+#   are strictly protected and never repurposed as Cloud Build trigger identities.
+# ==============================================================================
+
+apiVersion: curriculum-server.governance/v1
+kind: CloudBuildPrivilegedExecutionTriggerSet
+metadata:
+  projectId: curious-subject-477114-e4
+  projectNumber: "797788066041"
+  region: europe-west1
+  executionControlPlane: GOOGLE_CLOUD_BUILD
+  assignment: assignment-3-governed-infrastructure-and-github-actions-retirement
+
+repositoryIntegration:
+  provider: github
+  owner: beresdowds-afk
+  repository: CurriculumServer-
+  approvedBranch: main
+  connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
+  connectionRegion: europe-west1
+  githubRoleAfterRetirement: SOURCE_CODE_AND_VERSION_HISTORY_ONLY
+
+executionTierModel:
+  tierA_ordinarySoftware:
+    validationTriggers: deploy/cloud-build/validation-triggers.yaml
+    deploymentTriggers: deploy/cloud-build/deployment-triggers.yaml
+    validationIdentity: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    deploymentIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  tierB_privilegedInfrastructure:
+    triggerNames:
+      - curriculum-csiime-governed-execution
+      - curriculum-provision-postgresql-databases
+    coordinationTriggerNames:
+      - curriculum-piam-governance-coordination
+    executionIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    coordinationIdentity: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    pullRequestAccessAllowed: false
+    nativeHumanApprovalRequired: true
+    independentPiamVerificationRequired: true
+  tierC_destructiveOperations:
+    triggerNames:
+      - curriculum-csiime-destructive-decommission
+    executionIdentity: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    pullRequestAccessAllowed: false
+    nativeHumanApprovalRequired: true
+    independentPiamShortLivedApprovalRequired: true
+    separateDestructiveConfirmationTokenRequired: true
+
+mandatoryHumanApprovalOperations:
+  - create_new_gcp_project
+  - associate_billing_account
+  - create_dedicated_cloud_run_service
+  - create_dedicated_cloud_sql_instance
+  - create_dedicated_storage_bucket
+  - initialize_dedicated_tenant_database
+  - create_or_modify_iam_service_account
+  - create_or_modify_wif_or_iam_binding
+  - migrate_tenant_to_standalone_infrastructure
+  - destructive_resource_decommission
+
+serviceIdentityPolicy:
+  createNewServiceAccountWithoutHumanApproval: false
+  reusedPrivilegedExecutionIdentity: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  reusedReadOnlyGovernanceIdentity: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+  existingStandaloneProvisioningIdentitiesPreserved:
+    - provisioning-agent-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - provisioning-controller@curious-subject-477114-e4.iam.gserviceaccount.com
+    - provisioning-orchestrator@curious-subject-477114-e4.iam.gserviceaccount.com
+    - project-factory@curious-subject-477114-e4.iam.gserviceaccount.com
+    - domain-manager@curious-subject-477114-e4.iam.gserviceaccount.com
+    - infrastructure-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  protectedApplicationRuntimeIdentities:
+    - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+  forbiddenTriggerServiceAccounts:
+    - vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - 797788066041-compute@developer.gserviceaccount.com
+    - 797788066041@cloudbuild.gserviceaccount.com
+
+triggers:
+  - name: curriculum-csiime-governed-execution
+    tier: tier_b_privileged_infrastructure
+    description: >-
+      Authoritative Tier B CS-IIME governed infrastructure execution worker on
+      Google Cloud Build. Retrieves immutable contract by SHA-256, verifies
+      independent PIAM authorization, requires manual main-branch invocation and
+      native Cloud Build human approval, executes typed adapters, verifies live
+      provider readback, and reconciles HMAC-SHA256 evidence. Rejects destructive
+      decommission contracts to Tier C.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: beresdowds-afk/CurriculumServer-
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _DISPATCH_ID: UNSET
+      _EXECUTION_ID: UNSET
+      _CONTRACT_ID: UNSET
+      _TARGET_ENVIRONMENT: staging
+      _CSIIME_API_BASE_URL: UNSET
+      _TRIGGER_CONTEXT: manual_approved
+      _EXECUTION_TIER: privileged_infrastructure
+      _HUMAN_APPROVAL_REQUIRED: "true"
+      _EXECUTE_LIVE: "false"
+      _PR_NUMBER: ""
+    replacesGithubWorkflow: .github/workflows/csiime-governed-execution.yml
+
+  - name: curriculum-csiime-destructive-decommission
+    tier: tier_c_destructive_operations
+    description: >-
+      Isolated Tier C Cloud Build trigger exclusively for CS-IIME destructive
+      infrastructure decommissioning (`destructive_resource_decommission`).
+      Enforces native Cloud Build human approval, independent short-lived PIAM
+      approval, separate destructive confirmation token, main-branch only, zero
+      PR access, and fail-closed dry-run default.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: beresdowds-afk/CurriculumServer-
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _DISPATCH_ID: UNSET
+      _EXECUTION_ID: UNSET
+      _CONTRACT_ID: UNSET
+      _TARGET_ENVIRONMENT: staging
+      _CSIIME_API_BASE_URL: UNSET
+      _PIAM_APPROVAL_ID: UNSET
+      _DESTRUCTIVE_CONFIRMATION_TOKEN: UNSET
+      _TRIGGER_CONTEXT: manual_approved
+      _EXECUTION_TIER: destructive_infrastructure
+      _HUMAN_APPROVAL_REQUIRED: "true"
+      _EXECUTE_LIVE: "false"
+      _PR_NUMBER: ""
+    replacesGithubWorkflow: .github/workflows/csiime-governed-execution.yml
+
+  - name: curriculum-piam-governance-coordination
+    tier: tier_b_piam_governance_coordination
+    description: >-
+      Read-only independent PIAM governance coordination and ephemeral PG17
+      acceptance pipeline on Google Cloud Build (`cloudbuild-governance-sa`).
+      Preserves honest PIAM availability checks (`PIAM_UNAVAILABLE` if unverified),
+      never manufactures `PIAM_VERIFIED`, never self-approves, and blocks
+      infrastructure execution mode unless independently verified by PIAM.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: beresdowds-afk/CurriculumServer-
+      _GOVERNANCE_SA: cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+      _REQUEST_ID: UNSET
+      _TENANT_ID: UNSET
+      _REQUESTED_OPERATION: verify_only
+      _TARGET_ENVIRONMENT: staging
+      _REMEDIATION_MODE: repository
+      _TARGET_PROJECT_ID: ""
+      _REQUEST_REFERENCE: UNSET
+      _TRIGGER_CONTEXT: manual_approved
+      _APPROVAL_REQUIRED: "true"
+      _PR_NUMBER: ""
+    replacesGithubWorkflow: .github/workflows/piam-human-in-the-loop.yml
+
+  - name: curriculum-provision-postgresql-databases
+    tier: tier_b_privileged_infrastructure
+    description: >-
+      Governed PostgreSQL 17 database provisioning and migration verification
+      pipeline on Google Cloud Build (`curriculum-ci-deployer`). Preserves all
+      three provisioning modes (`supabase-postgres`, `direct-postgres`,
+      `gcp-cloudsql`), runs ephemeral PG17 pre-apply validation, consumes DB
+      credentials exclusively from Secret Manager, requires native human approval,
+      and defaults to safe dry-run (`_DRY_RUN: "true"`).
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    invocation:
+      manualTrigger: true
+      approvedBranch: ^main$
+    sourceToBuild:
+      repoType: GITHUB
+      uri: https://github.com/beresdowds-afk/CurriculumServer-
+      ref: refs/heads/main
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+      _PROVISION_MODE: supabase-postgres
+      _DRY_RUN: "true"
+      _CONFIRM_GCP_INFRASTRUCTURE: "false"
+      _PIAM_APPROVAL_REF: UNSET
+      _SEED_NERDC_BASELINE: "false"
+      _CLOUD_SQL_INSTANCE: curriculum-postgres-prod
+      _PG_DATABASE: curriculum_platform
+      _TRIGGER_CONTEXT: manual_approved
+      _PR_NUMBER: ""
+    replacesGithubWorkflow: .github/workflows/provision-postgresql-databases.yml
+
+githubActionsRetirementInventory:
+  totalLegacyWorkflows: 8
+  liveDeletionRequiresExplicitHumanApproval: true
+  workflows:
+    - workflowFile: .github/workflows/ci.yml
+      cloudBuildReplacement: deploy/cloud-build/validation.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-pr-validation
+        - curriculum-main-validation
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/deploy-curriculum-server.yml
+      cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-deploy-curriculum-server
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/deploy-curriculum-flow.yml
+      cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-deploy-curriculum-flow
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/deploy-unified-backend.yml
+      cloudBuildReplacement: deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-deploy-unified-backend
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/deploy-curriculum-scme.yml
+      cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-deploy-curriculum-scme
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/csiime-governed-execution.yml
+      cloudBuildReplacement: deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml
+      cloudBuildDestructiveReplacement: deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-csiime-governed-execution
+        - curriculum-csiime-destructive-decommission
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/piam-human-in-the-loop.yml
+      cloudBuildReplacement: deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-piam-governance-coordination
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+    - workflowFile: .github/workflows/provision-postgresql-databases.yml
+      cloudBuildReplacement: deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml
+      cloudBuildTriggers:
+        - curriculum-provision-postgresql-databases
+      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK

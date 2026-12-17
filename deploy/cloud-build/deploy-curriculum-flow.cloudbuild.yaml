@@ -1,0 +1,521 @@
+# ==============================================================================
+# Curriculum Flow (`curriculum-flow`) — Authoritative Cloud Build Deployment
+# ==============================================================================
+# Assignment 2: Transfers build, Artifact Registry publishing, Cloud Run
+# deployment, verification, and audit reporting for `curriculum-flow` from
+# GitHub Actions (`.github/workflows/deploy-curriculum-flow.yml`) to Google
+# Cloud Build.
+#
+# Project:          curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:           europe-west1
+# Repository:       beresdowds-afk/CurriculumServer-
+# Cloud Run Service: curriculum-flow
+# App Identity:     curriculum_flow
+# Canonical Domains: curriculumflow.com.ng, www.curriculumflow.com.ng, *.curriculumflow.com.ng
+# Deployer SA:      curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+# Runtime SA:       cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+#
+# SAFEGUARDS:
+#   - Pull requests and non-main branches cannot execute live deployments.
+#   - Production triggers require native Cloud Build approval (`approvalRequired: true`).
+#   - `_EXECUTE_DEPLOY` defaults to `false` (controlled dry-run).
+#   - Mutable `:latest` tags are banned; deploys strictly by verified `@sha256:` digest.
+#   - Preserves existing runtime SA, env vars, Secret Manager bindings, and DNS/domain mappings.
+#   - Verifies `/healthz`, `/` non-contamination, and zero mutation of `curriculum-server`,
+#     `unified-backend`, and `curriculum-scme`.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _REPOSITORY: curriculum-registry
+  _SERVICE_NAME: curriculum-flow
+  _APP_IDENTITY: curriculum_flow
+  _DOCKERFILE: apps/curriculum-flow/Dockerfile
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _RUNTIME_SA: cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+  _TRIGGER_CONTEXT: main_branch
+  _EXECUTE_DEPLOY: 'false'
+  _ALLOW_NON_MAIN_DRY_RUN: 'false'
+  _APPROVAL_REF: CLOUD_BUILD_NATIVE_APPROVAL
+  _COMMIT_SHA_OVERRIDE: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+timeout: 1800s
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY SOURCE REVISION, DEPLOYER IDENTITY, APPROVAL GATE & TAG IMMUTABILITY
+  # ----------------------------------------------------------------------------
+  - id: verify-source-identity-and-tag-immutability
+    name: gcr.io/cloud-builders/gcloud
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_REPOSITORY=$_REPOSITORY'
+      - 'CB_SERVICE_NAME=$_SERVICE_NAME'
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+      - 'CB_ALLOW_NON_MAIN_DRY_RUN=$_ALLOW_NON_MAIN_DRY_RUN'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_COMMIT_SHA_OVERRIDE=$_COMMIT_SHA_OVERRIDE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
+      mkdir -p "${OUT}"
+
+      RESOLVED_SHA="${CB_COMMIT_SHA:-${CB_COMMIT_SHA_OVERRIDE}}"
+      if [[ -z "${RESOLVED_SHA}" || "${RESOLVED_SHA}" == "latest" || ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "ERROR: Full 40-character Git commit SHA is required (got '${RESOLVED_SHA}'). Mutable 'latest' tags are prohibited."
+        exit 1
+      fi
+
+      if [[ "${CB_TRIGGER_CONTEXT}" == "pull_request" ]]; then
+        echo "ERROR: Pull-request builds must NEVER invoke privileged deployment pipeline for ${CB_SERVICE_NAME}."
+        exit 1
+      fi
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1 || true)"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Deployment must execute as reused deployer '${CB_DEPLOYER_SA}' (got '${ACTIVE_SA}')."
+        exit 1
+      fi
+
+      if [[ "${CB_RUNTIME_SA}" != "cf-frontend-runtime@${CB_PROJECT_ID}.iam.gserviceaccount.com" || "${CB_RUNTIME_SA}" == "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Invalid runtime SA '${CB_RUNTIME_SA}' for ${CB_SERVICE_NAME}."
+        exit 1
+      fi
+
+      BRANCH="${CB_BRANCH_NAME:-main}"
+      if [[ "${CB_EXECUTE_DEPLOY}" == "true" && "${BRANCH}" != "main" ]]; then
+        echo "ERROR: Production deployment requires approved branch 'main' (got '${BRANCH}')."
+        exit 1
+      fi
+      if [[ "${CB_EXECUTE_DEPLOY}" != "true" && "${BRANCH}" != "main" && "${CB_ALLOW_NON_MAIN_DRY_RUN}" != "true" ]]; then
+        echo "ERROR: Non-main branch '${BRANCH}' requires _ALLOW_NON_MAIN_DRY_RUN=true with _EXECUTE_DEPLOY=false."
+        exit 1
+      fi
+
+      IMAGE_TAG="${CB_REGION}-docker.pkg.dev/${CB_PROJECT_ID}/${CB_REPOSITORY}/${CB_SERVICE_NAME}:${RESOLVED_SHA}"
+      if [[ "${CB_EXECUTE_DEPLOY}" == "true" ]]; then
+        EXISTING_DIGEST="$(gcloud artifacts docker images describe "${IMAGE_TAG}" \
+          --project="${CB_PROJECT_ID}" \
+          --format='value(image_summary.digest)' 2>/dev/null || true)"
+        if [[ -n "${EXISTING_DIGEST}" ]]; then
+          echo "ERROR: IMMUTABLE_COMMIT_TAG_CONFLICT — '${IMAGE_TAG}' already exists (${EXISTING_DIGEST}). Refusing to overwrite immutable tag."
+          exit 1
+        fi
+      fi
+
+      echo "${RESOLVED_SHA}" > "${OUT}/commit-sha.txt"
+      echo "${ACTIVE_SA}" > "${OUT}/active-identity.txt"
+      echo "${BRANCH}" > "${OUT}/branch.txt"
+      echo "Verified deployment boundary for ${CB_SERVICE_NAME}: commit=${RESOLVED_SHA} branch=${BRANCH} deployer=${ACTIVE_SA} execute_deploy=${CB_EXECUTE_DEPLOY}"
+
+  # ----------------------------------------------------------------------------
+  # 2. ASSIGNMENT 1 VALIDATION GATE (REPRODUCIBLE INSTALL, TESTS, BUILD & SMOKE)
+  # ----------------------------------------------------------------------------
+  - id: run-assignment1-validation-gate
+    name: node:22-bookworm-slim
+    env:
+      - 'NODE_ENV=test'
+      - 'CONTROL_PLANE_SECRET=cloud-build-validation-only-secret-32chars'
+      - 'CB_TARGET_SERVICE=$_SERVICE_NAME'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+      - 'CB_ALLOW_NON_MAIN_DRY_RUN=$_ALLOW_NON_MAIN_DRY_RUN'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_TARGET_SERVICE}"
+      export CB_COMMIT_SHA="$(cat "${OUT}/commit-sha.txt")"
+      export CB_ACTIVE_IDENTITY="$(cat "${OUT}/active-identity.txt")"
+      export CB_BRANCH_NAME="$(cat "${OUT}/branch.txt")"
+
+      test -f package-lock.json
+      npm ci
+
+      echo "==> 2.1 TypeScript governance boundary verification"
+      npx tsx scripts/cloudbuild/deploymentHelpers.ts assert-deploy-boundary
+
+      echo "==> 2.2 TypeScript strict-null typecheck, ESLint & shell-script governance"
+      npm run typecheck
+      npm run lint:eslint
+      bash scripts/governance/shell-script-governance.sh check \
+        --repo-root /workspace \
+        --baseline scripts/governance/reviewed-script-baseline.json
+
+      echo "==> 2.3 Verify canonical Cloud Run manifest runtime SA invariant"
+      grep -q "serviceAccountName: ${CB_RUNTIME_SA}" deploy/cloud-run/curriculum-flow-service.yaml
+      grep -q 'value: "curriculum_flow"' deploy/cloud-run/curriculum-flow-service.yaml
+
+      echo "==> 2.4 Separation, landing page & release governance tests"
+      npm run test:separation
+      npx tsx --test \
+        src/components/LandingPageFooterAndGenerator.test.tsx \
+        server/releasePipelineGovernance.test.ts \
+        server/verification/cloudBuildDeploymentPipeline.test.ts
+
+      echo "==> 2.5 Isolated Curriculum Flow bundle build & local runtime /healthz smoke test"
+      rm -rf dist
+      npm run build:flow
+      npm run build:flow:runtime
+      test -f dist/flow-app/index.html
+      test -f dist/flow-runtime/index.cjs
+      test ! -e dist/server-app
+      test ! -e dist/server-runtime
+      grep -q 'data-app-identity="curriculum_flow"' dist/flow-app/index.html
+      grep -Eq 'assets/curriculum-flow-[^"]+\.js' dist/flow-app/index.html
+      if grep -qi '<title>Curriculum Server' dist/flow-app/index.html; then
+        echo "ERROR: Cross-application contamination detected in dist/flow-app/index.html."
+        exit 1
+      fi
+
+      BUILD_COMMIT_SHA="${CB_COMMIT_SHA}" node -e '
+        const { spawn } = require("node:child_process");
+        const child = spawn(process.execPath, ["dist/flow-runtime/index.cjs"], {
+          env: { ...process.env, NODE_ENV: "production", PORT: "18082" },
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        (async () => {
+          try {
+            for (let i = 0; i < 30; i++) {
+              try {
+                const res = await fetch("http://127.0.0.1:18082/healthz");
+                if (res.status === 200) {
+                  const body = await res.json();
+                  if (body.appIdentity !== "curriculum_flow" || body.service !== "curriculum-flow" || body.commitSha !== process.env.BUILD_COMMIT_SHA) {
+                    throw new Error("Unexpected /healthz payload: " + JSON.stringify(body));
+                  }
+                  console.log("Local curriculum-flow runtime smoke passed:", JSON.stringify(body));
+                  return;
+                }
+              } catch {}
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            throw new Error("Timed out waiting for local curriculum-flow runtime");
+          } finally {
+            child.kill("SIGTERM");
+          }
+        })().catch((e) => { console.error(e); process.exit(1); });
+      '
+
+  # ----------------------------------------------------------------------------
+  # 3. SNAPSHOT PRE-DEPLOY SERVICE CONFIG, DOMAIN MAPPINGS & SIBLING REVISIONS
+  # ----------------------------------------------------------------------------
+  - id: snapshot-pre-deploy-state
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_SERVICE_NAME=$_SERVICE_NAME'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
+
+      if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
+        echo "DRY_RUN_NO_DEPLOY" > "${OUT}/before-revision.txt"
+        echo "${CB_RUNTIME_SA}" > "${OUT}/before-runtime-sa.txt"
+        echo "all" > "${OUT}/before-ingress.txt"
+        echo "" > "${OUT}/before-env-vars.txt"
+        echo "" > "${OUT}/before-secrets.txt"
+        echo '{"curriculum-server":"DRY_RUN","unified-backend":"DRY_RUN","curriculum-scme":"DRY_RUN"}' > "${OUT}/before-siblings.json"
+        echo "Dry-run mode active (_EXECUTE_DEPLOY=false); skipping live Cloud Run pre-deploy snapshot."
+        exit 0
+      fi
+
+      gcloud run services describe "${CB_SERVICE_NAME}" \
+        --project="${CB_PROJECT_ID}" \
+        --region="${CB_REGION}" \
+        --format=json > "${OUT}/before-service.json"
+
+      python3 - "${OUT}/before-service.json" "${OUT}" <<'PY'
+      import json, sys
+      svc = json.load(open(sys.argv[1]))
+      out = sys.argv[2]
+      spec = svc.get("spec", {}).get("template", {}).get("spec", {})
+      containers = spec.get("containers", [{}])
+      env_list = containers[0].get("env", []) if containers else []
+      env_vars = sorted({e["name"] for e in env_list if "name" in e and "valueFrom" not in e})
+      secrets = sorted({
+        f'{e["name"]}:{e["valueFrom"]["secretKeyRef"]["name"]}'
+        for e in env_list
+        if "name" in e and isinstance(e.get("valueFrom"), dict) and "secretKeyRef" in e["valueFrom"]
+      })
+      open(f"{out}/before-revision.txt", "w").write(svc.get("status", {}).get("latestReadyRevisionName", "UNAVAILABLE"))
+      open(f"{out}/before-runtime-sa.txt", "w").write(spec.get("serviceAccountName", ""))
+      open(f"{out}/before-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", "all"))
+      open(f"{out}/before-env-vars.txt", "w").write(",".join(env_vars))
+      open(f"{out}/before-secrets.txt", "w").write(",".join(secrets))
+      PY
+
+      CS_REV="$(gcloud run services describe "curriculum-server" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      UB_REV="$(gcloud run services describe "unified-backend" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      SCME_REV="$(gcloud run services describe "curriculum-scme" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      printf '{"curriculum-server":"%s","unified-backend":"%s","curriculum-scme":"%s"}\n' "${CS_REV}" "${UB_REV}" "${SCME_REV}" > "${OUT}/before-siblings.json"
+
+      gcloud beta run domain-mappings list \
+        --project="${CB_PROJECT_ID}" \
+        --region="${CB_REGION}" \
+        --format='csv[no-heading](metadata.name,spec.routeName)' 2>/dev/null | sort > "${OUT}/before-domains.txt" || true
+
+      echo "Pre-deploy snapshot captured: revision=$(cat "${OUT}/before-revision.txt"), siblings=$(cat "${OUT}/before-siblings.json")"
+
+  # ----------------------------------------------------------------------------
+  # 4. BUILD DOCKERFILE, PUBLISH TO ARTIFACT REGISTRY & RESOLVE IMMUTABLE DIGEST
+  # ----------------------------------------------------------------------------
+  - id: build-publish-and-resolve-digest
+    name: gcr.io/cloud-builders/docker
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_REPOSITORY=$_REPOSITORY'
+      - 'CB_SERVICE_NAME=$_SERVICE_NAME'
+      - 'CB_DOCKERFILE=$_DOCKERFILE'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
+      RESOLVED_SHA="$(cat "${OUT}/commit-sha.txt")"
+      IMAGE_URI="${CB_REGION}-docker.pkg.dev/${CB_PROJECT_ID}/${CB_REPOSITORY}/${CB_SERVICE_NAME}:${RESOLVED_SHA}"
+
+      echo "==> Building ${CB_SERVICE_NAME} from ${CB_DOCKERFILE} (${IMAGE_URI})"
+      docker build \
+        --build-arg "BUILD_COMMIT_SHA=${RESOLVED_SHA}" \
+        -f "${CB_DOCKERFILE}" \
+        -t "${IMAGE_URI}" \
+        .
+
+      if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
+        echo "${CB_REGION}-docker.pkg.dev/${CB_PROJECT_ID}/${CB_REPOSITORY}/${CB_SERVICE_NAME}@sha256:0000000000000000000000000000000000000000000000000000000000000000" > "${OUT}/image-digest.txt"
+        echo "Dry-run mode (_EXECUTE_DEPLOY=false): Docker image built cleanly; Artifact Registry push skipped."
+        exit 0
+      fi
+
+      docker push "${IMAGE_URI}"
+      DIGEST_REF="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_URI}")"
+      if [[ -z "${DIGEST_REF}" || "${DIGEST_REF}" != "${CB_REGION}-docker.pkg.dev/${CB_PROJECT_ID}/${CB_REPOSITORY}/${CB_SERVICE_NAME}@sha256:"* ]]; then
+        echo "ERROR: Failed to resolve canonical immutable SHA-256 digest for ${IMAGE_URI} (got '${DIGEST_REF}')."
+        exit 1
+      fi
+      echo "${DIGEST_REF}" > "${OUT}/image-digest.txt"
+      echo "Published immutable image digest: ${DIGEST_REF}"
+
+  # ----------------------------------------------------------------------------
+  # 5. DEPLOY TO EXISTING CLOUD RUN SERVICE BY IMMUTABLE DIGEST (NO DNS/ENV DRIFT)
+  # ----------------------------------------------------------------------------
+  - id: deploy-cloud-run-service
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_SERVICE_NAME=$_SERVICE_NAME'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
+      DIGEST_REF="$(cat "${OUT}/image-digest.txt")"
+
+      if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
+        echo "Dry-run mode (_EXECUTE_DEPLOY=false): Cloud Run deployment skipped."
+        exit 0
+      fi
+
+      if [[ ! "${DIGEST_REF}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+        echo "ERROR: Refusing deployment without verified immutable @sha256: digest (got '${DIGEST_REF}')."
+        exit 1
+      fi
+
+      # Omitting --set-env-vars and --set-secrets preserves all existing live
+      # Cloud Run environment variables and Secret Manager integrations.
+      # DNS and Cloud Run domain mappings are intentionally never modified.
+      gcloud run deploy "${CB_SERVICE_NAME}" \
+        --project="${CB_PROJECT_ID}" \
+        --region="${CB_REGION}" \
+        --image="${DIGEST_REF}" \
+        --service-account="${CB_RUNTIME_SA}" \
+        --platform=managed \
+        --quiet
+
+  # ----------------------------------------------------------------------------
+  # 6. VERIFY REVISION, DIGEST, RUNTIME SA, CONFIG PRESERVATION, HEALTH & ISOLATION
+  # ----------------------------------------------------------------------------
+  - id: verify-deployed-service-and-isolation
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_REGION=$_REGION'
+      - 'CB_SERVICE_NAME=$_SERVICE_NAME'
+      - 'CB_APP_IDENTITY=$_APP_IDENTITY'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_SERVICE_NAME}"
+      RESOLVED_SHA="$(cat "${OUT}/commit-sha.txt")"
+      DIGEST_REF="$(cat "${OUT}/image-digest.txt")"
+
+      if [[ "${CB_EXECUTE_DEPLOY}" != "true" ]]; then
+        echo "DRY_RUN_NOT_DEPLOYED" > "${OUT}/after-revision.txt"
+        echo "DRY_RUN_NOT_DEPLOYED" > "${OUT}/service-url.txt"
+        echo "all" > "${OUT}/after-ingress.txt"
+        echo "${CB_RUNTIME_SA}" > "${OUT}/after-runtime-sa.txt"
+        echo "" > "${OUT}/after-env-vars.txt"
+        echo "" > "${OUT}/after-secrets.txt"
+        cp "${OUT}/before-siblings.json" "${OUT}/after-siblings.json"
+        echo "Dry-run mode (_EXECUTE_DEPLOY=false): Live Cloud Run post-deploy checks skipped."
+        exit 0
+      fi
+
+      gcloud run services describe "${CB_SERVICE_NAME}" \
+        --project="${CB_PROJECT_ID}" \
+        --region="${CB_REGION}" \
+        --format=json > "${OUT}/after-service.json"
+
+      python3 - "${OUT}/after-service.json" "${OUT}" <<'PY'
+      import json, sys
+      svc = json.load(open(sys.argv[1]))
+      out = sys.argv[2]
+      spec = svc.get("spec", {}).get("template", {}).get("spec", {})
+      containers = spec.get("containers", [{}])
+      env_list = containers[0].get("env", []) if containers else []
+      env_vars = sorted({e["name"] for e in env_list if "name" in e and "valueFrom" not in e})
+      secrets = sorted({
+        f'{e["name"]}:{e["valueFrom"]["secretKeyRef"]["name"]}'
+        for e in env_list
+        if "name" in e and isinstance(e.get("valueFrom"), dict) and "secretKeyRef" in e["valueFrom"]
+      })
+      open(f"{out}/after-revision.txt", "w").write(svc.get("status", {}).get("latestReadyRevisionName", ""))
+      open(f"{out}/service-url.txt", "w").write(svc.get("status", {}).get("url", ""))
+      open(f"{out}/after-image.txt", "w").write(containers[0].get("image", "") if containers else "")
+      open(f"{out}/after-runtime-sa.txt", "w").write(spec.get("serviceAccountName", ""))
+      open(f"{out}/after-ingress.txt", "w").write(svc.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/ingress", "all"))
+      open(f"{out}/after-env-vars.txt", "w").write(",".join(env_vars))
+      open(f"{out}/after-secrets.txt", "w").write(",".join(secrets))
+      PY
+
+      DEPLOYED_IMG="$(cat "${OUT}/after-image.txt")"
+      DEPLOYED_SA="$(cat "${OUT}/after-runtime-sa.txt")"
+      SERVICE_URL="$(cat "${OUT}/service-url.txt")"
+
+      if [[ "${DEPLOYED_IMG}" != "${DIGEST_REF}" ]]; then
+        echo "ERROR: Deployed image '${DEPLOYED_IMG}' does not match immutable digest '${DIGEST_REF}'."
+        exit 1
+      fi
+      if [[ "${DEPLOYED_SA}" != "${CB_RUNTIME_SA}" || "${DEPLOYED_SA}" == "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Deployed runtime SA '${DEPLOYED_SA}' violates canonical '${CB_RUNTIME_SA}'."
+        exit 1
+      fi
+
+      # Health & non-contamination probes
+      curl --fail --show-error --silent --dump-header "/tmp/${CB_SERVICE_NAME}-headers.txt" \
+        --retry 5 --retry-delay 5 \
+        "${SERVICE_URL}/healthz" \
+        -o "/tmp/${CB_SERVICE_NAME}-health.json"
+      grep -qi "^x-curriculum-app:[[:space:]]*${CB_APP_IDENTITY}" "/tmp/${CB_SERVICE_NAME}-headers.txt"
+      grep -q "\"appIdentity\":\"${CB_APP_IDENTITY}\"" "/tmp/${CB_SERVICE_NAME}-health.json"
+      grep -q "\"commitSha\":\"${RESOLVED_SHA}\"" "/tmp/${CB_SERVICE_NAME}-health.json"
+
+      curl --fail --show-error --silent \
+        --retry 5 --retry-delay 5 \
+        "${SERVICE_URL}/" \
+        -o "/tmp/${CB_SERVICE_NAME}-index.html"
+      grep -qi "<title>Curriculum Flow" "/tmp/${CB_SERVICE_NAME}-index.html"
+      grep -q "data-app-identity=\"${CB_APP_IDENTITY}\"" "/tmp/${CB_SERVICE_NAME}-index.html"
+      grep -Eq 'src="/assets/curriculum-flow-[^"]+\.js"' "/tmp/${CB_SERVICE_NAME}-index.html"
+      if grep -qi "<title>Curriculum Server" "/tmp/${CB_SERVICE_NAME}-index.html"; then
+        echo "ERROR: Cross-application contamination detected on ${CB_SERVICE_NAME}."
+        exit 1
+      fi
+
+      # Verify domain mappings were untouched
+      gcloud beta run domain-mappings list \
+        --project="${CB_PROJECT_ID}" \
+        --region="${CB_REGION}" \
+        --format='csv[no-heading](metadata.name,spec.routeName)' 2>/dev/null | sort > "${OUT}/after-domains.txt" || true
+      diff -u "${OUT}/before-domains.txt" "${OUT}/after-domains.txt"
+
+      # Capture post-deploy sibling revisions for cross-service isolation enforcement
+      CS_REV="$(gcloud run services describe "curriculum-server" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      UB_REV="$(gcloud run services describe "unified-backend" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      SCME_REV="$(gcloud run services describe "curriculum-scme" --project="${CB_PROJECT_ID}" --region="${CB_REGION}" --format='value(status.latestReadyRevisionName)' 2>/dev/null || echo 'UNAVAILABLE')"
+      printf '{"curriculum-server":"%s","unified-backend":"%s","curriculum-scme":"%s"}\n' "${CS_REV}" "${UB_REV}" "${SCME_REV}" > "${OUT}/after-siblings.json"
+
+  # ----------------------------------------------------------------------------
+  # 7. ENFORCE CONFIG PRESERVATION, CROSS-SERVICE ISOLATION & EMIT AUDIT RECORD
+  # ----------------------------------------------------------------------------
+  - id: verify-governance-and-emit-audit-report
+    name: node:22-bookworm-slim
+    env:
+      - 'CB_TARGET_SERVICE=$_SERVICE_NAME'
+      - 'CB_RUNTIME_SA=$_RUNTIME_SA'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
+      - 'CB_APPROVAL_REF=$_APPROVAL_REF'
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-deploy/${CB_TARGET_SERVICE}"
+      export CB_COMMIT_SHA="$(cat "${OUT}/commit-sha.txt")"
+      export CB_ACTIVE_IDENTITY="$(cat "${OUT}/active-identity.txt")"
+      export CB_BRANCH_NAME="$(cat "${OUT}/branch.txt")"
+      export CB_IMAGE_DIGEST="$(cat "${OUT}/image-digest.txt")"
+      export CB_PREVIOUS_REVISION="$(cat "${OUT}/before-revision.txt")"
+      export CB_DEPLOYED_REVISION="$(cat "${OUT}/after-revision.txt")"
+      export CB_SERVICE_URL="$(cat "${OUT}/service-url.txt")"
+      export CB_INGRESS="$(cat "${OUT}/after-ingress.txt")"
+      export CB_BEFORE_RUNTIME_SA="$(cat "${OUT}/before-runtime-sa.txt")"
+      export CB_AFTER_RUNTIME_SA="$(cat "${OUT}/after-runtime-sa.txt")"
+      export CB_BEFORE_INGRESS="$(cat "${OUT}/before-ingress.txt")"
+      export CB_AFTER_INGRESS="$(cat "${OUT}/after-ingress.txt")"
+      export CB_BEFORE_ENV_VARS="$(cat "${OUT}/before-env-vars.txt")"
+      export CB_AFTER_ENV_VARS="$(cat "${OUT}/after-env-vars.txt")"
+      export CB_BEFORE_SECRETS="$(cat "${OUT}/before-secrets.txt")"
+      export CB_AFTER_SECRETS="$(cat "${OUT}/after-secrets.txt")"
+      export CB_BEFORE_SIBLINGS_JSON="$(cat "${OUT}/before-siblings.json")"
+      export CB_AFTER_SIBLINGS_JSON="$(cat "${OUT}/after-siblings.json")"
+
+      npx tsx scripts/cloudbuild/deploymentHelpers.ts assert-immutable-digest
+
+      if [[ "${CB_EXECUTE_DEPLOY}" == "true" ]]; then
+        npx tsx scripts/cloudbuild/deploymentHelpers.ts verify-config-preservation
+        npx tsx scripts/cloudbuild/deploymentHelpers.ts verify-isolation
+        export CB_DEPLOY_MODE="LIVE_DEPLOY"
+        export CB_HEALTH_STATUS="PASS"
+        export CB_ISOLATION_STATUS="PASS"
+      else
+        export CB_DEPLOY_MODE="DRY_RUN_NO_DEPLOY"
+        export CB_HEALTH_STATUS="SKIPPED_DRY_RUN"
+        export CB_ISOLATION_STATUS="SKIPPED_DRY_RUN"
+      fi
+
+      export CB_PRESERVED_ENV_COUNT="$(node -e 'console.log((process.env.CB_AFTER_ENV_VARS||"").split(",").filter(Boolean).length)')"
+      export CB_PRESERVED_SECRET_COUNT="$(node -e 'console.log((process.env.CB_AFTER_SECRETS||"").split(",").filter(Boolean).length)')"
+      export CB_AUDIT_REPORT_PATH="${OUT}/deployment-audit-report.json"
+
+      npx tsx scripts/cloudbuild/deploymentHelpers.ts emit-audit-report

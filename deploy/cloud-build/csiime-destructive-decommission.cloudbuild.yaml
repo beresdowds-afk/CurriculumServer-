@@ -1,0 +1,254 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build Destructive Infrastructure Pipeline (Tier C)
+# ==============================================================================
+# Assignment 3: Dedicated Tier C Cloud Build pipeline isolating destructive
+# infrastructure decommissioning (`destructive_resource_decommission`) from both
+# ordinary software builds (Tier A) and non-destructive privileged provisioning
+# (Tier B).
+#
+# Execution Tier: Tier C — Destructive Infrastructure Operations
+# Trigger:        `curriculum-csiime-destructive-decommission` (manual, main ONLY,
+#                 native Cloud Build `approvalConfig.approvalRequired: true`,
+#                 ZERO pull-request access)
+# Service Account: Reused `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com`
+#
+# Mandatory Dual-Control & Destructive Safeguards:
+#   1. Strictly accepts ONLY contracts with `operationType === 'destructive_resource_decommission'`
+#      and `approvalPolicy.requiresSeparateDestructiveToken === true`.
+#   2. Requires separate destructive confirmation token (`_DESTRUCTIVE_CONFIRMATION_TOKEN`),
+#      short-lived independent PIAM approval (max 300s TTL in CS-IIME/PIAM), and
+#      explicit human Cloud Build approval (`approvalRequired: true`).
+#   3. Fails closed by default (`_EXECUTE_LIVE: 'false'`, `_DESTRUCTIVE_CONFIRMATION_TOKEN: UNSET`).
+#   4. Never logs secrets or destructive confirmation tokens.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _REPOSITORY: beresdowds-afk/CurriculumServer-
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _DISPATCH_ID: UNSET
+  _EXECUTION_ID: UNSET
+  _CONTRACT_ID: UNSET
+  _TARGET_ENVIRONMENT: staging
+  _CSIIME_API_BASE_URL: UNSET
+  _PIAM_APPROVAL_ID: UNSET
+  _DESTRUCTIVE_CONFIRMATION_TOKEN: UNSET
+  _TRIGGER_CONTEXT: manual_approved
+  _EXECUTION_TIER: destructive_infrastructure
+  _HUMAN_APPROVAL_REQUIRED: 'true'
+  _EXECUTE_LIVE: 'false'
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$_PROJECT_ID/secrets/csiime-worker-auth-secret/versions/latest
+      env: CSIIME_WORKER_AUTH_SECRET
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY TIER C DESTRUCTIVE BOUNDARY, IDENTITY, ZERO PR & TOKEN PRESENCE
+  # ----------------------------------------------------------------------------
+  - id: verify-destructive-tier-boundary
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CB_HUMAN_APPROVAL_REQUIRED=$_HUMAN_APPROVAL_REQUIRED'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_DESTRUCTIVE_TOKEN=$_DESTRUCTIVE_CONFIRMATION_TOKEN'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-csiime-destructive"
+      mkdir -p "${OUT}"
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Unexpected active identity '${ACTIVE_SA}' (expected '${CB_DEPLOYER_SA}')." >&2
+        exit 1
+      fi
+      if [[ -n "${CB_PR_NUMBER}" || "${CB_BRANCH_NAME}" != "main" ]]; then
+        echo "ERROR: Tier C destructive operations are strictly restricted to protected main branch with zero PR access." >&2
+        exit 1
+      fi
+      if [[ "${CB_EXECUTION_TIER}" != "destructive_infrastructure" ]]; then
+        echo "ERROR: Tier C pipeline requires _EXECUTION_TIER=destructive_infrastructure." >&2
+        exit 1
+      fi
+      if [[ "${CB_HUMAN_APPROVAL_REQUIRED}" != "true" ]]; then
+        echo "ERROR: Mandatory human approval gate cannot be bypassed for destructive operations." >&2
+        exit 1
+      fi
+      if [[ "${CB_EXECUTE_LIVE}" == "true" ]]; then
+        if [[ "${CB_PIAM_APPROVAL_ID}" == "UNSET" || -z "${CB_PIAM_APPROVAL_ID}" ]]; then
+          echo "ERROR: Independent PIAM approval ID is mandatory for live destructive decommission." >&2
+          exit 1
+        fi
+        if [[ "${CB_DESTRUCTIVE_TOKEN}" == "UNSET" || ${#CB_DESTRUCTIVE_TOKEN} -lt 16 ]]; then
+          echo "ERROR: Separate destructive confirmation token (min 16 chars) is mandatory for live Tier C decommission." >&2
+          exit 1
+        fi
+      fi
+      printf '%s\n' "${ACTIVE_SA}" > "${OUT}/active-sa.txt"
+
+  # ----------------------------------------------------------------------------
+  # 2. RETRIEVE & CRYPTOGRAPHICALLY VERIFY DESTRUCTIVE CONTRACT
+  # ----------------------------------------------------------------------------
+  - id: verify-destructive-contract-integrity
+    name: node:22-bookworm-slim
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml'
+      - 'CLOUD_BUILD_OUTPUT_FILE=/workspace/artifacts/cloudbuild-csiime-destructive/contract-outputs.env'
+      - 'CB_PIAM_APPROVAL_ID=$_PIAM_APPROVAL_ID'
+      - 'CB_DESTRUCTIVE_TOKEN=$_DESTRUCTIVE_CONFIRMATION_TOKEN'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Export pinned Node.js 22 binary into shared volume for Step 3 (cloud-sdk + node)
+      cp -f "$(command -v node)" /opt/node/node
+      chmod 0755 /opt/node/node
+
+      test -f package-lock.json
+      npm ci --ignore-scripts
+      bash scripts/governance/shell-script-governance.sh check --baseline scripts/governance/reviewed-script-baseline.json
+
+      node scripts/csiime-worker/governed-worker.mjs retrieve-and-verify
+
+      source /workspace/artifacts/cloudbuild-csiime-destructive/contract-outputs.env
+      ACTIVE_SA="$(cat /workspace/artifacts/cloudbuild-csiime-destructive/active-sa.txt)"
+
+      CB_EXECUTION_TIER="destructive_infrastructure" \
+      CB_OPERATION_TYPE="${operation_type}" \
+      CB_ACTIVE_IDENTITY="${ACTIVE_SA}" \
+      CB_TRIGGER_CONTEXT="manual_approved" \
+      CB_BRANCH_NAME="${CLOUD_BUILD_BRANCH}" \
+      CB_COMMIT_SHA="${CLOUD_BUILD_COMMIT_SHA}" \
+      CB_PR_NUMBER="${CLOUD_BUILD_PR_NUMBER}" \
+      CB_HUMAN_APPROVAL_REQUIRED="true" \
+      CB_EXECUTE_LIVE="false" \
+      CB_CONTRACT_ID="${CONTRACT_ID}" \
+      CB_CONTRACT_HASH="${contract_hash}" \
+      CB_PIAM_APPROVAL_ID="${CB_PIAM_APPROVAL_ID}" \
+      CB_DESTRUCTIVE_TOKEN="${CB_DESTRUCTIVE_TOKEN}" \
+        npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts assert-privileged-boundary
+
+  # ----------------------------------------------------------------------------
+  # 3. EXECUTE & RECONCILE DESTRUCTIVE DECOMMISSION (ONLY WHEN _EXECUTE_LIVE=true)
+  # ----------------------------------------------------------------------------
+  - id: execute-and-reconcile-destructive-decommission
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'DESTRUCTIVE_CONFIRMATION_TOKEN=$_DESTRUCTIVE_CONFIRMATION_TOKEN'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_TRIGGER_NAME=curriculum-csiime-destructive-decommission'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml'
+      - 'CSIIME_EVIDENCE_OUTPUT_PATH=/workspace/artifacts/cloudbuild-csiime-destructive/csiime-destructive-evidence.json'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [[ "${CB_EXECUTE_LIVE}" != "true" ]]; then
+        echo "Dry-run mode (_EXECUTE_LIVE=false): destructive contract verified; zero resources deleted."
+        exit 0
+      fi
+
+      export PATH="/opt/node:${PATH}"
+      export CLOUD_BUILD_SERVICE_ACCOUNT="$(cat /workspace/artifacts/cloudbuild-csiime-destructive/active-sa.txt)"
+      export CLOUD_BUILD_ACTOR="${CLOUD_BUILD_SERVICE_ACCOUNT}"
+
+      if ! command -v node >/dev/null 2>&1; then
+        echo "ERROR: node runtime required in execution container." >&2
+        exit 1
+      fi
+
+      node scripts/csiime-worker/governed-worker.mjs claim-execute-and-reconcile
+
+  # ----------------------------------------------------------------------------
+  # 4. EMIT SANITIZED TIER C AUDIT RECORD (NEVER LOGS DESTRUCTIVE TOKEN)
+  # ----------------------------------------------------------------------------
+  - id: emit-destructive-audit-record
+    name: node:22-bookworm-slim
+    env:
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_TRIGGER_NAME=curriculum-csiime-destructive-decommission'
+      - 'CB_EXECUTION_TIER=destructive_infrastructure'
+      - 'CB_PIPELINE_DOMAIN=csiime_destructive_decommission'
+      - 'CB_TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_PIAM_APPROVAL_REF=$_PIAM_APPROVAL_ID'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_AUDIT_REPORT_PATH=/workspace/artifacts/cloudbuild-csiime-destructive/destructive-audit-report.json'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      source /workspace/artifacts/cloudbuild-csiime-destructive/contract-outputs.env
+      export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-csiime-destructive/active-sa.txt)"
+      export CB_OPERATION_TYPE="${operation_type}"
+      export CB_CONTRACT_HASH="${contract_hash}"
+      export CB_HUMAN_APPROVAL_REQUIRED="true"
+      export CB_PIAM_STATUS="INDEPENDENT_PIAM_SHORT_LIVED_REQUIRED"
+      if [[ "${CB_EXECUTE_LIVE}" == "true" ]]; then
+        export CB_MODE="LIVE_APPROVED_EXECUTION"
+        export CB_AUDIT_SUMMARY="CS-IIME Tier C destructive decommission executed and cryptographically reconciled."
+      else
+        export CB_MODE="DRY_RUN_NO_MUTATION"
+        export CB_AUDIT_SUMMARY="CS-IIME Tier C destructive contract verified in dry-run mode (zero deletions)."
+      fi
+      export CB_AUDIT_STATUS="PASS"
+
+      npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts emit-privileged-audit

@@ -1,0 +1,258 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build CS-IIME Governed Execution Pipeline (Tier B)
+# ==============================================================================
+# Assignment 3: Replaces `.github/workflows/csiime-governed-execution.yml` as the
+# authoritative Tier B privileged infrastructure execution worker for CS-IIME.
+#
+# Execution Tier: Tier B — Privileged Infrastructure Execution
+# Trigger:        `curriculum-csiime-governed-execution` (manual, main branch ONLY,
+#                 native Cloud Build `approvalConfig.approvalRequired: true`,
+#                 ZERO pull-request access)
+# Service Account: Reused `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com`
+#                  (ZERO new service accounts; strictly separated from all 4 runtime SAs
+#                  and read-only `cloudbuild-governance-sa`).
+#
+# Non-Negotiable Security & Dual-Control Invariants:
+#   1. Accepts ONLY minimal execution references (`_DISPATCH_ID`, `_EXECUTION_ID`,
+#      `_CONTRACT_ID`, `_TARGET_ENVIRONMENT`). Authoritative contract payload is
+#      retrieved directly from CS-IIME API and verified via SHA-256.
+#   2. Mandatory human approval (`approvalRequired: true`) for ALL standalone school
+#      infrastructure operations (new GCP projects, billing association, dedicated
+#      Cloud Run/Cloud SQL/storage/DB bootstrap, IAM/WIF changes, tenant migration).
+#   3. Destructive operations (`destructive_resource_decommission`) are REJECTED here
+#      and isolated strictly to Tier C (`csiime-destructive-decommission.cloudbuild.yaml`).
+#   4. Independent PIAM verification bound to immutable SHA-256 `contractHash`.
+#      Cloud Build NEVER manufactures PIAM approval and NEVER self-approves.
+#   5. Replay-protected atomic claim, typed `execFileSync` adapters (`shell: false`),
+#      independent live provider readback, and HMAC-SHA256 signed evidence reconciliation
+#      via existing `scripts/csiime-worker/governed-worker.mjs`.
+#   6. Secrets injected via Google Secret Manager (`availableSecrets`) and NEVER logged.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _REPOSITORY: beresdowds-afk/CurriculumServer-
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _DISPATCH_ID: UNSET
+  _EXECUTION_ID: UNSET
+  _CONTRACT_ID: UNSET
+  _TARGET_ENVIRONMENT: staging
+  _CSIIME_API_BASE_URL: UNSET
+  _TRIGGER_CONTEXT: manual_approved
+  _EXECUTION_TIER: privileged_infrastructure
+  _HUMAN_APPROVAL_REQUIRED: 'true'
+  _EXECUTE_LIVE: 'false'
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$_PROJECT_ID/secrets/csiime-worker-auth-secret/versions/latest
+      env: CSIIME_WORKER_AUTH_SECRET
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY CLOUD BUILD IDENTITY, MAIN BRANCH, ZERO PR ACCESS & TIER B GATE
+  # ----------------------------------------------------------------------------
+  - id: verify-privileged-execution-boundary
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_PROJECT_ID=$_PROJECT_ID'
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_HUMAN_APPROVAL_REQUIRED=$_HUMAN_APPROVAL_REQUIRED'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-csiime"
+      mkdir -p "${OUT}"
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+      echo "Active Cloud Build service identity: ${ACTIVE_SA}"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Active Cloud Build identity '${ACTIVE_SA}' does not match reused deployer SA '${CB_DEPLOYER_SA}'." >&2
+        exit 1
+      fi
+      if [[ -n "${CB_PR_NUMBER}" ]]; then
+        echo "ERROR: Pull-request builds are prohibited from CS-IIME privileged execution." >&2
+        exit 1
+      fi
+      if [[ "${CB_BRANCH_NAME}" != "main" ]]; then
+        echo "ERROR: CS-IIME governed execution may only run from protected main branch (got '${CB_BRANCH_NAME:-<unset>}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_EXECUTION_TIER}" != "privileged_infrastructure" ]]; then
+        echo "ERROR: Tier B pipeline requires _EXECUTION_TIER=privileged_infrastructure (got '${CB_EXECUTION_TIER}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_HUMAN_APPROVAL_REQUIRED}" != "true" ]]; then
+        echo "ERROR: Mandatory human approval gate cannot be bypassed." >&2
+        exit 1
+      fi
+      if [[ "${CB_DISPATCH_ID}" == "UNSET" || "${CB_CONTRACT_ID}" == "UNSET" ]]; then
+        echo "ERROR: _DISPATCH_ID and _CONTRACT_ID must be explicitly supplied." >&2
+        exit 1
+      fi
+
+      printf '%s\n' "${ACTIVE_SA}" > "${OUT}/active-sa.txt"
+
+  # ----------------------------------------------------------------------------
+  # 2. REPRODUCIBLE DEPENDENCY INSTALL & AUTHORITATIVE CONTRACT SHA-256 VERIFY
+  # ----------------------------------------------------------------------------
+  - id: retrieve-and-verify-authoritative-contract
+    name: node:22-bookworm-slim
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml'
+      - 'CLOUD_BUILD_OUTPUT_FILE=/workspace/artifacts/cloudbuild-csiime/contract-outputs.env'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Export pinned Node.js 22 binary into shared volume for Step 3 (cloud-sdk + node)
+      cp -f "$(command -v node)" /opt/node/node
+      chmod 0755 /opt/node/node
+
+      test -f package-lock.json
+      npm ci --ignore-scripts
+
+      # Validate shell-script governance baseline before any governed execution
+      bash scripts/governance/shell-script-governance.sh check --baseline scripts/governance/reviewed-script-baseline.json
+
+      # Retrieve canonical immutable contract from CS-IIME API and verify SHA-256 integrity
+      # (automatically rejects destructive_resource_decommission in Tier B)
+      node scripts/csiime-worker/governed-worker.mjs retrieve-and-verify
+
+      # Parse verified contract metadata and run strict privileged boundary helper
+      source /workspace/artifacts/cloudbuild-csiime/contract-outputs.env
+      ACTIVE_SA="$(cat /workspace/artifacts/cloudbuild-csiime/active-sa.txt)"
+      CB_EXECUTION_TIER="${CLOUD_BUILD_EXECUTION_TIER}" \
+      CB_OPERATION_TYPE="${operation_type}" \
+      CB_ACTIVE_IDENTITY="${ACTIVE_SA}" \
+      CB_TRIGGER_CONTEXT="manual_approved" \
+      CB_BRANCH_NAME="${CLOUD_BUILD_BRANCH}" \
+      CB_COMMIT_SHA="${CLOUD_BUILD_COMMIT_SHA}" \
+      CB_PR_NUMBER="${CLOUD_BUILD_PR_NUMBER}" \
+      CB_HUMAN_APPROVAL_REQUIRED="true" \
+      CB_EXECUTE_LIVE="false" \
+      CB_CONTRACT_ID="${CONTRACT_ID}" \
+      CB_CONTRACT_HASH="${contract_hash}" \
+        npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts assert-privileged-boundary
+
+  # ----------------------------------------------------------------------------
+  # 3. ATOMIC CLAIM, EXECUTION, LIVE PROVIDER READBACK & HMAC-SHA256 RECONCILE
+  # ----------------------------------------------------------------------------
+  - id: claim-execute-and-reconcile-governed-contract
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    volumes:
+      - name: node-runtime
+        path: /opt/node
+    secretEnv: ['CSIIME_WORKER_AUTH_SECRET']
+    env:
+      - 'EXECUTION_PLATFORM=cloud_build'
+      - 'DISPATCH_ID=$_DISPATCH_ID'
+      - 'EXECUTION_ID=$_EXECUTION_ID'
+      - 'CONTRACT_ID=$_CONTRACT_ID'
+      - 'TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CSIIME_API_BASE_URL=$_CSIIME_API_BASE_URL'
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT_ID=$_PROJECT_ID'
+      - 'CLOUD_BUILD_REGION=$_REGION'
+      - 'CLOUD_BUILD_REPOSITORY=$_REPOSITORY'
+      - 'CLOUD_BUILD_BRANCH=$BRANCH_NAME'
+      - 'CLOUD_BUILD_COMMIT_SHA=$COMMIT_SHA'
+      - 'CLOUD_BUILD_PR_NUMBER=$_PR_NUMBER'
+      - 'CLOUD_BUILD_REF_PROTECTED=true'
+      - 'CLOUD_BUILD_TRIGGER_NAME=curriculum-csiime-governed-execution'
+      - 'CLOUD_BUILD_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CSIIME_WORKFLOW_FILE=deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml'
+      - 'CSIIME_EVIDENCE_OUTPUT_PATH=/workspace/artifacts/cloudbuild-csiime/csiime-governed-evidence.json'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [[ "${CB_EXECUTE_LIVE}" != "true" ]]; then
+        echo "Dry-run verification mode (_EXECUTE_LIVE=false): contract verified; skipping atomic claim and provider mutations."
+        exit 0
+      fi
+
+      export PATH="/opt/node:${PATH}"
+      export CLOUD_BUILD_SERVICE_ACCOUNT="$(cat /workspace/artifacts/cloudbuild-csiime/active-sa.txt)"
+      export CLOUD_BUILD_ACTOR="${CLOUD_BUILD_SERVICE_ACCOUNT}"
+
+      # Verify pinned Node.js 22 runtime handed off via shared volume
+      if ! command -v node >/dev/null 2>&1; then
+        echo "ERROR: node runtime required in execution container." >&2
+        exit 1
+      fi
+
+      node scripts/csiime-worker/governed-worker.mjs claim-execute-and-reconcile
+
+  # ----------------------------------------------------------------------------
+  # 4. EMIT SANITIZED PRIVILEGED EXECUTION AUDIT RECORD (ZERO SECRETS)
+  # ----------------------------------------------------------------------------
+  - id: emit-csiime-privileged-audit-record
+    name: node:22-bookworm-slim
+    env:
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_TRIGGER_NAME=curriculum-csiime-governed-execution'
+      - 'CB_EXECUTION_TIER=$_EXECUTION_TIER'
+      - 'CB_PIPELINE_DOMAIN=csiime_governed_execution'
+      - 'CB_TARGET_ENVIRONMENT=$_TARGET_ENVIRONMENT'
+      - 'CB_DISPATCH_ID=$_DISPATCH_ID'
+      - 'CB_CONTRACT_ID=$_CONTRACT_ID'
+      - 'CB_EXECUTE_LIVE=$_EXECUTE_LIVE'
+      - 'CB_AUDIT_REPORT_PATH=/workspace/artifacts/cloudbuild-csiime/privileged-audit-report.json'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      source /workspace/artifacts/cloudbuild-csiime/contract-outputs.env
+      export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-csiime/active-sa.txt)"
+      export CB_OPERATION_TYPE="${operation_type}"
+      export CB_CONTRACT_HASH="${contract_hash}"
+      export CB_HUMAN_APPROVAL_REQUIRED="true"
+      export CB_PIAM_STATUS="INDEPENDENT_PIAM_ENFORCED_BY_CSIIME"
+      if [[ "${CB_EXECUTE_LIVE}" == "true" ]]; then
+        export CB_MODE="LIVE_APPROVED_EXECUTION"
+        export CB_AUDIT_SUMMARY="CS-IIME Tier B governed contract claimed, executed, live-verified, and reconciled with HMAC-SHA256 evidence."
+      else
+        export CB_MODE="DRY_RUN_NO_MUTATION"
+        export CB_AUDIT_SUMMARY="CS-IIME Tier B governed contract retrieved and SHA-256 verified in dry-run mode (no live mutation)."
+      fi
+      export CB_AUDIT_STATUS="PASS"
+
+      npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts emit-privileged-audit

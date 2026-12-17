@@ -1250,6 +1250,7 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
           contractId: String(req.body?.contractId || ''),
           repository: String(req.body?.repository || ''),
           workflowFile: String(req.body?.workflowFile || ''),
+          executionPlatform: req.body?.executionPlatform === 'cloud_build' ? 'cloud_build' : undefined,
           githubRunId: String(req.body?.githubRunId || ''),
           githubRunUrl: typeof req.body?.githubRunUrl === 'string' ? req.body.githubRunUrl : null,
           githubEnvironment: String(req.body?.githubEnvironment || ''),

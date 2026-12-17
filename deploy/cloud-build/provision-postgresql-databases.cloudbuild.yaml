@@ -1,0 +1,280 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build PostgreSQL Provisioning & Validation Pipeline
+# ==============================================================================
+# Assignment 3: Replaces `.github/workflows/provision-postgresql-databases.yml`
+# as the authoritative Cloud Build execution pipeline for PostgreSQL validation,
+# migration verification, runtime role provisioning, RLS acceptance testing,
+# and governed database provisioning across ALL THREE supported modes:
+#   - supabase-postgres (default external managed PostgreSQL)
+#   - direct-postgres   (standard PostgreSQL 17+ endpoint)
+#   - gcp-cloudsql      (GCP Cloud SQL PostgreSQL 17 instance)
+#
+# Execution Tier: Tier B — Privileged Infrastructure Execution
+# Trigger:        `curriculum-provision-postgresql-databases` (manual, main ONLY,
+#                 native Cloud Build `approvalConfig.approvalRequired: true`,
+#                 ZERO pull-request access)
+# Service Account: Reused `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com`
+#
+# Scope & Security Governance Invariants:
+#   1. Strictly PostgreSQL-only provisioning & migration verification.
+#      Firestore is EXPRESSLY EXCLUDED (`centralFirebaseArchitecture.test.ts`).
+#   2. Preserves external database integrations (Supabase / direct PostgreSQL);
+#      never assumes every database belongs to GCP Cloud SQL.
+#   3. Reuses existing Secret Manager secrets (`curriculum-postgres-migration-url`,
+#      `curriculum-control-plane-secret`, `curriculum-postgres-runtime-url`) via
+#      `availableSecrets` — NEVER prints credentials to logs or build artifacts.
+#   4. Fail-closed defaults: `_DRY_RUN: 'true'`, `_CONFIRM_GCP_INFRASTRUCTURE: 'false'`,
+#      `_PIAM_APPROVAL_REF: UNSET`. Live apply requires native Cloud Build human
+#      approval + verified `_PIAM_APPROVAL_REF` + clean ephemeral PG17 acceptance pass.
+#   5. Instance-name discrepancy preserved transparently without silent rename:
+#      `deploy/provision-postgresql-databases.sh` defaults to `curriculum-postgres-prod`
+#      while Phase 1 planning docs note `curriculum-postgres-primary`.
+# ==============================================================================
+
+substitutions:
+  _PROJECT_ID: curious-subject-477114-e4
+  _REGION: europe-west1
+  _DEPLOYER_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  _PROVISION_MODE: supabase-postgres
+  _DRY_RUN: 'true'
+  _CONFIRM_GCP_INFRASTRUCTURE: 'false'
+  _PIAM_APPROVAL_REF: UNSET
+  _SEED_NERDC_BASELINE: 'false'
+  _CLOUD_SQL_INSTANCE: curriculum-postgres-prod
+  _PG_DATABASE: curriculum_platform
+  _TRIGGER_CONTEXT: manual_approved
+  _PR_NUMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$_PROJECT_ID/secrets/curriculum-postgres-migration-url/versions/latest
+      env: MIGRATION_DATABASE_URL
+    - versionName: projects/$_PROJECT_ID/secrets/curriculum-control-plane-secret/versions/latest
+      env: CONTROL_PLANE_SECRET
+    - versionName: projects/$_PROJECT_ID/secrets/curriculum-postgres-runtime-url/versions/latest
+      env: RUNTIME_DATABASE_URL
+
+steps:
+  # ----------------------------------------------------------------------------
+  # 1. VERIFY DEPLOYER IDENTITY, BOUNDARY POLICY & STATIC MIGRATION HYGIENE
+  # ----------------------------------------------------------------------------
+  - id: verify-db-provisioning-identity
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    env:
+      - 'CB_DEPLOYER_SA=$_DEPLOYER_SA'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OUT="/workspace/artifacts/cloudbuild-pg-provision"
+      mkdir -p "${OUT}"
+
+      ACTIVE_SA="$(gcloud auth list --filter='status:ACTIVE' --format='value(account)' | head -n 1)"
+      echo "Active PostgreSQL provisioning identity: ${ACTIVE_SA}"
+      if [[ "${ACTIVE_SA}" != "${CB_DEPLOYER_SA}" ]]; then
+        echo "ERROR: Unexpected active SA '${ACTIVE_SA}' (expected reused '${CB_DEPLOYER_SA}')." >&2
+        exit 1
+      fi
+      if [[ "${CB_DRY_RUN}" != "true" && ( -n "${CB_PR_NUMBER}" || "${CB_BRANCH_NAME}" != "main" ) ]]; then
+        echo "ERROR: Live PostgreSQL provisioning is strictly restricted to protected main branch with zero PR access." >&2
+        exit 1
+      fi
+      printf '%s\n' "${ACTIVE_SA}" > "${OUT}/active-sa.txt"
+
+  - id: validate-script-static-migrations-and-boundary
+    name: node:22-bookworm-slim
+    secretEnv: ['MIGRATION_DATABASE_URL', 'CONTROL_PLANE_SECRET']
+    env:
+      - 'CB_PROVISION_MODE=$_PROVISION_MODE'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_CONFIRM_GCP_INFRA=$_CONFIRM_GCP_INFRASTRUCTURE'
+      - 'CB_PIAM_APPROVAL_REF=$_PIAM_APPROVAL_REF'
+      - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_PR_NUMBER=$_PR_NUMBER'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-pg-provision/active-sa.txt)"
+
+      test -f package-lock.json
+      npm ci
+
+      # Boundary check (evaluates secret presence in env without ever logging credential values)
+      npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts assert-db-boundary
+
+      # Static provisioning script syntax, governance baseline, migration inventory & no-Firestore boundary
+      test -f deploy/provision-postgresql-databases.sh
+      bash -n deploy/provision-postgresql-databases.sh
+      bash scripts/governance/shell-script-governance.sh check --baseline scripts/governance/reviewed-script-baseline.json
+      npm run test:migrations:static > /workspace/artifacts/cloudbuild-pg-provision/static-migrations.json
+      npx tsx --test server/security/centralFirebaseArchitecture.test.ts
+
+  # ----------------------------------------------------------------------------
+  # 2. EPHEMERAL POSTGRESQL 17 PRE-PROVISIONING VALIDATION & RLS ACCEPTANCE
+  # ----------------------------------------------------------------------------
+  - id: start-ephemeral-postgres17-for-db-validation
+    name: gcr.io/cloud-builders/docker
+    env:
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_PG_DATABASE=$_PG_DATABASE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      PG_CONTAINER="cb-dbprov-pg17-${CB_BUILD_ID}"
+      docker rm -f "${PG_CONTAINER}" >/dev/null 2>&1 || true
+      docker run -d --rm \
+        --name "${PG_CONTAINER}" \
+        --network cloudbuild \
+        -e POSTGRES_DB="${CB_PG_DATABASE}" \
+        -e POSTGRES_USER=postgres \
+        -e POSTGRES_PASSWORD=postgres \
+        postgres:17-alpine
+
+      for attempt in $(seq 1 30); do
+        if docker exec "${PG_CONTAINER}" pg_isready -U postgres -d "${CB_PG_DATABASE}" >/dev/null 2>&1; then
+          echo "Ephemeral PostgreSQL 17 ready (${PG_CONTAINER})."
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "ERROR: Ephemeral PostgreSQL 17 failed to start." >&2
+      exit 1
+
+  - id: run-ephemeral-pg17-provisioning-and-rls-acceptance
+    name: node:22-bookworm-slim
+    env:
+      - 'NODE_ENV=test'
+      - 'PGSSLMODE=disable'
+      - 'TEST_DATABASE_SSLMODE=disable'
+      - 'DATABASE_TEST_DISPOSABLE=1'
+      - 'POSTGRES_ACCEPTANCE=1'
+      - 'CONTROL_PLANE_SECRET=ci-only-hmac-context-signing-key-32chars'
+      - 'RUNTIME_DB_PASSWORD=ci-runtime-password-32-characters'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_PG_DATABASE=$_PG_DATABASE'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      PG_HOST="cb-dbprov-pg17-${CB_BUILD_ID}"
+      export MIGRATION_DATABASE_URL="postgres://postgres:postgres@${PG_HOST}:5432/${CB_PG_DATABASE}?sslmode=disable"
+      export TEST_DATABASE_URL="postgres://curriculum_runtime:ci-runtime-password-32-characters@${PG_HOST}:5432/${CB_PG_DATABASE}?sslmode=disable"
+
+      bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --apply --yes
+      bash deploy/provision-postgresql-databases.sh --mode=direct-postgres --verify-only
+      npm run db:migrate:status
+      npm run test:postgres:acceptance
+      npx tsx --test \
+        server/p3SecurityIntegrity.test.ts \
+        server/csiime/*.test.ts \
+        server/curriculum/*.test.ts \
+        server/textbooks/*.test.ts \
+        server/questionBank/*.test.ts \
+        server/sharedServices/*.test.ts \
+        server/verification/*.test.ts \
+        server/stage5ProductionAcceptance.test.ts
+
+  - id: stop-ephemeral-postgres17-for-db-validation
+    name: gcr.io/cloud-builders/docker
+    env:
+      - 'CB_BUILD_ID=$BUILD_ID'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      docker rm -f "cb-dbprov-pg17-${CB_BUILD_ID}" >/dev/null 2>&1 || true
+
+  # ----------------------------------------------------------------------------
+  # 3. GOVERNED TARGET POSTGRESQL PROVISIONING (ALL 3 MODES PRESERVED)
+  # ----------------------------------------------------------------------------
+  - id: execute-governed-target-postgresql-provisioning
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    secretEnv: ['MIGRATION_DATABASE_URL', 'CONTROL_PLANE_SECRET', 'RUNTIME_DATABASE_URL']
+    env:
+      - 'PROJECT_ID=$_PROJECT_ID'
+      - 'REGION=$_REGION'
+      - 'CLOUD_SQL_INSTANCE=$_CLOUD_SQL_INSTANCE'
+      - 'PG_DATABASE=$_PG_DATABASE'
+      - 'CB_PROVISION_MODE=$_PROVISION_MODE'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_CONFIRM_GCP_INFRA=$_CONFIRM_GCP_INFRASTRUCTURE'
+      - 'CB_PIAM_APPROVAL_REF=$_PIAM_APPROVAL_REF'
+      - 'CB_SEED_NERDC_BASELINE=$_SEED_NERDC_BASELINE'
+      - 'NODE_ENV=production'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Never echo MIGRATION_DATABASE_URL, RUNTIME_DATABASE_URL, or CONTROL_PLANE_SECRET!
+      ACTION_FLAG="--dry-run"
+      if [[ "${CB_DRY_RUN}" == "false" ]]; then
+        if [[ "${CB_PIAM_APPROVAL_REF}" == "UNSET" || -z "${CB_PIAM_APPROVAL_REF}" ]]; then
+          echo "ERROR: Live PostgreSQL apply requires verified _PIAM_APPROVAL_REF." >&2
+          exit 1
+        fi
+        if [[ "${CB_PROVISION_MODE}" == "gcp-cloudsql" && "${CB_CONFIRM_GCP_INFRA}" != "true" ]]; then
+          echo "ERROR: Live gcp-cloudsql apply requires explicit _CONFIRM_GCP_INFRASTRUCTURE=true." >&2
+          exit 1
+        fi
+        ACTION_FLAG="--apply"
+      fi
+
+      EXTRA_ARGS=()
+      if [[ "${CB_SEED_NERDC_BASELINE}" == "true" ]]; then
+        EXTRA_ARGS+=(--seed-nerdc-baseline)
+      fi
+
+      export TEST_DATABASE_URL="${RUNTIME_DATABASE_URL:-}"
+      echo "Executing deploy/provision-postgresql-databases.sh mode=${CB_PROVISION_MODE} action=${ACTION_FLAG} piam_ref=${CB_PIAM_APPROVAL_REF}"
+      bash deploy/provision-postgresql-databases.sh \
+        --mode="${CB_PROVISION_MODE}" \
+        "${ACTION_FLAG}" \
+        --yes \
+        "${EXTRA_ARGS[@]}"
+
+  # ----------------------------------------------------------------------------
+  # 4. EMIT SANITIZED PROVISIONING EVIDENCE REPORT (ZERO CREDENTIALS)
+  # ----------------------------------------------------------------------------
+  - id: emit-postgresql-provisioning-audit-record
+    name: node:22-bookworm-slim
+    env:
+      - 'CB_BRANCH_NAME=$BRANCH_NAME'
+      - 'CB_COMMIT_SHA=$COMMIT_SHA'
+      - 'CB_BUILD_ID=$BUILD_ID'
+      - 'CB_TRIGGER_NAME=curriculum-provision-postgresql-databases'
+      - 'CB_EXECUTION_TIER=privileged_infrastructure'
+      - 'CB_PIPELINE_DOMAIN=postgresql_provisioning'
+      - 'CB_PROVISION_MODE=$_PROVISION_MODE'
+      - 'CB_DRY_RUN=$_DRY_RUN'
+      - 'CB_PIAM_APPROVAL_REF=$_PIAM_APPROVAL_REF'
+      - 'CB_AUDIT_REPORT_PATH=/workspace/artifacts/cloudbuild-pg-provision/postgresql-provisioning-audit.json'
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      export CB_ACTIVE_IDENTITY="$(cat /workspace/artifacts/cloudbuild-pg-provision/active-sa.txt)"
+      export CB_OPERATION_TYPE="provision_database_${CB_PROVISION_MODE}"
+      export CB_TARGET_ENVIRONMENT="production"
+      export CB_HUMAN_APPROVAL_REQUIRED="true"
+      if [[ "${CB_DRY_RUN}" == "false" ]]; then
+        export CB_MODE="LIVE_APPROVED_EXECUTION"
+        export CB_PIAM_STATUS="PIAM_REFERENCE_SUPPLIED_AND_HUMAN_APPROVED"
+        export CB_AUDIT_SUMMARY="PostgreSQL 17 ephemeral validation passed and governed target provisioning executed in mode=${CB_PROVISION_MODE} (zero credentials logged)."
+      else
+        export CB_MODE="DRY_RUN_NO_MUTATION"
+        export CB_PIAM_STATUS="DRY_RUN_VERIFICATION_ONLY"
+        export CB_AUDIT_SUMMARY="PostgreSQL 17 ephemeral validation passed and target provisioning inspected in dry-run mode=${CB_PROVISION_MODE} (zero live mutations)."
+      fi
+      export CB_AUDIT_STATUS="PASS"
+
+      npx tsx scripts/cloudbuild/privilegedExecutionHelpers.ts emit-privileged-audit

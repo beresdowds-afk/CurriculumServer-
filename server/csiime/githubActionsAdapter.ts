@@ -44,6 +44,8 @@ import {
 import { CsIimeLedgerError, sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
 
 export const CSIIME_GOVERNED_WORKFLOW_FILE = '.github/workflows/csiime-governed-execution.yml';
+export const CSIIME_CLOUD_BUILD_CONFIG_FILE = 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml';
+export const CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE = 'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml';
 export const CSIIME_DEFAULT_GITHUB_REPO = 'beresdowds-afk/CurriculumServer-';
 export const CSIIME_ALLOWED_REF = 'refs/heads/main';
 
@@ -308,6 +310,7 @@ export interface ClaimGovernedExecutionInput {
   readonly contractId: string;
   readonly repository: string;
   readonly workflowFile: string;
+  readonly executionPlatform?: 'github_actions' | 'cloud_build';
   readonly githubRunId: string;
   readonly githubRunUrl?: string | null;
   readonly githubEnvironment: string;
@@ -758,7 +761,12 @@ export class GitHubActionsExecutionAdapter implements CsIimeProviderAdapter {
       if (input.repository.trim().toLowerCase() !== existing.repository.toLowerCase()) {
         mismatches.push(`repository mismatch (expected '${existing.repository}')`);
       }
-      if (input.workflowFile.trim() !== existing.workflowFile) {
+      const claimedWorkflowFile = input.workflowFile.trim();
+      const allowedCloudBuildConfig =
+        input.executionPlatform === 'cloud_build' &&
+        (claimedWorkflowFile === CSIIME_CLOUD_BUILD_CONFIG_FILE ||
+          claimedWorkflowFile === CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE);
+      if (claimedWorkflowFile !== existing.workflowFile && !allowedCloudBuildConfig) {
         mismatches.push(`workflowFile mismatch (expected '${existing.workflowFile}')`);
       }
       if (input.githubEnvironment.trim() !== existing.githubEnvironment) {

@@ -147,6 +147,61 @@ export function verifyEnvironmentProtection(environment, expectedName) {
   return { name: expectedName, requiredReviewers: reviewers.length, protectedBranches: true };
 }
 
+export function verifyCloudBuildPreflight(input) {
+  const failures = [];
+  const triggerContext = String(input.triggerContext ?? '').trim();
+  const branch = String(input.branch ?? '').trim();
+  const prNumber = String(input.prNumber ?? '').trim();
+  const approvalRequired = String(input.approvalRequired ?? '').trim() === 'true' || input.approvalRequired === true;
+  const serviceAccount = String(input.serviceAccount ?? '').trim().toLowerCase();
+
+  if (prNumber) {
+    failures.push('Pull-request builds are prohibited from PIAM privileged governance coordination.');
+  }
+  if (triggerContext !== 'manual_approved') {
+    failures.push('Only manual approval-gated Cloud Build triggers (manual_approved) are permitted.');
+  }
+  if (branch !== 'main' && branch !== 'refs/heads/main') {
+    failures.push('The Cloud Build governance pipeline must run from protected main branch.');
+  }
+  if (!approvalRequired) {
+    failures.push('Native Cloud Build human approval (approvalRequired=true) is mandatory.');
+  }
+  if (serviceAccount && (serviceAccount.includes('vertex-express') || serviceAccount.includes('-runtime@'))) {
+    failures.push(`Application runtime or legacy service account '${input.serviceAccount}' cannot execute PIAM governance coordination.`);
+  }
+  if (input.repositoryState !== 'clean') {
+    failures.push('The checked-out repository state is not clean.');
+  }
+  if (failures.length) {
+    const error = new Error(failures.join(' '));
+    error.code = 'PREFLIGHT_FAILED';
+    throw error;
+  }
+  return { status: 'passed', platform: 'cloud_build', branch: 'main', referenceVerified: 'format_only' };
+}
+
+export function verifyCloudBuildTriggerProtection(triggerConfig, expectedName) {
+  const name = String(triggerConfig?.name ?? '').trim();
+  const approvalRequired = triggerConfig?.approvalConfig?.approvalRequired === true;
+  const hasPullRequest = Boolean(triggerConfig?.github?.pullRequest);
+  const serviceAccount = String(triggerConfig?.serviceAccount ?? '').trim().toLowerCase();
+
+  if (
+    name !== expectedName ||
+    !approvalRequired ||
+    hasPullRequest ||
+    !serviceAccount ||
+    serviceAccount.includes('vertex-express') ||
+    serviceAccount.includes('-runtime@')
+  ) {
+    throw new Error(
+      `Cloud Build trigger ${expectedName} is missing approvalConfig.approvalRequired=true, PR exclusion, or valid non-runtime serviceAccount.`
+    );
+  }
+  return { name: expectedName, approvalRequired: true, pullRequestBlocked: true };
+}
+
 export function transitionState(from, to) {
   if (!STATES.includes(from) || !STATES.includes(to) || !TRANSITIONS[from].includes(to)) {
     throw new Error(`Invalid governance state transition: ${from} -> ${to}`);
@@ -215,14 +270,31 @@ export function createExecutionReport(input) {
       transitions.push(state);
     }
   }
+  const isCloudBuild = input.executionPlatform === 'cloud_build';
   return {
     schemaVersion: 1,
+    ...(isCloudBuild
+      ? {
+          executionPlatform: 'cloud_build',
+          cloudBuildId: input.cloudBuildId || input.workflowRunId,
+          cloudBuildUrl: input.cloudBuildUrl || input.workflowRunUrl,
+          cloudBuildServiceAccount: input.cloudBuildServiceAccount || null,
+          cloudBuildHumanAuthorization:
+            input.humanReviewResult === 'success'
+              ? 'approved_by_cloud_build_native_approval_not_piam'
+              : input.humanReviewResult === 'failure'
+                ? 'rejected_or_cancelled'
+                : 'not_completed'
+        }
+      : {}),
     repository: input.repository,
     commitSha: input.commitSha,
     workflowRunId: input.workflowRunId,
     workflowRunUrl: input.workflowRunUrl,
     initiatingGitHubIdentity: input.initiator,
-    humanReviewerIdentity: 'Not exposed to workflow context; see GitHub deployment audit record.',
+    humanReviewerIdentity: isCloudBuild
+      ? 'Recorded in Google Cloud Audit Logs (Cloud Build ApproveBuild); Cloud Build cannot self-approve or grant PIAM approval.'
+      : 'Not exposed to workflow context; see GitHub deployment audit record.',
     requestId: input.requestId,
     tenantId: input.tenantId,
     targetProjectId: input.targetProjectId || null,
@@ -238,11 +310,13 @@ export function createExecutionReport(input) {
       version: null,
       sha256: null
     },
-    githubHumanAuthorization: input.humanReviewResult === 'success'
-      ? 'approved_by_environment_protection'
-      : input.humanReviewResult === 'failure'
-        ? 'rejected_or_cancelled'
-        : 'not_completed',
+    githubHumanAuthorization: isCloudBuild
+      ? 'migrated_to_cloud_build_native_approval'
+      : input.humanReviewResult === 'success'
+        ? 'approved_by_environment_protection'
+        : input.humanReviewResult === 'failure'
+          ? 'rejected_or_cancelled'
+          : 'not_completed',
     repositoryChecks: input.preflightResult === 'success' ? 'passed' : 'failed_or_not_run',
     testResults: {
       typescript: input.preflightResult === 'success' ? 'passed' : 'failed_or_not_run',
@@ -266,9 +340,11 @@ export function createExecutionReport(input) {
       ...(input.remediationMode === 'infrastructure'
         ? ['Infrastructure provisioning is blocked until independent PIAM verification and a separate deployment implementation exist.']
         : []),
-      ...(input.humanReviewResult === 'failure' ? ['GitHub Environment review was rejected or cancelled.'] : []),
+      ...(input.humanReviewResult === 'failure'
+        ? [isCloudBuild ? 'Cloud Build human approval was rejected or cancelled.' : 'GitHub Environment review was rejected or cancelled.']
+        : []),
       ...(input.humanReviewResult !== 'success' && input.humanReviewResult !== 'failure'
-        ? ['GitHub Environment review did not complete.']
+        ? [isCloudBuild ? 'Cloud Build human approval did not complete.' : 'GitHub Environment review did not complete.']
         : [])
     ],
     startedAt: input.startedAt,

@@ -1,0 +1,288 @@
+# ==============================================================================
+# Curriculum Server — Cloud Build Application Deployment Trigger Specification
+# ==============================================================================
+# Assignment 2: Transfers application build, Artifact Registry publishing, and
+# Cloud Run deployment triggers for all four core services from GitHub Actions
+# to Google Cloud Build.
+#
+# Project:    curious-subject-477114-e4 (Project Number: 797788066041)
+# Region:     europe-west1
+# Repository: beresdowds-afk/CurriculumServer- (branch: main)
+#
+# SECURITY & GOVERNANCE INVARIANTS:
+#   1. EXCLUSIVE DEPLOYMENT ENGINE: Cloud Build replaces GitHub Actions for:
+#        - curriculum-server (deploy-curriculum-server.cloudbuild.yaml)
+#        - curriculum-flow   (deploy-curriculum-flow.cloudbuild.yaml)
+#        - unified-backend   (deploy-unified-backend.cloudbuild.yaml)
+#        - curriculum-scme   (deploy-curriculum-scme.cloudbuild.yaml)
+#   2. NO NEW SERVICE ACCOUNT CREATED: Reuses existing `curriculum-ci-deployer`
+#      as build/deploy execution identity and preserves each service's designated
+#      runtime SA (`cs-frontend-runtime`, `cf-frontend-runtime`, `backend-runtime`,
+#      `scme-runtime`). Deployer SA NEVER becomes a runtime SA.
+#   3. NATIVE PRODUCTION APPROVAL: Every production deployment trigger sets
+#      `approvalConfig.approvalRequired: true` (using Google Cloud Build's native
+#      approval gate — zero duplicate approval systems).
+#   4. ZERO PULL-REQUEST ACCESS: Pull-request builds run exclusively under
+#      Assignment 1 (`deploy/cloud-build/validation-triggers.yaml`,
+#      `cloudbuild-governance-sa`). Zero PR trigger can invoke any deployment
+#      pipeline or assume `curriculum-ci-deployer`.
+#   5. RESOURCE DISTINCTION PRESERVED: Strictly targets the 4 Cloud Run services
+#      above; excludes obsolete services (`curriculumflow`), unrelated services
+#      (`curriculum-provisioning-agent`, `curriculum-billing-payments`), and
+#      Secret Manager resources (`curriculum-scme-storage-vault-*`, `scme-*`).
+# ==============================================================================
+
+apiVersion: curriculum-server.governance/v1
+kind: CloudBuildApplicationDeploymentTriggerSet
+metadata:
+  projectId: curious-subject-477114-e4
+  projectNumber: "797788066041"
+  region: europe-west1
+  executionControlPlane: GOOGLE_CLOUD_BUILD
+  productionDeploymentAuthority: true
+  assignment: assignment-2-application-deployment-migration
+
+repositoryIntegration:
+  provider: github
+  owner: beresdowds-afk
+  repository: CurriculumServer-
+  approvedBranch: main
+  connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
+  connectionRegion: europe-west1
+
+serviceIdentityPolicy:
+  reusedDeployerIdentity: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+  createNewServiceAccountWithoutHumanApproval: false
+  deployerMinimumRoles:
+    - role: roles/artifactregistry.writer
+      scope: projects/curious-subject-477114-e4/locations/europe-west1/repositories/curriculum-registry
+    - role: roles/run.developer
+      scope: projects/curious-subject-477114-e4/locations/europe-west1/services/{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}
+    - role: roles/iam.serviceAccountUser
+      scope: projects/curious-subject-477114-e4/serviceAccounts/{cs-frontend-runtime,cf-frontend-runtime,backend-runtime,scme-runtime}@curious-subject-477114-e4.iam.gserviceaccount.com
+    - role: roles/logging.logWriter
+      scope: projects/curious-subject-477114-e4
+  preservedRuntimeIdentities:
+    curriculum-server: cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    curriculum-flow: cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    unified-backend: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    curriculum-scme: scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+  forbiddenDeployerServiceAccounts:
+    - cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com
+    - vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+    - 797788066041-compute@developer.gserviceaccount.com
+    - 797788066041@cloudbuild.gserviceaccount.com
+
+triggers:
+  - name: curriculum-deploy-curriculum-server
+    description: >-
+      Authoritative controlled production build, Artifact Registry publish, and
+      Cloud Run deployment for curriculum-server (cs-frontend-runtime). Requires
+      Cloud Build native approval; zero PR access.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      push:
+        branch: ^main$
+    includedFiles:
+      - apps/curriculum-server/**
+      - server/security/frontendBackendProxy.ts
+      - vite.server.config.ts
+      - src/**
+      - packages/**
+      - public/**
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .dockerignore
+      - deploy/cloud-run/curriculum-server-service.yaml
+      - deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
+      - scripts/cloudbuild/deploymentHelpers.ts
+    ignoredFiles:
+      - src/db/**
+      - docs/**
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: curriculum-registry
+      _SERVICE_NAME: curriculum-server
+      _RUNTIME_SA: cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      _TRIGGER_CONTEXT: main_branch
+      _EXECUTE_DEPLOY: "true"
+      _ALLOW_NON_MAIN_DRY_RUN: "false"
+    targetCloudRunService: curriculum-server
+    replacesGithubWorkflow: .github/workflows/deploy-curriculum-server.yml
+
+  - name: curriculum-deploy-curriculum-flow
+    description: >-
+      Authoritative controlled production build, Artifact Registry publish, and
+      Cloud Run deployment for curriculum-flow (cf-frontend-runtime). Requires
+      Cloud Build native approval; zero PR access.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      push:
+        branch: ^main$
+    includedFiles:
+      - apps/curriculum-flow/**
+      - server/security/frontendBackendProxy.ts
+      - vite.flow.config.ts
+      - src/**
+      - packages/**
+      - public/**
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .dockerignore
+      - deploy/cloud-run/curriculum-flow-service.yaml
+      - deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
+      - scripts/cloudbuild/deploymentHelpers.ts
+    ignoredFiles:
+      - src/db/**
+      - docs/**
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: curriculum-registry
+      _SERVICE_NAME: curriculum-flow
+      _RUNTIME_SA: cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      _TRIGGER_CONTEXT: main_branch
+      _EXECUTE_DEPLOY: "true"
+      _ALLOW_NON_MAIN_DRY_RUN: "false"
+    targetCloudRunService: curriculum-flow
+    replacesGithubWorkflow: .github/workflows/deploy-curriculum-flow.yml
+
+  - name: curriculum-deploy-unified-backend
+    description: >-
+      Authoritative controlled production build, Artifact Registry publish, and
+      Cloud Run deployment for unified-backend (backend-runtime). Requires Cloud
+      Build native approval; zero PR access.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      push:
+        branch: ^main$
+    includedFiles:
+      - server.ts
+      - server/**
+      - apps/unified-backend/**
+      - packages/**
+      - src/db/**
+      - src/data/**
+      - src/services/**
+      - src/types.ts
+      - scripts/verify-migrations-static.ts
+      - scripts/cloudbuild/deploymentHelpers.ts
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .dockerignore
+      - deploy/cloud-run/unified-backend-service.yaml
+      - deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
+    ignoredFiles:
+      - docs/**
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: curriculum-registry
+      _SERVICE_NAME: unified-backend
+      _RUNTIME_SA: backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      _TRIGGER_CONTEXT: main_branch
+      _EXECUTE_DEPLOY: "true"
+      _ALLOW_NON_MAIN_DRY_RUN: "false"
+    targetCloudRunService: unified-backend
+    replacesGithubWorkflow: .github/workflows/deploy-unified-backend.yml
+
+  - name: curriculum-deploy-curriculum-scme
+    description: >-
+      Authoritative controlled production build, PG17 outbox validation, Artifact
+      Registry publish, and internal-only Cloud Run deployment for curriculum-scme
+      (scme-runtime, --ingress=internal, --no-allow-unauthenticated). Requires
+      Cloud Build native approval; zero PR access.
+    location: europe-west1
+    serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
+    filename: deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
+    approvalConfig:
+      approvalRequired: true
+    github:
+      owner: beresdowds-afk
+      name: CurriculumServer-
+      push:
+        branch: ^main$
+    includedFiles:
+      - apps/scme/**
+      - server/scme/**
+      - server/authorization/**
+      - server/db/**
+      - server/paymentProviderProvisioning.ts
+      - server/storageAndDatabaseManager.ts
+      - server/tenantTokenService.ts
+      - packages/**
+      - src/db/migrations/**
+      - src/services/tamperEvidentAuditService.ts
+      - scripts/verify-migrations-static.ts
+      - scripts/cloudbuild/validationHelpers.ts
+      - scripts/cloudbuild/deploymentHelpers.ts
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .dockerignore
+      - deploy/cloud-run/curriculum-scme-service.yaml
+      - deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
+    ignoredFiles:
+      - docs/**
+    substitutions:
+      _PROJECT_ID: curious-subject-477114-e4
+      _REGION: europe-west1
+      _REPOSITORY: curriculum-registry
+      _SERVICE_NAME: curriculum-scme
+      _RUNTIME_SA: scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com
+      _TRIGGER_CONTEXT: main_branch
+      _EXECUTE_DEPLOY: "true"
+      _ALLOW_NON_MAIN_DRY_RUN: "false"
+    targetCloudRunService: curriculum-scme
+    replacesGithubWorkflow: .github/workflows/deploy-curriculum-scme.yml
+
+excludedOutOfScopeResources:
+  obsoleteOrMisnamedServices:
+    - curriculumflow
+  unrelatedCloudRunWorkloads:
+    - curriculum-provisioning-agent
+    - curriculum-billing-payments
+    - curriculum-payment-provider-provisioner
+  secretManagerResourcesNotCloudRunServices:
+    - curriculum-scme-storage-vault-keys
+    - curriculum-scme-storage-vault-active-key-id
+    - curriculum-postgres-runtime-url
+    - curriculum-postgres-migration-url
+    - curriculum-control-plane-secret
+    - scme-*
+
+legacyTriggersToReconcileOnCutover:
+  - name: cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw
+    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_CURRICULUM_SERVER_VERIFIED
+  - name: cloudrun-curriculum-flow-europe-west1-beresdowds-afk-Curricucdh
+    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_CURRICULUM_FLOW_VERIFIED
+  - name: cloudrun-curriculum-backend-europe-west1-beresdowds-afk-Currcyv
+    action: DISABLE_OR_REPLACE_AFTER_CURRICULUM_DEPLOY_UNIFIED_BACKEND_VERIFIED
+  - name: cloudrun-curriculum-provisioning-agent-europe-west1-beresdowami
+    action: DO_NOT_TOUCH_OUT_OF_SCOPE

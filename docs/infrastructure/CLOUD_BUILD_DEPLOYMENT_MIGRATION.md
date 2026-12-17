@@ -1,0 +1,193 @@
+# Cloud Build Application Deployment Migration (Assignment 2)
+
+**Project:** Curriculum Server  
+**GitHub Repository:** `beresdowds-afk/CurriculumServer-` (approved production branch: `main`)  
+**GCP Project:** `curious-subject-477114-e4` (Project Number: `797788066041`)  
+**GCP Region:** `europe-west1`  
+**Artifact Registry Repository:** `europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry`  
+**Authoritative Build & Deployment Engine:** Google Cloud Build  
+**GitHub Role:** Source-code repository and version-control system (VCS) only *(legacy `.github/workflows/deploy-*.yml` retained temporarily as rollback references — not deleted or disabled yet)*
+
+---
+
+## 1. Migration Matrix (Required Completion Summary)
+
+| Original GitHub Workflow | New Cloud Build Configuration | Existing Service Identity Reused | Target Cloud Run Service (Runtime SA Preserved) | Validation Status | Deployment Verification Evidence | Remaining GitHub Actions Dependencies |
+| --- | --- | --- | --- | --- | --- | --- |
+| `.github/workflows/deploy-curriculum-server.yml` | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml` (trigger: `curriculum-deploy-curriculum-server`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | `curriculum-server` (`cs-frontend-runtime@...`, `ingress: all`, domains `curriculumserver.com.ng` / `www.curriculumserver.com.ng` untouched) | **PASS (local)** — TypeScript strict-null, ESLint 0 warnings, shell governance (18/18, 0 drift), separation tests (22/22), landing-page tests, isolated `build:server` + `build:server:runtime`, local `/healthz` smoke, governance suite. | Local bundle, runtime smoke, and CLI audit report verified (`CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD`). **Live GCP trigger & controlled dry-run/cutover pending operator `gcloud` execution** (sandbox has no live GCP/Docker access). | Retained temporarily as read-only rollback reference (`deploy-curriculum-server.yml` already holds zero GCP deploy credentials). |
+| `.github/workflows/deploy-curriculum-flow.yml` | `deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml` (trigger: `curriculum-deploy-curriculum-flow`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | `curriculum-flow` (`cf-frontend-runtime@...`, `ingress: all`, domains `curriculumflow.com.ng` / `www.curriculumflow.com.ng` untouched) | **PASS (local)** — TypeScript strict-null, ESLint 0 warnings, shell governance, separation tests (22/22), landing-page tests, isolated `build:flow` + `build:flow:runtime`, local `/healthz` smoke, governance suite. | Local bundle, runtime smoke, and CLI audit report verified (`CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD`). **Live GCP trigger & controlled dry-run/cutover pending operator `gcloud` execution.** | Retained temporarily as read-only rollback reference (`deploy-curriculum-flow.yml` already holds zero GCP deploy credentials). |
+| `.github/workflows/deploy-unified-backend.yml` | `deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml` (trigger: `curriculum-deploy-unified-backend`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | `unified-backend` (`backend-runtime@...`, `ingress: all`, API-only, existing env vars & Secret Manager mounts preserved) | **PASS (local)** — TypeScript strict-null, ESLint 0 warnings, static migrations (`001`–`086`), shell governance, backend unit/security/persistence tests, isolated `build:backend` (`dist/server.cjs`), live local `/healthz` + `/api/health` + `/` API-only smoke test, governance suite. | Local bundle, API-only runtime smoke, env/secret preservation checks, and CLI audit report verified. **Live GCP trigger & controlled dry-run/cutover pending operator `gcloud` execution.** | Retained temporarily as rollback reference (already gated behind `vars.ENABLE_GCP_DEPLOYMENTS` / manual `confirm_gcp_deploy=true`). |
+| `.github/workflows/deploy-curriculum-scme.yml` | `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` (trigger: `curriculum-deploy-curriculum-scme`) | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | `curriculum-scme` (`scme-runtime@...`, `--ingress=internal`, `--no-allow-unauthenticated`, existing env vars & Secret Manager mounts preserved) | **PASS (local)** — TypeScript strict-null, ESLint 0 warnings, static migrations (`001`–`086`), shell governance, SCME manifest invariants, SCME extraction/security/outbox unit tests, isolated `build:scme` (`dist/scme/server.cjs`), governance suite. *(Ephemeral PG17 outbox integration runs in Cloud Build Step 2b.)* | Local bundle, SCME ingress/no-unauth IAM verifier, cross-service isolation verifier, and CLI audit report verified. **Live GCP trigger & controlled dry-run/cutover pending operator `gcloud` execution.** | Retained temporarily as rollback reference (already gated behind `vars.ENABLE_GCP_DEPLOYMENTS` / manual `confirm_gcp_deploy=true`). |
+
+> **Resource Distinction Preserved:** Obsolete/misnamed services (`curriculumflow`), out-of-scope Cloud Run workloads (`curriculum-provisioning-agent`, `curriculum-billing-payments`, `curriculum-payment-provider-provisioner`), and Secret Manager resources (`curriculum-scme-storage-vault-keys`, `curriculum-scme-storage-vault-active-key-id`, `scme-*`, `curriculum-postgres-*`, `curriculum-control-plane-secret`) are explicitly excluded from Assignment 2 deployment targets.
+
+---
+
+## 2. Deliverable Artifacts
+
+| Deliverable | File(s) | Responsibility |
+| --- | --- | --- |
+| **1. Four Application Cloud Build Configurations** | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` | Full 7-stage build, Assignment 1 validation, pre-deploy snapshot, immutable `@sha256:` Artifact Registry publishing, Cloud Run deployment preserving runtime SA/env/secrets, health & cross-service isolation verification, and JSON audit emission. Root `cloudbuild.yaml` also updated for `curriculum-scme` parity. |
+| **2. Build & Deployment Trigger Spec** | `deploy/cloud-build/deployment-triggers.yaml` | Declarative trigger definitions (`curriculum-deploy-*`) on `main` with `approvalConfig.approvalRequired: true`, path scoping, reused GitHub connection, reused `curriculum-ci-deployer`, and zero PR trigger access. |
+| **3–6. Governance, Verification & Audit Helper** | `scripts/cloudbuild/deploymentHelpers.ts` | Strictly typed TypeScript library & CLI enforcing deployer-vs-runtime SA separation, PR/branch gates, `@sha256:` digest immutability, env/Secret Manager preservation diffs, sibling isolation, SCME internal-ingress + zero-`allUsers` IAM verification, and `CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD` JSON logging. |
+| **7. Automated Governance & Unit Tests** | `server/verification/cloudBuildDeploymentPipeline.test.ts` | Independently validates all 4 pipelines, triggers, boundary enforcement, config preservation, isolation, SCME IAM restrictions, CLI audit emission, and temporary retention of legacy workflows. |
+| **8–9. IAM Assessment, Approval & Rollback Runbook** | `docs/infrastructure/CLOUD_BUILD_DEPLOYMENT_MIGRATION.md` | This document. |
+
+---
+
+## 3. Service Identity & IAM Reuse Assessment (Zero New Service Accounts)
+
+No new GCP service account is created. Every required role is satisfied by reusing existing verified identities from `docs/infrastructure/IAM_PERMISSION_MATRIX.md` and `server/security/identityAndWifGovernance.ts`:
+
+| Role Category | Reused Existing Service Account | Required Minimum IAM Scope | Explicitly Prohibited |
+| --- | --- | --- | --- |
+| **Build & Deployment Execution Identity (Assignment 2)** | `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` | 1. `roles/artifactregistry.writer` on `projects/curious-subject-477114-e4/locations/europe-west1/repositories/curriculum-registry`<br>2. `roles/run.developer` on `{curriculum-server, curriculum-flow, unified-backend, curriculum-scme}`<br>3. `roles/iam.serviceAccountUser` on `{cs-frontend-runtime, cf-frontend-runtime, backend-runtime, scme-runtime}`<br>4. `roles/logging.logWriter` (for Cloud Build `CLOUD_LOGGING_ONLY` — verify on preflight; grant only this single telemetry role if absent) | `roles/owner`, `roles/editor`, `roles/iam.securityAdmin`, `roles/secretmanager.admin`, `roles/cloudkms.admin`, attachment as any Cloud Run runtime SA, execution on pull requests. |
+| **PR / Software Validation Identity (Assignment 1)** | `cloudbuild-governance-sa@curious-subject-477114-e4.iam.gserviceaccount.com` | `roles/logging.logWriter` only | All Cloud Run deploy, Artifact Registry write, and Secret Manager permissions. Blocked fail-closed in all Assignment 2 pipelines. |
+| **Runtime: `curriculum-server`** | `cs-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | `roles/logging.logWriter`, `roles/monitoring.metricWriter` only | Never reused as build/deploy SA; never replaced by `curriculum-ci-deployer` or `vertex-express`. |
+| **Runtime: `curriculum-flow`** | `cf-frontend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | `roles/logging.logWriter`, `roles/monitoring.metricWriter` only | Never reused as build/deploy SA; never replaced by `curriculum-ci-deployer`. |
+| **Runtime: `unified-backend`** | `backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Preserved resource-scoped Supabase runtime secret, KMS audit signer, GCS bucket, SCME `run.invoker`, Gemini SA impersonation | Never reused as build/deploy SA; never given `curriculum-postgres-migration-url` or SCME master key. |
+| **Runtime: `curriculum-scme`** | `scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com` | Preserved resource-scoped Supabase runtime secret, SCME KMS master key, scoped `scme-*` secrets | Never reused as build/deploy SA; never exposed externally or unauthenticated (`allUsers`/`allAuthenticatedUsers` forbidden). |
+
+---
+
+## 4. Controlled Production Approval Policy (Zero Duplicate Systems)
+
+1. **Native Google Cloud Build Approval Gate:** All four production triggers in `deploy/cloud-build/deployment-triggers.yaml` enable `--require-approval` (`approvalConfig.approvalRequired: true`). Pushes to `main` queue a pending Cloud Build run that cannot start Step 1 until an authorized GCP approver (`roles/cloudbuild.builds.approver`) explicitly approves it in Cloud Console or via `gcloud builds approve`.
+2. **Pull-Request Isolation:** Zero pull-request triggers point to `deploy/cloud-build/deploy-*.cloudbuild.yaml`, and Step 1 + `deploymentHelpers.ts assert-deploy-boundary` fail closed if `_TRIGGER_CONTEXT=pull_request` or if the active SA is not `curriculum-ci-deployer`.
+3. **Fail-Closed Dry-Run Default:** Every `deploy-*.cloudbuild.yaml` sets `_EXECUTE_DEPLOY: 'false'` by default so any ad-hoc `gcloud builds submit` or non-production verification runs validation + Docker build only without pushing images or mutating Cloud Run unless `_EXECUTE_DEPLOY=true` is explicitly supplied by an approved production trigger on `main`.
+
+---
+
+## 5. Operator Live Preflight, Trigger Registration & Controlled Verification Runbook
+
+Because the AI Studio workspace has no live `gcloud` or Docker daemon access, run the following commands from an authorized operator shell after merging/reviewing via a dedicated feature branch and PR:
+
+### 5.1 Read-Only Live Preflight Audit
+```bash
+PROJECT_ID="curious-subject-477114-e4"
+REGION="europe-west1"
+
+# 1. Inspect existing Cloud Run services (confirm actual names, runtime SAs, ingress, revisions)
+gcloud run services list --project="${PROJECT_ID}" --region="${REGION}" \
+  --format='table(metadata.name,status.latestReadyRevisionName,spec.template.spec.serviceAccountName,metadata.annotations["run.googleapis.com/ingress"])'
+
+# 2. Inspect existing Artifact Registry repository and immutability posture
+gcloud artifacts repositories describe curriculum-registry \
+  --project="${PROJECT_ID}" --location="${REGION}"
+
+# 3. Verify curriculum-ci-deployer IAM bindings (confirm roles/logging.logWriter is present for Cloud Build)
+gcloud projects get-iam-policy "${PROJECT_ID}" \
+  --flatten='bindings[].members' \
+  --filter='bindings.members:curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com' \
+  --format='table(bindings.role,bindings.members)'
+
+# 4. Inspect existing Cloud Build triggers before registering Assignment 2 triggers
+gcloud builds triggers list --project="${PROJECT_ID}" --region="${REGION}" \
+  --format='table(name,disabled,filename,serviceAccount,approvalConfig.approvalRequired)'
+```
+
+*(If `curriculum-ci-deployer` does not yet hold `roles/logging.logWriter`, grant ONLY `roles/logging.logWriter` — do not grant any broad project role.)*
+
+### 5.2 Register the Four Approval-Gated Production Deployment Triggers
+Reuse the existing `beresdowds-afk/CurriculumServer-` GitHub connection in `europe-west1`:
+
+```bash
+PROJECT_ID="curious-subject-477114-e4"
+REGION="europe-west1"
+DEPLOYER_SA="projects/${PROJECT_ID}/serviceAccounts/curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
+
+# 1. curriculum-server
+gcloud builds triggers create github \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --name="curriculum-deploy-curriculum-server" \
+  --repo-owner="beresdowds-afk" --repo-name="CurriculumServer-" \
+  --branch-pattern="^main$" \
+  --build-config="deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml" \
+  --service-account="${DEPLOYER_SA}" \
+  --require-approval \
+  --included-files="apps/curriculum-server/**,server/security/frontendBackendProxy.ts,vite.server.config.ts,src/**,packages/**,public/**,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/curriculum-server-service.yaml,deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml,scripts/cloudbuild/deploymentHelpers.ts" \
+  --ignored-files="src/db/**,docs/**" \
+  --substitutions="_EXECUTE_DEPLOY=true,_TRIGGER_CONTEXT=main_branch"
+
+# 2. curriculum-flow
+gcloud builds triggers create github \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --name="curriculum-deploy-curriculum-flow" \
+  --repo-owner="beresdowds-afk" --repo-name="CurriculumServer-" \
+  --branch-pattern="^main$" \
+  --build-config="deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml" \
+  --service-account="${DEPLOYER_SA}" \
+  --require-approval \
+  --included-files="apps/curriculum-flow/**,server/security/frontendBackendProxy.ts,vite.flow.config.ts,src/**,packages/**,public/**,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/curriculum-flow-service.yaml,deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml,scripts/cloudbuild/deploymentHelpers.ts" \
+  --ignored-files="src/db/**,docs/**" \
+  --substitutions="_EXECUTE_DEPLOY=true,_TRIGGER_CONTEXT=main_branch"
+
+# 3. unified-backend
+gcloud builds triggers create github \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --name="curriculum-deploy-unified-backend" \
+  --repo-owner="beresdowds-afk" --repo-name="CurriculumServer-" \
+  --branch-pattern="^main$" \
+  --build-config="deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml" \
+  --service-account="${DEPLOYER_SA}" \
+  --require-approval \
+  --included-files="server.ts,server/**,apps/unified-backend/**,packages/**,src/db/**,src/data/**,src/services/**,src/types.ts,scripts/verify-migrations-static.ts,scripts/cloudbuild/deploymentHelpers.ts,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/unified-backend-service.yaml,deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml" \
+  --ignored-files="docs/**" \
+  --substitutions="_EXECUTE_DEPLOY=true,_TRIGGER_CONTEXT=main_branch"
+
+# 4. curriculum-scme
+gcloud builds triggers create github \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --name="curriculum-deploy-curriculum-scme" \
+  --repo-owner="beresdowds-afk" --repo-name="CurriculumServer-" \
+  --branch-pattern="^main$" \
+  --build-config="deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml" \
+  --service-account="${DEPLOYER_SA}" \
+  --require-approval \
+  --included-files="apps/scme/**,server/scme/**,server/authorization/**,server/db/**,server/paymentProviderProvisioning.ts,server/storageAndDatabaseManager.ts,server/tenantTokenService.ts,packages/**,src/db/migrations/**,src/services/tamperEvidentAuditService.ts,scripts/verify-migrations-static.ts,scripts/cloudbuild/validationHelpers.ts,scripts/cloudbuild/deploymentHelpers.ts,package.json,package-lock.json,tsconfig.json,.dockerignore,deploy/cloud-run/curriculum-scme-service.yaml,deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml" \
+  --ignored-files="docs/**" \
+  --substitutions="_EXECUTE_DEPLOY=true,_TRIGGER_CONTEXT=main_branch"
+```
+
+### 5.3 Controlled Non-Production Dry-Run Verification (Zero Production Mutation)
+Before authorizing a live production deployment, validate each pipeline end-to-end on the feature branch with `_EXECUTE_DEPLOY=false,_ALLOW_NON_MAIN_DRY_RUN=true` (builds Dockerfile, runs full Assignment 1 validation & PG17 SCME outbox tests, emits `CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD`, pushes nothing, deploys nothing):
+
+```bash
+COMMIT_SHA="$(git rev-parse HEAD)"
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+for APP in curriculum-server curriculum-flow unified-backend curriculum-scme; do
+  gcloud builds submit . \
+    --project="curious-subject-477114-e4" \
+    --region="europe-west1" \
+    --service-account="projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com" \
+    --config="deploy/cloud-build/deploy-${APP}.cloudbuild.yaml" \
+    --substitutions="_EXECUTE_DEPLOY=false,_ALLOW_NON_MAIN_DRY_RUN=true,_TRIGGER_CONTEXT=manual,_COMMIT_SHA_OVERRIDE=${COMMIT_SHA}"
+done
+```
+
+---
+
+## 6. Rollback Procedures
+
+1. **Instant Cloud Run Revision Traffic Rollback (Fastest — <30 seconds, zero rebuild):**
+   Every `CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD` logs `previousRevision` and `immutableImageDigest`. Route 100% traffic back immediately:
+   ```bash
+   gcloud run services update-traffic "<SERVICE_NAME>" \
+     --project="curious-subject-477114-e4" \
+     --region="europe-west1" \
+     --to-revisions="<PREVIOUS_REVISION>=100"
+   ```
+2. **Immutable Digest Re-Deploy Rollback:**
+   Redeploy the last known-good immutable `@sha256:` digest directly (preserving runtime SA, env vars, Secret Manager bindings, and SCME internal ingress):
+   ```bash
+   gcloud run deploy "<SERVICE_NAME>" \
+     --project="curious-subject-477114-e4" \
+     --region="europe-west1" \
+     --image="europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/<SERVICE_NAME>@sha256:<LAST_GOOD_SHA256>" \
+     --service-account="<CANONICAL_RUNTIME_SA>" \
+     --platform=managed
+   ```
+   *(For `curriculum-scme`, include `--ingress=internal --no-allow-unauthenticated`.)*
+3. **Pipeline / Trigger Rollback:**
+   - Disable the affected `curriculum-deploy-*` Cloud Build trigger (`gcloud builds triggers update ... --disabled`).
+   - All four original `.github/workflows/deploy-*.yml` workflows remain intact in the repository as temporary rollback references until Assignment 2 is reviewed, verified live, and explicitly signed off for Assignment 3 cleanup.
