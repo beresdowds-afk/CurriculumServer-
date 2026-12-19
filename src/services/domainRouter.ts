@@ -318,7 +318,7 @@ export function getResolvedInstanceParam(search?: string, hostnameOverride?: str
     if (savedInstance) return savedInstance;
   }
 
-  return 'tenant-apex-01';
+  return '';
 }
 
 function persistValidatedReturnOrigin(originApp: SchoolInstanceOriginApp | null): void {

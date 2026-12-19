@@ -16,11 +16,13 @@ import { INITIAL_PROVISIONED_TENANTS, INITIAL_CLONED_TENANTS } from '../mockCurr
 import { School, Sparkles, ChevronDown, Layout, X, ArrowLeft } from 'lucide-react';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { evaluateSchoolHomepageAccess, isSuperAdminRole } from '../utils/homepageAccessPolicy';
+import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
 
 interface InstanceHomepageContainerProps {
   initialInstanceId?: string;
   originApp?: SchoolInstanceOriginApp | null;
   onNavigateToFlowWorkspace?: () => void;
+  onAuthenticatedSchool?: (school: SchoolInstitutionalIdentity) => void;
   onReturnToServer?: () => void;
   initialGeneratorOpen?: boolean;
   actorRole?: string;
@@ -33,6 +35,7 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
   initialInstanceId,
   originApp,
   onNavigateToFlowWorkspace,
+  onAuthenticatedSchool,
   onReturnToServer,
   initialGeneratorOpen = false,
   actorRole: propActorRole,
@@ -121,13 +124,19 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
     setError(null);
     // Clear previous instance branding immediately so stale tenant data never leaks across switches
     setConfig(null);
+    const trimmedId = (id || '').trim();
+    if (!trimmedId) {
+      setError('No provisioned school instance identifier was supplied. Open your school via its assigned subdomain, custom domain, or verified access link.');
+      setLoading(false);
+      return;
+    }
     try {
-      const data = await homepageClient.getPublicHomepage(id);
+      const data = await homepageClient.getPublicHomepage(trimmedId);
       if (requestSeq !== loadRequestSeqRef.current) return;
       if (data) {
         setConfig(data);
       } else {
-        setError(`No published homepage found for '${id}'. Please verify domain configuration or instance access.`);
+        setError(`No published homepage found for '${trimmedId}'. Please verify domain configuration or instance access.`);
       }
     } catch (err: unknown) {
       if (requestSeq !== loadRequestSeqRef.current) return;
@@ -334,6 +343,7 @@ export const InstanceHomepageContainer: React.FC<InstanceHomepageContainerProps>
       <InstanceBrandedHomepage
         config={config}
         onEnterWorkspace={handleEnterWorkspace}
+        onAuthenticatedSchool={onAuthenticatedSchool}
         onOpenVisualEditor={accessPolicy.canEditInstanceLandingPage ? () => setIsEditorOpen(true) : undefined}
         isAdminUser={accessPolicy.canEditInstanceFooter}
         actorRole={effectiveActorRole}

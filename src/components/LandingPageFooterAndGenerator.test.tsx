@@ -375,24 +375,30 @@ test('Curriculum Server and Curriculum Flow landing pages have zero broken ancho
   const flowHtml = renderToStaticMarkup(
     <CurriculumFlowPublicHome
       onEnterSchoolWorkspace={() => {}}
-      onSelectRoleLogin={() => {}}
+      onOpenSchoolSignIn={() => {}}
       onSwitchToServer={() => {}}
       onOpenUniversalOnboarding={() => {}}
-      onOpenWorkspaceTab={() => {}}
     />
   );
   assertAnchorsAndButtons(flowHtml, 'CurriculumFlowPublicHome');
+  assert.match(flowHtml, /<a[^>]*href="#overview"[^>]*>/);
+  assert.match(flowHtml, /id="overview"/);
+  assert.match(flowHtml, /<a[^>]*href="#academics"[^>]*>/);
+  assert.match(flowHtml, /id="academics"/);
   assert.match(flowHtml, /<a[^>]*href="#teaching"[^>]*>/);
   assert.match(flowHtml, /id="teaching"/);
   assert.match(flowHtml, /<a[^>]*href="#finance"[^>]*>/);
   assert.match(flowHtml, /id="finance"/);
-  assertButtonLabel(flowHtml, 'Explore NERDC Curriculum', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Open Bursary Workspace', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Open Messaging Gateway', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Curriculum Server SaaS', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Paystack\\/OPay Bursary', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Parent Portal Sync', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Sovereign Instance Deployment', 'CurriculumFlowPublicHome');
+  assert.match(flowHtml, /<a[^>]*href="#campus-operations"[^>]*>/);
+  assert.match(flowHtml, /id="campus-operations"/);
+  assert.match(flowHtml, /<a[^>]*href="#demo"[^>]*>/);
+  assert.match(flowHtml, /id="demo"/);
+  assertButtonLabel(flowHtml, 'Onboard Your School', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Institutional Sign In', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Curriculum Server', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Platform Information', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Institutional Deployment', 'CurriculumFlowPublicHome');
   assert.match(flowHtml, /<a[^>]*href="#security"[^>]*>Privacy &amp; NDPR Compliance<\/a>/);
+  assert.doesNotMatch(flowHtml, /Open Bursary Workspace|Open Messaging Gateway|Flow Admin SSO/);
 });
 

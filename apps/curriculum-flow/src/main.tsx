@@ -80,6 +80,22 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
         invitationToken={invitationToken}
         initialTenantId={query?.get('tenant') || ''}
         applicationInstanceId={applicationInstanceIdParam}
+        onBackToPublicHome={() => {
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('school_activation');
+            url.searchParams.delete('member_invitation');
+            url.searchParams.delete('invitation');
+            url.searchParams.delete('school_admin');
+            url.searchParams.delete('tenant');
+            url.searchParams.delete('applicationInstanceId');
+            url.searchParams.delete('oidc_callback');
+            url.hash = '';
+            window.history.replaceState({}, '', url.toString());
+          }
+          setAccessFlowActive(false);
+          setMode('curriculum_flow');
+        }}
         onOpenWorkspace={(authenticatedSchool) => {
           if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
@@ -106,6 +122,11 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
       <InstanceHomepageContainer
         initialInstanceId={activeInstanceId}
         originApp={instanceOriginApp}
+        onAuthenticatedSchool={(verifiedSchool) => {
+          setHandoffAuthenticatedSchool(verifiedSchool);
+          setMode('curriculum_flow');
+          setActiveApplication('curriculum_flow');
+        }}
         onNavigateToFlowWorkspace={() => {
           setMode('curriculum_flow');
           setActiveApplication('curriculum_flow');

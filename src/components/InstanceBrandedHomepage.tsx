@@ -46,10 +46,12 @@ import { EditFooterModal } from './EditFooterModal';
 import { InstallShareModal } from './InstallShareModal';
 import { instancePaymentClient } from '../services/instancePaymentClient';
 import { evaluateSchoolHomepageAccess } from '../utils/homepageAccessPolicy';
+import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
 
 interface InstanceBrandedHomepageProps {
   config: HomepageConfiguration;
   onEnterWorkspace: () => void;
+  onAuthenticatedSchool?: (school: SchoolInstitutionalIdentity) => void;
   onOpenVisualEditor?: () => void;
   isAdminUser?: boolean;
   actorRole?: string;
@@ -62,6 +64,7 @@ interface InstanceBrandedHomepageProps {
 export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = ({
   config,
   onEnterWorkspace,
+  onAuthenticatedSchool,
   onOpenVisualEditor,
   isAdminUser = false,
   actorRole,
@@ -242,6 +245,13 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
         return;
       }
       setAuthPassword('');
+      if (onAuthenticatedSchool) {
+        const verifiedSchool = await unifiedApiClient.getMySchool();
+        if (verifiedSchool?.authenticatedUser) {
+          onAuthenticatedSchool(verifiedSchool);
+          return;
+        }
+      }
       onEnterWorkspace();
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string; message?: string };
@@ -865,8 +875,9 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
                         <p className="mt-2 text-xs text-slate-300 leading-relaxed">{portal.description}</p>
                       </div>
                       <button
-                        onClick={onEnterWorkspace}
-                        className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-white hover:underline"
+                        type="button"
+                        onClick={handleProtectedWorkspaceAction}
+                        className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-white hover:underline cursor-pointer"
                         style={{ color: accentColor }}
                       >
                         <span>Open Service</span>

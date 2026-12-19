@@ -110,17 +110,16 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
   const flowHtml = renderToStaticMarkup(
     <CurriculumFlowPublicHome
       onEnterSchoolWorkspace={() => {}}
-      onSelectRoleLogin={() => {}}
+      onOpenSchoolSignIn={() => {}}
       onSwitchToServer={() => {}}
       onOpenUniversalOnboarding={() => {}}
-      onOpenWorkspaceTab={() => {}}
     />
   );
 
   const expectedControls = [
     'Curriculum Server',
-    'Curriculum Server SaaS',
-    'Customer-Selectable Cloud',
+    'Visit Curriculum Server Platform',
+    'Platform Information',
     'Powered by Curriculum Server'
   ];
 
@@ -135,12 +134,12 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
     );
   }
 
-  // Count all Flow -> Server controls on the page (Header + Footer SaaS + Footer Cloud + Footer Powered By = 4)
+  // Count all Flow -> Server controls on the page (Header + Architecture + Footer Corporate + Footer Platform Info + Footer Powered By = 5)
   const serverDestinationMatches = flowHtml.match(/data-canonical-destination="https:\/\/curriculumserver\.com\.ng\/"/g) || [];
   assert.equal(
     serverDestinationMatches.length,
-    4,
-    `Expected all 4 Flow -> Server navigation controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
+    5,
+    `Expected all 5 Flow -> Server navigation controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
   );
 
   // Even when LandingFooter is rendered without onSwitchToServer callback, fallbacks must be canonical HTTPS links
@@ -152,11 +151,11 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
   );
   assert.match(
     fallbackFooterHtml,
-    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Curriculum Server SaaS<\/a>/
+    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Curriculum Server<\/a>/
   );
   assert.match(
     fallbackFooterHtml,
-    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Customer-Selectable Cloud<\/a>/
+    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Platform Information<\/a>/
   );
   assert.match(
     fallbackFooterHtml,

@@ -108,12 +108,23 @@ function buildAuthenticatedUserProfile(school: SchoolInstitutionalIdentity): Use
   };
 }
 
+function getDefaultTabForRole(roles: string[] | undefined): FlowNavTab {
+  const resolvedRole = mapServerRoleToUiRole(roles);
+  if (resolvedRole === 'teacher') return 'teacher_dashboard';
+  if (resolvedRole === 'student') return 'student_dashboard';
+  if (resolvedRole === 'parent') return 'parent_dashboard';
+  if (resolvedRole === 'bursar_finance') return 'account_management';
+  return 'command_center';
+}
+
 export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   initialAuthenticatedSchool = null
 }) => {
-  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_workspace' | 'flow_admin'>(() =>
+  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_auth' | 'school_workspace' | 'flow_admin'>(() =>
     initialAuthenticatedSchool ? 'school_workspace' : 'public_homepage'
   );
+  const [authInitialTenantId, setAuthInitialTenantId] = useState('');
+  const [pendingWorkspaceTab, setPendingWorkspaceTab] = useState<FlowNavTab | null>(null);
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [flowAdminSession, setFlowAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
   const [isCheckingFlowAuth, setIsCheckingFlowAuth] = useState(true);
@@ -129,7 +140,11 @@ export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
   const [isCheckingSchoolSession, setIsCheckingSchoolSession] = useState<boolean>(
     !initialAuthenticatedSchool
   );
-  const [activeTab, setActiveTab] = useState<FlowNavTab>('command_center');
+  const [activeTab, setActiveTab] = useState<FlowNavTab>(() =>
+    initialAuthenticatedSchool
+      ? getDefaultTabForRole(initialAuthenticatedSchool.authenticatedUser?.roles)
+      : 'command_center'
+  );
   const [schoolBrand, setSchoolBrand] = useState(() =>
     initialAuthenticatedSchool
       ? {
@@ -246,15 +261,28 @@ const handleHash = () => {
     return;
   }
 
-  // These hashes belong to the public landing page.
+  if (hash === 'school_auth' || hash === 'school-signin' || hash === 'sign-in') {
+    setViewMode('school_auth');
+    return;
+  }
+
+  // These hashes belong to the public Curriculum Flow product landing page.
   const publicLandingAnchors = [
+    'overview',
     'about',
     'academics',
-    'teaching',
+    'administration',
     'finance',
+    'campus-operations',
+    'teaching',
+    'engagement',
+    'intelligence',
+    'architecture',
+    'deployment',
     'security',
     'faq',
-    'portal-login'
+    'portal-login',
+    'demo'
   ];
 
   if (
@@ -270,7 +298,7 @@ const handleHash = () => {
 
   setViewMode('school_workspace');
 
-  if (hash === 'command_center' || hash === 'overview') {
+  if (hash === 'command_center') {
     setActiveTab('command_center');
   } else if (
     hash === 'curriculum_explorer' ||
@@ -465,9 +493,30 @@ const handleHash = () => {
     const resolvedTab: FlowNavTab = validTabs.includes(tab as FlowNavTab)
       ? (tab as FlowNavTab)
       : 'command_center';
+    if (!authenticatedSchool || !currentUser) {
+      setPendingWorkspaceTab(resolvedTab);
+      setViewMode('school_auth');
+      return;
+    }
     setActiveTab(resolvedTab);
     setViewMode('school_workspace');
     window.location.hash = `#/${resolvedTab}`;
+  };
+
+  const handleCompleteSchoolSignIn = (verifiedSchool: SchoolInstitutionalIdentity) => {
+    applyVerifiedSchoolSession(verifiedSchool);
+    const targetTab = pendingWorkspaceTab || getDefaultTabForRole(verifiedSchool.authenticatedUser?.roles);
+    setPendingWorkspaceTab(null);
+    setAuthInitialTenantId('');
+    setActiveTab(targetTab);
+    setViewMode('school_workspace');
+    window.location.hash = `#/${targetTab}`;
+  };
+
+  const handleOpenSchoolSignIn = (targetTenantId?: string) => {
+    setAuthInitialTenantId((targetTenantId || '').trim());
+    setViewMode('school_auth');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleViewPublicHomepage = () => {
@@ -482,6 +531,7 @@ const handleHash = () => {
 
   const handlePreviewSchoolInstance = (targetInstanceId?: string) => {
     const resolvedId = (targetInstanceId || instanceId || getResolvedInstanceParam()).trim();
+    if (!resolvedId) return;
     setActiveApplication('instance_homepage', resolvedId, { originApp: 'curriculum_flow' });
   };
 
@@ -591,26 +641,17 @@ const handleHash = () => {
     return (
       <div className="relative w-full min-h-screen bg-slate-950">
         <CurriculumFlowPublicHome
-          onEnterSchoolWorkspace={() => handleOpenWorkspaceTab('command_center')}
-          onOpenWorkspaceTab={handleOpenWorkspaceTab}
-          onAuthenticatedSchool={(verifiedSchool) => {
-            applyVerifiedSchoolSession(verifiedSchool);
-            const resolvedRole = mapServerRoleToUiRole(verifiedSchool.authenticatedUser?.roles);
-            const defaultTabForRole: FlowNavTab =
-              resolvedRole === 'teacher'
-                ? 'teacher_dashboard'
-                : resolvedRole === 'student'
-                  ? 'student_dashboard'
-                  : resolvedRole === 'parent'
-                    ? 'parent_dashboard'
-                    : resolvedRole === 'bursar_finance'
-                      ? 'account_management'
-                      : 'command_center';
-            handleOpenWorkspaceTab(defaultTabForRole);
+          onEnterSchoolWorkspace={() => {
+            if (authenticatedSchool && currentUser) {
+              handleOpenWorkspaceTab(getDefaultTabForRole(authenticatedSchool.authenticatedUser?.roles));
+            } else {
+              handleOpenSchoolSignIn();
+            }
           }}
+          onOpenSchoolSignIn={handleOpenSchoolSignIn}
+          onAuthenticatedSchool={handleCompleteSchoolSignIn}
           onOpenUniversalOnboarding={() => setIsOnboardingModalOpen(true)}
           onSwitchToServer={handleSwitchToServer}
-          onOpenFlowAdminConsole={handleOpenFlowAdminConsole}
         />
 
         {isOnboardingModalOpen && (
@@ -620,6 +661,16 @@ const handleHash = () => {
           />
         )}
       </div>
+    );
+  }
+
+  if (viewMode === 'school_auth') {
+    return (
+      <SchoolAdminAccessPage
+        initialTenantId={authInitialTenantId}
+        onBackToPublicHome={handleViewPublicHomepage}
+        onOpenWorkspace={handleCompleteSchoolSignIn}
+      />
     );
   }
 
@@ -636,10 +687,9 @@ const handleHash = () => {
   if (!authenticatedSchool || !currentUser) {
     return (
       <SchoolAdminAccessPage
-        onOpenWorkspace={(verifiedSchool) => {
-          applyVerifiedSchoolSession(verifiedSchool);
-          setViewMode('school_workspace');
-        }}
+        initialTenantId={authInitialTenantId}
+        onBackToPublicHome={handleViewPublicHomepage}
+        onOpenWorkspace={handleCompleteSchoolSignIn}
       />
     );
   }

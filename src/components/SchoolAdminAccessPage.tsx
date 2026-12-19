@@ -15,17 +15,20 @@ interface SchoolAdminAccessPageProps {
   initialTenantId?: string;
   applicationInstanceId?: string;
   onOpenWorkspace?: (school: SchoolInstitutionalIdentity) => void;
+  onBackToPublicHome?: () => void;
 }
 
 const OIDC_TENANT_STORAGE_KEY = 'cf_oidc_pending_tenant';
 const OIDC_REDIRECT_STORAGE_KEY = 'cf_oidc_pending_redirect';
+const OIDC_INSTANCE_STORAGE_KEY = 'cf_oidc_pending_instance';
 
 export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   activationToken,
   invitationToken,
   initialTenantId = '',
   applicationInstanceId = '',
-  onOpenWorkspace
+  onOpenWorkspace,
+  onBackToPublicHome
 }) => {
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [resolvedApplicationInstanceId, setResolvedApplicationInstanceId] = useState(applicationInstanceId);
@@ -131,11 +134,14 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
 
     let pendingTenant = params.get('tenant') || initialTenantId;
     let pendingRedirect = `${window.location.origin}${window.location.pathname}?oidc_callback=1`;
+    let pendingInstanceId = params.get('applicationInstanceId') || resolvedApplicationInstanceId;
     try {
       pendingTenant = window.sessionStorage?.getItem(OIDC_TENANT_STORAGE_KEY) || pendingTenant;
       pendingRedirect = window.sessionStorage?.getItem(OIDC_REDIRECT_STORAGE_KEY) || pendingRedirect;
+      pendingInstanceId = window.sessionStorage?.getItem(OIDC_INSTANCE_STORAGE_KEY) || pendingInstanceId;
       window.sessionStorage?.removeItem(OIDC_TENANT_STORAGE_KEY);
       window.sessionStorage?.removeItem(OIDC_REDIRECT_STORAGE_KEY);
+      window.sessionStorage?.removeItem(OIDC_INSTANCE_STORAGE_KEY);
     } catch {
       // sessionStorage may be unavailable in restricted browser contexts; fall back to query params
     }
@@ -155,12 +161,15 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     }
 
     setTenantId(pendingTenant);
+    if (pendingInstanceId) {
+      setResolvedApplicationInstanceId(pendingInstanceId);
+    }
     setLoading(true);
     setError('');
-    const completePromise = applicationInstanceId
+    const completePromise = pendingInstanceId
       ? unifiedApiClient.completeInstanceGoogleSso({
           tenantId: pendingTenant,
-          applicationInstanceId,
+          applicationInstanceId: pendingInstanceId,
           state,
           code,
           redirectUri: pendingRedirect
@@ -178,7 +187,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
         setError((requestError as { error?: string })?.error || 'Google sign-in could not be completed.');
       })
       .finally(() => setLoading(false));
-  }, [initialTenantId, applicationInstanceId]);
+  }, [initialTenantId, resolvedApplicationInstanceId]);
 
   const activate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -216,7 +225,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       const result = await unifiedApiClient.acceptMemberInvitation(
         invitationToken || '',
         password,
-        applicationInstanceId || undefined
+        resolvedApplicationInstanceId || undefined
       );
       setTenantId(result.tenantId);
       setEmail(result.email);
@@ -265,7 +274,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     try {
       await unifiedApiClient.verifySchoolMfaLogin({
         tenantId: mfaChallenge.tenantId,
-        applicationInstanceId: applicationInstanceId || undefined,
+        applicationInstanceId: resolvedApplicationInstanceId || undefined,
         challengeId: mfaChallenge.challengeId,
         challengeToken: mfaChallenge.challengeToken,
         code: mfaCode.trim()
@@ -293,13 +302,18 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       try {
         window.sessionStorage?.setItem(OIDC_TENANT_STORAGE_KEY, tenantId.trim());
         window.sessionStorage?.setItem(OIDC_REDIRECT_STORAGE_KEY, redirectUri);
+        if (resolvedApplicationInstanceId) {
+          window.sessionStorage?.setItem(OIDC_INSTANCE_STORAGE_KEY, resolvedApplicationInstanceId);
+        } else {
+          window.sessionStorage?.removeItem(OIDC_INSTANCE_STORAGE_KEY);
+        }
       } catch {
         // sessionStorage may be unavailable in restricted browser contexts; proceed with OIDC redirect
       }
-      const oidc = applicationInstanceId
+      const oidc = resolvedApplicationInstanceId
         ? await unifiedApiClient.startInstanceGoogleSso({
             tenantId: tenantId.trim(),
-            applicationInstanceId,
+            applicationInstanceId: resolvedApplicationInstanceId,
             redirectUri,
             intent: 'login'
           })
@@ -416,7 +430,18 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-8 text-white">
       <section className="w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl sm:p-8">
-        <p className="text-xs font-bold uppercase tracking-widest text-purple-300">Curriculum Server · School access</p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs font-bold uppercase tracking-widest text-purple-300">Curriculum Flow · School Access</p>
+          {onBackToPublicHome && !school && (
+            <button
+              type="button"
+              onClick={onBackToPublicHome}
+              className="text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+            >
+              Return to Curriculum Flow
+            </button>
+          )}
+        </div>
         {school ? (
           <>
             <h1 className="mt-2 text-2xl font-bold">{school.displayName}</h1>
