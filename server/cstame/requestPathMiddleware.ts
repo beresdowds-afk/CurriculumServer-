@@ -78,6 +78,7 @@ export function classifyRequestWorkload(req: Pick<Request, 'method' | 'path' | '
   // 2. Security-sensitive platform admin & governance control plane (FAIL CLOSED)
   if (
     fullPath.startsWith('/api/v1/server/admin/') ||
+    fullPath.startsWith('/api/v1/admin/commercial') ||
     fullPath.startsWith('/api/v1/csiime') ||
     fullPath.startsWith('/api/v1/central-ownership') ||
     fullPath.startsWith('/api/v1/platform/')
@@ -203,13 +204,14 @@ export function classifyRequestWorkload(req: Pick<Request, 'method' | 'path' | '
     };
   }
 
-  // 8. Public read-only endpoints (homepage, landing pages, public career listings, public catalog)
+  // 8. Public read-only endpoints (homepage, landing pages, public career listings, public commercial catalog)
   if (
     method === 'GET' &&
     (fullPath.includes('/public/') ||
       fullPath.startsWith('/api/v1/homepage') ||
       fullPath.startsWith('/api/v1/landing') ||
-      fullPath.startsWith('/api/v1/catalog'))
+      fullPath.startsWith('/api/v1/catalog') ||
+      fullPath.startsWith('/api/v1/commercial/catalog'))
   ) {
     return {
       workloadClass: 'public_read',
@@ -217,7 +219,7 @@ export function classifyRequestWorkload(req: Pick<Request, 'method' | 'path' | '
       capabilityId: 'get.public',
       priority: 'standard',
       capacityWeight: 1,
-      estimatedDbConnections: 1,
+      estimatedDbConnections: 0,
       maxExecutionTimeMs: 10_000,
       failClosedOnCoordinatorOutage: false,
       exemptFromTenantQuotas: false,

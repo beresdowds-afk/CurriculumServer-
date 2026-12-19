@@ -1,0 +1,740 @@
+MASTER BUILD PROMPT
+
+Curriculum Server — School Intelligence Layer (SIL)
+
+Mandatory AI Capability for Every Provisioned School
+
+Act as a senior software architect and full-stack engineering agent working on the existing Curriculum Server and Curriculum Flow codebase.
+
+Your assignment is to design and implement the School Intelligence Layer (SIL) as a standard, mandatory component of every provisioned school instance.
+
+SIL must provide each school with its own identifiable, school-branded, role-aware AI assistant powered by the platform's centrally managed Gemini/Vertex AI capability.
+
+The implementation must integrate with the existing architecture. Do not create a competing provisioning engine, duplicate existing services, or bypass established security, billing, tenant-isolation, or deployment controls.
+
+---
+
+1. PRIMARY OBJECTIVE
+
+Every school provisioned through Curriculum Server must automatically receive a configured School Intelligence Layer.
+
+SIL must:
+
+1. Be included in the standard school provisioning blueprint.
+2. Be registered as a standard school capability.
+3. Be configured automatically during school provisioning.
+4. Have an independently identifiable configuration for each school.
+5. Allow the school proprietor or authorised principal to give the school's SIL a preferred display name.
+6. Provide role-specific AI assistance to authorised school users.
+7. Use the central Gemini/Vertex AI execution capability through the authorised backend gateway.
+8. Have a verifiable readiness status.
+9. Expose its readiness status to CFIPRE.
+10. Prevent school activation from being marked fully ready when mandatory SIL requirements have not been satisfied, subject to the existing provisioning policy.
+
+SIL must not be treated as an optional add-on that provisioning may forget to configure.
+
+---
+
+2. ARCHITECTURAL POSITION
+
+First inspect the existing repository and identify the actual implementation of:
+
+- CFIPRE — Curriculum Flow Infrastructure Provisioning and Readiness Engine.
+- Provisioning Orchestrator.
+- Tenant/Feature Provisioning.
+- School Provisioning Repository.
+- CS-IIME.
+- Unified Backend.
+- Curriculum Server frontend.
+- Curriculum Flow frontend.
+- Existing school authentication and authorisation.
+- Existing school feature and capability registry.
+- Existing billing and subscription systems.
+- Existing AI/Gemini/Vertex AI integration.
+- Existing audit and monitoring mechanisms.
+
+Use the existing implementation wherever possible.
+
+Do not assume that component names correspond to separate microservices. They may be modules within existing services.
+
+Required responsibility boundaries
+
+Component| Responsibility
+SIL| School-facing AI capability and role-aware interaction
+Gemini / Vertex AI| AI reasoning, generation and language understanding
+Unified Backend| Central AI gateway, authentication, authorisation and execution
+CFIPRE| Provisioning requirements, policy checks and readiness verification
+Provisioning Orchestrator| Sole authority for provisioning lifecycle coordination
+Tenant/Feature Provisioning| Creation and configuration of school capabilities
+School Provisioning Repository| Authoritative provisioning and capability records
+CS-IIME| Infrastructure execution intelligence and related operations
+Cloud Build| Build, validation and authorised deployment execution
+
+Do not introduce another provisioning orchestrator.
+
+SIL must not independently provision infrastructure or bypass CFIPRE and the Provisioning Orchestrator.
+
+---
+
+3. SCHOOL-SELECTABLE SIL NAME
+
+Every school must be able to give its SIL a preferred display name.
+
+For example:
+
+- Greenfield Intelligence
+- Bright Future AI
+- King's College Intelligence
+- My School Assistant
+- Greenfield AI Companion
+
+These are examples only.
+
+Naming requirements
+
+1. During school onboarding, provide a default SIL name.
+2. Allow the proprietor or authorised principal to change the name.
+3. Provide a school settings interface for subsequent name changes.
+4. Store the chosen name in the school's own SIL configuration.
+5. Display the chosen name throughout the school-facing SIL interface.
+6. Ensure the name is scoped to the correct school tenant.
+7. Prevent one school's name or configuration from changing another school's SIL.
+8. Validate permitted characters, length and inappropriate content.
+9. Prevent reserved platform names and misleading system identities.
+10. Maintain an audit record of name changes, including the authorised user and timestamp.
+
+The school-selected name is a display identity. It must not change the underlying SIL service identity, security identity, tenant ID, or technical resource identifiers.
+
+The name must be editable without redeploying the school instance.
+
+---
+
+4. SIL AS A STANDARD PROVISIONING BLUEPRINT COMPONENT
+
+Update the existing standard school provisioning blueprint to include SIL as a mandatory capability.
+
+Do not create a separate provisioning workflow.
+
+The blueprint must explicitly contain a SIL configuration section.
+
+At minimum, its logical configuration must cover:
+
+- SIL enabled status.
+- School tenant ID.
+- School identity.
+- Default or school-selected SIL display name.
+- SIL configuration version.
+- AI gateway availability.
+- Gemini/Vertex AI model configuration reference.
+- School knowledge context reference.
+- Role intelligence profiles.
+- Role-based permissions.
+- Usage and subscription entitlement configuration.
+- AI usage limits or quotas.
+- Audit configuration.
+- Readiness status.
+- Last readiness verification timestamp.
+
+Use the existing schema and data conventions where possible.
+
+Do not store unnecessary duplicated school data in the SIL configuration. Reference authoritative school, user, subscription and feature records.
+
+Mandatory provisioning behaviour
+
+When a new school is registered:
+
+1. The existing provisioning process creates the school tenant.
+2. The standard provisioning blueprint is loaded.
+3. SIL is included automatically.
+4. Tenant/Feature Provisioning creates the school's SIL configuration.
+5. The default SIL display name is assigned.
+6. The school-specific role intelligence profiles are configured.
+7. The authorised central AI gateway connection is registered.
+8. School knowledge context is initialised.
+9. Subscription and AI usage entitlements are checked.
+10. SIL readiness checks are performed.
+11. The result is recorded in the School Provisioning Repository.
+12. CFIPRE verifies the SIL readiness result.
+13. The Provisioning Orchestrator continues according to the existing provisioning policy.
+
+The school must not be silently marked fully provisioned when the mandatory SIL configuration is missing.
+
+---
+
+5. CFIPRE SIL READINESS VERIFICATION
+
+This is a critical requirement.
+
+Extend CFIPRE so that it explicitly verifies SIL as part of the standard school provisioning readiness assessment.
+
+CFIPRE must not merely check whether a SIL database record exists.
+
+It must verify that the required SIL configuration and dependencies are present and valid.
+
+Required SIL readiness checks
+
+CFIPRE should verify:
+
+1. SIL configuration exists.
+2. SIL is enabled for the school.
+3. School tenant ID matches the provisioning tenant.
+4. School identity is correctly associated.
+5. SIL display name is present and valid.
+6. SIL configuration version is supported.
+7. Central AI gateway configuration is present.
+8. Required model configuration is available.
+9. Role intelligence profiles are configured.
+10. Role permissions reference the existing school authorisation system.
+11. School knowledge context is initialised.
+12. Subscription or AI entitlement configuration is valid.
+13. Usage limits or quota configuration are present.
+14. Audit configuration is active.
+15. Required backend dependencies are available or correctly registered.
+
+Do not make CFIPRE dependent on an unnecessary live Gemini generation request for every readiness check. Use configuration, dependency and health checks appropriate to the existing architecture.
+
+If a live AI service check is already supported, use it according to the existing health-check policy.
+
+Required readiness states
+
+Implement a clear SIL readiness state model, reusing existing status conventions where possible.
+
+The minimum logical states are:
+
+- "NOT_CONFIGURED"
+- "CONFIGURING"
+- "PENDING_VERIFICATION"
+- "READY"
+- "DEGRADED"
+- "BLOCKED"
+- "FAILED"
+
+Meanings:
+
+Status| Meaning
+NOT_CONFIGURED| SIL has not been created for the school
+CONFIGURING| SIL configuration is being created
+PENDING_VERIFICATION| Configuration exists but CFIPRE has not verified it
+READY| All mandatory readiness checks have passed
+DEGRADED| SIL exists but a non-critical dependency or capability is unavailable
+BLOCKED| A policy, entitlement or mandatory dependency prevents readiness
+FAILED| SIL configuration or required setup failed
+
+CFIPRE must record:
+
+- Current readiness status.
+- School tenant ID.
+- SIL configuration version.
+- Verification timestamp.
+- Verification result.
+- Failed checks.
+- Warning checks.
+- Remediation instructions.
+- Relevant provisioning correlation ID.
+
+Provisioning gate
+
+SIL must become an explicit readiness item in CFIPRE's standard school readiness assessment.
+
+A school must not receive an overall "READY" provisioning result if SIL is missing, unconfigured or has failed a mandatory check.
+
+A "DEGRADED" status may be accepted only where existing policy explicitly permits it and the degraded condition does not violate a mandatory provisioning requirement.
+
+Do not allow AI-generated recommendations to override CFIPRE readiness decisions.
+
+CFIPRE remains authoritative.
+
+---
+
+6. ROLE-AWARE SCHOOL INTELLIGENCE
+
+SIL must provide a consistent interface while adapting its capabilities to the authenticated user's existing school role and permissions.
+
+Do not create a separate AI application for every user role.
+
+Build one reusable SIL experience with role-aware functionality.
+
+Use the existing Curriculum Server role and permission architecture. Do not invent a parallel identity or authorisation system.
+
+Initial role intelligence profiles
+
+Inspect the existing school role model and map the following proposed capabilities to actual roles where available.
+
+A. Proprietor / School Owner
+
+- School performance summaries.
+- Enrolment and retention insights.
+- Financial and operational summaries where authorised.
+- Strategic recommendations.
+- Institutional performance monitoring.
+
+B. Principal
+
+- Academic performance analysis.
+- Staff and school operations support.
+- Attendance and discipline insights.
+- Administrative reports.
+- School improvement recommendations.
+
+C. Vice Principal
+
+- Academic and administrative coordination.
+- Attendance and discipline support.
+- Staff and departmental coordination.
+- Operational reports.
+
+D. Teachers
+
+- Lesson planning.
+- Textbook-grounded explanations.
+- Teaching resources.
+- Assignment creation.
+- Student performance analysis.
+- Assessment and revision support.
+
+E. Students
+
+- Personalised learning assistance.
+- Subject explanations.
+- Revision exercises.
+- Practice questions.
+- Learning guidance.
+- Curriculum-aligned study support.
+
+F. Parents / Guardians
+
+- Authorised access to their children's academic progress.
+- Attendance summaries.
+- School communication assistance.
+- Learning support recommendations.
+
+G. Bursar / Finance Officer
+
+- Authorised financial summaries.
+- Fee and payment enquiries.
+- Reconciliation support.
+- Financial reporting assistance.
+
+H. Examination Officer
+
+- Examination preparation.
+- CBT support.
+- Question generation where authorised.
+- Marking scheme assistance.
+- Assessment and results analysis.
+
+I. Librarian
+
+- Library assistance.
+- Textbook and learning resource discovery.
+- Reading recommendations.
+- Library administration support.
+
+J. ICT Administrator
+
+- Technical assistance.
+- School account and configuration support.
+- Authorised system diagnostics.
+- User and access administration.
+
+K. Transport / Boarding Administrators
+
+Where these roles and modules exist, provide authorised assistance for transport, boarding, logistics and associated school operations.
+
+These are capability profiles, not instructions to create duplicate school roles.
+
+Capability levels
+
+Structure SIL capabilities into three levels:
+
+1. Understand and Explain — answer questions, explain information and provide guidance.
+2. Analyse and Recommend — analyse authorised school information and recommend actions.
+3. Perform Authorised Actions — initiate approved operations through existing application APIs and workflows.
+
+The third level must always respect the existing permission system, confirmation requirements and approval workflows.
+
+Gemini must never be trusted as the authority for deciding whether a user has permission.
+
+The backend must enforce all permissions independently of model instructions.
+
+---
+
+7. SCHOOL KNOWLEDGE CONTEXT
+
+Every school must have its own logically isolated SIL knowledge context.
+
+SIL should use authorised school information to provide relevant assistance.
+
+Possible sources include:
+
+- School profile.
+- Curriculum and subjects.
+- School policies.
+- Timetables.
+- Approved textbooks and learning materials.
+- Academic records.
+- School announcements.
+- Authorised operational records.
+- Relevant school feature modules.
+
+Use the existing data repositories and retrieval architecture.
+
+Do not create unnecessary duplicate databases.
+
+Isolation requirements
+
+- A school must never retrieve another school's private data.
+- Students must not retrieve confidential staff, financial or administrative information.
+- Parents must only retrieve information about children for whom they are authorised guardians.
+- Teachers must only access records permitted by their school role and assigned responsibilities.
+- Proprietors and principals must still obey the existing data access rules.
+
+Enforce school and user access restrictions before information reaches Gemini.
+
+Do not rely on prompts alone to enforce tenant isolation.
+
+---
+
+8. CENTRAL GEMINI / VERTEX AI INTEGRATION
+
+Use the existing centrally managed AI architecture.
+
+The preferred execution path is:
+
+School user → SIL interface → Unified Backend → authorised Gemini/Vertex AI execution → Unified Backend security and response processing → SIL interface.
+
+Requirements:
+
+1. Use the existing "@google/genai" integration where appropriate.
+2. Use Vertex AI rather than introducing separate unmanaged AI credentials.
+3. Use Unified Backend as the central AI gateway.
+4. Do not expose service account credentials or API keys in school frontends.
+5. Do not create a separate Gemini service account for every school.
+6. Maintain school-specific configuration and data isolation.
+7. Apply existing authentication, authorisation, quota and audit controls.
+8. Keep the AI execution identity separate from frontend identities.
+9. Do not reintroduce "vertex-express" as a new general-purpose AI execution identity.
+10. Inspect and report the actual state of the existing AI identity and IAM configuration before proposing changes.
+
+Do not assume that the current Gemini runtime authentication or IAM migration is complete.
+
+The AI runtime verification and identity migration work is subject to the existing deferred migration plan.
+
+For this implementation, prepare the integration using the existing interfaces and configuration patterns. Do not make unverified production IAM changes or deploy new AI credentials.
+
+---
+
+9. SCHOOL SIL ADMINISTRATION
+
+Provide a school-level SIL settings interface.
+
+The proprietor or an authorised principal should be able to:
+
+- View the school's SIL.
+- Set or change its display name.
+- Enable or disable permitted optional capabilities.
+- View available AI capabilities.
+- View AI usage and quota information.
+- Manage authorised school knowledge sources.
+- View readiness and service status.
+- Review relevant AI activity records.
+- Configure permitted school-level preferences.
+
+The school must not be able to:
+
+- Change the platform's central Gemini credentials.
+- Modify central AI service identities.
+- Access another school's SIL configuration.
+- Override platform-wide security controls.
+- Bypass subscription entitlements.
+- Change CFIPRE readiness decisions.
+- Directly provision or modify infrastructure.
+
+A school-level AI administrator permission may be mapped to the existing proprietor or authorised ICT administration roles. Do not create a new role unless the current architecture genuinely requires it.
+
+---
+
+10. BILLING AND USAGE CONTROL
+
+Integrate with the existing subscription and billing systems.
+
+Do not create a separate competing billing engine.
+
+Support the existing or approved commercial entitlement model, which may include:
+
+- AI allowance included in the school subscription.
+- Usage-based AI allocation.
+- Premium AI capability allocation.
+
+Track usage where supported by the existing architecture, including:
+
+- School tenant.
+- User.
+- User role.
+- AI capability.
+- Model.
+- Token or usage consumption.
+- Billing period.
+
+SIL must not promise unlimited AI usage unless the school's subscription explicitly provides it.
+
+If billing configuration is unavailable or invalid, report the condition to CFIPRE and apply existing provisioning policy.
+
+---
+
+11. USER INTERFACE
+
+Create a consistent SIL interface accessible from the appropriate Curriculum Server and Curriculum Flow school interfaces.
+
+The interface should include:
+
+- School-selected SIL name.
+- School branding where supported.
+- Text-based conversation.
+- Voice interaction where existing infrastructure supports it.
+- Role-aware suggestions.
+- Contextual assistance within school modules.
+- Relevant authorised knowledge sources.
+- Conversation history subject to retention policy.
+- Clear service and availability status.
+
+The interface should adapt to the current authenticated user's role.
+
+For example, a teacher opening SIL from the lesson-planning module should receive teaching-related assistance, while a student opening it from the learning interface should receive student-appropriate support.
+
+Do not build separate standalone applications for each role.
+
+Do not introduce a new frontend framework if the existing application already provides suitable components.
+
+---
+
+12. FAILURE HANDLING AND SELF-RECOVERY
+
+SIL must provide clear diagnostics when configuration or dependencies fail.
+
+Examples:
+
+- Missing school AI configuration.
+- Invalid tenant association.
+- Missing role profiles.
+- Invalid subscription entitlement.
+- Unavailable AI gateway.
+- Missing knowledge context.
+- Invalid model configuration.
+- Failed audit configuration.
+
+Where possible, provide a remediation instruction and identify the responsible existing component.
+
+SIL must not independently attempt infrastructure repair.
+
+CFIPRE should identify readiness failures.
+
+The Provisioning Orchestrator should manage lifecycle progression.
+
+CS-IIME and Cloud Build should retain their existing execution responsibilities and approval controls.
+
+---
+
+13. AUDIT AND SECURITY
+
+Record important SIL configuration and administrative events, including:
+
+- SIL creation.
+- Initial configuration.
+- School-selected name changes.
+- Role profile changes.
+- Permission changes.
+- Knowledge-source changes.
+- Entitlement changes.
+- Readiness verification.
+- Administrative actions.
+- Relevant AI activity metadata.
+
+Do not log secrets, credentials or unnecessary sensitive conversation content.
+
+Apply the existing school data retention, privacy and audit policies.
+
+Protect against prompt injection, unauthorised tool execution, cross-tenant data access and attempts to obtain restricted school records.
+
+---
+
+14. TESTING AND ACCEPTANCE CRITERIA
+
+Implement tests that establish the following.
+
+Provisioning tests
+
+1. A new school automatically receives a SIL configuration.
+2. SIL is included in the standard provisioning blueprint.
+3. A school receives a default SIL name.
+4. An authorised proprietor can change the SIL name.
+5. The selected name persists after login and service restart.
+6. One school's SIL name cannot modify another school's configuration.
+
+CFIPRE readiness tests
+
+7. CFIPRE detects when SIL has not been configured.
+8. CFIPRE detects an invalid tenant association.
+9. CFIPRE detects missing role profiles.
+10. CFIPRE detects missing mandatory AI configuration.
+11. CFIPRE detects invalid entitlement configuration.
+12. CFIPRE reports SIL as READY when all mandatory checks pass.
+13. CFIPRE prevents overall provisioning readiness when mandatory SIL checks fail.
+14. Readiness results include actionable failure details.
+15. A subsequent successful verification updates the status correctly.
+
+Role and security tests
+
+16. A teacher receives teacher-appropriate assistance.
+17. A student receives student-appropriate assistance.
+18. A proprietor receives only authorised proprietor information.
+19. A parent cannot access another parent's child's records.
+20. A student cannot retrieve restricted financial or staff information.
+21. Cross-school data retrieval is rejected.
+22. AI-generated actions cannot bypass backend permissions.
+
+Billing and reliability tests
+
+23. AI usage is associated with the correct school.
+24. Invalid entitlements prevent unauthorised usage.
+25. AI gateway unavailability is reported accurately.
+26. A temporary AI outage does not corrupt school provisioning records.
+27. Readiness verification can be repeated safely.
+28. Existing school provisioning and non-AI features continue to work.
+
+---
+
+15. IMPLEMENTATION GOVERNANCE
+
+This is an extension of the existing Curriculum Server platform, not a greenfield rebuild.
+
+Follow these rules:
+
+1. Inspect the repository before changing code.
+2. Identify existing components and their actual responsibilities.
+3. Reuse existing services, schemas, APIs and UI components.
+4. Avoid duplicate provisioning logic.
+5. Avoid duplicate billing logic.
+6. Avoid duplicate identity and permission systems.
+7. Avoid creating unnecessary microservices.
+8. Preserve existing school tenant isolation.
+9. Preserve existing provisioning lifecycle rules.
+10. Do not change production IAM permissions without a separately reviewed and authorised plan.
+11. Do not provision new cloud infrastructure without the required explicit human approval.
+12. Use feature branches and pull requests; do not make direct changes to the protected main branch.
+13. Cloud Build remains the build, validation and deployment execution engine.
+14. GitHub remains the source-code repository and code storage.
+15. Do not introduce GitHub Actions as a required deployment or infrastructure execution dependency.
+
+Important infrastructure approval rule
+
+Every standalone dedicated school infrastructure provisioning, modification or destruction operation must pass the mandatory internal human approval gate before Cloud Build executes it.
+
+Customer approval of a subscription or quote is not a substitute for internal infrastructure approval.
+
+Do not weaken or bypass this rule while implementing SIL.
+
+---
+
+16. REQUIRED DELIVERY SEQUENCE
+
+Work in the following order.
+
+Phase 1 — Repository inspection
+
+Produce a read-only report identifying:
+
+- Current school provisioning blueprint.
+- CFIPRE implementation and readiness checks.
+- Provisioning Orchestrator interfaces.
+- Tenant/Feature Provisioning implementation.
+- School Provisioning Repository schema.
+- Existing AI gateway and Gemini integration.
+- Existing role and permission architecture.
+- Existing billing and entitlement architecture.
+- Existing frontend entry points.
+- Existing tests relevant to provisioning and school capabilities.
+
+Identify exact file paths, functions, interfaces and schemas.
+
+Do not start by creating new files before understanding the existing implementation.
+
+Phase 2 — Architecture and change plan
+
+Produce:
+
+- SIL architecture.
+- Integration map.
+- Proposed data model changes.
+- API changes.
+- UI changes.
+- CFIPRE readiness integration.
+- Security and tenant-isolation plan.
+- Test plan.
+- Minimal implementation sequence.
+
+Identify potential conflicts and explain how they will be avoided.
+
+Phase 3 — Implementation
+
+Implement SIL using the smallest safe changes to the existing architecture.
+
+Prioritise:
+
+1. Standard provisioning blueprint integration.
+2. Automatic SIL configuration creation.
+3. School-selectable SIL display name.
+4. School-specific role intelligence profiles.
+5. Central AI gateway integration.
+6. School knowledge context.
+7. CFIPRE readiness verification.
+8. SIL administration interface.
+9. Audit, usage and failure handling.
+
+Phase 4 — Validation
+
+Run relevant automated tests and report:
+
+- Tests passed.
+- Tests failed.
+- Components not tested.
+- Outstanding dependencies.
+- Security limitations.
+- Remaining manual steps.
+
+Phase 5 — Deployment readiness
+
+Prepare the Cloud Build validation and deployment changes only after implementation and testing.
+
+Do not deploy or mutate production infrastructure without the required authorisation.
+
+---
+
+17. FINAL DEFINITION OF DONE
+
+The implementation is complete only when:
+
+- SIL is a standard component of every new school's provisioning blueprint.
+- Every provisioned school receives its own SIL configuration.
+- The proprietor or authorised principal can give SIL a preferred name.
+- The name is persistent and school-specific.
+- SIL uses central Gemini/Vertex AI execution through the authorised backend gateway.
+- SIL provides role-aware interfaces and capabilities.
+- School knowledge and user access are tenant-isolated.
+- Existing subscription and billing controls are respected.
+- CFIPRE explicitly verifies SIL readiness.
+- SIL readiness is recorded in the authoritative provisioning repository.
+- Missing or failed mandatory SIL configuration prevents the school from being marked fully ready.
+- The Provisioning Orchestrator remains the sole lifecycle coordinator.
+- Existing school provisioning and other platform capabilities remain intact.
+- All relevant tests pass or outstanding failures are explicitly documented.
+
+FINAL ARCHITECTURAL PRINCIPLE
+
+No school should be considered fully provisioned without its School Intelligence Layer being configured and verified.
+
+SIL must become a standard, identifiable, school-branded and role-aware intelligence capability within every Curriculum Server school environment.
+
+CFIPRE must know that SIL exists, verify that it is ready, and report its readiness as part of the school's overall provisioning status.
+
+The school chooses what to call its SIL. Curriculum Server retains control of its security, intelligence infrastructure, permissions, provisioning and lifecycle.

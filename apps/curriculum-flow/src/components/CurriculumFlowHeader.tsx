@@ -3,14 +3,15 @@ import {
   ShieldCheck,
   Server,
   Menu,
-  ExternalLink
+  ExternalLink,
+  LogOut
 } from 'lucide-react';
 import { UserProfile } from '@/src/types';
-import { MOCK_USERS } from '@/src/data/curriculumFlowData';
 
 interface CurriculumFlowHeaderProps {
   currentUser: UserProfile;
-  onChangeUserRole: (user: UserProfile) => void;
+  onChangeUserRole?: (user: UserProfile) => void;
+  onSignOut?: () => void;
   onSwitchToServerApp: () => void;
   onOpenFlowAdminConsole?: () => void;
   onViewPublicHomepage?: () => void;
@@ -22,7 +23,7 @@ interface CurriculumFlowHeaderProps {
 
 export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
   currentUser,
-  onChangeUserRole,
+  onSignOut,
   onSwitchToServerApp,
   onOpenFlowAdminConsole,
   onViewPublicHomepage,
@@ -53,7 +54,7 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
         </span>
       </div>
 
-      {/* Right Controls: Role Switcher, Notifications, App Switcher */}
+      {/* Right Controls: Navigation, Verified Role, Sign Out */}
       <div className="flex items-center gap-3">
         {onPreviewSchoolInstance && (
           <button
@@ -99,38 +100,31 @@ export const CurriculumFlowHeader: React.FC<CurriculumFlowHeaderProps> = ({
           <span>Control Plane</span>
         </button>
 
-        {/* Role Switcher Demo Picker */}
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-          <span className="text-[10px] font-semibold text-slate-500 pl-2 hidden md:inline">Role:</span>
-          <select
-            value={currentUser.id}
-            onChange={(e) => {
-              const selected = MOCK_USERS.find(u => u.id === e.target.value);
-              if (selected) onChangeUserRole(selected);
-            }}
-            className="bg-transparent text-slate-800 dark:text-slate-200 font-bold text-xs py-1 px-2 rounded-lg focus:outline-none cursor-pointer"
-          >
-            {MOCK_USERS.map(u => (
-              <option key={u.id} value={u.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                {u.name} ({u.role.replace(/_/g, ' ')})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Current User Avatar */}
+        {/* Server-Verified Institutional Identity */}
         <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-          <img 
-            src={currentUser.avatar} 
-            alt={currentUser.name} 
-            className="w-8 h-8 rounded-full border border-indigo-500/40 object-cover" 
-          />
+          <div className="w-8 h-8 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center border border-indigo-500/40 uppercase">
+            {(currentUser.name || currentUser.email || 'U').slice(0, 2)}
+          </div>
           <div className="hidden lg:block text-left text-xs">
             <div className="font-bold text-slate-900 dark:text-white leading-tight">{currentUser.name}</div>
-            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">{currentUser.title}</div>
+            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
+              {currentUser.title} · {currentUser.role.replace(/_/g, ' ')}
+            </div>
           </div>
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="ml-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1 cursor-pointer"
+              title="Sign out of school session"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Sign Out</span>
+            </button>
+          )}
         </div>
       </div>
     </header>
   );
 };
+

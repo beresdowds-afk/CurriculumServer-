@@ -31,6 +31,8 @@ import {
 import { CmagCommunicationEngine } from '../messaging/communicationEngine';
 import { CmagDeliveryEngine } from '../messaging/deliveryEngine';
 import { SiratAuthService } from '../authorization/siratAuthService';
+import { PostgresSilStore } from '../sil/silRepository';
+import { SchoolIntelligenceLayerService } from '../sil/silService';
 
 interface ProvisioningRow extends QueryResultRow {
   operation_id: string;
@@ -496,6 +498,50 @@ export class SchoolProvisioningRepository {
             enabledMethods: siratResult.configuration.enabledMethods,
             registrationPolicy: siratResult.configuration.registrationPolicy,
             loginPolicy: siratResult.configuration.loginPolicy
+          }
+        });
+
+        // Mandatory School Intelligence Layer (SIL) Foundation: every provisioned school
+        // automatically receives its own school-branded, role-aware SIL configuration,
+        // tenant-isolated knowledge context, central AI gateway binding, and CFIPRE
+        // readiness verification inside the authoritative provisioning workflow.
+        const silBlueprint = applicationConfiguration.schoolIntelligenceLayer;
+        const silService = new SchoolIntelligenceLayerService({
+          store: new PostgresSilStore(this.pool)
+        });
+        const silProvisioned = await silService.provisionSchoolSil({
+          tenantId: tenant.id,
+          schoolId,
+          applicationInstanceId: instanceId,
+          schoolName: input.school.displayName || input.school.name,
+          preferredDisplayName:
+            input.school.preferredSilDisplayName ?? silBlueprint?.defaultDisplayName,
+          planReference: input.commercial.planReference,
+          commercialModel: silBlueprint?.entitlementModel ?? 'included_in_subscription',
+          dailyRequestLimit: silBlueprint?.quotaDefaults?.dailyRequestLimit,
+          monthlyTokenLimit: silBlueprint?.quotaDefaults?.monthlyTokenLimit,
+          softCapPercent: silBlueprint?.quotaDefaults?.softCapPercent,
+          enabledKnowledgeSources: silBlueprint?.enabledKnowledgeSources,
+          initiatedBy,
+          correlationId: operationId,
+          client
+        });
+        await this.recordWorkflowStep(client, {
+          operationId,
+          tenantId: tenant.id,
+          schoolId,
+          stepOrder: 8,
+          stepCode: 'provision_school_intelligence_layer',
+          stepName: 'Provision & Verify School Intelligence Layer (SIL)',
+          status: silProvisioned.readiness.passed || silProvisioned.readiness.status === 'DEGRADED'
+            ? 'completed'
+            : 'failed',
+          details: {
+            silServiceIdentity: silProvisioned.config.silServiceIdentity,
+            displayName: silProvisioned.config.displayName,
+            configVersion: silProvisioned.config.configVersion,
+            readinessStatus: silProvisioned.readiness.status,
+            failedChecks: silProvisioned.readiness.failedChecks.map(c => c.checkId)
           }
         });
 
@@ -980,12 +1026,73 @@ export class SchoolProvisioningRepository {
     });
   }
 
+  /**
+   * Resolves validated, non-sensitive school activation context purely from the hashed
+   * activation token on the server (never trusting browser-supplied tenant IDs).
+   */
+  async getInvitationActivationContext(tokenHash: Buffer): Promise<{
+    tenantId: string;
+    schoolId: string;
+    applicationInstanceId: string | null;
+    schoolName: string;
+    administratorName: string;
+    administratorEmail: string;
+    invitationStatus: string;
+    expiresAt: Date;
+  } | undefined> {
+    return withInvitationTokenTransaction(this.pool, tokenHash, async client => {
+      const invitationResult = await client.query<{
+        id: string;
+        tenant_id: string;
+        school_id: string;
+        administrator_name: string;
+        administrator_email: string;
+        expires_at: Date;
+        invitation_status: string;
+      }>(
+        `SELECT id, tenant_id, school_id, administrator_name, administrator_email,
+                expires_at, status AS invitation_status
+         FROM production.school_admin_invitations
+         WHERE token_hash = $1`,
+        [tokenHash]
+      );
+      const invitation = invitationResult.rows[0];
+      if (!invitation) return undefined;
+      await setInvitationTenantContext(client, invitation.tenant_id, tokenHash);
+      const schoolInfo = await client.query<{
+        school_name: string | null;
+        application_instance_id: string | null;
+      }>(
+        `SELECT COALESCE(school.display_name, org.name) AS school_name,
+                spr.application_instance_id
+         FROM production.schools school
+         JOIN production.organizations org
+           ON org.id = school.organization_id AND org.tenant_id = school.tenant_id
+         LEFT JOIN production.school_provisioning_requests spr
+           ON spr.tenant_id = school.tenant_id AND spr.school_id = school.id AND spr.application_instance_id IS NOT NULL
+         WHERE school.tenant_id = $1 AND school.id = $2
+         LIMIT 1`,
+        [invitation.tenant_id, invitation.school_id]
+      );
+      return {
+        tenantId: invitation.tenant_id,
+        schoolId: invitation.school_id,
+        applicationInstanceId: schoolInfo.rows[0]?.application_instance_id ?? null,
+        schoolName: schoolInfo.rows[0]?.school_name || 'School Instance',
+        administratorName: invitation.administrator_name,
+        administratorEmail: invitation.administrator_email,
+        invitationStatus: invitation.invitation_status,
+        expiresAt: invitation.expires_at
+      };
+    });
+  }
+
   async activateAdministrator(
     invitationId: string,
     tokenHash: Buffer,
     passwordHash: string,
     existingPasswordHash?: string
-  ): Promise<{ tenantId: string; userId: string }> {
+  ): Promise<{ tenantId: string; userId: string; applicationInstanceId: string | null }> {
     return withInvitationTokenTransaction(this.pool, tokenHash, async client => {
       const candidateResult = await client.query<Pick<InvitationRow, 'tenant_id'>>(
         `SELECT tenant_id
@@ -1108,7 +1215,11 @@ export class SchoolProvisioningRepository {
           'membership_active', userId, { invitationId: invitation.id }
         );
       }
-      return { tenantId: invitation.tenant_id, userId };
+      return {
+        tenantId: invitation.tenant_id,
+        userId,
+        applicationInstanceId: instance.rows[0]?.application_instance_id ?? null
+      };
     });
   }
 

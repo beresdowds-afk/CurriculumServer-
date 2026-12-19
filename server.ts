@@ -67,6 +67,7 @@ import { productionHardeningEngine } from './server/productionHardeningEngine';
 import { homepageEngineManager } from './server/homepageEngineManager';
 import { createHomepageRouter } from './server/homepageRoutes';
 import { createCommercialRouter } from './server/commercial/commercialRoutes';
+import { createCommercialAuthAdapters } from './server/commercial/commercialAuthAdapters';
 import {
   createFailClosedUnconfiguredScmeRouter,
   createScmeBackendProxyRouter,
@@ -185,6 +186,12 @@ import { createIndependentLogisticsRouter } from './server/logistics/independent
 import { createHybridEdgeSyncRouter } from './server/edgeSync/routes';
 import { createQaRouter } from './server/qa/routes';
 import { createCfipreRouter } from './server/cfipre/routes';
+import { CfipreProvisioningEngine } from './server/cfipre/provisioningEngine';
+import { CfipreAiIntelligenceService } from './server/cfipre/ail/cfipreAilService';
+import { createCfipreAilRouter } from './server/cfipre/ail/routes';
+import { SchoolIntelligenceLayerService } from './server/sil/silService';
+import { InMemorySilStore, PostgresSilStore } from './server/sil/silRepository';
+import { createSilRouter } from './server/sil/routes';
 import { createCsIimeRouter, createSharedCsIimeEngineResolver } from './server/csiime/routes';
 import { ShellScriptGovernanceService } from './server/csiime/shellScriptGovernanceService';
 import {
@@ -230,7 +237,7 @@ if (postgresRuntime.configured) {
   const commercialEngine = getCommercialPlatformEngine();
   const billingRemediationEngine = getBillingRemediationEngine();
   const paygBillingEngine = getPaygServiceBillingEngine();
-  commercialEngine.attachPostgresPool(pool);
+  commercialEngine.attachPostgresPool(pool, { syncBillingTables: true });
   billingRemediationEngine.attachPostgresPool(pool);
   paygBillingEngine.attachPostgresPool(pool);
   productionHardeningEngine.attachPostgresPool(pool);
@@ -4908,6 +4915,7 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     request.commercial.planReference.startsWith('plan_');
 
   if (referencesPriceBookPlan) {
+    await commercialEngine.ensureHydrated();
     const billingCycle =
       request.commercial.commercialModel === 'annual'
         ? 'yearly'
@@ -5143,6 +5151,57 @@ app.post('/api/v1/schools/provision/:operationId/retry', requireProvisioningPlat
   }
 });
 
+app.get('/api/v1/schools/activation/preview', authLoginRateLimiter, async (req: Request, res: Response) => {
+  const token = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) {
+    res.status(400).json({
+      success: false,
+      error: 'A valid activation token is required.',
+      code: 'INVITATION_INVALID',
+      correlationId: req.correlationId,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+  try {
+    const repository = getSchoolProvisioningRepository();
+    const tokenHash = hashInvitationToken(token);
+    const context = await repository.getInvitationActivationContext(tokenHash);
+    if (!context || context.invitationStatus !== 'pending' || context.expiresAt.getTime() <= Date.now()) {
+      res.status(400).json({
+        success: false,
+        error: 'Activation link is invalid, expired, or has already been used.',
+        code: 'INVITATION_INVALID',
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      data: {
+        tenantId: context.tenantId,
+        schoolId: context.schoolId,
+        applicationInstanceId: context.applicationInstanceId,
+        schoolName: context.schoolName,
+        administratorName: context.administratorName,
+        administratorEmail: context.administratorEmail,
+        expiresAt: context.expiresAt.toISOString()
+      },
+      correlationId: req.correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    res.status(503).json({
+      success: false,
+      error: 'Activation verification is temporarily unavailable.',
+      code: 'DATABASE_UNAVAILABLE',
+      correlationId: req.correlationId,
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
 app.post('/api/v1/schools/activation', authLoginRateLimiter, async (req: Request, res: Response) => {
   const token = typeof req.body?.token === 'string' ? req.body.token : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -5176,6 +5235,7 @@ app.post('/api/v1/schools/activation', authLoginRateLimiter, async (req: Request
       success: true,
       data: {
         tenantId: activated.tenantId,
+        applicationInstanceId: activated.applicationInstanceId,
         status: 'ready_for_activation',
         administratorActivationStatus: 'activated'
       },
@@ -6509,6 +6569,15 @@ app.get('/api/v1/schools/me', authorizationMiddleware.requirePermission(PERMISSI
         centralServiceDependencies: Array.isArray(school.central_service_dependencies) ? school.central_service_dependencies : [],
         createdAt: school.created_at.toISOString(),
         activatedAt: school.activated_at?.toISOString() || null
+      },
+      authenticatedUser: {
+        id: actor.userId,
+        email: principal.email || '',
+        sessionId: actor.sessionId,
+        tenantId: actor.tenantId,
+        applicationInstanceId: school.instance_id,
+        roles: [...actor.roles],
+        permissions: [...new Set(actor.grants.flatMap(grant => grant.permissions))]
       }
     };
     res.json({ success: true, data, correlationId: req.correlationId, timestamp: new Date().toISOString() });
@@ -8735,7 +8804,67 @@ app.post('/api/v1/server/cost-governance/instances/:id/quota', requireSuperAdmin
 });
 
 // Commercial Model, Software Acquisitions, Hybrid Billing & Administrable Price Book APIs
-app.use('/api/v1', createCommercialRouter({ requireSuperAdmin, requireSchoolAuth }));
+const commercialAuthAdapters = createCommercialAuthAdapters({
+  verifyToken: token => ServerTenantTokenService.verifyTenantToken(token),
+  signingConfigured: hasSecureControlPlaneSecret,
+  platformAdministratorAllowed: isPlatformAdminEmail,
+  resolvePlatformSessionCookie: async cookieHeader => {
+    const cookies = parseCookies(cookieHeader);
+    const sessionToken = cookies[ADMIN_SESSION_COOKIE_NAME];
+    if (!sessionToken) return null;
+    const validated = await getPlatformAdminGoogleSsoService().validateSessionToken(sessionToken);
+    return {
+      sessionId: validated.session.id,
+      adminId: validated.administrator.id,
+      email: validated.administrator.email,
+      roles: validated.administrator.centralIamRoles,
+      permissions: validated.administrator.centralIamPermissions,
+      surface: validated.session.surface,
+      centralSessionGroupId: validated.session.centralSessionGroupId,
+      canAccessCurriculumServer: validated.publicView.administrator.canAccessCurriculumServer,
+      canAccessCurriculumFlow: validated.publicView.administrator.canAccessCurriculumFlow
+    };
+  },
+  resolvePlatformAdminProfile: async (email, sessionId) =>
+    getPlatformAdminGoogleSsoService().resolveAdministratorProfile(email, sessionId),
+  assertPlatformSessionActive: async sessionId => {
+    try {
+      const { administrator } = await getPlatformAdminGoogleSsoService().assertSessionIdActive(sessionId);
+      return (
+        administrator.centralIamRoles.includes('super_admin') ||
+        administrator.centralIamRoles.includes('platform_owner') ||
+        administrator.centralIamRoles.includes('platform_admin') ||
+        administrator.centralIamRoles.includes('finance_controller') ||
+        administrator.centralIamRoles.includes('finance_approver')
+      );
+    } catch {
+      return false;
+    }
+  },
+  verifyActiveTenantSession: postgresRuntime.configured
+    ? async context => {
+        const tenant = createVerifiedTenantPrincipal({ valid: true, context });
+        const result = await new AuthorizationRepository(postgresRuntime.getPool()).authorize(
+          tenant,
+          context.userId!,
+          context.sessionId!
+        );
+        if (result.ok === false) {
+          return {
+            active: false,
+            reason:
+              result.reason === 'SESSION_REVOKED'
+                ? 'The school session is no longer active.'
+                : result.reason === 'MEMBERSHIP_INACTIVE'
+                  ? 'Tenant membership is not active.'
+                  : 'The tenant identity is inconsistent.'
+          };
+        }
+        return { active: true };
+      }
+    : undefined
+});
+app.use('/api/v1', createCommercialRouter(commercialAuthAdapters));
 
 // Final Production Readiness Report (Evaluating all 15 Acceptance Criteria)
 app.get('/api/v1/server/production-readiness', (_req: Request, res: Response) => {
@@ -8811,6 +8940,39 @@ app.use(
         versionCode: published?.versionCode || '',
         published: Boolean(published && published.status === 'published')
       };
+    },
+    resolveActiveCommercialCatalog: () => {
+      const catalog = getCommercialPlatformEngine().getPublicCommercialCatalog();
+      return {
+        available: catalog.available,
+        versionCode: catalog.versionCode,
+        priceBookVersionId: catalog.priceBookVersionId,
+        currency: catalog.currency,
+        publicPlans: catalog.publicPlans.map(plan => ({
+          serviceId: plan.serviceId,
+          name: plan.name,
+          isCustomQuote: plan.isCustomQuote
+        }))
+      };
+    },
+    onProvisioningRequestSubmitted: event => {
+      try {
+        serverAuditLedger.logPlatformAction({
+          actor: event.customerEmail || event.customerId,
+          actorRole: 'customer_owner',
+          tenantId: `customer:${event.customerId}`,
+          action: 'customer_onboarding.provisioning_request_submitted',
+          target: `onboarding_application:${event.applicationId}`,
+          result: 'SUCCESS',
+          outcome: 'SUCCESS',
+          reason: event.idempotentReplay
+            ? `Idempotent replay of school provisioning request ${event.requestReference}`
+            : `Submitted school provisioning request ${event.requestReference} for Platform Admin human approval`,
+          details: JSON.stringify(event)
+        });
+      } catch {
+        // Never allow audit formatting issues to block durable customer submission
+      }
     }
   }),
   createStudentTranscriptRouter({
@@ -8820,9 +8982,141 @@ app.use(
   })
 );
 
+const sharedCfipreEngine = new CfipreProvisioningEngine();
+const sharedCfipreAilService = new CfipreAiIntelligenceService({
+  cfipreEngine: sharedCfipreEngine,
+  commercialEngine: getCommercialPlatformEngine(),
+  auditSink: {
+    record: entry => {
+      try {
+        serverAuditLedger.logPlatformAction({
+          actor: entry.actorUserId || 'cfipre-ail-system',
+          actorRole: 'cfipre_ail_actor',
+          tenantId: entry.tenantId || 'platform_control_plane',
+          action: `cfipre_ail.${entry.eventType.toLowerCase()}`,
+          target: `cfipre_ail_session:${entry.sessionId}`,
+          result:
+            entry.eventType === 'PROMPT_INJECTION_BLOCKED' ||
+            entry.eventType === 'CROSS_TENANT_ACCESS_BLOCKED' ||
+            entry.eventType === 'VOICE_APPROVAL_REJECTED'
+              ? 'BLOCKED'
+              : entry.eventType === 'PROVISIONING_OR_VERIFICATION_FAILED'
+                ? 'FAILED'
+                : 'SUCCESS',
+          outcome:
+            entry.eventType === 'PROMPT_INJECTION_BLOCKED' ||
+            entry.eventType === 'CROSS_TENANT_ACCESS_BLOCKED' ||
+            entry.eventType === 'VOICE_APPROVAL_REJECTED'
+              ? 'BLOCKED'
+              : entry.eventType === 'PROVISIONING_OR_VERIFICATION_FAILED'
+                ? 'FAILURE'
+                : 'SUCCESS',
+          reason: entry.summary,
+          details: JSON.stringify(entry.metadata)
+        });
+      } catch {
+        // Never allow audit-sink formatting issues to mask primary authorization/safety outcomes
+      }
+    }
+  }
+});
+
+const sharedSilStore = (() => {
+  const pool = getOptionalPool();
+  return pool ? new PostgresSilStore(pool) : new InMemorySilStore();
+})();
+
+const sharedSilService = new SchoolIntelligenceLayerService({
+  store: sharedSilStore,
+  getAiGatewayHealth: () => centralAiGatewayService.getHealth(),
+  auditSink: {
+    record: event => {
+      try {
+        serverAuditLedger.logPlatformAction({
+          actor: event.actorUserId || 'sil-system',
+          actorRole: event.actorRole || 'sil_actor',
+          tenantId: event.tenantId || 'platform_control_plane',
+          action: `sil.${event.eventType.toLowerCase()}`,
+          target: `sil:${event.tenantId}:${event.applicationInstanceId}`,
+          result: event.eventType === 'SIL_SECURITY_EVENT_BLOCKED' ? 'BLOCKED' : 'SUCCESS',
+          outcome: event.eventType === 'SIL_SECURITY_EVENT_BLOCKED' ? 'BLOCKED' : 'SUCCESS',
+          reason: event.summary,
+          details: JSON.stringify(event.metadata)
+        });
+      } catch {
+        // Never allow audit-sink formatting issues to mask primary SIL outcomes
+      }
+    }
+  }
+});
+
+const cfipreRequireDurablePersistence =
+  process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+
+const cfipreVerifyTenantToken = (token: string) => {
+  const verification = ServerTenantTokenService.verifyTenantToken(token);
+  if (!verification.valid || !verification.context) return null;
+  return {
+    userId: String(verification.context.userId || verification.context.email || ''),
+    email: verification.context.email,
+    role: String(verification.context.role || ''),
+    tenantId: String(verification.context.tenantId || ''),
+    schoolId: String(verification.context.tenantId || '')
+  };
+};
+
+const cfipreResolvePlatformSessionCookie = async (cookieHeader?: string) => {
+  if (!cookieHeader) return null;
+  const cookies = parseCookies(cookieHeader);
+  const sessionToken = cookies[ADMIN_SESSION_COOKIE_NAME];
+  if (!sessionToken) return null;
+  const validated = await getPlatformAdminGoogleSsoService().validateSessionToken(sessionToken);
+  return {
+    adminId: validated.administrator.id,
+    email: validated.administrator.email,
+    roles: validated.administrator.centralIamRoles
+  };
+};
+
+// Mount more-specific /api/v1/cfipre/ail BEFORE /api/v1/cfipre so AI Provisioning Advisor routes resolve first
+app.use(
+  '/api/v1/cfipre/ail',
+  createCfipreAilRouter({
+    service: sharedCfipreAilService,
+    getPool: getOptionalPool,
+    requireDurablePersistence: cfipreRequireDurablePersistence,
+    verifyTenantToken: cfipreVerifyTenantToken,
+    resolvePlatformSessionCookie: cfipreResolvePlatformSessionCookie
+  })
+);
+
 app.use(
   '/api/v1/cfipre',
-  createCfipreRouter({ getPool: getOptionalPool, authorizationMiddleware })
+  createCfipreRouter({
+    getPool: getOptionalPool,
+    requireDurablePersistence: cfipreRequireDurablePersistence,
+    authorizationMiddleware,
+    engine: sharedCfipreEngine,
+    silService: sharedSilService,
+    verifyTenantToken: cfipreVerifyTenantToken,
+    resolvePlatformSessionCookie: cfipreResolvePlatformSessionCookie
+  })
+);
+
+app.use(
+  '/api/v1/sil',
+  createSilRouter({
+    service: sharedSilService,
+    verifyTenantToken: token => {
+      const verified = cfipreVerifyTenantToken(token);
+      if (!verified) return null;
+      return {
+        ...verified,
+        applicationInstanceId: verified.tenantId
+      };
+    },
+    resolvePlatformSessionCookie: cfipreResolvePlatformSessionCookie
+  })
 );
 
 app.use(

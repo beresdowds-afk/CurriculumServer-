@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabasePool } from '../db/postgres';
 import { inTransaction } from '../db/postgres';
 import { applyControlPlaneContextIfConfigured } from '../db/tenantContext';
@@ -39,6 +39,33 @@ export interface CustomerAuthSessionResult {
   tokenType: 'Bearer';
   expiresInSeconds: number;
   surfaces: readonly ['curriculum_server', 'curriculum_flow'];
+}
+
+export interface PublishedCatalogSnapshotForOnboarding {
+  available: boolean;
+  versionCode: string | null;
+  priceBookVersionId: string | null;
+  currency: string;
+  publicPlans: ReadonlyArray<{
+    serviceId: string;
+    name: string;
+    isCustomQuote?: boolean;
+  }>;
+}
+
+export interface CustomerProvisioningSubmissionResult {
+  application: CustomerOnboardingApplicationRecord;
+  requestReference: string;
+  idempotencyKey: string;
+  idempotentReplay: boolean;
+  governanceStatus: 'awaiting_platform_admin_approval';
+  humanApprovalRequired: true;
+  autonomousInfrastructureProvisioningAllowed: false;
+  commercialCatalogStatus: 'validated_against_published_catalog' | 'quotation_requested_unpublished_catalog';
+  validatedPlanServiceId: string | null;
+  validatedPriceBookVersionCode: string | null;
+  submittedAt: string;
+  nextSteps: string[];
 }
 
 export interface CustomerGoogleTokenVerifier {
@@ -629,6 +656,248 @@ export class CustomerAuthAndOnboardingService {
       );
       return res.rows.map(mapApplicationRow);
     });
+  }
+
+  /**
+   * Narrowly scoped, customer-authorized self-service provisioning request submission.
+   *
+   * Security & Governance guarantees:
+   * - Requires verified Central IAM customer ownership (never grants platform super_admin).
+   * - Enforces idempotency via customer-scoped idempotencyKey + SHA-256 request hash.
+   * - Validates selected commercial plan strictly against the authoritative active PUBLISHED catalog.
+   * - Persists a durable provisioning request queued for mandatory human-in-the-loop Platform Admin
+   *   approval before any standalone GCP infrastructure or tenant provisioning executes.
+   */
+  async submitCustomerProvisioningRequest(
+    customerId: string,
+    customerEmail: string,
+    input: {
+      applicationId?: string;
+      idempotencyKey: string;
+      institutionName: string;
+      institutionSlug?: string;
+      schoolType?: string;
+      country?: string;
+      stateProvince?: string | null;
+      city?: string | null;
+      officialEmail: string;
+      officialPhone?: string | null;
+      representativeName: string;
+      representativeEmail: string;
+      representativeRole?: string;
+      applicationFamily?: 'app_curriculum_flow' | 'app_curriculum_server';
+      selectedSuites?: CanonicalFeatureSuiteId[];
+      selectedFeatures?: CanonicalFeatureOrFoundationId[];
+      selectedChildCapabilities?: CampusLogisticsCapabilityId[];
+      architecturePreferences?: Record<string, unknown>;
+      commercialSelection?: {
+        commercialModel?: string;
+        planServiceId?: string | null;
+        priceBookVersionId?: string | null;
+        priceBookVersionCode?: string | null;
+        currency?: string;
+      };
+      draftPayload?: Record<string, unknown>;
+    },
+    activeCatalog: PublishedCatalogSnapshotForOnboarding
+  ): Promise<CustomerProvisioningSubmissionResult> {
+    const cleanIdempotencyKey = String(input.idempotencyKey || '').trim();
+    if (cleanIdempotencyKey.length < 8 || cleanIdempotencyKey.length > 128) {
+      throw new CustomerOnboardingError(
+        'IDEMPOTENCY_KEY_REQUIRED',
+        'A valid Idempotency-Key (8–128 characters) is required to submit a school provisioning request.',
+        400
+      );
+    }
+
+    const requestedPlanId = String(input.commercialSelection?.planServiceId || '').trim() || null;
+    const requestedVersionCode = String(input.commercialSelection?.priceBookVersionCode || '').trim() || null;
+    let commercialCatalogStatus: CustomerProvisioningSubmissionResult['commercialCatalogStatus'];
+    let validatedPlanServiceId: string | null = null;
+    let validatedPriceBookVersionCode: string | null = null;
+
+    if (activeCatalog.available && activeCatalog.versionCode) {
+      if (requestedVersionCode && requestedVersionCode !== activeCatalog.versionCode) {
+        throw new CustomerOnboardingError(
+          'STALE_PRICE_BOOK_VERSION',
+          `Selected price book version '${requestedVersionCode}' is no longer active. Reconfirm against active published catalog '${activeCatalog.versionCode}'.`,
+          409,
+          { activeVersionCode: activeCatalog.versionCode }
+        );
+      }
+      if (requestedPlanId) {
+        const matchedPlan = activeCatalog.publicPlans.find(p => p.serviceId === requestedPlanId);
+        if (!matchedPlan) {
+          throw new CustomerOnboardingError(
+            'INVALID_COMMERCIAL_PLAN',
+            `Selected plan '${requestedPlanId}' is not available in the active published catalog (${activeCatalog.versionCode}).`,
+            422,
+            { activeVersionCode: activeCatalog.versionCode }
+          );
+        }
+        validatedPlanServiceId = matchedPlan.serviceId;
+      } else if (activeCatalog.publicPlans.length > 0) {
+        throw new CustomerOnboardingError(
+          'COMMERCIAL_PLAN_REQUIRED',
+          'Select an available plan from the active published commercial catalog before submitting.',
+          400
+        );
+      }
+      validatedPriceBookVersionCode = activeCatalog.versionCode;
+      commercialCatalogStatus = 'validated_against_published_catalog';
+    } else {
+      // Unpublished catalog: never fabricate prices or claim a plan is commercially active
+      commercialCatalogStatus = 'quotation_requested_unpublished_catalog';
+      validatedPlanServiceId = null;
+      validatedPriceBookVersionCode = null;
+    }
+
+    const canonicalRequestDigest = createHash('sha256')
+      .update(
+        JSON.stringify({
+          institutionName: input.institutionName.trim().toLowerCase(),
+          officialEmail: normalizeEmail(input.officialEmail || ''),
+          representativeEmail: normalizeEmail(input.representativeEmail || ''),
+          applicationFamily: input.applicationFamily ?? 'app_curriculum_flow',
+          selectedFeatures: [...(input.selectedFeatures ?? ['school_administration'])].sort(),
+          validatedPlanServiceId,
+          commercialModel: input.commercialSelection?.commercialModel || 'annual'
+        })
+      )
+      .digest('hex');
+
+    // Check idempotency against previously submitted applications owned by this customer
+    const existingApps = await this.listOnboardingApplicationsForCustomer(customerId);
+    const matchingIdempotent = existingApps.find(
+      app => app.draftPayload && app.draftPayload.submissionIdempotencyKey === cleanIdempotencyKey
+    );
+    if (matchingIdempotent) {
+      const priorHash = String(matchingIdempotent.draftPayload.submissionRequestHash || '');
+      if (priorHash && priorHash !== canonicalRequestDigest) {
+        throw new CustomerOnboardingError(
+          'IDEMPOTENCY_CONFLICT',
+          'This Idempotency-Key was already used for a different school registration request.',
+          409
+        );
+      }
+      return {
+        application: matchingIdempotent,
+        requestReference: String(
+          matchingIdempotent.draftPayload.requestReference || `CS-REQ-${matchingIdempotent.id.slice(0, 8).toUpperCase()}`
+        ),
+        idempotencyKey: cleanIdempotencyKey,
+        idempotentReplay: true,
+        governanceStatus: 'awaiting_platform_admin_approval',
+        humanApprovalRequired: true,
+        autonomousInfrastructureProvisioningAllowed: false,
+        commercialCatalogStatus:
+          (matchingIdempotent.draftPayload.commercialCatalogStatus as CustomerProvisioningSubmissionResult['commercialCatalogStatus']) ||
+          commercialCatalogStatus,
+        validatedPlanServiceId:
+          typeof matchingIdempotent.draftPayload.validatedPlanServiceId === 'string'
+            ? matchingIdempotent.draftPayload.validatedPlanServiceId
+            : null,
+        validatedPriceBookVersionCode:
+          typeof matchingIdempotent.draftPayload.validatedPriceBookVersionCode === 'string'
+            ? matchingIdempotent.draftPayload.validatedPriceBookVersionCode
+            : null,
+        submittedAt: String(matchingIdempotent.draftPayload.submittedAt || matchingIdempotent.updatedAt),
+        nextSteps: [
+          'Your school registration request is durably recorded and queued for Platform Governance review.',
+          'Standalone infrastructure and tenant provisioning require authorized Platform Administrator approval.',
+          'Once approved and provisioned, your designated first school administrator will receive an activation link.'
+        ]
+      };
+    }
+
+    const submittedAt = new Date(this.nowFn()).toISOString();
+    const saved = await this.saveOnboardingApplication(customerId, {
+      applicationId: input.applicationId,
+      institutionName: input.institutionName,
+      institutionSlug: input.institutionSlug,
+      schoolType: input.schoolType,
+      country: input.country,
+      stateProvince: input.stateProvince,
+      city: input.city,
+      officialEmail: input.officialEmail,
+      officialPhone: input.officialPhone,
+      representativeName: input.representativeName,
+      representativeEmail: input.representativeEmail,
+      representativeRole: input.representativeRole,
+      applicationFamily: input.applicationFamily,
+      selectedSuites: input.selectedSuites,
+      selectedFeatures: input.selectedFeatures,
+      selectedChildCapabilities: input.selectedChildCapabilities,
+      architecturePreferences: {
+        ...(input.architecturePreferences ?? {}),
+        humanApprovalRequired: true,
+        autonomousInfrastructureProvisioningAllowed: false
+      },
+      currentStep: 5,
+      draftPayload: {
+        ...(input.draftPayload ?? {}),
+        submittedAt,
+        submittedByCustomerId: customerId,
+        submittedByCustomerEmail: customerEmail,
+        submissionIdempotencyKey: cleanIdempotencyKey,
+        submissionRequestHash: canonicalRequestDigest,
+        governanceStatus: 'awaiting_platform_admin_approval',
+        humanApprovalRequired: true,
+        autonomousInfrastructureProvisioningAllowed: false,
+        commercialCatalogStatus,
+        validatedPlanServiceId,
+        validatedPriceBookVersionCode,
+        commercialModel: input.commercialSelection?.commercialModel || 'annual'
+      }
+    });
+
+    const requestReference = `CS-REQ-${saved.id.slice(0, 8).toUpperCase()}`;
+    const updated = await this.updateActivationStatus(saved.id, 'registration_received');
+    const finalApp = await this.saveOnboardingApplication(customerId, {
+      applicationId: updated.id,
+      institutionName: updated.institutionName,
+      institutionSlug: updated.institutionSlug,
+      schoolType: updated.schoolType,
+      country: updated.country,
+      stateProvince: updated.stateProvince,
+      city: updated.city,
+      officialEmail: updated.officialEmail,
+      officialPhone: updated.officialPhone,
+      representativeName: updated.representativeName,
+      representativeEmail: updated.representativeEmail,
+      representativeRole: updated.representativeRole,
+      applicationFamily: updated.applicationFamily === 'app_curriculum_server' ? 'app_curriculum_server' : 'app_curriculum_flow',
+      selectedSuites: updated.selectedSuites as CanonicalFeatureSuiteId[],
+      selectedFeatures: updated.selectedFeatures as CanonicalFeatureOrFoundationId[],
+      selectedChildCapabilities: updated.selectedChildCapabilities as CampusLogisticsCapabilityId[],
+      architecturePreferences: updated.architecturePreferences,
+      currentStep: 5,
+      draftPayload: {
+        ...updated.draftPayload,
+        requestReference
+      }
+    });
+
+    return {
+      application: finalApp,
+      requestReference,
+      idempotencyKey: cleanIdempotencyKey,
+      idempotentReplay: false,
+      governanceStatus: 'awaiting_platform_admin_approval',
+      humanApprovalRequired: true,
+      autonomousInfrastructureProvisioningAllowed: false,
+      commercialCatalogStatus,
+      validatedPlanServiceId,
+      validatedPriceBookVersionCode,
+      submittedAt,
+      nextSteps: [
+        commercialCatalogStatus === 'quotation_requested_unpublished_catalog'
+          ? 'Commercial quotation requested: Finance approval and price-book publication are pending before billing activation.'
+          : `Commercial selection validated against active published catalog ${validatedPriceBookVersionCode}.`,
+        'Your school registration request is durably recorded and queued for mandatory Platform Administrator human approval.',
+        'Once approved and provisioned, your first school administrator will receive an activation link to sign in and take possession.'
+      ]
+    };
   }
 
   /**

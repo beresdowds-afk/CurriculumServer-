@@ -20,7 +20,13 @@ import type {
   CfipreReadinessStatus
 } from '../../packages/shared-types/src/cfipre';
 import type { CanonicalCentralServiceId } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import type {
+  SchoolSilConfiguration,
+  SilReadinessAssessment
+} from '../../packages/shared-types/src/schoolIntelligenceLayer';
+import type { AiGatewayHealthStatus } from '../../packages/shared-types/src/aiGatewayContracts';
 import type { IIAPEAssessmentRequest, InstanceArchitectureProfile } from '../../src/types/iiapEngine';
+import { evaluateSilReadiness } from '../sil/silReadinessVerifier';
 import {
   CANONICAL_CENTRAL_SERVICES,
   evaluateCanonicalFeatureEvidenceReadiness,
@@ -50,6 +56,25 @@ export interface CfipreReadinessEvaluationOptions {
   readonly missingApiCapabilities?: readonly string[];
   readonly unavailableSharedServices?: readonly CanonicalCentralServiceId[];
   readonly optionalFeatureIds?: readonly string[];
+  /**
+   * Optional School Intelligence Layer (SIL) readiness context evaluated by CFIPRE.
+   * When supplied, CFIPRE runs all 15 mandatory SIL readiness checks and prevents
+   * overall READY status whenever mandatory SIL requirements fail.
+   */
+  readonly silContext?: {
+    readonly tenantId: string;
+    readonly schoolId: string;
+    readonly applicationInstanceId: string;
+    readonly silConfig: SchoolSilConfiguration | null | undefined;
+    readonly aiGatewayHealth?: Pick<
+      AiGatewayHealthStatus,
+      'status' | 'gatewayReady' | 'providerId' | 'authMode' | 'defaultModels'
+    > | null;
+    readonly backendDependenciesRegistered?: boolean;
+    readonly allowDegradedByPolicy?: boolean;
+    readonly correlationId?: string;
+    readonly env?: NodeJS.ProcessEnv;
+  };
 }
 
 const DEFAULT_MAX_EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -694,6 +719,80 @@ export async function evaluateCfipreReadiness(
     }
   }
 
+  // Mandatory School Intelligence Layer (SIL) CFIPRE Readiness Gate
+  let silReadiness: SilReadinessAssessment | undefined;
+  if (options.silContext) {
+    silReadiness = evaluateSilReadiness({
+      tenantId: options.silContext.tenantId,
+      schoolId: options.silContext.schoolId,
+      applicationInstanceId: options.silContext.applicationInstanceId,
+      silConfig: options.silContext.silConfig,
+      aiGatewayHealth: options.silContext.aiGatewayHealth,
+      backendDependenciesRegistered: options.silContext.backendDependenciesRegistered,
+      allowDegradedByPolicy: options.silContext.allowDegradedByPolicy,
+      correlationId: options.silContext.correlationId ?? assessmentId,
+      nowIso: evaluatedAt,
+      env: options.silContext.env
+    });
+
+    const silHash = sha256Hex(
+      `sil:${silReadiness.tenantId}:${silReadiness.status}:${silReadiness.failedChecks.map(c => c.checkId).join(',')}`
+    );
+    evidence.push({
+      evidenceId: 'school_intelligence_layer:readiness',
+      featureId: 'school_intelligence_layer',
+      dimension: 'school_intelligence_layer',
+      passed: silReadiness.acceptedByPolicy,
+      verifiedAt: silReadiness.verifiedAt,
+      expiresAt: new Date(nowMs + maxAgeMs).toISOString(),
+      fresh: true,
+      sha256: silHash,
+      summary: silReadiness.passed
+        ? `SIL readiness verified (${silReadiness.status}) with all 15 mandatory checks passing.`
+        : `SIL readiness status '${silReadiness.status}' (${silReadiness.failedChecks.length} failed check(s), ${silReadiness.warningChecks.length} warning(s)).`
+    });
+    evidenceHashes['school_intelligence_layer:readiness'] = silHash;
+
+    if (!silReadiness.acceptedByPolicy) {
+      for (const failed of silReadiness.failedChecks) {
+        const mappedCode: CfipreReadinessBlocker['code'] =
+          failed.checkId === 'sil_config_exists'
+            ? 'SIL_NOT_CONFIGURED'
+            : failed.checkId === 'tenant_id_match' || failed.checkId === 'school_identity_associated'
+              ? 'SIL_TENANT_MISMATCH'
+              : failed.checkId === 'entitlement_valid' || failed.checkId === 'usage_quota_present'
+                ? 'SIL_ENTITLEMENT_INVALID'
+                : failed.checkId === 'ai_gateway_configured'
+                  ? 'SIL_AI_GATEWAY_UNAVAILABLE'
+                  : 'SIL_INVALID_CONFIG';
+        blockers.push({
+          blockerId: `blk_${randomUUID().slice(0, 8)}`,
+          code: mappedCode,
+          severity: 'blocking',
+          featureId: 'school_intelligence_layer',
+          dimension: 'school_intelligence_layer',
+          message: `SIL readiness check '${failed.checkId}' failed: ${failed.detail}`,
+          remediation:
+            failed.remediation ??
+            'Resolve mandatory School Intelligence Layer configuration and re-run CFIPRE readiness verification.'
+        });
+      }
+      if (silReadiness.failedChecks.length === 0 && silReadiness.status !== 'READY') {
+        blockers.push({
+          blockerId: `blk_${randomUUID().slice(0, 8)}`,
+          code: 'SIL_AI_GATEWAY_UNAVAILABLE',
+          severity: 'blocking',
+          featureId: 'school_intelligence_layer',
+          dimension: 'school_intelligence_layer',
+          message: `SIL readiness is '${silReadiness.status}' and current provisioning policy requires READY.`,
+          remediation:
+            silReadiness.remediationInstructions.join(' ') ||
+            'Restore required SIL dependencies and re-run CFIPRE verification.'
+        });
+      }
+    }
+  }
+
   const readyFeatures: CfipreCanonicalId[] = composition.resolvedFeatures.filter(
     f => !blockedFeatureSet.has(f) && !optionalBlockedSet.has(f)
   );
@@ -731,7 +830,8 @@ export async function evaluateCfipreReadiness(
     evidence,
     evidenceHashes,
     blockers,
-    sharedServiceStatuses
+    sharedServiceStatuses,
+    ...(silReadiness ? { silReadiness } : {})
   };
 }
 

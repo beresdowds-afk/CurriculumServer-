@@ -144,9 +144,14 @@ export const PERMISSIONS = {
   remedialAssignmentsComplete: 'remedial.assignments.complete',
   remedialOverrideExecute: 'remedial.override.execute',
 
-  // 2. AI Curriculum Advisor & Platform Admin
+  // 2. AI Curriculum Advisor, School Intelligence Layer (SIL) & Platform Admin
   aiSchoolConfigManage: 'ai.school_config.manage',
   aiPlatformAdminManage: 'ai.platform.manage',
+  silUse: 'sil.use',
+  silConfigRead: 'sil.config.read',
+  silConfigManage: 'sil.config.manage',
+  silReadinessRead: 'sil.readiness.read',
+  silAuditRead: 'sil.audit.read',
 
   // 3. Secure CBT Lockdown
   cbtExamsRead: 'cbt.exams.read',

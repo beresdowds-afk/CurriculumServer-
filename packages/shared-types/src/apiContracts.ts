@@ -3,6 +3,8 @@
  * Standard API contracts, Request/Response payloads, Error schemas, and Role contexts.
  */
 
+import type { SilBlueprintSection } from './schoolIntelligenceLayer';
+
 export type ApiErrorCode =
   | 'UNAUTHENTICATED'
   | 'UNAUTHORIZED'
@@ -139,6 +141,8 @@ export interface ApplicationBuilderConfigurationV1 {
     loginPolicy: 'standard' | 'mfa_privileged' | 'mfa_all';
     allowedRedirectUris?: string[];
   };
+  /** Mandatory School Intelligence Layer (SIL) blueprint component provisioned for every school. */
+  schoolIntelligenceLayer?: SilBlueprintSection;
   /** Standardized canonical architecture composition fields (F0-F15, 5 suites, 10 central services). */
   compositionModel?:
     | 'application_only'
@@ -186,6 +190,8 @@ export interface SchoolProvisioningRequest {
     logoUrl?: string;
     primaryBrandColor?: string;
     accentBrandColor?: string;
+    /** Optional school-selected display name for the mandatory School Intelligence Layer (SIL). */
+    preferredSilDisplayName?: string;
   };
   configuration: {
     timeZone: string;
@@ -767,6 +773,25 @@ export interface SchoolInstitutionalIdentity extends SchoolDetailsResponse {
   operationalPolicies: Record<string, unknown>;
   institutionalStatus: SchoolInstitutionalStatus;
   activatedAt: string | null;
+  authenticatedUser?: {
+    id: string;
+    email: string;
+    sessionId: string;
+    tenantId: string;
+    applicationInstanceId: string | null;
+    roles: string[];
+    permissions: string[];
+  };
+}
+
+export interface SchoolActivationPreviewResponse {
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string | null;
+  schoolName: string;
+  administratorName: string;
+  administratorEmail: string;
+  expiresAt: string;
 }
 
 export interface UpdateSchoolProfileRequest {

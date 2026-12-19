@@ -8,6 +8,7 @@ import {
   validateApplicationInstanceConfiguration,
   type ApplicationInstanceConfiguration
 } from '../src/data/applicationInstanceConfiguration';
+import { buildDefaultSilDisplayName, validateSilDisplayName } from './sil/silNamingAndProfiles';
 
 const scryptAsync = promisify(scrypt);
 
@@ -98,6 +99,15 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
   }
   const featureValidation = validateProvisionableFeatures(applicationId, request.enabledFeatures);
   if (!featureValidation.valid) throw new Error(featureValidation.errors.join(' '));
+  let preferredSilDisplayName: string | undefined;
+  if (request.school.preferredSilDisplayName !== undefined && request.school.preferredSilDisplayName.trim() !== '') {
+    const silNameValidation = validateSilDisplayName(request.school.preferredSilDisplayName);
+    if (!silNameValidation.valid) {
+      throw new Error(silNameValidation.errors.join(' '));
+    }
+    preferredSilDisplayName = silNameValidation.normalizedName;
+  }
+  const defaultSilName = preferredSilDisplayName ?? buildDefaultSilDisplayName(request.school.displayName || request.school.name);
   let applicationConfiguration: ApplicationInstanceConfiguration;
   try {
     applicationConfiguration = buildApplicationInstanceConfiguration({
@@ -107,7 +117,15 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
       enabledCapabilities: request.enabledFeatures,
       centralServiceDependencies: request.applicationConfiguration?.centralServiceDependencies,
       deploymentArchitecture: request.architecture,
-      featureConfigurations: request.applicationConfiguration?.featureConfigurations
+      featureConfigurations: request.applicationConfiguration?.featureConfigurations,
+      schoolName: request.school.displayName || request.school.name,
+      schoolIntelligenceLayer: {
+        ...(request.applicationConfiguration?.schoolIntelligenceLayer ?? {}),
+        defaultDisplayName:
+          preferredSilDisplayName ??
+          request.applicationConfiguration?.schoolIntelligenceLayer?.defaultDisplayName ??
+          defaultSilName
+      }
     });
     if (request.applicationConfiguration) {
       const supplied = request.applicationConfiguration;
@@ -131,7 +149,15 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
         centralServiceDependencies: supplied.centralServiceDependencies,
         configurationVersion: supplied.configurationVersion,
         deploymentArchitecture: request.architecture,
-        featureConfigurations: supplied.featureConfigurations
+        featureConfigurations: supplied.featureConfigurations,
+        schoolName: request.school.displayName || request.school.name,
+        schoolIntelligenceLayer: {
+          ...(supplied.schoolIntelligenceLayer ?? {}),
+          defaultDisplayName:
+            preferredSilDisplayName ??
+            supplied.schoolIntelligenceLayer?.defaultDisplayName ??
+            defaultSilName
+        }
       });
     }
   } catch (error) {

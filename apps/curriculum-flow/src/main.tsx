@@ -9,6 +9,7 @@ import {
   setActiveApplication,
   type SchoolInstanceOriginApp
 } from '../../../src/services/domainRouter';
+import type { SchoolInstitutionalIdentity } from '../../../packages/shared-types/src/apiContracts';
 import { InstanceHomepageContainer } from '../../../src/components/InstanceHomepageContainer';
 import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
 import CurriculumFlowApp from './App';
@@ -23,6 +24,8 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
   const activationToken = query?.get('school_activation') || undefined;
   const invitationToken = query?.get('member_invitation') || query?.get('invitation') || undefined;
   const schoolAdminMode = query?.get('school_admin');
+  const applicationInstanceIdParam =
+    query?.get('applicationInstanceId') || query?.get('instance') || '';
   const isOidcCallback =
     query?.get('oidc_callback') === '1' || (Boolean(query?.get('code')) && Boolean(query?.get('state')));
 
@@ -33,6 +36,11 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
   const [instanceOriginApp, setInstanceOriginApp] = useState<SchoolInstanceOriginApp | null>(() =>
     getValidatedInstanceReturnOrigin()
   );
+  const [accessFlowActive, setAccessFlowActive] = useState<boolean>(() =>
+    Boolean(activationToken || invitationToken || schoolAdminMode === 'login' || isOidcCallback)
+  );
+  const [handoffAuthenticatedSchool, setHandoffAuthenticatedSchool] =
+    useState<SchoolInstitutionalIdentity | null>(null);
 
   useEffect(() => {
     const syncMode = () => {
@@ -65,12 +73,30 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
     };
   }, []);
 
-  if (activationToken || invitationToken || schoolAdminMode === 'login' || isOidcCallback) {
+  if (accessFlowActive) {
     return (
       <SchoolAdminAccessPage
         activationToken={activationToken}
         invitationToken={invitationToken}
         initialTenantId={query?.get('tenant') || ''}
+        applicationInstanceId={applicationInstanceIdParam}
+        onOpenWorkspace={(authenticatedSchool) => {
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('school_activation');
+            url.searchParams.delete('member_invitation');
+            url.searchParams.delete('invitation');
+            url.searchParams.delete('school_admin');
+            url.searchParams.delete('tenant');
+            url.searchParams.delete('applicationInstanceId');
+            url.searchParams.delete('oidc_callback');
+            url.hash = '#/command_center';
+            window.history.replaceState({}, '', url.toString());
+          }
+          setHandoffAuthenticatedSchool(authenticatedSchool);
+          setMode('curriculum_flow');
+          setAccessFlowActive(false);
+        }}
       />
     );
   }
@@ -88,7 +114,7 @@ const CurriculumFlowStandaloneRoot: React.FC = () => {
     );
   }
 
-  return <CurriculumFlowApp />;
+  return <CurriculumFlowApp initialAuthenticatedSchool={handoffAuthenticatedSchool} />;
 };
 
 const rootEl = document.getElementById('root');

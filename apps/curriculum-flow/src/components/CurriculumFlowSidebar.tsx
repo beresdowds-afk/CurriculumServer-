@@ -50,6 +50,7 @@ export type FlowNavTab =
   | 'logistics_suite'
   | 'messaging_gateway'
   | 'ai_curriculum_advisor'
+  | 'school_intelligence'
   | 'parent_ward_security'
   | 'feature_governance'
   | 'landing_page_manager'
@@ -125,6 +126,27 @@ export const CurriculumFlowSidebar: React.FC<CurriculumFlowSidebarProps> = ({
 
       {/* Role-Aware Navigation Items */}
       <div className="flex-1 overflow-y-auto p-3 space-y-5">
+        {/* School Intelligence Layer (SIL) — Mandatory for Every School Role */}
+        <div className="space-y-1">
+          {!isCollapsed && (
+            <div className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              School Intelligence
+            </div>
+          )}
+          <button
+            onClick={() => onSelectTab('school_intelligence')}
+            title={isCollapsed ? 'School Intelligence (SIL)' : undefined}
+            className={`w-full flex items-center ${isCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold transition-all ${
+              activeTab === 'school_intelligence'
+                ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            {!isCollapsed && <span>School Intelligence (SIL)</span>}
+          </button>
+        </div>
+
         {/* Leadership & Administration */}
         {isLeadership && (
           <div className="space-y-1">

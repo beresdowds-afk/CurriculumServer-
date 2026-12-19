@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type {
   MemberInvitationPreviewResponse,
+  SchoolActivationPreviewResponse,
   SchoolInstitutionalIdentity,
   SchoolMfaChallengeResponse
 } from '../../packages/shared-types/src/apiContracts';
@@ -13,6 +14,7 @@ interface SchoolAdminAccessPageProps {
   invitationToken?: string;
   initialTenantId?: string;
   applicationInstanceId?: string;
+  onOpenWorkspace?: (school: SchoolInstitutionalIdentity) => void;
 }
 
 const OIDC_TENANT_STORAGE_KEY = 'cf_oidc_pending_tenant';
@@ -22,10 +24,15 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   activationToken,
   invitationToken,
   initialTenantId = '',
-  applicationInstanceId = ''
+  applicationInstanceId = '',
+  onOpenWorkspace
 }) => {
   const [tenantId, setTenantId] = useState(initialTenantId);
+  const [resolvedApplicationInstanceId, setResolvedApplicationInstanceId] = useState(applicationInstanceId);
   const [siratPortalConfig, setSiratPortalConfig] = useState<PublicSchoolAuthPortalConfig | null>(null);
+  const [activationPreview, setActivationPreview] = useState<SchoolActivationPreviewResponse | null>(null);
+  const [activationPreviewLoading, setActivationPreviewLoading] = useState(Boolean(activationToken));
+  const [activationPreviewError, setActivationPreviewError] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -52,12 +59,21 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
   }, [otpCooldown]);
 
   useEffect(() => {
-    if (!initialTenantId || !applicationInstanceId) return;
+    if (!tenantId || !resolvedApplicationInstanceId) return;
+    if (activationToken && activationPreviewError) return;
+    let active = true;
     unifiedApiClient
-      .getPublicSchoolAuthConfig(initialTenantId, applicationInstanceId)
-      .then(cfg => setSiratPortalConfig(cfg))
-      .catch(() => setSiratPortalConfig(null));
-  }, [initialTenantId, applicationInstanceId]);
+      .getPublicSchoolAuthConfig(tenantId, resolvedApplicationInstanceId)
+      .then(cfg => {
+        if (active) setSiratPortalConfig(cfg);
+      })
+      .catch(() => {
+        if (active) setSiratPortalConfig(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tenantId, resolvedApplicationInstanceId, activationToken, activationPreviewError]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -65,6 +81,27 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
       const cleanUrl = new URL(window.location.href);
       cleanUrl.searchParams.delete('school_activation');
       window.history.replaceState({}, '', cleanUrl);
+      setActivationPreviewLoading(true);
+      setActivationPreviewError('');
+      unifiedApiClient
+        .previewSchoolActivation(activationToken)
+        .then(preview => {
+          setActivationPreview(preview);
+          setTenantId(preview.tenantId);
+          setEmail(preview.administratorEmail);
+          if (preview.applicationInstanceId) {
+            setResolvedApplicationInstanceId(preview.applicationInstanceId);
+          }
+        })
+        .catch((requestError) => {
+          setActivationPreview(null);
+          const msg =
+            (requestError as { error?: string })?.error ||
+            'Activation link is invalid, expired, or has already been used.';
+          setActivationPreviewError(msg);
+          setError(msg);
+        })
+        .finally(() => setActivationPreviewLoading(false));
     }
     if (invitationToken) {
       const cleanUrl = new URL(window.location.href);
@@ -154,6 +191,9 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
     try {
       const result = await unifiedApiClient.activateSchoolAdministrator(activationToken || '', password);
       setTenantId(result.tenantId);
+      if (result.applicationInstanceId) {
+        setResolvedApplicationInstanceId(result.applicationInstanceId);
+      }
       setActivationComplete(true);
       setPassword('');
       setConfirmPassword('');
@@ -200,7 +240,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
         tenantId,
         email,
         password,
-        applicationInstanceId || undefined
+        resolvedApplicationInstanceId || undefined
       );
       if ('mfaRequired' in response && response.mfaRequired) {
         setMfaChallenge(response);
@@ -348,7 +388,7 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
 
   const fieldClass = 'w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white outline-none focus:border-purple-400';
 
-  if (siratPortalConfig && !school) {
+  if (siratPortalConfig && !school && !activationPreviewError) {
     return (
       <SchoolAuthPortal
         config={siratPortalConfig}
@@ -395,8 +435,13 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (onOpenWorkspace) {
+                    onOpenWorkspace(school);
+                    return;
+                  }
                   const url = new URL(window.location.href);
                   url.searchParams.delete('school_admin');
+                  url.searchParams.delete('school_activation');
                   url.hash = '#/command_center';
                   window.location.href = url.toString();
                 }}
@@ -417,17 +462,41 @@ export const SchoolAdminAccessPage: React.FC<SchoolAdminAccessPageProps> = ({
         ) : activationToken && !activationComplete ? (
           <>
             <h1 className="mt-2 text-2xl font-bold">Activate administrator account</h1>
-            <p className="mt-2 text-sm text-slate-400">Create a password to verify this invitation and activate your school membership.</p>
-            <form onSubmit={activate} className="mt-6 space-y-4">
-              <label className="block text-sm text-slate-300">New password
-                <input className={fieldClass + ' mt-1.5'} type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} />
-              </label>
-              <label className="block text-sm text-slate-300">Confirm password
-                <input className={fieldClass + ' mt-1.5'} type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} />
-              </label>
-              {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-              <button disabled={loading} className="w-full rounded-lg bg-purple-600 px-4 py-3 font-semibold disabled:opacity-60">{loading ? 'Activating…' : 'Activate school administrator account'}</button>
-            </form>
+            {activationPreviewLoading ? (
+              <p className="mt-3 text-sm text-slate-400">Verifying school activation token and loading institutional security portal…</p>
+            ) : activationPreviewError ? (
+              <div className="mt-4 space-y-4">
+                <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 text-sm text-rose-200">
+                  {activationPreviewError}
+                </p>
+                <p className="text-xs text-slate-400">
+                  Request a fresh activation link from your Curriculum Server Platform Administrator if your previous invitation expired or was already consumed.
+                </p>
+              </div>
+            ) : (
+              <>
+                {activationPreview && (
+                  <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-sm space-y-1">
+                    <div className="font-semibold text-white">{activationPreview.schoolName}</div>
+                    <div className="text-slate-300">
+                      {activationPreview.administratorName} · {activationPreview.administratorEmail}
+                    </div>
+                    <div className="text-xs text-purple-300 font-mono">Tenant ID: {activationPreview.tenantId}</div>
+                  </div>
+                )}
+                <p className="mt-2 text-sm text-slate-400">Create a password to verify this invitation and activate your school membership.</p>
+                <form onSubmit={activate} className="mt-6 space-y-4">
+                  <label className="block text-sm text-slate-300">New password
+                    <input className={fieldClass + ' mt-1.5'} type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} />
+                  </label>
+                  <label className="block text-sm text-slate-300">Confirm password
+                    <input className={fieldClass + ' mt-1.5'} type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} />
+                  </label>
+                  {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+                  <button disabled={loading} className="w-full rounded-lg bg-purple-600 px-4 py-3 font-semibold disabled:opacity-60">{loading ? 'Activating…' : 'Activate school administrator account'}</button>
+                </form>
+              </>
+            )}
           </>
         ) : invitationToken && !activationComplete ? (
           <>

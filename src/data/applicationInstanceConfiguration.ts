@@ -17,6 +17,12 @@ import {
 } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
 import type { ApplicationBuilderConfigurationV1 } from '../../packages/shared-types/src/apiContracts';
 import {
+  SIL_CONFIG_VERSION,
+  SIL_TEMPLATE_ID,
+  SUPPORTED_SIL_CONFIG_VERSIONS,
+  type SilBlueprintSection
+} from '../../packages/shared-types/src/schoolIntelligenceLayer';
+import {
   CANONICAL_CENTRAL_SERVICE_IDS,
   CENTRAL_SHARED_SERVICE_IDS
 } from '../../packages/shared-types/src/sharedServiceContracts';
@@ -302,6 +308,8 @@ export interface ApplicationConfigurationInput {
   deploymentArchitecture: DeploymentArchitecture;
   featureConfigurations?: ApplicationBuilderConfigurationV1['featureConfigurations'];
   authenticationFoundation?: ApplicationBuilderConfigurationV1['authenticationFoundation'];
+  schoolIntelligenceLayer?: Partial<SilBlueprintSection>;
+  schoolName?: string;
 }
 
 export function validateApplicationInstanceConfiguration(
@@ -538,6 +546,31 @@ export function validateApplicationInstanceConfiguration(
       errors.push(...siratValidation.errors);
     }
   }
+  if (config.schoolIntelligenceLayer !== undefined) {
+    const sil = config.schoolIntelligenceLayer;
+    if (
+      sil.templateId !== SIL_TEMPLATE_ID ||
+      sil.mandatory !== true ||
+      sil.enabled !== true
+    ) {
+      errors.push('School Intelligence Layer (SIL) must be included and enabled as a mandatory blueprint foundation.');
+    }
+    if (sil.aiGatewayServiceId !== 'central_ai_gateway') {
+      errors.push("School Intelligence Layer (SIL) must bind to the centrally managed 'central_ai_gateway'.");
+    }
+    if (!(SUPPORTED_SIL_CONFIG_VERSIONS as readonly string[]).includes(sil.configVersion)) {
+      errors.push(`Unsupported School Intelligence Layer configuration version '${String(sil.configVersion)}'.`);
+    }
+    if (!sil.defaultDisplayName || sil.defaultDisplayName.trim().length < 3 || sil.defaultDisplayName.trim().length > 60) {
+      errors.push('School Intelligence Layer default display name must be between 3 and 60 characters.');
+    }
+    if (!Array.isArray(sil.configuredRoleProfiles) || sil.configuredRoleProfiles.length === 0) {
+      errors.push('School Intelligence Layer blueprint must include role intelligence profiles.');
+    }
+    if (sil.auditEnabled !== true) {
+      errors.push('School Intelligence Layer audit configuration must be active.');
+    }
+  }
   return { valid: errors.length === 0, errors: [...new Set(errors)] };
 }
 
@@ -574,7 +607,8 @@ export function buildApplicationInstanceConfiguration(
         'capabilities_production_ready',
         'capability_dependencies_satisfied',
         'architecture_provisionable',
-        'sirat_authentication_foundation_included'
+        'sirat_authentication_foundation_included',
+        'school_intelligence_layer_foundation_included'
       ]
     },
     authenticationFoundation: input.authenticationFoundation ?? {
@@ -584,6 +618,65 @@ export function buildApplicationInstanceConfiguration(
       enabledMethods: ['email_password', 'google_sso', 'phone_otp', 'email_otp'],
       registrationPolicy: 'invitation_only',
       loginPolicy: 'mfa_privileged'
+    },
+    schoolIntelligenceLayer: {
+      templateId: SIL_TEMPLATE_ID,
+      templateVersion: input.schoolIntelligenceLayer?.templateVersion ?? SIL_CONFIG_VERSION,
+      mandatory: true,
+      enabled: input.schoolIntelligenceLayer?.enabled ?? true,
+      defaultDisplayName:
+        input.schoolIntelligenceLayer?.defaultDisplayName?.trim() ||
+        (input.schoolName?.trim()
+          ? `${input.schoolName.trim().slice(0, 44)} Intelligence`
+          : 'School Intelligence'),
+      configVersion: input.schoolIntelligenceLayer?.configVersion ?? SIL_CONFIG_VERSION,
+      aiGatewayServiceId: input.schoolIntelligenceLayer?.aiGatewayServiceId ?? 'central_ai_gateway',
+      modelConfigRef: input.schoolIntelligenceLayer?.modelConfigRef ?? {
+        providerId: 'GOOGLE_GEMINI',
+        defaultModelTier: 'standard',
+        fastModelId: 'gemini-3.1-flash-lite',
+        standardModelId: 'gemini-4-hydrogen',
+        reasoningModelId: 'gemini-4-hydrogen',
+        routingAuthority: 'unified_backend_central_ai_gateway'
+      },
+      knowledgeContextScope: 'school_tenant_isolated',
+      enabledKnowledgeSources: input.schoolIntelligenceLayer?.enabledKnowledgeSources ?? [
+        'school_profile',
+        'curriculum_subjects',
+        'school_policies',
+        'timetables',
+        'approved_textbooks',
+        'academic_records',
+        'school_announcements',
+        'operational_records',
+        'financial_summaries',
+        'exam_and_cbt_bank',
+        'library_catalog',
+        'logistics_transport_boarding'
+      ],
+      configuredRoleProfiles: input.schoolIntelligenceLayer?.configuredRoleProfiles ?? [
+        'proprietor',
+        'principal',
+        'vice_principal',
+        'teacher',
+        'student',
+        'parent_guardian',
+        'bursar_finance',
+        'examination_officer',
+        'librarian',
+        'ict_administrator',
+        'logistics_boarding_transport',
+        'staff_general'
+      ],
+      permissionAuthority: 'school_rbac_production_role_permissions',
+      entitlementModel: input.schoolIntelligenceLayer?.entitlementModel ?? 'included_in_subscription',
+      quotaDefaults: input.schoolIntelligenceLayer?.quotaDefaults ?? {
+        dailyRequestLimit: 500,
+        monthlyTokenLimit: 1_500_000,
+        softCapPercent: 85,
+        maxConcurrentRequests: 10
+      },
+      auditEnabled: true
     },
     ...(input.featureConfigurations ? { featureConfigurations: input.featureConfigurations } : {})
   };

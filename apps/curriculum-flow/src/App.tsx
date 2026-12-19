@@ -32,6 +32,7 @@ import { QualityAssuranceTab } from '../../../src/components/QualityAssuranceTab
 import { UserProfilesTab } from '../../../src/components/UserProfilesTab';
 import { AdaptiveRemedialEngineWorkspace } from '../../../src/components/AdaptiveRemedialEngineWorkspace';
 import { AiCurriculumAdvisorWorkspace } from '../../../src/components/AiCurriculumAdvisorWorkspace';
+import { SchoolIntelligenceWorkspace } from '../../../src/components/SchoolIntelligenceWorkspace';
 import { SecureCbtLockdownWorkspace } from '../../../src/components/SecureCbtLockdownWorkspace';
 import { BursaryMultiSplitWorkspace } from '../../../src/components/BursaryMultiSplitWorkspace';
 import { ParentWardSecurityWorkspace } from '../../../src/components/ParentWardSecurityWorkspace';
@@ -45,9 +46,8 @@ import { LessonPlanModal } from '../../../src/components/LessonPlanModal';
 import { SchemeOfWorkModal } from '../../../src/components/SchemeOfWorkModal';
 import { SubjectDetailModal } from '../../../src/components/SubjectDetailModal';
 
-// Dev role login presets & non-Phase-A feature placeholders
-import { 
-  MOCK_USERS,
+// Operational domain defaults (authenticated user identity is strictly derived from /api/v1/schools/me)
+import {
   INITIAL_SCHOOL_KPIS,
   INITIAL_LESSON_NOTES,
   INITIAL_ASSIGNED_DELIVERIES,
@@ -60,71 +60,166 @@ import {
   INITIAL_CLASS_GROUPS
 } from '../../../src/data/schoolManagementData';
 import { INITIAL_SCHOOL_BRAND } from '../../../src/data/brandManagementData';
-import { UserProfile, SubjectCurriculum, TimetableSlot } from '../../../src/types';
+import { UserProfile, UserRole, SubjectCurriculum, TimetableSlot } from '../../../src/types';
 import { NERDC_SUBJECTS_DATABASE } from '../../../src/data/nerdcDatabase';
 import { unifiedApiClient, type AuthenticatedSessionClaims, type PlatformAdminAuthSessionResponse } from '../../../src/services/unifiedApiClient';
+import type { SchoolInstitutionalIdentity } from '../../../packages/shared-types/src/apiContracts';
 import { CurriculumFlowPublicHome } from '../../../src/components/CurriculumFlowPublicHome';
 import { SchoolRegistrationWizard } from '../../../src/components/SchoolRegistrationWizard';
+import { SchoolAdminAccessPage } from '../../../src/components/SchoolAdminAccessPage';
 import { CurriculumFlowAdminLoginGate } from './components/CurriculumFlowAdminLoginGate';
 import { CurriculumFlowOperationsConsole } from './components/CurriculumFlowOperationsConsole';
 import { Loader2 } from 'lucide-react';
 
-export const CurriculumFlowApp: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_workspace' | 'flow_admin'>('public_homepage');
+interface CurriculumFlowAppProps {
+  initialAuthenticatedSchool?: SchoolInstitutionalIdentity | null;
+}
+
+function mapServerRoleToUiRole(roles: string[] | undefined): UserRole {
+  const normalized = (roles || []).map(r => r.toLowerCase());
+  if (normalized.some(r => r.includes('proprietor') || r.includes('owner'))) return 'proprietor';
+  if (normalized.some(r => r.includes('principal') || r.includes('school_admin') || r.includes('administrator') || r.includes('super_admin'))) return 'principal';
+  if (normalized.some(r => r.includes('ict') || r.includes('system_admin'))) return 'ict_system_admin';
+  if (normalized.some(r => r.includes('bursar') || r.includes('finance'))) return 'bursar_finance';
+  if (normalized.some(r => r.includes('teacher') || r.includes('faculty'))) return 'teacher';
+  if (normalized.some(r => r.includes('parent') || r.includes('guardian'))) return 'parent';
+  if (normalized.some(r => r.includes('student'))) return 'student';
+  return 'principal';
+}
+
+function buildAuthenticatedUserProfile(school: SchoolInstitutionalIdentity): UserProfile {
+  const auth = school.authenticatedUser;
+  const email = auth?.email || 'administrator@school.local';
+  const derivedRole = mapServerRoleToUiRole(auth?.roles);
+  const displayName = email.includes('@')
+    ? email
+        .split('@')[0]
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, ch => ch.toUpperCase())
+    : email;
+  return {
+    id: auth?.id || `usr_${school.tenantId}`,
+    name: displayName,
+    title: `${school.displayName} Administrator`,
+    role: derivedRole,
+    avatar: '',
+    email,
+    assignedAdminRoles: auth?.roles || [derivedRole]
+  };
+}
+
+export const CurriculumFlowApp: React.FC<CurriculumFlowAppProps> = ({
+  initialAuthenticatedSchool = null
+}) => {
+  const [viewMode, setViewMode] = useState<'public_homepage' | 'school_workspace' | 'flow_admin'>(() =>
+    initialAuthenticatedSchool ? 'school_workspace' : 'public_homepage'
+  );
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [flowAdminSession, setFlowAdminSession] = useState<PlatformAdminAuthSessionResponse | null>(null);
   const [isCheckingFlowAuth, setIsCheckingFlowAuth] = useState(true);
   const [flowAuthErrorCode, setFlowAuthErrorCode] = useState<string | null>(null);
   const [flowAuthNotice, setFlowAuthNotice] = useState<string | null>(null);
   const [isFlowAuthBusy, setIsFlowAuthBusy] = useState(false);
-  const [currentUser, setCurrentUser] = useState<UserProfile>(MOCK_USERS[0]); // Default: Principal Dr. Mustapha
+  const [authenticatedSchool, setAuthenticatedSchool] = useState<SchoolInstitutionalIdentity | null>(
+    initialAuthenticatedSchool
+  );
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
+    initialAuthenticatedSchool ? buildAuthenticatedUserProfile(initialAuthenticatedSchool) : null
+  );
+  const [isCheckingSchoolSession, setIsCheckingSchoolSession] = useState<boolean>(
+    !initialAuthenticatedSchool
+  );
   const [activeTab, setActiveTab] = useState<FlowNavTab>('command_center');
-  const [schoolBrand, setSchoolBrand] = useState(INITIAL_SCHOOL_BRAND);
+  const [schoolBrand, setSchoolBrand] = useState(() =>
+    initialAuthenticatedSchool
+      ? {
+          ...INITIAL_SCHOOL_BRAND,
+          schoolName: initialAuthenticatedSchool.displayName,
+          motto: initialAuthenticatedSchool.motto || INITIAL_SCHOOL_BRAND.motto
+        }
+      : INITIAL_SCHOOL_BRAND
+  );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [instanceId, setInstanceId] = useState<string>('');
-  const [schoolId, setSchoolId] = useState<string>('');
+  const [instanceId, setInstanceId] = useState<string>(() => initialAuthenticatedSchool?.instance?.id || '');
+  const [schoolId, setSchoolId] = useState<string>(() => initialAuthenticatedSchool?.schoolId || '');
   const [instanceFeatures, setInstanceFeatures] = useState<InstanceFeatureRecord[]>([]);
   const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>(INITIAL_TIMETABLE_SLOTS);
   const [remedialViewMode, setRemedialViewMode] = useState<'auto' | 'evidence' | 'engine'>('auto');
   const [bursaryViewMode, setBursaryViewMode] = useState<'auto' | 'policies' | 'multi_split'>('auto');
-  const authenticatedUser: AuthenticatedSessionClaims | null = unifiedApiClient.getSchoolFlowSession();
+
+  const authenticatedUser: AuthenticatedSessionClaims | null = authenticatedSchool?.authenticatedUser
+    ? {
+        tenantId: authenticatedSchool.authenticatedUser.tenantId || authenticatedSchool.tenantId,
+        appId:
+          authenticatedSchool.instance?.id ||
+          authenticatedSchool.authenticatedUser.applicationInstanceId ||
+          '',
+        schoolName: authenticatedSchool.displayName,
+        role: currentUser?.role || 'principal',
+        email: authenticatedSchool.authenticatedUser.email,
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 8 * 60 * 60 * 1000
+      }
+    : null;
 
   const isReusableFeatureActive = (featureId: ReusableFeatureId): boolean => {
     const rec = instanceFeatures.find(f => f.featureId === featureId);
     return Boolean(rec && rec.entitled && ['enabled', 'operational', 'degraded'].includes(rec.lifecycleState));
   };
 
-  // Synchronize school configuration only from an already authenticated session.
+  const applyVerifiedSchoolSession = (profile: SchoolInstitutionalIdentity) => {
+    setAuthenticatedSchool(profile);
+    setCurrentUser(buildAuthenticatedUserProfile(profile));
+    const resolvedInstanceId = profile.instance?.id || '';
+    const resolvedSchoolId = profile.schoolId || '';
+    setInstanceId(resolvedInstanceId);
+    setSchoolId(resolvedSchoolId);
+    setSchoolBrand(prev => ({
+      ...prev,
+      schoolName: profile.displayName,
+      motto: profile.motto || prev.motto
+    }));
+    if (resolvedInstanceId) {
+      void reusableFeaturesClient
+        .listInstanceFeatures(resolvedInstanceId)
+        .then(featRes => setInstanceFeatures(featRes.features || []))
+        .catch(() => setInstanceFeatures([]));
+    }
+  };
+
+  // Verify server-authoritative school session (supports both HttpOnly SIRAT cookies and Bearer tokens).
   useEffect(() => {
     let isMounted = true;
-    const syncSchoolContext = async () => {
-      if (!unifiedApiClient.isAuthenticated('school_flow')) return;
+    const verifySchoolSession = async () => {
+      if (initialAuthenticatedSchool) {
+        applyVerifiedSchoolSession(initialAuthenticatedSchool);
+        if (isMounted) setIsCheckingSchoolSession(false);
+        return;
+      }
+      setIsCheckingSchoolSession(true);
       try {
         const profile = await unifiedApiClient.getMySchool();
-
-        if (isMounted && profile) {
-          const resolvedInstanceId = profile.instance?.id || '';
-          const resolvedSchoolId = profile.schoolId || '';
-          setInstanceId(resolvedInstanceId);
-          setSchoolId(resolvedSchoolId);
-          setSchoolBrand(prev => ({
-            ...prev,
-            schoolName: profile.displayName,
-            motto: profile.motto || prev.motto
-          }));
-          if (resolvedInstanceId) {
-            const featRes = await reusableFeaturesClient.listInstanceFeatures(resolvedInstanceId).catch(() => ({ features: [] }));
-            if (isMounted) setInstanceFeatures(featRes.features || []);
-          }
+        if (isMounted && profile && profile.authenticatedUser) {
+          applyVerifiedSchoolSession(profile);
+        } else if (isMounted) {
+          setAuthenticatedSchool(null);
+          setCurrentUser(null);
         }
-      } catch (err) {
-        console.warn('Curriculum Flow authenticated school profile is unavailable:', err);
+      } catch {
+        if (isMounted) {
+          setAuthenticatedSchool(null);
+          setCurrentUser(null);
+        }
+      } finally {
+        if (isMounted) setIsCheckingSchoolSession(false);
       }
     };
 
-    syncSchoolContext();
-    return () => { isMounted = false; };
-  }, [authenticatedUser?.tenantId]);
+    void verifySchoolSession();
+    return () => {
+      isMounted = false;
+    };
+  }, [initialAuthenticatedSchool]);
 
   // Modals state
   const [selectedSubjectDetail, setSelectedSubjectDetail] = useState<SubjectCurriculum | null>(null);
@@ -247,6 +342,8 @@ const handleHash = () => {
     setActiveTab('messaging_gateway');
   } else if (hash === 'ai_curriculum_advisor' || hash === 'ai-advisor') {
     setActiveTab('ai_curriculum_advisor');
+  } else if (hash === 'school_intelligence' || hash === 'sil' || hash === 'intelligence') {
+    setActiveTab('school_intelligence');
   } else if (hash === 'parent_ward_security' || hash === 'parent-security') {
     setActiveTab('parent_ward_security');
   } else if (hash === 'feature_governance' || hash === 'governance') {
@@ -360,6 +457,7 @@ const handleHash = () => {
       'quality_assurance',
       'user_profiles',
       'ai_curriculum_advisor',
+      'school_intelligence',
       'parent_ward_security',
       'feature_governance',
       'landing_page_manager'
@@ -472,23 +570,40 @@ const handleHash = () => {
     );
   }
 
+  const handleSchoolSignOut = async () => {
+    try {
+      await unifiedApiClient.logoutSchoolSession();
+    } catch {
+      // Clear local session even if server session already expired.
+    } finally {
+      unifiedApiClient.clearSchoolFlowToken();
+      setAuthenticatedSchool(null);
+      setCurrentUser(null);
+      setInstanceId('');
+      setSchoolId('');
+      setInstanceFeatures([]);
+      setViewMode('public_homepage');
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+  };
+
   if (viewMode === 'public_homepage') {
     return (
       <div className="relative w-full min-h-screen bg-slate-950">
         <CurriculumFlowPublicHome
           onEnterSchoolWorkspace={() => handleOpenWorkspaceTab('command_center')}
           onOpenWorkspaceTab={handleOpenWorkspaceTab}
-          onSelectRoleLogin={(role) => {
-            const match = MOCK_USERS.find(u => u.role === role) || MOCK_USERS[0];
-            setCurrentUser(match);
+          onAuthenticatedSchool={(verifiedSchool) => {
+            applyVerifiedSchoolSession(verifiedSchool);
+            const resolvedRole = mapServerRoleToUiRole(verifiedSchool.authenticatedUser?.roles);
             const defaultTabForRole: FlowNavTab =
-              role === 'teacher'
+              resolvedRole === 'teacher'
                 ? 'teacher_dashboard'
-                : role === 'student'
+                : resolvedRole === 'student'
                   ? 'student_dashboard'
-                  : role === 'parent'
+                  : resolvedRole === 'parent'
                     ? 'parent_dashboard'
-                    : role === 'bursar_finance'
+                    : resolvedRole === 'bursar_finance'
                       ? 'account_management'
                       : 'command_center';
             handleOpenWorkspaceTab(defaultTabForRole);
@@ -508,6 +623,27 @@ const handleHash = () => {
     );
   }
 
+  // Strict server-verified authentication guard for school_workspace (never uses unauthenticated fallback profiles)
+  if (isCheckingSchoolSession) {
+    return (
+      <div className="min-h-screen w-full bg-slate-950 text-slate-300 flex items-center justify-center gap-3 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+        <span>Verifying authenticated school workspace session...</span>
+      </div>
+    );
+  }
+
+  if (!authenticatedSchool || !currentUser) {
+    return (
+      <SchoolAdminAccessPage
+        onOpenWorkspace={(verifiedSchool) => {
+          applyVerifiedSchoolSession(verifiedSchool);
+          setViewMode('school_workspace');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased">
       {/* Role-Aware Sidebar */}
@@ -516,7 +652,7 @@ const handleHash = () => {
         onSelectTab={handleSelectTab}
         userRole={currentUser.role}
         assignedAdminRoles={currentUser.assignedAdminRoles}
-        isProprietorDoublingAsPrincipal={getLocalProprietorDoublesAsPrincipal(instanceId || 'tenant-apex-01')}
+        isProprietorDoublingAsPrincipal={getLocalProprietorDoublesAsPrincipal(instanceId || authenticatedSchool.tenantId)}
         schoolName={schoolBrand.schoolName}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -527,7 +663,7 @@ const handleHash = () => {
         {/* Top Header */}
         <CurriculumFlowHeader
           currentUser={currentUser}
-          onChangeUserRole={setCurrentUser}
+          onSignOut={() => void handleSchoolSignOut()}
           onSwitchToServerApp={handleSwitchToServer}
           onOpenFlowAdminConsole={handleOpenFlowAdminConsole}
           onViewPublicHomepage={handleViewPublicHomepage}
@@ -644,6 +780,16 @@ const handleHash = () => {
                 instanceId={instanceId}
                 schoolId={schoolId}
                 userRole={currentUser.role}
+              />
+            )}
+
+            {activeTab === 'school_intelligence' && (
+              <SchoolIntelligenceWorkspace
+                instanceId={instanceId}
+                schoolId={schoolId}
+                schoolName={schoolBrand.schoolName}
+                userRole={currentUser.role}
+                userName={currentUser.name}
               />
             )}
 

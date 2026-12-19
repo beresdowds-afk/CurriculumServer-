@@ -288,11 +288,16 @@ export class CommercialPlatformEngine {
   private readonly persistencePath: string | null;
   private postgresRepository: DurableEngineStateRepository | null = null;
   private billingPostgresStore: CommercialPriceBookPostgresStore | null = null;
+  private defaultSyncBillingTables = false;
+  private deferPersistDepth = 0;
+  private hydratedFromPostgres = false;
+  private lastHydratedAtMs = 0;
+  private inFlightHydration: Promise<boolean> | null = null;
   private pendingDurableWriteChain: Promise<void> = Promise.resolve();
   private lastDurableWriteError: Error | null = null;
   private stateVersion = 0;
 
-  constructor(options?: { persistencePath?: string | null; pool?: DatabasePool }) {
+  constructor(options?: { persistencePath?: string | null; pool?: DatabasePool; syncBillingTables?: boolean }) {
     this.persistencePath =
       options?.persistencePath === undefined
         ? path.join(process.cwd(), 'data', 'commercial_billing_registry.json')
@@ -301,20 +306,29 @@ export class CommercialPlatformEngine {
     if (options?.pool) {
       this.postgresRepository = new DurableEngineStateRepository(options.pool);
       this.billingPostgresStore = new CommercialPriceBookPostgresStore(options.pool);
+      this.defaultSyncBillingTables = Boolean(options.syncBillingTables);
     }
 
     this.state = this.loadState();
   }
 
-  public attachPostgresPool(pool: DatabasePool): void {
+  public attachPostgresPool(pool: DatabasePool, options?: { syncBillingTables?: boolean }): void {
     this.postgresRepository = new DurableEngineStateRepository(pool);
     this.billingPostgresStore = new CommercialPriceBookPostgresStore(pool);
+    this.defaultSyncBillingTables = Boolean(options?.syncBillingTables);
+    this.hydratedFromPostgres = false;
+    this.lastHydratedAtMs = 0;
+    this.inFlightHydration = null;
     this.lastDurableWriteError = null;
   }
 
   public detachPostgresPool(): void {
     this.postgresRepository = null;
     this.billingPostgresStore = null;
+    this.defaultSyncBillingTables = false;
+    this.hydratedFromPostgres = false;
+    this.lastHydratedAtMs = 0;
+    this.inFlightHydration = null;
   }
 
   public getStorageMode(): 'postgresql' | 'file_local_dev' | 'memory_ephemeral' {
@@ -326,25 +340,90 @@ export class CommercialPlatformEngine {
     return this.stateVersion;
   }
 
+  public isHydratedFromPostgres(): boolean {
+    return this.hydratedFromPostgres;
+  }
+
+  /**
+   * Ensures PostgreSQL durable state has been hydrated before serving live reads
+   * or performing mutations, preventing cold-start races and cross-instance drift
+   * in multi-replica Cloud Run deployments.
+   */
+  public async ensureHydrated(
+    options?: DurableStateScopeOptions & { forceRefresh?: boolean; maxAgeMs?: number }
+  ): Promise<boolean> {
+    if (!this.postgresRepository) {
+      return false;
+    }
+    const maxAgeMs = options?.maxAgeMs ?? 5_000;
+    const isFresh =
+      this.hydratedFromPostgres &&
+      !options?.forceRefresh &&
+      Date.now() - this.lastHydratedAtMs < maxAgeMs;
+    if (isFresh) {
+      return true;
+    }
+    if (this.inFlightHydration) {
+      return this.inFlightHydration;
+    }
+    const run = this.hydrateFromPostgres(options).finally(() => {
+      if (this.inFlightHydration === run) {
+        this.inFlightHydration = null;
+      }
+    });
+    this.inFlightHydration = run;
+    return run;
+  }
+
   public async hydrateFromPostgres(options?: DurableStateScopeOptions): Promise<boolean> {
     if (!this.postgresRepository) {
       throw new Error('CommercialPlatformEngine PostgreSQL repository is not attached.');
     }
+    await this.flushPendingDurableWrites();
     const record = await this.postgresRepository.readState<PersistedCommercialState>(
       CommercialPlatformEngine.ENGINE_NAME,
       CommercialPlatformEngine.STATE_KEY,
       options
     );
-    if (!record || !record.payload || !Array.isArray(record.payload.priceBooks) || record.payload.priceBooks.length === 0) {
-      return false;
+    if (record && record.payload && Array.isArray(record.payload.priceBooks) && record.payload.priceBooks.length > 0) {
+      this.state = this.normalizeLoadedState(record.payload);
+      this.stateVersion = record.version;
+      this.hydratedFromPostgres = true;
+      this.lastHydratedAtMs = Date.now();
+      return true;
     }
-    this.state = this.normalizeLoadedState(record.payload);
-    this.stateVersion = record.version;
-    return true;
+
+    // Fallback: hydrate from normalized relational billing.price_book_* tables if populated
+    if (this.billingPostgresStore) {
+      try {
+        const relational = await this.billingPostgresStore.loadAuthoritativePriceBooks();
+        if (relational.priceBooks.length > 0) {
+          const base = this.emptyState();
+          const published = relational.priceBooks.find(pb => pb.status === 'published');
+          base.priceBooks = relational.priceBooks;
+          base.activePriceBookId = (published || relational.priceBooks[relational.priceBooks.length - 1]).id;
+          base.auditLogs = relational.auditLogs;
+          this.state = this.normalizeLoadedState(base);
+          this.hydratedFromPostgres = true;
+          this.lastHydratedAtMs = Date.now();
+          return true;
+        }
+      } catch {
+        // Relational tables may not be seeded yet; keep fail-closed initial draft state
+      }
+    }
+
+    this.hydratedFromPostgres = true;
+    this.lastHydratedAtMs = Date.now();
+    return false;
   }
 
   public async persistToPostgresNow(
-    options?: DurableStateScopeOptions & { expectedVersion?: number; syncBillingTables?: boolean }
+    options?: DurableStateScopeOptions & {
+      expectedVersion?: number;
+      syncBillingTables?: boolean;
+      targetVersionId?: string;
+    }
   ): Promise<number> {
     if (!this.postgresRepository) {
       throw new Error('CommercialPlatformEngine PostgreSQL repository is not attached.');
@@ -358,14 +437,70 @@ export class CommercialPlatformEngine {
       options
     );
     this.stateVersion = saved.version;
-    if (options?.syncBillingTables && this.billingPostgresStore) {
-      const targetBook = this.getPublishedPriceBook() || this.getActivePriceBook();
-      await this.billingPostgresStore.syncPriceBookVersionAtomic(
-        targetBook,
-        this.state.auditLogs.filter(a => a.priceBookVersionId === targetBook.id).slice(0, 10)
-      );
+    this.hydratedFromPostgres = true;
+    this.lastHydratedAtMs = Date.now();
+
+    const shouldSyncBilling =
+      options?.syncBillingTables ?? this.defaultSyncBillingTables;
+    if (shouldSyncBilling && this.billingPostgresStore) {
+      const targetBook =
+        (options?.targetVersionId ? this.getPriceBookById(options.targetVersionId) : undefined) ||
+        this.getPublishedPriceBook() ||
+        this.getWorkingDraftPriceBook() ||
+        this.getActivePriceBook();
+      if (targetBook) {
+        await this.billingPostgresStore.syncPriceBookVersionAtomic(
+          targetBook,
+          this.state.auditLogs.filter(a => a.priceBookVersionId === targetBook.id).slice(0, 10)
+        );
+      }
     }
     return saved.version;
+  }
+
+  /**
+   * Executes a state mutation and awaits durable PostgreSQL persistence before
+   * resolving. Rolls back in-memory state completely if PostgreSQL fails or
+   * rejects the write (optimistic concurrency conflict / connectivity error).
+   */
+  public async executeDurableMutation<T>(
+    mutator: () => T,
+    options?: DurableStateScopeOptions & {
+      expectedVersion?: number;
+      syncBillingTables?: boolean;
+      resolveTargetVersionId?: (result: T) => string | undefined;
+    }
+  ): Promise<T> {
+    if (!this.postgresRepository) {
+      return mutator();
+    }
+    await this.flushPendingDurableWrites();
+    const rollbackSnapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
+    const prevVersion = this.stateVersion;
+    this.deferPersistDepth += 1;
+    let result: T;
+    try {
+      result = mutator();
+    } catch (err) {
+      this.deferPersistDepth -= 1;
+      this.state = rollbackSnapshot;
+      this.stateVersion = prevVersion;
+      throw err;
+    }
+    this.deferPersistDepth -= 1;
+
+    try {
+      const targetVersionId = options?.resolveTargetVersionId?.(result);
+      await this.persistToPostgresNow({
+        ...options,
+        targetVersionId
+      });
+      return result;
+    } catch (err) {
+      this.state = rollbackSnapshot;
+      this.stateVersion = prevVersion;
+      throw err;
+    }
   }
 
   public async flushPendingDurableWrites(): Promise<void> {
@@ -428,6 +563,7 @@ export class CommercialPlatformEngine {
   }
 
   private persist(): void {
+    if (this.deferPersistDepth > 0) return;
     if (this.postgresRepository) {
       const repo = this.postgresRepository;
       const snapshot = JSON.parse(JSON.stringify(this.state)) as PersistedCommercialState;
@@ -439,6 +575,8 @@ export class CommercialPlatformEngine {
             snapshot
           );
           this.stateVersion = saved.version;
+          this.hydratedFromPostgres = true;
+          this.lastHydratedAtMs = Date.now();
         })
         .catch(err => {
           this.lastDurableWriteError = err instanceof Error ? err : new Error(String(err));
@@ -936,7 +1074,10 @@ export class CommercialPlatformEngine {
         deferPersist: Boolean(this.postgresRepository)
       });
       if (this.postgresRepository) {
-        const nextVersion = await this.persistToPostgresNow(options);
+        const nextVersion = await this.persistToPostgresNow({
+          ...options,
+          targetVersionId: result.published.id
+        });
         return { ...result, stateVersion: nextVersion };
       }
       return { ...result, stateVersion: this.stateVersion };
@@ -956,22 +1097,47 @@ export class CommercialPlatformEngine {
     const idx = book.items.findIndex(existing => existing.serviceId === item.serviceId || existing.id === item.id);
     const previous = idx >= 0 ? { ...book.items[idx] } : undefined;
     const normalizedItem: PriceBookItem = { ...item };
-    if (normalizedItem.itemCategory === 'subscription_plan' && normalizedItem.billingFrequency === 'annual') {
-      if (
-        previous &&
-        normalizedItem.amountNgn !== previous.amountNgn &&
-        normalizedItem.annualPriceNgn === previous.annualPriceNgn
-      ) {
-        normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
-      } else if (
-        previous &&
-        typeof normalizedItem.annualPriceNgn === 'number' &&
-        normalizedItem.annualPriceNgn !== previous.annualPriceNgn &&
-        normalizedItem.amountNgn === previous.amountNgn
-      ) {
-        normalizedItem.amountNgn = normalizedItem.annualPriceNgn;
-      } else if (normalizedItem.annualPriceNgn === undefined && normalizedItem.amountNgn > 0) {
-        normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+    if (normalizedItem.itemCategory === 'subscription_plan') {
+      if (normalizedItem.billingFrequency === 'annual') {
+        if (
+          previous &&
+          normalizedItem.amountNgn !== previous.amountNgn &&
+          normalizedItem.annualPriceNgn === previous.annualPriceNgn
+        ) {
+          normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+        } else if (
+          previous &&
+          typeof normalizedItem.annualPriceNgn === 'number' &&
+          normalizedItem.annualPriceNgn !== previous.annualPriceNgn &&
+          normalizedItem.amountNgn === previous.amountNgn
+        ) {
+          normalizedItem.amountNgn = normalizedItem.annualPriceNgn;
+        } else if (normalizedItem.annualPriceNgn === undefined && normalizedItem.amountNgn > 0) {
+          normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+        }
+      } else if (normalizedItem.billingFrequency === 'monthly') {
+        if (
+          previous &&
+          normalizedItem.amountNgn !== previous.amountNgn &&
+          normalizedItem.annualPriceNgn === previous.annualPriceNgn
+        ) {
+          if (
+            typeof normalizedItem.monthlyPriceNgn === 'number' &&
+            normalizedItem.amountNgn !== normalizedItem.monthlyPriceNgn &&
+            normalizedItem.amountNgn > normalizedItem.monthlyPriceNgn
+          ) {
+            normalizedItem.annualPriceNgn = normalizedItem.amountNgn;
+          } else if (normalizedItem.monthlyPriceNgn === previous.monthlyPriceNgn) {
+            normalizedItem.monthlyPriceNgn = normalizedItem.amountNgn;
+          }
+        } else if (
+          previous &&
+          typeof normalizedItem.monthlyPriceNgn === 'number' &&
+          normalizedItem.monthlyPriceNgn !== previous.monthlyPriceNgn &&
+          normalizedItem.amountNgn === previous.amountNgn
+        ) {
+          normalizedItem.amountNgn = normalizedItem.monthlyPriceNgn;
+        }
       }
     }
     const nextItem: PriceBookItem = {

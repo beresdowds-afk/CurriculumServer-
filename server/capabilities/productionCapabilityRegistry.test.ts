@@ -477,3 +477,36 @@ test('CMAG central messaging, OTP, webhook, platform, and school messaging route
     }, `${method} ${path}`);
   }
 });
+
+test('commercial public catalog, admin price-book governance, and school billing routes pass without overlap', () => {
+  const expected: Array<[string, string, string]> = [
+    ['GET', '/commercial/catalog/active', 'commercial_public_catalog'],
+    ['POST', '/commercial/checkout/validate-selection', 'commercial_public_catalog'],
+    ['POST', '/commercial/quotes/calculate', 'commercial_public_catalog'],
+    ['GET', '/admin/commercial/price-book', 'commercial_price_book_platform_admin'],
+    ['POST', '/admin/commercial/price-book/versions', 'commercial_price_book_platform_admin'],
+    ['POST', '/admin/commercial/price-book/versions/pb_ng_2026_v1/submit', 'commercial_price_book_platform_admin'],
+    ['POST', '/admin/commercial/price-book/versions/pb_ng_2026_v1/approve', 'commercial_price_book_platform_admin'],
+    ['POST', '/admin/commercial/price-book/versions/pb_ng_2026_v1/reject', 'commercial_price_book_platform_admin'],
+    ['POST', '/admin/commercial/price-book/versions/pb_ng_2026_v1/publish', 'commercial_price_book_platform_admin'],
+    ['PUT', '/admin/commercial/price-book/items', 'commercial_price_book_platform_admin'],
+    ['DELETE', '/admin/commercial/price-book/items/PLAN_STARTER_ACADEMY', 'commercial_price_book_platform_admin'],
+    ['GET', '/admin/commercial/billing/overview', 'commercial_price_book_platform_admin'],
+    ['GET', '/admin/commercial/payg/overview', 'commercial_price_book_platform_admin'],
+    ['GET', '/commercial/tenants/tenant_demo_01/profile', 'commercial_school_billing'],
+    ['POST', '/commercial/subscriptions', 'commercial_school_billing'],
+    ['GET', '/commercial/billing/tenants/tenant_demo_01/summary', 'commercial_school_billing'],
+    ['GET', '/commercial/payg/tenants/tenant_demo_01/dashboard', 'commercial_school_billing']
+  ];
+
+  for (const [method, path, capabilityId] of expected) {
+    const matches = PRODUCTION_CAPABILITIES.filter(cap =>
+      cap.routes.some(route => route.method === method && route.path.test(path))
+    );
+    assert.equal(matches.length, 1, `Expected single capability match for ${method} ${path}`);
+    assert.deepEqual(evaluateProductionCapabilityGate(method, path), {
+      allowed: true,
+      capabilityId
+    }, `${method} ${path}`);
+  }
+});

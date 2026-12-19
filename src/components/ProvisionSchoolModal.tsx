@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   TenantSchoolApp, 
   BusinessModelType, 
@@ -19,21 +19,17 @@ import {
   Copy,
   Coins,
   Calendar,
-  Award
+  Award,
+  AlertTriangle
 } from 'lucide-react';
-import {
-  generateRandomAppId,
-  generateAppSecret,
-  generatePublishableKey,
-  generateLicenseHash
-} from '../mockCurriculumServerData';
-import { 
-  CURRICULUM_FLOW_BUNDLES, 
-  calculateBundlePricing 
-} from '../data/bundleArchitectureData';
+import { CURRICULUM_FLOW_BUNDLES } from '../data/bundleArchitectureData';
 import { ReusableFeaturesProvisioningPanel } from './ReusableFeaturesProvisioningPanel';
 import { REUSABLE_FEATURE_IDS, type ReusableFeatureId } from '../../packages/shared-types/src/reusableFeatures';
 import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
+import { unifiedApiClient } from '../services/unifiedApiClient';
+import { commercialBillingClient } from '../services/commercialBillingClient';
+import type { PublicCommercialCatalog } from '../../packages/shared-types/src/commercialBillingArchitecture';
+import type { SchoolProvisioningConfirmation } from '../../packages/shared-types/src/apiContracts';
 
 interface ProvisionSchoolModalProps {
   isOpen: boolean;
@@ -71,11 +67,13 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [proprietorEmail, _setProprietorEmail] = useState('proprietor@school.sch.ng');
   const [isPrincipalAlsoIctTechnician, setIsPrincipalAlsoIctTechnician] = useState(false);
 
-  // Form State - Step 2: Business Model
+  // Form State - Step 2: Business Model (Authoritative Price Book only — zero hardcoded NGN prices)
   const [businessModel, setBusinessModel] = useState<BusinessModelType>('yearly');
   const [studentCapacity, setStudentCapacity] = useState<number>(1000);
   const [leaseAmortizationMonths, setLeaseAmortizationMonths] = useState<number>(24);
-  const [leaseMonthlyAmount, _setLeaseMonthlyAmount] = useState<number>(350000);
+  const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(null);
+  const [provisioningError, setProvisioningError] = useState<string>('');
+  const [provisioningConfirmation, setProvisioningConfirmation] = useState<SchoolProvisioningConfirmation | null>(null);
 
   // Form State - Step 3: 4-Bundle Licensing Model & Sub-Features
   const [selectedBundles, setSelectedBundles] = useState<Record<CurriculumFlowBundleKey, boolean>>({
@@ -142,12 +140,27 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [createdTenant, setCreatedTenant] = useState<TenantSchoolApp | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    commercialBillingClient
+      .getActiveCatalog()
+      .then(({ catalog }) => {
+        if (active) setPublishedCatalog(catalog);
+      })
+      .catch(() => {
+        if (active) setPublishedCatalog(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const toggleBundle = (bundleKey: CurriculumFlowBundleKey) => {
     setSelectedBundles(prev => {
       const next = { ...prev, [bundleKey]: !prev[bundleKey] };
-      // Ensure at least 1 bundle is selected
       const activeCount = Object.values(next).filter(Boolean).length;
       if (activeCount === 0) return prev;
       return next;
@@ -171,70 +184,145 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
     }));
   };
 
-  const bundlePricingCalculation = calculateBundlePricing(selectedBundles, businessModel === 'yearly');
+  const selectedBundlesCount = Object.values(selectedBundles).filter(Boolean).length;
+  const authoritativePlan = publishedCatalog?.available ? publishedCatalog.publicPlans[0] || null : null;
 
-  const calculateSubscriptionPricing = () => {
-    if (businessModel === 'lease_to_own') {
-      return {
-        monthly: leaseMonthlyAmount,
-        yearly: leaseMonthlyAmount * 12,
-        totalBuyout: leaseMonthlyAmount * leaseAmortizationMonths
-      };
+  const handleStartProvisioning = async () => {
+    setProvisioningError('');
+    setProvisioningConfirmation(null);
+    setCreatedTenant(null);
+
+    const trimmedSchoolName = schoolName.trim();
+    const trimmedAdminEmail = principalEmail.trim();
+    const trimmedAdminName = principalName.trim() || 'School Administrator';
+    if (!trimmedSchoolName || !trimmedAdminEmail) {
+      setStepError('Official School Name and Principal Email are required for authoritative provisioning.');
+      setCurrentStep(1);
+      return;
     }
 
-    return {
-      monthly: bundlePricingCalculation.discountedMonthlyPriceNGN,
-      yearly: bundlePricingCalculation.discountedYearlyPriceNGN,
-      totalBuyout: 0
-    };
-  };
-
-  const pricing = calculateSubscriptionPricing();
-
-  const handleStartProvisioning = () => {
     setIsProvisioning(true);
     setCurrentStep(4);
     setProvisioningLogs([
-      '⚡ Initializing Curriculum Server Provisioning Engine v3.0...',
-      `📦 Allocating isolated database shard for "${schoolName}"...`,
-      '🔑 Generating cryptographically secure Application ID & App Secret...',
-      `🧩 Licensing ${bundlePricingCalculation.selectedBundlesCount} architectural bundles (Discount: ${bundlePricingCalculation.discountPercent}%)...`,
-      '📚 Seeding National NERDC Basic & Senior Secondary Academic Framework...',
-      '💳 Setting up Bursary Virtual NUBAN Webhook routing (Paystack/OPay)...',
-      '🛡️ Hardening TRCN IAM governance roles and principal audit ledger...',
-      '🚀 Launching isolated Docker tenant container node...'
+      `Submitting authoritative school provisioning request for "${trimmedSchoolName}" to POST /api/v1/schools/provision...`
     ]);
 
-    setTimeout(() => {
-      const appId = generateRandomAppId(schoolName, locationState);
-      const appSecret = generateAppSecret();
-      const pubKey = generatePublishableKey();
-      const slug = schoolName.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-');
-      const subdomain = `${slug}.curriculumflow.com`;
-      const shardId = `shard-${locationState.toLowerCase().replace(/[^a-z]/g, '')}-${slug.substring(0, 6)}`;
-      const licenseHash = generateLicenseHash();
+    const slug = trimmedSchoolName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'school-instance';
 
-      const brandProfile: SchoolBrandProfile = {
-        id: `brand-${slug}`,
-        schoolName: schoolName || 'New Provisioned Institution',
-        shortName: shortName || schoolName.substring(0, 15),
-        motto: motto,
-        establishedYear: 2026,
-        schoolType: 'Comprehensive Secondary School (JSS 1 - SS 3)',
-        accreditationNumber: `NERDC/${locationState.toUpperCase().substring(0, 3)}/2026/${Math.floor(1000 + Math.random() * 9000)}`,
-        examCentreNumbers: {
-          waec: `WAEC/${Math.floor(1000000 + Math.random() * 9000000)}`,
-          neco: `NECO/${Math.floor(1000000 + Math.random() * 9000000)}`
+    try {
+      const enabledFeatureIds = [
+        'feat_school_administration_identity',
+        ...REUSABLE_FEATURE_IDS.filter(fid => enabledFeatures[fid])
+      ];
+      const commercialModelValue: 'monthly' | 'annual' | 'lease_to_own' =
+        businessModel === 'monthly'
+          ? 'monthly'
+          : businessModel === 'lease_to_own'
+            ? 'lease_to_own'
+            : 'annual';
+      const billingIntervalValue: 'month' | 'year' | 'lease' =
+        businessModel === 'monthly'
+          ? 'month'
+          : businessModel === 'lease_to_own'
+            ? 'lease'
+            : 'year';
+
+      const idempotencyKey = `prov_${slug}_${Date.now()}`;
+      const response = await unifiedApiClient.provisionSchool(
+        {
+          school: {
+            name: trimmedSchoolName,
+            displayName: shortName.trim() || trimmedSchoolName,
+            shortName: shortName.trim() || trimmedSchoolName.substring(0, 15),
+            slug,
+            schoolType: 'Comprehensive Secondary School',
+            country: country || 'Nigeria',
+            stateProvince: locationState || 'Lagos State',
+            city: locationState || 'Lagos',
+            physicalAddress: address || locationState || 'Main Campus',
+            officialContactEmail: trimmedAdminEmail,
+            telephone: principalPhone || '+2340000000000',
+            motto: motto || undefined,
+            principalName: trimmedAdminName,
+            principalEmail: trimmedAdminEmail,
+            principalPhone: principalPhone || undefined,
+            ictAdministratorName: isPrincipalAlsoIctTechnician ? trimmedAdminName : (ictAdminName || trimmedAdminName),
+            ictAdministratorEmail: isPrincipalAlsoIctTechnician ? trimmedAdminEmail : (ictAdminEmail || trimmedAdminEmail),
+            primaryBrandColor: primaryColor || '#059669',
+            accentBrandColor: accentColor || '#f59e0b'
+          },
+          configuration: {
+            timeZone: 'Africa/Lagos',
+            currency: 'NGN',
+            language: 'en-NG',
+            academicSession: `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`,
+            academicTermStructure: [{ name: 'Term 1' }, { name: 'Term 2' }, { name: 'Term 3' }],
+            educationLevels: ['Primary', 'Secondary'],
+            gradingConfiguration: {}
+          },
+          administrator: {
+            fullName: trimmedAdminName,
+            email: trimmedAdminEmail
+          },
+          applicationId: 'app_curriculum_flow',
+          architecture: 'shared_database',
+          templateId: 'tpl_curriculum_flow_standard',
+          templateVersion: '1.0.0',
+          enabledFeatures: enabledFeatureIds,
+          commercial: {
+            commercialModel: commercialModelValue,
+            planReference: authoritativePlan?.serviceId || 'manual-approval-required',
+            priceReference: publishedCatalog?.available
+              ? publishedCatalog.versionCode || 'published-catalog'
+              : 'manual-approval-required',
+            priceBookVersionId: publishedCatalog?.priceBookVersionId || undefined,
+            serviceId: authoritativePlan?.serviceId,
+            currency: 'NGN',
+            billingInterval: billingIntervalValue,
+            agreedAmountMinor:
+              businessModel === 'monthly' && authoritativePlan?.pricing.monthlyNgn
+                ? Math.round(authoritativePlan.pricing.monthlyNgn * 100)
+                : businessModel === 'yearly' && authoritativePlan?.pricing.yearlyNgn
+                  ? Math.round(authoritativePlan.pricing.yearlyNgn * 100)
+                  : undefined
+          },
+          deployment: {
+            requestedSubdomain: slug
+          }
         },
+        idempotencyKey
+      );
+
+      setProvisioningConfirmation(response);
+      setProvisioningLogs(prev => [
+        ...prev,
+        `Provisioning operation recorded: ${response.operationId} (status: ${response.provisioningStatus}).`,
+        `Tenant ID: ${response.tenantId} · School ID: ${response.schoolId} · Instance ID: ${response.instanceId}.`,
+        `Invitation delivery: ${response.invitationDeliveryStatus} · Admin activation: ${response.administratorActivationStatus}.`
+      ]);
+
+      const subdomain = `${slug}.curriculumflow.com`;
+      const brandProfile: SchoolBrandProfile = {
+        id: `brand-${response.schoolId}`,
+        schoolName: trimmedSchoolName,
+        shortName: shortName.trim() || trimmedSchoolName.substring(0, 15),
+        motto,
+        establishedYear: new Date().getFullYear(),
+        schoolType: 'Comprehensive Secondary School',
+        accreditationNumber: 'PENDING_VERIFICATION',
+        examCentreNumbers: { waec: '', neco: '' },
         crestLogoUrl: '',
         logoShape: 'shield',
         logoIconType: 'school',
         crestBadgePreset: 'emerald_prestige',
         principalSignatureUrl: '',
-        principalName: principalName || 'Principal Administrator',
+        principalName: trimmedAdminName,
         principalTitle: 'Principal & Executive Academic Director',
         stampSealUrl: '',
-        watermarkText: `${(schoolName || 'INSTITUTION').toUpperCase()} • OFFICIAL`,
+        watermarkText: `${trimmedSchoolName.toUpperCase()} • OFFICIAL`,
         brandTheme: {
           primaryColor: primaryColor || '#059669',
           secondaryColor: '#0f766e',
@@ -242,28 +330,28 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
           presetKey: 'emerald_prestige'
         },
         contact: {
-          primaryEmail: principalEmail || 'admin@school.sch.ng',
-          admissionsEmail: `admissions@${slug}.sch.ng`,
-          bursaryEmail: `bursary@${slug}.sch.ng`,
-          principalEmail: principalEmail || 'principal@school.sch.ng',
-          primaryPhone: principalPhone || '+234 800 000 0000',
-          alternatePhone: '+234 800 111 2222',
-          whatsappSupport: principalPhone || '+234 800 000 0000',
-          emergencyHelpline: '+234 800 999 0000',
+          primaryEmail: trimmedAdminEmail,
+          admissionsEmail: trimmedAdminEmail,
+          bursaryEmail: trimmedAdminEmail,
+          principalEmail: trimmedAdminEmail,
+          primaryPhone: principalPhone || '',
+          alternatePhone: '',
+          whatsappSupport: principalPhone || '',
+          emergencyHelpline: '',
           officialWebsite: `https://${subdomain}`,
           studentPortalUrl: `https://${subdomain}/student`,
           parentPortalUrl: `https://${subdomain}/parent`,
           lmsUrl: `https://${subdomain}/lms`
         },
         address: {
-          streetAddress: address || 'Campus Boulevard',
+          streetAddress: address || 'Main Campus',
           areaDistrict: locationState,
           city: locationState,
           state: locationState,
-          country: country,
-          postalCode: '100001',
+          country,
+          postalCode: '',
           campusName: 'Main Campus',
-          landmarks: 'Central Education District'
+          landmarks: ''
         },
         socialMedia: {
           facebookUrl: '',
@@ -278,81 +366,71 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         academicAffiliation: 'Federal Ministry of Education / NERDC National Standard',
         status: 'published',
         publishedAt: new Date().toISOString(),
-        publishedBy: 'SaaS Platform Superadmin',
+        publishedBy: 'Curriculum Server Control Plane',
         version: 1,
         lastSavedAt: new Date().toISOString(),
-        lastSavedBy: 'SaaS Platform Superadmin',
+        lastSavedBy: 'Curriculum Server Control Plane',
         publishAuditHistory: []
       };
 
+      const resolvedTier: TenantSchoolApp['subscriptionTier'] =
+        businessModel === 'lease_to_own'
+          ? 'Bespoke Lease-to-Own'
+          : studentCapacity <= 500
+            ? 'Starter Academy'
+            : studentCapacity <= 1500
+              ? 'Pro College'
+              : 'Apex Enterprise';
+
       const newTenant: TenantSchoolApp = {
-        id: `tenant-${Date.now()}`,
-        appId: appId,
-        appSecret: appSecret,
-        publishableKey: pubKey,
-        schoolName: schoolName || 'New Institution',
+        id: response.tenantId,
+        appId: response.instanceId,
+        appSecret: 'MANAGED_SERVER_SIDE',
+        publishableKey: response.instanceId,
+        schoolName: trimmedSchoolName,
         schoolSlug: slug,
-        subdomain: subdomain,
+        subdomain,
         customDomain: undefined,
-        locationState: locationState,
-        country: country,
-        address: address,
-        principalName: principalName || 'Principal Administrator',
-        principalEmail: principalEmail || 'principal@school.sch.ng',
-        principalPhone: principalPhone || '+234 800 000 0000',
-        ictAdminName: isPrincipalAlsoIctTechnician ? (principalName || 'Principal Administrator') : (ictAdminName || 'Lead Systems Admin'),
-        ictAdminEmail: isPrincipalAlsoIctTechnician ? (principalEmail || 'principal@school.sch.ng') : (ictAdminEmail || 'ict@school.sch.ng'),
+        locationState,
+        country,
+        address,
+        principalName: trimmedAdminName,
+        principalEmail: trimmedAdminEmail,
+        principalPhone: principalPhone || '',
+        ictAdminName: isPrincipalAlsoIctTechnician ? trimmedAdminName : (ictAdminName || trimmedAdminName),
+        ictAdminEmail: isPrincipalAlsoIctTechnician ? trimmedAdminEmail : (ictAdminEmail || trimmedAdminEmail),
         provisionedByRole: provisionerRole,
-        proprietorName: provisionerRole === 'proprietor' ? (proprietorName || 'School Proprietor') : undefined,
-        proprietorEmail: provisionerRole === 'proprietor' ? (proprietorEmail || 'proprietor@school.sch.ng') : undefined,
-        isPrincipalAlsoIctTechnician: isPrincipalAlsoIctTechnician,
+        proprietorName: provisionerRole === 'proprietor' ? proprietorName : undefined,
+        proprietorEmail: provisionerRole === 'proprietor' ? proprietorEmail : undefined,
+        isPrincipalAlsoIctTechnician,
         principalAppointedBy: provisionerRole === 'proprietor' ? 'proprietor' : 'self_provisioned',
-        ictTechnicianAppointedBy: isPrincipalAlsoIctTechnician ? 'principal' : (provisionerRole === 'proprietor' ? 'proprietor' : 'principal'),
-        ictTechnicianAppointedByName: isPrincipalAlsoIctTechnician ? principalName : undefined,
-        businessModel: businessModel,
-        subscriptionTier: businessModel === 'lease_to_own' 
-          ? 'Bespoke Lease-to-Own' 
-          : bundlePricingCalculation.selectedBundlesCount === 4
-            ? 'Apex Enterprise' 
-            : bundlePricingCalculation.selectedBundlesCount >= 2 
-              ? 'Pro College' 
-              : 'Starter Academy',
-        subscriptionPricePerMonth: pricing.monthly,
-        subscriptionPricePerYear: pricing.yearly,
+        ictTechnicianAppointedBy: isPrincipalAlsoIctTechnician ? 'principal' : provisionerRole,
+        ictTechnicianAppointedByName: isPrincipalAlsoIctTechnician ? trimmedAdminName : undefined,
+        businessModel,
+        subscriptionTier: resolvedTier,
+        subscriptionPricePerMonth: authoritativePlan?.pricing.monthlyNgn ?? 0,
+        subscriptionPricePerYear: authoritativePlan?.pricing.yearlyNgn ?? 0,
         currency: 'NGN',
-        status: 'active',
-        subscriptionRenewDate: businessModel === 'monthly' ? '2026-09-16' : '2027-08-16',
+        status: response.instanceStatus === 'active' ? 'active' : 'trialing',
+        subscriptionRenewDate: '',
         gracePeriodDays: 14,
-        autoRenew: true,
-        leaseToOwnContract: businessModel === 'lease_to_own' ? {
-          totalBuyoutPrice: pricing.totalBuyout,
-          amortizationPeriodMonths: leaseAmortizationMonths,
-          monthlyAmortizationInstallment: leaseMonthlyAmount,
-          monthsPaid: 1,
-          totalEquityAccumulated: leaseMonthlyAmount,
-          remainingBuyoutBalance: pricing.totalBuyout - leaseMonthlyAmount,
-          startDate: new Date().toISOString().split('T')[0],
-          targetPerpetualHandoverDate: '2028-08-16',
-          isPerpetualLicenseGranted: false,
-          escrowSourceCodeReleaseStatus: 'locked_in_escrow',
-          earlyBuyoutDiscountPercent: 10
-        } : undefined,
-        studentCapacity: studentCapacity,
+        autoRenew: false,
+        studentCapacity,
         activeStudentsCount: 0,
         facultyCount: 0,
-        storageUsageMb: 120,
+        storageUsageMb: 0,
         maxStorageMb: 15000,
         uptimePercent90Days: 100,
         lastActiveTimestamp: 'Just now',
-        databaseShardId: shardId,
+        databaseShardId: response.tenantId,
         databaseIsolationType: 'dedicated_shard',
-        provisionedFromTemplateVersion: 'v3.0.0-Enterprise',
-        clonedFromTemplateVersion: 'v3.0.0-Enterprise',
-        brandProfile: brandProfile,
+        provisionedFromTemplateVersion: response.applicationId,
+        clonedFromTemplateVersion: response.applicationId,
+        brandProfile,
         licensedBundles: selectedBundles,
-        inAppFeatureOverrides: inAppFeatureOverrides,
+        inAppFeatureOverrides,
         bundleUpgradeRequests: [],
-        enabledFeatures: enabledFeatures,
+        enabledFeatures,
         featureLifecycleStates: Object.fromEntries(
           REUSABLE_FEATURE_IDS.map(fid => [fid, enabledFeatures[fid] ? 'enabled' : 'available'])
         ) as unknown as TenantSchoolApp['featureLifecycleStates'],
@@ -361,20 +439,29 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         ),
         rateLimitReqPerMin: 1000,
         createdAt: new Date().toISOString(),
-        provisionedByAdmin: 'Curriculum Server Multi-Tenant Engine',
-        clonedByAdmin: 'Curriculum Server Multi-Tenant Engine',
-        licenseHash: licenseHash,
+        provisionedByAdmin: 'Curriculum Server Control Plane',
+        clonedByAdmin: 'Curriculum Server Control Plane',
+        licenseHash: response.operationId,
         auditLogsCount: 1
       };
 
       setCreatedTenant(newTenant);
-      setIsProvisioning(false);
       if (onProvisionSuccess) {
         onProvisionSuccess(newTenant);
       } else if (onCloneSuccess) {
         onCloneSuccess(newTenant);
       }
-    }, 1800);
+    } catch (err: unknown) {
+      const errObj = (err ?? {}) as { error?: string; code?: string; message?: string };
+      const msg =
+        errObj?.error ||
+        (err instanceof Error ? err.message : errObj.message) ||
+        'Provisioning request was rejected by the backend. Ensure you are authenticated as a Platform Administrator and PostgreSQL persistence is active.';
+      setProvisioningError(msg);
+      setProvisioningLogs(prev => [...prev, `FAILED: ${msg}`]);
+    } finally {
+      setIsProvisioning(false);
+    }
   };
 
   const copyToClipboard = (text: string, key: string) => {
@@ -664,8 +751,18 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     </p>
                   </div>
                   <div className="pt-2 border-t border-slate-800">
-                    <span className="text-base font-extrabold text-emerald-400">₦120,000</span>
-                    <span className="text-[10px] text-slate-400"> / month</span>
+                    {authoritativePlan?.pricing.monthlyNgn ? (
+                      <>
+                        <span className="text-base font-extrabold text-emerald-400">
+                          ₦{authoritativePlan.pricing.monthlyNgn.toLocaleString('en-NG')}
+                        </span>
+                        <span className="text-[10px] text-slate-400"> / month</span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-amber-300">
+                        Authoritative Price Book unpublished
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -678,9 +775,6 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                       : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <div className="absolute -top-2.5 right-3 bg-emerald-500 text-slate-950 text-[9px] font-extrabold px-2 py-0.5 rounded-full shadow">
-                    SAVE 20% (2 MO FREE)
-                  </div>
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <div className="p-2 rounded-lg bg-emerald-950 text-emerald-400 border border-emerald-800">
@@ -696,8 +790,18 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     </p>
                   </div>
                   <div className="pt-2 border-t border-slate-800">
-                    <span className="text-base font-extrabold text-emerald-400">₦1,152,000</span>
-                    <span className="text-[10px] text-slate-400"> / year</span>
+                    {authoritativePlan?.pricing.yearlyNgn ? (
+                      <>
+                        <span className="text-base font-extrabold text-emerald-400">
+                          ₦{authoritativePlan.pricing.yearlyNgn.toLocaleString('en-NG')}
+                        </span>
+                        <span className="text-[10px] text-slate-400"> / year</span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-amber-300">
+                        Authoritative Price Book unpublished
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -724,12 +828,24 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     </div>
                     <h5 className="text-xs font-bold text-white mb-1">Lease to Own</h5>
                     <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
-                      Monthly installments build equity toward 100% on-premise perpetual license & source escrow.
+                      Monthly installments build equity toward 100% on-premise perpetual license &amp; source escrow.
                     </p>
                   </div>
                   <div className="pt-2 border-t border-slate-800">
-                    <span className="text-base font-extrabold text-purple-300">₦350,000</span>
-                    <span className="text-[10px] text-slate-400"> / mo x 24 mo</span>
+                    {authoritativePlan?.pricing.leaseToOwnMonthlyNgn ? (
+                      <>
+                        <span className="text-base font-extrabold text-purple-300">
+                          ₦{authoritativePlan.pricing.leaseToOwnMonthlyNgn.toLocaleString('en-NG')}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {' '}/ mo × {authoritativePlan.pricing.leaseToOwnDurationMonths ?? leaseAmortizationMonths} mo
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-amber-300">
+                        Quoted via Finance Price Book
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -749,15 +865,17 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                         onChange={e => setLeaseAmortizationMonths(Number(e.target.value))}
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
                       >
-                        <option value={12}>12 Months Accelerated (₦450,000 / mo)</option>
-                        <option value={24}>24 Months Standard (₦350,000 / mo)</option>
-                        <option value={36}>36 Months Extended (₦260,000 / mo)</option>
+                        <option value={12}>12 Months Accelerated</option>
+                        <option value={24}>24 Months Standard</option>
+                        <option value={36}>36 Months Extended</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Total Buyout Valuation</label>
-                      <div className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg font-bold text-purple-300">
-                        ₦{(leaseAmortizationMonths * (leaseAmortizationMonths === 12 ? 450000 : leaseAmortizationMonths === 24 ? 350000 : 260000)).toLocaleString()} Total
+                      <label className="block text-[11px] text-slate-400 mb-1">Commercial Valuation Source</label>
+                      <div className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg font-semibold text-purple-300">
+                        {authoritativePlan?.pricing.leaseToOwnMonthlyNgn
+                          ? `₦${(authoritativePlan.pricing.leaseToOwnMonthlyNgn * leaseAmortizationMonths).toLocaleString('en-NG')} (${publishedCatalog?.versionCode})`
+                          : 'Determined by Published Price Book'}
                       </div>
                     </div>
                   </div>
@@ -809,7 +927,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     Select All 5 Suites (Max Discount)
                   </button>
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    {bundlePricingCalculation.selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Suites
+                    {selectedBundlesCount} of {CURRICULUM_FLOW_BUNDLES.length} Suites
                   </span>
                 </div>
               </div>
@@ -861,9 +979,9 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                       </div>
 
                       <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
-                        <span className="text-slate-400">Bundle Rate:</span>
-                        <span className="font-bold text-slate-200">
-                          ₦{bundle.monthlyPriceNGN.toLocaleString()} <span className="text-[9px] text-slate-400">/ mo</span>
+                        <span className="text-slate-400">Commercial Rate:</span>
+                        <span className="font-semibold text-slate-300">
+                          {publishedCatalog?.available ? `Price Book ${publishedCatalog.versionCode}` : 'Pending Price Book Publication'}
                         </span>
                       </div>
                     </div>
@@ -871,29 +989,23 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                 })}
               </div>
 
-              {/* Dynamic Pricing Summary Card */}
+              {/* Authoritative Pricing Notice Card */}
               <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950/40 to-slate-950 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-white">Bundle Subscription Subtotal:</span>
-                    {bundlePricingCalculation.discountPercent > 0 && (
-                      <span className="text-[10px] font-bold px-2 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        {bundlePricingCalculation.discountPercent}% Multi-Bundle Discount Applied
-                      </span>
-                    )}
+                    <span className="text-xs font-bold text-white">Authoritative Commercial Catalog Status:</span>
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    {businessModel === 'yearly' ? 'Prepaid annual billing cycle (includes 20% annual term saving)' : 'Recurring monthly billing cycle'}
+                    {publishedCatalog?.available
+                      ? `Bound to published Price Book ${publishedCatalog.versionCode}.`
+                      : 'No published commercial price book is currently active. Finance must approve and publish NG-2026.1-DRAFT before binding subscription prices.'}
                   </p>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <p className="text-xs text-slate-400">Calculated Billable Amount</p>
+                  <p className="text-xs text-slate-400">Selected Suites</p>
                   <p className="text-base font-black text-emerald-400">
-                    {businessModel === 'yearly' 
-                      ? `₦${bundlePricingCalculation.discountedYearlyPriceNGN.toLocaleString()} / yr`
-                      : `₦${bundlePricingCalculation.discountedMonthlyPriceNGN.toLocaleString()} / mo`
-                    }
+                    {selectedBundlesCount} Suite{selectedBundlesCount === 1 ? '' : 's'}
                   </p>
                 </div>
               </div>
@@ -1060,7 +1172,24 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     ))}
                   </div>
                 </div>
-              ) : createdTenant ? (
+              ) : provisioningError ? (
+                <div className="space-y-4">
+                  <div role="alert" className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 flex items-start gap-3">
+                    <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-bold text-white">Provisioning Request Rejected</h4>
+                      <p className="text-xs text-rose-200">{provisioningError}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep(3)}
+                    className="px-4 py-2 rounded-xl border border-slate-700 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    Return to Configuration
+                  </button>
+                </div>
+              ) : createdTenant && provisioningConfirmation ? (
                 <div className="space-y-4">
                   <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-3">
                     <div className="p-2 rounded-lg bg-emerald-900/80 text-emerald-300">
@@ -1068,52 +1197,48 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-white">
-                        Instance Successfully Provisioned & Deployed!
+                        Authoritative Provisioning Recorded ({provisioningConfirmation.provisioningStatus})
                       </h4>
                       <p className="text-xs text-emerald-300/90">
-                        {createdTenant.schoolName} is ready to use with unique credentials below.
+                        {createdTenant.schoolName} was created on the backend (Operation {provisioningConfirmation.operationId}).
                       </p>
                     </div>
                   </div>
 
-                  {/* Access Credentials Box */}
+                  {/* Authoritative Backend Provisioning Metadata */}
                   <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 font-mono text-xs">
                     <div>
-                      <span className="text-[10px] uppercase font-bold text-slate-500">Application ID (client_id)</span>
+                      <span className="text-[10px] uppercase font-bold text-slate-500">Tenant ID</span>
                       <div className="flex items-center justify-between text-emerald-400 mt-0.5">
-                        <span>{createdTenant.appId}</span>
+                        <span>{provisioningConfirmation.tenantId}</span>
                         <button
-                          onClick={() => copyToClipboard(createdTenant.appId, 'appId')}
+                          type="button"
+                          onClick={() => copyToClipboard(provisioningConfirmation.tenantId, 'tenantId')}
                           className="text-slate-400 hover:text-white p-1"
                         >
-                          {copiedKey === 'appId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedKey === 'tenantId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         </button>
                       </div>
                     </div>
 
                     <div>
-                      <span className="text-[10px] uppercase font-bold text-slate-500">App Secret (client_secret)</span>
-                      <div className="flex items-center justify-between text-amber-300 mt-0.5">
-                        <span className="truncate mr-2">{createdTenant.appSecret}</span>
-                        <button
-                          onClick={() => copyToClipboard(createdTenant.appSecret, 'appSecret')}
-                          className="text-slate-400 hover:text-white p-1"
-                        >
-                          {copiedKey === 'appSecret' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] uppercase font-bold text-slate-500">Instance URL Endpoint</span>
+                      <span className="text-[10px] uppercase font-bold text-slate-500">Application Instance ID</span>
                       <div className="flex items-center justify-between text-sky-300 mt-0.5">
-                        <span>https://{createdTenant.subdomain}</span>
+                        <span>{provisioningConfirmation.instanceId}</span>
                         <button
-                          onClick={() => copyToClipboard(`https://${createdTenant.subdomain}`, 'url')}
+                          type="button"
+                          onClick={() => copyToClipboard(provisioningConfirmation.instanceId, 'instanceId')}
                           className="text-slate-400 hover:text-white p-1"
                         >
-                          {copiedKey === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedKey === 'instanceId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-slate-500">Administrator Invitation Status</span>
+                      <div className="text-amber-300 mt-0.5">
+                        Delivery: {provisioningConfirmation.invitationDeliveryStatus} · Activation: {provisioningConfirmation.administratorActivationStatus}
                       </div>
                     </div>
                   </div>

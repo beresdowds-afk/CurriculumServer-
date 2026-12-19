@@ -170,6 +170,7 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
   const { branding, hero, sections: _sections, authPresentation, contact } = mutableConfig;
   const [selectedAuthGroup, setSelectedAuthGroup] = useState<string>(authPresentation.defaultGroup || 'student');
   const [authId, setAuthId] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -184,22 +185,71 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
     branding.borderRadius === 'xl' ? 'rounded-2xl' :
     branding.borderRadius === '2xl' ? 'rounded-3xl' : 'rounded-lg';
 
+  const handleProtectedWorkspaceAction = () => {
+    if (unifiedApiClient.isAuthenticated('school_flow')) {
+      onEnterWorkspace();
+      return;
+    }
+    const loginCard = typeof document !== 'undefined' ? document.getElementById('portal-login') : null;
+    if (loginCard) {
+      loginCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('school_admin', 'login');
+      if (config.tenantId) url.searchParams.set('tenant', config.tenantId);
+      if (config.instanceId) url.searchParams.set('applicationInstanceId', config.instanceId);
+      window.location.assign(url.toString());
+    }
+  };
+
   const handleInstanceLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthLoading(true);
     setAuthError(null);
 
+    const tenantId = (config.tenantId || '').trim();
+    const email = authId.trim();
+    if (!tenantId) {
+      setAuthError('This school homepage is not yet linked to a verified tenant identifier.');
+      return;
+    }
+    if (!email) {
+      setAuthError('Enter your institutional email address.');
+      return;
+    }
+    if (!authPassword) {
+      setAuthError('Enter your institutional password to sign in.');
+      return;
+    }
+
+    setAuthLoading(true);
     try {
-      const email = authId.trim() || `${selectedAuthGroup}@${config.schoolSlug}.sch.ng`;
-      await unifiedApiClient.loginSchool(
-        config.instanceId,
+      const response = await unifiedApiClient.loginSchoolAdministrator(
+        tenantId,
         email,
-        undefined,
-        selectedAuthGroup as Parameters<typeof unifiedApiClient.loginSchool>[3]
+        authPassword,
+        config.instanceId || undefined
       );
+      if ('mfaRequired' in response && response.mfaRequired) {
+        if (typeof window !== 'undefined') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('school_admin', 'login');
+          url.searchParams.set('tenant', tenantId);
+          if (config.instanceId) url.searchParams.set('applicationInstanceId', config.instanceId);
+          window.location.assign(url.toString());
+        }
+        return;
+      }
+      setAuthPassword('');
       onEnterWorkspace();
     } catch (err: unknown) {
-      setAuthError((err instanceof Error ? err.message : String(err)) || 'Authentication failed');
+      const errObj = (err ?? {}) as { error?: string; message?: string };
+      setAuthError(
+        errObj?.error ||
+          (err instanceof Error ? err.message : errObj.message) ||
+          'Authentication failed. Verify your institutional credentials.'
+      );
     } finally {
       setAuthLoading(false);
     }
@@ -431,7 +481,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
             </a>
 
             <button
-              onClick={onEnterWorkspace}
+              type="button"
+              onClick={handleProtectedWorkspaceAction}
               className={`px-4 py-2 text-xs font-bold text-white ${borderRadiusClass} shadow-lg transition-all flex items-center gap-1.5`}
               style={{ backgroundColor: primaryColor }}
             >
@@ -493,7 +544,8 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
 
               <div className={`pt-2 flex flex-wrap items-center gap-4 ${hero.showQuickAuthBox ? '' : 'justify-center'}`}>
                 <button
-                  onClick={onEnterWorkspace}
+                  type="button"
+                  onClick={handleProtectedWorkspaceAction}
                   className={`px-6 py-3.5 text-sm font-bold text-white ${borderRadiusClass} shadow-xl transition-all flex items-center gap-2`}
                   style={{ backgroundColor: primaryColor }}
                 >
@@ -564,13 +616,30 @@ export const InstanceBrandedHomepage: React.FC<InstanceBrandedHomepageProps> = (
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Institutional ID / Student Number / Email
+                        Institutional Email
                       </label>
                       <input
-                        type="text"
+                        type="email"
+                        required
+                        autoComplete="username"
                         value={authId}
                         onChange={e => setAuthId(e.target.value)}
                         placeholder={`${selectedAuthGroup}@${config.schoolSlug}.sch.ng`}
+                        className="w-full bg-[#0B0F17] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Password
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        autoComplete="current-password"
+                        value={authPassword}
+                        onChange={e => setAuthPassword(e.target.value)}
+                        placeholder="Enter institutional password"
                         className="w-full bg-[#0B0F17] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none transition-colors"
                       />
                     </div>

@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
+import type { SchoolInstitutionalIdentity } from '../../packages/shared-types/src/apiContracts';
 import { UserRole } from '../types';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { LandingFooter } from './LandingFooter';
@@ -25,7 +26,8 @@ import type { LandingFooterConfig } from '../types/homepageEngine';
 
 interface CurriculumFlowPublicHomeProps {
   onEnterSchoolWorkspace: () => void;
-  onSelectRoleLogin: (role: UserRole) => void;
+  onAuthenticatedSchool?: (school: SchoolInstitutionalIdentity) => void;
+  onSelectRoleLogin?: (role: UserRole) => void;
   onOpenWorkspaceTab?: (tab: string) => void;
   onOpenUniversalOnboarding?: () => void;
   onSwitchToServer: () => void;
@@ -35,14 +37,14 @@ interface CurriculumFlowPublicHomeProps {
 
 export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> = ({
   onEnterSchoolWorkspace,
-  onSelectRoleLogin,
+  onAuthenticatedSchool,
   onOpenWorkspaceTab,
   onOpenUniversalOnboarding,
   onSwitchToServer,
   onOpenFlowAdminConsole,
   initialFooter
 }) => {
-  const [selectedRole, setSelectedRole] = useState<UserRole>('principal');
+  const [loginTenantId, setLoginTenantId] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
@@ -87,33 +89,53 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
     }
   };
 
-  const handleRoleQuickLogin = async (e: React.FormEvent) => {
+  const handleInstitutionalLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoginLoading(true);
     setLoginError(null);
 
-    try {
-      let email = loginEmail.trim();
-      if (!email) {
-        if (selectedRole === 'proprietor') email = 'proprietor@curriculumflow.edu.ng';
-        else if (selectedRole === 'principal') email = 'principal@curriculumflow.edu.ng';
-        else if (selectedRole === 'ict_system_admin') email = 'ict@curriculumflow.edu.ng';
-        else if (selectedRole === 'teacher') email = 'teacher@curriculumflow.edu.ng';
-        else if (selectedRole === 'bursar_finance') email = 'bursar@curriculumflow.edu.ng';
-        else if (selectedRole === 'student') email = 'student@curriculumflow.edu.ng';
-        else if (selectedRole === 'parent') email = 'parent@curriculumflow.edu.ng';
-        else email = 'admin@curriculumflow.edu.ng';
-      }
+    const tenantId = loginTenantId.trim();
+    const email = loginEmail.trim();
+    const password = loginPassword;
 
-      if (loginPassword.trim()) {
-        await unifiedApiClient.loginSchool('tenant-apex-01', email, loginPassword, selectedRole);
-        onSelectRoleLogin(selectedRole);
+    if (!tenantId) {
+      setLoginError('Enter your School Tenant ID supplied during school provisioning.');
+      return;
+    }
+    if (!email) {
+      setLoginError('Enter your institutional email address.');
+      return;
+    }
+    if (!password) {
+      setLoginError('Your institutional password is required to sign in.');
+      return;
+    }
+
+    setLoginLoading(true);
+    try {
+      const response = await unifiedApiClient.loginSchoolAdministrator(tenantId, email, password);
+      if ('mfaRequired' in response && response.mfaRequired) {
+        if (typeof window !== 'undefined') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('school_admin', 'login');
+          url.searchParams.set('tenant', tenantId);
+          window.location.assign(url.toString());
+        }
+        return;
+      }
+      const verifiedSchool = await unifiedApiClient.getMySchool();
+      setLoginPassword('');
+      if (onAuthenticatedSchool) {
+        onAuthenticatedSchool(verifiedSchool);
       } else {
-        onSelectRoleLogin(selectedRole);
+        onEnterSchoolWorkspace();
       }
     } catch (err: unknown) {
       const errObj = (err ?? {}) as { error?: string; message?: string };
-      setLoginError(errObj?.error || (err instanceof Error ? err.message : errObj.message) || 'Authentication failed. Check credentials or launch the role workspace.');
+      setLoginError(
+        errObj?.error ||
+          (err instanceof Error ? err.message : errObj.message) ||
+          'Authentication failed. Verify your School Tenant ID, email, and password.'
+      );
     } finally {
       setLoginLoading(false);
     }
@@ -298,66 +320,45 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                   </span>
                 </div>
 
-                <form onSubmit={handleRoleQuickLogin} className="mt-5 space-y-4">
+                <form onSubmit={handleInstitutionalLogin} className="mt-5 space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Select User Category
+                      School Tenant ID
                     </label>
-                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0B0F17] rounded-xl border border-slate-800 text-xs">
-                      {(
-                        [
-                          { role: 'proprietor' as UserRole, label: 'Proprietor' },
-                          { role: 'principal' as UserRole, label: 'Principal' },
-                          { role: 'ict_system_admin' as UserRole, label: 'ICT Admin' },
-                          { role: 'teacher' as UserRole, label: 'Teacher' },
-                          { role: 'bursar_finance' as UserRole, label: 'Bursar' },
-                          { role: 'student' as UserRole, label: 'Student' }
-                        ]
-                      ).map(item => (
-                        <button
-                          key={item.role}
-                          type="button"
-                          onClick={() => setSelectedRole(item.role)}
-                          className={`py-2 px-2 rounded-lg font-bold transition-all text-center cursor-pointer ${
-                            selectedRole === item.role
-                              ? 'bg-emerald-600 text-white'
-                              : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="off"
+                      value={loginTenantId}
+                      onChange={e => setLoginTenantId(e.target.value)}
+                      placeholder="e.g. ten_your_school_id"
+                      className="w-full bg-[#0B0F17] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
+                    />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Institutional Identity / Email
+                      Institutional Email
                     </label>
                     <input
-                      type="text"
+                      type="email"
+                      required
+                      autoComplete="username"
                       value={loginEmail}
                       onChange={e => setLoginEmail(e.target.value)}
-                      placeholder={
-                        selectedRole === 'proprietor' ? 'proprietor@curriculumflow.edu.ng' :
-                        selectedRole === 'principal' ? 'principal@curriculumflow.edu.ng' :
-                        selectedRole === 'ict_system_admin' ? 'ict@curriculumflow.edu.ng' :
-                        selectedRole === 'teacher' ? 'teacher@curriculumflow.edu.ng' :
-                        selectedRole === 'bursar_finance' ? 'bursar@curriculumflow.edu.ng' :
-                        selectedRole === 'student' ? 'student@curriculumflow.edu.ng' :
-                        selectedRole === 'parent' ? 'parent@curriculumflow.edu.ng' :
-                        'admin@curriculumflow.edu.ng'
-                      }
+                      placeholder="administrator@yourschool.edu.ng"
                       className="w-full bg-[#0B0F17] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Password <span className="text-slate-500 font-normal">(optional for campus preview)</span>
+                      Password
                     </label>
                     <input
                       type="password"
+                      required
+                      autoComplete="current-password"
                       value={loginPassword}
                       onChange={e => setLoginPassword(e.target.value)}
                       placeholder="Enter institutional password"
@@ -371,22 +372,42 @@ export const CurriculumFlowPublicHome: React.FC<CurriculumFlowPublicHomeProps> =
                     className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loginLoading ? (
-                      <span>Validating Institutional Role...</span>
+                      <span>Verifying Institutional Session...</span>
                     ) : (
                       <>
-                        <span>Sign In as {selectedRole.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span>Sign In to School Workspace</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
 
                   {loginError && (
-                    <div className="p-2.5 bg-rose-950/40 border border-rose-800/50 rounded-xl text-xs text-rose-300 text-center">
+                    <div role="alert" className="p-2.5 bg-rose-950/40 border border-rose-800/50 rounded-xl text-xs text-rose-300 text-center">
                       {loginError}
                     </div>
                   )}
 
-                  <p className="text-[11px] text-slate-400 text-center pt-2">
+                  <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span>Using Google OIDC, OTP, or an activation link?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== 'undefined') {
+                          const url = new URL(window.location.href);
+                          url.searchParams.set('school_admin', 'login');
+                          if (loginTenantId.trim()) {
+                            url.searchParams.set('tenant', loginTenantId.trim());
+                          }
+                          window.location.assign(url.toString());
+                        }
+                      }}
+                      className="font-semibold text-emerald-400 hover:text-emerald-300 underline cursor-pointer shrink-0"
+                    >
+                      School Access Portal
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400 text-center pt-1">
                     Permissions are strictly resolved and validated by the backend. User cannot escalate privileges by selecting an unauthorized role.
                   </p>
                 </form>

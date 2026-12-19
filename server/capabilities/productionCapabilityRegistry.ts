@@ -138,6 +138,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     id: 'school_provisioning',
     description: 'Platform-administrator school provisioning and invitation activation.',
     routes: [
+      { method: 'GET', path: exact('/schools/activation/preview') },
       { method: 'POST', path: exact('/schools/provision', '/schools/activation') },
       { method: 'POST', path: new RegExp(`^/schools/provision/${uuid}/retry$`, 'i') },
       { method: 'GET', path: new RegExp(`^/schools/provision/${uuid}(?:/steps)?$`, 'i') }
@@ -2395,8 +2396,9 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     description: 'Authenticated institutional customer onboarding save/resume, durable versioned IIAPE profile evaluation/revision, and Authoritative Price Book commercial proposals and agreement acceptance.',
     routes: [
       { method: 'GET', path: exact('/customer/onboarding/applications') },
-      { method: 'POST', path: exact('/customer/onboarding/applications', '/customer/iiape/evaluate', '/customer/commercial/proposals') },
+      { method: 'POST', path: exact('/customer/onboarding/applications', '/customer/onboarding/applications/submit', '/customer/iiape/evaluate', '/customer/commercial/proposals') },
       { method: 'GET', path: new RegExp(`^/customer/onboarding/applications/${uuid}$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/customer/onboarding/applications/${uuid}/submit$`, 'i') },
       { method: 'POST', path: new RegExp(`^/customer/iiape/profiles/${uuid}/(?:request|revise)$`, 'i') },
       { method: 'POST', path: new RegExp(`^/customer/commercial/entitlements/${uuid}/accept$`, 'i') }
     ],
@@ -2471,6 +2473,253 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     readinessEvidence: [
       'principal_only_transcript_approval_and_signed_downloadable_output',
       'interschool_student_transfer_permanently_rejected_with_410'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'commercial_public_catalog',
+    description: 'Public sanitized commercial catalog, deterministic quote calculator, and server-side checkout plan selection validator backed exclusively by approved, published Authoritative Price Book versions.',
+    routes: [
+      { method: 'GET', path: exact('/commercial/catalog/active') },
+      { method: 'POST', path: exact('/commercial/checkout/validate-selection', '/commercial/quotes/calculate') }
+    ],
+    requiredRepositories: [
+      'CommercialPlatformEngine',
+      'CommercialPriceBookPostgresStore',
+      'DurableEngineStateRepository'
+    ],
+    requiredMigrations: [69, 83, 84],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: [
+      'server/commercial/authoritativePriceBookConsolidation.test.ts',
+      'server/commercial/commercialProductionPersistenceAndAuth.test.ts'
+    ],
+    readinessEvidence: [
+      'published_only_public_commercial_catalog_sanitization',
+      'postgresql_durable_price_book_and_relational_recovery',
+      'server_side_checkout_price_tampering_and_stale_version_enforcement'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'commercial_price_book_platform_admin',
+    description: 'Platform administrator Authoritative Price Book versioning, maker-checker approval, atomic publication, tax/promo/overage governance, billing readiness, and PAYG administration protected by Central IAM SSO cookies/Bearer JWTs and CSRF checks.',
+    routes: [
+      {
+        method: 'GET',
+        path: exact(
+          '/admin/commercial/price-book',
+          '/admin/commercial/price-book/review-report',
+          '/admin/commercial/audit-logs',
+          '/admin/commercial/financial-reporting',
+          '/admin/commercial/billing/overview',
+          '/admin/commercial/billing/readiness',
+          '/admin/commercial/payg/overview'
+        )
+      },
+      {
+        method: 'POST',
+        path: exact(
+          '/admin/commercial/price-book/versions',
+          '/admin/commercial/billing/recurring-cycle/run',
+          '/admin/commercial/billing/lease-delinquencies/evaluate',
+          '/admin/commercial/billing/refunds',
+          '/admin/commercial/payg/consumption/sms',
+          '/admin/commercial/payg/consumption/whatsapp',
+          '/admin/commercial/payg/invoices/consolidate',
+          '/admin/commercial/payg/jobs/run'
+        )
+      },
+      { method: 'POST', path: /^\/admin\/commercial\/price-book\/versions\/[^/]+\/(?:submit|approve|reject|publish)$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/price-book\/items\/[^/]+\/approve$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/student-overages\/[^/]+\/approve-exception$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/wht-credits\/[^/]+\/reconcile$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/billing\/subscriptions\/[^/]+\/payment-failure$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/payg\/consumption\/[^/]+\/reverse$/ },
+      { method: 'POST', path: /^\/admin\/commercial\/payg\/jobs\/[^/]+\/recover$/ },
+      {
+        method: 'PUT',
+        path: exact(
+          '/admin/commercial/price-book/items',
+          '/admin/commercial/tax-rules',
+          '/admin/commercial/promos',
+          '/admin/commercial/payg/tariffs'
+        )
+      },
+      {
+        method: 'PATCH',
+        path: exact(
+          '/admin/commercial/price-book/schedule-policy',
+          '/admin/commercial/student-overage-policy'
+        )
+      },
+      { method: 'DELETE', path: /^\/admin\/commercial\/price-book\/items\/[^/]+$/ },
+      { method: 'DELETE', path: /^\/admin\/commercial\/promos\/[^/]+$/ }
+    ],
+    requiredRepositories: [
+      'CommercialPlatformEngine',
+      'CommercialPriceBookPostgresStore',
+      'DurableEngineStateRepository',
+      'BillingRemediationEngine',
+      'PaygServiceBillingEngine'
+    ],
+    requiredMigrations: [69, 73, 74, 83, 84],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'verified_platform_administrator_central_iam',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: [
+      'server/commercial/authoritativePriceBookConsolidation.test.ts',
+      'server/commercial/commercialProductionPersistenceAndAuth.test.ts',
+      'server/commercial/commercialPlatform.test.ts'
+    ],
+    readinessEvidence: [
+      'central_iam_sso_cookie_and_bearer_jwt_admin_auth',
+      'csrf_origin_and_custom_header_enforcement',
+      'maker_checker_dual_approval_and_atomic_publish_supersession',
+      'postgresql_durable_snapshot_and_normalized_billing_tables'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'commercial_school_billing',
+    description: 'Tenant-isolated school commercial agreements, software acquisitions, subscriptions, prepaid wallets, usage billing, fail-closed payment initialization/verification, and PAYG domain/tracking endpoints.',
+    routes: [
+      { method: 'GET', path: /^\/commercial\/tenants\/[^/]+\/profile$/ },
+      { method: 'GET', path: /^\/commercial\/billing\/tenants\/[^/]+\/summary$/ },
+      { method: 'GET', path: /^\/commercial\/billing\/receipts\/[^/]+$/ },
+      { method: 'GET', path: /^\/commercial\/payg\/tenants\/[^/]+\/dashboard$/ },
+      {
+        method: 'POST',
+        path: exact(
+          '/commercial/acquisitions',
+          '/commercial/subscriptions',
+          '/commercial/invoices/standalone',
+          '/commercial/wht-credits',
+          '/commercial/continuous-services',
+          '/commercial/wallets/topup',
+          '/commercial/usage/events',
+          '/commercial/usage/statements/invoice',
+          '/commercial/student-capacity/evaluate',
+          '/commercial/billing/acquisitions/one-time',
+          '/commercial/billing/acquisitions/lease-to-own',
+          '/commercial/billing/subscriptions',
+          '/commercial/billing/continuous-services',
+          '/commercial/billing/payments/initialize',
+          '/commercial/billing/payments/checkout-return',
+          '/commercial/billing/payments/verify',
+          '/commercial/payg/domains/register',
+          '/commercial/payg/tracking/subscriptions'
+        )
+      },
+      { method: 'POST', path: /^\/commercial\/acquisitions\/[^/]+\/payments$/ },
+      { method: 'POST', path: /^\/commercial\/billing\/acquisitions\/[^/]+\/(?:schedule|early-settlement)$/ },
+      { method: 'POST', path: /^\/commercial\/billing\/acquisitions\/[^/]+\/installments\/[0-9]+\/obligation$/ },
+      { method: 'POST', path: /^\/commercial\/billing\/subscriptions\/[^/]+\/(?:plan-change|cancel)$/ },
+      { method: 'POST', path: /^\/commercial\/payg\/domains\/[^/]+\/(?:auto-charge|execute-registration|execute-renewal)$/ },
+      { method: 'POST', path: /^\/commercial\/payg\/tracking\/subscriptions\/[^/]+\/cancel$/ }
+    ],
+    requiredRepositories: [
+      'CommercialPlatformEngine',
+      'BillingRemediationEngine',
+      'PaygServiceBillingEngine',
+      'AuthorizationRepository'
+    ],
+    requiredMigrations: [69, 73, 74, 83, 84],
+    authentication: 'tenant_user_session',
+    authorization: {
+      rule: 'verified_tenant_session_and_tenant_isolation',
+      permissions: ['commercial.billing.read', 'commercial.billing.manage']
+    },
+    tenantContext: 'transaction_local_tenant',
+    acceptanceTests: [
+      'server/commercial/authoritativePriceBookConsolidation.test.ts',
+      'server/commercial/commercialProductionPersistenceAndAuth.test.ts',
+      'server/commercial/commercialPlatform.test.ts'
+    ],
+    readinessEvidence: [
+      'verified_tenant_jwt_and_active_session_authorization',
+      'strict_cross_tenant_commercial_isolation',
+      'fail_closed_psp_payment_execution_gate'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'cfipre_provisioning_intelligence_layer',
+    description: 'Authenticated CFIPRE AI Provisioning Intelligence Layer (CFIPRE-AIL) conversational requirement discovery, OPEX advisory, snapshot-bound customer billing approval, and human-in-the-loop provisioning handoff with fail-closed PostgreSQL durable session persistence.',
+    routes: [
+      { method: 'GET', path: exact('/cfipre/ail/catalog') },
+      { method: 'POST', path: exact('/cfipre/ail/sessions') },
+      { method: 'GET', path: /^\/cfipre\/ail\/sessions\/[A-Za-z0-9_-]+(?:\/status)?$/ },
+      { method: 'POST', path: /^\/cfipre\/ail\/sessions\/[A-Za-z0-9_-]+\/(?:messages|select-option|approval|submit|internal-approval|diagnose)$/ }
+    ],
+    requiredRepositories: [
+      'CfipreAiIntelligenceService',
+      'DurableEngineStateRepository',
+      'CustomerAuthAndOnboardingService'
+    ],
+    requiredMigrations: [83, 86],
+    authentication: 'central_customer_session',
+    authorization: {
+      rule: 'verified_customer_tenant_or_platform_admin_isolation',
+      permissions: ['customer.onboarding.manage', 'cfipre.ail.session']
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: [
+      'server/cfipre/cfipreAil.test.ts',
+      'server/criticalBlockersResolution.test.ts'
+    ],
+    readinessEvidence: [
+      'durable_engine_state_postgresql_persistence_fail_closed',
+      'cross_tenant_session_isolation_and_prompt_injection_guard',
+      'explicit_snapshot_bound_ui_billing_approval_and_human_gate'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'cfipre_readiness_and_provisioning_api',
+    description: 'CFIPRE application/feature/template discovery, composition validation, readiness evaluation, SIL readiness verification, durable provisioning requests/contracts/runs, and platform-admin-only controlled scripts and migrations.',
+    routes: [
+      { method: 'GET', path: exact('/cfipre/applications', '/cfipre/features', '/cfipre/templates', '/cfipre/readiness/blockers', '/cfipre/scripts', '/cfipre/migrations/status') },
+      { method: 'GET', path: /^\/cfipre\/applications\/[A-Za-z0-9_-]+(?:\/templates)?$/ },
+      { method: 'GET', path: /^\/cfipre\/features\/[A-Za-z0-9_-]+(?:\/(?:dependencies|compatibility))?$/ },
+      { method: 'GET', path: /^\/cfipre\/readiness\/(?:assessments|evidence)\/[A-Za-z0-9_-]+$/ },
+      { method: 'GET', path: /^\/cfipre\/sil\/readiness\/[A-Za-z0-9_-]+$/ },
+      { method: 'GET', path: /^\/cfipre\/provisioning\/requests\/[A-Za-z0-9_-]+(?:\/plan)?$/ },
+      { method: 'GET', path: /^\/cfipre\/provisioning\/runs\/[A-Za-z0-9_-]+$/ },
+      { method: 'GET', path: /^\/cfipre\/scripts\/(?:executions\/)?[A-Za-z0-9_-]+$/ },
+      { method: 'GET', path: /^\/cfipre\/migrations\/executions\/[A-Za-z0-9_-]+$/ },
+      { method: 'POST', path: exact('/cfipre/features/discover', '/cfipre/compositions/resolve', '/cfipre/compositions/validate', '/cfipre/compositions/compatibility-check', '/cfipre/templates/resolve', '/cfipre/templates/validate', '/cfipre/readiness/evaluate', '/cfipre/sil/readiness/verify', '/cfipre/provisioning/requests', '/cfipre/migrations/plan', '/cfipre/migrations/validate', '/cfipre/migrations/dry-run', '/cfipre/migrations/execute') },
+      { method: 'POST', path: /^\/cfipre\/provisioning\/requests\/[A-Za-z0-9_-]+\/(?:plan|submit)$/ },
+      { method: 'POST', path: /^\/cfipre\/provisioning\/runs\/[A-Za-z0-9_-]+\/reconcile$/ },
+      { method: 'POST', path: /^\/cfipre\/scripts\/executions\/[A-Za-z0-9_-]+\/reconcile$/ },
+      { method: 'POST', path: /^\/cfipre\/scripts\/[A-Za-z0-9_-]+\/(?:validate|plan|execute)$/ },
+      { method: 'POST', path: /^\/cfipre\/migrations\/executions\/[A-Za-z0-9_-]+\/reconcile$/ }
+    ],
+    requiredRepositories: [
+      'CfipreProvisioningEngine',
+      'DurableEngineStateRepository',
+      'AuthorizationRepository'
+    ],
+    requiredMigrations: [8, 10, 47, 83],
+    authentication: 'platform_administrator',
+    authorization: {
+      rule: 'authenticated_cfipre_caller_with_platform_admin_for_scripts_and_migrations',
+      permissions: []
+    },
+    tenantContext: 'control_plane_transaction',
+    acceptanceTests: [
+      'server/cfipre/cfipreAcceptance.test.ts',
+      'server/criticalBlockersResolution.test.ts'
+    ],
+    readinessEvidence: [
+      'durable_engine_state_postgresql_persistence_fail_closed',
+      'platform_admin_enforcement_for_scripts_and_migrations',
+      'canonical_15_feature_composition_and_readiness_verification'
     ],
     state: 'ready'
   }

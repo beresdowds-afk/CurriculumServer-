@@ -20,6 +20,10 @@ import {
   type CanonicalSchoolFeatureId
 } from './canonicalSchoolFeatureArchitecture';
 import type { DeploymentTargetOption, InstanceArchitectureProfile } from '../../../src/types/iiapEngine';
+import type {
+  SilReadinessAssessment,
+  SilReadinessState
+} from './schoolIntelligenceLayer';
 
 // ============================================================================
 // 1. CANONICAL F0 + 15-FEATURE BUSINESS INVENTORY (SINGLE SOURCE OF TRUTH)
@@ -270,7 +274,12 @@ export type CfipreReadinessBlockerCode =
   | 'UNAVAILABLE_SHARED_SERVICE'
   | 'DEFERRED_CAPABILITY_REQUESTED'
   | 'CHILD_CAPABILITY_UNSUPPORTED'
-  | 'ENTITLEMENT_DENIED';
+  | 'ENTITLEMENT_DENIED'
+  | 'SIL_NOT_CONFIGURED'
+  | 'SIL_INVALID_CONFIG'
+  | 'SIL_TENANT_MISMATCH'
+  | 'SIL_ENTITLEMENT_INVALID'
+  | 'SIL_AI_GATEWAY_UNAVAILABLE';
 
 export interface CfipreReadinessBlocker {
   readonly blockerId: string;
@@ -289,7 +298,8 @@ export interface CfipreReadinessBlocker {
     | 'storage'
     | 'acceptance_tests'
     | 'shared_service'
-    | 'entitlement';
+    | 'entitlement'
+    | 'school_intelligence_layer';
   readonly message: string;
   readonly remediation: string;
 }
@@ -307,7 +317,8 @@ export interface CfipreEvidenceCheck {
     | 'storage'
     | 'acceptance_tests'
     | 'shared_service'
-    | 'entitlement';
+    | 'entitlement'
+    | 'school_intelligence_layer';
   readonly passed: boolean;
   readonly verifiedAt: string;
   readonly expiresAt: string;
@@ -352,6 +363,8 @@ export interface CfipreReadinessAssessment {
     readonly status: 'available' | 'degraded' | 'unavailable' | 'planned_deferred';
     readonly requiredBy: readonly string[];
   }>;
+  /** Mandatory CFIPRE School Intelligence Layer (SIL) readiness assessment. */
+  readonly silReadiness?: SilReadinessAssessment;
 }
 
 // ============================================================================
@@ -568,6 +581,13 @@ export interface CfipreProvisioningContractV1 {
   readonly templateBindings: readonly CfipreResolvedTemplateBinding[];
   readonly mandatoryFoundationVersion: string | null;
   readonly cfHrVersion: string | null;
+  readonly schoolIntelligenceLayer: {
+    readonly mandatory: true;
+    readonly templateId: 'school_intelligence_layer';
+    readonly configVersion: string;
+    readonly aiGatewayServiceId: 'central_ai_gateway';
+    readonly silServiceIdentity: string;
+  };
   readonly sharedServiceEntitlements: readonly CanonicalCentralServiceId[];
   readonly architectureProfile: InstanceArchitectureProfile;
   readonly databaseStrategy: InstanceArchitectureProfile['databaseStrategy'];
@@ -643,6 +663,9 @@ export interface CfipreActivationEvidenceBundle {
   readonly migrationsVerified: boolean;
   readonly featureAcceptanceVerified: boolean;
   readonly domainTlsVerified?: boolean;
+  /** Authoritative CFIPRE School Intelligence Layer (SIL) readiness verification evidence. */
+  readonly silReadinessVerified?: boolean;
+  readonly silReadinessStatus?: SilReadinessState;
 }
 
 export interface CfipreExecutionStepRecord {

@@ -691,8 +691,43 @@ class UnifiedApiClient {
     return res.data;
   }
 
-  public async activateSchoolAdministrator(token: string, password: string): Promise<{ tenantId: string; status: string }> {
-    const res = await this.request<{ success: boolean; data: { tenantId: string; status: string } }>(
+  public async previewSchoolActivation(token: string): Promise<{
+    tenantId: string;
+    schoolId: string;
+    applicationInstanceId: string | null;
+    schoolName: string;
+    administratorName: string;
+    administratorEmail: string;
+    expiresAt: string;
+  }> {
+    const qs = new URLSearchParams({ token });
+    const res = await this.request<{
+      success: boolean;
+      data: {
+        tenantId: string;
+        schoolId: string;
+        applicationInstanceId: string | null;
+        schoolName: string;
+        administratorName: string;
+        administratorEmail: string;
+        expiresAt: string;
+      };
+    }>(
+      `/api/v1/schools/activation/preview?${qs.toString()}`,
+      { method: 'GET' },
+      'none'
+    );
+    return res.data;
+  }
+
+  public async activateSchoolAdministrator(
+    token: string,
+    password: string
+  ): Promise<{ tenantId: string; applicationInstanceId?: string | null; status: string }> {
+    const res = await this.request<{
+      success: boolean;
+      data: { tenantId: string; applicationInstanceId?: string | null; status: string };
+    }>(
       '/api/v1/schools/activation',
       { method: 'POST', body: JSON.stringify({ token, password }) },
       'none'

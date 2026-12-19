@@ -67,9 +67,10 @@ import { homepageClient } from '../../../src/services/homepageClient';
 import { createDefaultLandingFooter } from '../../../src/data/homepageTemplatesData';
 import type { LandingFooterAppKey, LandingFooterConfig } from '../../../src/types/homepageEngine';
 import { PlatformAdminLoginGate } from './components/PlatformAdminLoginGate';
+import { CustomerSelfServicePortalGate } from '../../../src/components/CustomerSelfServicePortalGate';
 
 export const CurriculumServerApp: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'public_homepage' | 'control_plane'>('public_homepage');
+  const [viewMode, setViewMode] = useState<'public_homepage' | 'customer_self_service' | 'control_plane'>('public_homepage');
   const [activeTab, setActiveTab] = useState<ServerNavTab>('platform_overview');
   const [tenants, setTenants] = useState<TenantSchoolApp[]>(INITIAL_PROVISIONED_TENANTS);
   const [clonedTenants, setClonedTenants] = useState<TenantSchoolApp[]>(INITIAL_CLONED_TENANTS);
@@ -338,6 +339,17 @@ export const CurriculumServerApp: React.FC = () => {
     return;
   }
 
+  // Public Customer Self-Service routes use Central Customer IAM — never PlatformAdminLoginGate.
+  if (
+    hash === 'customer-self-service' ||
+    hash === 'customer_self_service' ||
+    ((hash === 'customer-portal' || hash === 'customer_portal') &&
+      !unifiedApiClient.isAuthenticated('control_plane'))
+  ) {
+    setViewMode('customer_self_service');
+    return;
+  }
+
   setViewMode('control_plane');
 
   if (hash === 'control-plane-cockpit' || hash === 'tenants' ||
@@ -525,6 +537,12 @@ export const CurriculumServerApp: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenCustomerSelfService = () => {
+    setViewMode('customer_self_service');
+    window.location.hash = '#/customer-self-service';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleExploreFlowPublicHome = () => {
     setActiveApplication('curriculum_flow');
   };
@@ -613,7 +631,7 @@ export const CurriculumServerApp: React.FC = () => {
           }}
           onExploreFlow={handleExploreFlowPublicHome}
           onOpenControlPlaneLogin={() => handleOpenControlPlaneTab('platform_overview')}
-          onOpenCustomerPortalLogin={() => handleOpenControlPlaneTab('customer_portal')}
+          onOpenCustomerPortalLogin={handleOpenCustomerSelfService}
           onNavigateToConsole={() => handleOpenControlPlaneTab('platform_overview')}
           onNavigateToControlPlaneTab={handleOpenControlPlaneTab}
         />
@@ -629,6 +647,12 @@ export const CurriculumServerApp: React.FC = () => {
           />
         )}
       </div>
+    );
+  }
+
+  if (viewMode === 'customer_self_service') {
+    return (
+      <CustomerSelfServicePortalGate onBackToHomepage={handleViewPublicHomepage} />
     );
   }
 

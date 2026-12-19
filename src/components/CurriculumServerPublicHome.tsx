@@ -25,7 +25,7 @@ import {
 import { LandingFooter } from './LandingFooter';
 import { homepageClient } from '../services/homepageClient';
 import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
-import { commercialBillingClient } from '../services/commercialBillingClient';
+import { commercialBillingClient, subscribePriceBookUpdates } from '../services/commercialBillingClient';
 import type { LandingFooterConfig } from '../types/homepageEngine';
 import type {
   PublicCommercialCatalog,
@@ -111,6 +111,10 @@ export const CurriculumServerPublicHome: React.FC<CurriculumServerPublicHomeProp
       return;
     }
     void loadPublishedPricing();
+    const unsubscribe = subscribePriceBookUpdates(() => {
+      void loadPublishedPricing();
+    });
+    return unsubscribe;
   }, [initialCatalog, loadPublishedPricing]);
 
   useEffect(() => {

@@ -1,3 +1,9 @@
+/**
+ * @deprecated Orphaned legacy 11-stage onboarding wizard retained only for historical reference.
+ * All public and Control Plane school onboarding flows are consolidated onto
+ * `src/components/SchoolRegistrationWizard.tsx` (backed by Central Customer IAM and
+ * authoritative Commercial Price Book validation). Do NOT mount this component in production.
+ */
 import React, { useState, useEffect } from 'react';
 import {
   UniversalInstanceType,

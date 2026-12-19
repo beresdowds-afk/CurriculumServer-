@@ -556,6 +556,17 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
               </span>
               <span className="text-slate-400">·</span>
               <span className="text-slate-600">
+                Persistence:{' '}
+                <strong className={bundle?.storageMode === 'postgresql' ? 'text-emerald-700 font-mono' : 'text-slate-800 font-mono'}>
+                  {bundle?.storageMode === 'postgresql'
+                    ? `PostgreSQL Durable${typeof bundle.stateVersion === 'number' && bundle.stateVersion > 0 ? ` (v${bundle.stateVersion})` : ''}`
+                    : bundle?.storageMode === 'file_local_dev'
+                      ? 'Local Dev Storage'
+                      : 'In-Memory'}
+                </strong>
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-600">
                 Live PSP:{' '}
                 <strong className={bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'text-emerald-700' : 'text-slate-900'}>
                   {bundle?.paymentExecutionStatus.livePaymentsEnabled ? 'ENABLED' : 'DISABLED (Fail-Closed)'}
@@ -1396,6 +1407,17 @@ export const AuthoritativePriceBookConsole: React.FC<Props> = ({
                     type="number"
                     value={editingItem.monthlyPriceNgn}
                     onChange={e => setEditingItem({ ...editingItem, monthlyPriceNgn: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
+              {editingItem.annualPriceNgn !== undefined && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Annual Price (NGN)</label>
+                  <input
+                    type="number"
+                    value={editingItem.annualPriceNgn}
+                    onChange={e => setEditingItem({ ...editingItem, annualPriceNgn: Number(e.target.value) })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                   />
                 </div>

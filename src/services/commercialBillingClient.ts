@@ -80,6 +80,7 @@ export class CommercialApiError extends Error {
 
 type PriceBookSyncListener = () => void;
 const priceBookListeners = new Set<PriceBookSyncListener>();
+let inFlightActiveCatalogRequest: Promise<ActiveCommercialCatalogResponse> | null = null;
 
 export function subscribePriceBookUpdates(listener: PriceBookSyncListener): () => void {
   priceBookListeners.add(listener);
@@ -89,6 +90,7 @@ export function subscribePriceBookUpdates(listener: PriceBookSyncListener): () =
 }
 
 export function notifyPriceBookUpdated(): void {
+  inFlightActiveCatalogRequest = null;
   for (const listener of priceBookListeners) {
     try {
       listener();
@@ -118,8 +120,10 @@ function getAuthToken(): string | null {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
+  const method = (init.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...(method !== 'GET' && method !== 'HEAD' ? { 'X-Requested-With': 'XMLHttpRequest' } : {}),
     ...(init.headers as Record<string, string> | undefined)
   };
   if (token && !headers.Authorization) {
@@ -148,9 +152,15 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const commercialBillingClient = {
   async getActiveCatalog(): Promise<ActiveCommercialCatalogResponse> {
-    return apiRequest<ActiveCommercialCatalogResponse>('/api/v1/commercial/catalog/active', {
-      cache: 'no-store'
-    });
+    if (!inFlightActiveCatalogRequest) {
+      inFlightActiveCatalogRequest = apiRequest<ActiveCommercialCatalogResponse>(
+        '/api/v1/commercial/catalog/active',
+        { cache: 'no-store' }
+      ).finally(() => {
+        inFlightActiveCatalogRequest = null;
+      });
+    }
+    return inFlightActiveCatalogRequest;
   },
 
   async validatePublicPlanSelection(payload: {

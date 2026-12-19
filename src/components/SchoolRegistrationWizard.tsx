@@ -38,11 +38,29 @@ import {
   CommercialApiError,
   type ValidatedPublicPlanSelection
 } from '../services/commercialBillingClient';
+import { CfipreProvisioningAssistant } from './CfipreProvisioningAssistant';
 
 interface SchoolRegistrationWizardProps {
   isOpen: boolean;
   onClose: () => void;
   initialPlanSelection?: PublicPlanSelectionPayload | null;
+  initialCustomerToken?: string | null;
+  initialCustomerEmail?: string;
+}
+
+interface CustomerSubmissionSummary {
+  applicationId: string;
+  requestReference: string;
+  institutionName: string;
+  activationStatus: string;
+  governanceStatus: string;
+  humanApprovalRequired: boolean;
+  commercialCatalogStatus: string;
+  validatedPlanServiceId: string | null;
+  validatedPriceBookVersionCode: string | null;
+  idempotentReplay: boolean;
+  submittedAt: string;
+  nextSteps: string[];
 }
 
 const COUNTRY_DEFAULTS: Record<string, { timeZone: string; currency: string; language: string }> = {
@@ -85,8 +103,11 @@ function getErrorDetails(error: unknown): {
 export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> = ({
   isOpen,
   onClose,
-  initialPlanSelection
+  initialPlanSelection,
+  initialCustomerToken = null,
+  initialCustomerEmail = ''
 }) => {
+  const [wizardMode, setWizardMode] = useState<'guided_form' | 'ai_advisor'>('guided_form');
   const [step, setStep] = useState(1);
   const [school, setSchool] = useState({
     name: '',
@@ -110,7 +131,8 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     ictAdministratorPhone: '',
     logoUrl: '',
     primaryBrandColor: '#1d4ed8',
-    accentBrandColor: '#0f766e'
+    accentBrandColor: '#0f766e',
+    preferredSilDisplayName: ''
   });
   const [slugEdited, setSlugEdited] = useState(false);
   const [configuration, setConfiguration] = useState({
@@ -151,20 +173,19 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [priceVersionChangedNotice, setPriceVersionChangedNotice] = useState<string | null>(null);
   const [requestedSubdomain, setRequestedSubdomain] = useState('');
   const [requestedCustomDomain, setRequestedCustomDomain] = useState('');
-  const [platformEmail, setPlatformEmail] = useState('');
-  const [securityKey, setSecurityKey] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<SchoolProvisioningConfirmation | null>(null);
   const [operation, setOperation] = useState<SchoolProvisioningOperationResponse | null>(null);
   const [workflowSteps, setWorkflowSteps] = useState<ProvisioningWorkflowStepRecord[]>([]);
   const [customerSavePanelOpen, setCustomerSavePanelOpen] = useState(false);
-  const [customerEmail, setCustomerEmail] = useState('');
+  const [customerEmail, setCustomerEmail] = useState(initialCustomerEmail);
   const [customerPassword, setCustomerPassword] = useState('');
   const [customerFullName, setCustomerFullName] = useState('');
-  const [customerToken, setCustomerToken] = useState<string>('');
+  const [customerToken, setCustomerToken] = useState<string>(initialCustomerToken || '');
   const [savedApplicationId, setSavedApplicationId] = useState<string>('');
   const [customerStatusNotice, setCustomerStatusNotice] = useState<string>('');
+  const [customerSubmission, setCustomerSubmission] = useState<CustomerSubmissionSummary | null>(null);
   const [templates, setTemplates] = useState<ApplicationTemplateRecord[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('school-standard');
   // Institutional Legal Verification, Educational Authorization & Deferred Individual KYC
@@ -484,32 +505,118 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     }
   };
 
+  const isControlPlaneAdmin = unifiedApiClient.isAuthenticated('control_plane');
+
   const submitRegistration = async () => {
     setIsSubmitting(true);
     setError('');
     try {
-      if (!unifiedApiClient.isAuthenticated('control_plane')) {
-        const session = await unifiedApiClient.loginControlPlane(platformEmail, securityKey);
-        unifiedApiClient.setControlPlaneToken(session.token);
-        setSecurityKey('');
+      if (isControlPlaneAdmin) {
+        // Privileged Platform Administrator direct provisioning flow inside Control Plane
+        const confirmation = await unifiedApiClient.provisionSchool(payload, idempotencyKey);
+        setResult(confirmation);
+        setStep(5);
+        const url = new URL(window.location.href);
+        url.searchParams.set('provisioning_operation', confirmation.operationId);
+        window.history.replaceState(null, '', url);
+        setIdempotencyKey(newIdempotencyKey());
+        try {
+          const [op, steps] = await Promise.all([
+            unifiedApiClient.getSchoolProvisioningOperation(confirmation.operationId),
+            unifiedApiClient.getProvisioningWorkflowSteps(confirmation.operationId).catch(() => [] as ProvisioningWorkflowStepRecord[])
+          ]);
+          setOperation(op);
+          setWorkflowSteps(steps);
+        } catch {
+          setError('School state was saved, but status refresh is temporarily unavailable.');
+        }
+        return;
       }
-      const confirmation = await unifiedApiClient.provisionSchool(payload, idempotencyKey);
-      setResult(confirmation);
+
+      // Public Customer Self-Service flow: strictly uses Central IAM customer token
+      // and creates a durable provisioning request queued for mandatory Platform Admin human approval.
+      if (!customerToken) {
+        setError('Sign in or create your Central IAM Institutional Customer account below to submit your school registration request.');
+        return;
+      }
+
+      if (publishedCatalog?.available && publishedCatalog.publicPlans.length > 0) {
+        const matchedPlan = publishedCatalog.publicPlans.find(p => p.serviceId === planReference);
+        if (!matchedPlan) {
+          setError('Please return to Step 3 and select an active plan from the published commercial catalog.');
+          return;
+        }
+      }
+
+      const resp = await fetch('/api/v1/customer/onboarding/applications/submit', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${customerToken}`,
+          'Idempotency-Key': idempotencyKey
+        },
+        body: JSON.stringify({
+          applicationId: savedApplicationId || undefined,
+          idempotencyKey,
+          institutionName: school.name || school.displayName,
+          institutionSlug: school.slug || undefined,
+          schoolType: school.schoolType,
+          country: school.country,
+          stateProvince: school.stateProvince || null,
+          city: school.city || null,
+          officialEmail: school.officialContactEmail || customerEmail,
+          officialPhone: school.telephone || null,
+          representativeName: administrator.fullName || school.principalName || customerFullName || 'Institutional Representative',
+          representativeEmail: administrator.email || school.principalEmail || customerEmail,
+          representativeRole,
+          applicationFamily: applicationId === 'app_curriculum_server' ? 'app_curriculum_server' : 'app_curriculum_flow',
+          selectedFeatures,
+          architecturePreferences: {
+            requestedSubdomain,
+            requestedCustomDomain,
+            preferredSilDisplayName: school.preferredSilDisplayName || undefined
+          },
+          commercialSelection: {
+            commercialModel,
+            planServiceId: publishedCatalog?.available ? planReference : null,
+            priceBookVersionId: publishedCatalog?.available ? priceBookVersionId || publishedCatalog.priceBookVersionId : null,
+            priceBookVersionCode: publishedCatalog?.available ? publishedCatalog.versionCode : null,
+            currency: configuration.currency
+          },
+          draftPayload: {
+            school,
+            configuration,
+            administrator,
+            institutionalVerification: payload.institutionalVerification,
+            deployment: payload.deployment
+          }
+        })
+      });
+
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok || !json?.success || !json?.data?.application) {
+        setError(json?.error || 'Could not submit your school provisioning request.');
+        return;
+      }
+
+      const submitted = json.data;
+      setSavedApplicationId(submitted.application.id);
+      setCustomerSubmission({
+        applicationId: submitted.application.id,
+        requestReference: submitted.requestReference,
+        institutionName: submitted.application.institutionName,
+        activationStatus: submitted.application.activationStatus,
+        governanceStatus: submitted.governanceStatus,
+        humanApprovalRequired: Boolean(submitted.humanApprovalRequired),
+        commercialCatalogStatus: submitted.commercialCatalogStatus,
+        validatedPlanServiceId: submitted.validatedPlanServiceId ?? null,
+        validatedPriceBookVersionCode: submitted.validatedPriceBookVersionCode ?? null,
+        idempotentReplay: Boolean(submitted.idempotentReplay),
+        submittedAt: submitted.submittedAt,
+        nextSteps: Array.isArray(submitted.nextSteps) ? submitted.nextSteps : []
+      });
       setStep(5);
-      const url = new URL(window.location.href);
-      url.searchParams.set('provisioning_operation', confirmation.operationId);
-      window.history.replaceState(null, '', url);
       setIdempotencyKey(newIdempotencyKey());
-      try {
-        const [op, steps] = await Promise.all([
-          unifiedApiClient.getSchoolProvisioningOperation(confirmation.operationId),
-          unifiedApiClient.getProvisioningWorkflowSteps(confirmation.operationId).catch(() => [] as ProvisioningWorkflowStepRecord[])
-        ]);
-        setOperation(op);
-        setWorkflowSteps(steps);
-      } catch {
-        setError('School state was saved, but status refresh is temporarily unavailable.');
-      }
     } catch (requestError) {
       const details = getErrorDetails(requestError);
       setError(details.message);
@@ -528,6 +635,35 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       } else if (details.operation) {
         setStep(5);
       }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const refreshCustomerSubmission = async () => {
+    if (!customerSubmission?.applicationId || !customerToken) return;
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const resp = await fetch(`/api/v1/customer/onboarding/applications/${encodeURIComponent(customerSubmission.applicationId)}`, {
+        headers: { Authorization: `Bearer ${customerToken}` }
+      });
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok || !json?.success || !json?.data) {
+        setError(json?.error || 'Could not refresh application status.');
+        return;
+      }
+      setCustomerSubmission(prev =>
+        prev
+          ? {
+              ...prev,
+              activationStatus: json.data.activationStatus || prev.activationStatus,
+              governanceStatus: String(json.data.draftPayload?.governanceStatus || prev.governanceStatus)
+            }
+          : prev
+      );
+    } catch {
+      setError('Unable to refresh your school registration request status.');
     } finally {
       setIsSubmitting(false);
     }
@@ -612,8 +748,14 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
         setCustomerStatusNotice(json?.error || 'Customer sign-in failed.');
         return;
       }
-      setCustomerToken(json.data.token);
-      setCustomerStatusNotice(`Signed in as ${json.data.customer.email}. You can now save or resume your onboarding application.`);
+      const resolvedToken = json.data?.accessToken || json.data?.token || '';
+      if (!resolvedToken) {
+        setCustomerStatusNotice('Customer authentication response did not include a valid session token.');
+        return;
+      }
+      setCustomerToken(resolvedToken);
+      setCustomerPassword('');
+      setCustomerStatusNotice(`Signed in as ${json.data.customer.email}. You can now save, resume, or submit your school registration request.`);
     } catch {
       setCustomerStatusNotice('Unable to reach Central IAM customer authentication service.');
     }
@@ -694,18 +836,45 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/80 p-3 sm:p-6">
-      <section className="my-auto w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl sm:p-8">
-        <div className="mb-6 flex items-start justify-between gap-4">
+      <section className={`my-auto w-full ${wizardMode === 'ai_advisor' ? 'max-w-5xl' : 'max-w-3xl'} rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl sm:p-8`}>
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-purple-300">School instance registration</p>
             <h2 className="mt-1 text-2xl font-bold">Create a school environment</h2>
-            {step < 5 && <p className="mt-2 text-sm text-slate-400">Step {step} of 4</p>}
+            {wizardMode === 'guided_form' && step < 5 && <p className="mt-2 text-sm text-slate-400">Step {step} of 4</p>}
+            {wizardMode === 'ai_advisor' && (
+              <p className="mt-2 text-sm text-slate-400">Conversational Text &amp; Voice Provisioning Intelligence</p>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setWizardMode('guided_form')}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                  wizardMode === 'guided_form'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Guided Form
+              </button>
+              <button
+                type="button"
+                onClick={() => setWizardMode('ai_advisor')}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                  wizardMode === 'ai_advisor'
+                    ? 'bg-purple-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                AI Provisioning Advisor
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setCustomerSavePanelOpen(open => !open)}
-              className="rounded-lg border border-purple-700/70 bg-purple-950/50 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-900/60"
+              className="whitespace-nowrap rounded-lg border border-purple-700/70 bg-purple-950/50 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-900/60"
             >
               {customerToken ? 'Save / Resume Draft' : 'Customer Sign-In (Save/Resume)'}
             </button>
@@ -765,7 +934,21 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           </div>
         )}
 
-        {step === 1 && (
+        {wizardMode === 'ai_advisor' && (
+          <CfipreProvisioningAssistant
+            authToken={
+              customerToken ||
+              (typeof window !== 'undefined'
+                ? window.sessionStorage?.getItem('cf_school_flow_jwt') ||
+                  window.sessionStorage?.getItem('cf_control_plane_jwt')
+                : null)
+            }
+            initialSchoolName={school.name}
+            onRequireSignIn={() => setCustomerSavePanelOpen(true)}
+          />
+        )}
+
+        {wizardMode === 'guided_form' && step === 1 && (
           <form onSubmit={event => { event.preventDefault(); setStep(2); }} className="grid gap-4 sm:grid-cols-2">
             <Field label="School name" value={school.name} onChange={value => updateSchool('name', value)} />
             <Field label="Display name" value={school.displayName} onChange={value => updateSchool('displayName', value)} />
@@ -795,6 +978,22 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             <Field label="Logo URL (HTTPS)" type="url" required={false} value={school.logoUrl} onChange={value => updateSchool('logoUrl', value)} />
             <Field label="Primary brand color" type="color" value={school.primaryBrandColor} onChange={value => updateSchool('primaryBrandColor', value)} />
             <Field label="Accent brand color" type="color" value={school.accentBrandColor} onChange={value => updateSchool('accentBrandColor', value)} />
+            <div className="sm:col-span-2 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3.5 space-y-2">
+              <div className="text-xs font-semibold text-indigo-300">
+                School Intelligence Layer (SIL) — Included Automatically
+              </div>
+              <p className="text-xs text-slate-400">
+                Every provisioned school includes its own role-aware AI assistant. Choose an optional display name now (default:{' '}
+                <strong className="text-slate-200">{school.name.trim() ? `${school.name.trim()} Intelligence` : 'School Intelligence'}</strong>
+                ); authorised school leaders can rename it anytime without redeploying.
+              </p>
+              <Field
+                label="Preferred School Intelligence (SIL) display name (optional)"
+                required={false}
+                value={school.preferredSilDisplayName}
+                onChange={value => updateSchool('preferredSilDisplayName', value)}
+              />
+            </div>
             <h3 className="sm:col-span-2 mt-3 font-semibold text-white">
               Institutional Governance &amp; Legal Verification (No Individual Proprietor Required)
             </h3>
@@ -1016,7 +1215,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           </form>
         )}
 
-        {step === 2 && (
+        {wizardMode === 'guided_form' && step === 2 && (
           <form onSubmit={event => { event.preventDefault(); setStep(3); }} className="grid gap-4 sm:grid-cols-2">
             <Field label="Time zone" value={configuration.timeZone} onChange={value => setConfiguration(previous => ({ ...previous, timeZone: value }))} />
             <Field label="Currency (ISO code)" value={configuration.currency} onChange={value => setConfiguration(previous => ({ ...previous, currency: value.toUpperCase() }))} />
@@ -1031,7 +1230,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           </form>
         )}
 
-        {step === 3 && (
+        {wizardMode === 'guided_form' && step === 3 && (
           <form onSubmit={event => { event.preventDefault(); setStep(4); }} className="space-y-4">
             <p className="text-sm text-slate-400">The administrator will receive a one-time email invitation and set a password after verifying access to the invited email address.</p>
             <Field label="First administrator full name" value={administrator.fullName} onChange={value => setAdministrator(previous => ({ ...previous, fullName: value }))} />
@@ -1429,13 +1628,23 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                   </>
                 )}
               </div>
-            ) : (
+            ) : publishedCatalog && !publishedCatalog.available && !isControlPlaneAdmin ? (
+              <div className="sm:col-span-2 rounded-xl border border-amber-700/50 bg-amber-950/30 p-3.5 text-xs text-amber-200 space-y-1">
+                <div className="font-semibold text-amber-100">
+                  Authoritative Commercial Pricing Awaiting Publication
+                </div>
+                <p>
+                  {publishedCatalog.unavailableReason ||
+                    'Approved commercial pricing is awaiting Finance sign-off and publication. Submitting this registration requests an official Finance quotation with no unverified prices.'}
+                </p>
+              </div>
+            ) : isControlPlaneAdmin ? (
               <>
                 <Field label="Plan reference" value={planReference} onChange={setPlanReference} />
                 <Field label="Pricing reference" value={priceReference} onChange={setPriceReference} />
                 <Field label="Agreed amount (minor currency units)" required={false} value={agreedAmount} onChange={setAgreedAmount} />
               </>
-            )}
+            ) : null}
             <p className="sm:col-span-2 text-xs text-amber-300">
               Authoritative pricing is resolved server-side from the published commercial price book. Payment remains pending unless a verified provider or authorized manual approval records evidence.
             </p>
@@ -1449,7 +1658,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           </form>
         )}
 
-        {step === 4 && (
+        {wizardMode === 'guided_form' && step === 4 && (
           <div className="space-y-5">
             <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-4 text-sm">
               <h3 className="mb-2 font-semibold text-white">School</h3>
@@ -1486,23 +1695,133 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 No payment, DNS, TLS, CAC verification, educational authorization, individual KYC, dedicated database, or external deployment will be reported as verified by this submission.
               </p>
             </div>
-            {!unifiedApiClient.isAuthenticated('control_plane') && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Authorized platform administrator email" type="email" value={platformEmail} onChange={setPlatformEmail} />
-                <Field label="Platform security key" type="password" value={securityKey} onChange={setSecurityKey} />
+            {!isControlPlaneAdmin && (
+              <div className="rounded-xl border border-purple-700/60 bg-slate-950/90 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-purple-200">
+                      Institutional Customer Authentication (Central IAM)
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Sign in or create your customer account to submit a durable school provisioning request. Standalone infrastructure provisioning requires mandatory Platform Administrator human approval after submission.
+                    </p>
+                  </div>
+                  {customerToken && (
+                    <span className="rounded-md border border-emerald-700/70 bg-emerald-950/60 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                      Customer Session Verified
+                    </span>
+                  )}
+                </div>
+                {!customerToken && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <input
+                      type="email"
+                      placeholder="Institutional customer email"
+                      value={customerEmail}
+                      onChange={e => setCustomerEmail(e.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                    <input
+                      type="password"
+                      placeholder="Password (12+ chars, A-Z, a-z, 0-9)"
+                      value={customerPassword}
+                      onChange={e => setCustomerPassword(e.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Full name (for new account)"
+                      value={customerFullName}
+                      onChange={e => setCustomerFullName(e.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                    <div className="sm:col-span-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCustomerAuth('login')}
+                        className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500"
+                      >
+                        Sign In as Customer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCustomerAuth('register')}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                      >
+                        Create Customer Account
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {customerStatusNotice && <p className="text-xs text-slate-300">{customerStatusNotice}</p>}
               </div>
             )}
             {error && <p role="alert" className="rounded-lg border border-rose-700/60 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p>}
             <div className="flex justify-between">
               <button onClick={() => setStep(3)} className="rounded-lg border border-slate-700 px-5 py-2.5 text-slate-200">Back</button>
-              <button disabled={isSubmitting} onClick={submitRegistration} className="rounded-lg bg-purple-600 px-5 py-2.5 font-semibold disabled:cursor-wait disabled:opacity-60">
-                {isSubmitting ? 'Saving school registration…' : 'Confirm and create school'}
+              <button
+                disabled={isSubmitting || (!isControlPlaneAdmin && !customerToken)}
+                onClick={submitRegistration}
+                className="rounded-lg bg-purple-600 px-5 py-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSubmitting
+                  ? 'Submitting registration…'
+                  : isControlPlaneAdmin
+                    ? 'Confirm and create school'
+                    : 'Submit School Provisioning Request'}
               </button>
             </div>
           </div>
         )}
 
-        {step === 5 && (result || operation) && (
+        {wizardMode === 'guided_form' && step === 5 && customerSubmission && !result && !operation && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-700/50 bg-slate-950/70 p-5 space-y-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  Durable Customer Provisioning Request Recorded
+                </p>
+                <h3 className="mt-1 text-lg font-semibold text-white">
+                  {customerSubmission.institutionName} ({customerSubmission.requestReference})
+                </h3>
+              </div>
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div><dt className="text-slate-400">Application ID</dt><dd className="break-all font-mono text-xs">{customerSubmission.applicationId}</dd></div>
+                <div><dt className="text-slate-400">Activation Lifecycle</dt><dd className="font-semibold text-amber-300">{customerSubmission.activationStatus}</dd></div>
+                <div><dt className="text-slate-400">Governance Gate</dt><dd className="text-purple-200">Awaiting Platform Administrator Human Approval</dd></div>
+                <div><dt className="text-slate-400">Commercial Catalog Validation</dt><dd>{customerSubmission.commercialCatalogStatus === 'validated_against_published_catalog' ? `Validated (${customerSubmission.validatedPriceBookVersionCode} · ${customerSubmission.validatedPlanServiceId})` : 'Official Finance Quotation Requested (Price Book Unpublished)'}</dd></div>
+                <div><dt className="text-slate-400">Submitted At</dt><dd>{new Date(customerSubmission.submittedAt).toLocaleString()}</dd></div>
+                <div><dt className="text-slate-400">Autonomous Infrastructure</dt><dd>Disabled (Human-in-the-loop approval mandatory)</dd></div>
+              </dl>
+              {customerSubmission.nextSteps.length > 0 && (
+                <div className="border-t border-slate-800 pt-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Next Steps</h4>
+                  <ul className="space-y-1.5 text-xs text-slate-300 list-disc pl-4">
+                    {customerSubmission.nextSteps.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={refreshCustomerSubmission}
+                className="rounded-lg border border-slate-600 px-4 py-2.5 text-slate-100 disabled:opacity-60"
+              >
+                {isSubmitting ? 'Refreshing…' : 'Refresh request status'}
+              </button>
+              <button type="button" onClick={onClose} className="rounded-lg bg-purple-600 px-5 py-2.5 font-semibold">
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+
+        {wizardMode === 'guided_form' && step === 5 && (result || operation) && (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-4">
               <h3 className="text-lg font-semibold">Persisted provisioning status</h3>

@@ -6,7 +6,8 @@ import {
   CustomerAuthAndOnboardingService,
   CustomerOnboardingError,
   type CustomerGoogleTokenVerifier,
-  type CustomerOnboardingCmagNotifier
+  type CustomerOnboardingCmagNotifier,
+  type PublishedCatalogSnapshotForOnboarding
 } from './customerAuthAndOnboardingService';
 import { DurableIiapeService, IiapeServiceError } from '../iiape/durableIiapeService';
 import {
@@ -20,6 +21,16 @@ export interface CreateCustomerOnboardingRouterOptions {
   googleVerifier?: CustomerGoogleTokenVerifier | null;
   notifier?: CustomerOnboardingCmagNotifier | null;
   resolvePublishedPriceBook?: () => Promise<{ versionCode: string; published: boolean }>;
+  resolveActiveCommercialCatalog?: () => Promise<PublishedCatalogSnapshotForOnboarding> | PublishedCatalogSnapshotForOnboarding;
+  onProvisioningRequestSubmitted?: (event: {
+    customerId: string;
+    customerEmail: string;
+    applicationId: string;
+    requestReference: string;
+    institutionName: string;
+    commercialCatalogStatus: string;
+    idempotentReplay: boolean;
+  }) => void;
 }
 
 interface AuthenticatedCustomerRequest extends Request {
@@ -206,6 +217,96 @@ export function createCustomerOnboardingRouter(
     } catch (err) {
       sendOnboardingError(req, res, err);
     }
+  });
+
+  const handleCustomerProvisioningSubmission = async (
+    req: AuthenticatedCustomerRequest,
+    res: Response,
+    explicitApplicationId?: string
+  ) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const service = buildOnboardingService(pool);
+      const idempotencyKey = String(
+        req.get('Idempotency-Key') || req.get('X-Idempotency-Key') || req.body?.idempotencyKey || ''
+      ).trim();
+
+      const activeCatalog: PublishedCatalogSnapshotForOnboarding = options.resolveActiveCommercialCatalog
+        ? await options.resolveActiveCommercialCatalog()
+        : {
+            available: false,
+            versionCode: null,
+            priceBookVersionId: null,
+            currency: 'NGN',
+            publicPlans: []
+          };
+
+      const submission = await service.submitCustomerProvisioningRequest(
+        req.centralCustomer!.customerId,
+        req.centralCustomer!.email,
+        {
+          applicationId:
+            explicitApplicationId ||
+            (typeof req.body?.applicationId === 'string' ? req.body.applicationId : undefined),
+          idempotencyKey,
+          institutionName: String(req.body?.institutionName || ''),
+          institutionSlug: typeof req.body?.institutionSlug === 'string' ? req.body.institutionSlug : undefined,
+          schoolType: typeof req.body?.schoolType === 'string' ? req.body.schoolType : undefined,
+          country: typeof req.body?.country === 'string' ? req.body.country : undefined,
+          stateProvince: typeof req.body?.stateProvince === 'string' ? req.body.stateProvince : null,
+          city: typeof req.body?.city === 'string' ? req.body.city : null,
+          officialEmail: String(req.body?.officialEmail || req.centralCustomer!.email),
+          officialPhone: typeof req.body?.officialPhone === 'string' ? req.body.officialPhone : null,
+          representativeName: String(req.body?.representativeName || ''),
+          representativeEmail: String(req.body?.representativeEmail || req.centralCustomer!.email),
+          representativeRole: typeof req.body?.representativeRole === 'string' ? req.body.representativeRole : undefined,
+          applicationFamily:
+            req.body?.applicationFamily === 'app_curriculum_server' ? 'app_curriculum_server' : 'app_curriculum_flow',
+          selectedSuites: Array.isArray(req.body?.selectedSuites) ? req.body.selectedSuites : [],
+          selectedFeatures: Array.isArray(req.body?.selectedFeatures) ? req.body.selectedFeatures : undefined,
+          selectedChildCapabilities: Array.isArray(req.body?.selectedChildCapabilities)
+            ? req.body.selectedChildCapabilities
+            : [],
+          architecturePreferences:
+            req.body?.architecturePreferences && typeof req.body.architecturePreferences === 'object'
+              ? req.body.architecturePreferences
+              : {},
+          commercialSelection:
+            req.body?.commercialSelection && typeof req.body.commercialSelection === 'object'
+              ? req.body.commercialSelection
+              : undefined,
+          draftPayload:
+            req.body?.draftPayload && typeof req.body.draftPayload === 'object' ? req.body.draftPayload : {}
+        },
+        activeCatalog
+      );
+
+      options.onProvisioningRequestSubmitted?.({
+        customerId: req.centralCustomer!.customerId,
+        customerEmail: req.centralCustomer!.email,
+        applicationId: submission.application.id,
+        requestReference: submission.requestReference,
+        institutionName: submission.application.institutionName,
+        commercialCatalogStatus: submission.commercialCatalogStatus,
+        idempotentReplay: submission.idempotentReplay
+      });
+
+      res.status(submission.idempotentReplay ? 200 : 202).json({
+        success: true,
+        data: submission
+      });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  };
+
+  router.post('/customer/onboarding/applications/submit', requireCentralCustomer, (req: AuthenticatedCustomerRequest, res: Response) => {
+    void handleCustomerProvisioningSubmission(req, res);
+  });
+
+  router.post('/customer/onboarding/applications/:applicationId/submit', requireCentralCustomer, (req: AuthenticatedCustomerRequest, res: Response) => {
+    void handleCustomerProvisioningSubmission(req, res, req.params.applicationId);
   });
 
   // --- Durable IIAPE Evaluation & Versioning ---

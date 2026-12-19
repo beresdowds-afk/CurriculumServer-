@@ -23,6 +23,8 @@ import {
   sanitizeClientErrorMessage,
   sendDurablePersistenceUnavailable
 } from '../security/httpErrorMapper';
+import { DurableStateConflictError } from '../db/durableEngineStateRepository';
+import { DatabaseFailure } from '../db/postgres';
 
 export interface CommercialRouteAuthGuards {
   requireSuperAdmin: RequestHandler;
@@ -36,19 +38,62 @@ function resolveActor(req: Request): {
   tenantId: string | null;
   isPlatformAdmin: boolean;
 } {
+  const platformPrincipal = req.platformPrincipal;
+  if (platformPrincipal) {
+    const role = String(platformPrincipal.actorRole || 'super_admin').toLowerCase();
+    return {
+      actorId: platformPrincipal.actorId || platformPrincipal.email,
+      actorEmail: platformPrincipal.email,
+      role,
+      tenantId: 'platform-control-plane',
+      isPlatformAdmin: true
+    };
+  }
+  const trusted = req.trustedTenantContext;
   const ctx = req.tenantContext || req.user || {};
-  const role = String(ctx.role || 'unknown').toLowerCase();
-  const isPlatformAdmin = ['super_admin', 'platform_owner', 'platform_admin', 'finance_controller'].includes(role);
-  const actorEmail = String(ctx.email || 'authenticated@curriculumserver.ng');
+  const role = String(trusted?.role || ctx.role || 'unknown').toLowerCase();
+  const isPlatformAdmin = [
+    'super_admin',
+    'platform_owner',
+    'platform_admin',
+    'finance_controller',
+    'finance_approver'
+  ].includes(role);
+  const actorEmail = String(trusted?.email || ctx.email || 'authenticated@curriculumserver.ng');
   const subject = 'subject' in ctx ? ctx.subject : undefined;
-  const actorId = String(ctx.userId || subject || actorEmail);
-  const tenantId = ctx.tenantId ? String(ctx.tenantId) : null;
+  const actorId = String(trusted?.userId || ctx.userId || subject || actorEmail);
+  const tenantId = trusted?.tenantId || (ctx.tenantId ? String(ctx.tenantId) : null);
   return { actorId, actorEmail, role, tenantId, isPlatformAdmin };
 }
 
 function handleCommercialError(res: Response, err: unknown): void {
   if (isDurablePersistenceUnavailableError(err)) {
     sendDurablePersistenceUnavailable(res, err);
+    return;
+  }
+  if (err instanceof DurableStateConflictError) {
+    res.status(409).json({
+      success: false,
+      code: err.code,
+      error: err.message
+    });
+    return;
+  }
+  if (err instanceof DatabaseFailure) {
+    const isUnavailable = [
+      'unavailable',
+      'timeout',
+      'authentication',
+      'configuration_missing',
+      'configuration_malformed'
+    ].includes(err.kind);
+    res.status(isUnavailable ? 503 : 500).json({
+      success: false,
+      code: isUnavailable ? 'DATABASE_UNAVAILABLE' : 'DATABASE_OPERATION_FAILED',
+      error: isUnavailable
+        ? 'The commercial pricing database is temporarily unavailable. Please retry shortly.'
+        : 'Commercial pricing persistence operation failed.'
+    });
     return;
   }
   if (err instanceof BillingRemediationError) {
@@ -138,12 +183,14 @@ export function createCommercialRouter(
   //    Strictly serves APPROVED & PUBLISHED commercial data only.
   //    Never exposes drafts, pending approvals, provider costs, or audit logs.
   // ---------------------------------------------------------------------------
-  router.get('/commercial/catalog/active', (req: Request, res: Response) => {
+  router.get('/commercial/catalog/active', async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated();
       const asOfDate = typeof req.query?.asOfDate === 'string' && req.query.asOfDate.trim()
         ? req.query.asOfDate.trim()
         : undefined;
-      const catalog = getEngine().getPublicCommercialCatalog(asOfDate);
+      const catalog = engine.getPublicCommercialCatalog(asOfDate);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
@@ -163,7 +210,7 @@ export function createCommercialRouter(
     }
   });
 
-  router.post('/commercial/checkout/validate-selection', (req: Request, res: Response) => {
+  router.post('/commercial/checkout/validate-selection', async (req: Request, res: Response) => {
     try {
       const billingCycle = String(req.body?.billingCycle || 'yearly') as
         | 'monthly'
@@ -179,6 +226,7 @@ export function createCommercialRouter(
         return;
       }
       const engine = getEngine();
+      await engine.ensureHydrated();
       try {
         const resolved = engine.resolveAuthoritativePublicPlanSelection({
           planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
@@ -218,9 +266,11 @@ export function createCommercialRouter(
     }
   });
 
-  router.post('/commercial/quotes/calculate', (req: Request, res: Response) => {
+  router.post('/commercial/quotes/calculate', async (req: Request, res: Response) => {
     try {
-      const quote = getEngine().calculateQuote(req.body || {});
+      const engine = getEngine();
+      await engine.ensureHydrated();
+      const quote = engine.calculateQuote(req.body || {});
       res.json({ success: true, data: quote });
     } catch (err) {
       handleCommercialError(res, err);
@@ -230,10 +280,12 @@ export function createCommercialRouter(
   // ---------------------------------------------------------------------------
   // 2. TENANT-SCOPED COMMERCIAL AGREEMENTS, WALLETS, USAGE & CAPACITY
   // ---------------------------------------------------------------------------
-  router.get('/commercial/tenants/:tenantId/profile', guards.requireSchoolAuth, (req: Request, res: Response) => {
+  router.get('/commercial/tenants/:tenantId/profile', guards.requireSchoolAuth, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated();
       const actor = resolveActor(req);
-      const profile = getEngine().getTenantCommercialProfile(
+      const profile = engine.getTenantCommercialProfile(
         req.params.tenantId,
         actor.tenantId || req.params.tenantId,
         actor.isPlatformAdmin
@@ -286,6 +338,9 @@ export function createCommercialRouter(
     try {
       const actor = resolveActor(req);
       const tenantId = String(req.body?.tenantId || actor.tenantId || '');
+      if (!actor.isPlatformAdmin && actor.tenantId && tenantId !== actor.tenantId) {
+        throw new Error('CROSS_TENANT_ACCESS_DENIED');
+      }
       const result = getEngine().recordAcquisitionPayment({
         tenantId,
         acquisitionId: req.params.acquisitionId,
@@ -480,11 +535,13 @@ export function createCommercialRouter(
   // ---------------------------------------------------------------------------
   // 3. PLATFORM ADMIN PRICE BOOK, LIFECYCLE GOVERNANCE, TAX POLICY & REPORTING
   // ---------------------------------------------------------------------------
-  router.get('/admin/commercial/price-book', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+  router.get('/admin/commercial/price-book', guards.requireSuperAdmin, async (_req: Request, res: Response) => {
     try {
       const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const publishedPriceBook = engine.getPublishedPriceBook();
       const workingDraftPriceBook = engine.getWorkingDraftPriceBook();
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
         data: {
@@ -507,60 +564,96 @@ export function createCommercialRouter(
     }
   });
 
-  router.post('/admin/commercial/price-book/versions', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/price-book/versions', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const created = getEngine().createDraftPriceBookVersion({
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'New draft price book version created'),
-        versionCode: typeof req.body?.versionCode === 'string' ? req.body.versionCode : undefined,
-        baseVersionId: typeof req.body?.baseVersionId === 'string' ? req.body.baseVersionId : undefined
-      });
+      const created = await engine.executeDurableMutation(
+        () =>
+          engine.createDraftPriceBookVersion({
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'New draft price book version created'),
+            versionCode: typeof req.body?.versionCode === 'string' ? req.body.versionCode : undefined,
+            baseVersionId: typeof req.body?.baseVersionId === 'string' ? req.body.baseVersionId : undefined
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: book => book.id
+        }
+      );
       res.status(201).json({ success: true, data: created });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.post('/admin/commercial/price-book/versions/:versionId/submit', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/price-book/versions/:versionId/submit', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const submitted = getEngine().submitPriceBookVersion(req.params.versionId, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Submitted draft price book for Finance approval')
-      });
+      const submitted = await engine.executeDurableMutation(
+        () =>
+          engine.submitPriceBookVersion(req.params.versionId, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Submitted draft price book for Finance approval')
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: book => book.id
+        }
+      );
       res.json({ success: true, data: submitted });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.post('/admin/commercial/price-book/versions/:versionId/approve', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/price-book/versions/:versionId/approve', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const approved = getEngine().approvePriceBookVersion(req.params.versionId, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        role: actor.role,
-        reason: String(req.body?.reason || 'Finance approval sign-off completed')
-      });
+      const approved = await engine.executeDurableMutation(
+        () =>
+          engine.approvePriceBookVersion(req.params.versionId, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            role: actor.role,
+            reason: String(req.body?.reason || 'Finance approval sign-off completed')
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: book => book.id
+        }
+      );
       res.json({ success: true, data: approved });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.post('/admin/commercial/price-book/versions/:versionId/reject', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/price-book/versions/:versionId/reject', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const rejected = getEngine().rejectPriceBookVersion(req.params.versionId, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        role: actor.role,
-        reason: String(req.body?.reason || '')
-      });
+      const rejected = await engine.executeDurableMutation(
+        () =>
+          engine.rejectPriceBookVersion(req.params.versionId, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            role: actor.role,
+            reason: String(req.body?.reason || '')
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: book => book.id
+        }
+      );
       res.json({ success: true, data: rejected });
     } catch (err) {
       handleCommercialError(res, err);
@@ -569,10 +662,12 @@ export function createCommercialRouter(
 
   router.post('/admin/commercial/price-book/versions/:versionId/publish', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
-      const actor = resolveActor(req);
+      const engine = getEngine();
       const expectedVersion =
         req.body?.expectedVersion !== undefined ? Number(req.body.expectedVersion) : undefined;
-      const result = await getEngine().publishPriceBookVersionDurable(
+      await engine.ensureHydrated({ forceRefresh: !Number.isInteger(expectedVersion) });
+      const actor = resolveActor(req);
+      const result = await engine.publishPriceBookVersionDurable(
         req.params.versionId,
         {
           id: actor.actorId,
@@ -580,7 +675,10 @@ export function createCommercialRouter(
           role: actor.role,
           reason: String(req.body?.reason || 'Published approved price book to public commercial catalog')
         },
-        Number.isInteger(expectedVersion) ? { expectedVersion } : undefined
+        {
+          actor: actor.actorEmail,
+          ...(Number.isInteger(expectedVersion) ? { expectedVersion } : {})
+        }
       );
       res.json({ success: true, data: result });
     } catch (err) {
@@ -588,64 +686,21 @@ export function createCommercialRouter(
     }
   });
 
-  router.put('/admin/commercial/price-book/items', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.put('/admin/commercial/price-book/items', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const updated = getEngine().upsertPriceBookItem(req.body?.item || req.body, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Admin price book update')
-      });
-      res.json({ success: true, data: updated });
-    } catch (err) {
-      handleCommercialError(res, err);
-    }
-  });
-
-  router.delete('/admin/commercial/price-book/items/:serviceId', guards.requireSuperAdmin, (req: Request, res: Response) => {
-    try {
-      const actor = resolveActor(req);
-      const archived = getEngine().archivePriceBookItem(req.params.serviceId, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Admin archived price book item')
-      });
-      res.json({ success: true, data: archived });
-    } catch (err) {
-      handleCommercialError(res, err);
-    }
-  });
-
-  router.post('/admin/commercial/price-book/items/:serviceId/approve', guards.requireSuperAdmin, (req: Request, res: Response) => {
-    try {
-      const actor = resolveActor(req);
-      const approved = getEngine().approvePriceBookItem(req.params.serviceId, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Finance dual-approval sign-off'),
-        publishImmediately: Boolean(req.body?.publishImmediately)
-      });
-      res.json({ success: true, data: approved });
-    } catch (err) {
-      handleCommercialError(res, err);
-    }
-  });
-
-  router.patch('/admin/commercial/price-book/schedule-policy', guards.requireSuperAdmin, (req: Request, res: Response) => {
-    try {
-      const actor = resolveActor(req);
-      const updated = getEngine().updateSchedulePolicy(
+      const updated = await engine.executeDurableMutation(
+        () =>
+          engine.upsertPriceBookItem(req.body?.item || req.body, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Admin price book update')
+          }),
         {
-          annualDiscountPercent: req.body?.annualDiscountPercent,
-          monthlyInstalmentSurchargePercent: req.body?.monthlyInstalmentSurchargePercent,
-          monthlyInstalmentsPerTerm: req.body?.monthlyInstalmentsPerTerm,
-          termsPerAcademicYear: req.body?.termsPerAcademicYear,
-          roundingPolicy: req.body?.roundingPolicy
-        },
-        {
-          id: actor.actorId,
-          email: actor.actorEmail,
-          reason: String(req.body?.reason || 'Schedule policy updated')
+          actor: actor.actorEmail,
+          resolveTargetVersionId: () => engine.getWorkingDraftPriceBook()?.id
         }
       );
       res.json({ success: true, data: updated });
@@ -654,108 +709,230 @@ export function createCommercialRouter(
     }
   });
 
-  router.put('/admin/commercial/tax-rules', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.delete('/admin/commercial/price-book/items/:serviceId', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const rule = getEngine().upsertTaxRule(req.body?.rule || req.body, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Nigerian tax policy updated')
-      });
+      const archived = await engine.executeDurableMutation(
+        () =>
+          engine.archivePriceBookItem(req.params.serviceId, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Admin archived price book item')
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: () => engine.getWorkingDraftPriceBook()?.id
+        }
+      );
+      res.json({ success: true, data: archived });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.post('/admin/commercial/price-book/items/:serviceId/approve', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      const actor = resolveActor(req);
+      const approved = await engine.executeDurableMutation(
+        () =>
+          engine.approvePriceBookItem(req.params.serviceId, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Finance dual-approval sign-off'),
+            publishImmediately: Boolean(req.body?.publishImmediately)
+          }),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: () =>
+            engine.getWorkingDraftPriceBook()?.id || engine.getPublishedPriceBook()?.id
+        }
+      );
+      res.json({ success: true, data: approved });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.patch('/admin/commercial/price-book/schedule-policy', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      const actor = resolveActor(req);
+      const updated = await engine.executeDurableMutation(
+        () =>
+          engine.updateSchedulePolicy(
+            {
+              annualDiscountPercent: req.body?.annualDiscountPercent,
+              monthlyInstalmentSurchargePercent: req.body?.monthlyInstalmentSurchargePercent,
+              monthlyInstalmentsPerTerm: req.body?.monthlyInstalmentsPerTerm,
+              termsPerAcademicYear: req.body?.termsPerAcademicYear,
+              roundingPolicy: req.body?.roundingPolicy
+            },
+            {
+              id: actor.actorId,
+              email: actor.actorEmail,
+              reason: String(req.body?.reason || 'Schedule policy updated')
+            }
+          ),
+        {
+          actor: actor.actorEmail,
+          resolveTargetVersionId: book => book.id
+        }
+      );
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      handleCommercialError(res, err);
+    }
+  });
+
+  router.put('/admin/commercial/tax-rules', guards.requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      const actor = resolveActor(req);
+      const rule = await engine.executeDurableMutation(
+        () =>
+          engine.upsertTaxRule(req.body?.rule || req.body, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Nigerian tax policy updated')
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: rule });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.put('/admin/commercial/promos', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.put('/admin/commercial/promos', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const promo = getEngine().upsertPromoOffer(req.body?.promo || req.body, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Promotional offer updated')
-      });
+      const promo = await engine.executeDurableMutation(
+        () =>
+          engine.upsertPromoOffer(req.body?.promo || req.body, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Promotional offer updated')
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: promo });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.delete('/admin/commercial/promos/:promoIdOrCode', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.delete('/admin/commercial/promos/:promoIdOrCode', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const removed = getEngine().deletePromoOffer(req.params.promoIdOrCode, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Promotional offer removed')
-      });
+      const removed = await engine.executeDurableMutation(
+        () =>
+          engine.deletePromoOffer(req.params.promoIdOrCode, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Promotional offer removed')
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: removed });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.patch('/admin/commercial/student-overage-policy', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.patch('/admin/commercial/student-overage-policy', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const policy = getEngine().updateStudentOveragePolicy(req.body?.policy || req.body, {
-        id: actor.actorId,
-        email: actor.actorEmail,
-        reason: String(req.body?.reason || 'Student capacity overage policy updated')
-      });
+      const policy = await engine.executeDurableMutation(
+        () =>
+          engine.updateStudentOveragePolicy(req.body?.policy || req.body, {
+            id: actor.actorId,
+            email: actor.actorEmail,
+            reason: String(req.body?.reason || 'Student capacity overage policy updated')
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: policy });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.post('/admin/commercial/student-overages/:overageId/approve-exception', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/student-overages/:overageId/approve-exception', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const record = getEngine().approveStudentOverageException(req.params.overageId, {
-        approvedBy: actor.actorEmail,
-        reason: String(req.body?.reason || 'Administrative capacity exception approved')
-      });
+      const record = await engine.executeDurableMutation(
+        () =>
+          engine.approveStudentOverageException(req.params.overageId, {
+            approvedBy: actor.actorEmail,
+            reason: String(req.body?.reason || 'Administrative capacity exception approved')
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: record });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.post('/admin/commercial/wht-credits/:creditId/reconcile', guards.requireSuperAdmin, (req: Request, res: Response) => {
+  router.post('/admin/commercial/wht-credits/:creditId/reconcile', guards.requireSuperAdmin, async (req: Request, res: Response) => {
     try {
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
       const actor = resolveActor(req);
-      const credit = getEngine().reconcileWhtCredit(req.params.creditId, {
-        certificateNumber: String(req.body?.certificateNumber || ''),
-        remittanceEvidenceRef: String(req.body?.remittanceEvidenceRef || ''),
-        verifiedBy: actor.actorEmail
-      });
+      const credit = await engine.executeDurableMutation(
+        () =>
+          engine.reconcileWhtCredit(req.params.creditId, {
+            certificateNumber: String(req.body?.certificateNumber || ''),
+            remittanceEvidenceRef: String(req.body?.remittanceEvidenceRef || ''),
+            verifiedBy: actor.actorEmail
+          }),
+        { actor: actor.actorEmail }
+      );
       res.json({ success: true, data: credit });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.get('/admin/commercial/audit-logs', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+  router.get('/admin/commercial/audit-logs', guards.requireSuperAdmin, async (_req: Request, res: Response) => {
     try {
-      res.json({ success: true, data: getEngine().getAuditLogs() });
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      res.json({ success: true, data: engine.getAuditLogs() });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.get('/admin/commercial/financial-reporting', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+  router.get('/admin/commercial/financial-reporting', guards.requireSuperAdmin, async (_req: Request, res: Response) => {
     try {
-      res.json({ success: true, data: getEngine().getFinancialReportingSummary() });
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      res.json({ success: true, data: engine.getFinancialReportingSummary() });
     } catch (err) {
       handleCommercialError(res, err);
     }
   });
 
-  router.get('/admin/commercial/price-book/review-report', guards.requireSuperAdmin, (_req: Request, res: Response) => {
+  router.get('/admin/commercial/price-book/review-report', guards.requireSuperAdmin, async (_req: Request, res: Response) => {
     try {
-      res.json({ success: true, data: getEngine().generatePriceBookReviewReport() });
+      const engine = getEngine();
+      await engine.ensureHydrated({ forceRefresh: true });
+      res.json({ success: true, data: engine.generatePriceBookReviewReport() });
     } catch (err) {
       handleCommercialError(res, err);
     }

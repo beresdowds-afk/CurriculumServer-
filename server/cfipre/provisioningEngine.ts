@@ -266,6 +266,23 @@ export function evaluateActivationGates(
     blockers.push('Requested custom domain and TLS certificate verification failed.');
   }
 
+  // Mandatory School Intelligence Layer (SIL) Activation Gate
+  if (contract.schoolIntelligenceLayer?.mandatory) {
+    if (evidence.silReadinessVerified === false) {
+      blockers.push(
+        `Mandatory School Intelligence Layer (SIL) readiness verification failed (status=${evidence.silReadinessStatus ?? 'FAILED'}).`
+      );
+    } else if (
+      evidence.silReadinessStatus &&
+      evidence.silReadinessStatus !== 'READY' &&
+      evidence.silReadinessStatus !== 'DEGRADED'
+    ) {
+      blockers.push(
+        `Mandatory School Intelligence Layer (SIL) is not ready for school activation (status=${evidence.silReadinessStatus}).`
+      );
+    }
+  }
+
   return {
     passed: blockers.length === 0,
     blockers,
@@ -343,6 +360,12 @@ export class CfipreProvisioningEngine {
     return this.assessments.get(assessmentId);
   }
 
+  hydrateAssessment(assessment: CfipreReadinessAssessment): void {
+    if (assessment?.assessmentId) {
+      this.assessments.set(assessment.assessmentId, assessment);
+    }
+  }
+
   listAllBlockers() {
     const result: Array<{ assessmentId: string; evaluatedAt: string; blocker: CfipreReadinessAssessment['blockers'][number] }> = [];
     for (const assessment of this.assessments.values()) {
@@ -357,8 +380,23 @@ export class CfipreProvisioningEngine {
     return this.requests.get(requestId);
   }
 
+  hydrateRequest(request: CfipreStoredProvisioningRequest): void {
+    if (request?.requestId) {
+      this.requests.set(request.requestId, request);
+    }
+  }
+
   getRun(runId: string): CfipreProvisioningRun | undefined {
     return this.runs.get(runId);
+  }
+
+  hydrateRun(run: CfipreProvisioningRun): void {
+    if (run?.runId) {
+      this.runs.set(run.runId, run);
+      if (run.idempotencyKey) {
+        this.runIdByIdempotencyKey.set(run.idempotencyKey, run.runId);
+      }
+    }
   }
 
   async createProvisioningRequest(
@@ -513,6 +551,13 @@ export class CfipreProvisioningEngine {
       cfHrVersion: eligibleFeatures.includes('cf_hr')
         ? (getCfipre15Feature('cf_hr')?.templateVersion ?? '1.0.0')
         : null,
+      schoolIntelligenceLayer: {
+        mandatory: true,
+        templateId: 'school_intelligence_layer',
+        configVersion: '1.0.0',
+        aiGatewayServiceId: 'central_ai_gateway',
+        silServiceIdentity: `sil:${effectiveInput.tenantId}:${effectiveInput.applicationInstanceId}`
+      },
       sharedServiceEntitlements: readiness.composition.requiredSharedServices,
       architectureProfile,
       databaseStrategy: architectureProfile.databaseStrategy,
@@ -771,11 +816,34 @@ export class CfipreProvisioningEngine {
       },
       {
         stepNumber: 5,
+        stepName: 'School Intelligence Layer (SIL) Readiness Verification',
+        owningEngine: 'CfipreProvisioningEngine + SchoolIntelligenceLayerService',
+        executionIdentity: contract.runtimeIdentities.applicationRuntimeSa,
+        approvalRequired: false,
+        idempotencyKey: `${contract.idempotencyKey}:step5_sil`,
+        status:
+          submitInput.evidenceBundle.silReadinessVerified === false ||
+          (submitInput.evidenceBundle.silReadinessStatus &&
+            submitInput.evidenceBundle.silReadinessStatus !== 'READY' &&
+            submitInput.evidenceBundle.silReadinessStatus !== 'DEGRADED')
+            ? 'failed'
+            : 'succeeded',
+        verificationEvidence:
+          submitInput.evidenceBundle.silReadinessVerified === false
+            ? null
+            : `sil=${contract.schoolIntelligenceLayer.silServiceIdentity};status=${submitInput.evidenceBundle.silReadinessStatus ?? 'READY'}`,
+        error:
+          submitInput.evidenceBundle.silReadinessVerified === false
+            ? `SIL readiness verification failed (${submitInput.evidenceBundle.silReadinessStatus ?? 'FAILED'}).`
+            : null
+      },
+      {
+        stepNumber: 6,
         stepName: 'Selected Feature Acceptance & School Activation',
         owningEngine: 'CfipreProvisioningEngine',
         executionIdentity: contract.runtimeIdentities.applicationRuntimeSa,
         approvalRequired: false,
-        idempotencyKey: `${contract.idempotencyKey}:step5`,
+        idempotencyKey: `${contract.idempotencyKey}:step6`,
         status: gateResult.passed ? 'succeeded' : 'failed',
         verificationEvidence: gateResult.passed ? 'all_activation_gates_passed' : null,
         error: gateResult.passed ? null : gateResult.blockers.join(' ')
