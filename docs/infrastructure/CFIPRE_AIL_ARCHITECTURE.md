@@ -100,16 +100,16 @@
 
 | Method & Endpoint | Auth Scope | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/cfipre/ail/catalog` | Authenticated caller | Returns real CFIPRE applications, canonical F0–F15 features, 5 commercial suites, infrastructure tiers, and availability metadata. |
-| `POST /api/v1/cfipre/ail/sessions` | Authenticated caller | Starts a tenant-isolated & owner-bound CFIPRE-AIL provisioning session. |
-| `GET /api/v1/cfipre/ail/sessions/:sessionId` | Session owner or platform admin | Returns full session state, conversation history, active options, financial quote, approval state, and provisioning status (`403` on cross-school mismatch). |
+| `GET /api/v1/cfipre/ail/catalog` | Authenticated caller | Returns real CFIPRE applications, canonical F0–F15 features, 5 commercial suites (failing closed with `null` prices when no published price book is active), infrastructure tiers, and availability metadata. |
+| `POST /api/v1/cfipre/ail/sessions` | Authenticated caller | Starts a tenant-isolated & owner-bound CFIPRE-AIL provisioning session persisted in `control_plane.durable_engine_states`. |
+| `GET /api/v1/cfipre/ail/sessions/:sessionId` | Session owner or platform admin | Returns full session state, conversation history, active options (including `resolvedFeatures`, `autoAddedDependencies`, and `infrastructureSpecs`), itemized OPEX & billing conditions, approval state, and provisioning status (`403` on cross-school mismatch). |
 | `POST /api/v1/cfipre/ail/sessions/:sessionId/messages` | Session owner or platform admin | Processes text or voice-transcript customer turn with prompt-injection screening, requirement extraction, CFIPRE validation, and authoritative OPEX quotation. |
 | `POST /api/v1/cfipre/ail/sessions/:sessionId/select-option` | Session owner or platform admin | Selects one of the evaluated infrastructure options and refreshes snapshot hash. |
 | `POST /api/v1/cfipre/ail/sessions/:sessionId/approval` | Session owner (explicit UI action) | Records explicit `APPROVE_AND_PROCEED`, `REQUEST_CONFIGURATION_CHANGES`, or `DECLINE` against `expectedSnapshotHash`. |
-| `POST /api/v1/cfipre/ail/sessions/:sessionId/submit` | Session owner or platform admin | Creates immutable CFIPRE contract and either enters `AWAITING_INTERNAL_HUMAN_APPROVAL` (dedicated) or executes authorized shared provisioning. |
-| `POST /api/v1/cfipre/ail/sessions/:sessionId/internal-approval` | Platform admin only (`super_admin`) | Records independent internal human / PIAM approval (or rejection) for dedicated standalone infrastructure. |
+| `POST /api/v1/cfipre/ail/sessions/:sessionId/submit` | Session owner or platform admin | Creates immutable CFIPRE contract, delegates lifecycle coordination to the existing `FeatureProvisioningOrchestrator` via `orchestratorHook` in `server.ts`, and either enters `AWAITING_INTERNAL_HUMAN_APPROVAL` (dedicated) or executes authorized shared provisioning. |
+| `POST /api/v1/cfipre/ail/sessions/:sessionId/internal-approval` | Platform admin only (`super_admin`) | Hydrates persisted customer session cleanly via parameterized control-plane lookup and records independent internal human / PIAM approval (or rejection) for dedicated standalone infrastructure. |
 | `GET /api/v1/cfipre/ail/sessions/:sessionId/status` | Session owner or platform admin | Returns read-only provisioning step progress, verification gates, activation status, and first-admin handover info. |
-| `POST /api/v1/cfipre/ail/sessions/:sessionId/diagnose` | Session owner or platform admin | Produces structured failure diagnosis and corrective recommendations without mutating infrastructure. |
+| `POST /api/v1/cfipre/ail/sessions/:sessionId/diagnose` | Session owner or platform admin | Produces structured failure diagnosis (`failureNature`, `affectedStages`, root causes, and safe corrective recommendations) and persists diagnostics without mutating infrastructure. |
 
 ---
 
@@ -118,3 +118,4 @@
 - **Zero Direct Mutations**: CFIPRE-AIL executes entirely inside the existing `unified-backend` Express server (`server.ts`) and shared frontend bundles (`curriculum-server`, `curriculum-flow`).
 - **IAM & Secrets**: Reuses existing `AI_IMPERSONATED_SERVICE_ACCOUNT` Vertex AI impersonation (`server/ai/impersonatedGeminiCredentials.ts`) in production; no new secrets, no new GCP service accounts, and no browser-exposed API keys are introduced.
 - **Cloud Build Alignment**: Covered automatically by existing `deploy/cloud-build/unified-backend.cloudbuild.yaml`, `deploy/cloud-build/curriculum-server.cloudbuild.yaml`, and `deploy/cloud-build/curriculum-flow.cloudbuild.yaml` pipelines.
+

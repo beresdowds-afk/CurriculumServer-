@@ -879,3 +879,111 @@ test('Scenario 17: Express HTTP router enforces Central IAM auth, tenant isolati
   assert.ok(html.includes('CFIPRE Provisioning Intelligence Layer'));
   assert.ok(html.includes('Voice captures requirements and questions only'));
 });
+
+test('Scenario 18: Natural-language extraction handles "all nine school management suites", bare "transport", infrastructure specs, dependencies, and billing conditions', async () => {
+  const { service } = createTestHarness();
+  const created = service.createSession(CUSTOMER_A, { schoolName: 'Crownfield Secondary School' });
+
+  const turn = await service.processMessage(created.sessionId, CUSTOMER_A, {
+    message:
+      'I want to register a new secondary school for 2,000 students with all nine school management suites, including examinations, CBT, accounting and transport. I want an affordable shared environment initially, with the option to upgrade later.',
+    inputMode: 'text'
+  });
+
+  assert.equal(turn.blockedBySecurityPolicy, false);
+  assert.equal(turn.session.requirements.expectedStudents, 2000);
+  assert.equal(turn.session.requirements.selectedSuites.length, 5);
+  assert.ok(turn.session.requirements.campusLogisticsCapabilities.includes('school_transport'));
+  assert.equal(turn.session.requirements.preferredDeploymentTarget, 'shared_application_infrastructure');
+
+  const selected = turn.session.evaluatedOptions.find(o => o.optionId === turn.session.selectedOptionId);
+  assert.ok(selected);
+  assert.ok(selected.resolvedFeatures.length >= 5);
+  assert.ok(selected.infrastructureSpecs.computeAllocation.length > 0);
+  assert.ok(selected.infrastructureSpecs.databaseTopology.length > 0);
+  assert.ok(selected.infrastructureSpecs.storageAllocation.length > 0);
+  assert.ok(selected.financialBreakdown.billingFrequency.length > 0);
+  assert.ok(selected.financialBreakdown.paymentConditions.includes(selected.financialBreakdown.priceBookVersionCode!));
+  assert.ok(selected.financialBreakdown.underlyingInfrastructureExpenditure.components.length > 0);
+});
+
+test('Scenario 19: Unpublished catalog never leaks draft prices and failure diagnostics distinguish temporary transient vs configuration errors with affected stages', async () => {
+  const draftOnlyCommercialEngine = new CommercialPlatformEngine();
+  const cfipreEngine = new CfipreProvisioningEngine();
+  const service = new CfipreAiIntelligenceService({
+    cfipreEngine,
+    commercialEngine: draftOnlyCommercialEngine
+  });
+
+  // 1. Draft-only commercial engine MUST NOT leak draft prices on catalog discovery
+  const catalog = service.getCatalog();
+  assert.equal(catalog.publishedPricingAvailable, false);
+  assert.equal(catalog.priceBookStatus, 'UNPUBLISHED_FAIL_CLOSED');
+  assert.equal(catalog.priceBookVersionCode, null);
+  assert.ok(catalog.commercialSuites.every(s => s.threeTermPriceNgn === null));
+
+  // 2. Transient execution failure vs configuration failure classification
+  const { service: publishedService } = createTestHarness();
+  const created = publishedService.createSession(CUSTOMER_A, { schoolName: 'Diagnostic Stage Academy' });
+  const turn = await publishedService.processMessage(created.sessionId, CUSTOMER_A, {
+    message: 'Need a shared school environment for 450 students with administration and teaching.',
+    inputMode: 'text'
+  });
+  publishedService.recordCustomerApproval(created.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: turn.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+  const failedTransient = await publishedService.submitApprovedProvisioning(created.sessionId, CUSTOMER_A, {
+    simulateExecutionFailureReason: 'Cloud Build worker quota temporarily unavailable (HTTP 503 timeout); retry safe.'
+  });
+  assert.equal(failedTransient.execution.activated, false);
+  const latestDiag = failedTransient.diagnostics[failedTransient.diagnostics.length - 1];
+  assert.ok(latestDiag);
+  assert.equal(latestDiag.failureNature, 'temporary_transient');
+  assert.equal(latestDiag.severity, 'recoverable');
+  assert.ok(latestDiag.affectedStages.some(s => /Provisioning Orchestrator|CS-IIME/i.test(s)));
+  assert.equal(latestDiag.autoMutationPerformed, false);
+});
+
+test('Scenario 20: Approved provisioning delegates to existing Provisioning Orchestrator hook with immutable contract hash', async () => {
+  const dispatchedCalls: Array<{ contractId: string; contractHash: string; selectedFeatures: readonly string[] }> = [];
+
+  const { service } = createTestHarness({
+    orchestratorHook: {
+      notifyProvisioningRun: async payload => {
+        dispatchedCalls.push({
+          contractId: payload.contractId,
+          contractHash: payload.contractHash,
+          selectedFeatures: payload.selectedFeatures
+        });
+        return { orchestratorRunId: 'orch_run_existing_001' };
+      }
+    }
+  });
+
+  const created = service.createSession(CUSTOMER_A, { schoolName: 'Orchestrator Hook School' });
+  const turn = await service.processMessage(created.sessionId, CUSTOMER_A, {
+    message: 'Shared hosting for 300 students with administration and assessment.',
+    inputMode: 'text'
+  });
+  service.recordCustomerApproval(created.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: turn.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+  const submitted = await service.submitApprovedProvisioning(created.sessionId, CUSTOMER_A, {
+    evidenceBundle: createPassingEvidence({
+      tenantId: created.tenantId,
+      schoolId: created.schoolId,
+      applicationInstanceId: created.applicationInstanceId
+    })
+  });
+
+  assert.equal(dispatchedCalls.length, 1);
+  assert.equal(dispatchedCalls[0].contractId, submitted.execution.contract?.contractId);
+  assert.equal(dispatchedCalls[0].contractHash, submitted.execution.contract?.contractHash);
+  assert.equal(submitted.execution.orchestratorRunId, 'orch_run_existing_001');
+  assert.equal(submitted.execution.activated, true);
+});
+

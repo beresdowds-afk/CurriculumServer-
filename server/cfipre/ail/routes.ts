@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { PLATFORM_ADMIN_ROLE } from '../../authorization/permissions';
 import type { DatabasePool } from '../../db/postgres';
 import { DurableEngineStateRepository } from '../../db/durableEngineStateRepository';
+import { createVerifiedTenantPrincipal, withControlPlaneTransaction } from '../../db/tenantContext';
 import { CustomerAuthAndOnboardingService } from '../../onboarding/customerAuthAndOnboardingService';
 import { CfipreAiIntelligenceService, CfipreAilError } from './cfipreAilService';
 import type {
@@ -284,6 +285,38 @@ export function createCfipreAilRouter(options: CreateCfipreAilRouterOptions): Ro
     });
     if (record?.payload) {
       service.hydrateSession(record.payload);
+      return;
+    }
+    // Authorized platform administrators reviewing standalone dedicated approvals after restart
+    // may hydrate a persisted customer session across tenant scopes via parameterized control-plane lookup.
+    if (caller.isPlatformAdmin) {
+      const adminPrincipal = createVerifiedTenantPrincipal({
+        valid: true,
+        context: {
+          tenantId: 'platform-control-plane',
+          role: 'super_admin',
+          userId: caller.userId,
+          email: caller.email,
+          sessionId: `cfipre-ail:${sessionId}`
+        } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+      });
+      const adminPayload = await withControlPlaneTransaction<CfipreAilSessionState | null>(
+        pool,
+        adminPrincipal,
+        async client => {
+          const result = await client.query<{ payload_json: CfipreAilSessionState }>(
+            `SELECT payload_json
+             FROM control_plane.durable_engine_states
+             WHERE engine_name = $1 AND state_key = $2
+             LIMIT 1`,
+            ['cfipre_ail_session', sessionId]
+          );
+          return result.rows[0]?.payload_json ?? null;
+        }
+      );
+      if (adminPayload) {
+        service.hydrateSession(adminPayload);
+      }
     }
   };
 
@@ -477,8 +510,11 @@ export function createCfipreAilRouter(options: CreateCfipreAilRouterOptions): Ro
   // 10. Failure diagnosis & corrective recommendations (strictly non-mutating)
   router.post('/sessions/:sessionId/diagnose', requireAuthenticated, requireDurableSessionStore, async (req: AuthedAilRequest, res: Response) => {
     try {
-      await hydrateSessionIfMissing(req.params.sessionId, req.cfipreAilCaller!);
-      const diagnosis = await service.diagnoseCurrentSession(req.params.sessionId, req.cfipreAilCaller!);
+      const caller = req.cfipreAilCaller!;
+      await hydrateSessionIfMissing(req.params.sessionId, caller);
+      const diagnosis = await service.diagnoseCurrentSession(req.params.sessionId, caller);
+      const updatedSession = service.getSession(req.params.sessionId, caller);
+      await persistSessionIfAvailable(updatedSession, caller);
       res.json({ success: true, diagnosis });
     } catch (err) {
       handleError(res, err);

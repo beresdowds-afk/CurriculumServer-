@@ -548,11 +548,46 @@ export class VertexAiCfipreIntelligenceAdapter implements CfipreAilGeminiClient 
       });
     }
 
+    const combinedReasonText = input.failureReasons.join(' ').toLowerCase();
+    const isTransientReason =
+      input.failureCategory === 'execution_failed' &&
+      /\b(timeout|timed\s+out|rate\s+limit|429|503|temporar|transient|network|quota|unavailable\s+temporarily|cloud\s+build\s+busy|retry)\b/i.test(
+        combinedReasonText
+      );
+
+    const failureNature: CfipreAilDiagnosticReport['failureNature'] =
+      input.failureCategory === 'internal_approval_pending'
+        ? 'governance_pending'
+        : isTransientReason
+          ? 'temporary_transient'
+          : 'configuration_or_policy';
+
+    const affectedStages: string[] = (() => {
+      switch (input.failureCategory) {
+        case 'cfipre_readiness_blocked':
+          return ['CFIPRE Readiness Validation', 'Feature Composition & Dependency Resolution'];
+        case 'entitlement_exceeded':
+          return ['Customer Entitlement Enforcement', 'Infrastructure Option Eligibility'];
+        case 'infrastructure_unavailable':
+          return ['Regional Capacity & Topology Availability Check'];
+        case 'pricing_unavailable':
+          return ['Authoritative Commercial Price Book & OPEX Calculation'];
+        case 'internal_approval_pending':
+          return ['Dual-Approval Governance Gate (Internal Human / PIAM Approval)'];
+        case 'execution_failed':
+          return ['Provisioning Orchestrator Handoff', 'CS-IIME / Cloud Build Infrastructure Execution'];
+        case 'verification_failed':
+          return ['Verification Engine & Activation Gate (SIRAT / Ownership / Isolation / DB / Storage)'];
+      }
+    })();
+
     return {
       diagnosisId: `diag_${randomUUID().slice(0, 10)}`,
       generatedAt: new Date().toISOString(),
       source: 'deterministic_cfipre_analyzer',
-      severity: input.failureCategory === 'internal_approval_pending' ? 'warning' : 'blocking',
+      severity: input.failureCategory === 'internal_approval_pending' ? 'warning' : isTransientReason ? 'recoverable' : 'blocking',
+      failureNature,
+      affectedStages,
       failureCategory: input.failureCategory,
       plainLanguageSummary:
         input.failureReasons.length > 0

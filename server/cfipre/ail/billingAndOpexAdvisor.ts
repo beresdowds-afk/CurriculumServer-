@@ -270,11 +270,28 @@ export function calculateAuthoritativeOpexBreakdown(
   const annualizedVat = roundNgn((annualizedSubtotalBeforeTax * quote.vatRatePercent) / 100);
   const annualizedGrossTotalNgn = roundNgn(annualizedSubtotalBeforeTax + annualizedVat);
 
+  const billingFrequency =
+    requirements.acquisitionModel === 'one_time_purchase'
+      ? 'One-Time Software License + Recurring Monthly/Annual Hosting'
+      : requirements.acquisitionModel === 'lease_to_own'
+        ? '24-Month Lease-to-Own Instalments + Recurring Hosting'
+        : requirements.subscriptionSchedule === 'annual_upfront'
+          ? 'Annual Upfront (3 Academic Terms) + Recurring Infrastructure'
+          : requirements.subscriptionSchedule === 'monthly_instalments_4_per_term'
+            ? 'Monthly Instalments (4 per Term) + Recurring Infrastructure'
+            : 'Three Academic Terms (Termly) + Recurring Infrastructure';
+
+  const paymentConditions =
+    `All customer-billable charges are governed by authoritative price book ${quote.priceBookVersionCode} (${book.status.toUpperCase()}). ` +
+    `Initial invoice due upon explicit billing approval includes one-time setup charges and applicable ${quote.vatRatePercent}% VAT. ` +
+    `Recurring infrastructure hosting and platform services remain billable continuously during active service.`;
+
   return {
     pricingAvailable: true,
     pricingUnavailableReason: null,
     priceBookVersionId: quote.priceBookVersionId,
     priceBookVersionCode: quote.priceBookVersionCode,
+    priceBookStatus: book.status,
     currency: quote.currency,
     containsDraftPrices: quote.containsDraftPrices,
     studentCapacityTierCode: capacityTier.tierCode,
@@ -305,6 +322,8 @@ export function calculateAuthoritativeOpexBreakdown(
       initialPayableGrossTotalNgn: quote.grossInvoiceTotalNgn,
       annualizedGrossTotalNgn
     },
+    billingFrequency,
+    paymentConditions,
     lineItems: quote.lineItems,
     rawCommercialQuote: quote,
     continuousServicesDisclosure: quote.continuousServicesNotice
@@ -317,6 +336,7 @@ function buildUnavailableBreakdown(reason: string): AuthoritativeOpexFinancialBr
     pricingUnavailableReason: reason,
     priceBookVersionId: null,
     priceBookVersionCode: null,
+    priceBookStatus: 'unavailable',
     currency: 'NGN',
     containsDraftPrices: false,
     studentCapacityTierCode: 'unavailable',
@@ -347,6 +367,8 @@ function buildUnavailableBreakdown(reason: string): AuthoritativeOpexFinancialBr
       initialPayableGrossTotalNgn: 0,
       annualizedGrossTotalNgn: 0
     },
+    billingFrequency: 'Unavailable',
+    paymentConditions: reason,
     lineItems: [],
     rawCommercialQuote: null,
     continuousServicesDisclosure: reason

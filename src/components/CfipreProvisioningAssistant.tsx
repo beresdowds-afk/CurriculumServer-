@@ -653,6 +653,47 @@ export const CfipreProvisioningAssistant: React.FC<CfipreProvisioningAssistantPr
                   </dd>
                 </div>
               </dl>
+
+              {selectedOption?.infrastructureSpecs && (
+                <div className="pt-2.5 border-t border-slate-800/80 space-y-2 text-[11px]">
+                  <p className="font-semibold text-slate-200">Provisioning Plan &amp; Resource Allocation</p>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+                    <div>
+                      <dt className="text-slate-400">Compute &amp; Scaling</dt>
+                      <dd className="text-slate-200">
+                        {selectedOption.infrastructureSpecs.computeAllocation} ({selectedOption.infrastructureSpecs.scalingBounds})
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Database Topology</dt>
+                      <dd className="text-slate-200">{selectedOption.infrastructureSpecs.databaseTopology}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Storage Isolation</dt>
+                      <dd className="text-slate-200">{selectedOption.infrastructureSpecs.storageAllocation}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Upgrade Path</dt>
+                      <dd className="text-slate-200">{selectedOption.upgradePath}</dd>
+                    </div>
+                  </dl>
+                  <p className="text-slate-400">
+                    <span className="text-slate-300 font-medium">Isolation:</span> {selectedOption.securityIsolationSummary}
+                  </p>
+                  {selectedOption.resolvedFeatures && selectedOption.resolvedFeatures.length > 0 && (
+                    <p className="text-slate-400">
+                      <span className="text-slate-300 font-medium">Resolved Canonical Features ({selectedOption.resolvedFeatures.length}):</span>{' '}
+                      {selectedOption.resolvedFeatures.map(f => f.replace(/_/g, ' ')).join(', ')}
+                    </p>
+                  )}
+                  {selectedOption.autoAddedDependencies && selectedOption.autoAddedDependencies.length > 0 && (
+                    <p className="text-sky-300">
+                      <span className="font-medium">Auto-Added Dependencies:</span>{' '}
+                      {selectedOption.autoAddedDependencies.map(f => f.replace(/_/g, ' ')).join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -784,6 +825,19 @@ export const CfipreProvisioningAssistant: React.FC<CfipreProvisioningAssistantPr
                       {formatNgn(selectedOption.financialBreakdown.underlyingInfrastructureExpenditure.estimatedProviderCostMonthlyNgn)}
                     </dd>
                   </div>
+                  {selectedOption.financialBreakdown.underlyingInfrastructureExpenditure.components.length > 0 && (
+                    <div className="rounded-lg border border-slate-800/80 bg-slate-900/50 px-2.5 py-2 space-y-1 text-[11px]">
+                      <p className="font-medium text-slate-300">Underlying Provider Cost Breakdown (Monthly)</p>
+                      {selectedOption.financialBreakdown.underlyingInfrastructureExpenditure.components.map((comp, idx) => (
+                        <div key={`${comp.serviceId}-${idx}`} className="flex justify-between gap-2 text-slate-400">
+                          <span>
+                            {comp.description} <span className="uppercase text-[10px] text-slate-500">({comp.category.replace(/_/g, ' ')})</span>
+                          </span>
+                          <span className="tabular-nums text-slate-300">{formatNgn(comp.monthlyProviderCostNgn)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-400">Customer Monthly Recurring OPEX (Ex-VAT)</dt>
                     <dd className="tabular-nums text-slate-200">
@@ -816,6 +870,23 @@ export const CfipreProvisioningAssistant: React.FC<CfipreProvisioningAssistantPr
                       {formatNgn(selectedOption.financialBreakdown.customerBillableCharges.initialPayableGrossTotalNgn)}
                     </dd>
                   </div>
+                  <div className="flex justify-between gap-2 text-[11px]">
+                    <dt className="text-slate-400">Projected Annualized Gross OPEX (Incl. VAT)</dt>
+                    <dd className="tabular-nums text-slate-300">
+                      {formatNgn(selectedOption.financialBreakdown.customerBillableCharges.annualizedGrossTotalNgn)}
+                    </dd>
+                  </div>
+                  {selectedOption.financialBreakdown.billingFrequency && (
+                    <div className="pt-1.5 border-t border-slate-800/70 space-y-1 text-[11px] text-slate-400">
+                      <p>
+                        <span className="text-slate-300 font-medium">Billing Frequency:</span>{' '}
+                        {selectedOption.financialBreakdown.billingFrequency}
+                      </p>
+                      {selectedOption.financialBreakdown.paymentConditions && (
+                        <p>{selectedOption.financialBreakdown.paymentConditions}</p>
+                      )}
+                    </div>
+                  )}
                 </dl>
               ) : (
                 <p className="text-xs text-rose-300">
@@ -965,9 +1036,26 @@ export const CfipreProvisioningAssistant: React.FC<CfipreProvisioningAssistantPr
 
               {diagnosis && (
                 <div className="pt-2 border-t border-slate-800 space-y-2 text-xs">
-                  <p className="font-semibold text-amber-300">
-                    Diagnostic Recommendation (Read-Only · No Automatic Mutation)
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-amber-300">
+                      Diagnostic Recommendation (Read-Only · No Automatic Mutation)
+                    </p>
+                    {diagnosis.failureNature && (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-slate-300">
+                        {diagnosis.failureNature === 'temporary_transient'
+                          ? 'Temporary / Transient Failure'
+                          : diagnosis.failureNature === 'governance_pending'
+                            ? 'Governance Hold'
+                            : 'Configuration / Policy Error'}
+                      </span>
+                    )}
+                  </div>
+                  {diagnosis.affectedStages && diagnosis.affectedStages.length > 0 && (
+                    <p className="text-[11px] text-slate-400">
+                      <span className="text-slate-300 font-medium">Affected Stages:</span>{' '}
+                      {diagnosis.affectedStages.join(' → ')}
+                    </p>
+                  )}
                   <p className="text-slate-200">{diagnosis.plainLanguageSummary}</p>
                   <ul className="list-disc list-inside space-y-1 text-slate-300">
                     {diagnosis.correctiveRecommendations.map(rec => (

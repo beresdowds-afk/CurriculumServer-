@@ -172,6 +172,7 @@ import { createCbtLockdownRouter } from './server/cbt/routes';
 import { createBursaryRouter } from './server/bursary/routes';
 import { createParentWardRouter } from './server/parentWard/routes';
 import { createProvisioningReadinessRouter } from './server/features/provisioningReadinessRoutes';
+import { FeatureProvisioningOrchestrator } from './server/features/provisioningOrchestrator';
 import { createCentralStorageRouter } from './server/storage/routes';
 import { createCustomDomainRouter } from './server/domains/routes';
 import { createPaymentConnectivityRouter } from './server/paymentConnectivity/routes';
@@ -8986,6 +8987,43 @@ const sharedCfipreEngine = new CfipreProvisioningEngine();
 const sharedCfipreAilService = new CfipreAiIntelligenceService({
   cfipreEngine: sharedCfipreEngine,
   commercialEngine: getCommercialPlatformEngine(),
+  orchestratorHook: {
+    notifyProvisioningRun: async input => {
+      const pool = getOptionalPool();
+      if (!pool) return null;
+      try {
+        const orchestrator = new FeatureProvisioningOrchestrator(pool, process.env, {
+          csiimeEngine: getSharedCsIimeEngine() ?? null,
+          shellScriptGovernance: sharedShellScriptGovernance
+        });
+        const tenantPrincipal = createVerifiedTenantPrincipal({
+          valid: true,
+          context: {
+            tenantId: input.tenantId,
+            role: 'school_admin',
+            userId: `cfipre-ail:${input.sessionId}`,
+            applicationInstanceId: input.applicationInstanceId
+          } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+        });
+        const run = await orchestrator.createProvisioningRun(
+          tenantPrincipal,
+          {
+            applicationInstanceId: input.applicationInstanceId,
+            schoolId: input.schoolId,
+            requestedFeatures: [...input.selectedFeatures],
+            idempotencyKey: `cfipre-ail-orch:${input.contractHash.slice(0, 24)}`,
+            requiresGcpProjectCreation: input.deploymentTarget === 'dedicated_gcp_project',
+            requiresBillingAssociation: input.deploymentTarget === 'dedicated_gcp_project'
+          }
+        );
+        return { orchestratorRunId: run.runId };
+      } catch {
+        // When a non-seven/canonical feature bundle or offline DB state defers to CFIPRE directly,
+        // do not create a shadow orchestrator; CFIPRE remains authoritative and reports real status.
+        return null;
+      }
+    }
+  },
   auditSink: {
     record: entry => {
       try {

@@ -200,29 +200,18 @@ export class CfipreAiIntelligenceService {
   getCatalog() {
     const publicCatalog = this.commercialEngine.getPublicCommercialCatalog();
     const book = this.commercialEngine.getActivePriceBook();
-    const suites = publicCatalog.available
-      ? book.items
-          .filter(i => i.itemCategory === 'application_suite' && i.isActive)
-          .map(i => ({
-            suiteId: i.canonicalSuiteId,
-            serviceId: i.serviceId,
-            displayName: i.displayName,
-            description: i.description,
-            threeTermPriceNgn: i.threeTermPriceNgn ?? i.amountNgn,
-            currency: i.currency,
-            includedFeatures: i.canonicalSuiteId ? CANONICAL_SUITE_INCLUDED_FEATURES[i.canonicalSuiteId] : []
-          }))
-      : book.items
-          .filter(i => i.itemCategory === 'application_suite' && i.isActive)
-          .map(i => ({
-            suiteId: i.canonicalSuiteId,
-            serviceId: i.serviceId,
-            displayName: i.displayName,
-            description: i.description,
-            threeTermPriceNgn: i.threeTermPriceNgn ?? i.amountNgn,
-            currency: i.currency,
-            includedFeatures: i.canonicalSuiteId ? CANONICAL_SUITE_INCLUDED_FEATURES[i.canonicalSuiteId] : []
-          }));
+    const suites = book.items
+      .filter(i => i.itemCategory === 'application_suite' && i.isActive)
+      .map(i => ({
+        suiteId: i.canonicalSuiteId,
+        serviceId: i.serviceId,
+        displayName: i.displayName,
+        description: i.description,
+        // Never leak unpublished draft prices via the public catalog discovery endpoint
+        threeTermPriceNgn: publicCatalog.available ? (i.threeTermPriceNgn ?? i.amountNgn) : null,
+        currency: i.currency,
+        includedFeatures: i.canonicalSuiteId ? CANONICAL_SUITE_INCLUDED_FEATURES[i.canonicalSuiteId] : []
+      }));
 
     return {
       applications: CFIPRE_APPLICATIONS,
@@ -230,8 +219,8 @@ export class CfipreAiIntelligenceService {
       canonicalFeatures: CFIPRE_15_FEATURE_INVENTORY,
       campusLogisticsCapabilities: CAMPUS_LOGISTICS_SUB_CAPABILITIES,
       commercialSuites: suites,
-      priceBookVersionCode: publicCatalog.available ? publicCatalog.versionCode : book.versionCode,
-      priceBookStatus: publicCatalog.available ? 'PUBLISHED' : book.status,
+      priceBookVersionCode: publicCatalog.available ? publicCatalog.versionCode : null,
+      priceBookStatus: publicCatalog.available ? 'PUBLISHED' : 'UNPUBLISHED_FAIL_CLOSED',
       publishedPricingAvailable: publicCatalog.available,
       availability: this.defaultAvailability
     };
@@ -694,6 +683,26 @@ export class CfipreAiIntelligenceService {
         readinessStatus: readiness.status,
         readinessProvisionable: readiness.provisionable,
         readinessBlockers,
+        resolvedFeatures: [...readiness.composition.resolvedFeatures],
+        autoAddedDependencies: [...(readiness.composition.autoIncludedDependencies ?? [])],
+        infrastructureSpecs: {
+          computeAllocation: `${architectureProfile.resourceAllocation.cpu} / ${architectureProfile.resourceAllocation.memory}`,
+          scalingBounds: `${architectureProfile.resourceAllocation.minInstances}–${architectureProfile.resourceAllocation.maxInstances} Cloud Run instances`,
+          databaseTopology:
+            target === 'dedicated_gcp_project'
+              ? 'Dedicated Cloud SQL PostgreSQL instance in isolated school GCP project'
+              : target === 'dedicated_cloud_run_service'
+                ? 'Dedicated school PostgreSQL database with strict tenant isolation'
+                : 'Isolated school PostgreSQL schema & RLS boundary on managed Cloud SQL',
+          storageAllocation:
+            target === 'dedicated_gcp_project'
+              ? 'Dedicated school Cloud Storage bucket (CMEK/isolated project IAM)'
+              : target === 'dedicated_cloud_run_service'
+                ? 'Dedicated school Cloud Storage bucket with school-scoped IAM'
+                : 'School-isolated Cloud Storage prefix & access boundary',
+          securityProfile: architectureProfile.securityProfile,
+          region: requirements.region
+        },
         upgradePath: meta.upgradePath,
         securityIsolationSummary: meta.securityIsolationSummary,
         capacitySummary: `${expectedStudents.toLocaleString('en-NG')} students (${financialBreakdown.studentCapacityTierName}) • ${architectureProfile.resourceAllocation.cpu} / ${architectureProfile.resourceAllocation.memory}`,

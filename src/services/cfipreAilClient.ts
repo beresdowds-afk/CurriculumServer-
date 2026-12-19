@@ -93,6 +93,9 @@ export interface CfipreAilFinancialBreakdown {
     readonly initialPayableGrossTotalNgn: number;
     readonly annualizedGrossTotalNgn: number;
   };
+  readonly priceBookStatus?: string;
+  readonly billingFrequency?: string;
+  readonly paymentConditions?: string;
   readonly continuousServicesDisclosure: string;
 }
 
@@ -113,6 +116,16 @@ export interface CfipreAilEvaluatedOption {
   readonly readinessStatus: string;
   readonly readinessProvisionable: boolean;
   readonly readinessBlockers: readonly string[];
+  readonly resolvedFeatures?: readonly string[];
+  readonly autoAddedDependencies?: readonly string[];
+  readonly infrastructureSpecs?: {
+    readonly computeAllocation: string;
+    readonly scalingBounds: string;
+    readonly databaseTopology: string;
+    readonly storageAllocation: string;
+    readonly securityProfile: string;
+    readonly region: string;
+  };
   readonly upgradePath: string;
   readonly securityIsolationSummary: string;
   readonly capacitySummary: string;
@@ -195,6 +208,8 @@ export interface CfipreAilDiagnosticReport {
   readonly generatedAt: string;
   readonly source: 'gemini_vertex_ai' | 'deterministic_cfipre_analyzer';
   readonly severity: 'blocking' | 'recoverable' | 'warning';
+  readonly failureNature?: 'temporary_transient' | 'configuration_or_policy' | 'governance_pending';
+  readonly affectedStages?: readonly string[];
   readonly failureCategory: string;
   readonly plainLanguageSummary: string;
   readonly rootCauses: readonly string[];

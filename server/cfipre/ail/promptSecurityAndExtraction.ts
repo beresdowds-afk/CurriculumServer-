@@ -218,7 +218,11 @@ export function extractRequirementsDeterministically(
 
   // Suites
   const suites = new Set<CanonicalSuiteId>(current.selectedSuites);
-  if (/\b(all\s+(five|5\s+)?suites?|complete\s+(school|platform|suite|package)|full\s+(school|suite|erp|package)|everything)\b/i.test(lower)) {
+  if (
+    /\b(all\s+(?:(?:five|5|nine|9|available)\s+)?(?:school\s+)?(?:management\s+)?suites?|complete\s+(school|platform|suite|package)|full\s+(school|suite|erp|package)|everything)\b/i.test(
+      lower
+    )
+  ) {
     suites.add('administration');
     suites.add('teaching');
     suites.add('assessment');
@@ -231,13 +235,13 @@ export function extractRequirementsDeterministically(
     if (/\b(teaching|curriculum|nerdc|lesson\s+plan|lesson\s+notes?|remedial|adaptive)\b/i.test(lower)) {
       suites.add('teaching');
     }
-    if (/\b(assessment|exam|exams|cbt|question\s+bank|report\s+card|grades|results|broadsheet)\b/i.test(lower)) {
+    if (/\b(assessment|exam|exams|examinations?|cbt|question\s+bank|report\s+card|grades|results|broadsheet)\b/i.test(lower)) {
       suites.add('assessment');
     }
     if (/\b(finance|bursary|billing|accounting|fees|tuition|payroll|invoic(?:e|ing))\b/i.test(lower)) {
       suites.add('accounts_billing');
     }
-    if (/\b(logistics|hostel|boarding|transport|bus|library|e-library|gate\s+security|pickup)\b/i.test(lower)) {
+    if (/\b(logistics|hostel|boarding|transport(?:ation)?|bus|library|e-library|gate\s+security|pickup)\b/i.test(lower)) {
       suites.add('logistics_support');
     }
   }
@@ -270,7 +274,7 @@ export function extractRequirementsDeterministically(
     logisticsSubs.add('boarding_hostel');
     suites.add('logistics_support');
   }
-  if (/\b(school\s+transport|bus\s+routing|school\s+bus|fleet)\b/i.test(lower)) {
+  if (/\b(school\s+transport|transport(?:ation)?|bus\s+routing|school\s+bus|fleet)\b/i.test(lower)) {
     features.add('campus_logistics');
     logisticsSubs.add('school_transport');
     suites.add('logistics_support');
