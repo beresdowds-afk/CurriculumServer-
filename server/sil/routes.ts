@@ -19,6 +19,10 @@ import {
 } from '../../packages/shared-types/src/schoolIntelligenceLayer';
 import { PERMISSIONS, PLATFORM_ADMIN_ROLE } from '../authorization/permissions';
 import {
+  createVerifiedTenantPrincipal,
+  type VerifiedTenantPrincipal
+} from '../db/tenantContext';
+import {
   ALL_SIL_KNOWLEDGE_SOURCES,
   createDefaultSilRoleProfiles,
   isAuthorizedSilAdmin,
@@ -39,12 +43,14 @@ export interface VerifiedSilTenantToken {
   readonly applicationInstanceId?: string;
   readonly permissions?: readonly string[];
   readonly authorizedWardIds?: readonly string[];
+  readonly verifiedPrincipal?: VerifiedTenantPrincipal;
 }
 
 export interface VerifiedSilPlatformSession {
   readonly adminId: string;
   readonly email?: string;
   readonly roles: readonly string[];
+  readonly permissions?: readonly string[];
 }
 
 export interface CreateSilRouterOptions {
@@ -53,6 +59,18 @@ export interface CreateSilRouterOptions {
   readonly resolvePlatformSessionCookie?: (
     cookieHeader?: string
   ) => Promise<VerifiedSilPlatformSession | null> | VerifiedSilPlatformSession | null;
+  /**
+   * Authoritative backend RBAC / PIAM permission resolver (e.g. backed by AuthorizationRepository).
+   * WP2 Security Invariant: SIL NEVER synthesizes permissions from role strings.
+   */
+  readonly resolvePermissions?: (params: {
+    userId: string;
+    tenantId: string;
+    applicationInstanceId: string;
+    role: string;
+    isPlatformAdmin: boolean;
+    roles?: readonly string[];
+  }) => Promise<readonly string[] | null> | readonly string[] | null;
   readonly resolveCaller?: (req: Request) => SilAuthenticatedCaller | null | Promise<SilAuthenticatedCaller | null>;
 }
 
@@ -61,68 +79,30 @@ function extractBearerToken(req: Request): string {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
 }
 
-function deriveDefaultPermissionsForRole(role: string): string[] {
-  const normalized = role.trim().toLowerCase();
-  if (
-    normalized === 'proprietor' ||
-    normalized === 'principal' ||
-    normalized === 'principal_admin' ||
-    normalized === 'principal_administrator' ||
-    normalized === 'tenant_admin' ||
-    normalized === PLATFORM_ADMIN_ROLE
-  ) {
-    return [
-      PERMISSIONS.silUse,
-      PERMISSIONS.silConfigRead,
-      PERMISSIONS.silConfigManage,
-      PERMISSIONS.silReadinessRead,
-      PERMISSIONS.silAuditRead,
-      PERMISSIONS.analyticsRead,
-      PERMISSIONS.messagingSend,
-      PERMISSIONS.schoolConfigurationManage
-    ];
-  }
-  if (
-    normalized === 'ict_system_administrator' ||
-    normalized === 'ict_system_admin' ||
-    normalized === 'ict_admin'
-  ) {
-    return [
-      PERMISSIONS.silUse,
-      PERMISSIONS.silConfigRead,
-      PERMISSIONS.silConfigManage,
-      PERMISSIONS.silReadinessRead,
-      PERMISSIONS.silAuditRead
-    ];
-  }
-  if (
-    normalized === 'teacher' ||
-    normalized === 'subject_teacher' ||
-    normalized === 'department_head' ||
-    normalized === 'hod'
-  ) {
-    return [
-      PERMISSIONS.silUse,
-      PERMISSIONS.silConfigRead,
-      PERMISSIONS.lessonPlansManage,
-      PERMISSIONS.assessmentsManage,
-      PERMISSIONS.assessmentsRead
-    ];
-  }
-  if (normalized === 'examination_officer' || normalized === 'examiner') {
-    return [
-      PERMISSIONS.silUse,
-      PERMISSIONS.silConfigRead,
-      PERMISSIONS.assessmentsGenerate,
-      PERMISSIONS.assessmentsMarkingSchemeRead,
-      PERMISSIONS.assessmentsManage
-    ];
-  }
-  return [PERMISSIONS.silUse, PERMISSIONS.silConfigRead];
+function buildVerifiedPrincipal(params: {
+  tenantId: string;
+  role: string;
+  userId: string;
+  email?: string;
+  applicationInstanceId?: string;
+}): VerifiedTenantPrincipal {
+  return createVerifiedTenantPrincipal({
+    valid: true,
+    context: {
+      tenantId: params.tenantId,
+      role: params.role,
+      userId: params.userId,
+      email: params.email ?? `${params.userId}@curriculumserver.local`,
+      applicationInstanceId: params.applicationInstanceId
+    } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+  });
 }
 
 function createDefaultSilCallerResolver(
-  options: Pick<CreateSilRouterOptions, 'verifyTenantToken' | 'resolvePlatformSessionCookie'>
+  options: Pick<
+    CreateSilRouterOptions,
+    'verifyTenantToken' | 'resolvePlatformSessionCookie' | 'resolvePermissions'
+  >
 ): (req: Request) => Promise<SilAuthenticatedCaller | null> {
   return async (req: Request): Promise<SilAuthenticatedCaller | null> => {
     const extReq = req as Request & {
@@ -157,10 +137,31 @@ function createDefaultSilCallerResolver(
         permissions?: string[];
         authorizedWardIds?: string[];
       };
-      platformPrincipal?: { actorId?: string; email?: string; actorRole?: string };
+      platformPrincipal?: {
+        actorId?: string;
+        email?: string;
+        actorRole?: string;
+        permissions?: string[];
+        roles?: string[];
+      };
     };
 
+    // 1. Pre-verified platform principal from PIAM / platform auth middleware
     if (extReq.platformPrincipal?.actorId) {
+      const explicitPermissions = Array.isArray(extReq.platformPrincipal.permissions)
+        ? [...extReq.platformPrincipal.permissions]
+        : options.resolvePermissions
+          ? [
+              ...((await options.resolvePermissions({
+                userId: String(extReq.platformPrincipal.actorId),
+                tenantId: 'platform-control-plane',
+                applicationInstanceId: 'platform-control-plane',
+                role: PLATFORM_ADMIN_ROLE,
+                isPlatformAdmin: true,
+                roles: extReq.platformPrincipal.roles
+              })) ?? [])
+            ]
+          : [];
       return {
         userId: String(extReq.platformPrincipal.actorId),
         email: extReq.platformPrincipal.email ?? 'platform-admin@curriculumserver.local',
@@ -168,17 +169,38 @@ function createDefaultSilCallerResolver(
         tenantId: 'platform-control-plane',
         schoolId: 'platform-control-plane',
         applicationInstanceId: 'platform-control-plane',
-        permissions: deriveDefaultPermissionsForRole(PLATFORM_ADMIN_ROLE),
-        isPlatformAdmin: true
+        permissions: explicitPermissions,
+        isPlatformAdmin: true,
+        verifiedPrincipal: buildVerifiedPrincipal({
+          tenantId: 'platform-control-plane',
+          role: PLATFORM_ADMIN_ROLE,
+          userId: String(extReq.platformPrincipal.actorId),
+          email: extReq.platformPrincipal.email
+        })
       };
     }
 
+    // 2. Verified Platform Admin Google SSO session cookie
     if (options.resolvePlatformSessionCookie && req.headers.cookie) {
       try {
         const session = await options.resolvePlatformSessionCookie(req.headers.cookie);
         if (session?.adminId) {
           const isPlatformAdmin = session.roles.includes(PLATFORM_ADMIN_ROLE);
           const role = isPlatformAdmin ? PLATFORM_ADMIN_ROLE : session.roles[0] || 'platform_operator';
+          const explicitPermissions = Array.isArray(session.permissions)
+            ? [...session.permissions]
+            : options.resolvePermissions
+              ? [
+                  ...((await options.resolvePermissions({
+                    userId: session.adminId,
+                    tenantId: 'platform-control-plane',
+                    applicationInstanceId: 'platform-control-plane',
+                    role,
+                    isPlatformAdmin,
+                    roles: session.roles
+                  })) ?? [])
+                ]
+              : [];
           return {
             userId: session.adminId,
             email: session.email ?? 'platform-admin@curriculumserver.local',
@@ -186,8 +208,14 @@ function createDefaultSilCallerResolver(
             tenantId: 'platform-control-plane',
             schoolId: 'platform-control-plane',
             applicationInstanceId: 'platform-control-plane',
-            permissions: deriveDefaultPermissionsForRole(role),
-            isPlatformAdmin
+            permissions: explicitPermissions,
+            isPlatformAdmin,
+            verifiedPrincipal: buildVerifiedPrincipal({
+              tenantId: 'platform-control-plane',
+              role,
+              userId: session.adminId,
+              email: session.email
+            })
           };
         }
       } catch {
@@ -195,6 +223,7 @@ function createDefaultSilCallerResolver(
       }
     }
 
+    // 3. Pre-verified tenant/school principal attached by server auth middleware
     const principal = extReq.tenantPrincipal || extReq.authPrincipal || extReq.user;
     const principalUserId = String(
       principal?.userId || (principal as { id?: string } | undefined)?.id || ''
@@ -206,6 +235,19 @@ function createDefaultSilCallerResolver(
       if (!tenantId) return null;
       const schoolId = String(principal?.schoolId || tenantId).trim();
       const applicationInstanceId = String(principal?.applicationInstanceId || tenantId).trim();
+      const explicitPermissions = Array.isArray(principal?.permissions)
+        ? [...principal.permissions]
+        : options.resolvePermissions
+          ? [
+              ...((await options.resolvePermissions({
+                userId: principalUserId,
+                tenantId,
+                applicationInstanceId,
+                role,
+                isPlatformAdmin
+              })) ?? [])
+            ]
+          : [];
       return {
         userId: principalUserId,
         email: principal?.email ?? `${principalUserId}@school.local`,
@@ -213,36 +255,61 @@ function createDefaultSilCallerResolver(
         tenantId,
         schoolId,
         applicationInstanceId,
-        permissions:
-          Array.isArray(principal?.permissions) && principal.permissions.length > 0
-            ? principal.permissions
-            : deriveDefaultPermissionsForRole(role),
+        permissions: explicitPermissions,
         authorizedWardIds: Array.isArray(principal?.authorizedWardIds)
           ? principal.authorizedWardIds
           : undefined,
-        isPlatformAdmin
+        isPlatformAdmin,
+        verifiedPrincipal: buildVerifiedPrincipal({
+          tenantId,
+          role,
+          userId: principalUserId,
+          email: principal?.email,
+          applicationInstanceId
+        })
       };
     }
 
+    // 4. Verified Tenant JWT Bearer token — NEVER fabricates permissions from role string
     const bearer = extractBearerToken(req);
     if (bearer && options.verifyTenantToken) {
       try {
         const verified = options.verifyTenantToken(bearer);
         if (verified?.userId && verified.tenantId) {
           const isPlatformAdmin = verified.role === PLATFORM_ADMIN_ROLE;
+          const applicationInstanceId = verified.applicationInstanceId || verified.tenantId;
+          const explicitPermissions = Array.isArray(verified.permissions)
+            ? [...verified.permissions]
+            : options.resolvePermissions
+              ? [
+                  ...((await options.resolvePermissions({
+                    userId: verified.userId,
+                    tenantId: verified.tenantId,
+                    applicationInstanceId,
+                    role: verified.role,
+                    isPlatformAdmin
+                  })) ?? [])
+                ]
+              : [];
           return {
             userId: verified.userId,
             email: verified.email ?? `${verified.userId}@school.local`,
             role: verified.role,
             tenantId: verified.tenantId,
             schoolId: verified.schoolId || verified.tenantId,
-            applicationInstanceId: verified.applicationInstanceId || verified.tenantId,
-            permissions:
-              Array.isArray(verified.permissions) && verified.permissions.length > 0
-                ? verified.permissions
-                : deriveDefaultPermissionsForRole(verified.role),
+            applicationInstanceId,
+            permissions: explicitPermissions,
             authorizedWardIds: verified.authorizedWardIds,
-            isPlatformAdmin
+            isPlatformAdmin,
+            verifiedPrincipal:
+              verified.verifiedPrincipal ??
+              buildVerifiedPrincipal({
+                tenantId: verified.tenantId,
+                role: verified.role,
+                userId: verified.userId,
+                email: verified.email,
+                applicationInstanceId
+              })
           };
         }
       } catch {
@@ -261,7 +328,8 @@ export function createSilRouter(options: CreateSilRouterOptions): Router {
     options.resolveCaller ??
     createDefaultSilCallerResolver({
       verifyTenantToken: options.verifyTenantToken,
-      resolvePlatformSessionCookie: options.resolvePlatformSessionCookie
+      resolvePlatformSessionCookie: options.resolvePlatformSessionCookie,
+      resolvePermissions: options.resolvePermissions
     });
 
   interface AuthedSilRequest extends Request {
@@ -355,11 +423,11 @@ export function createSilRouter(options: CreateSilRouterOptions): Router {
           ? body.applicationInstanceId.trim()
           : caller.applicationInstanceId;
 
-      if (!caller.isPlatformAdmin && !isAuthorizedSilAdmin(caller.role, caller.permissions)) {
+      if (!isAuthorizedSilAdmin(caller.role, caller.permissions)) {
         res.status(403).json({
           success: false,
           code: 'FORBIDDEN',
-          error: 'Only an authorised school administrator or platform administrator may provision SIL.'
+          error: 'Explicit verified sil.config.manage permission is required to provision SIL.'
         });
         return;
       }
@@ -376,7 +444,8 @@ export function createSilRouter(options: CreateSilRouterOptions): Router {
         schoolName,
         preferredDisplayName:
           typeof body.preferredDisplayName === 'string' ? body.preferredDisplayName : undefined,
-        initiatedBy: caller.userId
+        initiatedBy: caller.userId,
+        principal: caller.verifiedPrincipal
       });
       res.status(201).json({ success: true, ...result });
     } catch (err) {
@@ -429,6 +498,17 @@ export function createSilRouter(options: CreateSilRouterOptions): Router {
   router.get('/readiness', requireAuthenticated, async (req: AuthedSilRequest, res: Response) => {
     try {
       const caller = req.silCaller!;
+      const hasReadinessPerm =
+        caller.permissions.includes(PERMISSIONS.silReadinessRead) ||
+        isAuthorizedSilAdmin(caller.role, caller.permissions);
+      if (!hasReadinessPerm) {
+        res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Explicit sil.readiness.read or sil.config.manage permission is required.'
+        });
+        return;
+      }
       const targetTenantId =
         typeof req.query.tenantId === 'string' && req.query.tenantId.trim()
           ? req.query.tenantId.trim()
@@ -463,6 +543,17 @@ export function createSilRouter(options: CreateSilRouterOptions): Router {
   router.post('/readiness/verify', requireAuthenticated, async (req: AuthedSilRequest, res: Response) => {
     try {
       const caller = req.silCaller!;
+      const hasReadinessPerm =
+        caller.permissions.includes(PERMISSIONS.silReadinessRead) ||
+        isAuthorizedSilAdmin(caller.role, caller.permissions);
+      if (!hasReadinessPerm) {
+        res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Explicit sil.readiness.read or sil.config.manage permission is required.'
+        });
+        return;
+      }
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
       const targetTenantId =
         typeof body.tenantId === 'string' && body.tenantId.trim()

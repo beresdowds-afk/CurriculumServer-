@@ -112,29 +112,46 @@
 
 ---
 
-## 5. Curriculum SCME Stage 5 Readiness & Source-Verified Secret/KMS Reconciliation (Priority 4 & Decision 6A)
+## 5. Curriculum SCME Commissioning Readiness, Authoritative Database Allocation & Secret/KMS Reconciliation
 
+- **Live Commissioning Status**: **`NOT COMMISSIONED / BLOCKED BY 15-POINT COMMISSIONING GATE`** (zero live GCP mutations performed; all live GCP prerequisites remain `UNVERIFIED / PENDING HUMAN APPROVAL`).
 - **Identity & Role**: `curriculum-scme` is the standalone **Central Secrets & Credentials Management Engine** (`apps/scme/server.ts`), packaged via `apps/scme/Dockerfile` into `dist/scme/server.cjs`, strictly separate from **CS-IIME**.
 - **Canonical Image Destination**: `europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry/curriculum-scme` (strict 40-char commit SHA + `@sha256:` digest; dedicated empty `curriculum-scme` AR repo is NOT used).
-- **Source-Verified Secret Manager Dependencies** (reconciled against `apps/scme/server.ts:133–152`, `server/scme/scmeDatabaseRuntime.ts:125–137`, `server/scme/scmeServiceAuth.ts:170–174`, `server/scme/encryptionProvider.ts:50–182`, and `deploy/cloud-run/curriculum-scme-service.yaml:104–123`):
+- **Authoritative Database Allocation Decision**:
+  - **Central shared Curriculum Server (`unified-backend`)**: Remains on **Supabase PostgreSQL 17** (`DATABASE_PROVIDER=supabase_postgres`, `DATABASE_POOL_MODE=supavisor_transaction`, Secret `curriculum-postgres-runtime-url`, zero Cloud SQL attachment).
+  - **Standalone SCME (`curriculum-scme`)**: MUST use a **dedicated PostgreSQL 17 database (`curriculum_scme`)** hosted on the **existing shared-core Google Cloud SQL PostgreSQL 17 instance** (outside Supabase — **NOT** a new Cloud SQL instance, **ZERO Supabase fallback**). Enforced fail-closed in `server/scme/scmeDatabaseRuntime.ts` (`DATABASE_PROVIDER=cloud_sql_postgres`, `DATABASE_POOL_MODE=direct`, `SCME_DATABASE_NAME=curriculum_scme`, dedicated restricted non-owner `scme_runtime_user`, TLS/Cloud SQL encrypted transport, `PG_POOL_MAX <= 3`, maxScale `<= 6`, `<= 18` total connections). Live Cloud SQL instance identifier reconciliation (`curriculum-postgres-prod` vs `curriculum-postgres-primary`) is required before commissioning (`UNVERIFIED`).
+  - **Standalone school-instance databases**: Separately governed per tenant provisioning approval. Bidirectional separation guards (`server/tenantDatabaseProvisioner.ts` + `server/scme/scmeDatabaseRuntime.ts`) unconditionally reject any collision with `curriculum_scme`, `scme_*` DB roles, or `curriculum-scme-*` secrets.
+- **Source-Verified Secret Manager Dependencies** (reconciled against `apps/scme/server.ts`, `server/scme/scmeDatabaseRuntime.ts`, `server/scme/scmeServiceAuth.ts`, `server/scme/encryptionProvider.ts`, and `deploy/cloud-run/curriculum-scme-service.yaml`):
 
-| Env Var | Source-Verified Secret Manager Name | Live Visibility (`adebayoolusola39@gmail.com`) | Notes |
+| Env Var | Source-Verified Secret Manager Name | Live Visibility | Notes |
 |---|---|---|---|
-| `DATABASE_URL` | `curriculum-postgres-runtime-url` | **CONFIRMED LIVE** | Non-owner runtime DB role (`scmeDatabaseRuntime.ts` forbids `MIGRATION_DATABASE_URL`) |
-| `STORAGE_VAULT_KEYS` | `curriculum-scme-storage-vault-keys` | Not returned *(verify with Secret Manager viewer)* | Required by `ScmeEncryptionProvider` (`encryptionProvider.ts:50,64,94`) |
-| `STORAGE_VAULT_ACTIVE_KEY_ID` | `curriculum-scme-storage-vault-active-key-id` | Not returned *(verify with Secret Manager viewer)* | Active key version identifier for `STORAGE_VAULT_KEYS` |
-| `CONTROL_PLANE_SECRET` | `curriculum-control-plane-secret` | Not returned *(verify with Secret Manager viewer)* | Min 32 chars; HMAC-SHA256 principal context binding (`apps/scme/server.ts:143`, `scmeServiceAuth.ts:170`) |
+| `DATABASE_URL` | `curriculum-scme-postgres-runtime-url` | **UNVERIFIED (PENDING PROVISIONING/BINDING)** | Dedicated restricted non-owner SCME DB user (`scme_runtime_user`) on dedicated Cloud SQL DB `curriculum_scme`; strictly distinct from central Supabase `curriculum-postgres-runtime-url`. Separate migration secret `curriculum-scme-postgres-migration-url` is NEVER mounted in SCME runtime. |
+| `STORAGE_VAULT_KEYS` | `curriculum-scme-storage-vault-keys` | **UNVERIFIED** *(verify with Secret Manager viewer)* | Required by `ScmeEncryptionProvider` (`encryptionProvider.ts:50,64,94`) |
+| `STORAGE_VAULT_ACTIVE_KEY_ID` | `curriculum-scme-storage-vault-active-key-id` | **UNVERIFIED** *(verify with Secret Manager viewer)* | Active key version identifier for `STORAGE_VAULT_KEYS` |
+| `CONTROL_PLANE_SECRET` | `curriculum-control-plane-secret` | **UNVERIFIED** *(verify with Secret Manager viewer)* | Min 32 chars; HMAC-SHA256 principal context binding (`apps/scme/server.ts:143`, `scmeServiceAuth.ts:170`) |
 
 - **Source-Verified Cloud KMS Reference (Non-Secret Env Var)**:
   - `SCME_KMS_KEY_RESOURCE` = `projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key` (`apps/scme/server.ts:141,188–194`; `encryptionProvider.ts:151–182`).
   - Live KMS inspection under `adebayoolusola39@gmail.com` returned `PERMISSION_DENIED` (`cloudkms.keyRings.list` / `cloudkms.cryptoKeys.list`) — **UNVERIFIED**, not assumed absent.
-  - Strict separation of duties enforced in `apps/scme/server.ts:130`: refuses boot if `AUDIT_SIGNING_KMS_KEY_VERSION` is ever present.
-- **Stage 5 Mandatory Prerequisites Before First Live SCME Deployment**:
-  1. Resolve read-access check with a principal holding `roles/secretmanager.viewer` and `roles/cloudkms.viewer` to verify (or separately approve provisioning of) the 3 non-DB SCME secrets and `curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key`.
-  2. Authorize least-privilege IAM for `scme-runtime@...` (currently 0 visible project roles): `roles/logging.logWriter`, `roles/monitoring.metricWriter`, per-secret `roles/secretmanager.secretAccessor` on the 4 SCME secrets, and `roles/cloudkms.cryptoKeyEncrypterDecrypter` on `curriculum-scme-master-key`.
-  3. Authorize `curriculum-ci-deployer` `roles/iam.serviceAccountUser` on `scme-runtime@...` and `roles/logging.logWriter`.
-  4. Apply approved initial env vars and 4 Secret Manager mounts from `deploy/cloud-run/curriculum-scme-service.yaml` to live `curriculum-scme` (currently 0 env vars, 0 secrets; `deploy-curriculum-scme.cloudbuild.yaml` now fails closed with `SCME_BOOTSTRAP_INCOMPLETE` until attached).
-  5. Authorize `roles/run.invoker` on `curriculum-scme` for `backend-runtime@...` (and authorized internal verification caller), keeping zero `allUsers` / `allAuthenticatedUsers` bindings.
+  - Strict separation of duties enforced in `apps/scme/server.ts:130`: refuses boot if `AUDIT_SIGNING_KMS_KEY_VERSION` or `AUDIT_CHAIN_SECRET` is ever present.
+- **Fail-Closed 15-Point SCME Commissioning Gate (`server/scme/scmeCommissioningGate.ts`)**:
+  - Wired into `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` (Step `2.3b`) before any live deploy (`_EXECUTE_DEPLOY=true`).
+  - Blocks live SCME deployment unless all 15 prerequisites are verified AND explicit human commissioning approval (`_SCME_COMMISSIONING_APPROVED=true` + non-empty `_SCME_COMMISSIONING_APPROVAL_REF`) is recorded:
+    1. Dedicated `curriculum_scme` PG17 DB provisioned on existing shared-core Cloud SQL instance (reconciled live instance name).
+    2. Dedicated restricted non-owner `scme_runtime_user` (`NOBYPASSRLS`, non-superuser) separated from `scme_migrator`.
+    3. Zero Supabase fallback verified in manifest and runtime.
+    4. Bidirectional standalone school-instance DB separation guard verified.
+    5. Dedicated Secret Manager DB secrets (`curriculum-scme-postgres-runtime-url` & `curriculum-scme-postgres-migration-url`) provisioned & bound.
+    6. SCME vault and control-plane Secret Manager bindings verified (`curriculum-scme-storage-vault-keys`, `curriculum-scme-storage-vault-active-key-id`, `curriculum-control-plane-secret`).
+    7. Cloud KMS `curriculum-scme-master-key` & `scme-runtime` IAM (`roles/cloudkms.cryptoKeyEncrypterDecrypter`) verified.
+    8. SCME schema migrations applied to `curriculum_scme` via separate migration credential.
+    9. Cloud Run `curriculum-scme` configured with `run.googleapis.com/ingress: internal`, `--no-allow-unauthenticated`, and zero `allUsers`/`allAuthenticatedUsers`.
+    10. Backend-to-SCME OIDC caller allowlist (`backend-runtime@...`) and `roles/run.invoker` verified.
+    11. Independent PIAM enforcement & central audit-signing separation of duties verified.
+    12. Shared-core Cloud SQL connection budget (`PG_POOL_MAX <= 3`, `maxScale <= 6`, `<= 18` total) verified.
+    13. Tenant/school credential isolation & negative security tests verified.
+    14. Fail-closed `/readyz` startup probe and `SIGTERM` graceful shutdown verified.
+    15. Explicit human commissioning approval recorded.
 
 ---
 
@@ -170,7 +187,10 @@
   - `cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw` (buildpacks push to hardcoded tag `:f0c6b21f...`, zero deploy step).
   - `cloudrun-curriculum-server-git-africa-south1-east-forte-fabrhfg` (`disabled: true`).
   - *Action*: Untouched in Stage 4; disable/retire only under explicit Stage 5/7 operational approval after Cloud Build parity verification.
-- **Legacy GitHub Actions Workflows (`.github/workflows/*.yml`, all 8 files)**: Preserved 100% intact during Stage 4; retirement requires Stage 7 soak verification and explicit human approval.
+- **GitHub Actions Workflows (`.github/workflows/*.yml`, all 8 former files) — COMPLETELY RETIRED & DELETED**:
+  - GitHub is source-code VCS **only**; Google Cloud Build is the **sole CI/CD execution authority**.
+  - All 8 legacy `.github/workflows/*.yml` files have been deleted (`0` workflow files remain).
+  - Anti-reintroduction enforcement is active in `scripts/governance/verify-cicd-authority.ts` (`npm run verify:cicd-authority`), wired into `deploy/cloud-build/validation.cloudbuild.yaml` and `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml`, and verified by `server/verification/githubActionsRetirementGovernance.test.ts`.
 - **Preserved Local Termux Untracked Files on `infra/scme-cloud-build-validation`**:
   - `.scme-validation/`, `deploy/cloud-build/curriculum-scme.cloudbuild.yaml`, `deploy/cloud-build/curriculum-scme.cloudbuild.yaml.backup`.
-  - Preserved untouched; note that the local untracked `curriculum-scme.cloudbuild.yaml` uses `postgres:16-alpine` and a test-only `CONTROL_PLANE_SECRET` — keep test-only credentials strictly isolated from production config, Secret Manager, and deployment defaults.
+  - Preserved untouched outside tracked repository state; production pipelines standardize exclusively on **PostgreSQL 17** (`postgres:17-alpine`) and never use test-only credentials in production config, Secret Manager, or deployment defaults.

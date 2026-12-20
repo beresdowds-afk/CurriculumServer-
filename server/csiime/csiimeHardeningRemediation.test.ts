@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 const execFileAsync = promisify(execFile);
 import http from 'node:http';
 import os from 'node:os';
@@ -332,22 +332,17 @@ test('Priority 1: HttpPiamVerificationAdapter enforces auth, HMAC, retry, fail-c
 });
 
 test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concurrency protection, strict signed evidence & workflow audit', async () => {
-  // 1. Priority 5 static audit of workflow YAML
-  const workflowPath = path.resolve(process.cwd(), '.github/workflows/csiime-governed-execution.yml');
-  const workflowYaml = readFileSync(workflowPath, 'utf8');
-  const usesLines = workflowYaml
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l => l.startsWith('uses:') || l.startsWith('- uses:'));
-  assert.ok(usesLines.length >= 4, 'Governed workflow must pin actions');
-  for (const line of usesLines) {
-    assert.match(line, /@[0-9a-f]{40}(\s+#.*)?$/, `Action must be pinned to 40-char commit SHA: ${line}`);
-  }
-  assert.match(workflowYaml, /timeout-minutes:/);
-  assert.match(workflowYaml, /scripts\/csiime-worker\/governed-worker\.mjs/);
-  assert.doesNotMatch(workflowYaml, /"piamVerified":\s*true/);
-  assert.doesNotMatch(workflowYaml, /"outcome":\s*"succeeded"/);
-  assert.doesNotMatch(workflowYaml, /"verifiedResources":\s*\[\]/);
+  // 1. Priority 5 static audit of authoritative Cloud Build CS-IIME governed pipeline (GitHub Actions retired)
+  const retiredWorkflowPath = path.resolve(process.cwd(), '.github/workflows/csiime-governed-execution.yml');
+  assert.equal(existsSync(retiredWorkflowPath), false, 'Retired GitHub Actions CS-IIME workflow must be deleted');
+  const pipelinePath = path.resolve(process.cwd(), 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml');
+  const pipelineYaml = readFileSync(pipelinePath, 'utf8');
+  assert.match(pipelineYaml, /_DEPLOYER_SA:\s*curriculum-ci-deployer@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
+  assert.match(pipelineYaml, /_HUMAN_APPROVAL_REQUIRED:\s*'true'/);
+  assert.match(pipelineYaml, /scripts\/csiime-worker\/governed-worker\.mjs/);
+  assert.doesNotMatch(pipelineYaml, /"piamVerified":\s*true/);
+  assert.doesNotMatch(pipelineYaml, /"outcome":\s*"succeeded"/);
+  assert.doesNotMatch(pipelineYaml, /"verifiedResources":\s*\[\]/);
 
   // 2. Full end-to-end Path B claim, replay, worker CLI & signed evidence reconciliation over Express router
   const ledger = new InMemoryCsIimeLedgerStore();

@@ -18,7 +18,6 @@ import type {
 } from '../../packages/shared-types/src/schoolIntelligenceLayer';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import {
-  createVerifiedTenantPrincipal,
   withControlPlaneTransaction,
   withTenantTransaction,
   type VerifiedTenantPrincipal
@@ -295,16 +294,6 @@ function mapConfigRow(row: SilConfigRow): SchoolSilConfiguration {
   };
 }
 
-const SYSTEM_CONTROL_PLANE_PRINCIPAL: VerifiedTenantPrincipal = createVerifiedTenantPrincipal({
-  valid: true,
-  context: {
-    tenantId: 'platform-control-plane',
-    role: 'super_admin',
-    email: 'sil-system@curriculumserver.local',
-    userId: 'sil-control-plane-system'
-  } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
-});
-
 export class PostgresSilStore implements SilPersistenceStore {
   constructor(private readonly pool: DatabasePool) {}
 
@@ -313,10 +302,15 @@ export class PostgresSilStore implements SilPersistenceStore {
     fn: (client: DatabaseClient) => Promise<T>
   ): Promise<T> {
     if (options?.client) return fn(options.client);
-    if (options?.principal) {
-      return withTenantTransaction(this.pool, options.principal, fn);
+    if (!options?.principal) {
+      throw new Error(
+        'SIL PostgreSQL persistence requires an explicit VerifiedTenantPrincipal or active DatabaseClient; synthetic control-plane fallback is prohibited.'
+      );
     }
-    return withControlPlaneTransaction(this.pool, SYSTEM_CONTROL_PLANE_PRINCIPAL, fn);
+    if (options.principal.role === 'super_admin') {
+      return withControlPlaneTransaction(this.pool, options.principal, fn);
+    }
+    return withTenantTransaction(this.pool, options.principal, fn);
   }
 
   async getConfig(

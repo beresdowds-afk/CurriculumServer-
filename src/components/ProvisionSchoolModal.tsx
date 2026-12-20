@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { 
   TenantSchoolApp, 
   BusinessModelType, 
@@ -28,6 +28,17 @@ import { REUSABLE_FEATURE_IDS, type ReusableFeatureId } from '../../packages/sha
 import { REUSABLE_FEATURE_CATALOG } from '../data/reusableFeatureCatalog';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { commercialBillingClient } from '../services/commercialBillingClient';
+import {
+  AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE,
+  type DeploymentArchitecture
+} from '../data/applicationInstanceConfiguration';
+import { composeSchoolApplicationProvisioning } from '../data/provisioningCompositionEngine';
+import { CAMPUS_LOGISTICS_CHILD_CAPABILITIES } from '../data/canonicalSchoolFeatureCatalog';
+import type {
+  CampusLogisticsCapabilityId,
+  CanonicalSchoolFeatureId,
+  CanonicalFeatureSuiteId
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import type { PublicCommercialCatalog } from '../../packages/shared-types/src/commercialBillingArchitecture';
 import type { SchoolProvisioningConfirmation } from '../../packages/shared-types/src/apiContracts';
 
@@ -54,34 +65,45 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [address, setAddress] = useState('');
   const [principalName, setPrincipalName] = useState('');
   const [principalEmail, setPrincipalEmail] = useState('');
-  const [principalPhone, _setPrincipalPhone] = useState('');
+  const [principalPhone, setPrincipalPhone] = useState('');
   const [ictAdminName, setIctAdminName] = useState('');
   const [ictAdminEmail, setIctAdminEmail] = useState('');
   const [motto, _setMotto] = useState('Knowledge, Integrity, and Excellence');
   const [primaryColor, _setPrimaryColor] = useState('#1e3a8a');
   const [accentColor, _setAccentColor] = useState('#059669');
 
-  // Governance Hierarchy State (Proprietor > Principal > ICT Technician)
+  // Governance Hierarchy State (Proprietor > Principal > ICT Technician) — zero hardcoded synthetic contacts
   const [provisionerRole, setProvisionerRole] = useState<'proprietor' | 'principal'>('proprietor');
-  const [proprietorName, _setProprietorName] = useState('Chief (Dr.) Olusegun Bakare');
-  const [proprietorEmail, _setProprietorEmail] = useState('proprietor@school.sch.ng');
+  const [proprietorName, setProprietorName] = useState('');
+  const [proprietorEmail, setProprietorEmail] = useState('');
   const [isPrincipalAlsoIctTechnician, setIsPrincipalAlsoIctTechnician] = useState(false);
 
-  // Form State - Step 2: Business Model (Authoritative Price Book only — zero hardcoded NGN prices)
+  // Form State - Step 2: Business Model & Database Architecture (Authoritative Price Book only)
   const [businessModel, setBusinessModel] = useState<BusinessModelType>('yearly');
+  const [deploymentArchitecture, setDeploymentArchitecture] = useState<DeploymentArchitecture>('shared_database');
   const [studentCapacity, setStudentCapacity] = useState<number>(1000);
   const [leaseAmortizationMonths, setLeaseAmortizationMonths] = useState<number>(24);
   const [publishedCatalog, setPublishedCatalog] = useState<PublicCommercialCatalog | null>(null);
   const [provisioningError, setProvisioningError] = useState<string>('');
   const [provisioningConfirmation, setProvisioningConfirmation] = useState<SchoolProvisioningConfirmation | null>(null);
 
-  // Form State - Step 3: 4-Bundle Licensing Model & Sub-Features
+  // Form State - Step 3: 5-Suite Commercial Licensing Model, Optional Suite Features & F15 Child Capabilities
   const [selectedBundles, setSelectedBundles] = useState<Record<CurriculumFlowBundleKey, boolean>>({
     administration: true,
     teaching: true,
     assessment: true,
     accounts_billing: true,
-    logistics_support: true
+    logistics_support: false
+  });
+  const [optionalSuiteFeatures, setOptionalSuiteFeatures] = useState<Record<'cf_hr' | 'secure_cbt', boolean>>({
+    cf_hr: false,
+    secure_cbt: false
+  });
+  const [campusLogisticsCapabilities, setCampusLogisticsCapabilities] = useState<Record<CampusLogisticsCapabilityId, boolean>>({
+    digital_library: false,
+    boarding_hostel: false,
+    school_transport: false,
+    central_vehicle_tracking_integration: false
   });
 
   const [inAppFeatureOverrides, setInAppFeatureOverrides] = useState<Record<string, boolean>>({
@@ -156,6 +178,52 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
     };
   }, [isOpen]);
 
+  const selectedSuiteIds = useMemo(
+    () =>
+      (Object.entries(selectedBundles) as Array<[CanonicalFeatureSuiteId, boolean]>)
+        .filter(([, enabled]) => enabled)
+        .map(([suiteId]) => suiteId),
+    [selectedBundles]
+  );
+
+  const selectedOptionalFeatureIds = useMemo(
+    () =>
+      (Object.entries(optionalSuiteFeatures) as Array<[CanonicalSchoolFeatureId, boolean]>)
+        .filter(([fid, enabled]) => {
+          if (!enabled) return false;
+          if (fid === 'cf_hr') return selectedBundles.administration;
+          if (fid === 'secure_cbt') return selectedBundles.assessment;
+          return true;
+        })
+        .map(([fid]) => fid),
+    [optionalSuiteFeatures, selectedBundles.administration, selectedBundles.assessment]
+  );
+
+  const selectedLogisticsChildIds = useMemo(
+    () =>
+      selectedBundles.logistics_support
+        ? (Object.entries(campusLogisticsCapabilities) as Array<[CampusLogisticsCapabilityId, boolean]>)
+            .filter(([, enabled]) => enabled)
+            .map(([childId]) => childId)
+        : [],
+    [campusLogisticsCapabilities, selectedBundles.logistics_support]
+  );
+
+  const compositionPreview = useMemo(
+    () =>
+      composeSchoolApplicationProvisioning({
+        applicationId: 'app_curriculum_flow',
+        compositionModel: 'application_plus_suites',
+        selectedSuites: selectedSuiteIds,
+        optionalSuiteFeatures: selectedOptionalFeatureIds,
+        campusLogisticsCapabilities: selectedLogisticsChildIds,
+        deploymentArchitecture,
+        templateId: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId,
+        templateVersion: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion
+      }),
+    [selectedSuiteIds, selectedOptionalFeatureIds, selectedLogisticsChildIds, deploymentArchitecture]
+  );
+
   if (!isOpen) return null;
 
   const toggleBundle = (bundleKey: CurriculumFlowBundleKey) => {
@@ -184,7 +252,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
     }));
   };
 
-  const selectedBundlesCount = Object.values(selectedBundles).filter(Boolean).length;
+  const selectedBundlesCount = selectedSuiteIds.length;
   const authoritativePlan = publishedCatalog?.available ? publishedCatalog.publicPlans[0] || null : null;
 
   const handleStartProvisioning = async () => {
@@ -244,11 +312,11 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
             city: locationState || 'Lagos',
             physicalAddress: address || locationState || 'Main Campus',
             officialContactEmail: trimmedAdminEmail,
-            telephone: principalPhone || '+2340000000000',
+            telephone: principalPhone.trim(),
             motto: motto || undefined,
             principalName: trimmedAdminName,
             principalEmail: trimmedAdminEmail,
-            principalPhone: principalPhone || undefined,
+            principalPhone: principalPhone.trim() || undefined,
             ictAdministratorName: isPrincipalAlsoIctTechnician ? trimmedAdminName : (ictAdminName || trimmedAdminName),
             ictAdministratorEmail: isPrincipalAlsoIctTechnician ? trimmedAdminEmail : (ictAdminEmail || trimmedAdminEmail),
             primaryBrandColor: primaryColor || '#059669',
@@ -268,16 +336,19 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
             email: trimmedAdminEmail
           },
           applicationId: 'app_curriculum_flow',
-          architecture: 'shared_database',
-          templateId: 'tpl_curriculum_flow_standard',
-          templateVersion: '1.0.0',
+          architecture: deploymentArchitecture,
+          templateId: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId,
+          templateVersion: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion,
           enabledFeatures: enabledFeatureIds,
+          selectedSuites: selectedSuiteIds,
+          optionalSuiteFeatures: selectedOptionalFeatureIds,
+          campusLogisticsCapabilities: selectedLogisticsChildIds,
           commercial: {
             commercialModel: commercialModelValue,
-            planReference: authoritativePlan?.serviceId || 'manual-approval-required',
+            planReference: authoritativePlan?.serviceId || '',
             priceReference: publishedCatalog?.available
-              ? publishedCatalog.versionCode || 'published-catalog'
-              : 'manual-approval-required',
+              ? publishedCatalog.versionCode || ''
+              : '',
             priceBookVersionId: publishedCatalog?.priceBookVersionId || undefined,
             serviceId: authoritativePlan?.serviceId,
             currency: 'NGN',
@@ -423,9 +494,9 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         uptimePercent90Days: 100,
         lastActiveTimestamp: 'Just now',
         databaseShardId: response.tenantId,
-        databaseIsolationType: 'dedicated_shard',
-        provisionedFromTemplateVersion: response.applicationId,
-        clonedFromTemplateVersion: response.applicationId,
+        databaseIsolationType: deploymentArchitecture === 'shared_database' ? 'isolated_tenant_schema' : 'dedicated_shard',
+        provisionedFromTemplateVersion: `${AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId}@${AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion}`,
+        clonedFromTemplateVersion: `${AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId}@${AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion}`,
         brandProfile,
         licensedBundles: selectedBundles,
         inAppFeatureOverrides,
@@ -646,6 +717,35 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                   </label>
                 </div>
 
+                {provisionerRole === 'proprietor' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Proprietor Full Name
+                      </label>
+                      <input
+                        type="text"
+                        value={proprietorName}
+                        onChange={e => setProprietorName(e.target.value)}
+                        placeholder="Enter proprietor full name"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Proprietor Email
+                      </label>
+                      <input
+                        type="email"
+                        value={proprietorEmail}
+                        onChange={e => setProprietorEmail(e.target.value)}
+                        placeholder="proprietor@institution.edu.ng"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </>
+                )}
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Principal's Full Name {provisionerRole === 'proprietor' ? '(Appointed by Proprietor)' : ''}
@@ -654,20 +754,33 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     type="text"
                     value={principalName}
                     onChange={e => setPrincipalName(e.target.value)}
-                    placeholder="e.g. Dr. A. O. Williams"
+                    placeholder="Enter principal full name"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Principal Email
+                    Principal Email *
                   </label>
                   <input
                     type="email"
                     value={principalEmail}
                     onChange={e => setPrincipalEmail(e.target.value)}
-                    placeholder="principal@school.sch.ng"
+                    placeholder="principal@institution.edu.ng"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Official School Telephone *
+                  </label>
+                  <input
+                    type="tel"
+                    value={principalPhone}
+                    onChange={e => setPrincipalPhone(e.target.value)}
+                    placeholder="+2348012345678"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -903,6 +1016,55 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                   <span>4,000+ (Multi-Campus)</span>
                 </div>
               </div>
+
+              {/* Standalone Database & Infrastructure Architecture Selector */}
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold uppercase tracking-wider text-slate-400">
+                    School Database Architecture (Zero Silent Fallback)
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-400">
+                    Template: {AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId}@{AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  {[
+                    {
+                      id: 'shared_database' as const,
+                      title: 'Shared PostgreSQL 17',
+                      provider: 'Supabase PostgreSQL 17 (RLS)',
+                      detail: 'Tenant-isolated RLS rows on shared school cluster.'
+                    },
+                    {
+                      id: 'dedicated_database' as const,
+                      title: 'Dedicated Cloud SQL',
+                      provider: 'EastForte Cloud SQL PG17',
+                      detail: 'Standalone school database; never falls back to shared DB.'
+                    },
+                    {
+                      id: 'dedicated_infrastructure' as const,
+                      title: 'Dedicated Customer GCP',
+                      provider: 'Customer GCP Cloud SQL PG17',
+                      detail: 'Full customer-owned GCP database & runtime isolation.'
+                    }
+                  ].map(arch => (
+                    <button
+                      key={arch.id}
+                      type="button"
+                      onClick={() => setDeploymentArchitecture(arch.id)}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        deploymentArchitecture === arch.id
+                          ? 'bg-emerald-950/50 border-emerald-500 text-white'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="font-bold text-xs">{arch.title}</div>
+                      <div className="text-[10px] font-mono text-emerald-300 mt-0.5">{arch.provider}</div>
+                      <div className="text-[10px] text-slate-400 mt-1">{arch.detail}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -989,24 +1151,129 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                 })}
               </div>
 
-              {/* Authoritative Pricing Notice Card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950/40 to-slate-950 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-white">Authoritative Commercial Catalog Status:</span>
+              {/* Optional Suite Add-Ons & F15 Campus Logistics Child Capabilities */}
+              {(selectedBundles.administration || selectedBundles.assessment || selectedBundles.logistics_support) && (
+                <div className="p-4 rounded-2xl border border-slate-800 bg-slate-950/70 space-y-3">
+                  <h5 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Optional Suite Features &amp; Independent F15 Logistics Capabilities
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {selectedBundles.administration && (
+                      <label className="flex items-start gap-2 p-2.5 rounded-xl border border-slate-800 bg-slate-900/60 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={optionalSuiteFeatures.cf_hr}
+                          onChange={e => setOptionalSuiteFeatures(prev => ({ ...prev, cf_hr: e.target.checked }))}
+                          className="mt-0.5 rounded border-slate-700 bg-slate-950"
+                        />
+                        <span>
+                          <strong className="text-white">F3: School HR &amp; Payroll (cf_hr)</strong>
+                          <span className="block text-[10px] text-slate-400">Optional add-on inside Administration Suite.</span>
+                        </span>
+                      </label>
+                    )}
+                    {selectedBundles.assessment && (
+                      <label className="flex items-start gap-2 p-2.5 rounded-xl border border-slate-800 bg-slate-900/60 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={optionalSuiteFeatures.secure_cbt}
+                          onChange={e => setOptionalSuiteFeatures(prev => ({ ...prev, secure_cbt: e.target.checked }))}
+                          className="mt-0.5 rounded border-slate-700 bg-slate-950"
+                        />
+                        <span>
+                          <strong className="text-white">F8: Secure CBT &amp; Exam Lockdown (secure_cbt)</strong>
+                          <span className="block text-[10px] text-slate-400">Optional add-on inside Assessment Suite.</span>
+                        </span>
+                      </label>
+                    )}
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    {publishedCatalog?.available
-                      ? `Bound to published Price Book ${publishedCatalog.versionCode}.`
-                      : 'No published commercial price book is currently active. Finance must approve and publish NG-2026.1-DRAFT before binding subscription prices.'}
-                  </p>
+                  {selectedBundles.logistics_support && (
+                    <div className="pt-2 border-t border-slate-800 space-y-2">
+                      <p className="text-[11px] text-slate-400">
+                        Select F15 Campus Logistics child capabilities independently (unselected children remain disabled):
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {CAMPUS_LOGISTICS_CHILD_CAPABILITIES.map(child => {
+                          const isDeferred = child.operationalStatus === 'readiness_gated_deferred';
+                          return (
+                            <label
+                              key={child.capabilityId}
+                              className={`flex items-start gap-2 p-2.5 rounded-xl border ${
+                                isDeferred
+                                  ? 'border-amber-800/50 bg-amber-950/20 opacity-80 cursor-not-allowed'
+                                  : 'border-slate-800 bg-slate-900/60 cursor-pointer'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={isDeferred}
+                                checked={campusLogisticsCapabilities[child.capabilityId]}
+                                onChange={e =>
+                                  setCampusLogisticsCapabilities(prev => ({
+                                    ...prev,
+                                    [child.capabilityId]: e.target.checked
+                                  }))
+                                }
+                                className="mt-0.5 rounded border-slate-700 bg-slate-950"
+                              />
+                              <span>
+                                <strong className="text-white">{child.name}</strong>
+                                {isDeferred && (
+                                  <span className="ml-1.5 text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300">
+                                    Deferred / Readiness Gated
+                                  </span>
+                                )}
+                                <span className="block text-[10px] text-slate-400 font-mono">{child.capabilityId}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <div className="text-right shrink-0">
-                  <p className="text-xs text-slate-400">Selected Suites</p>
-                  <p className="text-base font-black text-emerald-400">
-                    {selectedBundlesCount} Suite{selectedBundlesCount === 1 ? '' : 's'}
-                  </p>
+              {/* Authoritative Composition & Pricing Preview Card */}
+              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950/40 to-slate-950 border border-indigo-500/30 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-white">Authoritative Composition &amp; Commercial Catalog:</span>
+                      <span className="text-[10px] font-mono text-indigo-300">{compositionPreview.compositionHash}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      {publishedCatalog?.available
+                        ? `Bound to published Price Book ${publishedCatalog.versionCode}.`
+                        : 'No published commercial price book is currently active. Finance must approve and publish NG-2026.1-DRAFT before binding subscription prices.'}
+                    </p>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <p className="text-xs text-slate-400">Selected Suites</p>
+                    <p className="text-base font-black text-emerald-400">
+                      {selectedBundlesCount} Suite{selectedBundlesCount === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-slate-800/80 text-[10px] text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    <strong className="text-slate-400">Template:</strong>{' '}
+                    <span className="font-mono">{compositionPreview.applicationTemplate?.templateId ?? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId}@{compositionPreview.applicationTemplate?.templateVersion ?? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion}</span>
+                  </span>
+                  <span>
+                    <strong className="text-slate-400">Database:</strong>{' '}
+                    <span className="font-mono">{compositionPreview.databaseArchitecture.strategy} ({compositionPreview.databaseArchitecture.provider})</span>
+                  </span>
+                  <span>
+                    <strong className="text-slate-400">Resolved Features ({compositionPreview.resolvedInstallOrder.length}):</strong>{' '}
+                    <span className="font-mono">{compositionPreview.resolvedInstallOrder.join(', ')}</span>
+                  </span>
+                  {compositionPreview.autoIncludedDependencies.length > 0 && (
+                    <span className="text-amber-300">
+                      <strong>Auto-included dependencies:</strong> {compositionPreview.autoIncludedDependencies.join(', ')}
+                    </span>
+                  )}
                 </div>
               </div>
 

@@ -562,10 +562,21 @@ test('Stage 5 Section 8: Rate limiter enforces HTTP 429 + Retry-After, DB failur
   );
   assert.ok(rollbackSqls.includes('ROLLBACK'));
 
-  // 3. CI workflow grants curriculum_runtime access to application schemas
-  const ciYaml = await readFile(path.join(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ciYaml, /GRANT USAGE ON SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
-  assert.match(ciYaml, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
-  assert.match(ciYaml, /GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA[^\n]*central_curriculum,\s*central_textbooks,\s*school_finance,\s*attendance[^\n]* TO curriculum_runtime/);
-  assert.match(ciYaml, /REVOKE ALL ON control_plane\.authorization_context_keys FROM curriculum_runtime/);
+  // 3. Authoritative Cloud Build validation pipeline grants curriculum_runtime access to application schemas
+  const cbValidationYaml = await readFile(
+    path.join(process.cwd(), 'deploy/cloud-build/validation.cloudbuild.yaml'),
+    'utf8'
+  );
+  assert.match(cbValidationYaml, /scripts\/cloudbuild\/validationHelpers\.ts setup-ephemeral-pg-role/);
+  const validationHelpersTs = await readFile(
+    path.join(process.cwd(), 'scripts/cloudbuild/validationHelpers.ts'),
+    'utf8'
+  );
+  for (const schema of ['central_curriculum', 'central_textbooks', 'school_finance', 'attendance']) {
+    assert.ok(validationHelpersTs.includes(`'${schema}'`), `validationHelpers.ts must include schema ${schema}`);
+  }
+  assert.match(validationHelpersTs, /GRANT USAGE ON SCHEMA \$\{schemaList\} TO \$\{roleName\}/);
+  assert.match(validationHelpersTs, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \$\{schemaList\} TO \$\{roleName\}/);
+  assert.match(validationHelpersTs, /GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA \$\{schemaList\} TO \$\{roleName\}/);
+  assert.match(validationHelpersTs, /REVOKE ALL ON control_plane\.authorization_context_keys FROM \$\{roleName\}/);
 });

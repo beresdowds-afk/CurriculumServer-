@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ApplicationTemplateRecord,
   ProvisioningWorkflowStepRecord,
@@ -8,7 +8,21 @@ import type {
 } from '../../packages/shared-types/src/apiContracts';
 import { unifiedApiClient } from '../services/unifiedApiClient';
 import { INITIAL_REGISTERED_APPLICATIONS, INITIAL_REGISTERED_FEATURES } from '../data/applicationRegistryData';
-import { buildApplicationInstanceConfiguration } from '../data/applicationInstanceConfiguration';
+import {
+  AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE,
+  buildApplicationInstanceConfiguration,
+  type DeploymentArchitecture
+} from '../data/applicationInstanceConfiguration';
+import { composeSchoolApplicationProvisioning } from '../data/provisioningCompositionEngine';
+import {
+  CAMPUS_LOGISTICS_CHILD_CAPABILITIES,
+  CANONICAL_FEATURE_SUITES
+} from '../data/canonicalSchoolFeatureCatalog';
+import type {
+  CampusLogisticsCapabilityId,
+  CanonicalSchoolFeatureId,
+  CanonicalFeatureSuiteId
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import {
   MESSAGING_GATEWAY_FEATURE_TEMPLATE,
   defaultMessagingGatewaySettings,
@@ -36,6 +50,7 @@ import type {
 import {
   commercialBillingClient,
   CommercialApiError,
+  type CustomerCommercialPaymentStatus,
   type ValidatedPublicPlanSelection
 } from '../services/commercialBillingClient';
 import { CfipreProvisioningAssistant } from './CfipreProvisioningAssistant';
@@ -146,6 +161,10 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   });
   const [administrator, setAdministrator] = useState({ fullName: '', email: '' });
   const [applicationId, setApplicationId] = useState('app_curriculum_flow');
+  const [deploymentArchitecture, setDeploymentArchitecture] = useState<DeploymentArchitecture>('shared_database');
+  const [selectedSuites, setSelectedSuites] = useState<CanonicalFeatureSuiteId[]>(['administration']);
+  const [optionalSuiteFeatures, setOptionalSuiteFeatures] = useState<CanonicalSchoolFeatureId[]>([]);
+  const [campusLogisticsCapabilities, setCampusLogisticsCapabilities] = useState<CampusLogisticsCapabilityId[]>([]);
   const [selectedFeatures, setSelectedFeatures] = useState(['feat_school_administration_identity']);
   const [commercialModel, setCommercialModel] = useState<'monthly' | 'annual' | 'lease_to_own'>(() =>
     initialPlanSelection?.billingCycle === 'monthly'
@@ -158,7 +177,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     initialPlanSelection?.serviceId || 'school-standard'
   );
   const [priceReference, setPriceReference] = useState(
-    initialPlanSelection?.versionCode || 'manual-approval-required'
+    initialPlanSelection?.versionCode || ''
   );
   const [priceBookVersionId, setPriceBookVersionId] = useState<string>(
     initialPlanSelection?.priceBookVersionId || ''
@@ -186,6 +205,13 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
   const [savedApplicationId, setSavedApplicationId] = useState<string>('');
   const [customerStatusNotice, setCustomerStatusNotice] = useState<string>('');
   const [customerSubmission, setCustomerSubmission] = useState<CustomerSubmissionSummary | null>(null);
+  const [customerEntitlementId, setCustomerEntitlementId] = useState<string>('');
+  const [customerPaymentStatus, setCustomerPaymentStatus] = useState<CustomerCommercialPaymentStatus | null>(null);
+  const [selectedPaymentProvider, setSelectedPaymentProvider] = useState<'paystack' | 'flutterwave'>('paystack');
+  const [paymentCheckoutUrl, setPaymentCheckoutUrl] = useState<string>('');
+  const [paymentReferenceInput, setPaymentReferenceInput] = useState<string>('');
+  const [commercialActionBusy, setCommercialActionBusy] = useState<boolean>(false);
+  const [commercialActionNotice, setCommercialActionNotice] = useState<string>('');
   const [templates, setTemplates] = useState<ApplicationTemplateRecord[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('school-standard');
   // Institutional Legal Verification, Educational Authorization & Deferred Individual KYC
@@ -329,6 +355,47 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       .finally(() => setIsSubmitting(false));
   }, [isOpen]);
 
+  const activeTemplate = templates.find(t => t.templateId === selectedTemplateId);
+  const resolvedTemplateId = activeTemplate?.templateId || AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId;
+  const resolvedTemplateVersion = activeTemplate?.templateVersion || AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion;
+
+  const effectiveOptionalSuiteFeatures = useMemo(
+    () =>
+      optionalSuiteFeatures.filter(fid => {
+        if (fid === 'cf_hr') return selectedSuites.includes('administration');
+        if (fid === 'secure_cbt') return selectedSuites.includes('assessment');
+        return true;
+      }),
+    [optionalSuiteFeatures, selectedSuites]
+  );
+
+  const effectiveLogisticsCapabilities = useMemo(
+    () => (selectedSuites.includes('logistics_support') ? campusLogisticsCapabilities : []),
+    [campusLogisticsCapabilities, selectedSuites]
+  );
+
+  const suiteCompositionPreview = useMemo(
+    () =>
+      composeSchoolApplicationProvisioning({
+        applicationId: 'app_curriculum_flow',
+        compositionModel: selectedSuites.length > 0 ? 'application_plus_suites' : 'application_only',
+        selectedSuites,
+        optionalSuiteFeatures: effectiveOptionalSuiteFeatures,
+        campusLogisticsCapabilities: effectiveLogisticsCapabilities,
+        deploymentArchitecture,
+        templateId: resolvedTemplateId,
+        templateVersion: resolvedTemplateVersion
+      }),
+    [
+      selectedSuites,
+      effectiveOptionalSuiteFeatures,
+      effectiveLogisticsCapabilities,
+      deploymentArchitecture,
+      resolvedTemplateId,
+      resolvedTemplateVersion
+    ]
+  );
+
   if (!isOpen) return null;
 
   const updateSchool = (key: keyof typeof school, value: string) => {
@@ -348,8 +415,6 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
       setConfiguration(previous => ({ ...previous, ...defaults }));
     }
   };
-
-  const activeTemplate = templates.find(t => t.templateId === selectedTemplateId);
   const messagingEnabled = selectedFeatures.includes(MESSAGING_GATEWAY_FEATURE_TEMPLATE.featureId);
   const aiAdvisorEnabled = selectedFeatures.includes('ai_curriculum_advisor');
   const questionBankEnabled = selectedFeatures.includes('feat_question_bank');
@@ -437,11 +502,11 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
         }
         builtApplicationConfiguration = buildApplicationInstanceConfiguration({
           applicationId,
-          templateId: activeTemplate?.templateId || 'school-standard',
-          templateVersion: activeTemplate?.templateVersion || '1',
+          templateId: resolvedTemplateId,
+          templateVersion: resolvedTemplateVersion,
           enabledCapabilities: selectedFeatures,
           centralServiceDependencies: [...new Set(selectedSharedServices)],
-          deploymentArchitecture: 'shared_database',
+          deploymentArchitecture,
           featureConfigurations
         });
       } catch (err) {
@@ -455,10 +520,13 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
     configuration,
     administrator,
     applicationId,
-    architecture: 'shared_database',
-    templateId: activeTemplate?.templateId || 'school-standard',
-    templateVersion: activeTemplate?.templateVersion || '1',
+    architecture: deploymentArchitecture,
+    templateId: resolvedTemplateId,
+    templateVersion: resolvedTemplateVersion,
     enabledFeatures: selectedFeatures,
+    ...(selectedSuites.length > 0 ? { selectedSuites } : {}),
+    ...(effectiveOptionalSuiteFeatures.length > 0 ? { optionalSuiteFeatures: effectiveOptionalSuiteFeatures } : {}),
+    ...(effectiveLogisticsCapabilities.length > 0 ? { campusLogisticsCapabilities: effectiveLogisticsCapabilities } : {}),
     ...(builtApplicationConfiguration ? { applicationConfiguration: builtApplicationConfiguration } : {}),
     commercial: {
       commercialModel,
@@ -572,6 +640,14 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
           applicationFamily: applicationId === 'app_curriculum_server' ? 'app_curriculum_server' : 'app_curriculum_flow',
           selectedFeatures,
           architecturePreferences: {
+            deploymentArchitecture,
+            databaseProvider: suiteCompositionPreview.databaseArchitecture.provider,
+            templateId: resolvedTemplateId,
+            templateVersion: resolvedTemplateVersion,
+            selectedSuites,
+            optionalSuiteFeatures: effectiveOptionalSuiteFeatures,
+            campusLogisticsCapabilities: effectiveLogisticsCapabilities,
+            compositionHash: suiteCompositionPreview.compositionHash,
             requestedSubdomain,
             requestedCustomDomain,
             preferredSilDisplayName: school.preferredSilDisplayName || undefined
@@ -587,6 +663,10 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             school,
             configuration,
             administrator,
+            selectedSuites,
+            optionalSuiteFeatures: effectiveOptionalSuiteFeatures,
+            campusLogisticsCapabilities: effectiveLogisticsCapabilities,
+            deploymentArchitecture,
             institutionalVerification: payload.institutionalVerification,
             deployment: payload.deployment
           }
@@ -662,10 +742,112 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
             }
           : prev
       );
+      if (typeof json.data.commercialEntitlementId === 'string' && json.data.commercialEntitlementId) {
+        setCustomerEntitlementId(json.data.commercialEntitlementId);
+        try {
+          const payStatus = await commercialBillingClient.getCustomerCommercialEntitlementStatus(
+            customerToken,
+            json.data.commercialEntitlementId
+          );
+          setCustomerPaymentStatus(payStatus);
+          if (payStatus.paymentReference && !paymentReferenceInput) {
+            setPaymentReferenceInput(payStatus.paymentReference);
+          }
+        } catch {
+          // Commercial status fetch is non-fatal if entitlement is not yet issued
+        }
+      }
     } catch {
       setError('Unable to refresh your school registration request status.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleAcceptCommercialAgreement = async () => {
+    if (!customerToken || !customerEntitlementId) return;
+    setCommercialActionBusy(true);
+    setCommercialActionNotice('');
+    try {
+      await commercialBillingClient.acceptCustomerCommercialAgreement(customerToken, customerEntitlementId, {
+        expectedSnapshotHash: customerPaymentStatus?.commercialSnapshotHash ?? undefined
+      });
+      const updated = await commercialBillingClient.getCustomerCommercialEntitlementStatus(
+        customerToken,
+        customerEntitlementId
+      );
+      setCustomerPaymentStatus(updated);
+      setCommercialActionNotice(
+        `Commercial agreement accepted. Authoritative invoice ${updated.invoiceReference || 'issued'} is unpaid pending verified payment settlement.`
+      );
+    } catch (err) {
+      setCommercialActionNotice(err instanceof Error ? err.message : 'Unable to accept commercial agreement.');
+    } finally {
+      setCommercialActionBusy(false);
+    }
+  };
+
+  const handleInitializeCommercialPayment = async () => {
+    if (!customerToken || !customerEntitlementId) return;
+    setCommercialActionBusy(true);
+    setCommercialActionNotice('');
+    try {
+      const initKey = `wiz-pay-${customerEntitlementId.slice(0, 12)}-${selectedPaymentProvider}-${Date.now()}`;
+      const initialized = await commercialBillingClient.initializeCustomerEntitlementPayment(
+        customerToken,
+        customerEntitlementId,
+        {
+          provider: selectedPaymentProvider,
+          idempotencyKey: initKey,
+          callbackUrl: `${window.location.origin}/onboarding/payment-return`
+        }
+      );
+      setPaymentCheckoutUrl(initialized.authorizationUrl || '');
+      const txRef = typeof initialized.transaction?.reference === 'string' ? initialized.transaction.reference : '';
+      if (txRef) setPaymentReferenceInput(txRef);
+      const updated = await commercialBillingClient.getCustomerCommercialEntitlementStatus(
+        customerToken,
+        customerEntitlementId
+      );
+      setCustomerPaymentStatus(updated);
+      setCommercialActionNotice(
+        'Payment initialized with provider. Settlement remains pending until independent server-side verification completes.'
+      );
+    } catch (err) {
+      setCommercialActionNotice(
+        err instanceof Error ? err.message : 'Unable to initialize payment with provider.'
+      );
+    } finally {
+      setCommercialActionBusy(false);
+    }
+  };
+
+  const handleVerifyCommercialPayment = async () => {
+    if (!customerToken || !customerEntitlementId || !paymentReferenceInput.trim()) return;
+    setCommercialActionBusy(true);
+    setCommercialActionNotice('');
+    try {
+      await commercialBillingClient.verifyCustomerEntitlementPayment(customerToken, customerEntitlementId, {
+        provider: selectedPaymentProvider,
+        paymentReference: paymentReferenceInput.trim(),
+        expectedInvoiceReference: customerPaymentStatus?.invoiceReference ?? undefined
+      });
+      const updated = await commercialBillingClient.getCustomerCommercialEntitlementStatus(
+        customerToken,
+        customerEntitlementId
+      );
+      setCustomerPaymentStatus(updated);
+      setCommercialActionNotice(
+        updated.settlementStatus === 'verified'
+          ? 'Payment settlement verified independently by the server. Commercial entitlement is active.'
+          : `Server-verified settlement status: ${updated.settlementStatus}.`
+      );
+    } catch (err) {
+      setCommercialActionNotice(
+        err instanceof Error ? err.message : 'Server-side payment verification did not confirm settlement.'
+      );
+    } finally {
+      setCommercialActionBusy(false);
     }
   };
 
@@ -1273,6 +1455,153 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 </select>
               </label>
             )}
+            {/* Authoritative 5-Suite Commercial Selector & Database Architecture */}
+            <div className="sm:col-span-2 rounded-xl border border-purple-700/50 bg-slate-950/70 p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold text-white">5 Commercial Application Suites (Independent or Combined)</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Select any 1 to 5 suites. Mandatory Foundation F0 (school_instance_iam) is always provisioned automatically.
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-purple-300">
+                  {resolvedTemplateId}@{resolvedTemplateVersion} · {suiteCompositionPreview.compositionHash}
+                </span>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {CANONICAL_FEATURE_SUITES.map(suite => {
+                  const checked = selectedSuites.includes(suite.suiteId);
+                  return (
+                    <label
+                      key={suite.suiteId}
+                      className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-purple-500 bg-purple-950/30 text-white'
+                          : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={e => {
+                          const nextChecked = e.target.checked;
+                          setSelectedSuites(prev =>
+                            nextChecked
+                              ? Array.from(new Set([...prev, suite.suiteId]))
+                              : prev.filter(id => id !== suite.suiteId)
+                          );
+                        }}
+                        className="mt-0.5"
+                      />
+                      <span className="flex-1">
+                        <span className="font-semibold text-white block">{suite.name}</span>
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
+                          Included: {suite.requiredFeatureIds.join(', ')}
+                          {suite.optionalFeatureIds.length > 0 ? ` · Optional: ${suite.optionalFeatureIds.join(', ')}` : ''}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {(selectedSuites.includes('administration') || selectedSuites.includes('assessment') || selectedSuites.includes('logistics_support')) && (
+                <div className="border-t border-slate-800 pt-3 space-y-2 text-xs">
+                  <div className="font-semibold text-slate-300">Optional Suite Add-Ons &amp; F15 Campus Logistics Child Capabilities</div>
+                  <div className="flex flex-wrap gap-4">
+                    {selectedSuites.includes('administration') && (
+                      <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={optionalSuiteFeatures.includes('cf_hr')}
+                          onChange={e =>
+                            setOptionalSuiteFeatures(prev =>
+                              e.target.checked ? Array.from(new Set([...prev, 'cf_hr'])) : prev.filter(id => id !== 'cf_hr')
+                            )
+                          }
+                        />
+                        <span>Include F3 HR &amp; Payroll (cf_hr)</span>
+                      </label>
+                    )}
+                    {selectedSuites.includes('assessment') && (
+                      <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={optionalSuiteFeatures.includes('secure_cbt')}
+                          onChange={e =>
+                            setOptionalSuiteFeatures(prev =>
+                              e.target.checked ? Array.from(new Set([...prev, 'secure_cbt'])) : prev.filter(id => id !== 'secure_cbt')
+                            )
+                          }
+                        />
+                        <span>Include F8 Secure CBT (secure_cbt)</span>
+                      </label>
+                    )}
+                  </div>
+                  {selectedSuites.includes('logistics_support') && (
+                    <div className="grid gap-2 sm:grid-cols-2 pt-1">
+                      {CAMPUS_LOGISTICS_CHILD_CAPABILITIES.map(child => {
+                        const isDeferred = child.operationalStatus === 'readiness_gated_deferred';
+                        return (
+                          <label
+                            key={child.capabilityId}
+                            className={`flex items-start gap-2 rounded-lg border p-2 ${
+                              isDeferred
+                                ? 'border-amber-800/50 bg-amber-950/20 text-amber-200 opacity-80 cursor-not-allowed'
+                                : 'border-slate-800 bg-slate-900/60 text-slate-200 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={isDeferred}
+                              checked={campusLogisticsCapabilities.includes(child.capabilityId)}
+                              onChange={e =>
+                                setCampusLogisticsCapabilities(prev =>
+                                  e.target.checked
+                                    ? Array.from(new Set([...prev, child.capabilityId]))
+                                    : prev.filter(id => id !== child.capabilityId)
+                                )
+                              }
+                              className="mt-0.5"
+                            />
+                            <span>
+                              <strong>{child.name}</strong>
+                              {isDeferred ? ' (Deferred / Readiness-Gated)' : ''}
+                              <span className="block font-mono text-[10px] text-slate-400">{child.capabilityId}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="border-t border-slate-800 pt-3 grid gap-2 sm:grid-cols-3 text-xs">
+                <label className="sm:col-span-3 block text-slate-300">
+                  <span className="mb-1.5 block font-semibold">School Database Architecture (Zero Silent Fallback)</span>
+                  <select
+                    value={deploymentArchitecture}
+                    onChange={e => setDeploymentArchitecture(e.target.value as DeploymentArchitecture)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  >
+                    <option value="shared_database">Shared PostgreSQL 17 (Supabase RLS Isolation)</option>
+                    <option value="dedicated_database">Dedicated Standalone School Cloud SQL PostgreSQL 17 (EastForte GCP)</option>
+                    <option value="dedicated_infrastructure">Dedicated Customer GCP Cloud SQL PostgreSQL 17 &amp; Runtime</option>
+                  </select>
+                </label>
+                <div className="sm:col-span-3 text-[11px] text-slate-400">
+                  Resolved F0–F15 Features ({suiteCompositionPreview.resolvedInstallOrder.length}):{' '}
+                  <span className="font-mono text-slate-200">{suiteCompositionPreview.resolvedInstallOrder.join(', ')}</span>
+                  {suiteCompositionPreview.autoIncludedDependencies.length > 0 && (
+                    <span className="block text-amber-300 mt-0.5">
+                      Auto-included prerequisite features: {suiteCompositionPreview.autoIncludedDependencies.join(', ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="sm:col-span-2 rounded-xl border border-slate-700 p-4 space-y-4">
               <div>
                 <h3 className="font-semibold text-white">Production-approved features</h3>
@@ -1673,7 +2002,15 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
               <h3 className="mb-2 mt-4 font-semibold text-white">First administrator</h3>
               <p>{administrator.fullName} · {administrator.email}</p>
               <p className="mt-3 text-slate-400">
-                Product: {applicationId} · Architecture: shared PostgreSQL · Features: {selectedFeatures.join(', ')}
+                Product: {applicationId} · Template: {resolvedTemplateId}@{resolvedTemplateVersion} · Architecture: {deploymentArchitecture} ({suiteCompositionPreview.databaseArchitecture.provider})
+              </p>
+              <p className="text-slate-400">
+                Selected Suites ({selectedSuites.length}): {selectedSuites.length > 0 ? selectedSuites.join(', ') : 'Foundation F0 only'}
+                {effectiveOptionalSuiteFeatures.length > 0 ? ` · Optional: ${effectiveOptionalSuiteFeatures.join(', ')}` : ''}
+                {effectiveLogisticsCapabilities.length > 0 ? ` · F15 Logistics Children: ${effectiveLogisticsCapabilities.join(', ')}` : ''}
+              </p>
+              <p className="text-slate-400">
+                Resolved Canonical Features: {suiteCompositionPreview.resolvedInstallOrder.join(', ')} · Composition Hash: {suiteCompositionPreview.compositionHash}
               </p>
               <p className="text-slate-400">
                 Commercial: {commercialModel} · {planReference} / {priceReference} · {configuration.currency}
@@ -1793,6 +2130,106 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
                 <div><dt className="text-slate-400">Submitted At</dt><dd>{new Date(customerSubmission.submittedAt).toLocaleString()}</dd></div>
                 <div><dt className="text-slate-400">Autonomous Infrastructure</dt><dd>Disabled (Human-in-the-loop approval mandatory)</dd></div>
               </dl>
+              {customerPaymentStatus && (
+                <div className="border-t border-slate-800 pt-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-purple-300">
+                      Commercial Agreement, Invoice &amp; Payment Settlement
+                    </h4>
+                    <span className="font-mono text-xs text-slate-300">
+                      {customerPaymentStatus.currency} {(customerPaymentStatus.totalDueMinor / 100).toLocaleString('en-NG')}
+                    </span>
+                  </div>
+                  <dl className="grid gap-2 text-xs sm:grid-cols-4">
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                      <dt className="text-slate-400">Agreement</dt>
+                      <dd className="font-semibold text-white uppercase">{customerPaymentStatus.agreementStatus}</dd>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                      <dt className="text-slate-400">Invoice</dt>
+                      <dd className="font-mono text-slate-200">{customerPaymentStatus.invoiceReference || 'Not issued'}</dd>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                      <dt className="text-slate-400">Settlement</dt>
+                      <dd className={`font-semibold uppercase ${customerPaymentStatus.settlementStatus === 'verified' || customerPaymentStatus.settlementStatus === 'zero_payment_authorized' ? 'text-emerald-300' : 'text-amber-300'}`}>
+                        {customerPaymentStatus.settlementStatus}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                      <dt className="text-slate-400">Entitlement</dt>
+                      <dd className={`font-semibold uppercase ${customerPaymentStatus.entitlementStatus === 'active' ? 'text-emerald-300' : 'text-slate-300'}`}>
+                        {customerPaymentStatus.entitlementStatus}
+                      </dd>
+                    </div>
+                  </dl>
+                  {customerPaymentStatus.agreementStatus === 'proposed' && (
+                    <button
+                      type="button"
+                      disabled={commercialActionBusy}
+                      onClick={() => void handleAcceptCommercialAgreement()}
+                      className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                    >
+                      {commercialActionBusy ? 'Accepting Agreement…' : 'Accept Commercial Agreement & Issue Invoice'}
+                    </button>
+                  )}
+                  {customerPaymentStatus.agreementStatus === 'accepted' &&
+                    customerPaymentStatus.entitlementStatus !== 'active' && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedPaymentProvider}
+                            onChange={e => setSelectedPaymentProvider(e.target.value as 'paystack' | 'flutterwave')}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="paystack">Paystack</option>
+                            <option value="flutterwave">Flutterwave</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={commercialActionBusy}
+                            onClick={() => void handleInitializeCommercialPayment()}
+                            className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-60"
+                          >
+                            {commercialActionBusy ? 'Initializing…' : 'Initialize Provider Payment'}
+                          </button>
+                        </div>
+                        {paymentCheckoutUrl && (
+                          <p className="text-xs text-slate-300 break-all">
+                            Hosted checkout URL:{' '}
+                            <a
+                              href={paymentCheckoutUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-purple-300 underline"
+                            >
+                              {paymentCheckoutUrl}
+                            </a>
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Provider payment reference"
+                            value={paymentReferenceInput}
+                            onChange={e => setPaymentReferenceInput(e.target.value)}
+                            className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={commercialActionBusy || !paymentReferenceInput.trim()}
+                            onClick={() => void handleVerifyCommercialPayment()}
+                            className="rounded-lg border border-emerald-600 bg-emerald-950/60 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-60"
+                          >
+                            Verify Settlement Independently
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  {commercialActionNotice && (
+                    <p className="text-xs text-amber-200">{commercialActionNotice}</p>
+                  )}
+                </div>
+              )}
               {customerSubmission.nextSteps.length > 0 && (
                 <div className="border-t border-slate-800 pt-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Next Steps</h4>

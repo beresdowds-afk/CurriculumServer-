@@ -105,6 +105,7 @@ function createHealthyService(options?: {
   provider?: StubGeminiProvider;
   gatewayReady?: boolean;
   records?: SilSchoolKnowledgeRecord[];
+  omitEntitlementVerifier?: boolean;
 }) {
   const store = options?.store ?? new InMemorySilStore();
   const provider = options?.provider ?? new StubGeminiProvider('vertex_ai_impersonated');
@@ -112,6 +113,19 @@ function createHealthyService(options?: {
   const service = new SchoolIntelligenceLayerService({
     store,
     aiProvider: provider,
+    entitlementVerifier: options?.omitEntitlementVerifier
+      ? undefined
+      : {
+          verifySchoolSilEntitlement: input => ({
+            verified: true,
+            entitlementStatus: 'active',
+            planReference: input.requestedPlanReference || 'school-standard-subscription',
+            commercialModel: 'included_in_subscription',
+            source: 'commercial_platform_engine',
+            reason: 'Verified active school subscription in test harness.',
+            subscriptionId: `sub_${input.schoolId}`
+          })
+        },
     getAiGatewayHealth: () => ({
       status: gatewayReady ? 'healthy' : 'degraded',
       gatewayReady,
@@ -887,3 +901,144 @@ test('27 & 28. HTTP Express routers enforce auth & isolation, UI renders cleanly
   assert.ok(html.includes('CFIPRE SIL: READY'));
   assert.ok(html.includes('SIL Settings &amp; Readiness'));
 });
+
+// ============================================================================
+// WP2 PRODUCTION SECURITY HARDENING REGRESSION TESTS
+// ============================================================================
+
+test('WP2-1. Role strings alone NEVER grant SIL admin or usage permissions; deriveDefaultPermissionsForRole is completely eliminated', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const routesSrc = readFileSync(join(process.cwd(), 'server', 'sil', 'routes.ts'), 'utf8');
+  assert.equal(
+    routesSrc.includes('deriveDefaultPermissionsForRole'),
+    false,
+    'deriveDefaultPermissionsForRole must be completely removed from server/sil/routes.ts'
+  );
+
+  const { service } = createHealthyService();
+  await service.provisionSchoolSil({
+    tenantId: 'tenant-wp2',
+    schoolId: 'school-wp2',
+    applicationInstanceId: 'inst-wp2',
+    schoolName: 'WP2 Security Academy',
+    initiatedBy: 'platform-admin'
+  });
+
+  // A caller claiming role 'proprietor' with NO verified permissions must be rejected on every route
+  const zeroPermProprietor = makeCaller({
+    userId: 'fake-prop',
+    role: 'proprietor',
+    tenantId: 'tenant-wp2',
+    schoolId: 'school-wp2',
+    applicationInstanceId: 'inst-wp2',
+    permissions: []
+  });
+
+  await assert.rejects(
+    () => service.updateSchoolSilDisplayName(zeroPermProprietor, { displayName: 'Hijacked AI' }),
+    (err: unknown) => err instanceof SilError && err.code === 'FORBIDDEN' && err.httpStatus === 403
+  );
+  await assert.rejects(
+    () => service.getSchoolSilConfig(zeroPermProprietor),
+    (err: unknown) => err instanceof SilError && err.code === 'FORBIDDEN' && err.httpStatus === 403
+  );
+  await assert.rejects(
+    () => service.interact(zeroPermProprietor, { message: 'Hello' }),
+    (err: unknown) => err instanceof SilError && err.code === 'FORBIDDEN' && err.httpStatus === 403
+  );
+  await assert.rejects(
+    () => service.listAuditEvents(zeroPermProprietor),
+    (err: unknown) => err instanceof SilError && err.code === 'FORBIDDEN' && err.httpStatus === 403
+  );
+
+  // Router with verified token lacking explicit permissions & no resolver must also fail closed (403)
+  const app = express();
+  app.use(express.json());
+  app.use(
+    '/api/v1/sil',
+    createSilRouter({
+      service,
+      verifyTenantToken: token =>
+        token === 'valid-no-perms'
+          ? {
+              userId: 'user-no-perms',
+              role: 'proprietor',
+              tenantId: 'tenant-wp2',
+              schoolId: 'school-wp2',
+              applicationInstanceId: 'inst-wp2'
+            }
+          : null
+    })
+  );
+  const srv = http.createServer(app);
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address() as { port: number };
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/v1/sil/name`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer valid-no-perms'
+      },
+      body: JSON.stringify({ displayName: 'Unauthorized Rename' })
+    });
+    assert.equal(res.status, 403, 'Verified token with role proprietor but zero explicit permissions must fail closed with 403');
+  } finally {
+    srv.close();
+  }
+});
+
+test('WP2-2. PostgresSilStore removes synthetic SYSTEM_CONTROL_PLANE_PRINCIPAL fallback and fails closed without explicit VerifiedTenantPrincipal', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const repoSrc = readFileSync(join(process.cwd(), 'server', 'sil', 'silRepository.ts'), 'utf8');
+  assert.equal(
+    repoSrc.includes('SYSTEM_CONTROL_PLANE_PRINCIPAL'),
+    false,
+    'SYSTEM_CONTROL_PLANE_PRINCIPAL synthetic fallback must be completely removed from server/sil/silRepository.ts'
+  );
+
+  const { PostgresSilStore } = await import('./silRepository');
+  const dummyPool = {
+    query: async () => ({ rows: [], rowCount: 0 }),
+    connect: async () => {
+      throw new Error('Pool must never be acquired when VerifiedTenantPrincipal is absent');
+    },
+    end: async () => undefined,
+    on: () => undefined
+  };
+  const pgStore = new PostgresSilStore(dummyPool as unknown as import('../db/postgres').DatabasePool);
+  await assert.rejects(
+    () => pgStore.getConfig('tenant-a', 'inst-a'),
+    /explicit VerifiedTenantPrincipal or active DatabaseClient/i
+  );
+});
+
+test('WP2-3. provisionSchoolSil fails closed when commercial entitlement verification is absent or rejected', async () => {
+  const { service } = createHealthyService({ omitEntitlementVerifier: true });
+  const { config, readiness } = await service.provisionSchoolSil({
+    tenantId: 'tenant-unentitled',
+    schoolId: 'school-unentitled',
+    applicationInstanceId: 'inst-unentitled',
+    schoolName: 'Unverified Billing School',
+    initiatedBy: 'school-admin-1'
+  });
+
+  assert.equal(config.entitlement.valid, false, 'Unverified commercial entitlement must fail closed (valid=false)');
+  assert.equal(config.entitlement.entitlementStatus, 'invalid');
+  assert.equal(readiness.acceptedByPolicy, false);
+  assert.equal(readiness.status, 'BLOCKED');
+  assert.ok(readiness.failedChecks.some(c => c.checkId === 'entitlement_valid'));
+
+  const caller = makeCaller({
+    tenantId: 'tenant-unentitled',
+    schoolId: 'school-unentitled',
+    applicationInstanceId: 'inst-unentitled'
+  });
+  await assert.rejects(
+    () => service.interact(caller, { message: 'Try using SIL without verified commercial entitlement' }),
+    (err: unknown) => err instanceof SilError && err.code === 'ENTITLEMENT_INVALID' && err.httpStatus === 403
+  );
+});
+

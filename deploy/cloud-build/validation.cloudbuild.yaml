@@ -170,6 +170,9 @@ steps:
         --repo-root /workspace \
         --baseline scripts/governance/reviewed-script-baseline.json
 
+      echo "==> 3.4b Sole CI/CD authority & GitHub Actions retirement anti-reintroduction gate"
+      npx tsx scripts/governance/verify-cicd-authority.ts | tee "${OUT}/cicd-authority-audit.json"
+
       echo "==> 3.5 Provisioning script syntax check (read-only)"
       bash -n deploy/provision-postgresql-databases.sh
       bash -n deploy/deploy-central-curriculum-textbook-databases.sh

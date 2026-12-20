@@ -12,10 +12,10 @@ import {
   type MigrationChecksumMismatch
 } from './migrations';
 import {
-  APPLICATION_TEMPLATE_REGISTRY,
-  SUPPORTED_APPLICATION_TEMPLATES
+  AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE,
+  SUPPORTED_APPLICATION_TEMPLATES,
+  evaluateApplicationTemplateReadiness
 } from '../../src/data/applicationInstanceConfiguration';
-import { SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE } from '../../packages/shared-types/src/schoolAdministrationTemplate';
 import {
   hasConfiguredPlatformAdminAccounts,
   hasInvitationEmailConfiguration,
@@ -593,11 +593,12 @@ export async function inspectPlatformReadiness(
       capability.readinessEvidence.length > 0
     );
   const runtimeDependenciesReady = provisioningReady && invitationDeliveryAvailable;
-  const schoolAdministrationTemplate = APPLICATION_TEMPLATE_REGISTRY.find(template =>
-    template.templateId === SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.templateId
-  );
-  const templatesReady = Boolean(schoolAdministrationTemplate?.status === 'published' &&
-    schoolAdministrationTemplate.provisionable) &&
+  const templateReadiness = evaluateApplicationTemplateReadiness({
+    applicationId: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.applicationId,
+    templateId: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId,
+    templateVersion: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion
+  });
+  const templatesReady = templateReadiness.ready &&
     SUPPORTED_APPLICATION_TEMPLATES.length > 0 && lifecycleSchema &&
     stage2Implemented && runtimeDependenciesReady;
   const schoolIdentityReady = provisioningReady && identity.ready && membership.ready &&
@@ -621,14 +622,28 @@ export async function inspectPlatformReadiness(
         ? 'Email delivery configuration is not supplied.'
         : 'Invitation outbox schema is not current.'),
     applicationTemplates: templatesReady
-      ? { ready: true, evidence: 'The template is published and provisionable; mandatory capabilities, runtime dependencies, and lifecycle schema are verified.' }
-      : unverified('Template publication, mandatory capabilities, runtime dependencies, or lifecycle schema is not verified.'),
+      ? {
+          ready: true,
+          evidence: `Published provisionable template '${templateReadiness.templateId}@${templateReadiness.templateVersion}' with SIRAT authentication foundation, mandatory capabilities, runtime dependencies, and lifecycle schema are verified.`
+        }
+      : unverified(
+          templateReadiness.issues.length > 0
+            ? `Template readiness check failed: ${templateReadiness.issues.join(' ')}`
+            : 'Template publication, mandatory capabilities, runtime dependencies, or lifecycle schema is not verified.'
+        ),
     capabilityImplementation: stage2Implemented
       ? { ready: true, evidence: 'Every registered administration capability is ready.' }
       : unverified('One or more administration capabilities are not operationally implemented.'),
     capabilityConfiguration: templatesReady
-      ? { ready: true, evidence: 'The school administration template and all mandatory provisioning prerequisites are verified.' }
-      : unverified('The school administration template is not yet published and provisionable.'),
+      ? {
+          ready: true,
+          evidence: `Authoritative published template '${templateReadiness.templateId}@${templateReadiness.templateVersion}' and all mandatory provisioning prerequisites are verified.`
+        }
+      : unverified(
+          templateReadiness.issues.length > 0
+            ? templateReadiness.issues.join(' ')
+            : 'Mandatory runtime dependencies or lifecycle schema prerequisites are not yet verified.'
+        ),
     runtimeDependencies: runtimeDependenciesReady
       ? { ready: true, evidence: 'Database, migrations, extensions, authorization, platform credentials, and invitation delivery are configured.' }
       : unverified('One or more database, extensions, authorization, platform, or invitation-delivery dependencies are unavailable.'),

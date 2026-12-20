@@ -454,7 +454,11 @@ export function createCfipreAilRouter(options: CreateCfipreAilRouterOptions): Ro
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
       const session = await service.submitApprovedProvisioning(req.params.sessionId, caller, {
         evidenceBundle: body.evidenceBundle as CfipreActivationEvidenceBundle | undefined,
-        piamApprovalId: typeof body.piamApprovalId === 'string' ? body.piamApprovalId : null
+        piamApprovalId: typeof body.piamApprovalId === 'string' ? body.piamApprovalId : null,
+        commercialEntitlementId:
+          typeof body.commercialEntitlementId === 'string' ? body.commercialEntitlementId : null,
+        commercialSnapshotHash:
+          typeof body.commercialSnapshotHash === 'string' ? body.commercialSnapshotHash : null
       });
       await persistSessionIfAvailable(session, caller);
       const statusCode =

@@ -232,3 +232,34 @@ Phase One is **not recommended for final acceptance** until:
 
 No Cloud Build, trigger, Dockerfile, Cloud Run, GCP IAM, runtime identity,
 production database, or central AI gateway architecture was changed.
+
+## Commercial Billing, Payment Settlement & Provisioning Entitlement Readiness Reconciliation
+
+The end-to-end commercial onboarding, billing, payment settlement, entitlement
+enforcement, CFIPRE-AIL commercial lifecycle separation, and Provisioning
+Orchestrator execution-boundary integration is documented in
+`docs/architecture/commercial-billing-entitlement-provisioning-e2e.md`.
+
+Truthful readiness classification for this domain:
+
+| Layer | Status | Scope & Boundaries |
+| --- | --- | --- |
+| Authoritative Price Book resolution, commercial proposal snapshot hashing, immutable agreement acceptance, invoice/obligation linkage, and fail-closed entitlement gating | **Implemented & Automated-Test Verified** | Verified across `server/commercial/endToEndCommercialBillingAndProvisioning.test.ts`, `server/fourUnitPlatformIntegration.test.ts`, and `server/cfipre/cfipreAil.test.ts`. No new database migration was required beyond `086`. |
+| Hosted payment initialization, independent server-side verification, HMAC webhook reconciliation, idempotency, outage fail-closed pending handling, and refund reconciliation | **Implemented, Automated-Test & Sandbox-Mock Verified** | Verified deterministically with mock/sandbox PSP adapters. Zero live payment credentials or transactions were executed. |
+| Live Paystack / Flutterwave production settlement execution | **Not Commissioned (`BILLING_PAYMENTS_LIVE_ENABLED=false`)** | Live payment execution remains intentionally disabled fail-closed until live merchant credentials, webhook secrets, staging reconciliation, and commissioning sign-off are completed outside this environment. |
+
+## Five Application Suites & F0–F15 Provisioning Readiness Reconciliation
+
+The unified Five Application Suites provisioning architecture (`administration`, `teaching`, `assessment`, `accounts_billing`, `logistics_support`) and CFIPRE authoritative F0–F15 readiness remediation are documented in `docs/architecture/five-suites-and-f0-f15-provisioning-architecture.md`.
+
+Truthful commissioning decision: **`READY_WITH_EXPLICIT_LIMITATIONS`**.
+
+| Domain / Control | Status | Scope & Honest Limitations |
+| --- | --- | --- |
+| Canonical Migration Registry (`001–089`), Catalog & CFIPRE Manifest Reconciliation | **Implemented & Automated-Test Verified** | 89/89 SQL files on disk reconciled 100% across F0–F15 + 4 F15 children with zero historical edits; SCME `075/078/080` strictly excluded from standalone school Cloud SQL closures. Live PG17 execution requires external `DATABASE_URL`. |
+| Authoritative Template Registry (`school-standard@1`) & Zero-Fallback DB Isolation | **Implemented & Automated-Test Verified** | `tpl_curriculum_flow_standard@1.0.0` deprecated and rejected fail-closed; `dedicated_database`/`dedicated_infrastructure` bind strictly to `cloud_sql_postgres` with zero silent fallback to `shared_database`. |
+| 9-State Shared-Service Verifier (10 Services), API Coverage (`39/39`), Genuine CI Evidence Service & 18-Dimension Five-Suite Evaluator | **Implemented & Automated-Test Verified** | Verified across 48 Five-Suite acceptance scenarios + 20 F0–F15 readiness groups (including 12 full E2E dry-run simulations). `central_vehicle_tracking` / `central_vehicle_tracking_integration` remain honestly `planned_deferred`. |
+| 11 Strictly Non-Persisting Dry-Run & Coverage HTTP Routes (`/api/v1/cfipre/*`) | **Implemented & Automated-Test Verified** | Authenticated fail-closed (401), zero DB queries/writes, `executionMode: "dry_run"`, `sideEffects: false`, `persisted: false`, zero secret leakage. |
+| Live Commercial Billing, Live GCP/Cloud SQL/DNS/TLS Provisioning & Signed Production CI Artifacts | **Externally Gated (Not Executed in Container)** | `BILLING_PAYMENTS_LIVE_ENABLED=false` preserved; requires external PG17, GCP/DNS/TLS commissioning, published Finance Price Book, and live Cloud Build signed CI evidence bundles. |
+
+

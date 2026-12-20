@@ -31,6 +31,8 @@ import {
   SCME_ALLOWED_SECRET_MANAGER_OPERATIONS
 } from './secretManagerAdapter';
 import { validateScmeDatabaseEnvironment } from './scmeDatabaseRuntime';
+import { evaluateScmeCommissioningGate } from './scmeCommissioningGate';
+import { assertNotReservedScmeDatabaseResource } from '../tenantDatabaseProvisioner';
 import {
   GoogleOidcIdentityTokenClient,
   SCME_PRINCIPAL_CONTEXT_HEADER,
@@ -73,12 +75,13 @@ function makeValidProdScmeEnv(overrides: Record<string, string | undefined> = {}
     SCME_ENFORCE_IAM_VERIFICATION: 'false',
     SCME_KMS_KEY_RESOURCE: TEST_KMS_RESOURCE,
     CONTROL_PLANE_SECRET: TEST_SIGNING_SECRET,
-    DATABASE_PROVIDER: 'supabase_postgres',
-    DATABASE_POOL_MODE: 'supavisor_transaction',
+    DATABASE_PROVIDER: 'cloud_sql_postgres',
+    DATABASE_POOL_MODE: 'direct',
+    SCME_DATABASE_NAME: 'curriculum_scme',
+    CLOUD_SQL_CONNECTION_NAME: `${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`,
     PGSSLMODE: 'verify-full',
     PG_POOL_MAX: '3',
-    DATABASE_URL:
-      'postgresql://curriculum_runtime.projref:StrongRuntimePass!@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full',
+    DATABASE_URL: `postgresql://scme_runtime_user:StrongRuntimePass!@10.88.0.10:5432/curriculum_scme?sslmode=verify-full`,
     ...overrides
   };
 }
@@ -146,41 +149,87 @@ async function stopTempServer(server: http.Server): Promise<void> {
 }
 
 // =========================================================================
-// 1. DATABASE & SUPABASE POLICY TESTS
+// 1. DEDICATED CLOUD SQL POSTGRESQL 17 POLICY TESTS (ZERO SUPABASE FALLBACK)
 // =========================================================================
-test('Option A Database: validates Supabase Supavisor transaction pooling, verify-full TLS, PG_POOL_MAX<=3, and rejects Cloud SQL & migration credentials', () => {
-  const valid = validateScmeDatabaseEnvironment(makeValidProdScmeEnv(), { strictProduction: true });
-  assert.equal(valid.provider, 'supabase_postgres');
-  assert.equal(valid.poolMode, 'supavisor_transaction');
-  assert.equal(valid.sslMode, 'verify-full');
-  assert.equal(valid.poolMax, 3);
-  assert.equal(valid.connectionBudget.requiredConnections, 18);
-  assert.equal(valid.connectionBudget.valid, true);
+test('Dedicated Cloud SQL Database: validates curriculum_scme on Cloud SQL PG17, verify-full TLS / Unix socket, PG_POOL_MAX<=3, and unconditionally rejects Supabase fallback, shared/school DB collisions, & migration credentials', () => {
+  const validTcp = validateScmeDatabaseEnvironment(makeValidProdScmeEnv(), { strictProduction: true });
+  assert.equal(validTcp.provider, 'cloud_sql_postgres');
+  assert.equal(validTcp.poolMode, 'direct');
+  assert.equal(validTcp.databaseName, 'curriculum_scme');
+  assert.equal(validTcp.runtimeUser, 'scme_runtime_user');
+  assert.equal(validTcp.transportMode, 'encrypted_tcp');
+  assert.equal(validTcp.sslMode, 'verify-full');
+  assert.equal(validTcp.poolMax, 3);
+  assert.equal(validTcp.connectionBudget.requiredConnections, 18);
+  assert.equal(validTcp.connectionBudget.valid, true);
 
-  // Reject Cloud SQL provider or connector env vars
+  // Cloud SQL Unix socket path is also valid when matching CLOUD_SQL_CONNECTION_NAME
+  const validSocket = validateScmeDatabaseEnvironment(
+    makeValidProdScmeEnv({
+      DATABASE_URL: `postgresql://scme_runtime_user:StrongRuntimePass!@localhost/curriculum_scme?host=/cloudsql/${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`
+    }),
+    { strictProduction: true }
+  );
+  assert.equal(validSocket.transportMode, 'cloud_sql_unix_socket');
+  assert.equal(validSocket.cloudSqlConnectionName, `${TEST_PROJECT}:${TEST_REGION}:curriculum-postgres-prod`);
+
+  // Unconditionally reject Supabase provider, Supavisor pooling, and Supabase hosts (ZERO Supabase fallback)
   assert.throws(
     () =>
       validateScmeDatabaseEnvironment(
-        makeValidProdScmeEnv({ DATABASE_PROVIDER: 'cloud_sql_postgres' }),
+        makeValidProdScmeEnv({ DATABASE_PROVIDER: 'supabase_postgres' }),
         { strictProduction: true }
       ),
-    /supabase_postgres/i
+    /cloud_sql_postgres/i
   );
   assert.throws(
     () =>
       validateScmeDatabaseEnvironment(
-        makeValidProdScmeEnv({ CLOUD_SQL_INSTANCE_CONNECTION_NAME: 'proj:europe-west1:inst' }),
+        makeValidProdScmeEnv({ DATABASE_POOL_MODE: 'supavisor_transaction' }),
         { strictProduction: true }
       ),
-    /CLOUD_SQL_INSTANCE_CONNECTION_NAME/i
+    /DATABASE_POOL_MODE=direct/i
   );
-
-  // Reject migration credentials or direct port 5432 session endpoint
   assert.throws(
     () =>
       validateScmeDatabaseEnvironment(
         makeValidProdScmeEnv({
-          MIGRATION_DATABASE_URL: 'postgresql://curriculum_migrator:secret@db.projref.supabase.co:5432/postgres'
+          DATABASE_URL:
+            'postgresql://scme_runtime_user:StrongRuntimePass!@aws-0-eu-west-1.pooler.supabase.com:6543/curriculum_scme?sslmode=verify-full'
+        }),
+        { strictProduction: true }
+      ),
+    /Supabase or Supavisor/i
+  );
+
+  // Reject shared platform DB names and standalone school DB names
+  assert.throws(
+    () =>
+      validateScmeDatabaseEnvironment(
+        makeValidProdScmeEnv({
+          DATABASE_URL: 'postgresql://scme_runtime_user:StrongRuntimePass!@10.88.0.10:5432/postgres?sslmode=verify-full'
+        }),
+        { strictProduction: true }
+      ),
+    /shared\/default database/i
+  );
+  assert.throws(
+    () =>
+      validateScmeDatabaseEnvironment(
+        makeValidProdScmeEnv({
+          DATABASE_URL: 'postgresql://scme_runtime_user:StrongRuntimePass!@10.88.0.10:5432/tenant_school_01?sslmode=verify-full'
+        }),
+        { strictProduction: true }
+      ),
+    /standalone school-instance/i
+  );
+
+  // Reject migration credentials, central Supabase runtime user, or privileged DB users
+  assert.throws(
+    () =>
+      validateScmeDatabaseEnvironment(
+        makeValidProdScmeEnv({
+          MIGRATION_DATABASE_URL: 'postgresql://scme_migrator:secret@10.88.0.10:5432/curriculum_scme'
         }),
         { strictProduction: true }
       ),
@@ -190,26 +239,32 @@ test('Option A Database: validates Supabase Supavisor transaction pooling, verif
     () =>
       validateScmeDatabaseEnvironment(
         makeValidProdScmeEnv({
-          DATABASE_URL:
-            'postgresql://postgres:secret@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full'
+          DATABASE_URL: 'postgresql://postgres:secret@10.88.0.10:5432/curriculum_scme?sslmode=verify-full'
         }),
         { strictProduction: true }
       ),
-    /curriculum_runtime/i
+    /scme_runtime_user/i
   );
   assert.throws(
     () =>
       validateScmeDatabaseEnvironment(
         makeValidProdScmeEnv({
-          DATABASE_URL:
-            'postgresql://curriculum_runtime:secret@db.projref.supabase.co:5432/postgres?sslmode=verify-full'
+          DATABASE_URL: 'postgresql://curriculum_runtime:secret@10.88.0.10:5432/curriculum_scme?sslmode=verify-full'
         }),
         { strictProduction: true }
       ),
-    /port 6543/i
+    /scme_runtime_user/i
   );
 
-  // Reject weak TLS and excessive pool size
+  // Reject missing Cloud SQL instance connection name, weak TLS over TCP, and excessive pool size
+  assert.throws(
+    () =>
+      validateScmeDatabaseEnvironment(
+        makeValidProdScmeEnv({ CLOUD_SQL_CONNECTION_NAME: '' }),
+        { strictProduction: true }
+      ),
+    /CLOUD_SQL_CONNECTION_NAME/i
+  );
   assert.throws(
     () =>
       validateScmeDatabaseEnvironment(makeValidProdScmeEnv({ PGSSLMODE: 'require' }), {
@@ -870,15 +925,18 @@ test('Option A End-to-End: standalone /readyz gating, OIDC caller enforcement, U
 });
 
 // =========================================================================
-// 8. STATIC PACKAGING, MANIFEST, WORKFLOW, & REGISTRY RECONCILIATION TESTS
+// 8. STATIC PACKAGING, MANIFEST, CLOUD BUILD, 15-POINT GATE & SEPARATION TESTS
 // =========================================================================
-test('Option A Deployment Artifacts: Dockerfile, Cloud Run manifest, CI/CD workflow, and IAM registry satisfy all standalone security invariants', () => {
+test('Option A Deployment Artifacts: Dockerfile, Cloud Run manifest, Cloud Build pipeline (GitHub Actions retired), and IAM registry satisfy all standalone security invariants', () => {
   const root = process.cwd();
   const dockerfile = fs.readFileSync(path.join(root, 'apps/scme/Dockerfile'), 'utf8');
   const manifest = fs.readFileSync(path.join(root, 'deploy/cloud-run/curriculum-scme-service.yaml'), 'utf8');
-  const workflow = fs.readFileSync(path.join(root, '.github/workflows/deploy-curriculum-scme.yml'), 'utf8');
+  const cloudBuildPipeline = fs.readFileSync(path.join(root, 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml'), 'utf8');
   const iamMatrix = fs.readFileSync(path.join(root, 'docs/infrastructure/IAM_PERMISSION_MATRIX.md'), 'utf8');
   const iamRegistry = fs.readFileSync(path.join(root, 'server/csiime/iamSpecificationRegistry.ts'), 'utf8');
+
+  // Legacy GitHub Actions workflow MUST be deleted (Cloud Build is sole CI/CD authority)
+  assert.equal(fs.existsSync(path.join(root, '.github/workflows/deploy-curriculum-scme.yml')), false);
 
   // Dockerfile builds ONLY dist/scme/server.cjs, non-root node user, zero frontend assets
   assert.match(dockerfile, /npm run build:scme/);
@@ -887,32 +945,145 @@ test('Option A Deployment Artifacts: Dockerfile, Cloud Run manifest, CI/CD workf
   assert.match(dockerfile, /EXPOSE 8080/);
   assert.doesNotMatch(dockerfile, /vite build/);
 
-  // Manifest enforces internal ingress, scme-runtime, Supabase PG, PG_POOL_MAX=3, KMS key, CONTROL_PLANE_SECRET, /readyz
+  // Manifest enforces internal ingress, scme-runtime, dedicated Cloud SQL PG17 curriculum_scme, PG_POOL_MAX=3, KMS key, CONTROL_PLANE_SECRET, /readyz, ZERO Supabase fallback
   assert.match(manifest, /run\.googleapis\.com\/ingress:\s*internal/);
+  assert.match(manifest, /run\.googleapis\.com\/cloudsql-instances:/);
   assert.match(manifest, /serviceAccountName:\s*scme-runtime@curious-subject-477114-e4\.iam\.gserviceaccount\.com/);
   assert.match(manifest, /curriculum-registry\/curriculum-scme@sha256:/);
-  assert.match(manifest, /value:\s*"supabase_postgres"/);
-  assert.match(manifest, /value:\s*"supavisor_transaction"/);
+  assert.match(manifest, /value:\s*"cloud_sql_postgres"/);
+  assert.match(manifest, /value:\s*"direct"/);
+  assert.match(manifest, /name:\s*SCME_DATABASE_NAME[\s\S]*?value:\s*"curriculum_scme"/);
   assert.match(manifest, /value:\s*"verify-full"/);
   assert.match(manifest, /name:\s*PG_POOL_MAX[\s\S]*?value:\s*"3"/);
+  assert.match(manifest, /name:\s*curriculum-scme-postgres-runtime-url/);
   assert.match(manifest, /curriculum-scme-master-key/);
   assert.match(manifest, /name:\s*CONTROL_PLANE_SECRET/);
   assert.match(manifest, /path:\s*\/readyz/);
-  assert.doesNotMatch(manifest, /cloudsql-instances/);
+  assert.doesNotMatch(manifest, /supabase_postgres/);
+  assert.doesNotMatch(manifest, /supavisor_transaction/);
+  assert.doesNotMatch(manifest, /curriculum-postgres-runtime-url/);
   assert.doesNotMatch(manifest, /MIGRATION_DATABASE_URL/);
   assert.doesNotMatch(manifest, /AUDIT_SIGNING_KMS_KEY_VERSION/);
   assert.doesNotMatch(manifest, /AUDIT_CHAIN_SECRET/);
 
-  // Workflow enforces internal ingress, keyless WIF, PG 17 test job, and canonical registry
-  assert.match(workflow, /--ingress=internal/);
-  assert.match(workflow, /--no-allow-unauthenticated/);
-  assert.match(workflow, /curriculum-registry\/curriculum-scme/);
-  assert.match(workflow, /postgres:17-alpine/);
-  assert.equal(workflow.includes('\t'), false);
+  // Cloud Build pipeline enforces internal ingress, --no-allow-unauthenticated, PG 17 test job, sole CI/CD gate, 15-point commissioning gate, and canonical registry
+  assert.match(cloudBuildPipeline, /--ingress=internal/);
+  assert.match(cloudBuildPipeline, /--no-allow-unauthenticated/);
+  assert.match(cloudBuildPipeline, /curriculum-registry/);
+  assert.match(cloudBuildPipeline, /postgres:17-alpine/);
+  assert.match(cloudBuildPipeline, /verify:cicd-authority/);
+  assert.match(cloudBuildPipeline, /scmeCommissioningGate\.ts/);
+  assert.match(cloudBuildPipeline, /DATABASE_URL:curriculum-scme-postgres-runtime-url/);
+  assert.equal(cloudBuildPipeline.includes('\t'), false);
 
   // Artifact Registry discrepancy reconciled everywhere (zero remaining curriculum-images)
   assert.equal(iamMatrix.includes('curriculum-images'), false);
   assert.equal(iamRegistry.includes('curriculum-images'), false);
   assert.equal(iamMatrix.includes('curriculum-registry'), true);
   assert.equal(iamRegistry.includes('curriculum-registry'), true);
+});
+
+test('15-Point Fail-Closed SCME Commissioning Gate: blocks by default until all 15 checks and explicit human approval are verified', () => {
+  // Default unapproved environment MUST fail closed
+  const blocked = evaluateScmeCommissioningGate({ env: {} });
+  assert.equal(blocked.totalChecks, 15);
+  assert.equal(blocked.passed, false);
+  assert.equal(blocked.status, 'NOT_COMMISSIONED_BLOCKED');
+  assert.ok(blocked.blockedReasons.some(r => r.includes('GATE_15_EXPLICIT_HUMAN_COMMISSIONING_APPROVAL')));
+  assert.ok(blocked.blockedReasons.some(r => r.includes('GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE')));
+
+  // Static repository checks (Gates 3, 4, 11, 12, 14) MUST already pass against the hardened repo
+  for (const staticGateId of [
+    'GATE_03_ZERO_SUPABASE_FALLBACK',
+    'GATE_04_STANDALONE_SCHOOL_DB_SEPARATION_GUARD',
+    'GATE_11_PIAM_AND_AUDIT_SEPARATION_OF_DUTIES',
+    'GATE_12_SHARED_CORE_CONNECTION_POOL_BUDGET',
+    'GATE_14_SAFE_READYZ_AND_GRACEFUL_SHUTDOWN'
+  ]) {
+    const check = blocked.checks.find(c => c.id === staticGateId);
+    assert.equal(check?.passed, true, `${staticGateId} must pass against the hardened repository`);
+  }
+
+  // Passing all live prerequisites WITHOUT human approval MUST still fail closed
+  const noApproval = evaluateScmeCommissioningGate({
+    env: {},
+    liveEvidence: {
+      dedicatedCloudSqlDbProvisionedOnExistingSharedCore: true,
+      dedicatedNonOwnerScmeRoleVerified: true,
+      dedicatedSecretManagerDbSecretsBound: true,
+      vaultAndControlPlaneSecretsBound: true,
+      kmsKeyAndRuntimeIamVerified: true,
+      scmeSchemaMigrationsApplied: true,
+      liveInternalIngressAndZeroPublicIamVerified: true,
+      oidcInvokerBindingVerified: true,
+      tenantCredentialIsolationTestsPassed: true,
+      humanCommissioningApproved: false,
+      humanApprovalRef: 'UNSET'
+    }
+  });
+  assert.equal(noApproval.passed, false);
+  assert.equal(noApproval.failedChecks, 1);
+
+  // Passing all 15 checks WITH explicit human approval passes
+  const approved = evaluateScmeCommissioningGate({
+    env: {},
+    liveEvidence: {
+      dedicatedCloudSqlDbProvisionedOnExistingSharedCore: true,
+      dedicatedNonOwnerScmeRoleVerified: true,
+      dedicatedSecretManagerDbSecretsBound: true,
+      vaultAndControlPlaneSecretsBound: true,
+      kmsKeyAndRuntimeIamVerified: true,
+      scmeSchemaMigrationsApplied: true,
+      liveInternalIngressAndZeroPublicIamVerified: true,
+      oidcInvokerBindingVerified: true,
+      tenantCredentialIsolationTestsPassed: true,
+      humanCommissioningApproved: true,
+      humanApprovalRef: 'CAB-SCME-2026-001'
+    }
+  });
+  assert.equal(approved.passed, true);
+  assert.equal(approved.status, 'COMMISSIONING_APPROVED_AND_VERIFIED');
+  assert.equal(approved.passedChecks, 15);
+  assert.equal(approved.failedChecks, 0);
+});
+
+test('Standalone school-instance DB separation guard blocks collision with curriculum_scme, SCME roles, and SCME secrets', () => {
+  assert.throws(
+    () =>
+      assertNotReservedScmeDatabaseResource({
+        databaseName: 'curriculum_scme',
+        runtimeRoleName: 'tenant_school_01_runtime',
+        secretManagerReference: 'projects/curious-subject-477114-e4/secrets/tenant-school-01-db'
+      }),
+    /RESERVED_SCME_RESOURCE_COLLISION|reserved SCME database/i
+  );
+
+  assert.throws(
+    () =>
+      assertNotReservedScmeDatabaseResource({
+        databaseName: 'tenant_school_01',
+        runtimeRoleName: 'scme_runtime_user',
+        secretManagerReference: 'projects/curious-subject-477114-e4/secrets/tenant-school-01-db'
+      }),
+    /reserved SCME database role/i
+  );
+
+  assert.throws(
+    () =>
+      assertNotReservedScmeDatabaseResource({
+        databaseName: 'tenant_school_01',
+        runtimeRoleName: 'tenant_school_01_runtime',
+        secretManagerReference: 'projects/curious-subject-477114-e4/secrets/curriculum-scme-postgres-runtime-url'
+      }),
+    /reserved SCME Secret Manager secrets/i
+  );
+
+  // Valid standalone school DB passes
+  assert.doesNotThrow(() =>
+    assertNotReservedScmeDatabaseResource({
+      databaseName: 'tenant_greenfield_academy',
+      runtimeRoleName: 'tenant_greenfield_runtime',
+      secretManagerReference: 'projects/curious-subject-477114-e4/secrets/tenant-greenfield-db-url'
+    })
+  );
 });

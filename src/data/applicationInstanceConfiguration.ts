@@ -90,8 +90,46 @@ export const APPLICATION_CONFIGURATION_CONTRACT_VERSION = 1;
 
 export type DeploymentArchitecture = 'shared_database' | 'dedicated_database' | 'dedicated_infrastructure';
 
-// Architectures the provisioning engine can currently execute.
-export const PROVISIONABLE_ARCHITECTURES: readonly DeploymentArchitecture[] = ['shared_database'];
+// All three approved standalone school database architectures.
+// Boundary invariant: shared_database -> Supabase PostgreSQL 17;
+// dedicated_database -> EastForte corporate Cloud SQL PostgreSQL 17;
+// dedicated_infrastructure -> customer-owned GCP Cloud SQL PostgreSQL 17.
+// Dedicated architectures MUST NEVER silently fall back to shared_database/Supabase.
+export const PROVISIONABLE_ARCHITECTURES: readonly DeploymentArchitecture[] = [
+  'shared_database',
+  'dedicated_database',
+  'dedicated_infrastructure'
+];
+
+export const ARCHITECTURE_DATABASE_PROVIDER_MAP: Record<
+  DeploymentArchitecture,
+  'supabase_postgres' | 'cloud_sql_postgres'
+> = {
+  shared_database: 'supabase_postgres',
+  dedicated_database: 'cloud_sql_postgres',
+  dedicated_infrastructure: 'cloud_sql_postgres'
+};
+
+export function resolveDatabaseProviderForArchitecture(
+  architecture: DeploymentArchitecture,
+  requestedProvider?: 'supabase_postgres' | 'cloud_sql_postgres'
+): 'supabase_postgres' | 'cloud_sql_postgres' {
+  const expectedProvider = ARCHITECTURE_DATABASE_PROVIDER_MAP[architecture];
+  if (!expectedProvider) {
+    throw new Error(`Unsupported deployment architecture '${String(architecture)}'.`);
+  }
+  if (requestedProvider && requestedProvider !== expectedProvider) {
+    if (architecture === 'shared_database') {
+      throw new Error(
+        'Shared school deployments must use Supabase PostgreSQL and cannot be assigned to Google Cloud SQL.'
+      );
+    }
+    throw new Error(
+      `Dedicated architecture '${architecture}' requires Google Cloud SQL PostgreSQL 17 and must never fall back to shared Supabase PostgreSQL.`
+    );
+  }
+  return expectedProvider;
+}
 
 export interface ApplicationTemplateReference {
   templateId: string;
@@ -104,10 +142,28 @@ export interface SupportedApplicationTemplate {
   versions: string[];
 }
 
+export type ApplicationTemplateLifecycleStatus =
+  | 'draft'
+  | 'validation_pending'
+  | 'published'
+  | 'deprecated'
+  | 'retired';
+
 export interface ApplicationTemplateRegistration extends SupportedApplicationTemplate {
-  status: 'published' | 'draft';
+  status: ApplicationTemplateLifecycleStatus;
   provisionable: boolean;
   capabilities: readonly string[];
+  /** Authoritative 5-suite bindings supported by this template (never enables unentitled suites automatically). */
+  supportedSuites?: readonly ('administration' | 'teaching' | 'assessment' | 'accounts_billing' | 'logistics_support')[];
+  versionHistory?: ReadonlyArray<{
+    version: string;
+    status: ApplicationTemplateLifecycleStatus;
+    releasedAt: string;
+    notes: string;
+  }>;
+  replacesLegacyTemplateIds?: readonly string[];
+  replacementTemplateId?: string;
+  replacementTemplateVersion?: string;
 }
 
 export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistration[] = [
@@ -117,7 +173,42 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     versions: ['1'],
     status: 'published',
     provisionable: true,
-    capabilities: ['school_identity', 'student_register', 'class_groups', 'staff_records']
+    capabilities: ['school_identity', 'student_register', 'class_groups', 'staff_records'],
+    supportedSuites: [
+      'administration',
+      'teaching',
+      'assessment',
+      'accounts_billing',
+      'logistics_support'
+    ],
+    versionHistory: [
+      {
+        version: '1',
+        status: 'published',
+        releasedAt: '2026-01-15T00:00:00.000Z',
+        notes: 'Authoritative Curriculum Flow standalone school template supporting all 5 commercial suites with F0 SIRAT and SIL mandatory foundations.'
+      }
+    ],
+    replacesLegacyTemplateIds: ['tpl_curriculum_flow_standard', 'app-template-curriculum-flow']
+  },
+  {
+    applicationId: 'app_curriculum_flow',
+    templateId: 'tpl_curriculum_flow_standard',
+    versions: ['1.0.0'],
+    status: 'deprecated',
+    provisionable: false,
+    capabilities: ['school_identity'],
+    supportedSuites: [],
+    versionHistory: [
+      {
+        version: '1.0.0',
+        status: 'deprecated',
+        releasedAt: '2025-11-01T00:00:00.000Z',
+        notes: 'Legacy unverified UI template identifier deprecated in favor of authoritative school-standard@1. Prohibited for new school provisioning.'
+      }
+    ],
+    replacementTemplateId: 'school-standard',
+    replacementTemplateVersion: '1'
   },
   {
     applicationId: 'app_curriculum_flow',
@@ -144,6 +235,169 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     ]
   }
 ];
+
+export interface AuthoritativeTemplateResolutionResult {
+  readonly valid: boolean;
+  readonly applicationId: string;
+  readonly requestedTemplateId: string;
+  readonly requestedTemplateVersion: string;
+  readonly resolvedTemplateId: string | null;
+  readonly resolvedTemplateVersion: string | null;
+  readonly status: ApplicationTemplateLifecycleStatus | 'missing';
+  readonly provisionable: boolean;
+  readonly supportedSuites: readonly string[];
+  readonly errorCode?:
+    | 'TEMPLATE_NOT_FOUND'
+    | 'TEMPLATE_VERSION_UNSUPPORTED'
+    | 'TEMPLATE_DEPRECATED_FOR_NEW_PROVISIONING'
+    | 'TEMPLATE_RETIRED'
+    | 'TEMPLATE_NOT_PUBLISHED'
+    | 'TEMPLATE_SUITE_NOT_ENTITLED';
+  readonly message: string;
+  readonly recommendedReplacement?: { templateId: string; templateVersion: string };
+}
+
+/**
+ * Deterministically resolves and validates an application template reference for new school
+ * provisioning across UI, API, CFIPRE, and the provisioning orchestrator.
+ * Rejects draft, validation_pending, deprecated (including tpl_curriculum_flow_standard@1.0.0),
+ * retired, or missing templates.
+ */
+export function resolveAuthoritativeApplicationTemplate(input: {
+  applicationId?: string;
+  templateId?: string;
+  templateVersion?: string;
+  requestedSuites?: readonly string[];
+  entitledSuites?: readonly string[];
+  allowExistingInstanceDeprecatedRead?: boolean;
+}): AuthoritativeTemplateResolutionResult {
+  const applicationId = input.applicationId ?? 'app_curriculum_flow';
+  const templateId = input.templateId ?? 'school-standard';
+  const templateVersion = input.templateVersion ?? '1';
+
+  const registration = APPLICATION_TEMPLATE_REGISTRY.find(
+    item => item.applicationId === applicationId && item.templateId === templateId
+  );
+
+  if (!registration) {
+    return {
+      valid: false,
+      applicationId,
+      requestedTemplateId: templateId,
+      requestedTemplateVersion: templateVersion,
+      resolvedTemplateId: null,
+      resolvedTemplateVersion: null,
+      status: 'missing',
+      provisionable: false,
+      supportedSuites: [],
+      errorCode: 'TEMPLATE_NOT_FOUND',
+      message: `Application template '${templateId}' is not registered for application '${applicationId}'.`,
+      recommendedReplacement: { templateId: 'school-standard', templateVersion: '1' }
+    };
+  }
+
+  if (registration.status === 'deprecated' && !input.allowExistingInstanceDeprecatedRead) {
+    return {
+      valid: false,
+      applicationId,
+      requestedTemplateId: templateId,
+      requestedTemplateVersion: templateVersion,
+      resolvedTemplateId: null,
+      resolvedTemplateVersion: null,
+      status: registration.status,
+      provisionable: false,
+      supportedSuites: registration.supportedSuites ?? [],
+      errorCode: 'TEMPLATE_DEPRECATED_FOR_NEW_PROVISIONING',
+      message: `Template '${templateId}@${templateVersion}' is deprecated and prohibited for new school provisioning. Use '${registration.replacementTemplateId ?? 'school-standard'}@${registration.replacementTemplateVersion ?? '1'}'.`,
+      recommendedReplacement: {
+        templateId: registration.replacementTemplateId ?? 'school-standard',
+        templateVersion: registration.replacementTemplateVersion ?? '1'
+      }
+    };
+  }
+
+  if (registration.status === 'retired') {
+    return {
+      valid: false,
+      applicationId,
+      requestedTemplateId: templateId,
+      requestedTemplateVersion: templateVersion,
+      resolvedTemplateId: null,
+      resolvedTemplateVersion: null,
+      status: registration.status,
+      provisionable: false,
+      supportedSuites: [],
+      errorCode: 'TEMPLATE_RETIRED',
+      message: `Template '${templateId}@${templateVersion}' is retired and cannot be provisioned.`
+    };
+  }
+
+  if (registration.status !== 'published' || !registration.provisionable) {
+    return {
+      valid: false,
+      applicationId,
+      requestedTemplateId: templateId,
+      requestedTemplateVersion: templateVersion,
+      resolvedTemplateId: null,
+      resolvedTemplateVersion: null,
+      status: registration.status,
+      provisionable: registration.provisionable,
+      supportedSuites: registration.supportedSuites ?? [],
+      errorCode: 'TEMPLATE_NOT_PUBLISHED',
+      message: `Template '${templateId}' has lifecycle status '${registration.status}' and is not provisionable (must be published).`
+    };
+  }
+
+  if (!registration.versions.includes(templateVersion)) {
+    return {
+      valid: false,
+      applicationId,
+      requestedTemplateId: templateId,
+      requestedTemplateVersion: templateVersion,
+      resolvedTemplateId: null,
+      resolvedTemplateVersion: null,
+      status: registration.status,
+      provisionable: registration.provisionable,
+      supportedSuites: registration.supportedSuites ?? [],
+      errorCode: 'TEMPLATE_VERSION_UNSUPPORTED',
+      message: `Template '${templateId}' does not support version '${templateVersion}'. Supported versions: [${registration.versions.join(', ')}].`
+    };
+  }
+
+  // Enforce that template cannot activate suites outside the school's entitled suites
+  if (input.entitledSuites && input.requestedSuites) {
+    const entitledSet = new Set(input.entitledSuites);
+    const unentitled = input.requestedSuites.filter(s => !entitledSet.has(s));
+    if (unentitled.length > 0) {
+      return {
+        valid: false,
+        applicationId,
+        requestedTemplateId: templateId,
+        requestedTemplateVersion: templateVersion,
+        resolvedTemplateId: null,
+        resolvedTemplateVersion: null,
+        status: registration.status,
+        provisionable: registration.provisionable,
+        supportedSuites: registration.supportedSuites ?? [],
+        errorCode: 'TEMPLATE_SUITE_NOT_ENTITLED',
+        message: `Template '${templateId}@${templateVersion}' cannot activate unentitled suite(s): [${unentitled.join(', ')}].`
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    applicationId,
+    requestedTemplateId: templateId,
+    requestedTemplateVersion: templateVersion,
+    resolvedTemplateId: registration.templateId,
+    resolvedTemplateVersion: templateVersion,
+    status: registration.status,
+    provisionable: registration.provisionable,
+    supportedSuites: registration.supportedSuites ?? [],
+    message: `Resolved published application template '${registration.templateId}@${templateVersion}'.`
+  };
+}
 
 export interface ApplicationFeatureTemplateRegistration {
   applicationId: string;
@@ -335,6 +589,13 @@ export function validateApplicationInstanceConfiguration(
   } else if (config.databaseStrategy?.engine !== 'postgresql' ||
              config.databaseStrategy.isolation !== config.deploymentArchitecture) {
     errors.push('Database strategy does not match the deployment architecture.');
+  } else if (config.databaseStrategy.provider) {
+    const expectedProvider = ARCHITECTURE_DATABASE_PROVIDER_MAP[config.deploymentArchitecture];
+    if (config.databaseStrategy.provider !== expectedProvider) {
+      errors.push(
+        `Database provider '${config.databaseStrategy.provider}' conflicts with deployment architecture '${config.deploymentArchitecture}' (expected '${expectedProvider}').`
+      );
+    }
   }
 
   if (!Array.isArray(config.templates) || config.templates.length === 0) {
@@ -595,7 +856,11 @@ export function buildApplicationInstanceConfiguration(
     centralServiceDependencies: [...new Set(input.centralServiceDependencies ?? [])].sort(),
     configurationVersion: input.configurationVersion ?? 1,
     deploymentArchitecture: input.deploymentArchitecture,
-    databaseStrategy: { engine: 'postgresql', isolation: input.deploymentArchitecture },
+    databaseStrategy: {
+      engine: 'postgresql',
+      isolation: input.deploymentArchitecture,
+      provider: ARCHITECTURE_DATABASE_PROVIDER_MAP[input.deploymentArchitecture]
+    },
     validationEvidence: {
       validatedAt: new Date().toISOString(),
       validator: 'application-configuration-contract',
@@ -694,6 +959,119 @@ export function isCapabilityEnabled(
     deriveFeatureReadiness(
       INITIAL_REGISTERED_FEATURES.find(f => f.featureId === canonicalFeatureId(capabilityId))!
     ).productionReady;
+}
+
+export interface ApplicationTemplateReadinessResult {
+  ready: boolean;
+  applicationId: string;
+  templateId: string;
+  templateVersion: string;
+  status: ApplicationTemplateLifecycleStatus | 'missing';
+  provisionable: boolean;
+  authenticationFoundationReady: boolean;
+  compatibleArchitectures: readonly DeploymentArchitecture[];
+  mandatoryCapabilitiesPresent: boolean;
+  checks: Record<string, boolean>;
+  issues: string[];
+}
+
+export const AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE = {
+  applicationId: 'app_curriculum_flow',
+  templateId: 'school-standard',
+  templateVersion: '1'
+} as const;
+
+/**
+ * Evaluates readiness against an actual published, provisionable application template
+ * (defaulting to the authoritative 'school-standard' template + SIRAT auth foundation)
+ * rather than legacy draft templates.
+ */
+export function evaluateApplicationTemplateReadiness(options?: {
+  applicationId?: string;
+  templateId?: string;
+  templateVersion?: string;
+  deploymentArchitecture?: DeploymentArchitecture;
+}): ApplicationTemplateReadinessResult {
+  const applicationId = options?.applicationId ?? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.applicationId;
+  const templateId = options?.templateId ?? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId;
+  const templateVersion = options?.templateVersion ?? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion;
+  const issues: string[] = [];
+
+  const application = INITIAL_REGISTERED_APPLICATIONS.find(item => item.appId === applicationId);
+  const applicationPublished = Boolean(application && application.lifecycleStatus === 'published');
+  if (!applicationPublished) {
+    issues.push(`Application '${applicationId}' is missing or not published.`);
+  }
+
+  const registration = APPLICATION_TEMPLATE_REGISTRY.find(
+    item => item.applicationId === applicationId && item.templateId === templateId
+  );
+  const templateExists = Boolean(registration);
+  const templatePublished = registration?.status === 'published';
+  const templateProvisionable = registration?.provisionable === true;
+  const versionMatched = Boolean(registration?.versions.includes(templateVersion));
+  const mandatoryCapabilitiesPresent = Boolean(registration && registration.capabilities.length > 0);
+
+  if (!templateExists) issues.push(`Application template '${templateId}' does not exist in registry.`);
+  if (templateExists && !templatePublished) {
+    issues.push(`Application template '${templateId}' has status '${registration?.status}', expected 'published'.`);
+  }
+  if (templateExists && !templateProvisionable) {
+    issues.push(`Application template '${templateId}' is not marked provisionable.`);
+  }
+  if (templateExists && !versionMatched) {
+    issues.push(`Application template '${templateId}' does not support version '${templateVersion}'.`);
+  }
+  if (templateExists && !mandatoryCapabilitiesPresent) {
+    issues.push(`Application template '${templateId}' declares no mandatory capabilities.`);
+  }
+
+  const siratTemplate = APPLICATION_TEMPLATE_REGISTRY.find(
+    item => item.applicationId === applicationId && item.templateId === SIRAT_AUTHENTICATION_TEMPLATE.templateId
+  );
+  const authenticationFoundationReady = Boolean(
+    siratTemplate &&
+    siratTemplate.status === 'published' &&
+    siratTemplate.provisionable === true &&
+    siratTemplate.versions.includes(SIRAT_AUTHENTICATION_TEMPLATE.templateVersion)
+  );
+  if (!authenticationFoundationReady) {
+    issues.push('Mandatory SIRAT authentication foundation template is not published and provisionable.');
+  }
+
+  const architectureCompatible = options?.deploymentArchitecture
+    ? PROVISIONABLE_ARCHITECTURES.includes(options.deploymentArchitecture)
+    : PROVISIONABLE_ARCHITECTURES.length === 3;
+  if (!architectureCompatible) {
+    issues.push(
+      `Deployment architecture '${String(options?.deploymentArchitecture)}' is not supported by template '${templateId}'.`
+    );
+  }
+
+  const checks: Record<string, boolean> = {
+    applicationPublished,
+    templateExists,
+    templatePublished,
+    templateProvisionable,
+    versionMatched,
+    mandatoryCapabilitiesPresent,
+    authenticationFoundationReady,
+    architectureCompatible
+  };
+
+  return {
+    ready: Object.values(checks).every(Boolean),
+    applicationId,
+    templateId,
+    templateVersion,
+    status: registration ? registration.status : 'missing',
+    provisionable: templateProvisionable,
+    authenticationFoundationReady,
+    compatibleArchitectures: PROVISIONABLE_ARCHITECTURES,
+    mandatoryCapabilitiesPresent,
+    checks,
+    issues
+  };
 }
 
 export { composeSchoolApplicationProvisioning } from './provisioningCompositionEngine';

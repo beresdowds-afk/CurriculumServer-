@@ -42,6 +42,20 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
   };
 
   router.get(
+    '/domains/registrars/capabilities',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.domainsRead),
+    (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        res.json({ success: true, capabilities: service.getRegistrarCapabilities(), correlationId: req.correlationId });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.get(
     '/domains',
     options.authorizationMiddleware.requirePermission(PERMISSIONS.domainsRead),
     async (req: Request, res: Response) => {
@@ -99,6 +113,25 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
   );
 
   router.post(
+    '/domains/:bindingId/execute-dns',
+    options.authorizationMiddleware.requirePermission(PERMISSIONS.domainsManage),
+    async (req: Request, res: Response) => {
+      try {
+        const service = requireService(res);
+        if (!service) return;
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const report = await service.executeDnsRecords(principal, req.params.bindingId, {
+          correlationId: req.correlationId,
+          verifyPublicPropagation: req.body?.verifyPublicPropagation !== false
+        });
+        res.json({ success: true, report });
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
     '/domains/:bindingId/verify-dns',
     options.authorizationMiddleware.requirePermission(PERMISSIONS.domainsManage),
     async (req: Request, res: Response) => {
@@ -114,6 +147,11 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
     }
   );
 
+  /**
+   * Independent backend TLS + DNS destination + optional HTTPS health verification.
+   * Rejects any caller-asserted `tlsStatus`, `certificateIssuer`, or `tlsExpiresAt` payload
+   * to prevent spoofed TLS activation.
+   */
   router.post(
     '/domains/:bindingId/verify-tls',
     options.authorizationMiddleware.requirePermission(PERMISSIONS.domainsManage),
@@ -122,12 +160,25 @@ export function createCustomDomainRouter(options: CreateCustomDomainRouterOption
         const service = requireService(res);
         if (!service) return;
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const binding = await service.recordTlsVerification(principal, req.params.bindingId, {
-          tlsStatus: req.body?.tlsStatus,
-          certificateIssuer: String(req.body?.certificateIssuer || ''),
-          tlsExpiresAt: typeof req.body?.tlsExpiresAt === 'string' ? req.body.tlsExpiresAt : undefined
+
+        if (
+          req.body?.tlsStatus !== undefined ||
+          req.body?.certificateIssuer !== undefined ||
+          req.body?.tlsExpiresAt !== undefined
+        ) {
+          await service.recordTlsVerification(principal, req.params.bindingId, {
+            tlsStatus: typeof req.body?.tlsStatus === 'string' ? req.body.tlsStatus : undefined,
+            certificateIssuer: typeof req.body?.certificateIssuer === 'string' ? req.body.certificateIssuer : undefined,
+            tlsExpiresAt: typeof req.body?.tlsExpiresAt === 'string' ? req.body.tlsExpiresAt : undefined
+          });
+          return;
+        }
+
+        const result = await service.verifyTlsIndependently(principal, req.params.bindingId, {
+          correlationId: req.correlationId,
+          requireHttpsHealthCheck: Boolean(req.body?.requireHttpsHealthCheck)
         });
-        res.json({ success: true, binding });
+        res.json({ success: true, binding: result.binding, evidence: result.evidence });
       } catch (err) {
         sendError(req, res, err);
       }

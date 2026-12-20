@@ -40,6 +40,18 @@ import {
 } from './migrationOrchestrationService';
 import { ScriptOrchestrationError } from './scriptExecutionRegistry';
 import type { SchoolIntelligenceLayerService } from '../sil/silService';
+import {
+  runCfipreCompositionDryRun,
+  runCfipreConfigurationPreviewDryRun,
+  runCfipreDependencyResolutionDryRun,
+  runCfipreFeatureReadinessDryRun,
+  runCfipreMigrationPlanDryRun,
+  runCfipreProvisioningPlanDryRun
+} from './readinessAndConfigService';
+import { generateF0ToF15MigrationCoverageReport } from './canonicalMigrationRegistry';
+import { generateApiCapabilityCoverageReport } from './apiCapabilityVerifier';
+import { verifyAllSharedServicesReadiness } from './sharedServiceReadinessVerifier';
+import { evaluateFiveSuiteReadiness } from '../features/fiveSuiteReadinessEvaluator';
 
 export interface CreateCfipreRouterOptions {
   readonly getPool?: () => DatabasePool | undefined;
@@ -423,6 +435,129 @@ export function createCfipreRouter(options: CreateCfipreRouterOptions = {}): Rou
       evaluatedAt: assessment.evaluatedAt,
       evidence: assessment.evidence,
       evidenceHashes: assessment.evidenceHashes
+    });
+  });
+
+  // ==========================================================================
+  // STRICTLY NON-PERSISTING, SIDE-EFFECT-FREE DRY-RUN & COVERAGE ENDPOINTS
+  // Guaranteed: ZERO persistCfipreRecord(), ZERO engine memory mutations,
+  // ZERO DB/migration/cloud/email/payment side effects.
+  // ==========================================================================
+
+  router.post('/readiness/dry-run', requireAuthenticated, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const request = body.composition ?? body;
+      const options = body.options ?? {};
+      const assessment = await runCfipreFeatureReadinessDryRun(request, options);
+      res.status(assessment.provisionable ? 200 : 422).json({
+        executionMode: 'dry_run',
+        sideEffects: false,
+        persisted: false,
+        assessment
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.post('/compositions/dry-run', requireAuthenticated, (req, res) => {
+    const result = runCfipreCompositionDryRun(req.body || {});
+    res.status(result.composition.valid ? 200 : 422).json(result);
+  });
+
+  router.post('/dependencies/dry-run', requireAuthenticated, (req, res) => {
+    const result = runCfipreDependencyResolutionDryRun(req.body || {});
+    res.status(result.valid ? 200 : 422).json(result);
+  });
+
+  router.post('/migrations/plan/dry-run', requireAuthenticated, (req, res) => {
+    const body = req.body || {};
+    const result = runCfipreMigrationPlanDryRun({
+      request: body.composition ?? body,
+      standaloneSchoolDatabaseOnly: body.standaloneSchoolDatabaseOnly !== false
+    });
+    res.status(result.valid ? 200 : 422).json(result);
+  });
+
+  router.post('/configurations/preview/dry-run', requireAuthenticated, (req, res) => {
+    const body = req.body || {};
+    const result = runCfipreConfigurationPreviewDryRun({
+      tenantId: String(body.tenantId || 'dry-run-tenant'),
+      schoolId: String(body.schoolId || 'dry-run-school'),
+      applicationInstanceId: String(body.applicationInstanceId || 'dry-run-instance'),
+      region: String(body.region || 'europe-west1'),
+      projectId: String(body.projectId || 'curriculum-platform-dry-run'),
+      request: body.composition ?? body
+    });
+    res.status(result.valid ? 200 : 422).json(result);
+  });
+
+  router.post('/provisioning/plan/dry-run', requireAuthenticated, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await runCfipreProvisioningPlanDryRun({
+        tenantId: String(body.tenantId || 'dry-run-tenant'),
+        schoolId: String(body.schoolId || 'dry-run-school'),
+        applicationInstanceId: String(body.applicationInstanceId || 'dry-run-instance'),
+        region: String(body.region || 'europe-west1'),
+        projectId: String(body.projectId || 'curriculum-platform-dry-run'),
+        request: body.composition ?? body,
+        options: body.options
+      });
+      res.status(result.provisionable ? 200 : 422).json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.get('/readiness/suites', requireAuthenticated, async (_req, res) => {
+    try {
+      const report = await evaluateFiveSuiteReadiness();
+      res.json(report);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.post('/readiness/suites/evaluate', requireAuthenticated, async (req, res) => {
+    try {
+      const report = await evaluateFiveSuiteReadiness(req.body || {});
+      res.status(report.technicallyReady ? 200 : 422).json(report);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  router.get('/shared-services/readiness', requireAuthenticated, (_req, res) => {
+    const services = verifyAllSharedServicesReadiness();
+    res.json({
+      executionMode: 'dry_run',
+      sideEffects: false,
+      persisted: false,
+      secretExposurePrevented: true,
+      evaluatedAt: new Date().toISOString(),
+      services
+    });
+  });
+
+  router.get('/coverage/migrations', requireAuthenticated, (_req, res) => {
+    const report = generateF0ToF15MigrationCoverageReport();
+    res.json({
+      executionMode: 'dry_run',
+      sideEffects: false,
+      persisted: false,
+      report
+    });
+  });
+
+  router.get('/coverage/apis', requireAuthenticated, (_req, res) => {
+    const report = generateApiCapabilityCoverageReport();
+    res.json({
+      executionMode: 'dry_run',
+      sideEffects: false,
+      persisted: false,
+      report
     });
   });
 

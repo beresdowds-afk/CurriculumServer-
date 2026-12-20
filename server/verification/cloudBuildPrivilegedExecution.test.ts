@@ -1072,20 +1072,30 @@ test('PIAM governance scripts support Cloud Build preflight/reference without gh
 // 6. COMPLETE 8-WORKFLOW GITHUB ACTIONS RETIREMENT READINESS & IDENTITY AUDIT
 // ============================================================================
 
-test('GitHub Actions retirement matrix covers all 8 workflows on disk and preserves them until explicit cutover approval', () => {
-  const workflowFilesOnDisk = fs
-    .readdirSync(path.join(REPO_ROOT, '.github/workflows'))
-    .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
-    .sort()
-    .map((f) => `.github/workflows/${f}`);
+test('GitHub Actions retirement matrix covers all 8 retired workflows and confirms zero workflow files remain on disk', () => {
+  const workflowsDir = path.join(REPO_ROOT, '.github/workflows');
+  const workflowFilesOnDisk = fs.existsSync(workflowsDir)
+    ? fs
+        .readdirSync(workflowsDir)
+        .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
+        .sort()
+        .map((f) => `.github/workflows/${f}`)
+    : [];
 
-  assert.equal(workflowFilesOnDisk.length, 8, 'All 8 legacy workflows must remain intact pending explicit human cutover approval');
-  assert.equal(GITHUB_ACTIONS_RETIREMENT_MATRIX.length, 8, 'Retirement matrix must cover all 8 workflows');
-
-  const matrixFiles = GITHUB_ACTIONS_RETIREMENT_MATRIX.map((e) => e.workflowFile).sort();
-  assert.deepEqual(matrixFiles, workflowFilesOnDisk);
+  assert.equal(workflowFilesOnDisk.length, 0, `All 8 legacy GitHub Actions workflows must be deleted, found: ${workflowFilesOnDisk.join(', ')}`);
+  assert.equal(GITHUB_ACTIONS_RETIREMENT_MATRIX.length, 8, 'Retirement matrix must account for all 8 retired workflows');
 
   for (const entry of GITHUB_ACTIONS_RETIREMENT_MATRIX) {
+    assert.equal(
+      entry.retirementPhase,
+      'RETIRED_AND_DELETED',
+      `${entry.workflowFile} must have retirementPhase RETIRED_AND_DELETED`
+    );
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, entry.workflowFile)),
+      false,
+      `Retired workflow must not exist on disk: ${entry.workflowFile}`
+    );
     const configs = entry.cloudBuildReplacementConfig.split('&').map((c) => c.trim());
     for (const cfg of configs) {
       assert.ok(fs.existsSync(path.join(REPO_ROOT, cfg)), `Replacement Cloud Build config must exist: ${cfg}`);

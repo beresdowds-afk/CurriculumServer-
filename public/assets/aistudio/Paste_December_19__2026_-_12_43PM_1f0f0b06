@@ -1,0 +1,1579 @@
+CURRICULUM SERVER — PLATFORM GOVERNANCE CONSOLIDATION AND PRODUCTION READINESS REMEDIATION
+
+Execution environment: Google AI Studio
+Repository: "beresdowds-afk/CurriculumServer-"
+Target branch: "main" (AI Studio commits directly to main)
+Project phase: Platform Governance Consolidation and Production Readiness Remediation
+Execution mode: Controlled implementation, validation and documentation
+Production infrastructure changes: PROHIBITED
+SCME commissioning: PROHIBITED UNTIL ALL ACCEPTANCE CRITERIA PASS
+GitHub Actions: MANDATORY COMPLETE RETIREMENT
+Authoritative implementation and execution platform: Google Cloud Build and approved Google Cloud services
+
+---
+
+1. YOUR MANDATE
+
+You are acting as the senior platform architect, backend security engineer, cloud infrastructure governance engineer and software reliability engineer responsible for consolidating the Curriculum Server platform.
+
+Your assignment is to inspect and remediate the existing repository so that its implementation complies with the established Curriculum Server architecture, security policies, database allocation decisions and deployment governance.
+
+This is an extension and correction of existing work, not a platform redesign.
+
+The seven most recent development commits have introduced important improvements. Preserve those improvements and strengthen them.
+
+Do not replace existing subsystems with alternative architectures merely because implementation is difficult.
+
+Your work must preserve the responsibilities and boundaries of:
+
+- PIAM — Platform Identity and Access Management.
+- CFIPRE — Curriculum Feature Integration and Provisioning Readiness Engine.
+- CFIPRE-AIL — AI-assisted feature integration and licensing.
+- Feature Provisioning Orchestrator — authoritative provisioning lifecycle manager.
+- CS-IIME — governed infrastructure execution and management.
+- SCME — Secrets and Cryptographic Management Engine.
+- SIRAT — school-instance registration, identity and activation verification.
+- Cloud Build — authoritative platform validation, build and deployment execution.
+- Supabase — the existing database platform for the applicable shared Curriculum Server subsystems.
+- Google Cloud SQL — the approved database infrastructure for SCME and separately governed standalone school-instance database provisioning.
+
+The implementation must strengthen the separation of responsibilities between these components.
+
+No component should acquire authority that belongs to another component.
+
+1.1 Mandatory GitHub Actions retirement
+
+GitHub remains the source-code repository and version-control platform.
+
+However, GitHub Actions must cease to have any operational implementation authority over Curriculum Server.
+
+Cloud Build must become the single authoritative platform for repository validation, application builds, artifact publication and deployment.
+
+All existing GitHub Actions responsibilities must be migrated to Cloud Build or, where Cloud Build is not the appropriate execution mechanism, to an explicitly approved Google Cloud service governed by the platform architecture.
+
+After migration and verification, all GitHub Actions workflows and competing GitHub Actions execution configurations must be retired from this repository.
+
+This is a compulsory deliverable, not an optional recommendation or a future phase.
+
+The final repository must not retain an active, disabled, dormant or manually executable GitHub Actions workflow that can independently perform Curriculum Server implementation, validation, testing, building, deployment, provisioning, infrastructure modification or other operational execution.
+
+No dual-authority arrangement is permitted.
+
+2. NON-NEGOTIABLE EXECUTION RULES
+
+AI Studio commits directly to "main" and cannot create branches or pull requests.
+
+Therefore:
+
+1. Inspect the current repository state before modifying anything.
+2. Identify the current commit SHA and inspect the changes introduced by the seven preceding commits.
+3. Preserve all existing useful implementation.
+4. Never reset, force-push, rewrite history or discard previous commits.
+5. Never overwrite unrelated user changes.
+6. Make minimal, targeted modifications.
+7. Do not delete migrations or change the historical contents of migrations 001–087.
+8. Do not replace migration 088 with an alternative migration.
+9. Add new migrations only when strictly necessary.
+10. Never modify production data as part of this assignment.
+11. Do not execute production database migrations.
+12. Do not provision or modify live Cloud SQL instances.
+13. Do not modify live Cloud Run services.
+14. Do not create, delete or modify live Cloud Build triggers.
+15. Do not modify production IAM bindings.
+16. Do not create, rotate, expose or delete live production secrets.
+17. Do not enable production services or APIs.
+18. Do not deploy SCME or any other production service.
+19. Do not bypass existing approval mechanisms.
+20. Do not weaken existing security tests to obtain passing results.
+21. Do not leave GitHub Actions as a competing execution authority.
+22. Do not retain GitHub Actions workflows merely because they are currently useful; migrate their responsibilities first.
+23. Do not treat disabling a GitHub Actions workflow as completion of its retirement.
+24. Do not retain a dormant GitHub Actions workflow as a fallback implementation.
+25. Do not leave a GitHub Actions workflow capable of being manually dispatched to perform an operational task.
+26. Do not leave GitHub Actions deployment, infrastructure-provisioning or production credentials in repository configuration after their responsibilities have been migrated.
+27. Do not replace GitHub Actions with another competing deployment mechanism outside the approved Cloud Build architecture.
+
+You may implement repository-side configuration, Cloud Build YAML, scripts, IAM policy declarations, infrastructure specifications, integration tests, documentation and deployment safeguards.
+
+You must also migrate the complete operational responsibility of existing GitHub Actions workflows before removing them.
+
+However, implementation of infrastructure configuration does not authorize execution against live infrastructure.
+
+Where a live infrastructure action is necessary, prepare the implementation and a separate execution plan. Mark the action as pending human approval.
+
+If the repository does not contain sufficient evidence to establish a fact, report it as UNVERIFIED rather than assuming success.
+
+If you encounter a security-sensitive ambiguity, stop that specific implementation and document the issue instead of inventing an authorization mechanism.
+
+3. AUTHORITATIVE DATABASE ALLOCATION DECISION
+
+This is an important architectural decision and must be reflected consistently throughout the repository.
+
+3.1 SCME database
+
+SCME will have its own dedicated PostgreSQL database hosted on the existing Google Cloud SQL shared-core instance.
+
+This database:
+
+- Must be outside Supabase.
+- Must be dedicated to SCME.
+- Must be logically isolated from other databases on the Cloud SQL instance.
+- Must have its own database identity and restricted database user.
+- Must not share its database credentials with standalone school-instance provisioning.
+- Must not expose its database directly to school instances or school users.
+- Must support SCME's persistence, authorization, vault metadata, audit and cryptographic management requirements.
+- PostgreSQL 17 is the recommended database version, for consistency and compatibility with the central Supabase PostgreSQL database.
+
+Important distinction:
+
+A dedicated SCME database does not mean a new dedicated Cloud SQL instance.
+
+Use the existing shared-core Cloud SQL instance. Do not provision a separate Cloud SQL instance.
+
+3.2 Standalone school-instance databases
+
+Standalone school-instance database provisioning on Cloud SQL remains a separate infrastructure and database lifecycle.
+
+Its databases must not be confused with or allocated from SCME's dedicated database.
+
+The standalone provisioning process must have its own:
+
+- Database naming and ownership rules.
+- Provisioning identity.
+- Credentials and secret references.
+- Database allocation records.
+- Tenant isolation controls.
+- Migration lifecycle.
+- Backup and recovery policies.
+- Audit trail.
+
+No standalone school instance may receive access to the SCME database.
+
+3.3 SCME database connectivity
+
+Implement the SCME database integration using:
+
+- A dedicated SCME database name.
+- A dedicated SCME database user.
+- Restricted database permissions.
+- TLS-protected connectivity.
+- Google Secret Manager for production credential delivery.
+- Connection pooling appropriate to the shared-core instance capacity.
+- Explicit connection limits.
+- Separate migration and runtime database credentials where required.
+- Fail-closed connection and authorization behaviour.
+- Reuse existing SCME database naming, user and permission conventions where verified and appropriate.
+
+Do not reuse a standalone school database connection string for SCME.
+
+Do not introduce a Supabase fallback for SCME database connectivity.
+
+Do not put database passwords, private keys or cryptographic material in source code, Docker images, repository YAML or committed environment files.
+
+Where the actual Cloud SQL instance name, database name or connection configuration cannot be verified, use explicit deployment variables and mark the live value as pending verification. Do not invent resource identifiers.
+
+4. WORK PACKAGE 1 — VALIDATION BASELINE, POSTGRESQL 17 AND MIGRATION 088
+
+Objective: Establish a fully passing software validation baseline.
+
+4.1 Investigate existing failures
+
+Inspect the latest GitHub Actions and repository validation failures.
+
+Identify the exact failing:
+
+- Workflow.
+- Job.
+- Step.
+- Command.
+- Error.
+- Source file.
+- Test or integration dependency.
+
+Do not infer the cause from a failed status alone.
+
+Prioritize:
+
+- Main CI.
+- Curriculum Server validation.
+- Curriculum Flow validation.
+- Unified Backend validation.
+- PostgreSQL 17 integration.
+- TypeScript compilation.
+- ESLint.
+- Unit and integration tests.
+- Migration validation.
+- SCME persistence and outbox tests.
+
+Use historical GitHub Actions logs only as diagnostic evidence for understanding existing failures. Do not preserve GitHub Actions as the future execution platform.
+
+If logs are unavailable, state that limitation and identify the alternative reproducible Cloud Build validation procedure.
+
+4.2 PostgreSQL 17 alignment
+
+Preserve the existing PostgreSQL 17 upgrade.
+
+Verify:
+
+- Test containers use PostgreSQL 17.
+- Application drivers support the selected PostgreSQL version.
+- Migration scripts are compatible.
+- Database extensions are supported.
+- Migration execution does not use transaction-pooling connections.
+- Runtime and migration connections remain separate.
+- Database provisioning scripts enforce their intended database provider.
+- No PostgreSQL 16 assumptions remain in active production configuration.
+
+Do not alter historical migrations merely to simplify validation.
+
+4.3 Migration 088
+
+Inspect:
+
+"src/db/migrations/088_school_intelligence_layer.sql"
+
+Verify:
+
+- All four SIL tables.
+- Tenant identifiers and application-instance identifiers.
+- Composite uniqueness constraints.
+- Foreign-key relationships.
+- Forced Row-Level Security.
+- Tenant isolation policies.
+- Database grants and ownership.
+- Audit immutability.
+- Usage-ledger integrity.
+- Indexes.
+- Migration transaction safety.
+- Rollback and recovery implications.
+
+Verify that application queries and database policies enforce the same tenant boundaries.
+
+Migration 088 must not create a privileged path that allows school users to access another school's records.
+
+Do not execute migration 088 against production.
+
+4.4 Acceptance criteria
+
+WP1 is complete only when:
+
+- All required validation commands pass.
+- PostgreSQL 17 integration tests pass.
+- Migration 088 passes static and isolated integration validation.
+- No historical migration is modified.
+- No existing test has been weakened.
+- A reproducible validation report identifies the exact commit SHA.
+- The validation procedure runs through Cloud Build or an approved Google Cloud execution mechanism, not GitHub Actions.
+
+If any check fails, WP1 remains incomplete.
+
+5. WORK PACKAGE 2 — SIL SECURITY, PIAM, RLS AND ENTITLEMENTS
+
+Objective: Make School Intelligence Layer security compliant with the platform's authoritative identity and authorization policies.
+
+Preserve the existing SIL implementation.
+
+Do not redesign it.
+
+5.1 Remove role-derived authorization
+
+Inspect:
+
+- "server/sil/routes.ts"
+- "server/sil/silService.ts"
+- "server/sil/silRepository.ts"
+- Associated authentication middleware.
+- PIAM authorization services.
+- Shared verified-principal types.
+
+Remove any mechanism that manufactures permissions from a role name.
+
+In particular, review:
+
+"deriveDefaultPermissionsForRole()"
+
+A role must not independently become proof of a permission.
+
+The authoritative PIAM integration must determine whether a caller has the required permission.
+
+Requirements:
+
+- Use verified authentication context.
+- Obtain explicit authorization grants.
+- Enforce permission checks on sensitive operations.
+- Fail closed when authorization data is missing.
+- Preserve tenant and application-instance binding.
+- Prevent client-supplied roles and permissions from being trusted.
+
+Do not create a second independent permission-management system inside SIL.
+
+5.2 Remove synthetic privileged identities
+
+Investigate:
+
+"SYSTEM_CONTROL_PLANE_PRINCIPAL"
+
+Remove its use as a default authorization fallback for ordinary SIL repository operations.
+
+Do not use:
+
+- Hardcoded super-admin identities.
+- Synthetic school administrators.
+- Fabricated valid principals.
+- Type assertions that bypass principal validation.
+- Implicit control-plane transactions for school requests.
+
+School operations must require an independently verified tenant principal.
+
+Use tenant-scoped transactions for ordinary school operations.
+
+Control-plane operations must require explicit authorization and a properly established internal service identity.
+
+Missing principals must cause rejection.
+
+5.3 Enforce tenant isolation
+
+Review every SIL repository method.
+
+Ensure that:
+
+- Every school-facing read is tenant-scoped.
+- Every school-facing write is tenant-scoped.
+- Every update is bound to the authorized application instance.
+- Every audit record retains tenant ownership.
+- Every readiness assessment is bound to the correct school and instance.
+- Every usage-ledger entry has verified tenant ownership.
+- Parent and ward access is independently authorized.
+- School administrators cannot access another school's intelligence configuration.
+- Cross-tenant access is rejected at the database boundary.
+
+Add tests that deliberately attempt cross-tenant access.
+
+Tests must prove that database isolation remains effective even when an application query accidentally omits a tenant filter.
+
+5.4 Correct SIL commercial entitlements
+
+Inspect:
+
+"provisionSchoolSil()"
+
+Correct any default that automatically activates an entitlement without authoritative commercial verification.
+
+In particular, inspect defaults involving:
+
+- "entitlementStatus"
+- "entitlementValid"
+- Usage quotas.
+- Feature activation.
+- Model access.
+
+SIL must obtain authoritative entitlement information from the appropriate commercial entitlement authority.
+
+Requirements:
+
+1. Verify the school subscription or included entitlement.
+2. Verify that the relevant capability is included.
+3. Apply the correct quota.
+4. Verify the applicable commercial status.
+5. Record the entitlement source.
+6. Record the decision in the audit ledger.
+7. Refuse activation when verification fails.
+
+A school administrator must not be able to create an active commercial entitlement by submitting a provisioning request.
+
+Preserve the existing draft-price protection in CFIPRE-AIL.
+
+Unpublished commercial prices must never become authoritative customer prices.
+
+5.5 SIL readiness
+
+Preserve the existing readiness verifier and its mandatory checks.
+
+Ensure that:
+
+- Readiness cannot be self-certified by a school user.
+- CFIPRE remains the authoritative readiness authority.
+- Failed readiness prevents activation.
+- Warnings and failures are separately recorded.
+- Readiness assessments are auditable.
+- Changes to critical configuration require re-verification.
+
+5.6 Acceptance criteria
+
+WP2 is complete only when:
+
+- Role-derived permission grants have been removed.
+- Synthetic super-admin fallback has been removed from ordinary school operations.
+- PIAM authorization is independently enforced.
+- Tenant isolation tests pass.
+- Cross-tenant attacks are rejected.
+- Parent/ward authorization tests pass.
+- Commercial entitlement tests pass.
+- SIL cannot activate without verified readiness and entitlement.
+- Audit records demonstrate the authorization decisions.
+
+6. WORK PACKAGE 3 — CFIPRE, FEATURE PROVISIONING ORCHESTRATOR AND CS-IIME
+
+Objective: Make the Feature Provisioning Orchestrator the mandatory authoritative provisioning lifecycle manager.
+
+Preserve existing CFIPRE, CFIPRE-AIL, Orchestrator and CS-IIME responsibilities.
+
+Do not create a second provisioning engine.
+
+6.1 Authoritative provisioning lifecycle
+
+The intended lifecycle is:
+
+1. Customer submits requirements through CFIPRE-AIL.
+2. CFIPRE validates feature requirements, dependencies, readiness and commercial conditions.
+3. PIAM independently verifies the authorization.
+4. Required human approval is obtained.
+5. CFIPRE creates the authoritative provisioning contract.
+6. The Feature Provisioning Orchestrator accepts and records the provisioning request.
+7. CS-IIME coordinates authorized infrastructure execution.
+8. Cloud Build performs the approved build, deployment or infrastructure operation.
+9. SIRAT independently verifies registration, ownership and activation conditions.
+10. The platform records the completed provisioning lifecycle.
+
+Preserve the distinction between approval, authorization, execution and verification.
+
+6.2 Eliminate direct execution fallback
+
+Inspect:
+
+- "server.ts"
+- "server/cfipre/ail/cfipreAilService.ts"
+- "server/features/provisioningOrchestrator.ts"
+- Existing CFIPRE execution interfaces.
+- Existing provisioning persistence.
+- Existing outbox and event-delivery mechanisms.
+
+Correct the implementation so that an Orchestrator failure cannot silently cause execution through an alternative direct CFIPRE path.
+
+Specifically:
+
+- An Orchestrator submission failure must block execution.
+- Missing run IDs must block execution.
+- An invalid provisioning contract must block execution.
+- Failed authorization must block execution.
+- Missing approval must block execution.
+- Retryable failures must be recorded and retried safely.
+- Permanent failures must remain visible for remediation.
+
+Do not create duplicate provisioning runs on retry.
+
+Preserve idempotency keys and contract integrity.
+
+6.3 Correct service identity
+
+Remove synthetic provisioning principals.
+
+Do not manufacture a "school_admin" principal or mark a synthetic identity as valid.
+
+The Orchestrator must receive an authenticated and independently authorized request.
+
+Use the appropriate verified principal or internal service identity for each operation.
+
+The identity must be bound to:
+
+- Requesting actor.
+- Tenant.
+- School.
+- Application instance.
+- Provisioning contract.
+- Requested resources.
+- Authorization decision.
+
+Do not confuse the requesting user's identity with the service identity performing infrastructure operations.
+
+6.4 Enforce human approval policy
+
+The following operations must retain explicit human approval:
+
+- Creation of standalone school instances.
+- Provisioning of new GCP infrastructure.
+- Privileged infrastructure modifications.
+- Destructive or irreversible operations.
+- Changes to sensitive IAM permissions.
+- Production SCME commissioning.
+
+Routine shared-platform software deployments may follow their established automated validation and deployment approval rules.
+
+Implement explicit operation classifications in the provisioning contract and Orchestrator.
+
+Never infer approval from the fact that an operation was submitted by an authenticated administrator.
+
+6.5 CS-IIME authority
+
+CS-IIME must remain responsible for governed infrastructure execution.
+
+It must:
+
+- Validate the approved execution contract.
+- Verify the target resource.
+- Verify the permitted action.
+- Verify the execution identity.
+- Enforce least privilege.
+- Record execution evidence.
+- Reject operations outside the approved scope.
+
+Cloud Build must not become a mechanism for bypassing CS-IIME authorization.
+
+6.6 Commercial protection
+
+Preserve CFIPRE-AIL's draft-price protection.
+
+Verify:
+
+- Draft prices cannot be published through customer-facing APIs.
+- Only published commercial prices are authoritative.
+- Provisioning contracts contain verified commercial references.
+- Payment and subscription conditions are evaluated before activation.
+- Failed payment conditions cannot be bypassed.
+- Provisioning records retain the relevant commercial decision.
+
+6.7 Acceptance criteria
+
+WP3 is complete only when:
+
+- Orchestrator submission is mandatory.
+- No direct execution fallback remains.
+- Provisioning identities are independently verified.
+- Human approvals are enforced for the required operation classes.
+- Retries are idempotent.
+- CS-IIME authorization is enforced.
+- Commercial conditions are authoritative.
+- Provisioning lifecycle records are durable and auditable.
+
+7. WORK PACKAGE 4 — CLOUD BUILD, DATABASE ALLOCATION AND SCME READINESS
+
+Objective: Establish Cloud Build as the sole authoritative platform implementation, validation, build and deployment execution platform; prepare SCME for eventual production commissioning without executing that commissioning.
+
+7.1 Verify the four canonical Cloud Build application pipelines
+
+Inspect the four application deployment configurations:
+
+- "curriculum-server-deploy"
+- "curriculum-flow-deploy"
+- "unified-backend-deploy"
+- "curriculum-scme-deploy"
+
+Inspect the associated Cloud Build YAML, deployment helpers, trigger definitions, runtime identity declarations and authoritative deployment catalogue.
+
+Verify that each pipeline:
+
+1. Uses the canonical GCP project.
+2. Uses the approved region.
+3. Uses the "curriculum-registry" Artifact Registry repository.
+4. Uses the correct service name.
+5. Uses the correct Dockerfile.
+6. Uses the correct runtime service account.
+7. Uses the approved deployment service account.
+8. Performs reproducible dependency installation with "npm ci".
+9. Runs type checking.
+10. Runs ESLint.
+11. Runs the required security and shell-governance checks.
+12. Builds an immutable artifact.
+13. Verifies the full Git commit SHA.
+14. Deploys using an immutable image digest.
+15. Rejects mutable "latest" references.
+16. Preserves existing Cloud Run environment variables.
+17. Preserves existing Secret Manager bindings.
+18. Preserves the intended runtime service account.
+19. Verifies that unrelated services are not modified.
+20. Produces an auditable deployment report.
+
+Maintain fail-closed execution defaults.
+
+A validation or build pipeline must not deploy production simply because it completed successfully.
+
+Deployment must require the correct trigger context and explicit execution authorization.
+
+SCME must have additional commissioning safeguards.
+
+7.2 Trigger reconciliation
+
+Inspect all repository trigger declarations and compare them against the expected canonical trigger inventory.
+
+The canonical routine application triggers are:
+
+- "curriculum-server-deploy"
+- "curriculum-flow-deploy"
+- "unified-backend-deploy"
+- "curriculum-scme-deploy"
+
+Inspect the privileged and controlled infrastructure triggers separately.
+
+Requirements:
+
+- No duplicate trigger definitions.
+- No competing legacy trigger that can independently deploy the same service.
+- Correct repository and branch filters.
+- Correct build configuration.
+- Correct service identity.
+- Correct approval classification.
+- No accidental production deployment from validation events.
+- No duplicate execution for a single commit.
+- No obsolete trigger represented as active in the documentation.
+
+Do not execute live trigger deletion or creation.
+
+Produce a proposed reconciliation manifest that identifies:
+
+- Canonical trigger.
+- Existing trigger.
+- Trigger identifier, if verified.
+- Configuration differences.
+- Duplicate or obsolete status.
+- Required action.
+- Approval requirement.
+
+A trigger is not verified merely because its YAML declaration exists.
+
+7.3 Runtime service accounts and minimum IAM permissions
+
+Inspect the runtime identity configuration for:
+
+- "curriculum-server"
+- "curriculum-flow"
+- "unified-backend"
+- "curriculum-scme"
+
+Verify the intended identities:
+
+- "cs-frontend-runtime"
+- "cf-frontend-runtime"
+- "backend-runtime"
+- "scme-runtime"
+
+Inspect the deployment identity:
+
+"curriculum-ci-deployer"
+
+Inspect the validation identity:
+
+"scme-build-validator"
+
+For each identity, document:
+
+1. Purpose.
+2. Services it may invoke.
+3. Resources it may access.
+4. Required permissions.
+5. Current repository-side IAM declarations.
+6. Live IAM verification status.
+7. Whether any permission is excessive.
+8. Whether any permission is missing.
+9. Required remediation.
+
+Apply least-privilege principles.
+
+Do not grant project-wide Editor, Owner or broad administrative roles as a shortcut.
+
+Prefer resource-level bindings and narrowly scoped permissions.
+
+SCME must not inherit broad access to unrelated school resources.
+
+School runtime identities must not receive access to SCME database credentials, master vault keys or another school's secrets.
+
+The backend must invoke SCME through authenticated service-to-service authorization.
+
+7.4 Cloud Build validation and deployment evidence
+
+Establish a clear evidence process.
+
+For each commit, capture:
+
+- Commit SHA.
+- Source repository.
+- Build configuration.
+- Validation result.
+- Test result.
+- Artifact location.
+- Artifact digest.
+- Deployment authorization.
+- Deployment result.
+- Target service.
+- Runtime service account.
+- Configuration preservation verification.
+- Audit record.
+
+Validation evidence and deployment evidence must remain separate.
+
+A passing validation record does not prove production deployment.
+
+A successful deployment does not prove functional readiness.
+
+Deployment records must be linked to the exact artifact digest and commit SHA.
+
+Create or improve automated verification tests for these requirements.
+
+7.5 COMPLETE MIGRATION AND COMPULSORY RETIREMENT OF GITHUB ACTIONS
+
+This section is mandatory and has no optional or indefinite deferral path.
+
+GitHub must remain the source-code repository and version-control system. GitHub Actions must not remain an execution platform for Curriculum Server.
+
+Cloud Build and approved Google Cloud services must assume every operational responsibility currently performed by GitHub Actions.
+
+7.5.1 Inventory every GitHub Actions responsibility
+
+Inspect the entire repository, not only the most recently modified workflow files.
+
+Search for:
+
+- ".github/workflows/"
+- Reusable workflows.
+- Composite actions.
+- Workflow dispatch configurations.
+- Scheduled workflows.
+- Push and pull-request workflow triggers.
+- Release workflows.
+- Deployment workflows.
+- Infrastructure-provisioning workflows.
+- Database validation and migration workflows.
+- Security scanning workflows.
+- Dependency and supply-chain checks.
+- Code-quality and lint workflows.
+- Test orchestration.
+- Artifact building and publication.
+- Container image publishing.
+- Secret and environment references.
+- GitHub Actions-specific deployment scripts.
+- GitHub-hosted runner assumptions.
+- GitHub Actions-specific IAM or workload identity configuration.
+- Repository settings or configuration that enables GitHub Actions execution.
+- Any other automation that performs operational work for this repository.
+
+Do not assume that every GitHub Actions responsibility is represented by a file directly under ".github/workflows/".
+
+Trace reusable workflow references and scripts called by workflows.
+
+Identify indirect execution paths and dependencies.
+
+Produce a complete inventory of every workflow and its responsibilities.
+
+7.5.2 Classify all existing workflows
+
+Classify each discovered workflow and automation as one or more of:
+
+- Source validation.
+- TypeScript compilation.
+- ESLint.
+- Unit testing.
+- Integration testing.
+- PostgreSQL testing.
+- Security scanning.
+- Dependency and supply-chain validation.
+- Migration validation.
+- Container building.
+- Artifact publication.
+- Application deployment.
+- Infrastructure provisioning.
+- Database provisioning or migration.
+- Release management.
+- Scheduled maintenance.
+- Documentation validation.
+- Repository administration.
+- Other operational automation.
+- Obsolete or redundant.
+
+Record:
+
+- Workflow filename.
+- Trigger conditions.
+- Jobs.
+- Steps.
+- Called scripts.
+- Required secrets.
+- Required identities.
+- Permissions.
+- Outputs and artifacts.
+- Operational responsibility.
+- Existing failure history.
+- Proposed replacement.
+- Migration status.
+
+Nothing may be excluded merely because it appears unimportant or has not run recently.
+
+7.5.3 Migrate every operational responsibility
+
+For each GitHub Actions workflow, implement a corresponding authoritative replacement.
+
+Use Cloud Build for:
+
+- Repository validation.
+- TypeScript compilation.
+- Linting.
+- Unit and integration testing.
+- PostgreSQL integration testing.
+- Migration validation.
+- Security and governance checks.
+- Container builds.
+- Artifact publication.
+- Application deployment.
+- Release validation.
+- Build-related scheduled tasks where appropriate.
+
+Use approved Google Cloud services where Cloud Build is not the correct mechanism, for example:
+
+- Cloud Scheduler for scheduled execution.
+- Cloud Run Jobs for appropriate recurring or batch workloads.
+- Cloud Run services for event-driven operational endpoints.
+- Eventarc or approved Google Cloud event mechanisms where event routing is required.
+
+Any such service must remain within the established platform architecture and security governance.
+
+Do not introduce a second deployment platform.
+
+Do not introduce another CI/CD provider.
+
+Do not create a replacement GitHub Actions system under a different name.
+
+Do not migrate an operational responsibility to an unmanaged script that requires manual execution without an approved operational owner.
+
+Every migrated responsibility must have:
+
+1. An identified replacement.
+2. A defined trigger or schedule.
+3. A verified execution identity.
+4. Appropriate least-privilege permissions.
+5. Required secret references.
+6. Failure handling.
+7. Retry and idempotency behaviour where applicable.
+8. Logging and audit evidence.
+9. Documentation.
+10. Automated validation proving the replacement works.
+
+If a workflow has no valid operational purpose, classify it as obsolete and retire it rather than creating an unnecessary replacement.
+
+7.5.4 Establish Cloud Build as the only CI/CD authority
+
+After migration:
+
+- Cloud Build must own all authoritative Curriculum Server validation.
+- Cloud Build must own all application build and artifact publication.
+- Cloud Build must own all application deployment execution.
+- Approved Google Cloud services must own any migrated non-build scheduled or event-driven operations.
+- CS-IIME must continue to authorize governed infrastructure execution.
+- The Feature Provisioning Orchestrator must continue to authorize and manage provisioning lifecycles.
+- Human approval requirements must remain intact.
+
+No GitHub Actions workflow may independently execute any of these operations.
+
+No application may be deployed through GitHub Actions.
+
+No production artifact may be published through GitHub Actions.
+
+No database or infrastructure operation may be initiated through GitHub Actions.
+
+No competing GitHub Actions validation result may be represented as the authoritative platform validation result.
+
+7.5.5 Verify replacement parity before retirement
+
+For every migrated responsibility, verify that the replacement performs the required function.
+
+Use reproducible tests and available Cloud Build evidence.
+
+At minimum, verify:
+
+- All required validation stages execute.
+- All required test suites execute.
+- PostgreSQL 17 integration validation executes.
+- Security and governance checks execute.
+- Container builds use the correct source commit.
+- Artifact publication uses the approved repository.
+- Application deployment uses the approved identity and immutable digest.
+- Failure conditions stop execution.
+- Required approvals are enforced.
+- Logs and execution records are retained.
+- Scheduled tasks have their replacement schedules.
+- No operational responsibility has been silently lost.
+
+Where live execution cannot be performed because it would mutate production infrastructure, validate the repository-side implementation and clearly identify the required human-approved live verification.
+
+Do not claim that a live replacement has been verified when only its configuration has been inspected.
+
+7.5.6 Compulsory retirement
+
+Once the replacement implementation and required non-production validation have been completed, retire GitHub Actions from the repository.
+
+This retirement is compulsory.
+
+Perform the following repository-side actions:
+
+1. Remove all retired GitHub Actions workflow files from ".github/workflows/".
+2. Remove obsolete reusable workflow definitions.
+3. Remove obsolete composite actions that exist solely to support retired workflows.
+4. Remove GitHub Actions-specific deployment and provisioning scripts where no other approved component uses them.
+5. Remove obsolete workflow-specific permissions and configuration.
+6. Remove obsolete GitHub Actions environment and secret references from repository documentation and configuration.
+7. Remove or update obsolete GitHub Actions status badges and workflow instructions.
+8. Update repository governance checks to reject the reintroduction of GitHub Actions execution workflows.
+9. Update the authoritative deployment catalogue to identify Cloud Build as the sole CI/CD authority.
+10. Preserve useful historical diagnostic information in documentation where needed, without retaining executable workflows.
+
+Do not delete the GitHub repository.
+
+Do not remove source-code history.
+
+Do not remove GitHub as the source repository.
+
+The retirement applies to GitHub Actions as an execution and automation platform.
+
+If repository or account-level settings must be changed to prevent GitHub Actions from being re-enabled, document the exact required setting and mark any action requiring external authorization as pending. Do not falsely claim that an account-level setting has been changed.
+
+7.5.7 Prevent reintroduction
+
+Create automated repository governance checks that fail when:
+
+- An executable GitHub Actions workflow is added.
+- A GitHub Actions deployment workflow is reintroduced.
+- A GitHub Actions infrastructure-provisioning workflow is reintroduced.
+- A GitHub Actions workflow references a deployment credential.
+- A GitHub Actions workflow attempts to publish production artifacts.
+- A GitHub Actions workflow attempts to execute production database or infrastructure operations.
+- A new competing CI/CD configuration is introduced outside the approved Cloud Build architecture.
+
+The governance check itself must execute through Cloud Build.
+
+It must not depend on GitHub Actions.
+
+The check must clearly distinguish harmless historical documentation from executable workflow configuration.
+
+7.5.8 Final GitHub Actions retirement verification
+
+Before declaring this work complete, inspect the final repository state.
+
+The final report must confirm:
+
+- Every discovered GitHub Actions responsibility has been migrated or formally classified as obsolete.
+- Every migrated responsibility has a documented replacement.
+- Required replacement tests pass.
+- No executable workflow remains in ".github/workflows/".
+- No reusable GitHub Actions workflow remains operational.
+- No GitHub Actions deployment or provisioning mechanism remains.
+- No GitHub Actions-specific production credential remains in active repository configuration.
+- No competing GitHub Actions implementation authority remains.
+- Repository governance tests prevent reintroduction.
+- Cloud Build is documented and tested as the authoritative CI/CD system.
+
+Do not declare GitHub Actions retired if any executable workflow remains.
+
+Do not retain dormant workflows as a fallback.
+
+Do not make complete retirement conditional on an indefinite soak period.
+
+The required replacement validation must be performed before retirement, but once replacement parity is established, retirement must be completed within this assignment.
+
+Any live account-level setting that cannot be changed within the permitted scope must be explicitly reported as an external administrative action. It does not justify retaining executable GitHub Actions workflows in the repository.
+
+7.6 Acceptance criteria
+
+WP4 is complete only when:
+
+- The four canonical Cloud Build pipelines have been inspected and validated.
+- Trigger reconciliation has been documented.
+- Runtime identities and deployment identities have been reviewed.
+- Least-privilege declarations have been reviewed.
+- Immutable artifact and deployment evidence requirements are implemented.
+- Every GitHub Actions responsibility has been migrated or classified as obsolete.
+- Every migrated responsibility has a tested replacement.
+- All executable GitHub Actions workflows have been removed from the repository.
+- GitHub Actions-specific operational configuration has been retired.
+- Repository governance prevents GitHub Actions workflow reintroduction.
+- Cloud Build is the sole authoritative CI/CD platform.
+- No live infrastructure mutation has been performed without authorization.
+
+8. SCME PRODUCTION PREREQUISITES
+
+SCME must remain uncommissioned until every prerequisite below has been configured, tested and independently verified.
+
+8.1 Dedicated Cloud SQL database
+
+Implement the repository-side configuration for the dedicated SCME database on the existing Cloud SQL shared-core instance.
+
+Verify:
+
+- Database allocation is distinct from standalone school-instance provisioning.
+- Database ownership is correct.
+- Runtime identity is restricted.
+- Migration identity is separated where required.
+- Connection limits are appropriate.
+- TLS is enforced.
+- Database credentials are delivered through Secret Manager.
+- No Supabase fallback exists.
+- No school runtime identity can access the database.
+- Database connectivity is internal and restricted.
+
+Do not create the database or alter the live Cloud SQL instance.
+
+Prepare a separately approved execution plan for its eventual creation and verification.
+
+8.2 Required production secrets
+
+Inspect the SCME source code and identify the exact required secret names.
+
+At minimum, reconcile the following established secret references:
+
+- "curriculum-postgres-runtime-url"
+- "curriculum-scme-storage-vault-keys"
+- "curriculum-scme-storage-vault-active-key-id"
+- "curriculum-control-plane-secret"
+
+Also verify the required environment variable:
+
+"CONTROL_PLANE_SECRET"
+
+Do not confuse environment-variable names with Secret Manager resource names.
+
+For every secret, document:
+
+- Purpose.
+- Owning service.
+- Required runtime identity.
+- Required Secret Manager permissions.
+- Version requirements.
+- Rotation requirements.
+- Whether the secret currently exists.
+- Whether its value has been verified.
+- Whether the service can retrieve it.
+
+Never invent secret values.
+
+Never generate production cryptographic keys as a substitute for an approved key-generation and custody procedure.
+
+Never print secret values in logs or reports.
+
+8.3 Backend-to-SCME OIDC
+
+Implement and test the service-to-service authentication design.
+
+Requirements:
+
+- "backend-runtime" must authenticate to SCME using Google-issued identity tokens.
+- SCME must validate token signature, issuer, audience and expiry.
+- SCME must verify the caller's permitted service identity.
+- Requests must be bound to the authorized tenant and resource.
+- User authorization must remain distinct from service authentication.
+- PIAM authorization must be enforced for the requested secret operation.
+- Unauthorized callers must be rejected.
+- No shared static bearer token may replace OIDC.
+- No public unauthenticated SCME endpoint may permit secret operations.
+
+Verify that the SCME Cloud Run service is internal-only and has the correct invocation policy.
+
+8.4 Secret Manager integration
+
+Implement the SCME production Secret Manager adapter.
+
+Verify:
+
+- Correct project and resource references.
+- Minimum required IAM permissions.
+- Versioned secret access.
+- Error handling.
+- Rotation behaviour.
+- Audit logging.
+- Fail-closed behaviour.
+- No accidental secret exposure.
+- No direct school-instance access.
+
+8.5 KMS integration
+
+Preserve the established SCME KMS architecture.
+
+Verify:
+
+- Correct key ring and cryptographic key references.
+- Appropriate service identity permissions.
+- Encryption and decryption boundaries.
+- Key rotation procedures.
+- Key version management.
+- Access auditing.
+- Separation between vault metadata and master cryptographic material.
+- Recovery and continuity procedures.
+
+No school instance may access the SCME master vault keys directly.
+
+All authorized secret operations must pass through SCME.
+
+8.6 SCME tenant isolation
+
+Add or strengthen tests covering:
+
+- Cross-tenant secret access.
+- Cross-school secret access.
+- Unauthorized vault access.
+- Forged tenant identifiers.
+- Forged application-instance identifiers.
+- Unauthorized service identities.
+- Unauthorized key operations.
+- Expired OIDC tokens.
+- Invalid token audiences.
+- Missing PIAM grants.
+- Secret enumeration.
+- Audit-record integrity.
+
+Every test must demonstrate fail-closed behaviour.
+
+8.7 SCME deployment gate
+
+Create a formal production commissioning checklist.
+
+SCME production deployment must be blocked unless all of the following have been independently verified:
+
+1. Dedicated Cloud SQL database exists and is correctly isolated.
+2. Database connectivity works.
+3. Required production secrets exist.
+4. Secret Manager access is correctly configured.
+5. Backend-to-SCME OIDC succeeds.
+6. KMS integration works.
+7. PIAM authorization works.
+8. Tenant isolation tests pass.
+9. Audit logging works.
+10. Runtime IAM is least-privilege.
+11. Cloud Run internal-only configuration is verified.
+12. PostgreSQL 17 integration tests pass.
+13. Immutable artifact digest is available.
+14. Cloud Build validation passes.
+15. Human commissioning approval is recorded.
+
+A missing or unverified requirement must keep SCME deployment blocked.
+
+Do not bypass this gate to obtain a successful build or deployment.
+
+9. AUTHORITATIVE ARCHITECTURE DOCUMENTATION
+
+Update the repository's existing authoritative documentation rather than creating competing documentation systems.
+
+At minimum, review and update:
+
+- "docs/infrastructure/AUTHORITATIVE_DEPLOYMENT_CATALOGUE.md"
+- Existing Cloud Build architecture documentation.
+- Existing runtime identity and IAM documentation.
+- Database provisioning documentation.
+- SCME architecture documentation.
+- SIL architecture documentation.
+- CFIPRE and Orchestrator documentation.
+- Infrastructure execution and approval documentation.
+- CI/CD governance documentation.
+- GitHub Actions retirement and migration documentation.
+
+9.1 Deployment catalogue
+
+Update the deployment catalogue to the current repository commit.
+
+For every service, document:
+
+- Service name.
+- Source directory.
+- Dockerfile.
+- Artifact Registry destination.
+- Canonical trigger.
+- Runtime service account.
+- Deployment service account.
+- Validation configuration.
+- Database dependency.
+- Secret dependencies.
+- Network exposure.
+- Deployment approval classification.
+- Production readiness status.
+
+Clearly distinguish:
+
+Repository declaration: What the code and configuration intend to implement.
+
+Live verification: What has actually been observed in the GCP environment.
+
+Unverified: What cannot yet be independently established.
+
+Never copy an old live-state snapshot and represent it as current evidence.
+
+9.2 SIL security architecture
+
+Document:
+
+- PIAM authentication and authorization.
+- Verified tenant principals.
+- School/application-instance binding.
+- Forced RLS.
+- Tenant-scoped transactions.
+- Commercial entitlement verification.
+- CFIPRE readiness verification.
+- Audit and usage records.
+- Gemini/Vertex AI gateway access.
+- Prohibition against exposing central AI credentials to schools.
+
+9.3 Authoritative provisioning lifecycle
+
+Document the responsibilities and interfaces of:
+
+- CFIPRE-AIL.
+- CFIPRE.
+- PIAM.
+- Feature Provisioning Orchestrator.
+- CS-IIME.
+- Cloud Build.
+- SIRAT.
+
+Show the distinction between:
+
+- Customer request.
+- Readiness.
+- Authorization.
+- Human approval.
+- Provisioning contract.
+- Orchestration.
+- Infrastructure execution.
+- Verification.
+- Activation.
+
+Document retry behaviour, idempotency, failure states and audit records.
+
+9.4 Database ownership and allocation
+
+Document the revised database architecture.
+
+The documentation must clearly distinguish:
+
+SCME database
+
+- Dedicated PostgreSQL database.
+- Existing Cloud SQL shared-core instance.
+- Outside Supabase.
+- Separate credentials and ownership.
+- Not shared with school-instance provisioning.
+
+Standalone school-instance databases
+
+- Separately provisioned.
+- Independently owned and governed.
+- Separate credentials and allocation records.
+- No access to SCME's database.
+
+Ensure that Cloud SQL database provisioning scripts cannot accidentally allocate the same database to both purposes.
+
+9.5 CI/CD authority and GitHub Actions retirement
+
+Document the final execution architecture.
+
+It must clearly establish:
+
+- GitHub is retained for source-code hosting and version history.
+- Cloud Build is the sole authoritative CI/CD platform.
+- Cloud Build owns validation, builds, artifact publication and application deployment.
+- Approved Google Cloud services own any migrated scheduled or event-driven operational tasks.
+- CS-IIME governs infrastructure execution.
+- The Feature Provisioning Orchestrator governs provisioning lifecycles.
+- Human approvals remain mandatory for controlled operations.
+- GitHub Actions has been retired as an execution platform.
+
+Include a migration register mapping every former GitHub Actions workflow to its replacement or documented obsolete status.
+
+The register must identify evidence of replacement validation and final retirement.
+
+Do not document GitHub Actions as an alternative, backup or secondary CI/CD platform.
+
+10. REQUIRED TESTING AND EVIDENCE
+
+Create or update automated tests to protect every critical policy.
+
+At minimum:
+
+Test category| Required evidence
+TypeScript| Complete typecheck passes
+ESLint| Complete lint passes
+Unit tests| Relevant suites pass
+PostgreSQL 17| Integration tests pass
+Migration 088| Schema and RLS checks pass
+PIAM| Explicit authorization enforced
+SIL| Cross-tenant isolation passes
+SIL entitlement| Unauthorized activation rejected
+Orchestrator| No direct execution fallback
+Approval| Required human approval enforced
+CS-IIME| Unauthorized execution rejected
+Cloud Build| Four canonical pipelines validated
+IAM| Least-privilege declarations verified
+SCME| OIDC and authorization tests pass
+Secret Manager| Adapter and access tests pass
+KMS| Cryptographic integration tests pass
+Deployment| Immutable digest and preservation checks pass
+GitHub Actions inventory| All workflows and indirect references classified
+GitHub Actions migration| Every operational responsibility has a replacement or obsolete classification
+GitHub Actions retirement| No executable workflow remains
+CI/CD governance| Reintroduction of GitHub Actions execution is rejected
+Documentation| Architecture declarations consistent
+
+Tests that require actual GCP credentials must be clearly classified as live integration tests.
+
+Do not report a mocked test as proof of production integration.
+
+Do not report repository-side configuration as proof of live Cloud Build trigger creation or live deployment.
+
+11. IMPLEMENTATION SEQUENCE
+
+Execute the work in the following order:
+
+Phase 0 — Repository inspection
+
+- Identify current commit.
+- Inspect existing implementation.
+- Identify existing changes.
+- Establish validation baseline.
+- Inventory every GitHub Actions workflow and indirect automation reference.
+- Record blockers.
+
+Phase 1 — WP1
+
+- Resolve validation failures.
+- Verify PostgreSQL 17.
+- Verify migration 088.
+- Establish Cloud Build-based validation.
+
+Phase 2 — WP2
+
+- Correct SIL authentication.
+- Correct PIAM authorization.
+- Enforce tenant RLS.
+- Correct entitlement handling.
+- Add security tests.
+
+Phase 3 — WP3
+
+- Correct Orchestrator identity.
+- Eliminate direct execution fallback.
+- Enforce human approvals.
+- Verify CS-IIME boundaries.
+
+Phase 4 — WP4: Cloud Build consolidation and GitHub Actions retirement
+
+- Verify four Cloud Build pipelines.
+- Inventory all GitHub Actions responsibilities.
+- Migrate every required responsibility.
+- Validate the replacements.
+- Prepare trigger reconciliation.
+- Verify runtime identity declarations.
+- Establish deployment evidence.
+- Remove all executable GitHub Actions workflows.
+- Remove obsolete GitHub Actions operational configuration.
+- Add governance checks preventing reintroduction.
+- Verify that Cloud Build is the sole CI/CD authority.
+
+Phase 5 — SCME readiness
+
+- Implement the dedicated Cloud SQL database configuration.
+- Implement Secret Manager integration.
+- Implement backend-to-SCME OIDC.
+- Implement KMS integration.
+- Add tenant-isolation tests.
+- Establish the commissioning gate.
+
+Phase 6 — Documentation and final verification
+
+- Update deployment catalogue.
+- Update database allocation documentation.
+- Update SIL architecture.
+- Update provisioning lifecycle.
+- Update IAM and SCME documentation.
+- Document GitHub Actions retirement.
+- Verify that no competing CI/CD workflow remains.
+- Produce the final implementation and evidence report.
+
+Do not skip ahead to production deployment.
+
+Do not leave GitHub Actions retirement as a future task.
+
+12. DIRECT-TO-MAIN CHANGE CONTROL
+
+Because you commit directly to "main", use a controlled implementation sequence.
+
+Before each work package:
+
+1. Inspect the current HEAD.
+2. Verify the working tree and existing changes.
+3. Identify the exact files to modify.
+4. Record the intended minimal changes.
+5. Avoid modifying unrelated files.
+
+After each work package:
+
+1. Review the complete diff.
+2. Run relevant tests.
+3. Run "git diff --check" or the equivalent.
+4. Verify no unrelated migrations or workflows changed.
+5. Verify no secrets were introduced.
+6. Verify that migrated operational responsibilities have replacement coverage.
+7. Verify that retired workflows cannot still execute.
+8. Commit only the intended implementation.
+9. Record the commit SHA.
+10. Record passing and failing tests.
+
+For GitHub Actions retirement, do not remove a workflow until its required replacement has been implemented and validated. However, do not leave the workflow active during migration where it could compete with Cloud Build. Restrict or neutralize its execution path through repository-side changes as early as safely possible.
+
+After replacement validation, remove the workflow completely.
+
+If AI Studio cannot establish a safe implementation boundary, stop rather than overwrite existing work.
+
+Never claim a task is complete simply because files have been edited.
+
+13. FINAL ACCEPTANCE REPORT
+
+At the end, produce a comprehensive report with these sections:
+
+A. Implementation summary
+
+What was actually changed, organized by work package.
+
+B. Preserved architecture
+
+Confirm that the following remain intact:
+
+- PostgreSQL 17 alignment.
+- Canonical database provisioning script.
+- Cloud Build deployment architecture.
+- SIL implementation and migration 088.
+- Curriculum Flow authentication and navigation improvements.
+- CFIPRE draft-price protection.
+- CFIPRE–Orchestrator integration.
+- PIAM, CS-IIME, SIRAT and CFIPRE responsibilities.
+
+C. Security remediation
+
+List the exact SIL, PIAM, tenant-isolation, entitlement and SCME security improvements.
+
+D. Cloud Build governance
+
+List the four canonical pipelines and report the validation status of each.
+
+E. Trigger reconciliation
+
+List canonical, duplicate, obsolete, missing and unverified triggers.
+
+Do not claim live reconciliation if only repository declarations were inspected.
+
+F. IAM verification
+
+List runtime and deployment identities, intended permissions, missing permissions and excessive permissions.
+
+Distinguish repository inspection from live GCP verification.
+
+G. GitHub Actions migration and retirement
+
+Provide a complete register of all discovered GitHub Actions workflows and operational responsibilities.
+
+For each one, report:
+
+- Original workflow.
+- Original responsibility.
+- Replacement Cloud Build pipeline or approved Google Cloud service.
+- Replacement implementation files.
+- Validation evidence.
+- Retirement status.
+
+Explicitly confirm whether:
+
+- All executable GitHub Actions workflows have been removed.
+- All reusable workflows have been retired.
+- All GitHub Actions deployment authority has been removed.
+- All GitHub Actions infrastructure-provisioning authority has been removed.
+- All GitHub Actions-specific operational credentials and configuration have been retired.
+- Repository governance prevents reintroduction.
+- Cloud Build is the sole authoritative CI/CD platform.
+
+If any GitHub Actions workflow remains executable, the retirement requirement has failed.
+
+Do not report partial retirement as complete.
+
+H. SCME readiness
+
+Report each prerequisite as:
+
+- VERIFIED.
+- IMPLEMENTED BUT NOT LIVE-VERIFIED.
+- NOT CONFIGURED.
+- BLOCKED.
+- PENDING HUMAN APPROVAL.
+
+Include the dedicated Cloud SQL database status, Secret Manager, OIDC, KMS and tenant-isolation results.
+
+I. Documentation changes
+
+List all updated authoritative documents.
+
+J. Validation evidence
+
+Provide exact commands, results and commit SHAs.
+
+K. Outstanding blockers
+
+Identify everything preventing production readiness.
+
+L. Live infrastructure actions requiring approval
+
+Provide a separate list of actions that must be performed by an authorized human or approved infrastructure execution process.
+
+M. Final production readiness assessment
+
+Choose one:
+
+- NOT READY.
+- SOFTWARE VALIDATION READY — INFRASTRUCTURE NOT VERIFIED.
+- SECURITY ACCEPTANCE READY — PRODUCTION COMMISSIONING PENDING.
+- PRODUCTION COMMISSIONING ELIGIBLE.
+
+The final status must reflect actual evidence, not implementation intentions.
+
+14. ABSOLUTE PROHIBITIONS
+
+Throughout this assignment:
+
+- Do not redesign the platform.
+- Do not remove existing useful functionality.
+- Do not create an alternative provisioning authority.
+- Do not bypass PIAM.
+- Do not bypass CS-IIME.
+- Do not bypass the Feature Provisioning Orchestrator.
+- Do not allow school instances direct access to SCME.
+- Do not allow direct school access to central secrets or cryptographic keys.
+- Do not use role names as substitutes for verified permissions.
+- Do not permit unverified commercial entitlements.
+- Do not allow draft prices to become published prices.
+- Do not deploy mutable image tags.
+- Do not grant excessive IAM permissions.
+- Do not deploy SCME before its acceptance criteria pass.
+- Do not perform live infrastructure mutations.
+- Do not perform production database migrations.
+- Do not claim live verification without evidence.
+- Do not retain GitHub Actions as a backup or alternative execution platform.
+- Do not leave executable GitHub Actions workflows in the repository.
+- Do not leave GitHub Actions deployment or infrastructure-provisioning authority in place.
+- Do not leave GitHub Actions-specific production credentials in active repository configuration.
+- Do not make GitHub Actions retirement optional or dependent on an indefinite soak period.
+- Do not claim GitHub Actions has been fully retired if executable workflows remain.
+- Do not remove GitHub as the source-code repository or rewrite source-code history.
+- Do not introduce another competing CI/CD provider.
+
+15. SUCCESS DEFINITION
+
+This assignment succeeds when the Curriculum Server repository has been consolidated into a coherent, testable and policy-compliant architecture.
+
+The expected result is:
+
+1. A passing PostgreSQL 17 validation baseline.
+2. Secure SIL implementation with PIAM-authorized access and enforced tenant isolation.
+3. A mandatory and authoritative Feature Provisioning Orchestrator.
+4. Correct CS-IIME infrastructure execution boundaries.
+5. Four properly governed Cloud Build application pipelines.
+6. A documented and verifiable runtime identity and IAM model.
+7. A dedicated SCME database configuration on the existing Cloud SQL shared-core instance, separate from standalone school-instance databases.
+8. Tested Secret Manager, OIDC and KMS integration implementations.
+9. A fail-closed SCME commissioning gate.
+10. Complete migration of every operational GitHub Actions responsibility to Cloud Build or an approved Google Cloud service.
+11. Complete removal and retirement of all executable GitHub Actions workflows and competing execution configurations.
+12. Repository governance that prevents GitHub Actions from being reintroduced as an operational authority.
+13. Cloud Build established as the sole authoritative CI/CD platform.
+14. Updated authoritative architecture documentation.
+15. Complete validation evidence and a transparent outstanding-blockers register.
+
+Final instruction: Strengthen the existing platform. Do not replace its architecture. Prioritize security, governance, reliability and verifiable implementation over adding new features. GitHub remains the source-code repository, but GitHub Actions must be completely retired as an execution platform. Cloud Build and approved Google Cloud services must assume all migrated operational responsibilities, with no competing implementation authority. Production infrastructure remains untouched throughout this assignment.

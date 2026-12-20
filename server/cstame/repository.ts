@@ -28,6 +28,23 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export type CsTameRegistryErrorCode =
+  | 'DATABASE_UNAVAILABLE'
+  | 'DATABASE_PERMISSION_ERROR'
+  | 'INVALID_ROUTING_CONFIGURATION';
+
+export class CsTameRegistryError extends Error {
+  constructor(
+    public readonly code: CsTameRegistryErrorCode,
+    message: string,
+    public readonly httpStatus: 500 | 503 = code === 'INVALID_ROUTING_CONFIGURATION' ? 500 : 503,
+    public readonly causeError?: unknown
+  ) {
+    super(message);
+    this.name = 'CsTameRegistryError';
+  }
+}
+
 export function createCsTameSystemPrincipal(): VerifiedTenantPrincipal {
   const now = Math.floor(Date.now() / 1000);
   return createVerifiedTenantPrincipal({
@@ -268,11 +285,20 @@ export class InMemoryCsTameStore implements CsTameRepository {
     return items.slice(0, Math.max(1, Math.min(500, filter?.limit ?? 200)));
   }
 
+  private simulatedLookupError: Error | null = null;
+
+  setSimulatedLookupError(err: Error | null): void {
+    this.simulatedLookupError = err;
+  }
+
   registerRouteEntry(entry: CsTameRouteRegistryEntry): void {
     this.routes.set(entry.hostname.trim().toLowerCase(), entry);
   }
 
   async lookupRouteByHostname(hostname: string): Promise<CsTameRouteRegistryEntry | null> {
+    if (this.simulatedLookupError) {
+      throw this.simulatedLookupError;
+    }
     return this.routes.get(hostname.trim().toLowerCase()) ?? null;
   }
 
@@ -287,6 +313,7 @@ export class InMemoryCsTameStore implements CsTameRepository {
     this.recommendations.length = 0;
     this.jobs.clear();
     this.routes.clear();
+    this.simulatedLookupError = null;
   }
 }
 
@@ -817,69 +844,150 @@ export class PostgresCsTameRepository implements CsTameRepository {
 
     try {
       return await withControlPlaneTransaction(this.pool, createCsTameSystemPrincipal(), async client => {
-        // 1. Authoritative CS-IIME verified tenant workload route registry
+        // 1. Authoritative CS-IIME verified tenant workload route registry reconciled with custom_domain_bindings
         const csiimeRes = await client.query(
-          `SELECT r.hostname, r.route_type, r.tenant_id, r.application_instance_id,
-                  r.target_service_name, r.target_service_url, r.verification_status,
-                  r.tls_status, r.active, p.infrastructure_architecture, t.status AS tenant_status
+          `SELECT r.hostname, r.route_type, r.tenant_id, r.school_id, r.application_instance_id,
+                  r.placement_id, r.target_project_id, r.target_service_name, r.target_service_url,
+                  r.verification_status, r.tls_status, r.active,
+                  p.infrastructure_architecture, p.status AS placement_status,
+                  p.tenant_id AS placement_tenant_id, p.application_instance_id AS placement_instance_id,
+                  t.status AS tenant_status,
+                  d.tenant_id AS binding_tenant_id, d.application_instance_id AS binding_instance_id,
+                  d.binding_status, d.ownership_verified, d.tls_status AS binding_tls_status
            FROM control_plane.cs_iime_tenant_workload_routes r
            JOIN control_plane.cs_iime_workload_placements p ON p.placement_id = r.placement_id
            JOIN production.tenants t ON t.id = r.tenant_id
+           LEFT JOIN production.custom_domain_bindings d
+             ON lower(d.domain_name) = lower(r.hostname)
+            AND d.binding_status <> 'released'
            WHERE lower(r.hostname) = $1
            LIMIT 1`,
           [clean]
         );
         if (csiimeRes.rows[0]) {
           const row = csiimeRes.rows[0];
+          // Detect cross-registry ownership or placement mismatch
+          if (
+            row.placement_tenant_id !== row.tenant_id ||
+            row.placement_instance_id !== row.application_instance_id ||
+            (row.binding_tenant_id && row.binding_tenant_id !== row.tenant_id) ||
+            (row.binding_instance_id && row.binding_instance_id !== row.application_instance_id)
+          ) {
+            throw new CsTameRegistryError(
+              'INVALID_ROUTING_CONFIGURATION',
+              `Authoritative route registry mismatch detected for hostname '${clean}' across CS-IIME placement and custom domain binding.`,
+              500
+            );
+          }
+          const bindingSuspended = String(row.binding_status || '').toLowerCase() === 'suspended';
+          const bindingActiveOrNotCustom =
+            row.route_type !== 'custom_school_domain' ||
+            !row.binding_status ||
+            String(row.binding_status).toLowerCase() === 'verified_active';
+          const placementActive = String(row.placement_status || 'active').toLowerCase() === 'active';
+
           return {
             hostname: clean,
             routeType: row.route_type === 'custom_school_domain' ? 'custom_domain' : 'tenant_subdomain',
             tenantId: row.tenant_id,
+            schoolId: row.school_id ?? null,
             applicationInstanceId: row.application_instance_id,
+            placementId: row.placement_id ?? null,
+            targetProjectId: row.target_project_id ?? null,
             deploymentModel: row.infrastructure_architecture || 'shared_multitenant',
             targetApplication: 'school_instance',
             targetServiceName: row.target_service_name,
             targetServiceUrl: row.target_service_url,
-            domainVerified: row.verification_status === 'verified',
-            tlsVerified: row.tls_status === 'verified',
-            instanceActive: Boolean(row.active),
-            tenantSuspended: String(row.tenant_status || '').toLowerCase() === 'suspended'
+            domainVerified: row.verification_status === 'verified' && bindingActiveOrNotCustom,
+            tlsVerified:
+              row.tls_status === 'verified' &&
+              (!row.binding_tls_status || String(row.binding_tls_status).toLowerCase() === 'active'),
+            instanceActive: Boolean(row.active) && placementActive,
+            tenantSuspended: String(row.tenant_status || '').toLowerCase() === 'suspended',
+            domainSuspended: bindingSuspended,
+            bindingStatus: row.binding_status ? String(row.binding_status) : null
           };
         }
 
-        // 2. Fallback to authoritative custom_domain_bindings (Migration 048)
+        // 2. Reconciled lookup from production.custom_domain_bindings joined with authoritative CS-IIME placement
         const domainRes = await client.query(
           `SELECT d.domain_name, d.tenant_id, d.application_instance_id,
                   d.ownership_verified, d.tls_status, d.binding_status,
-                  i.status AS instance_status, t.status AS tenant_status
+                  i.status AS instance_status,
+                  t.status AS tenant_status,
+                  p.placement_id, p.school_id, p.infrastructure_architecture,
+                  p.target_service_name, p.target_service_url, p.project_id AS target_project_id,
+                  p.status AS placement_status
            FROM production.custom_domain_bindings d
            JOIN production.application_instances i ON i.tenant_id = d.tenant_id AND i.id = d.application_instance_id
            JOIN production.tenants t ON t.id = d.tenant_id
+           LEFT JOIN control_plane.cs_iime_workload_placements p
+             ON p.tenant_id = d.tenant_id
+            AND p.application_instance_id = d.application_instance_id
+            AND p.status = 'active'
            WHERE lower(d.domain_name) = $1
+             AND d.binding_status <> 'released'
+           ORDER BY p.updated_at DESC NULLS LAST
            LIMIT 1`,
           [clean]
         );
         if (domainRes.rows[0]) {
           const row = domainRes.rows[0];
+          const deploymentModel = row.infrastructure_architecture || 'shared_multitenant';
+          const targetServiceName = row.target_service_name || (deploymentModel === 'shared_multitenant' ? 'curriculum-flow' : '');
+          const targetServiceUrl = row.target_service_url || (deploymentModel === 'shared_multitenant' ? 'https://curriculumflow.com.ng' : '');
+
+          if (!targetServiceName || !targetServiceUrl) {
+            throw new CsTameRegistryError(
+              'INVALID_ROUTING_CONFIGURATION',
+              `Custom domain '${clean}' has no authoritative workload placement target service configured for deployment model '${deploymentModel}'.`,
+              500
+            );
+          }
+
           return {
             hostname: clean,
             routeType: 'custom_domain',
             tenantId: row.tenant_id,
+            schoolId: row.school_id ?? null,
             applicationInstanceId: row.application_instance_id,
-            deploymentModel: 'shared_multitenant',
+            placementId: row.placement_id ?? null,
+            targetProjectId: row.target_project_id ?? null,
+            deploymentModel,
             targetApplication: 'school_instance',
-            targetServiceName: 'curriculum-flow',
-            targetServiceUrl: 'https://curriculumflow.com.ng',
+            targetServiceName,
+            targetServiceUrl,
             domainVerified: Boolean(row.ownership_verified) && row.binding_status === 'verified_active',
             tlsVerified: row.tls_status === 'active',
-            instanceActive: String(row.instance_status || '').toLowerCase() === 'active',
-            tenantSuspended: String(row.tenant_status || '').toLowerCase() === 'suspended'
+            instanceActive:
+              String(row.instance_status || '').toLowerCase() === 'active' &&
+              (!row.placement_status || String(row.placement_status).toLowerCase() === 'active'),
+            tenantSuspended: String(row.tenant_status || '').toLowerCase() === 'suspended',
+            domainSuspended: String(row.binding_status || '').toLowerCase() === 'suspended',
+            bindingStatus: row.binding_status ? String(row.binding_status) : null
           };
         }
         return null;
       });
-    } catch {
-      return null;
+    } catch (err: unknown) {
+      if (err instanceof CsTameRegistryError) {
+        throw err;
+      }
+      const pgErr = (err ?? {}) as { code?: string; message?: string };
+      if (pgErr.code === '42501') {
+        throw new CsTameRegistryError(
+          'DATABASE_PERMISSION_ERROR',
+          `Domain routing registry permission error while resolving '${clean}': ${pgErr.message || 'insufficient_privilege'}`,
+          503,
+          err
+        );
+      }
+      throw new CsTameRegistryError(
+        'DATABASE_UNAVAILABLE',
+        `Domain routing registry database error while resolving '${clean}': ${pgErr.message || 'database unavailable'}`,
+        503,
+        err
+      );
     }
   }
 

@@ -377,7 +377,7 @@ export interface GitHubWorkflowRetirementEntry {
   readonly githubVariablesToRetire: readonly string[];
   readonly githubEnvironmentsToRetire: readonly string[];
   readonly wifBindingRetired: boolean;
-  readonly retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION';
+  readonly retirementPhase: 'RETIRED_AND_DELETED';
 }
 
 export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirementEntry[] = Object.freeze([
@@ -392,7 +392,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: [],
     githubEnvironmentsToRetire: [],
     wifBindingRetired: false,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/deploy-curriculum-server.yml',
@@ -405,7 +405,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['ENABLE_GCP_DEPLOYMENTS'],
     githubEnvironmentsToRetire: ['production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/deploy-curriculum-flow.yml',
@@ -418,7 +418,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['ENABLE_GCP_DEPLOYMENTS'],
     githubEnvironmentsToRetire: ['production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/deploy-unified-backend.yml',
@@ -431,7 +431,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['ENABLE_GCP_DEPLOYMENTS'],
     githubEnvironmentsToRetire: ['production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/deploy-curriculum-scme.yml',
@@ -444,7 +444,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['ENABLE_GCP_DEPLOYMENTS'],
     githubEnvironmentsToRetire: ['production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/csiime-governed-execution.yml',
@@ -457,7 +457,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['CSIIME_API_BASE_URL'],
     githubEnvironmentsToRetire: ['csiime-privileged-staging', 'csiime-privileged-production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/piam-human-in-the-loop.yml',
@@ -470,7 +470,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: [],
     githubEnvironmentsToRetire: ['piam-review', 'provisioning-staging', 'provisioning-production'],
     wifBindingRetired: false,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   },
   {
     workflowFile: '.github/workflows/provision-postgresql-databases.yml',
@@ -483,7 +483,7 @@ export const GITHUB_ACTIONS_RETIREMENT_MATRIX: readonly GitHubWorkflowRetirement
     githubVariablesToRetire: ['ENABLE_GCP_DEPLOYMENTS'],
     githubEnvironmentsToRetire: ['provisioning-production'],
     wifBindingRetired: true,
-    retirementPhase: 'PHASE_1_DISABLE_AFTER_LIVE_VERIFICATION'
+    retirementPhase: 'RETIRED_AND_DELETED'
   }
 ]);
 

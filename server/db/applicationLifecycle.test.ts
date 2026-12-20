@@ -29,13 +29,37 @@ const base = {
 test('application configuration contract rejects unsupported templates and architectures', () => {
   assert.throws(() => buildApplicationInstanceConfiguration({ ...base, templateVersion: '99' }), /INVALID_APPLICATION_CONFIGURATION/);
   assert.throws(() => buildApplicationInstanceConfiguration({ ...base, templateId: 'nope' }), /INVALID_APPLICATION_CONFIGURATION/);
-  assert.throws(() => buildApplicationInstanceConfiguration({ ...base, deploymentArchitecture: 'dedicated_infrastructure' }), /INVALID_APPLICATION_CONFIGURATION/);
+  assert.throws(
+    () => buildApplicationInstanceConfiguration({
+      ...base,
+      deploymentArchitecture: 'unmanaged_sqlite' as unknown as typeof base.deploymentArchitecture
+    }),
+    /INVALID_APPLICATION_CONFIGURATION/
+  );
   assert.throws(() => buildApplicationInstanceConfiguration({ ...base, enabledCapabilities: ['not_a_feature'] }), /INVALID_APPLICATION_CONFIGURATION/);
   assert.throws(() => buildApplicationInstanceConfiguration({ ...base, enabledCapabilities: [] }), /INVALID_APPLICATION_CONFIGURATION/);
 });
 
-test('application configuration contract accepts a supported configuration', () => {
-  const config = buildApplicationInstanceConfiguration(base);
-  assert.deepEqual(validateApplicationInstanceConfiguration(config), { valid: true, errors: [] });
-  assert.equal(validateApplicationInstanceConfiguration({ ...config, contractVersion: 999 }).valid, false);
+test('application configuration contract accepts all three approved architectures with strict provider bindings', () => {
+  const shared = buildApplicationInstanceConfiguration({ ...base, deploymentArchitecture: 'shared_database' });
+  assert.deepEqual(validateApplicationInstanceConfiguration(shared), { valid: true, errors: [] });
+  assert.equal(shared.databaseStrategy.provider, 'supabase_postgres');
+
+  const dedicated = buildApplicationInstanceConfiguration({ ...base, deploymentArchitecture: 'dedicated_database' });
+  assert.deepEqual(validateApplicationInstanceConfiguration(dedicated), { valid: true, errors: [] });
+  assert.equal(dedicated.databaseStrategy.provider, 'cloud_sql_postgres');
+
+  const customerGcp = buildApplicationInstanceConfiguration({ ...base, deploymentArchitecture: 'dedicated_infrastructure' });
+  assert.deepEqual(validateApplicationInstanceConfiguration(customerGcp), { valid: true, errors: [] });
+  assert.equal(customerGcp.databaseStrategy.provider, 'cloud_sql_postgres');
+
+  // Dedicated architectures must never silently fall back to Supabase
+  assert.equal(
+    validateApplicationInstanceConfiguration({
+      ...dedicated,
+      databaseStrategy: { engine: 'postgresql', isolation: 'dedicated_database', provider: 'supabase_postgres' }
+    }).valid,
+    false
+  );
+  assert.equal(validateApplicationInstanceConfiguration({ ...shared, contractVersion: 999 }).valid, false);
 });

@@ -337,7 +337,7 @@ test('WP-F: ACTIVATION_VERIFIED is ONLY granted when explicit verification evide
       {
         featureId: 'school_instance_iam',
         verifiedAt: '2026-12-04T00:00:00Z',
-        migrationVersionApplied: 64,
+        migrationVersionApplied: 89,
         rlsVerified: true,
         healthCheckPassed: true,
         verifierIdentity: 'ci-acceptance-verifier'
@@ -345,7 +345,7 @@ test('WP-F: ACTIVATION_VERIFIED is ONLY granted when explicit verification evide
       {
         featureId: 'school_administration',
         verifiedAt: '2026-12-04T00:00:00Z',
-        migrationVersionApplied: 64,
+        migrationVersionApplied: 89,
         rlsVerified: true,
         healthCheckPassed: true,
         verifierIdentity: 'ci-acceptance-verifier'

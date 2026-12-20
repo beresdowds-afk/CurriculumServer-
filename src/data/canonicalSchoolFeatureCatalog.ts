@@ -51,6 +51,10 @@ import {
   validateStudentRegistrationSettings
 } from './sevenFeatureTemplates';
 import { SIRAT_AUTHENTICATION_TEMPLATE } from '../../packages/shared-types/src/schoolInstanceAuthTemplate';
+import {
+  getCanonicalMigrationsForChildCapability,
+  getCanonicalMigrationsForFeature
+} from '../../packages/shared-types/src/canonicalMigrationRegistry';
 
 const FORBIDDEN_SECRET_KEYS = new Set([
   'secret',
@@ -200,7 +204,7 @@ export const CANONICAL_FOUNDATION_DEFINITION: CanonicalFeatureDefinition = {
       'production.school_auth_audit_logs',
       'production.school_invitations'
     ],
-    requiredMigrations: [8, 10, 18, 34, 52, 56],
+    requiredMigrations: getCanonicalMigrationsForFeature('school_instance_iam'),
     storageInfrastructure: 'none',
     storageQuotaEnforced: false,
     documentIsolationRules: [
@@ -349,7 +353,7 @@ export const CAMPUS_LOGISTICS_CHILD_CAPABILITIES: readonly CanonicalChildCapabil
       'production.library_borrowing_records',
       'production.library_access_logs'
     ],
-    requiredMigrations: [11, 13, 28, 38, 47],
+    requiredMigrations: getCanonicalMigrationsForChildCapability('digital_library'),
     storageInfrastructure: 'central_storage_school_isolated',
     storageNamespacePattern: 'tenants/{tenantId}/digital-library/*',
     storageQuotaEnforced: true,
@@ -425,7 +429,7 @@ export const CAMPUS_LOGISTICS_CHILD_CAPABILITIES: readonly CanonicalChildCapabil
       'production.hostel_allocations',
       'production.hostel_roll_calls'
     ],
-    requiredMigrations: [11, 12, 26, 38],
+    requiredMigrations: getCanonicalMigrationsForChildCapability('boarding_hostel'),
     storageInfrastructure: 'none',
     storageQuotaEnforced: false,
     requiredRoles: ['housemaster', 'matron', 'principal', 'school_administrator'],
@@ -498,7 +502,7 @@ export const CAMPUS_LOGISTICS_CHILD_CAPABILITIES: readonly CanonicalChildCapabil
       'production.transport_trips',
       'production.transport_incidents'
     ],
-    requiredMigrations: [11, 13, 26, 38, 50],
+    requiredMigrations: getCanonicalMigrationsForChildCapability('school_transport'),
     storageInfrastructure: 'none',
     storageQuotaEnforced: false,
     requiredRoles: ['transport_manager', 'driver_attendant', 'principal', 'school_administrator'],
@@ -581,7 +585,7 @@ export const CAMPUS_LOGISTICS_CHILD_CAPABILITIES: readonly CanonicalChildCapabil
       'production.transport_vehicles',
       'production.transport_trips'
     ],
-    requiredMigrations: [11, 13, 26, 38, 50],
+    requiredMigrations: getCanonicalMigrationsForChildCapability('central_vehicle_tracking_integration'),
     storageInfrastructure: 'none',
     storageQuotaEnforced: false,
     requiredRoles: ['transport_manager', 'principal', 'school_administrator'],
@@ -679,7 +683,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.school_classes',
         'production.school_subjects'
       ],
-      requiredMigrations: [9, 34],
+      requiredMigrations: getCanonicalMigrationsForFeature('school_administration'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/school-admin/*',
       storageQuotaEnforced: true,
@@ -824,7 +828,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.student_lifecycle_events',
         'production.guardian_ward_authorizations'
       ],
-      requiredMigrations: [9, 34, 46, 51],
+      requiredMigrations: getCanonicalMigrationsForFeature('student_guardian_management'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/students/{studentId}/*',
       storageQuotaEnforced: true,
@@ -992,7 +996,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.hr_communication_logs',
         'production.hr_audit_logs'
       ],
-      requiredMigrations: [9, 39, 53],
+      requiredMigrations: getCanonicalMigrationsForFeature('cf_hr'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/hr-documents/*',
       storageQuotaEnforced: true,
@@ -1145,7 +1149,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.attendance_device_events',
         'production.attendance_candidate_profiles'
       ],
-      requiredMigrations: [31, 32, 33, 39],
+      requiredMigrations: getCanonicalMigrationsForFeature('attendance_punctuality'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
@@ -1283,7 +1287,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.ai_advisor_recommendations',
         'production.ai_advisor_usage_logs'
       ],
-      requiredMigrations: [15, 16, 17, 43, 51],
+      requiredMigrations: getCanonicalMigrationsForFeature('curriculum_intelligence'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
@@ -1417,7 +1421,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.teaching_monitoring_feedback',
         'production.curriculum_coverage_evidence'
       ],
-      requiredMigrations: [25, 51],
+      requiredMigrations: getCanonicalMigrationsForFeature('lesson_planning_delivery'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/lesson-materials/*',
       storageQuotaEnforced: true,
@@ -1597,7 +1601,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.instance_assessment_generation_jobs',
         'production.school_ai_usage_ledger'
       ],
-      requiredMigrations: [35, 51, 54, 67, 68],
+      requiredMigrations: getCanonicalMigrationsForFeature('question_bank_assessment'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/question-bank/*',
       storageQuotaEnforced: true,
@@ -1749,7 +1753,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.cbt_integrity_events',
         'production.cbt_submission_receipts'
       ],
-      requiredMigrations: [41, 44],
+      requiredMigrations: getCanonicalMigrationsForFeature('secure_cbt'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
@@ -1882,7 +1886,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.remedial_activities',
         'production.remedial_progress_logs'
       ],
-      requiredMigrations: [41, 42],
+      requiredMigrations: getCanonicalMigrationsForFeature('adaptive_learning_remedial'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: ['Student remedial diagnostics and personalized pathways remain strictly school-local.']
@@ -1993,7 +1997,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.academic_analytics_snapshots',
         'production.academic_analytics_exports'
       ],
-      requiredMigrations: [9, 25, 51],
+      requiredMigrations: getCanonicalMigrationsForFeature('academic_records_reporting'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/academic-reports/*',
       storageQuotaEnforced: true,
@@ -2160,7 +2164,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.bursary_split_rules',
         'production.bursary_split_transactions'
       ],
-      requiredMigrations: [20, 29, 30, 36, 37, 45, 49],
+      requiredMigrations: getCanonicalMigrationsForFeature('school_finance'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/finance/*',
       storageQuotaEnforced: true,
@@ -2298,7 +2302,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.parent_teacher_messages',
         'production.guardian_notice_receipts'
       ],
-      requiredMigrations: [40, 46],
+      requiredMigrations: getCanonicalMigrationsForFeature('parent_guardian_engagement'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
@@ -2419,7 +2423,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.school_notification_preferences',
         'production.notification_deliveries'
       ],
-      requiredMigrations: [27, 40],
+      requiredMigrations: getCanonicalMigrationsForFeature('school_communications'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: ['Announcements, recipient lists, templates, and delivery receipts are strictly tenant-scoped.']
@@ -2529,7 +2533,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.guardian_pickup_passes',
         'production.campus_security_incidents'
       ],
-      requiredMigrations: [11, 12, 13, 38],
+      requiredMigrations: getCanonicalMigrationsForFeature('gate_security_pickup'),
       storageInfrastructure: 'central_storage_school_isolated',
       storageNamespacePattern: 'tenants/{tenantId}/gate-security/*',
       storageQuotaEnforced: true,
@@ -2689,7 +2693,7 @@ export const CANONICAL_SCHOOL_FEATURES: readonly CanonicalFeatureDefinition[] = 
         'production.transport_trips',
         'production.transport_incidents'
       ],
-      requiredMigrations: [11, 38],
+      requiredMigrations: getCanonicalMigrationsForFeature('campus_logistics'),
       storageInfrastructure: 'none',
       storageQuotaEnforced: false,
       documentIsolationRules: [
@@ -4458,7 +4462,7 @@ export const QUESTION_BANK_CONTENT_PROVISIONING_FEATURE_SPEC: QuestionBankConten
   supportedModes: ['school_owned_textbooks', 'central_ai_textbook_bank'],
   mutuallyExclusiveModes: true,
   supportedStorageArrangements: ['none', 'additional_managed_storage', 'school_owned_external_backup'],
-  requiredMigrations: [35, 51, 54, 67, 68],
+  requiredMigrations: getCanonicalMigrationsForFeature('question_bank_assessment'),
   apiPrefix: '/api/v1/question-bank/provisioning'
 } as const;
 

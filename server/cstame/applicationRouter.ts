@@ -16,13 +16,14 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { domainToASCII } from 'node:url';
 import type {
   CsTameRouteRegistryEntry,
   CsTameRouteResolutionDecision
 } from '../../packages/shared-types/src/cstame';
 import { buildCsTameEnforcementKey } from '../../packages/shared-types/src/cstame';
 import { DEFAULT_PLATFORM_ID, type CsTamePolicyEngine } from './policyEngine';
-import type { CsTameRepository } from './repository';
+import { CsTameRegistryError, type CsTameRepository } from './repository';
 
 const SAFE_HOSTNAME_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -95,8 +96,13 @@ export interface ResolveTrafficRouteInput {
 }
 
 export function normalizeHostname(raw: string): string {
-  const withoutPort = String(raw || '').trim().toLowerCase().split(':')[0] || '';
-  return withoutPort.replace(/\.+$/, '');
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.includes('://') || /[\s/?#@\\*]/.test(trimmed)) return '';
+  const withoutPort = trimmed.split(':')[0] || '';
+  const stripped = withoutPort.replace(/\.+$/, '');
+  if (!stripped) return '';
+  const ascii = domainToASCII(stripped).toLowerCase();
+  return ascii || stripped.toLowerCase();
 }
 
 export class CsTameApplicationRouter {
@@ -141,9 +147,64 @@ export class CsTameApplicationRouter {
       };
     }
 
-    const entry =
-      CANONICAL_PLATFORM_ROUTES[normalizedHostname] ??
-      (await this.repository.lookupRouteByHostname(normalizedHostname));
+    let entry: CsTameRouteRegistryEntry | null = CANONICAL_PLATFORM_ROUTES[normalizedHostname] ?? null;
+    if (!entry) {
+      try {
+        entry = await this.repository.lookupRouteByHostname(normalizedHostname);
+      } catch (err) {
+        if (err instanceof CsTameRegistryError && err.code === 'INVALID_ROUTING_CONFIGURATION') {
+          await this.repository.recordEvent({
+            eventType: 'routing_rejected',
+            severity: 'critical',
+            platformId: DEFAULT_PLATFORM_ID,
+            tenantId: null,
+            applicationInstanceId: null,
+            serviceId: input.serviceId || 'application-router',
+            capabilityId: input.capabilityId || 'routing.resolve',
+            enforcementKey: `routing:invalid_config:${normalizedHostname}`,
+            condition: null,
+            correlationId,
+            actorUserId: null,
+            details: { normalizedHostname, reason: 'INVALID_ROUTING_CONFIGURATION', error: err.message }
+          }).catch(() => {});
+          return {
+            allowed: false,
+            httpStatus: 500,
+            normalizedHostname,
+            correlationId,
+            reasonCode: 'INVALID_ROUTING_CONFIGURATION',
+            message: err.message
+          };
+        }
+
+        await this.repository.recordEvent({
+          eventType: 'routing_rejected',
+          severity: 'critical',
+          platformId: DEFAULT_PLATFORM_ID,
+          tenantId: null,
+          applicationInstanceId: null,
+          serviceId: input.serviceId || 'application-router',
+          capabilityId: input.capabilityId || 'routing.resolve',
+          enforcementKey: `routing:registry_unavailable:${normalizedHostname}`,
+          condition: 'DATABASE_UNAVAILABLE',
+          correlationId,
+          actorUserId: null,
+          details: {
+            normalizedHostname,
+            reason: 'REGISTRY_UNAVAILABLE',
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }).catch(() => {});
+        return {
+          allowed: false,
+          httpStatus: 503,
+          normalizedHostname,
+          correlationId,
+          reasonCode: 'REGISTRY_UNAVAILABLE',
+          message: `Authoritative domain routing registry is temporarily unavailable while resolving '${normalizedHostname}'.`
+        };
+      }
+    }
 
     if (!entry) {
       await this.repository.recordEvent({
@@ -167,6 +228,75 @@ export class CsTameApplicationRouter {
         correlationId,
         reasonCode: 'UNKNOWN_DOMAIN',
         message: `Hostname '${normalizedHostname}' is not registered in the authoritative domain registry.`
+      };
+    }
+
+    // Validate routing target integrity: school workloads must NEVER route to curriculum-server
+    // and must always have a valid HTTPS targetServiceUrl and non-empty targetServiceName
+    const isSchoolRoute = entry.routeType === 'tenant_subdomain' || entry.routeType === 'custom_domain';
+    const invalidTargetConfig =
+      !entry.targetServiceName?.trim() ||
+      !entry.targetServiceUrl?.startsWith('https://') ||
+      (isSchoolRoute &&
+        (entry.targetServiceName === 'curriculum-server' ||
+          entry.targetApplication === 'curriculum_server' ||
+          !entry.tenantId ||
+          !entry.applicationInstanceId));
+
+    if (invalidTargetConfig) {
+      await this.repository.recordEvent({
+        eventType: 'routing_rejected',
+        severity: 'critical',
+        platformId: DEFAULT_PLATFORM_ID,
+        tenantId: entry.tenantId,
+        applicationInstanceId: entry.applicationInstanceId,
+        serviceId: entry.targetServiceName || 'application-router',
+        capabilityId: 'routing.resolve',
+        enforcementKey: `routing:invalid_target:${normalizedHostname}`,
+        condition: null,
+        correlationId,
+        actorUserId: null,
+        details: {
+          normalizedHostname,
+          reason: 'INVALID_ROUTING_CONFIGURATION',
+          targetServiceName: entry.targetServiceName,
+          targetApplication: entry.targetApplication
+        }
+      });
+      return {
+        allowed: false,
+        httpStatus: 500,
+        normalizedHostname,
+        correlationId,
+        reasonCode: 'INVALID_ROUTING_CONFIGURATION',
+        message: `Invalid routing configuration detected for '${normalizedHostname}'.`,
+        entry
+      };
+    }
+
+    if (entry.domainSuspended) {
+      await this.repository.recordEvent({
+        eventType: 'routing_rejected',
+        severity: 'warning',
+        platformId: DEFAULT_PLATFORM_ID,
+        tenantId: entry.tenantId,
+        applicationInstanceId: entry.applicationInstanceId,
+        serviceId: entry.targetServiceName,
+        capabilityId: 'routing.resolve',
+        enforcementKey: `routing:domain_suspended:${normalizedHostname}`,
+        condition: null,
+        correlationId,
+        actorUserId: null,
+        details: { normalizedHostname, reason: 'DOMAIN_SUSPENDED' }
+      });
+      return {
+        allowed: false,
+        httpStatus: 403,
+        normalizedHostname,
+        correlationId,
+        reasonCode: 'DOMAIN_SUSPENDED',
+        message: `Domain '${normalizedHostname}' is currently suspended and cannot serve traffic.`,
+        entry
       };
     }
 

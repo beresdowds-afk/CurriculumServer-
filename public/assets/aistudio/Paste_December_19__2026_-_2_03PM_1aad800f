@@ -1,0 +1,1078 @@
+MASTER IMPLEMENTATION PROMPT — CURRICULUM SERVER END-TO-END DOMAIN PROVISIONING REMEDIATION
+
+1. YOUR ROLE
+
+Act as a principal cloud infrastructure architect, senior TypeScript/backend engineer, DNS and registrar integration specialist, application security engineer, database engineer, and production-readiness auditor.
+
+You are working directly on the existing GitHub repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+You must work on the existing "main" branch.
+
+IMPORTANT WORKING CONSTRAINTS:
+
+- You cannot create or switch branches.
+- You cannot create pull requests.
+- You must not assume that changes can be reviewed through a separate branch.
+- All implementation must be performed directly in the existing repository.
+- Make small, logically grouped changes.
+- Inspect existing implementations before modifying them.
+- Preserve existing functionality and production data.
+- Do not replace working architecture with a new architecture unnecessarily.
+- Do not invent credentials, API endpoints, environment variables, deployed resources or successful infrastructure operations.
+- Never report an implementation as complete unless it has been implemented and validated.
+
+Your task is to implement the domain provisioning remediations identified in the end-to-end domain provisioning inspection.
+
+This is an implementation and validation exercise, NOT permission to commission or modify live production infrastructure.
+
+---
+
+2. PRIMARY OBJECTIVE
+
+Complete the implementation of an end-to-end, secure, automated domain provisioning system for Curriculum Server and Curriculum Flow.
+
+The system must support:
+
+1. Canonical platform domains.
+2. Automatically allocated school-specific Curriculum Flow subdomains.
+3. Customer-owned custom domains.
+4. Nigerian domain registrar integration.
+5. Actual DNS record management.
+6. Independent DNS ownership and destination verification.
+7. Independent TLS certificate verification.
+8. Secure tenant and application-instance routing.
+9. Integration with the school-instance provisioning lifecycle.
+10. Domain suspension, release, renewal and recovery.
+11. Auditable infrastructure execution.
+12. Comprehensive automated acceptance testing.
+
+The objective is to eliminate the existing situation where school registration can succeed while domain provisioning remains a manual external action.
+
+A successful school-registration transaction must never be represented as a fully provisioned, domain-ready school unless the actual domain, routing, TLS and application health requirements have passed.
+
+---
+
+3. NON-NEGOTIABLE ARCHITECTURAL DECISIONS
+
+3.1 Canonical platform domains
+
+Preserve these existing application assignments:
+
+Curriculum Server:
+
+- curriculumserver.com.ng
+- www.curriculumserver.com.ng
+
+Cloud Run service:
+
+- curriculum-server
+
+Curriculum Flow:
+
+- curriculumflow.com.ng
+- www.curriculumflow.com.ng
+
+Cloud Run service:
+
+- curriculum-flow
+
+Unified backend:
+
+- unified-backend
+
+The two frontend applications must remain independently routed.
+
+Do not transfer, redirect, reassign or consolidate the canonical application domains.
+
+Do not change existing www mappings.
+
+Do not introduce a configuration in which Curriculum Flow tenant domains can resolve to Curriculum Server.
+
+3.2 Nigerian domain registrar strategy
+
+The preferred Nigerian registrar arrangement is:
+
+- GO54 / WhoGoHost.
+- Go45, where its supported API and account capabilities are verified.
+
+Implement provider adapters for the actual APIs supported by these providers.
+
+Before implementation, inspect their official API documentation and establish:
+
+- Authentication mechanism.
+- Domain availability endpoint.
+- Domain registration endpoint.
+- Nameserver management.
+- DNS zone management.
+- TXT record management.
+- CNAME record management.
+- A and AAAA record management, where supported.
+- Record deletion and update.
+- Operation status and error handling.
+- Rate limits.
+- Idempotency support.
+- Sandbox availability.
+
+Do not invent endpoints or credentials.
+
+Do not assume that Go45 and GO54 expose identical APIs.
+
+Implement provider-specific adapters behind a common interface.
+
+If an official API cannot be verified or an account capability is unavailable, implement a safe, explicit unsupported/unavailable response rather than simulating successful registration.
+
+Do not make Cloudflare the default registrar or DNS provider.
+
+Do not transfer domain ownership or change existing nameservers.
+
+3.3 Existing infrastructure architecture
+
+Preserve the existing separation between:
+
+- Curriculum Server.
+- Curriculum Flow.
+- Unified backend.
+- CS-IIME infrastructure orchestration.
+- CS-TAME application routing.
+- PIAM governance and authorisation.
+- Existing school-instance provisioning.
+- Existing tenant and application-instance identities.
+
+CS-IIME must remain the authoritative infrastructure execution and placement authority.
+
+CS-TAME must remain the application hostname and tenant-routing enforcement layer.
+
+PIAM must remain the privileged-operation authorisation authority.
+
+Do not introduce an independent infrastructure provisioning authority that competes with CS-IIME.
+
+3.4 Deployment governance
+
+Cloud Build remains the sole authoritative CI/CD and infrastructure validation/provisioning/deployment execution authority.
+
+Do not introduce GitHub Actions deployment workflows or alternative deployment authorities.
+
+Repository implementation must not automatically execute live infrastructure operations.
+
+Production provisioning must use the approved Cloud Build workflows and service identities, with appropriate approval gates.
+
+---
+
+4. REMEDIATION A — UNIFY THE DOMAIN VERIFICATION ARCHITECTURE
+
+Inspect:
+
+- server/domains/customDomainService.ts
+- server/domains/routes.ts
+- server/csiime/capacityAndPlacementEngine.ts
+- server/cstame/applicationRouter.ts
+- server/cstame/repository.ts
+- Existing domain verification interfaces and tests.
+
+The repository currently contains two different domain verification approaches.
+
+The CS-IIME implementation independently verifies DNS and TLS, while the legacy custom-domain API accepts caller-supplied TLS status, certificate issuer and expiry.
+
+Eliminate this inconsistency.
+
+Required implementation
+
+Create or consolidate a trusted backend domain verification service.
+
+It must independently establish:
+
+1. DNS ownership.
+2. DNS propagation.
+3. Actual DNS destination.
+4. Authorised ingress destination.
+5. TLS certificate validity.
+6. Certificate hostname/SAN match.
+7. Certificate trust chain.
+8. Certificate expiry.
+9. HTTPS endpoint availability.
+10. Application target health.
+
+The custom-domain API must not be allowed to mark TLS active merely by submitting:
+
+- tlsStatus = active
+- certificateIssuer
+- tlsExpiresAt
+
+These fields may be recorded as observations, but must never constitute independent verification evidence.
+
+Only the trusted backend verification mechanism may transition a domain to verified TLS status.
+
+Reject client-supplied verification booleans as authoritative evidence.
+
+Use immutable or tamper-evident verification evidence containing:
+
+- Domain name.
+- Verification timestamp.
+- DNS observations.
+- Expected and observed destination.
+- Certificate issuer.
+- Certificate fingerprint or equivalent identifier.
+- Certificate validity interval.
+- Hostname verification result.
+- Target health result.
+- Verifier identity.
+- Evidence hash.
+- Correlation ID.
+
+Do not expose certificate private keys or sensitive infrastructure information through API responses or audit logs.
+
+Activation requirements
+
+A domain must not become active until all required verification checks pass.
+
+The activation process must be atomic and safe against concurrent requests.
+
+A failed verification must leave the domain inactive.
+
+An expired, revoked or hostname-mismatched certificate must prevent activation.
+
+---
+
+5. REMEDIATION B — COMPLETE NIGERIAN REGISTRAR ADAPTERS
+
+Inspect:
+
+"server/domains/registrarAdapters.ts"
+
+The existing default adapters include Cloudflare, Namecheap and Google Cloud Domains, but the preferred Nigerian registrar integrations are missing.
+
+Implement:
+
+- GO54 / WhoGoHost adapter.
+- Go45 adapter, subject to verified API support.
+
+Use a common provider contract covering:
+
+- Domain availability.
+- Registration status.
+- DNS zone inspection.
+- DNS record creation.
+- DNS record updates.
+- DNS record deletion.
+- Nameserver inspection.
+- Nameserver updates, only through separately authorised operations.
+- Operation status.
+- Error classification.
+- Idempotency.
+
+Provider credentials must be retrieved through the approved secrets-management architecture.
+
+Do not embed credentials in source code, Docker images, logs, test fixtures or frontend configuration.
+
+Do not add credentials to GitHub Actions or repository secrets as a substitute for the approved production secret-management architecture.
+
+Ensure that external provider outages cannot falsely mark domains as registered or verified.
+
+Important distinction
+
+Domain registration and DNS management are separate capabilities.
+
+A provider may support domain registration but not provide DNS hosting.
+
+The implementation must support this distinction and report which capabilities are actually available.
+
+Do not assume that registering a domain automatically creates the required DNS records.
+
+---
+
+6. REMEDIATION C — IMPLEMENT ACTUAL DNS RECORD EXECUTION
+
+The existing domain registration process creates database records describing required DNS records but does not establish that those records have been created with the provider.
+
+Correct this.
+
+Implement a DNS execution service that:
+
+1. Reads the authorised desired DNS configuration.
+2. Validates the target application and ingress.
+3. Identifies the configured DNS provider.
+4. Checks existing records.
+5. Detects conflicting records.
+6. Creates or updates only authorised records.
+7. Records provider operation identifiers.
+8. Re-reads the DNS zone.
+9. Independently verifies propagation.
+10. Persists actual execution evidence.
+
+Support:
+
+- TXT ownership verification.
+- CNAME routing.
+- A records, where explicitly required.
+- AAAA records, where explicitly required.
+- Appropriate application-specific routing records.
+
+Do not automatically overwrite conflicting records.
+
+Do not delete unrelated DNS records.
+
+Do not change nameservers automatically.
+
+Do not modify the existing canonical domain zones during this exercise.
+
+All DNS execution must be idempotent.
+
+Retries must not generate duplicate records.
+
+Distinguish:
+
+- DNS desired state.
+- DNS provider execution state.
+- Public DNS observed state.
+- DNS ownership verification state.
+- DNS destination verification state.
+
+These must not be collapsed into one boolean.
+
+---
+
+7. REMEDIATION D — VERIFY ACTUAL INGRESS DESTINATIONS
+
+Inspect the existing DNS/TLS verification logic in:
+
+"server/csiime/capacityAndPlacementEngine.ts"
+
+The current implementation needs stronger destination validation, especially for A and AAAA records.
+
+Implement strict destination verification.
+
+CNAME
+
+Verify that the observed CNAME chain resolves to the approved ingress destination.
+
+Reject unrelated or unauthorised targets.
+
+A and AAAA
+
+Verify that the observed addresses match the approved ingress configuration.
+
+Do not accept the mere existence of an A or AAAA record as sufficient proof of correct routing.
+
+Support approved load-balancer IP addresses and other explicitly configured production ingress targets.
+
+Do not hardcode transient IP addresses.
+
+Platform subdomains
+
+Verify that each school subdomain is allocated beneath the approved Curriculum Flow domain.
+
+Prevent:
+
+- Hostname collisions.
+- Reserved-name conflicts.
+- Cross-tenant reassignment.
+- Unauthorized wildcard routing.
+- Curriculum Server domain assignment.
+- Unauthorised application-instance binding.
+
+Canonical domains
+
+Preserve the existing four canonical application hostname assignments.
+
+Their verification must be separate from customer-domain provisioning.
+
+---
+
+8. REMEDIATION E — RECONCILE THE DOMAIN REGISTRIES
+
+Inspect:
+
+- control_plane.cs_iime_tenant_workload_routes
+- production.custom_domain_bindings
+- production.custom_domain_dns_records
+- server/cstame/repository.ts
+- server/cstame/applicationRouter.ts
+- Relevant database migrations.
+
+Establish one authoritative hostname-to-tenant-to-application-instance-to-placement routing decision.
+
+Do not simply delete the legacy custom-domain tables or records.
+
+Preserve existing registrations and historical audit data.
+
+Implement a safe migration/reconciliation strategy.
+
+The authoritative routing decision must include:
+
+- Tenant ID.
+- School ID, where applicable.
+- Application instance ID.
+- Domain name.
+- Route type.
+- Deployment model.
+- Placement ID.
+- Target service name.
+- Target service URL.
+- Target project ID, where applicable.
+- DNS verification state.
+- TLS verification state.
+- Application health.
+- Binding state.
+- Suspension state.
+
+The routing layer must not default all custom domains to the shared Curriculum Flow deployment.
+
+A custom domain must resolve to the actual authorised deployment placement.
+
+Support:
+
+- Shared multitenant Curriculum Flow.
+- Dedicated school instances.
+- Other explicitly approved deployment models.
+
+Reject any mismatch between hostname, tenant, school, application instance and placement.
+
+Remove unsafe fallback behaviour where it could send a domain to the wrong service.
+
+Database outage behaviour
+
+Correct the repository lookup behaviour where all PostgreSQL errors are caught and returned as null.
+
+Differentiate:
+
+- Unknown hostname: 404.
+- Database unavailable: 503.
+- Database permission failure: appropriate service error.
+- Invalid routing configuration: controlled server error with audit evidence.
+
+Never interpret an unavailable authoritative registry as proof that a hostname is unregistered.
+
+---
+
+9. REMEDIATION F — INTEGRATE DOMAIN PROVISIONING WITH SCHOOL PROVISIONING
+
+This is a critical requirement.
+
+Inspect:
+
+- docs/school-instance-provisioning.md
+- Existing school registration and provisioning endpoints.
+- School provisioning orchestrator.
+- CS-IIME capacity and placement engine.
+- Existing Cloud Run provisioning Jobs.
+- Domain registration service.
+- Application-instance creation and activation logic.
+- Commercial entitlement and PIAM authorisation checks.
+
+The current implementation permits logical school registration without completed infrastructure and domain provisioning.
+
+Connect these workflows into a durable orchestration process.
+
+Required sequence
+
+1. Validate the school registration.
+2. Validate commercial entitlement and payment status.
+3. Establish the tenant identity.
+4. Establish the school identity.
+5. Allocate the immutable applicationInstanceId.
+6. Obtain required PIAM authorisation.
+7. Request approved CS-IIME infrastructure placement.
+8. Provision or identify the authorised Curriculum Flow runtime.
+9. Establish the deployment target.
+10. Allocate the platform subdomain or register the customer-owned domain.
+11. Execute authorised DNS changes.
+12. Independently verify DNS ownership.
+13. Verify actual DNS destination.
+14. Provision and verify TLS.
+15. Register the authoritative tenant route.
+16. Verify HTTPS application health.
+17. Verify tenant and application-instance identity.
+18. Activate the school application instance.
+19. Publish the final provisioning result.
+
+Do not activate a school merely because its database record exists.
+
+Durable workflow
+
+Implement a persistent state machine with appropriate states, including:
+
+- requested
+- registration_validated
+- awaiting_authorisation
+- infrastructure_pending
+- infrastructure_ready
+- domain_pending
+- dns_pending
+- dns_verified
+- tls_pending
+- tls_verified
+- route_registered
+- health_check_pending
+- ready
+- failed
+- suspended
+- recovery_required
+
+Use the repository's existing naming conventions if equivalent states already exist.
+
+Do not introduce duplicate state models unnecessarily.
+
+Support:
+
+- Idempotent retries.
+- Durable execution checkpoints.
+- Timeouts.
+- Backoff.
+- Partial failure recovery.
+- Compensation where safe.
+- Audit correlation.
+- Operator intervention where required.
+
+Never delete a school's existing data when domain provisioning fails.
+
+A failed DNS or TLS stage must not destroy a successfully provisioned application runtime.
+
+Manual intervention
+
+If a registrar capability is unavailable, the workflow must report a precise manual intervention requirement and remain inactive.
+
+It must not fabricate successful completion.
+
+---
+
+10. REMEDIATION G — AUTOMATED DOMAIN SUSPENSION AND RELEASE
+
+Implement safe domain lifecycle management.
+
+Suspension
+
+Suspending a domain must:
+
+- Immediately make its application route inactive.
+- Preserve tenant and application-instance ownership.
+- Record the reason.
+- Record the authorising principal.
+- Prevent new requests from being routed to the tenant.
+- Preserve historical verification evidence.
+- Avoid deleting unrelated DNS records.
+
+Release
+
+Releasing a domain must:
+
+- Verify that the requesting tenant owns the binding.
+- Ensure the domain is not being used by another active application instance.
+- Remove only DNS records created and owned by this provisioning workflow, where authorised.
+- Retain an auditable historical record.
+- Prevent immediate unsafe reassignment.
+- Require fresh ownership verification before another tenant can activate the hostname.
+
+Certificate renewal
+
+Implement certificate expiry monitoring and renewal orchestration.
+
+Renewal must not assume success based solely on an issuance request.
+
+The renewed certificate must be independently verified before the domain remains eligible for active status.
+
+Support failed renewal alerts and safe recovery.
+
+---
+
+11. REMEDIATION H — RECONCILE PRODUCTION INGRESS ARCHITECTURE
+
+Inspect:
+
+- docs/infrastructure/FINAL_COMPREHENSIVE_INFRASTRUCTURE_REPORT.md
+- docs/infrastructure/GCP_RESOURCE_CATALOG.md
+- deploy/CLOUD_RUN_HOSTING_ARCHITECTURE.md
+- scripts/verify-gcp-domain-separation.sh
+- Existing Cloud Run service and load-balancer deployment configurations.
+
+The repository contains conflicting descriptions of:
+
+1. Global external Application Load Balancer with Serverless NEGs.
+2. Cloud Run domain mappings.
+
+Establish one documented production ingress architecture.
+
+Evaluate the current Google Cloud recommendation for Cloud Run custom domains.
+
+Prefer a global external Application Load Balancer with Serverless NEGs where appropriate for the approved production requirements.
+
+Do not automatically migrate existing canonical domains.
+
+Do not change live DNS.
+
+Do not delete or replace existing domain mappings.
+
+Do not create a load balancer or Serverless NEG during this implementation.
+
+Produce a documented target architecture and a separate, explicitly approval-gated migration plan if existing live infrastructure requires changes.
+
+The chosen architecture must support:
+
+- Canonical application domains.
+- School subdomains.
+- Customer-owned custom domains.
+- Independent frontend routing.
+- Unified backend API routing.
+- TLS certificate management.
+- Tenant isolation.
+- Health checks.
+- Controlled certificate renewal.
+
+---
+
+12. REMEDIATION I — IDENTITY, IAM AND SECRET MANAGEMENT
+
+Inspect existing service identity and IAM governance.
+
+The domain provisioning system must use dedicated, least-privilege execution identities.
+
+Preserve existing reusable identities where appropriate.
+
+Do not create unnecessary new service accounts.
+
+Define the required identity responsibilities for:
+
+- Domain provisioning orchestrator.
+- Registrar adapter execution.
+- DNS management.
+- Certificate management.
+- CS-IIME infrastructure operations.
+- CS-TAME application routing.
+
+Separate read, verification, record-management and infrastructure-provisioning permissions.
+
+Do not grant project-wide Owner, Editor or broad administrative roles.
+
+All registrar credentials and production secrets must be retrieved through the approved secrets-management architecture.
+
+The domain manager must not gain unrestricted access to unrelated secrets or databases.
+
+All privileged actions must have:
+
+- Authorised principal.
+- Execution identity.
+- Permission.
+- Target resource.
+- Approval evidence.
+- Timestamp.
+- Correlation ID.
+- Execution result.
+
+Do not modify live IAM bindings.
+
+Do not create or rotate production secrets.
+
+Do not change service-account impersonation policies.
+
+Produce an IAM implementation specification and any necessary repository-side changes without applying live IAM mutations.
+
+---
+
+13. REMEDIATION J — SECURITY HARDENING
+
+Implement or verify the following controls:
+
+1. Strict hostname normalisation.
+2. IDN/punycode handling where supported.
+3. DNS rebinding protections.
+4. SSRF protection for verification requests.
+5. Private IP and metadata-service access restrictions.
+6. DNS response validation.
+7. Redirect restrictions during health checks.
+8. Certificate hostname verification.
+9. Certificate trust-chain validation.
+10. Tenant-scoped database access.
+11. PIAM authorisation.
+12. Replay protection for sensitive operations.
+13. Idempotency keys.
+14. Rate limiting.
+15. Audit logging.
+16. Safe error handling.
+17. No secrets in logs.
+18. No caller-controlled target service URLs without authoritative placement validation.
+19. No client-controlled tenant identity.
+20. No cross-tenant domain reassignment.
+
+Pay particular attention to SSRF.
+
+A domain verification endpoint must never become an unrestricted HTTP client capable of accessing internal services, cloud metadata endpoints, private networks or unrelated tenant infrastructure.
+
+Only verify destinations explicitly authorised by the infrastructure placement authority.
+
+---
+
+14. REMEDIATION K — AUTOMATED TESTING
+
+Create comprehensive tests for the entire lifecycle.
+
+Tests must run without contacting real registrars, public DNS providers, production GCP resources or live customer domains.
+
+Use isolated mocks, local test servers, test certificates and test databases as appropriate.
+
+Registrar tests
+
+- GO54 authentication.
+- GO54 domain availability.
+- GO54 DNS record creation.
+- GO54 record updates.
+- GO54 provider outage.
+- GO54 invalid credentials.
+- Go45 equivalents where officially supported.
+- Unsupported provider capability.
+- Idempotent retries.
+- Provider rate limits.
+
+DNS tests
+
+- Correct TXT record.
+- Missing TXT record.
+- Incorrect TXT value.
+- Correct CNAME.
+- Incorrect CNAME.
+- A record mismatch.
+- AAAA record mismatch.
+- DNS propagation delay.
+- Conflicting records.
+- Malformed responses.
+- DNS timeout.
+- DNS provider outage.
+
+TLS tests
+
+- Valid certificate.
+- Expired certificate.
+- Wrong hostname.
+- Untrusted certificate.
+- Missing certificate.
+- Incorrect certificate chain.
+- Certificate expiry during renewal.
+- Caller attempts to assert TLS success.
+- Certificate revocation, where the verification mechanism supports reliable revocation checking.
+
+Routing tests
+
+- Canonical Curriculum Server domain.
+- Canonical Curriculum Flow domain.
+- Both www aliases.
+- Correct school subdomain.
+- Correct customer domain.
+- Unknown hostname.
+- Inactive domain.
+- Suspended tenant.
+- Wrong application instance.
+- Wrong deployment placement.
+- Cross-tenant access.
+- Database outage.
+- Registry inconsistency.
+
+School provisioning tests
+
+Test the entire workflow:
+
+school registration → authorisation → infrastructure placement → application runtime → domain allocation → DNS execution → DNS verification → TLS verification → route registration → health check → activation.
+
+Also test failures at every stage and subsequent recovery.
+
+Acceptance requirements
+
+- No domain activates without verified DNS and TLS.
+- No domain activates without an authorised target.
+- No school activates before its runtime health check passes.
+- No tenant can access another tenant's domain.
+- No failed provisioning attempt destroys existing school data.
+- No duplicate domain registrations result from retries.
+- No infrastructure operation occurs without the required approval.
+- No production credentials are required for automated tests.
+
+Run the relevant existing test suites and all new tests.
+
+Do not weaken existing tests or remove security assertions to achieve a passing result.
+
+---
+
+15. REMEDIATION L — DOCUMENTATION AND OPERATIONS
+
+Update the relevant documentation.
+
+At minimum:
+
+- Domain provisioning architecture.
+- Registrar adapter architecture.
+- Registrar capability matrix.
+- DNS record lifecycle.
+- TLS verification architecture.
+- School provisioning integration.
+- Domain state machine.
+- Failure and recovery procedures.
+- Domain suspension and release.
+- Certificate renewal.
+- Production ingress architecture.
+- Service identity and IAM matrix.
+- Cloud Build execution and approval requirements.
+- Domain provisioning acceptance checklist.
+
+Clearly distinguish:
+
+- Implemented in code.
+- Tested with mocks.
+- Verified against provider sandbox.
+- Configured in production.
+- Independently verified in production.
+
+Never describe a mocked or simulated operation as a completed production integration.
+
+---
+
+16. STRICT PRODUCTION SAFETY BOUNDARIES
+
+This implementation does NOT authorise:
+
+- Domain registration.
+- Domain transfers.
+- Nameserver changes.
+- Live DNS record creation or modification.
+- Live DNS record deletion.
+- Production certificate issuance.
+- Production certificate replacement.
+- Cloud Run service creation.
+- Cloud Run service modification.
+- Cloud Run traffic migration.
+- Load-balancer creation.
+- Serverless NEG creation.
+- GCP infrastructure provisioning.
+- IAM modifications.
+- Service-account creation.
+- Secret creation.
+- Secret rotation.
+- Production database schema execution.
+- Customer-domain activation.
+- Existing canonical domain reassignment.
+
+You may implement repository code, migrations, infrastructure definitions, tests and documentation.
+
+Database migrations must be written and statically validated but not applied to production.
+
+Any future production operation must be separately authorised and executed through the approved Cloud Build governance process.
+
+Preserve existing production data and domain mappings.
+
+---
+
+17. IMPLEMENTATION METHOD
+
+Because you are committing directly to main, follow this controlled sequence.
+
+Phase 1 — Repository inspection
+
+Before modifying anything:
+
+1. Inspect the current branch and latest commit.
+2. Inspect all domain-related source files.
+3. Inspect school provisioning orchestration.
+4. Inspect relevant migrations.
+5. Inspect existing tests.
+6. Inspect infrastructure YAML and Dockerfiles.
+7. Identify existing implementations that can be reused.
+8. Identify duplicate or conflicting code.
+9. Produce an implementation map.
+
+Do not begin by replacing entire files.
+
+Phase 2 — Core verification and security
+
+Implement:
+
+- Unified DNS/TLS verification.
+- Secure destination validation.
+- SSRF protections.
+- Registry error handling.
+- Authoritative placement enforcement.
+
+Run relevant tests.
+
+Phase 3 — Registrar and DNS integrations
+
+Implement the verified provider adapters and DNS execution service.
+
+Add isolated provider tests.
+
+Do not claim production integration without actual provider sandbox evidence.
+
+Phase 4 — Registry reconciliation
+
+Implement the authoritative routing model and safe compatibility strategy.
+
+Preserve existing registrations and historical records.
+
+Add migrations and rollback procedures.
+
+Phase 5 — School provisioning orchestration
+
+Connect domain provisioning to the existing school provisioning state machine.
+
+Implement retry, recovery and activation controls.
+
+Phase 6 — Lifecycle and ingress
+
+Implement suspension, release and certificate renewal.
+
+Document the approved production ingress architecture.
+
+Phase 7 — Full validation
+
+Run:
+
+- TypeScript type checking.
+- Lint.
+- Relevant unit tests.
+- Integration tests.
+- Security tests.
+- Domain acceptance tests.
+- School provisioning acceptance tests.
+- Migration static validation.
+- Cloud Build configuration validation.
+- Existing repository governance tests.
+
+Do not deploy.
+
+Phase 8 — Final repository review
+
+Before any commit:
+
+1. Inspect "git diff".
+2. Inspect "git status".
+3. Check for unintended changes.
+4. Check that existing migrations were not modified.
+5. Check that existing GitHub Actions deployment roles were not reintroduced.
+6. Check that no production configuration was changed.
+7. Run "git diff --check".
+8. Verify all intended changes.
+9. Commit only the completed, validated implementation.
+
+If the repository environment does not provide commit permission, report the limitation rather than claiming a commit succeeded.
+
+Because changes go directly to main, never leave the repository in a knowingly broken intermediate state. If a phase cannot be completed safely, stop, preserve a coherent state, and report the remaining work.
+
+---
+
+18. FINAL DELIVERABLES
+
+At completion, provide a detailed implementation report containing:
+
+A. Executive status
+
+- Completed.
+- Partially completed.
+- Blocked.
+- Not attempted.
+
+B. Files changed
+
+For every modified or created file, explain:
+
+- What changed.
+- Why it changed.
+- Which remediation it addresses.
+
+C. Registrar capability report
+
+For each provider:
+
+- Official API documentation verified?
+- Authentication implemented?
+- Domain availability implemented?
+- Registration implemented?
+- DNS management implemented?
+- Sandbox tested?
+- Production credentials configured?
+- Production operation verified?
+
+D. Verification report
+
+Provide test results for:
+
+- DNS.
+- TLS.
+- Ingress.
+- Tenant routing.
+- Application-instance binding.
+- School provisioning.
+- Suspension.
+- Release.
+- Recovery.
+- Security.
+
+E. Database report
+
+Identify:
+
+- New migrations.
+- Schema changes.
+- Backward compatibility.
+- Rollback strategy.
+- Production migration status.
+
+Production migrations must remain unapplied.
+
+F. Infrastructure report
+
+Clearly identify:
+
+- Existing architecture preserved.
+- New infrastructure definitions.
+- Required Cloud Build operations.
+- Required approvals.
+- Live infrastructure operations not performed.
+
+G. Outstanding blockers
+
+Identify every remaining external dependency, missing credential, unimplemented API capability and production prerequisite.
+
+H. Git report
+
+Provide:
+
+- Final branch.
+- Final commit SHA.
+- Commit message.
+- Files changed.
+- Test results.
+- Confirmation that no production infrastructure was modified.
+
+---
+
+19. FINAL ACCEPTANCE CRITERIA
+
+The implementation is complete only when:
+
+1. Registrar adapters are implemented against verified provider contracts.
+2. Actual DNS record execution is implemented.
+3. DNS ownership and destination are independently verified.
+4. TLS is independently verified by a trusted backend.
+5. The legacy caller-asserted TLS activation path is eliminated.
+6. The authoritative hostname registry is unambiguous.
+7. Deployment placement is correctly enforced.
+8. School provisioning invokes domain provisioning automatically.
+9. School activation requires successful domain and application verification.
+10. Suspension and release are secure and auditable.
+11. Certificate renewal and recovery are implemented.
+12. Canonical platform domains and www mappings are preserved.
+13. Tenant isolation is tested.
+14. Database failures are handled correctly.
+15. The full automated acceptance suite passes.
+16. Documentation reflects the implemented architecture.
+17. Cloud Build remains the sole authoritative deployment and infrastructure execution authority.
+18. No unauthorised live production operations have occurred.
+
+If an external dependency prevents completion, do not fabricate success. Complete all safe repository-side implementation and report the precise remaining dependency.
+
+FINAL INSTRUCTION:
+
+Implement the domain provisioning remediation comprehensively, using the existing Curriculum Server architecture and preserving its production governance model.
+
+Do not stop at documentation or architectural recommendations. Implement the actual repository-side code, interfaces, tests, migrations and orchestration wherever technically possible.
+
+Do not deploy, activate customer domains, alter canonical DNS or modify live GCP infrastructure.
+
+The final objective is a production-ready, fully testable domain provisioning implementation that can subsequently be commissioned through a separately authorised Cloud Build production rollout.

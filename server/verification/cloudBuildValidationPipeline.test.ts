@@ -129,8 +129,8 @@ test('Cloud Build validation trigger specification enforces canonical repo, non-
   }
 });
 
-test('All eight existing GitHub Actions workflows remain intact as rollback references', () => {
-  const requiredWorkflows = [
+test('All eight retired GitHub Actions workflows are deleted and Cloud Build enforces anti-reintroduction checks', () => {
+  const retiredWorkflows = [
     '.github/workflows/ci.yml',
     '.github/workflows/deploy-curriculum-server.yml',
     '.github/workflows/deploy-curriculum-flow.yml',
@@ -141,11 +141,13 @@ test('All eight existing GitHub Actions workflows remain intact as rollback refe
     '.github/workflows/csiime-governed-execution.yml'
   ];
 
-  for (const workflowPath of requiredWorkflows) {
+  for (const workflowPath of retiredWorkflows) {
     const fullPath = path.join(REPO_ROOT, workflowPath);
-    assert.equal(fs.existsSync(fullPath), true, `Rollback workflow must remain present: ${workflowPath}`);
-    assert.ok(fs.statSync(fullPath).size > 0, `Rollback workflow must remain non-empty: ${workflowPath}`);
+    assert.equal(fs.existsSync(fullPath), false, `Retired GitHub Actions workflow must be deleted: ${workflowPath}`);
   }
+
+  const validationYaml = readRepoFile('deploy/cloud-build/validation.cloudbuild.yaml');
+  assert.match(validationYaml, /scripts\/governance\/verify-cicd-authority\.ts/);
 });
 
 test('assertValidationIdentityBoundary rejects all privileged/runtime/default SAs and accepts least-privilege validation SA', () => {

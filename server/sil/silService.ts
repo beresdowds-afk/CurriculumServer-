@@ -104,6 +104,33 @@ export interface SilAuditSink {
   record(event: SilAuditEventRecord): void;
 }
 
+export interface SilCommercialEntitlementVerificationResult {
+  readonly verified: boolean;
+  readonly entitlementStatus: SilEntitlementConfig['entitlementStatus'];
+  readonly planReference: string;
+  readonly commercialModel: SilEntitlementConfig['commercialModel'];
+  readonly unlimitedAllowed?: boolean;
+  readonly dailyRequestLimit?: number;
+  readonly monthlyTokenLimit?: number;
+  readonly softCapPercent?: number;
+  readonly expiresAt?: string | null;
+  readonly source:
+    | 'commercial_platform_engine'
+    | 'commercial_subscription_store'
+    | 'unverified_fail_closed';
+  readonly reason: string;
+  readonly subscriptionId?: string | null;
+}
+
+export interface SilCommercialEntitlementVerifier {
+  verifySchoolSilEntitlement(input: {
+    tenantId: string;
+    schoolId: string;
+    applicationInstanceId: string;
+    requestedPlanReference?: string;
+  }): Promise<SilCommercialEntitlementVerificationResult> | SilCommercialEntitlementVerificationResult;
+}
+
 export interface ProvisionSchoolSilInput {
   readonly tenantId: string;
   readonly schoolId: string;
@@ -122,6 +149,7 @@ export interface ProvisionSchoolSilInput {
   readonly initiatedBy: string;
   readonly correlationId?: string;
   readonly client?: DatabaseClient;
+  readonly principal?: VerifiedTenantPrincipal;
 }
 
 export interface SilServiceOptions {
@@ -133,6 +161,7 @@ export interface SilServiceOptions {
   >;
   readonly knowledgeProvider?: SilKnowledgeContextProvider;
   readonly auditSink?: SilAuditSink;
+  readonly entitlementVerifier?: SilCommercialEntitlementVerifier;
   readonly getEnv?: () => NodeJS.ProcessEnv;
 }
 
@@ -195,6 +224,7 @@ export class SchoolIntelligenceLayerService {
   private readonly getAiGatewayHealthFn?: SilServiceOptions['getAiGatewayHealth'];
   private readonly knowledgeProvider?: SilKnowledgeContextProvider;
   private readonly auditSink?: SilAuditSink;
+  private readonly entitlementVerifier?: SilCommercialEntitlementVerifier;
   private readonly getEnvFn: () => NodeJS.ProcessEnv;
 
   constructor(options: SilServiceOptions = {}) {
@@ -204,6 +234,7 @@ export class SchoolIntelligenceLayerService {
     this.getAiGatewayHealthFn = options.getAiGatewayHealth;
     this.knowledgeProvider = options.knowledgeProvider;
     this.auditSink = options.auditSink;
+    this.entitlementVerifier = options.entitlementVerifier;
   }
 
   getStore(): SilPersistenceStore {
@@ -290,6 +321,56 @@ export class SchoolIntelligenceLayerService {
     const runtimeCfg = resolveGeminiRuntimeConfig(this.getEnvFn());
     const silServiceIdentity = `sil:${input.tenantId.trim()}:${input.applicationInstanceId.trim()}`;
 
+    // Authoritative commercial entitlement verification (WP2 fail-closed invariant):
+    // NEVER automatically manufacture an active commercial entitlement when no authoritative
+    // verifier confirms an active school subscription/entitlement.
+    let entitlementVerification: SilCommercialEntitlementVerificationResult;
+    if (this.entitlementVerifier) {
+      try {
+        entitlementVerification = await this.entitlementVerifier.verifySchoolSilEntitlement({
+          tenantId: input.tenantId.trim(),
+          schoolId: input.schoolId.trim(),
+          applicationInstanceId: input.applicationInstanceId.trim(),
+          requestedPlanReference: input.planReference?.trim()
+        });
+      } catch (err) {
+        entitlementVerification = {
+          verified: false,
+          entitlementStatus: 'invalid',
+          planReference: input.planReference?.trim() || 'unverified-entitlement',
+          commercialModel: input.commercialModel ?? 'included_in_subscription',
+          source: 'unverified_fail_closed',
+          reason:
+            err instanceof Error
+              ? `Commercial entitlement verification failed: ${err.message}`
+              : 'Commercial entitlement verification failed unexpectedly.'
+        };
+      }
+    } else {
+      entitlementVerification = {
+        verified: false,
+        entitlementStatus: 'invalid',
+        planReference: input.planReference?.trim() || 'unverified-entitlement',
+        commercialModel: input.commercialModel ?? 'included_in_subscription',
+        source: 'unverified_fail_closed',
+        reason:
+          'No authoritative SilCommercialEntitlementVerifier configured; failing closed without granting active commercial entitlement.'
+      };
+    }
+
+    const effectiveValid =
+      entitlementVerification.verified === true &&
+      input.entitlementValid !== false &&
+      (entitlementVerification.entitlementStatus === 'active' ||
+        entitlementVerification.entitlementStatus === 'grace_period');
+    const effectiveEntitlementStatus: SilEntitlementConfig['entitlementStatus'] = effectiveValid
+      ? input.entitlementStatus && input.entitlementStatus !== 'active'
+        ? input.entitlementStatus
+        : entitlementVerification.entitlementStatus
+      : entitlementVerification.entitlementStatus === 'suspended'
+        ? 'suspended'
+        : 'invalid';
+
     const initialConfig: SchoolSilConfiguration = {
       id: `sil_cfg_${randomUUID()}`,
       tenantId: input.tenantId.trim(),
@@ -322,17 +403,18 @@ export class SchoolIntelligenceLayerService {
       roleProfiles: createDefaultSilRoleProfiles(),
       permissionAuthority: 'school_rbac_production_role_permissions',
       entitlement: {
-        planReference: input.planReference?.trim() || 'school-standard-subscription',
-        commercialModel: input.commercialModel ?? 'included_in_subscription',
-        entitlementStatus: input.entitlementStatus ?? 'active',
-        unlimitedAllowed: input.unlimitedAllowed === true,
-        valid: input.entitlementValid !== false,
-        expiresAt: null
+        planReference: entitlementVerification.planReference || 'unverified-entitlement',
+        commercialModel: entitlementVerification.commercialModel,
+        entitlementStatus: effectiveEntitlementStatus,
+        unlimitedAllowed:
+          effectiveValid && (entitlementVerification.unlimitedAllowed === true || input.unlimitedAllowed === true),
+        valid: effectiveValid,
+        expiresAt: entitlementVerification.expiresAt ?? null
       },
       usageQuota: {
-        dailyRequestLimit: input.dailyRequestLimit ?? 500,
-        monthlyTokenLimit: input.monthlyTokenLimit ?? 1_500_000,
-        softCapPercent: input.softCapPercent ?? 85,
+        dailyRequestLimit: entitlementVerification.dailyRequestLimit ?? input.dailyRequestLimit ?? 500,
+        monthlyTokenLimit: entitlementVerification.monthlyTokenLimit ?? input.monthlyTokenLimit ?? 1_500_000,
+        softCapPercent: entitlementVerification.softCapPercent ?? input.softCapPercent ?? 85,
         maxConcurrentRequests: 10
       },
       auditConfig: {
@@ -360,26 +442,34 @@ export class SchoolIntelligenceLayerService {
       updatedBy: input.initiatedBy
     };
 
-    const persisted = await this.store.upsertConfig(initialConfig, { client: input.client });
+    const storeCtx = { client: input.client, principal: input.principal };
+    const persisted = await this.store.upsertConfig(initialConfig, storeCtx);
 
     await this.emitAudit(
       {
         tenantId: persisted.tenantId,
         schoolId: persisted.schoolId,
         applicationInstanceId: persisted.applicationInstanceId,
-        eventType: 'SIL_CREATED',
+        eventType: effectiveValid ? 'SIL_CREATED' : 'SIL_SECURITY_EVENT_BLOCKED',
         actorUserId: input.initiatedBy,
         actorRole: 'provisioning_orchestrator',
-        summary: `Provisioned mandatory School Intelligence Layer '${persisted.displayName}' (${persisted.silServiceIdentity}).`,
+        summary: effectiveValid
+          ? `Provisioned mandatory School Intelligence Layer '${persisted.displayName}' (${persisted.silServiceIdentity}) with verified commercial entitlement.`
+          : `Provisioned School Intelligence Layer '${persisted.displayName}' in BLOCKED/unentitled state: ${entitlementVerification.reason}`,
         metadata: {
           silServiceIdentity: persisted.silServiceIdentity,
           displayName: persisted.displayName,
           configVersion: persisted.configVersion,
-          aiGatewayServiceId: persisted.aiGatewayServiceId
+          aiGatewayServiceId: persisted.aiGatewayServiceId,
+          entitlementVerified: effectiveValid,
+          entitlementStatus: effectiveEntitlementStatus,
+          entitlementSource: entitlementVerification.source,
+          entitlementReason: entitlementVerification.reason,
+          subscriptionId: entitlementVerification.subscriptionId ?? null
         },
         correlationId
       },
-      { client: input.client }
+      storeCtx
     );
 
     const readiness = await this.verifySchoolSilReadiness({
@@ -389,14 +479,20 @@ export class SchoolIntelligenceLayerService {
       actorUserId: input.initiatedBy,
       actorRole: 'cfipre_readiness_verifier',
       correlationId,
-      client: input.client
+      client: input.client,
+      principal: input.principal
     });
 
-    const refreshed = (await this.store.getConfig(persisted.tenantId, persisted.applicationInstanceId)) ?? {
-      ...persisted,
-      readinessStatus: readiness.status,
-      lastReadinessVerifiedAt: readiness.verifiedAt
-    };
+    const refreshed =
+      (await this.store.getConfig(
+        persisted.tenantId,
+        persisted.applicationInstanceId,
+        input.principal
+      )) ?? {
+        ...persisted,
+        readinessStatus: readiness.status,
+        lastReadinessVerifiedAt: readiness.verifiedAt
+      };
 
     return { config: refreshed, readiness };
   }
@@ -483,6 +579,18 @@ export class SchoolIntelligenceLayerService {
     canManageSettings: boolean;
   }> {
     this.assertTenantScope(caller, requestedTenantId);
+    const hasReadAccess =
+      caller.permissions.includes(PERMISSIONS.silUse) ||
+      caller.permissions.includes(PERMISSIONS.silConfigRead) ||
+      caller.permissions.includes(PERMISSIONS.silConfigManage) ||
+      caller.permissions.includes(PERMISSIONS.aiSchoolConfigManage);
+    if (!hasReadAccess) {
+      throw new SilError(
+        'FORBIDDEN',
+        'Explicit verified SIL permission (sil.use, sil.config.read, or sil.config.manage) is required.',
+        403
+      );
+    }
     const targetTenantId = requestedTenantId?.trim() || caller.tenantId;
     const targetInstanceId = requestedInstanceId?.trim() || caller.applicationInstanceId;
     const config = await this.store.getConfig(targetTenantId, targetInstanceId, caller.verifiedPrincipal);
@@ -526,20 +634,23 @@ export class SchoolIntelligenceLayerService {
     this.assertTenantScope(caller, input.targetTenantId);
 
     if (!isAuthorizedSilAdmin(caller.role, caller.permissions)) {
-      await this.emitAudit({
-        tenantId: caller.tenantId,
-        schoolId: caller.schoolId,
-        applicationInstanceId: caller.applicationInstanceId,
-        eventType: 'SIL_SECURITY_EVENT_BLOCKED',
-        actorUserId: caller.userId,
-        actorRole: caller.role,
-        summary: `Blocked unauthorized SIL rename attempt by role '${caller.role}'.`,
-        metadata: { action: 'update_sil_display_name' },
-        correlationId: input.correlationId ?? `sil_sec_${randomUUID().slice(0, 10)}`
-      });
+      await this.emitAudit(
+        {
+          tenantId: caller.tenantId,
+          schoolId: caller.schoolId,
+          applicationInstanceId: caller.applicationInstanceId,
+          eventType: 'SIL_SECURITY_EVENT_BLOCKED',
+          actorUserId: caller.userId,
+          actorRole: caller.role,
+          summary: `Blocked unauthorized SIL rename attempt by role '${caller.role}'.`,
+          metadata: { action: 'update_sil_display_name' },
+          correlationId: input.correlationId ?? `sil_sec_${randomUUID().slice(0, 10)}`
+        },
+        { principal: caller.verifiedPrincipal }
+      );
       throw new SilError(
         'FORBIDDEN',
-        'Only the school proprietor, authorised principal, or ICT administrator may change the SIL display name.',
+        'Only an explicitly authorised school administrator holding sil.config.manage may change the SIL display name.',
         403
       );
     }
@@ -800,8 +911,15 @@ export class SchoolIntelligenceLayerService {
     limit = 50
   ): Promise<SilAuditEventRecord[]> {
     this.assertTenantScope(caller, requestedTenantId);
-    if (!isAuthorizedSilAdmin(caller.role, caller.permissions) && !caller.isPlatformAdmin) {
-      throw new SilError('FORBIDDEN', 'SIL audit log access requires school administration privileges.', 403);
+    const hasAuditReadPerm =
+      caller.permissions.includes(PERMISSIONS.silAuditRead) ||
+      isAuthorizedSilAdmin(caller.role, caller.permissions);
+    if (!hasAuditReadPerm) {
+      throw new SilError(
+        'FORBIDDEN',
+        'SIL audit log access requires explicit sil.audit.read or sil.config.manage permission.',
+        403
+      );
     }
     const targetTenantId = requestedTenantId?.trim() || caller.tenantId;
     const targetInstanceId = requestedInstanceId?.trim() || caller.applicationInstanceId;
@@ -906,6 +1024,14 @@ export class SchoolIntelligenceLayerService {
     }
   ): Promise<SilChatResponse> {
     this.assertTenantScope(caller, input.targetTenantId);
+
+    if (!caller.permissions.includes(PERMISSIONS.silUse)) {
+      throw new SilError(
+        'FORBIDDEN',
+        'Explicit verified sil.use permission is required to interact with the School Intelligence Layer.',
+        403
+      );
+    }
 
     const message = typeof input.message === 'string' ? input.message.trim() : '';
     if (!message || message.length > 4000) {

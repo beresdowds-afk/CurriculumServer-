@@ -52,6 +52,45 @@ export type CfipreAilInternalApprovalStatus =
   | 'approved'
   | 'rejected';
 
+/**
+ * Explicit separation of the 8 distinct CFIPRE / Commercial / Provisioning stages.
+ * Customer OPEX estimate approval MUST NEVER be conflated with commercial agreement
+ * acceptance, payment settlement, commercial entitlement activation, or internal approval.
+ */
+export interface CfipreAilCommercialLifecycleStages {
+  readonly infrastructureAssessment: 'not_started' | 'completed' | 'blocked';
+  readonly customerOpexApproval: CfipreAilCustomerApprovalStatus;
+  readonly commercialAgreement: 'not_issued' | 'proposed' | 'accepted' | 'superseded';
+  readonly invoice: 'not_issued' | 'issued' | 'paid' | 'void';
+  readonly paymentInitialization: 'not_started' | 'initialized' | 'failed';
+  readonly paymentSettlement:
+    | 'unpaid'
+    | 'pending'
+    | 'verified'
+    | 'failed'
+    | 'expired'
+    | 'refunded'
+    | 'zero_payment_authorized';
+  readonly internalPlatformAdminApproval: CfipreAilInternalApprovalStatus;
+  readonly provisioningAuthorization:
+    | 'blocked'
+    | 'awaiting_payment_or_entitlement'
+    | 'awaiting_internal_approval'
+    | 'authorized'
+    | 'executed'
+    | 'failed';
+}
+
+export interface CfipreAilCommercialEntitlementBinding {
+  readonly entitlementId: string | null;
+  readonly invoiceReference: string | null;
+  readonly paymentReference: string | null;
+  readonly snapshotHash: string | null;
+  readonly mode: 'provider_settlement' | 'authorized_zero_payment' | null;
+  readonly active: boolean;
+  readonly verifiedAt: string | null;
+}
+
 export interface CfipreAilCallerIdentity {
   readonly authenticated: boolean;
   readonly userId: string;
@@ -279,6 +318,8 @@ export interface CfipreAilAuditEntry {
     | 'ESTIMATE_GENERATED'
     | 'CUSTOMER_APPROVAL_RECORDED'
     | 'CUSTOMER_APPROVAL_INVALIDATED'
+    | 'COMMERCIAL_ENTITLEMENT_VERIFIED'
+    | 'COMMERCIAL_ENTITLEMENT_BLOCKED'
     | 'INTERNAL_APPROVAL_REQUESTED'
     | 'INTERNAL_APPROVAL_RECORDED'
     | 'ORCHESTRATOR_SUBMISSION_STARTED'
@@ -316,6 +357,8 @@ export interface CfipreAilSessionState {
   readonly selectedOptionId: string | null;
   readonly activeSnapshotHash: string | null;
   readonly customerApproval: CfipreAilCustomerApprovalRecord;
+  readonly commercialStages: CfipreAilCommercialLifecycleStages;
+  readonly commercialEntitlement: CfipreAilCommercialEntitlementBinding;
   readonly internalApproval: CfipreAilInternalApprovalRecord;
   readonly execution: CfipreAilProvisioningExecutionSnapshot;
   readonly diagnostics: CfipreAilDiagnosticReport[];
@@ -328,5 +371,7 @@ export interface CfipreAilSessionState {
 export interface CfipreAilSubmitExecutionRequest {
   readonly evidenceBundle?: CfipreActivationEvidenceBundle;
   readonly piamApprovalId?: string | null;
+  readonly commercialEntitlementId?: string | null;
+  readonly commercialSnapshotHash?: string | null;
   readonly simulateExecutionFailureReason?: string;
 }

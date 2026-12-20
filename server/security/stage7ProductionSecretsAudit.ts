@@ -82,7 +82,7 @@ const REQUIRED_UNIFIED_BACKEND_SECRETS = [
 ] as const;
 
 const REQUIRED_SCME_SECRETS = [
-  'curriculum-postgres-runtime-url',
+  'curriculum-scme-postgres-runtime-url',
   'curriculum-control-plane-secret',
   'curriculum-scme-storage-vault-keys',
   'curriculum-scme-storage-vault-active-key-id'
@@ -91,6 +91,7 @@ const REQUIRED_SCME_SECRETS = [
 const FORBIDDEN_IN_ANY_RUNTIME_MANIFEST = [
   'MIGRATION_DATABASE_URL',
   'curriculum-postgres-migration-url',
+  'curriculum-scme-postgres-migration-url',
   'SUPABASE_SERVICE_ROLE_KEY',
   'SUPABASE_ANON_KEY',
   'SUPABASE_ACCESS_TOKEN',
@@ -114,6 +115,9 @@ const FORBIDDEN_THIRD_PARTY_SECRETS_IN_CORE_RUNTIME = [
 ] as const;
 
 const FORBIDDEN_IN_SCME_MANIFEST = [
+  'curriculum-postgres-runtime-url',
+  'supabase_postgres',
+  'supavisor_transaction',
   'AUDIT_SIGNING_KMS_KEY_RESOURCE',
   'AUDIT_SIGNING_KMS_ACTIVE_KEY_VERSION',
   'AUDIT_SIGNING_KMS_KEY_VERSION',
@@ -252,9 +256,12 @@ export function auditStage7ProductionSecretsRepository(
       }
     }
 
-    // No Cloud SQL instance attachment on central Supabase runtime manifests
-    if (/cloudsql-instances/i.test(activeYaml)) {
-      localViolations.push(`${manifestRel} contains a Cloud SQL attachment, violating approved Supabase PostgreSQL architecture.`);
+    // Central Supabase runtime & frontends must NEVER attach Cloud SQL; SCME MUST attach its dedicated Cloud SQL instance
+    if (manifestRel !== CORE_SCME_MANIFEST && /cloudsql-instances/i.test(activeYaml)) {
+      localViolations.push(`${manifestRel} contains a Cloud SQL attachment, violating approved central Supabase PostgreSQL architecture.`);
+    }
+    if (manifestRel === CORE_SCME_MANIFEST && !/run\.googleapis\.com\/cloudsql-instances/i.test(activeYaml)) {
+      localViolations.push(`${manifestRel} must attach the existing shared-core Cloud SQL instance for dedicated curriculum_scme DB.`);
     }
 
     // No hardcoded literal secrets

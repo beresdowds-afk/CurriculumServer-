@@ -221,7 +221,11 @@ const PROVISIONING_SELECT = `
               ELSE 'pending' END AS application_readiness,
          deployment.deployment_status,
          CASE WHEN invitation_outbox.status = 'delivered' THEN 'delivered'
-              WHEN invitation_outbox.status IN ('retryable_failure', 'failed') THEN 'retryable_failure'
+              WHEN invitation_outbox.status = 'sent' THEN 'sent'
+              WHEN invitation_outbox.status = 'queued' THEN 'queued'
+              WHEN invitation_outbox.status = 'bounced' THEN 'bounced'
+              WHEN invitation_outbox.status = 'failed' THEN 'failed'
+              WHEN invitation_outbox.status = 'retryable_failure' THEN 'retryable_failure'
               WHEN invitation_outbox.status = 'sending' THEN 'sending'
               ELSE 'pending' END AS invitation_delivery_status,
          s.id AS school_id, t.id AS tenant_id, ai.id AS instance_id,

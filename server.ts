@@ -92,9 +92,19 @@ import {
   type PersistedProvisioningOperation,
   type PersistedSchoolProvisioning
 } from './server/db/schoolProvisioningRepository';
-import { createVerifiedTenantPrincipal, type VerifiedTenantPrincipal } from './server/db/tenantContext';
+import {
+  createVerifiedTenantPrincipal,
+  withTenantTransaction,
+  type VerifiedTenantPrincipal
+} from './server/db/tenantContext';
 import { createStrictCorsMiddleware, buildCorsPolicyConfig } from './server/security/corsPolicy';
 import { evaluateP3ProductionReadiness } from './server/security/p3ProductionReadiness';
+import {
+  detectUntrustedClientPaymentFlags,
+  isForbiddenCommercialPlaceholder,
+  verifyCommercialAuthorization
+} from './server/provisioning/commercialAuthorizationVerifier';
+import { evaluateEndToEndProductionReadiness } from './server/provisioning/productionReadinessGates';
 import { PersistentSyncError, PersistentSyncService } from './server/sync/persistentSyncService';
 import {
   createProductionPiamVerificationAdapter,
@@ -104,7 +114,7 @@ import { createProductionPrivilegedMfaVerifier } from './server/security/privile
 import { AuthorizationRepository } from './server/authorization/authorizationRepository';
 import { createSchoolFinanceRouter } from './server/db/schoolFinanceRoutes';
 import { createAuthorizationMiddleware, resolveRequestClientIp } from './server/authorization/middleware';
-import { PERMISSIONS } from './server/authorization/permissions';
+import { PERMISSIONS, PLATFORM_ADMIN_ROLE } from './server/authorization/permissions';
 import {
   SchoolAdministrationError,
   SchoolAdministrationRepository,
@@ -177,6 +187,10 @@ import { createCentralStorageRouter } from './server/storage/routes';
 import { createCustomDomainRouter } from './server/domains/routes';
 import { createPaymentConnectivityRouter } from './server/paymentConnectivity/routes';
 import { createCustomerOnboardingRouter } from './server/onboarding/customerOnboardingRoutes';
+import {
+  CommercialEntitlementError,
+  CommercialEntitlementService
+} from './server/onboarding/commercialEntitlementService';
 import { createStudentTranscriptRouter } from './server/students/studentTranscriptRoutes';
 import {
   CsTameCapacityHandoffError,
@@ -4892,6 +4906,19 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     return;
   }
 
+  // 1. Reject browser/client-supplied payment confirmation flags immediately (fail closed).
+  const untrustedPaymentFlags = detectUntrustedClientPaymentFlags(req.body);
+  if (untrustedPaymentFlags.length > 0) {
+    res.status(400).json({
+      success: false,
+      error: `Client-supplied payment status flags (${untrustedPaymentFlags.join(', ')}) are forbidden. Payment confirmation must be verified by the backend.`,
+      code: 'UNTRUSTED_PAYMENT_CONFIRMATION_FLAG',
+      correlationId,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+
   let request: SchoolProvisioningRequest;
   try {
     request = validateSchoolProvisioningRequest(req.body);
@@ -4906,72 +4933,56 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
     return;
   }
 
-  // Enforce authoritative published price book authority whenever registration
-  // references a price book version or canonical published subscription plan.
+  // 2. Reject unsafe commercial placeholder references (e.g. 'manual-approval-required').
+  if (
+    isForbiddenCommercialPlaceholder(request.commercial.planReference) ||
+    isForbiddenCommercialPlaceholder(request.commercial.priceReference) ||
+    isForbiddenCommercialPlaceholder(request.commercial.serviceId)
+  ) {
+    res.status(422).json({
+      success: false,
+      error: 'Unsafe placeholder commercial references (such as manual-approval-required) are forbidden. Select an authoritative plan from the published Price Book.',
+      code: 'UNSAFE_COMMERCIAL_PLACEHOLDER_REJECTED',
+      correlationId,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+
+  // 3. Enforce authoritative published Price Book and commercial payment / deferred credit authorization.
   const commercialEngine = getCommercialPlatformEngine();
   const referencesPriceBookPlan =
     Boolean(request.commercial.priceBookVersionId) ||
     Boolean(request.commercial.serviceId) ||
     request.commercial.planReference.startsWith('PLAN_') ||
     request.commercial.planReference.startsWith('plan_');
+  const strictCommercialMode = process.env.STRICT_COMMERCIAL_AUTHORIZATION === 'true';
 
-  if (referencesPriceBookPlan) {
-    await commercialEngine.ensureHydrated();
-    const billingCycle =
-      request.commercial.commercialModel === 'annual'
-        ? 'yearly'
-        : request.commercial.commercialModel === 'lease_to_own'
-          ? 'lease_to_own'
-          : 'monthly';
-    try {
-      const resolved = commercialEngine.resolveAuthoritativePublicPlanSelection({
-        planId: request.commercial.planReference,
-        serviceId: request.commercial.serviceId,
-        billingCycle,
-        expectedPriceBookVersionId: request.commercial.priceBookVersionId,
-        clientSuppliedAmountNgn:
-          request.commercial.agreedAmountMinor !== undefined
-            ? request.commercial.agreedAmountMinor / 100
-            : undefined
-      });
-      request = {
-        ...request,
-        commercial: {
-          ...request.commercial,
-          planReference: resolved.plan.serviceId,
-          serviceId: resolved.plan.serviceId,
-          priceReference: resolved.versionCode,
-          priceBookVersionId: resolved.priceBookVersionId,
-          agreedAmountMinor:
-            resolved.authoritativeAmountNgn !== null
-              ? Math.round(resolved.authoritativeAmountNgn * 100)
-              : request.commercial.agreedAmountMinor
-        }
-      };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Authoritative commercial price validation failed.';
-      const status = msg.startsWith('PRICE_BOOK_VERSION_CHANGED') || msg.startsWith('CLIENT_PRICE_TAMPERING_DETECTED')
-        ? 409
-        : msg.startsWith('NO_PUBLISHED_PRICE_BOOK')
-          ? 503
-          : 422;
-      const code = msg.startsWith('PRICE_BOOK_VERSION_CHANGED')
-        ? 'PRICE_BOOK_VERSION_CHANGED'
-        : msg.startsWith('CLIENT_PRICE_TAMPERING_DETECTED')
-          ? 'CLIENT_PRICE_TAMPERING_DETECTED'
-          : msg.startsWith('NO_PUBLISHED_PRICE_BOOK')
-            ? 'NO_PUBLISHED_PRICE_BOOK'
-            : 'COMMERCIAL_PRICE_VALIDATION_FAILED';
-      res.status(status).json({
+  if (referencesPriceBookPlan || strictCommercialMode) {
+    const commercialEval = await verifyCommercialAuthorization(
+      request,
+      {
+        priceBookAuthority: commercialEngine,
+        requirePaymentOrDeferredAuthorization: strictCommercialMode
+      },
+      req.body
+    );
+    if (!commercialEval.authorized) {
+      res.status(commercialEval.httpStatus).json({
         success: false,
-        error: msg,
-        code,
-        requiresReconfirmation: code === 'PRICE_BOOK_VERSION_CHANGED',
+        error: commercialEval.message,
+        code: commercialEval.code,
+        commercialAuthorizationStatus: commercialEval.status,
+        requiresReconfirmation: commercialEval.requiresReconfirmation === true,
         correlationId,
         timestamp: new Date().toISOString()
       });
       return;
     }
+    request = {
+      ...request,
+      commercial: commercialEval.normalizedCommercial
+    };
   }
 
   try {
@@ -5073,6 +5084,16 @@ app.post('/api/v1/schools/provision', requireProvisioningPlatformAdmin, async (r
       timestamp: new Date().toISOString()
     });
   }
+});
+
+app.get('/api/v1/schools/provision/readiness/gates', requireProvisioningPlatformAdmin, (req: Request, res: Response) => {
+  const evaluation = evaluateEndToEndProductionReadiness();
+  res.json({
+    success: true,
+    data: evaluation,
+    correlationId: req.correlationId,
+    timestamp: new Date().toISOString()
+  });
 });
 
 app.get('/api/v1/schools/provision/:instanceId', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
@@ -8935,6 +8956,8 @@ app.use(
   createCustomerOnboardingRouter({
     getPool: getOptionalPool,
     authorizationMiddleware,
+    getCommercialEngine: getCommercialPlatformEngine,
+    getBillingEngine: getBillingRemediationEngine,
     resolvePublishedPriceBook: async () => {
       const published = getCommercialPlatformEngine().getPublishedPriceBook();
       return {
@@ -8987,41 +9010,119 @@ const sharedCfipreEngine = new CfipreProvisioningEngine();
 const sharedCfipreAilService = new CfipreAiIntelligenceService({
   cfipreEngine: sharedCfipreEngine,
   commercialEngine: getCommercialPlatformEngine(),
+  commercialEntitlementVerifier: {
+    verifyCommercialEntitlement: async input => {
+      const pool = getOptionalPool();
+      if (!pool) {
+        return {
+          authorized: false,
+          code: 'DATABASE_UNAVAILABLE',
+          httpStatus: 503,
+          reason:
+            'PostgreSQL persistence is unavailable to verify commercial entitlement and payment settlement; provisioning blocked fail-closed.'
+        };
+      }
+      if (!input.commercialEntitlementId) {
+        return {
+          authorized: false,
+          code: 'COMMERCIAL_ENTITLEMENT_REQUIRED',
+          httpStatus: 402,
+          reason:
+            'Customer OPEX estimate approval alone does not authorize provisioning. A verified commercial entitlement (accepted agreement + settled payment or authorized zero-payment) is required.'
+        };
+      }
+      const entitlementSvc = new CommercialEntitlementService(pool, {
+        priceBookAuthority: getCommercialPlatformEngine(),
+        billingEngine: getBillingRemediationEngine()
+      });
+      try {
+        const status = await entitlementSvc.getEntitlementStatusForCustomer(
+          input.commercialEntitlementId,
+          input.customerId
+        );
+        const ent = status.entitlement;
+        const verified = await entitlementSvc.assertProvisioningEntitlementValid({
+          entitlementId: ent.id,
+          customerId: input.customerId,
+          onboardingApplicationId: ent.onboardingApplicationId,
+          iiapeProfileId: ent.iiapeProfileId,
+          iiapeProfileVersion: ent.iiapeProfileVersion,
+          compositionHash: ent.compositionHash,
+          expectedSnapshotHash: input.expectedSnapshotHash ?? undefined
+        });
+        return {
+          authorized: true,
+          entitlementId: verified.id,
+          invoiceReference: verified.invoiceReference,
+          paymentReference: verified.paymentReference,
+          snapshotHash:
+            typeof verified.proposal.commercialSnapshotHash === 'string'
+              ? verified.proposal.commercialSnapshotHash
+              : input.opexSnapshotHash,
+          mode:
+            verified.settlementStatus === 'zero_payment_authorized'
+              ? 'authorized_zero_payment'
+              : 'provider_settlement',
+          verifiedAt: verified.settlementVerifiedAt ?? new Date().toISOString()
+        };
+      } catch (err) {
+        if (err instanceof CommercialEntitlementError) {
+          return {
+            authorized: false,
+            code: err.code,
+            httpStatus: err.httpStatus,
+            reason: err.message
+          };
+        }
+        return {
+          authorized: false,
+          code: 'COMMERCIAL_ENTITLEMENT_VERIFICATION_ERROR',
+          httpStatus: 503,
+          reason:
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify commercial entitlement; provisioning blocked fail-closed.'
+        };
+      }
+    }
+  },
   orchestratorHook: {
     notifyProvisioningRun: async input => {
       const pool = getOptionalPool();
-      if (!pool) return null;
-      try {
-        const orchestrator = new FeatureProvisioningOrchestrator(pool, process.env, {
-          csiimeEngine: getSharedCsIimeEngine() ?? null,
-          shellScriptGovernance: sharedShellScriptGovernance
-        });
-        const tenantPrincipal = createVerifiedTenantPrincipal({
-          valid: true,
-          context: {
-            tenantId: input.tenantId,
-            role: 'school_admin',
-            userId: `cfipre-ail:${input.sessionId}`,
-            applicationInstanceId: input.applicationInstanceId
-          } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
-        });
-        const run = await orchestrator.createProvisioningRun(
-          tenantPrincipal,
-          {
-            applicationInstanceId: input.applicationInstanceId,
-            schoolId: input.schoolId,
-            requestedFeatures: [...input.selectedFeatures],
-            idempotencyKey: `cfipre-ail-orch:${input.contractHash.slice(0, 24)}`,
-            requiresGcpProjectCreation: input.deploymentTarget === 'dedicated_gcp_project',
-            requiresBillingAssociation: input.deploymentTarget === 'dedicated_gcp_project'
-          }
+      if (!pool) {
+        throw new Error(
+          'Feature Provisioning Orchestrator requires durable PostgreSQL persistence; direct CFIPRE fallback is prohibited.'
         );
-        return { orchestratorRunId: run.runId };
-      } catch {
-        // When a non-seven/canonical feature bundle or offline DB state defers to CFIPRE directly,
-        // do not create a shadow orchestrator; CFIPRE remains authoritative and reports real status.
-        return null;
       }
+      if (!input.actorUserId?.trim() || !input.actorRole?.trim() || !input.tenantId?.trim()) {
+        throw new Error(
+          'Verified caller identity (actorUserId, actorRole, tenantId) is required for Feature Provisioning Orchestrator submission.'
+        );
+      }
+      const orchestrator = new FeatureProvisioningOrchestrator(pool, process.env, {
+        csiimeEngine: getSharedCsIimeEngine() ?? null,
+        shellScriptGovernance: sharedShellScriptGovernance
+      });
+      // Bind VerifiedTenantPrincipal strictly to the authenticated caller identity — NEVER fabricate a synthetic school_admin principal
+      const verifiedPrincipal = createVerifiedTenantPrincipal({
+        valid: true,
+        context: {
+          tenantId: input.tenantId,
+          role: input.actorRole,
+          userId: input.actorUserId,
+          email: input.actorEmail ?? `${input.actorUserId}@curriculumserver.local`,
+          applicationInstanceId: input.applicationInstanceId
+        } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+      });
+      const run = await orchestrator.createProvisioningRun(verifiedPrincipal, {
+        applicationInstanceId: input.applicationInstanceId,
+        schoolId: input.schoolId,
+        requestedFeatures: [...input.selectedFeatures],
+        idempotencyKey: `cfipre-ail-orch:${input.contractHash.slice(0, 24)}`,
+        requiresGcpProjectCreation: input.deploymentTarget === 'dedicated_gcp_project',
+        requiresBillingAssociation: input.deploymentTarget === 'dedicated_gcp_project'
+      });
+      return { orchestratorRunId: run.runId };
     }
   },
   auditSink: {
@@ -9067,6 +9168,56 @@ const sharedSilStore = (() => {
 const sharedSilService = new SchoolIntelligenceLayerService({
   store: sharedSilStore,
   getAiGatewayHealth: () => centralAiGatewayService.getHealth(),
+  entitlementVerifier: {
+    verifySchoolSilEntitlement: async input => {
+      // Authoritative Commercial Platform Engine subscription lookup (fail-closed when absent or inactive)
+      try {
+        const commercialEngine = getCommercialPlatformEngine();
+        const profile = commercialEngine.getTenantCommercialProfile(
+          input.tenantId,
+          input.tenantId,
+          true
+        );
+        const activeSub = profile.subscriptions.find(
+          sub => sub.status === 'active' || sub.status === 'grace_period'
+        );
+        if (activeSub) {
+          return {
+            verified: true,
+            entitlementStatus: activeSub.status === 'grace_period' ? 'grace_period' : 'active',
+            planReference: activeSub.priceBookVersionId || input.requestedPlanReference || 'verified-subscription',
+            commercialModel: 'included_in_subscription',
+            expiresAt: null,
+            source: 'commercial_platform_engine',
+            reason: `Verified ${activeSub.status} commercial subscription '${activeSub.id}'.`,
+            subscriptionId: activeSub.id
+          };
+        }
+        const suspendedSub = profile.subscriptions.find(sub => sub.status === 'suspended');
+        if (suspendedSub) {
+          return {
+            verified: false,
+            entitlementStatus: 'suspended',
+            planReference: suspendedSub.priceBookVersionId || 'suspended-subscription',
+            commercialModel: 'included_in_subscription',
+            source: 'commercial_platform_engine',
+            reason: `Commercial subscription '${suspendedSub.id}' is suspended.`,
+            subscriptionId: suspendedSub.id
+          };
+        }
+      } catch {
+        // Fall through to fail-closed unverified result below
+      }
+      return {
+        verified: false,
+        entitlementStatus: 'invalid',
+        planReference: input.requestedPlanReference || 'unverified-entitlement',
+        commercialModel: 'included_in_subscription',
+        source: 'unverified_fail_closed',
+        reason: `No active verified commercial subscription found for tenant '${input.tenantId}'.`
+      };
+    }
+  },
   auditSink: {
     record: event => {
       try {
@@ -9146,14 +9297,68 @@ app.use(
   createSilRouter({
     service: sharedSilService,
     verifyTenantToken: token => {
-      const verified = cfipreVerifyTenantToken(token);
-      if (!verified) return null;
+      const verification = ServerTenantTokenService.verifyTenantToken(token);
+      if (!verification.valid || !verification.context) return null;
+      const ctx = verification.context;
+      const tenantId = String(ctx.tenantId || '');
+      const userId = String(ctx.userId || ctx.email || '');
+      if (!tenantId || !userId) return null;
       return {
-        ...verified,
-        applicationInstanceId: verified.tenantId
+        userId,
+        email: ctx.email,
+        role: String(ctx.role || ''),
+        tenantId,
+        schoolId: tenantId,
+        applicationInstanceId: tenantId,
+        verifiedPrincipal: createVerifiedTenantPrincipal(verification)
       };
     },
-    resolvePlatformSessionCookie: cfipreResolvePlatformSessionCookie
+    resolvePlatformSessionCookie: cfipreResolvePlatformSessionCookie,
+    resolvePermissions: async params => {
+      // Explicit PIAM / PostgreSQL RBAC permission resolution (WP2: NEVER derive from role strings)
+      if (params.isPlatformAdmin && params.roles?.includes(PLATFORM_ADMIN_ROLE)) {
+        return [
+          PERMISSIONS.silUse,
+          PERMISSIONS.silConfigRead,
+          PERMISSIONS.silConfigManage,
+          PERMISSIONS.silReadinessRead,
+          PERMISSIONS.silAuditRead
+        ];
+      }
+      const pool = getOptionalPool();
+      if (!pool) return [];
+      try {
+        const principal = createVerifiedTenantPrincipal({
+          valid: true,
+          context: {
+            tenantId: params.tenantId,
+            role: params.role,
+            userId: params.userId,
+            applicationInstanceId: params.applicationInstanceId
+          } as unknown as Parameters<typeof createVerifiedTenantPrincipal>[0]['context']
+        });
+        return await withTenantTransaction(pool, principal, async client => {
+          const result = await client.query<{ permission_code: string }>(
+            `SELECT DISTINCT rp.permission_code
+             FROM production.memberships m
+             JOIN production.membership_role_assignments mra
+               ON mra.membership_id = m.id
+              AND mra.tenant_id = m.tenant_id
+              AND mra.status = 'active'
+             JOIN production.role_permissions rp
+               ON rp.role_code = mra.role_code
+             WHERE m.tenant_id = $1::uuid
+               AND m.user_id = $2::uuid
+               AND m.status = 'active'`,
+            [params.tenantId, params.userId]
+          );
+          return result.rows.map(r => r.permission_code);
+        });
+      } catch {
+        // Fail closed when RBAC database query fails or UUIDs are invalid
+        return [];
+      }
+    }
   })
 );
 

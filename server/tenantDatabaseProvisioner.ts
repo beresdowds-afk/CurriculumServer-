@@ -777,6 +777,44 @@ function allChecksPassed(checks: unknown, required: readonly string[]): boolean 
     Object.values(checks).every(value => value === true);
 }
 
+export const RESERVED_SCME_DATABASE_NAMES = new Set<string>([
+  'curriculum_scme'
+]);
+
+export const RESERVED_SCME_RUNTIME_ROLES = new Set<string>([
+  'scme_runtime_user',
+  'scme_runtime',
+  'scme_migrator',
+  'scme_owner'
+]);
+
+const RESERVED_SCME_SECRET_NAME_RE = /\/secrets\/curriculum-scme-(?:postgres|storage-vault)/i;
+
+export function assertNotReservedScmeDatabaseResource(
+  resource: Pick<ProvisioningResource, 'databaseName' | 'runtimeRoleName' | 'secretManagerReference'>
+): void {
+  const dbName = resource.databaseName.trim().toLowerCase();
+  const roleName = resource.runtimeRoleName.trim().toLowerCase();
+  if (RESERVED_SCME_DATABASE_NAMES.has(dbName) || /^curriculum_scme(?:_|$)/.test(dbName)) {
+    throw new TenantProvisioningError(
+      'RESERVED_SCME_RESOURCE_COLLISION',
+      `Standalone school-instance provisioning cannot target reserved SCME database '${resource.databaseName}'.`
+    );
+  }
+  if (RESERVED_SCME_RUNTIME_ROLES.has(roleName) || /^scme_/.test(roleName)) {
+    throw new TenantProvisioningError(
+      'RESERVED_SCME_RESOURCE_COLLISION',
+      `Standalone school-instance provisioning cannot reuse reserved SCME database role '${resource.runtimeRoleName}'.`
+    );
+  }
+  if (RESERVED_SCME_SECRET_NAME_RE.test(resource.secretManagerReference)) {
+    throw new TenantProvisioningError(
+      'RESERVED_SCME_RESOURCE_COLLISION',
+      'Standalone school-instance provisioning cannot reference reserved SCME Secret Manager secrets.'
+    );
+  }
+}
+
 function validateDatabaseResource(
   resource: ProvisioningResource,
   contract?: TenantProvisioningContract
@@ -793,6 +831,9 @@ function validateDatabaseResource(
       containsCredential(resource.evidence)) {
     throw new TenantProvisioningError('RESOURCE_UNVERIFIED', 'Database provider returned an invalid resource record.');
   }
+
+  // Enforce strict isolation between standalone school-instance DBs and dedicated SCME DB
+  assertNotReservedScmeDatabaseResource(resource);
 
   if (contract) {
     const expected = resolveContractDatabaseProvider(contract);

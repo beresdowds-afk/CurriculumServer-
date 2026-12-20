@@ -535,6 +535,11 @@ export interface ProvisioningCompositionRequest {
   allowPartialReadyChildCapabilities?: boolean;
   customDomain?: string;
   schoolSlug?: string;
+  /** Optional explicit application template reference; validated against authoritative template registry. */
+  templateId?: string;
+  templateVersion?: string;
+  /** Optional contractually purchased suites; when provided, unpurchased suites are rejected. */
+  entitledSuites?: readonly CanonicalFeatureSuiteId[];
 }
 
 export interface CentralServiceAssessmentItem {
@@ -585,6 +590,7 @@ export interface ProvisioningCompositionResult {
   centralServiceAssessments: CentralServiceAssessmentItem[];
   databaseArchitecture: {
     strategy: DatabaseProvisioningStrategy;
+    provider?: 'supabase_postgres' | 'cloud_sql_postgres';
     tenantIsolationMode: 'forced_rls_tenant_scoped';
     requiredMigrations: number[];
     databaseTables: string[];
@@ -613,6 +619,37 @@ export interface ProvisioningCompositionResult {
   migrationWarnings: string[];
   errors: string[];
   builderConfiguration: ApplicationInstanceConfiguration | null;
+  /** Deterministic composition versioning and cryptographic integrity hash (v2) */
+  compositionVersion?: string;
+  canonicalFeatureManifestVersion?: string;
+  suiteRegistryVersion?: string;
+  commercialContractVersion?: string;
+  compositionHash?: string;
+  /** Explicit separation of commercially selected vs contractually purchased suites */
+  commerciallySelectedSuites?: CanonicalFeatureSuiteId[];
+  contractuallyPurchasedSuites?: CanonicalFeatureSuiteId[];
+  /** Billable F1–F15 school features distinct from mandatory foundation F0 */
+  billableFeatures?: CanonicalSchoolFeatureId[];
+  /** Deferred or unavailable capabilities excluded or flagged during composition */
+  deferredOrUnavailableCapabilities?: Array<{
+    capabilityId: string;
+    status: string;
+    reason: string;
+  }>;
+  /** Validated authoritative application template binding */
+  applicationTemplate?: {
+    applicationId: CanonicalApplicationId;
+    templateId: string;
+    templateVersion: string;
+    status: string;
+    valid: boolean;
+  };
+  /** Structured explanation of composition acceptance or rejection */
+  explanation?: {
+    accepted: boolean;
+    summary: string;
+    reasons: string[];
+  };
 }
 
 export function isCanonicalSchoolFeatureId(value: string): value is CanonicalSchoolFeatureId {

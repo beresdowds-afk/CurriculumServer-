@@ -228,40 +228,49 @@ test('Legacy combined frontend entrypoints, root vite config, and backend fronte
   );
 });
 
-test('Cloud Build holds exclusive frontend production deployment authority while GitHub Actions frontend workflows remain validation-only', () => {
-  const serverWf = fs.readFileSync(
-    path.join(REPO_ROOT, '.github/workflows/deploy-curriculum-server.yml'),
+test('Cloud Build holds exclusive frontend production deployment authority and legacy GitHub Actions frontend workflows are retired', () => {
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, '.github/workflows/deploy-curriculum-server.yml')),
+    false,
+    'Retired GitHub Actions workflow deploy-curriculum-server.yml must be deleted'
+  );
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, '.github/workflows/deploy-curriculum-flow.yml')),
+    false,
+    'Retired GitHub Actions workflow deploy-curriculum-flow.yml must be deleted'
+  );
+
+  const serverCb = fs.readFileSync(
+    path.join(REPO_ROOT, 'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml'),
     'utf8'
   );
-  const flowWf = fs.readFileSync(
-    path.join(REPO_ROOT, '.github/workflows/deploy-curriculum-flow.yml'),
+  const flowCb = fs.readFileSync(
+    path.join(REPO_ROOT, 'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml'),
     'utf8'
   );
   const cloudbuild = fs.readFileSync(path.join(REPO_ROOT, 'cloudbuild.yaml'), 'utf8');
 
-  for (const [name, wf] of [
-    ['deploy-curriculum-server.yml', serverWf],
-    ['deploy-curriculum-flow.yml', flowWf]
+  for (const [name, cb] of [
+    ['deploy-curriculum-server.cloudbuild.yaml', serverCb],
+    ['deploy-curriculum-flow.cloudbuild.yaml', flowCb]
   ]) {
-    assert.match(wf, /run:\s*npm ci\b/, `${name} must use npm ci`);
-    assert.match(wf, /npm run lint/, `${name} must run type check`);
-    assert.match(wf, /npm run test:separation/, `${name} must run separation tests`);
-    assert.match(wf, /concurrency:/, `${name} must define a concurrency guard`);
-    assert.doesNotMatch(wf, /:latest\b/, `${name} must never reference :latest`);
-    assert.doesNotMatch(wf, /\bgcloud\s+run\s+deploy\b/, `${name} must not deploy outside Cloud Build`);
-    assert.doesNotMatch(wf, /\bdocker\s+push\b/, `${name} must not push images outside Cloud Build`);
-    assert.doesNotMatch(wf, /google-github-actions\/auth/, `${name} must not authenticate to GCP`);
-    assert.doesNotMatch(wf, /id-token:\s*write/, `${name} must not request OIDC write tokens`);
-    assert.match(wf, /GITHUB_STEP_SUMMARY/, `${name} must publish validation status summary`);
+    assert.match(cb, /\bnpm ci\b/, `${name} must use npm ci`);
+    assert.match(cb, /npm run typecheck/, `${name} must run typecheck`);
+    assert.match(cb, /npm run test:separation/, `${name} must run separation tests`);
+    assert.match(cb, /_EXECUTE_DEPLOY:\s*'false'/, `${name} must default _EXECUTE_DEPLOY to false`);
+    assert.match(cb, /@sha256:/, `${name} must deploy strictly by immutable @sha256: digest`);
+    assert.doesNotMatch(cb, /--image\s+\S+:latest\b/, `${name} must never deploy :latest`);
+    assert.doesNotMatch(cb, /google-github-actions\/auth/, `${name} must not depend on retired GitHub Actions auth`);
+    assert.match(cb, /emit-audit-report/, `${name} must emit structured Cloud Build audit record`);
   }
 
-  assert.match(serverWf, /SERVICE_NAME:\s*curriculum-server/);
-  assert.match(serverWf, /curriculumserver\.com\.ng/);
-  assert.match(serverWf, /www\.curriculumserver\.com\.ng/);
+  assert.match(serverCb, /_SERVICE_NAME:\s*curriculum-server/);
+  assert.match(serverCb, /curriculumserver\.com\.ng/);
+  assert.match(serverCb, /www\.curriculumserver\.com\.ng/);
 
-  assert.match(flowWf, /SERVICE_NAME:\s*curriculum-flow/);
-  assert.match(flowWf, /curriculumflow\.com\.ng/);
-  assert.match(flowWf, /www\.curriculumflow\.com\.ng/);
+  assert.match(flowCb, /_SERVICE_NAME:\s*curriculum-flow/);
+  assert.match(flowCb, /curriculumflow\.com\.ng/);
+  assert.match(flowCb, /www\.curriculumflow\.com\.ng/);
 
   assert.match(cloudbuild, /_DEPLOY_TARGET:\s*UNSET/);
   assert.match(cloudbuild, /_COORDINATED_BOTH_APPROVAL:\s*REQUIRED_FOR_BOTH/);

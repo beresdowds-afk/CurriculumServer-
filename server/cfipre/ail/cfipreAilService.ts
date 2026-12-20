@@ -62,6 +62,7 @@ export class CfipreAilError extends Error {
       | 'STALE_ESTIMATE_SNAPSHOT'
       | 'APPROVAL_BLOCKED'
       | 'CUSTOMER_APPROVAL_REQUIRED'
+      | 'COMMERCIAL_ENTITLEMENT_REQUIRED'
       | 'PLATFORM_ADMIN_REQUIRED'
       | 'OPTION_NOT_FOUND'
       | 'PROVISIONING_BLOCKED'
@@ -90,7 +91,34 @@ export interface CfipreAilOrchestratorSubmissionHook {
     contractHash: string;
     deploymentTarget: DeploymentTargetOption;
     selectedFeatures: readonly CfipreCanonicalId[];
+    actorUserId: string;
+    actorEmail?: string;
+    actorRole: string;
+    isPlatformAdmin: boolean;
   }): Promise<{ orchestratorRunId: string } | null>;
+}
+
+export interface CfipreAilCommercialEntitlementVerifier {
+  verifyCommercialEntitlement(input: {
+    sessionId: string;
+    customerId: string;
+    tenantId: string;
+    schoolId: string;
+    commercialEntitlementId: string | null;
+    expectedSnapshotHash: string | null;
+    opexSnapshotHash: string;
+  }): Promise<{
+    authorized: boolean;
+    code?: string;
+    reason?: string;
+    httpStatus?: number;
+    entitlementId?: string | null;
+    invoiceReference?: string | null;
+    paymentReference?: string | null;
+    snapshotHash?: string | null;
+    mode?: 'provider_settlement' | 'authorized_zero_payment' | null;
+    verifiedAt?: string | null;
+  }>;
 }
 
 export interface CfipreAilServiceOptions {
@@ -101,6 +129,7 @@ export interface CfipreAilServiceOptions {
   readonly defaultAvailability?: CfipreAilInfrastructureAvailabilitySnapshot;
   readonly auditSink?: CfipreAilAuditSink;
   readonly orchestratorHook?: CfipreAilOrchestratorSubmissionHook;
+  readonly commercialEntitlementVerifier?: CfipreAilCommercialEntitlementVerifier;
 }
 
 const DEFAULT_AVAILABILITY: CfipreAilInfrastructureAvailabilitySnapshot = {
@@ -186,6 +215,7 @@ export class CfipreAiIntelligenceService {
   private readonly readinessOptions?: CfipreReadinessEvaluationOptions;
   private readonly auditSink?: CfipreAilAuditSink;
   private readonly orchestratorHook?: CfipreAilOrchestratorSubmissionHook;
+  private readonly commercialEntitlementVerifier?: CfipreAilCommercialEntitlementVerifier;
 
   constructor(options: CfipreAilServiceOptions) {
     this.cfipreEngine = options.cfipreEngine ?? new CfipreProvisioningEngine();
@@ -195,6 +225,7 @@ export class CfipreAiIntelligenceService {
     this.readinessOptions = options.readinessOptions;
     this.auditSink = options.auditSink;
     this.orchestratorHook = options.orchestratorHook;
+    this.commercialEntitlementVerifier = options.commercialEntitlementVerifier;
   }
 
   getCatalog() {
@@ -232,7 +263,29 @@ export class CfipreAiIntelligenceService {
 
   hydrateSession(session: CfipreAilSessionState): void {
     if (!session?.sessionId) return;
-    this.sessions.set(session.sessionId, session);
+    const normalized: CfipreAilSessionState = {
+      ...session,
+      commercialStages: session.commercialStages ?? {
+        infrastructureAssessment: session.evaluatedOptions.length > 0 ? 'completed' : 'not_started',
+        customerOpexApproval: session.customerApproval?.status ?? 'not_requested',
+        commercialAgreement: 'not_issued',
+        invoice: 'not_issued',
+        paymentInitialization: 'not_started',
+        paymentSettlement: 'unpaid',
+        internalPlatformAdminApproval: session.internalApproval?.status ?? 'not_required',
+        provisioningAuthorization: 'blocked'
+      },
+      commercialEntitlement: session.commercialEntitlement ?? {
+        entitlementId: null,
+        invoiceReference: null,
+        paymentReference: null,
+        snapshotHash: null,
+        mode: null,
+        active: false,
+        verifiedAt: null
+      }
+    };
+    this.sessions.set(normalized.sessionId, normalized);
   }
 
   private emitAudit(
@@ -361,6 +414,25 @@ export class CfipreAiIntelligenceService {
         recordedAt: null,
         invalidatedAt: null,
         invalidationReason: null
+      },
+      commercialStages: {
+        infrastructureAssessment: 'not_started',
+        customerOpexApproval: 'not_requested',
+        commercialAgreement: 'not_issued',
+        invoice: 'not_issued',
+        paymentInitialization: 'not_started',
+        paymentSettlement: 'unpaid',
+        internalPlatformAdminApproval: 'not_required',
+        provisioningAuthorization: 'blocked'
+      },
+      commercialEntitlement: {
+        entitlementId: null,
+        invoiceReference: null,
+        paymentReference: null,
+        snapshotHash: null,
+        mode: null,
+        active: false,
+        verifiedAt: null
       },
       internalApproval: {
         required: false,
@@ -761,7 +833,7 @@ export class CfipreAiIntelligenceService {
         invalidatedAt: now,
         invalidationReason: reason
       };
-      // Also reset pending internal approval because configuration changed
+      // Also reset pending internal approval and commercial entitlement binding because configuration/price changed
       if (session.internalApproval.status !== 'not_required') {
         (session as { internalApproval: CfipreAilSessionState['internalApproval'] }).internalApproval = {
           required: session.internalApproval.required,
@@ -774,6 +846,18 @@ export class CfipreAiIntelligenceService {
           recordedAt: null
         };
       }
+      (session as { commercialEntitlement: CfipreAilSessionState['commercialEntitlement'] }).commercialEntitlement = {
+        ...session.commercialEntitlement,
+        active: false
+      };
+      (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+        ...session.commercialStages,
+        customerOpexApproval: 'invalidated_by_change',
+        commercialAgreement:
+          session.commercialStages.commercialAgreement === 'accepted' ? 'superseded' : session.commercialStages.commercialAgreement,
+        internalPlatformAdminApproval: session.internalApproval.status,
+        provisioningAuthorization: 'blocked'
+      };
       this.emitAudit(
         session,
         actorUserId,
@@ -1225,15 +1309,25 @@ export class CfipreAiIntelligenceService {
       invalidationReason: null
     };
     mutable.lifecycleState = 'CUSTOMER_APPROVED';
+    // Customer OPEX estimate approval is strictly distinct from commercial agreement, invoice,
+    // payment settlement, commercial entitlement, and internal Platform Admin approval.
+    (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+      ...session.commercialStages,
+      infrastructureAssessment: 'completed',
+      customerOpexApproval: 'approved',
+      provisioningAuthorization: session.commercialEntitlement.active
+        ? 'authorized'
+        : 'awaiting_payment_or_entitlement'
+    };
     mutable.updatedAt = now;
 
     this.emitAudit(
       session,
       caller.userId,
       'CUSTOMER_APPROVAL_RECORDED',
-      `Customer explicitly approved '${selectedOption.label}' at ₦${Math.round(
+      `Customer explicitly approved OPEX estimate for '${selectedOption.label}' at ₦${Math.round(
         selectedOption.financialBreakdown.customerBillableCharges.recurringTotalMonthlyNgn
-      ).toLocaleString('en-NG')}/month.`,
+      ).toLocaleString('en-NG')}/month (payment settlement and active commercial entitlement remain separately required before provisioning).`,
       {
         decision: 'APPROVE_AND_PROCEED',
         optionId: selectedOption.optionId,
@@ -1243,6 +1337,67 @@ export class CfipreAiIntelligenceService {
       }
     );
 
+    return session;
+  }
+
+  /**
+   * Binds an independently verified commercial entitlement (settled payment or Platform-Admin
+   * authorized zero-payment) to this CFIPRE-AIL session for the active configuration snapshot.
+   */
+  bindVerifiedCommercialEntitlement(
+    sessionId: string,
+    caller: CfipreAilCallerIdentity,
+    binding: {
+      entitlementId: string;
+      invoiceReference: string | null;
+      paymentReference: string | null;
+      snapshotHash: string;
+      mode: 'provider_settlement' | 'authorized_zero_payment';
+      verifiedAt?: string;
+    }
+  ): CfipreAilSessionState {
+    const session = this.assertSessionAccess(sessionId, caller);
+    if (!session.activeSnapshotHash || binding.snapshotHash !== session.activeSnapshotHash) {
+      throw new CfipreAilError(
+        'STALE_ESTIMATE_SNAPSHOT',
+        'Commercial entitlement snapshot does not match the active CFIPRE configuration snapshot.',
+        409
+      );
+    }
+    const now = binding.verifiedAt ?? new Date().toISOString();
+    (session as { commercialEntitlement: CfipreAilSessionState['commercialEntitlement'] }).commercialEntitlement = {
+      entitlementId: binding.entitlementId,
+      invoiceReference: binding.invoiceReference,
+      paymentReference: binding.paymentReference,
+      snapshotHash: binding.snapshotHash,
+      mode: binding.mode,
+      active: true,
+      verifiedAt: now
+    };
+    (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+      ...session.commercialStages,
+      commercialAgreement: 'accepted',
+      invoice: binding.mode === 'provider_settlement' ? 'paid' : session.commercialStages.invoice,
+      paymentInitialization: binding.mode === 'provider_settlement' ? 'initialized' : session.commercialStages.paymentInitialization,
+      paymentSettlement: binding.mode === 'authorized_zero_payment' ? 'zero_payment_authorized' : 'verified',
+      provisioningAuthorization:
+        session.internalApproval.required && session.internalApproval.status !== 'approved'
+          ? 'awaiting_internal_approval'
+          : 'authorized'
+    };
+    (session as { updatedAt: string }).updatedAt = now;
+    this.emitAudit(
+      session,
+      caller.userId,
+      'COMMERCIAL_ENTITLEMENT_VERIFIED',
+      `Bound verified commercial entitlement '${binding.entitlementId}' (${binding.mode}) to CFIPRE-AIL session.`,
+      {
+        entitlementId: binding.entitlementId,
+        invoiceReference: binding.invoiceReference,
+        paymentReference: binding.paymentReference,
+        mode: binding.mode
+      }
+    );
     return session;
   }
 
@@ -1313,7 +1468,7 @@ export class CfipreAiIntelligenceService {
       throw new CfipreAilError('PROVISIONING_BLOCKED', 'No selected recommendation exists for submission.', 422);
     }
 
-    // 1. Enforce valid, non-invalidated explicit customer billing approval
+    // 1. Enforce valid, non-invalidated explicit customer OPEX estimate approval
     if (
       session.customerApproval.status !== 'approved' ||
       session.customerApproval.snapshotHash !== session.activeSnapshotHash
@@ -1321,9 +1476,95 @@ export class CfipreAiIntelligenceService {
       throw new CfipreAilError(
         'CUSTOMER_APPROVAL_REQUIRED',
         session.customerApproval.status === 'invalidated_by_change'
-          ? 'Prior customer billing approval was invalidated after configuration changes. Fresh explicit customer approval is required before provisioning.'
-          : 'Explicit authenticated customer billing approval is required before initiating provisioning.',
+          ? 'Prior customer OPEX approval was invalidated after configuration changes. Fresh explicit customer approval is required before provisioning.'
+          : 'Explicit authenticated customer OPEX estimate approval is required before initiating provisioning.',
         409
+      );
+    }
+
+    // 1b. Mandatory Commercial Entitlement & Verified Payment Settlement / Zero-Payment Gate:
+    // Customer OPEX estimate approval NEVER constitutes payment settlement or provisioning authority.
+    const requestedEntitlementId =
+      submitInput?.commercialEntitlementId?.trim() || session.commercialEntitlement.entitlementId || null;
+    const requestedCommercialSnapshotHash =
+      submitInput?.commercialSnapshotHash?.trim() || session.commercialEntitlement.snapshotHash || null;
+
+    if (this.commercialEntitlementVerifier) {
+      const check = await this.commercialEntitlementVerifier.verifyCommercialEntitlement({
+        sessionId: session.sessionId,
+        customerId: session.ownerCustomerId,
+        tenantId: session.tenantId,
+        schoolId: session.schoolId,
+        commercialEntitlementId: requestedEntitlementId,
+        expectedSnapshotHash: requestedCommercialSnapshotHash,
+        opexSnapshotHash: session.activeSnapshotHash
+      });
+      if (!check.authorized) {
+        (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+          ...session.commercialStages,
+          provisioningAuthorization: 'awaiting_payment_or_entitlement'
+        };
+        this.emitAudit(
+          session,
+          caller.userId,
+          'COMMERCIAL_ENTITLEMENT_BLOCKED',
+          check.reason ||
+            'Provisioning blocked: customer OPEX approval alone does not authorize provisioning without accepted commercial agreement, verified payment settlement (or authorized zero-payment), and active commercial entitlement.',
+          {
+            code: check.code || 'COMMERCIAL_ENTITLEMENT_REQUIRED',
+            commercialEntitlementId: requestedEntitlementId
+          }
+        );
+        throw new CfipreAilError(
+          'COMMERCIAL_ENTITLEMENT_REQUIRED',
+          check.reason ||
+            'Customer OPEX estimate approval does not authorize provisioning. Accepted commercial agreement, verified payment settlement (or authorized zero-payment), and an active commercial entitlement are required.',
+          check.httpStatus ?? 402,
+          { code: check.code || 'COMMERCIAL_ENTITLEMENT_REQUIRED' }
+        );
+      }
+      (session as { commercialEntitlement: CfipreAilSessionState['commercialEntitlement'] }).commercialEntitlement = {
+        entitlementId: check.entitlementId ?? requestedEntitlementId,
+        invoiceReference: check.invoiceReference ?? session.commercialEntitlement.invoiceReference,
+        paymentReference: check.paymentReference ?? session.commercialEntitlement.paymentReference,
+        snapshotHash: check.snapshotHash ?? session.activeSnapshotHash,
+        mode: check.mode ?? 'provider_settlement',
+        active: true,
+        verifiedAt: check.verifiedAt ?? new Date().toISOString()
+      };
+      (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+        ...session.commercialStages,
+        infrastructureAssessment: 'completed',
+        customerOpexApproval: 'approved',
+        commercialAgreement: 'accepted',
+        invoice: check.mode === 'authorized_zero_payment' ? session.commercialStages.invoice : 'paid',
+        paymentInitialization:
+          check.mode === 'authorized_zero_payment' ? session.commercialStages.paymentInitialization : 'initialized',
+        paymentSettlement: check.mode === 'authorized_zero_payment' ? 'zero_payment_authorized' : 'verified',
+        provisioningAuthorization: 'authorized'
+      };
+    } else if (
+      !session.commercialEntitlement.active ||
+      !session.commercialEntitlement.entitlementId ||
+      session.commercialEntitlement.snapshotHash !== session.activeSnapshotHash
+    ) {
+      (session as { commercialStages: CfipreAilSessionState['commercialStages'] }).commercialStages = {
+        ...session.commercialStages,
+        provisioningAuthorization: 'awaiting_payment_or_entitlement'
+      };
+      this.emitAudit(
+        session,
+        caller.userId,
+        'COMMERCIAL_ENTITLEMENT_BLOCKED',
+        'Provisioning blocked fail-closed: customer OPEX estimate approval alone cannot authorize provisioning without a verified commercial entitlement.',
+        {
+          commercialEntitlementId: requestedEntitlementId
+        }
+      );
+      throw new CfipreAilError(
+        'COMMERCIAL_ENTITLEMENT_REQUIRED',
+        'Customer OPEX estimate approval does not authorize provisioning. Accepted commercial agreement, verified payment settlement (or Platform-Admin-authorized zero-payment), and an active commercial entitlement are mandatory.',
+        402
       );
     }
 
@@ -1451,13 +1692,37 @@ export class CfipreAiIntelligenceService {
       return session;
     }
 
-    // 5. Hand off to existing Provisioning Orchestrator / CFIPRE execution engine
+    // 5. Mandatory handoff to the authoritative Feature Provisioning Orchestrator (WP3 invariant).
+    // Direct CFIPRE execution without an authoritative Orchestrator run ID is strictly prohibited.
+    if (!this.orchestratorHook) {
+      mutable.execution = {
+        ...mutable.execution,
+        orchestratorRunId: null,
+        activated: false,
+        lastUpdatedAt: new Date().toISOString()
+      };
+      mutable.lifecycleState = 'PROVISIONING_FAILED';
+      mutable.updatedAt = new Date().toISOString();
+      this.emitAudit(
+        session,
+        caller.userId,
+        'PROVISIONING_OR_VERIFICATION_FAILED',
+        'Blocked provisioning execution: Feature Provisioning Orchestrator is not configured; silent direct CFIPRE fallback is prohibited.',
+        { contractId: contract.contractId, contractHash: contract.contractHash }
+      );
+      throw new CfipreAilError(
+        'PROVISIONING_BLOCKED',
+        'Feature Provisioning Orchestrator is mandatory for execution and is not configured. Direct CFIPRE fallback is prohibited.',
+        503
+      );
+    }
+
     mutable.lifecycleState = 'PROVISIONING_IN_PROGRESS';
     this.emitAudit(
       session,
       caller.userId,
       'ORCHESTRATOR_SUBMISSION_STARTED',
-      `Submitted approved CFIPRE contract ${contract.contractId} to the existing Provisioning Orchestrator.`,
+      `Submitted approved CFIPRE contract ${contract.contractId} to the authoritative Feature Provisioning Orchestrator.`,
       {
         contractId: contract.contractId,
         contractHash: contract.contractHash,
@@ -1466,7 +1731,8 @@ export class CfipreAiIntelligenceService {
     );
 
     let orchestratorRunId: string | null = null;
-    if (this.orchestratorHook) {
+    let orchestratorFailureReason: string | null = null;
+    try {
       const hookResult = await this.orchestratorHook.notifyProvisioningRun({
         sessionId: session.sessionId,
         tenantId: session.tenantId,
@@ -1475,9 +1741,58 @@ export class CfipreAiIntelligenceService {
         contractId: contract.contractId,
         contractHash: contract.contractHash,
         deploymentTarget: selectedOption.deploymentTarget,
-        selectedFeatures: contract.selectedFeatures.map(f => f.featureId)
+        selectedFeatures: contract.selectedFeatures.map(f => f.featureId),
+        actorUserId: caller.userId,
+        actorEmail: caller.email,
+        actorRole: caller.role,
+        isPlatformAdmin: caller.isPlatformAdmin
       });
-      orchestratorRunId = hookResult?.orchestratorRunId ?? null;
+      orchestratorRunId = hookResult?.orchestratorRunId?.trim() || null;
+      if (!orchestratorRunId) {
+        orchestratorFailureReason =
+          'Feature Provisioning Orchestrator returned no authoritative orchestratorRunId; direct CFIPRE fallback is prohibited.';
+      }
+    } catch (err) {
+      orchestratorFailureReason =
+        err instanceof Error
+          ? `Feature Provisioning Orchestrator submission failed: ${err.message}`
+          : 'Feature Provisioning Orchestrator submission failed unexpectedly.';
+    }
+
+    if (orchestratorFailureReason || !orchestratorRunId) {
+      const reason =
+        orchestratorFailureReason ??
+        'Feature Provisioning Orchestrator did not issue an authoritative run ID.';
+      mutable.execution = {
+        ...mutable.execution,
+        orchestratorRunId: null,
+        activated: false,
+        lastUpdatedAt: new Date().toISOString()
+      };
+      mutable.lifecycleState = 'PROVISIONING_FAILED';
+      mutable.updatedAt = new Date().toISOString();
+
+      const diagnosis = await this.geminiClient.diagnoseFailure({
+        failureCategory: 'execution_failed',
+        failureReasons: [reason],
+        selectedOption,
+        alternativeOptions: session.evaluatedOptions,
+        requirements: session.requirements
+      });
+      session.diagnostics.push(diagnosis);
+
+      this.emitAudit(
+        session,
+        caller.userId,
+        'PROVISIONING_OR_VERIFICATION_FAILED',
+        `Orchestrator handoff failed closed: ${reason}. Direct CFIPRE fallback was blocked and school instance remains inactive.`,
+        {
+          contractId: contract.contractId,
+          contractHash: contract.contractHash,
+          diagnosisId: diagnosis.diagnosisId
+        }
+      );
+      return session;
     }
 
     // Handle simulated or real execution failures strictly fail-closed (NEVER false activation!)
@@ -1538,7 +1853,7 @@ export class CfipreAiIntelligenceService {
       mutable.execution = {
         ...mutable.execution,
         run,
-        orchestratorRunId: orchestratorRunId ?? run.runId,
+        orchestratorRunId,
         activated,
         firstAdminOnboardingGuidance: activated
           ? [
@@ -1682,6 +1997,8 @@ export class CfipreAiIntelligenceService {
       schoolId: session.schoolId,
       lifecycleState: session.lifecycleState,
       customerApproval: session.customerApproval,
+      commercialStages: session.commercialStages,
+      commercialEntitlement: session.commercialEntitlement,
       internalApproval: session.internalApproval,
       activated: session.execution.activated,
       cfipreRequestId: session.execution.cfipreRequestId,

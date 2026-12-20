@@ -630,7 +630,7 @@ export function inspectRepositoryCentralFirebaseCompliance(
     const rel = path.relative(repoRoot, file);
     const content = fs.readFileSync(file, 'utf8');
     const isPostgresOnly =
-      rel === path.join('.github', 'workflows', 'provision-postgresql-databases.yml') ||
+      rel === path.join('deploy', 'cloud-build', 'provision-postgresql-databases.cloudbuild.yaml') ||
       rel === path.join('deploy', 'provision-postgresql-databases.sh');
     violations.push(
       ...inspectProvisioningArtifactForFirestoreOrFirebase(content, rel, {

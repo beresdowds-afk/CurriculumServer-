@@ -493,7 +493,7 @@ test('Controlled Frontend SA Migration: cs-frontend-runtime least-privilege, wor
   assert.equal(csRow?.lifecycleStatus, 'established_production_runtime');
   assert.ok(csRow?.ownedWorkload.includes('curriculum-server'));
   assert.equal(csRow?.canonicalManifestPath, 'deploy/cloud-run/curriculum-server-service.yaml');
-  assert.equal(csRow?.canonicalWorkflowPath, '.github/workflows/deploy-curriculum-server.yml');
+  assert.equal(csRow?.canonicalWorkflowPath, 'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml');
 
   const legacyRow = PRODUCTION_IDENTITY_OWNERSHIP_MATRIX.find(r => r.serviceAccountEmail === LEGACY_VERTEX_EXPRESS_SA);
   assert.equal(legacyRow?.lifecycleStatus, 'legacy_pending_production_detachment_and_decommissioning');

@@ -1,0 +1,864 @@
+MASTER IMPLEMENTATION PROMPT
+
+Curriculum Server — Five Application Suites: Unified Provisioning, Commercial, Payment, Infrastructure and Production Readiness Remediation
+
+1. YOUR ROLE AND MISSION
+
+Act as the principal software architect, senior full-stack engineer, cloud infrastructure engineer, database architect, security engineer, financial systems engineer and production reliability engineer responsible for completing the Curriculum Server application's five-suite provisioning architecture.
+
+You are working directly on the existing GitHub repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+Your mission is to inspect, remediate, implement, integrate and test every outstanding issue affecting the independent and combined provisioning of the five Curriculum Flow application suites.
+
+This is an implementation assignment, not a proposal, architectural discussion or documentation-only exercise.
+
+You must implement the required changes in the existing repository, preserve existing working functionality, execute available tests, correct identified failures and commit the completed work directly to the existing "main" branch.
+
+Do not assume that creating a user interface, registering a feature, declaring a capability ready or writing an API endpoint constitutes completed production functionality.
+
+The objective is to deliver one authoritative, secure, commercially governed, composable and production-verifiable school-instance provisioning system.
+
+---
+
+2. NON-NEGOTIABLE IMPLEMENTATION RULES
+
+1. Work directly on the existing GitHub "main" branch. Do not attempt to create branches or pull requests.
+2. Inspect the current repository before making changes.
+3. Preserve existing working functionality, APIs, database contracts, migrations, integrations and security controls.
+4. Do not replace existing functioning implementations with simplified mock implementations.
+5. Do not introduce duplicate provisioning engines, competing commercial registries, parallel payment systems or competing tenant identity systems.
+6. Reuse existing services, repositories, adapters, canonical feature identifiers, migrations and authorization mechanisms wherever appropriate.
+7. Maintain backward compatibility where possible. Where a breaking change is unavoidable, implement a controlled compatibility and migration strategy.
+8. Do not silently change existing production data or historical migration files.
+9. Never weaken authentication, authorization, tenant isolation, RLS, PIAM or audit controls to make tests pass.
+10. Do not use fake successful payment responses, simulated production DNS operations or fabricated deployment confirmations.
+11. Never mark an application suite provisionable or production-ready merely because its code or API routes exist.
+12. Do not expose master secrets, database credentials, SCME vault keys or other tenants' information to school instances.
+13. All infrastructure mutations must be represented by controlled, auditable provisioning operations.
+14. Do not provision live school instances, initiate financial transactions, modify live infrastructure or create production cloud resources during this implementation.
+15. Implement safe dry-run functionality and automated acceptance tests instead.
+16. If a necessary external credential, provider account, cloud permission or production configuration is unavailable, implement the integration contract, validation and explicit blocked state. Do not invent credentials or claim completion.
+
+Before making changes, establish the current Git commit, inspect relevant files, identify existing implementation and prepare a minimal-diff implementation plan.
+
+Do not stop after producing the plan. Proceed with implementation.
+
+---
+
+3. THE FIVE AUTHORITATIVE APPLICATION SUITES
+
+Implement provisioning for exactly these five commercial application suites.
+
+SUITE 1: ADMINISTRATION
+
+Core functionality:
+
+- F1 — School Administration and Identity.
+- F2 — Student and Guardian Management.
+- F4 — Attendance and Punctuality.
+- Associated HR functionality where commercially entitled.
+
+SUITE 2: TEACHING
+
+Core functionality:
+
+- F5 — Curriculum Intelligence and Textbook Consumption.
+- F6 — Lesson Planning and Teaching Delivery.
+- F9 — Adaptive Learning and Remedial Intervention.
+
+SUITE 3: ASSESSMENT
+
+Core functionality:
+
+- F7 — Question Bank and AI Assessment Generation.
+- F8 — Secure Computer-Based Testing.
+- F10 — Academic Records, Report Cards and Analytics.
+
+SUITE 4: ACCOUNTS & BILLING
+
+Core functionality:
+
+- F11 — School Finance, Bursary and Accounting.
+- Associated school fee management, invoicing, student accounts, collections, accounting and financial reporting.
+
+SUITE 5: LOGISTICS SUPPORT MANAGEMENT
+
+Core functionality:
+
+- F14 — Gate Security and Authorized Student Pickup.
+- F15 — Campus Logistics, including transport, hostel, dining, exeat, library and associated logistics functions.
+
+Treat these suite-to-feature assignments as the commercial architecture to reconcile with the canonical feature manifest. Do not invent new canonical feature IDs or duplicate existing features.
+
+The five suites must be independently selectable, commercially configurable and composable into one school application instance.
+
+A school purchasing several suites must receive one school identity, one tenant identity and one authoritative application-instance identity, with independently controlled entitlements for each purchased suite.
+
+---
+
+4. IMPLEMENTATION A — UNIFIED APPLICATION SUITE COMPOSITION ENGINE
+
+This is the highest-priority remediation.
+
+Create or extend the existing authoritative application composition engine.
+
+It must:
+
+1. Accept one or more of the five canonical suite IDs.
+2. Resolve every suite into its canonical feature IDs.
+3. Resolve mandatory and optional feature dependencies recursively.
+4. Detect incompatible feature combinations.
+5. Identify duplicate features across suites.
+6. Resolve shared-service dependencies.
+7. Validate application-template compatibility.
+8. Calculate the complete effective feature entitlement set.
+9. Produce an immutable, versioned provisioning composition.
+10. Return a complete explanation of why a requested combination is accepted or rejected.
+
+The composition engine must distinguish:
+
+- Commercially selected suites.
+- Contractually purchased suites.
+- Enabled canonical features.
+- Mandatory foundational features.
+- Automatically included dependencies.
+- Optional features.
+- Shared-service entitlements.
+- Deferred or unavailable capabilities.
+
+Do not confuse a feature being technically implemented with a customer having purchased entitlement to it.
+
+Mandatory foundational functionality such as school-instance identity, tenant authorization, security and required platform administration must be handled consistently without charging customers twice for shared foundational functionality.
+
+Every suite combination must pass dependency validation before provisioning can proceed.
+
+Implement deterministic composition: identical inputs and identical registry versions must produce identical composition outputs.
+
+Record the composition version, canonical feature manifest version, suite registry version and commercial contract version.
+
+---
+
+5. IMPLEMENTATION B — APPLICATION TEMPLATE REGISTRY RECONCILIATION
+
+Inspect:
+
+- "src/data/applicationInstanceConfiguration.ts"
+- Existing application-template repositories and services.
+- School provisioning validators.
+- CFIPRE provisioning composition services.
+- Canonical feature template definitions.
+- Existing application template migrations.
+
+Resolve the inconsistency between:
+
+"tpl_curriculum_flow_standard@1.0.0"
+
+and the published:
+
+"school-standard@1"
+
+Do not merely rename one identifier without investigating all consumers.
+
+Implement a single authoritative, versioned application-template registry.
+
+Requirements:
+
+1. Register each of the five suites against its correct canonical feature templates.
+2. Support compatible multi-suite composition.
+3. Publish only templates that pass their required acceptance gates.
+4. Maintain draft, validation-pending, published, deprecated and retired states.
+5. Reject unpublished, deprecated or incompatible templates for new provisioning.
+6. Preserve version history.
+7. Validate template dependencies and migration requirements.
+8. Prevent templates from enabling features that are not contractually entitled.
+9. Provide deterministic template resolution.
+10. Support safe template upgrades without silently changing existing customer entitlements.
+
+Ensure that the UI, API, database registry, CFIPRE and provisioning engine use the same authoritative template identifiers and versions.
+
+---
+
+6. IMPLEMENTATION C — UNIFIED SCHOOL PROVISIONING CONTRACT
+
+Reconcile the existing provisioning paths, including:
+
+- "src/components/ProvisionSchoolModal.tsx"
+- "src/components/SchoolRegistrationWizard.tsx"
+- "server/schoolProvisioning.ts"
+- "server/customerOnboardingManager.ts"
+- "server/cfipre/"
+- Existing provisioning repositories and API routes.
+
+There must be one authoritative provisioning orchestration path.
+
+The provisioning request must include:
+
+School identity
+
+- Official school name.
+- School slug.
+- Country and jurisdiction.
+- State and city.
+- Official contact details.
+- Principal and administrator information.
+
+Application configuration
+
+- Canonical application ID.
+- Requested suite IDs.
+- Resolved canonical feature IDs.
+- Application template ID and version.
+- Application-instance configuration.
+- Academic configuration.
+- Time zone, currency and language.
+
+Commercial information
+
+- Contract ID.
+- Published price-book version.
+- Purchased suite IDs.
+- Agreed commercial amounts.
+- Billing model.
+- Billing interval.
+- Tax and applicable discounts.
+- Payment or approved credit authorization reference.
+
+Infrastructure information
+
+- Database allocation profile.
+- Deployment profile.
+- Requested domain.
+- Storage profile.
+- Required service dependencies.
+
+The server must independently validate all submitted values.
+
+Never trust prices, feature IDs, suite selections, payment status, database identifiers or template versions supplied by the browser.
+
+The backend must resolve authoritative values from its own registries and persisted records.
+
+Implement a durable provisioning operation with:
+
+- Unique operation ID.
+- Idempotency key.
+- Immutable request snapshot.
+- State transitions.
+- Step-level execution records.
+- Retry and recovery support.
+- Failure classification.
+- Compensation where applicable.
+- Audit trail.
+- Final acceptance evidence.
+
+A repeated request with the same idempotency key must not create duplicate tenants, schools, databases, subscriptions or infrastructure resources.
+
+---
+
+7. IMPLEMENTATION D — COMMERCIAL CATALOGUE AND PRICE BOOK
+
+Inspect the existing commercial architecture and "server/commercial/defaultDraftPriceBook.ts".
+
+The current draft price book must not be silently treated as an authoritative published catalogue.
+
+Implement a complete commercial publication workflow.
+
+Requirements:
+
+1. Maintain one authoritative commercial catalogue.
+2. Define each of the five suites as an independently purchasable commercial item.
+3. Support combined-suite purchases.
+4. Support monthly, annual and approved lease-to-own arrangements where applicable.
+5. Support suite-specific pricing.
+6. Support discounts and approved promotions.
+7. Support applicable taxes and currency.
+8. Support contract versions and effective dates.
+9. Prevent publication without the required Finance approval.
+10. Preserve immutable historical price-book versions.
+11. Ensure existing customers retain their agreed contract prices.
+12. Ensure new provisioning cannot use an unpublished or expired price book.
+
+The public commercial catalogue must return an explicit unavailable or non-purchasable state when there is no valid published price book.
+
+Do not use "manual-approval-required" as a substitute for a completed commercial contract.
+
+Implement a complete server-side quotation calculation.
+
+The quotation must be reproducible and auditable, including its selected suites, automatically included dependencies, discounts, taxes, total payable and billing schedule.
+
+---
+
+8. IMPLEMENTATION E — PAYMENT AND BILLING ACTIVATION GATE
+
+Inspect the existing payment-provider provisioning architecture and school-finance implementation.
+
+Implement the required integration contracts without falsely claiming that unavailable payment providers are live.
+
+The payment workflow must distinguish:
+
+- Payment initiated.
+- Payment pending.
+- Payment successful.
+- Payment failed.
+- Payment cancelled.
+- Payment expired.
+- Refund initiated.
+- Refund completed.
+- Disputed or reversed payment.
+
+Requirements:
+
+1. Integrate with the existing authoritative payment architecture.
+2. Validate provider webhook signatures.
+3. Implement webhook idempotency.
+4. Verify payment amounts, currency, merchant account, invoice and transaction references.
+5. Prevent replay attacks and duplicate payment recognition.
+6. Support payment reconciliation.
+7. Record immutable financial audit events.
+8. Prevent provisioning activation before confirmed payment or separately authorized credit approval.
+9. Support failed-payment recovery.
+10. Prevent a customer from activating unpaid paid-suite entitlements.
+11. Support approved offline payment verification through an authorized financial workflow.
+12. Maintain separation between payment-provider onboarding and school customer payment collection.
+
+Do not treat a browser redirect, submitted receipt, frontend success message or unverified webhook as proof of payment.
+
+Do not enable real payment initialization or refunds while the required production provider integration remains unconfigured.
+
+Where provider credentials or production approvals are missing, the system must explicitly report that payment activation is blocked.
+
+---
+
+9. IMPLEMENTATION F — DATABASE ALLOCATION AND TENANT ISOLATION
+
+Implement the correct database allocation architecture.
+
+This is a critical requirement.
+
+The central Curriculum Server database must remain separate from standalone school-instance databases.
+
+Use the following architecture:
+
+Central platform
+
+- Curriculum Server's central platform database remains on its designated Supabase PostgreSQL infrastructure.
+- Central platform services continue to use their existing approved database arrangements.
+- Central secrets-management responsibilities remain under the established SCME security architecture.
+
+Standalone school instances
+
+- Each standalone school instance must receive its own dedicated PostgreSQL database on the approved EastForte corporate Cloud SQL infrastructure.
+- One school's database must never be shared with another standalone school instance.
+- School instances must never receive direct access to the central platform database.
+- School instances must never receive direct access to SCME master keys or central secrets databases.
+
+The Cloud SQL database allocation engine must:
+
+1. Resolve the approved Cloud SQL instance.
+2. Allocate a unique database to the school instance.
+3. Apply the required database ownership and least-privilege access.
+4. Create and verify the runtime database identity.
+5. Apply the required PostgreSQL security settings.
+6. Run approved migrations.
+7. Verify migration checksums.
+8. Verify RLS and tenant isolation where applicable.
+9. Verify connectivity.
+10. Register the database allocation against the correct school and application-instance IDs.
+11. Support failed-operation recovery.
+12. Prevent duplicate database allocation on retries.
+
+Use the approved database credential and secret-management architecture.
+
+Do not put database passwords in application configuration, source code, logs or school-facing responses.
+
+Do not silently fall back to a shared database when dedicated database provisioning fails.
+
+Do not create new Cloud SQL instances as part of this implementation. Reuse the approved corporate Cloud SQL infrastructure and its authorized provisioning mechanism.
+
+Do not modify the central Curriculum Server or SCME database allocation.
+
+---
+
+10. IMPLEMENTATION G — DOMAIN, DNS AND TLS PROVISIONING
+
+Inspect the existing domain and tenant routing implementation.
+
+Create one authoritative domain provisioning workflow.
+
+It must support:
+
+1. Platform-managed school subdomains.
+2. Approved custom school domains.
+3. Domain uniqueness validation.
+4. Domain ownership verification.
+5. DNS record generation.
+6. Actual provider-backed DNS changes through authorized adapters.
+7. DNS propagation verification.
+8. TLS certificate issuance.
+9. Certificate validation.
+10. Certificate renewal monitoring.
+11. Domain-to-school-instance binding.
+12. Domain deactivation and recovery.
+
+Implement a clear distinction between:
+
+- Configuration generated.
+- DNS change requested.
+- DNS change confirmed.
+- Ownership verified.
+- TLS requested.
+- TLS issued.
+- Domain activated.
+
+Never declare a domain active simply because a DNS configuration record has been generated.
+
+Preserve existing domain mappings that are not part of the specific authorized provisioning operation.
+
+The dry-run environment must simulate provider responses without modifying live DNS.
+
+---
+
+11. IMPLEMENTATION H — SUITE DEPLOYMENT AND ACTIVATION
+
+Implement one authoritative application-instance activation process.
+
+For each purchased suite:
+
+1. Resolve the approved application composition.
+2. Verify its required feature templates.
+3. Verify migration completion.
+4. Verify required shared-service dependencies.
+5. Verify tenant and application-instance identity.
+6. Verify runtime service configuration.
+7. Verify required secrets through SCME.
+8. Verify database connectivity.
+9. Verify application health.
+10. Verify authorized service-to-service communication.
+11. Verify suite-specific API acceptance tests.
+12. Activate only the entitlements purchased by the school.
+
+Implement independent suite activation within a shared application instance.
+
+A school purchasing Administration and Teaching must not automatically receive Assessment, Accounts & Billing or Logistics entitlements.
+
+Optional features must remain disabled unless explicitly included in the contract.
+
+Where a dependency is unavailable, the affected suite must remain blocked without incorrectly activating it.
+
+Implement an auditable activation record containing the application instance, suite IDs, feature IDs, contract reference, template versions and acceptance evidence.
+
+---
+
+12. IMPLEMENTATION I — SECURITY, PIAM AND SCHOOL-INSTANCE IDENTITY
+
+Use the existing authoritative PIAM and tenant authorization architecture.
+
+Requirements:
+
+- Every school instance has a unique immutable identity.
+- Every school has an immutable tenant binding.
+- Every application instance has a unique identity.
+- Every provisioned suite is bound to the correct application instance.
+- Every user session is tenant-scoped.
+- Permissions are enforced server-side.
+- Tenant context is established transactionally.
+- Database queries cannot escape the authorized tenant.
+- School administrators cannot grant themselves platform-level privileges.
+- School instances cannot access another school's database or resources.
+- School instances cannot access central secrets directly.
+- SCME remains the authoritative secrets-management and cryptographic key-access engine.
+- Backend-to-SCME operations must use authenticated service identity and tenant/resource binding.
+- Every privileged provisioning operation must be auditable.
+
+Never introduce broad project-level permissions simply to make provisioning succeed.
+
+Use existing authorized service identities wherever possible.
+
+---
+
+13. IMPLEMENTATION J — DURABLE WORKFLOW, RECOVERY AND RECONCILIATION
+
+Provisioning must not depend on a single fragile HTTP request remaining open until completion.
+
+Implement or extend a durable, resumable provisioning workflow.
+
+Suggested lifecycle:
+
+REQUEST_RECEIVED
+VALIDATING
+COMMERCIAL_VALIDATION
+PAYMENT_VALIDATION
+COMPOSITION_VALIDATION
+TEMPLATE_VALIDATION
+DATABASE_PROVISIONING
+MIGRATION_EXECUTION
+DOMAIN_PROVISIONING
+APPLICATION_DEPLOYMENT
+SECURITY_VALIDATION
+SUITE_ACCEPTANCE
+ACTIVATION_PENDING
+ACTIVE
+FAILED
+RECOVERY_PENDING
+CANCELLED
+
+Use existing project workflow and repository conventions rather than creating competing state machines.
+
+Requirements:
+
+- Persist every state transition.
+- Persist step-level results.
+- Support safe retries.
+- Prevent duplicate side effects.
+- Record failed steps and error classifications.
+- Support operator-authorized recovery.
+- Reconcile external resources against persisted provisioning records.
+- Support safe cancellation before irreversible operations.
+- Maintain a complete audit trail.
+
+A failed deployment must not leave a customer with an incorrectly active subscription or partially activated application.
+
+---
+
+14. IMPLEMENTATION K — FIVE-SUITE READINESS ENGINE
+
+Create or extend a centralized production-readiness evaluator.
+
+It must assess each suite independently and all requested combinations.
+
+Each suite must be evaluated against:
+
+1. Commercial publication.
+2. Contractual entitlement.
+3. Feature-template publication.
+4. Application-template compatibility.
+5. Dependency resolution.
+6. Migration readiness.
+7. Database allocation.
+8. Runtime configuration.
+9. Required secrets availability.
+10. Shared-service readiness.
+11. Authentication.
+12. Authorization.
+13. Tenant isolation.
+14. API acceptance tests.
+15. Deployment health.
+16. Domain readiness where applicable.
+17. Recovery readiness.
+18. Operational monitoring.
+
+Use explicit readiness states:
+
+- draft
+- implemented
+- validation_pending
+- readiness_blocked
+- ready_for_provisioning
+- provisioning
+- provisioned
+- activation_pending
+- active
+- suspended
+- deprecated
+
+Do not use "ready" as a substitute for a verified production acceptance state.
+
+The evaluator must provide machine-readable blocker codes, explanations and remediation instructions.
+
+A suite is eligible for provisioning only when all mandatory conditions are satisfied.
+
+A suite can be technically ready but commercially unavailable, and vice versa. Keep these states separate.
+
+---
+
+15. IMPLEMENTATION L — FRONTEND AND CUSTOMER PROVISIONING EXPERIENCE
+
+Update the school registration and provisioning interfaces to use the authoritative backend composition and commercial services.
+
+The interface must:
+
+1. Display all five suites accurately.
+2. Permit independent selection.
+3. Permit compatible combinations.
+4. Display suite descriptions.
+5. Display included features.
+6. Display automatically included dependencies.
+7. Display optional features.
+8. Display current published prices.
+9. Calculate the authoritative quotation through the backend.
+10. Display applicable billing arrangements.
+11. Require customer acceptance of the commercial contract.
+12. Display verified payment status.
+13. Show provisioning progress using persisted operation states.
+14. Show actionable failures.
+15. Show domain verification status.
+16. Show activation status for each purchased suite.
+
+Remove hardcoded commercial fallbacks and fabricated school contact information.
+
+Do not automatically enable a suite simply because it is selected in a frontend component.
+
+The interface must reflect the backend's authoritative composition and entitlement decisions.
+
+Preserve the existing user experience and visual conventions where practical.
+
+---
+
+16. IMPLEMENTATION M — REQUIRED END-TO-END ACCEPTANCE TESTS
+
+Create executable tests covering all five suites.
+
+At minimum, implement the following scenarios.
+
+Independent suite tests
+
+1. Administration only.
+2. Teaching only.
+3. Assessment only.
+4. Accounts & Billing only.
+5. Logistics Support Management only.
+
+Combined suite tests
+
+6. All five suites.
+7. Administration + Teaching.
+8. Teaching + Assessment.
+9. Administration + Accounts & Billing.
+10. Administration + Logistics.
+11. Assessment + Accounts & Billing.
+12. Teaching + Logistics.
+
+Dependency and security tests
+
+13. Missing mandatory dependency.
+14. Incompatible suite combination.
+15. Duplicate feature resolution.
+16. Unavailable shared service.
+17. Unauthorized suite activation.
+18. Cross-tenant database access.
+19. Unauthorized SCME access.
+20. Invalid application-instance identity.
+
+Commercial and payment tests
+
+21. Unpublished price book.
+22. Expired commercial contract.
+23. Incorrect quotation amount.
+24. Invalid payment signature.
+25. Duplicate payment webhook.
+26. Unverified payment.
+27. Failed payment.
+28. Approved credit authorization.
+29. Duplicate provisioning request.
+
+Infrastructure and recovery tests
+
+30. Database allocation success.
+31. Database allocation failure.
+32. Migration failure.
+33. Database connectivity failure.
+34. DNS verification failure.
+35. TLS issuance failure.
+36. Deployment failure.
+37. Missing secret.
+38. Interrupted provisioning.
+39. Provisioning retry.
+40. Recovery and reconciliation.
+
+Activation tests
+
+41. Successful Administration activation.
+42. Successful Teaching activation.
+43. Successful Assessment activation.
+44. Successful Accounts & Billing activation.
+45. Successful Logistics activation.
+46. Successful five-suite activation.
+47. Verify that unpaid or unauthorized suites remain inactive.
+48. Verify that no unpurchased feature is enabled.
+
+All tests must use controlled test infrastructure and must not execute live payment, DNS, database or deployment mutations.
+
+Use the existing project's testing framework and conventions.
+
+---
+
+17. IMPLEMENTATION N — MIGRATIONS AND DATA INTEGRITY
+
+Before creating any migration:
+
+1. Inspect existing migrations.
+2. Inspect existing tables and indexes.
+3. Check for existing equivalent columns and constraints.
+4. Identify migration dependencies.
+5. Verify compatibility with the current PostgreSQL version.
+
+Requirements:
+
+- Never modify historical migrations.
+- Never create duplicate tables or conflicting registries.
+- Make new migrations forward-only and idempotent where appropriate.
+- Include rollback or recovery guidance.
+- Preserve existing tenant records.
+- Preserve historical commercial contracts.
+- Preserve payment audit records.
+- Preserve existing application-instance identities.
+- Preserve migration checksums.
+
+Test all new migrations using the project's approved PostgreSQL test environment.
+
+---
+
+18. IMPLEMENTATION O — DOCUMENTATION
+
+Update the authoritative technical documentation.
+
+Produce or update:
+
+1. Five-suite commercial architecture.
+2. Canonical suite-to-feature mapping.
+3. Application composition specification.
+4. Template publication specification.
+5. Commercial catalogue and price-book specification.
+6. Payment activation specification.
+7. School-instance database allocation specification.
+8. Domain and TLS provisioning specification.
+9. Provisioning lifecycle and state machine.
+10. PIAM and tenant isolation specification.
+11. Suite-specific acceptance matrix.
+12. Operational recovery and reconciliation guide.
+13. Production commissioning checklist.
+
+Documentation must describe actual implemented behavior.
+
+Clearly distinguish implemented functionality from externally blocked production integrations.
+
+---
+
+19. IMPLEMENTATION EXECUTION ORDER
+
+Execute the work in the following dependency order:
+
+PHASE 1 — Repository inspection and implementation plan.
+
+PHASE 2 — Canonical five-suite registry and feature mapping.
+
+PHASE 3 — Unified composition and dependency engine.
+
+PHASE 4 — Template registry and provisioning contract reconciliation.
+
+PHASE 5 — Commercial catalogue, quotation and contract integration.
+
+PHASE 6 — Payment verification and activation gates.
+
+PHASE 7 — Dedicated school database allocation architecture.
+
+PHASE 8 — Domain, DNS and TLS orchestration.
+
+PHASE 9 — Application deployment and suite activation.
+
+PHASE 10 — PIAM, SCME and security integration.
+
+PHASE 11 — Durable workflow, recovery and reconciliation.
+
+PHASE 12 — Production-readiness evaluation.
+
+PHASE 13 — Frontend integration.
+
+PHASE 14 — Comprehensive automated testing.
+
+PHASE 15 — Documentation, final audit and direct commit to "main".
+
+Do not implement a superficial version of every phase while leaving core integration incomplete.
+
+If context or execution limits prevent completing all phases in one session, finish the current safe unit of work, commit only a coherent and tested implementation, document remaining work precisely and continue from the actual repository state in the next session.
+
+Never report unfinished work as complete.
+
+---
+
+20. FINAL VALIDATION AND DELIVERY REPORT
+
+Before declaring the assignment complete:
+
+- Run the repository's relevant unit tests.
+- Run integration tests.
+- Run type checking.
+- Run linting.
+- Run build validation.
+- Run migration validation.
+- Run security and tenant-isolation tests.
+- Run all five independent suite acceptance scenarios.
+- Run combined-suite acceptance scenarios.
+- Run provisioning failure and recovery tests.
+- Verify no historical migration was modified.
+- Verify no live infrastructure or payment mutation occurred.
+- Verify no existing GitHub Actions workflows were changed as part of this assignment unless an explicitly identified dependency makes that unavoidable. Do not introduce competing CI execution paths.
+
+Provide a final implementation report containing:
+
+A. Repository changes
+
+- Every file created, modified or deleted.
+- Purpose of each significant change.
+
+B. Five-suite implementation status
+
+- Administration.
+- Teaching.
+- Assessment.
+- Accounts & Billing.
+- Logistics Support Management.
+
+C. Provisioning verification
+
+- Independent provisioning tests.
+- Combined provisioning tests.
+- Dependency resolution.
+- Commercial and payment gates.
+- Database allocation.
+- Domain and TLS.
+- Deployment and activation.
+- Security and tenant isolation.
+
+D. Test evidence
+
+- Exact commands or test targets executed.
+- Number of tests passed.
+- Number of tests failed.
+- Number of tests skipped.
+- Outstanding failures and explanations.
+
+E. External production prerequisites
+List every external dependency still requiring human action, including unavailable credentials, provider onboarding, Finance approvals, cloud permissions and production service configuration.
+
+F. GitHub delivery
+
+- Commit hash.
+- Commit message.
+- Confirmation of direct commit to "main".
+- Confirmation that no live school instance was provisioned.
+
+G. Final readiness verdict
+
+Classify each suite as one of:
+
+- NOT IMPLEMENTED.
+- IMPLEMENTED BUT NOT VALIDATED.
+- VALIDATED BUT EXTERNALLY BLOCKED.
+- READY FOR CONTROLLED PROVISIONING.
+- PRODUCTION ACCEPTED.
+
+Do not award a production acceptance status without actual supporting test evidence and operational prerequisites.
+
+FINAL DIRECTIVE
+
+Implement the complete five-suite provisioning remediation as one coherent, authoritative architecture.
+
+The end result must allow a school to purchase any one of the five suites or any valid combination of them, receive the correct commercial entitlements, undergo secure and verifiable provisioning, obtain its dedicated standalone school database, receive its authorized application deployment and domain configuration, and activate only the suites it has purchased.
+
+The architecture must be deterministic, idempotent, tenant-isolated, auditable, recoverable and production-verifiable.
+
+Do not merely make the repository appear ready. Make the actual implementation satisfy the readiness requirements, prove what can be proved through automated tests, and explicitly identify everything that still requires external production commissioning.
+
+Begin by inspecting the repository and proceed with implementation.

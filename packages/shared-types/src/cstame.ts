@@ -267,7 +267,10 @@ export interface CsTameRouteRegistryEntry {
   readonly hostname: string;
   readonly routeType: 'canonical_server' | 'canonical_flow' | 'tenant_subdomain' | 'custom_domain';
   readonly tenantId: string | null;
+  readonly schoolId?: string | null;
   readonly applicationInstanceId: string | null;
+  readonly placementId?: string | null;
+  readonly targetProjectId?: string | null;
   readonly deploymentModel: CsTameDeploymentModel;
   readonly targetApplication: 'curriculum_server' | 'curriculum_flow' | 'school_instance';
   readonly targetServiceName: string;
@@ -276,11 +279,14 @@ export interface CsTameRouteRegistryEntry {
   readonly tlsVerified: boolean;
   readonly instanceActive: boolean;
   readonly tenantSuspended: boolean;
+  readonly domainSuspended?: boolean;
+  readonly bindingStatus?: string | null;
+  readonly applicationHealth?: 'healthy' | 'degraded' | 'unhealthy' | 'unknown';
 }
 
 export interface CsTameRouteResolutionDecision {
   readonly allowed: boolean;
-  readonly httpStatus: 200 | 400 | 403 | 404 | 503;
+  readonly httpStatus: 200 | 400 | 403 | 404 | 500 | 503;
   readonly normalizedHostname: string;
   readonly correlationId: string;
   readonly reasonCode:
@@ -289,10 +295,14 @@ export interface CsTameRouteResolutionDecision {
     | 'UNKNOWN_DOMAIN'
     | 'DOMAIN_UNVERIFIED'
     | 'TLS_UNVERIFIED'
+    | 'DOMAIN_SUSPENDED'
     | 'INSTANCE_INACTIVE'
     | 'TENANT_SUSPENDED'
     | 'TENANT_HEADER_MISMATCH'
-    | 'TRAFFIC_POLICY_REJECTED';
+    | 'TRAFFIC_POLICY_REJECTED'
+    | 'REGISTRY_UNAVAILABLE'
+    | 'INVALID_ROUTING_CONFIGURATION'
+    | 'PLACEMENT_MISMATCH';
   readonly message: string;
   readonly entry?: CsTameRouteRegistryEntry;
   readonly effectivePolicy?: CsTameEffectivePolicy;

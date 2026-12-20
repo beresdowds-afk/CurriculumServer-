@@ -88,11 +88,13 @@ test('Stage 7 Phase 0-11: Repository secrets, Cloud Run manifests, KMS key rings
     m => m.manifestFile === 'deploy/cloud-run/curriculum-scme-service.yaml'
   );
   assert.ok(scme);
-  assert.ok(scme.mountedSecrets.includes('curriculum-postgres-runtime-url'));
+  assert.ok(scme.mountedSecrets.includes('curriculum-scme-postgres-runtime-url'));
+  assert.equal(scme.mountedSecrets.includes('curriculum-postgres-runtime-url'), false);
   assert.ok(scme.mountedSecrets.includes('curriculum-control-plane-secret'));
   assert.ok(scme.mountedSecrets.includes('curriculum-scme-storage-vault-keys'));
   assert.ok(scme.mountedSecrets.includes('curriculum-scme-storage-vault-active-key-id'));
   assert.equal(scme.mountedSecrets.includes('curriculum-postgres-migration-url'), false);
+  assert.equal(scme.mountedSecrets.includes('curriculum-scme-postgres-migration-url'), false);
   assert.equal(scme.mountedSecrets.includes('curriculum-google-oidc-client-secret'), false);
   assert.equal(scme.mountedSecrets.includes('curriculum-platform-admin-credentials'), false);
 });

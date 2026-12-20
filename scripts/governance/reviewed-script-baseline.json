@@ -325,7 +325,7 @@
     },
     {
       "path": "scripts/verify-csiime-governed-readiness.sh",
-      "sha256": "b914526eebf2f0c294584ef7ab87bb50d10fd6bac0808c0a191766dc94de72dc",
+      "sha256": "30df7a8fb1ce2584926c558a5dd50352442a29f69db4f6b5cc197bb5cc24e86c",
       "baselineSha256": null,
       "category": "READ_ONLY_VERIFICATION",
       "risk": "LOW",

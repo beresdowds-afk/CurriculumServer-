@@ -126,7 +126,7 @@ export const CustomerSelfServicePortalGate: React.FC<CustomerSelfServicePortalGa
         setError(
           json?.error ||
             (response.status === 503
-              ? 'Customer self-service persistence is temporarily unavailable (DATABASE_URL not configured).'
+              ? 'Customer self-service persistence is temporarily unavailable. Please try again shortly.'
               : 'Customer authentication failed. Check your email and password.')
         );
         return;

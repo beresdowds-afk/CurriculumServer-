@@ -207,10 +207,14 @@ export interface SchoolProvisioningRequest {
     email: string;
   };
   applicationId: string;
-  architecture: 'shared_database';
+  architecture: ApplicationDeploymentArchitecture;
   templateId: string;
   templateVersion: string;
   enabledFeatures: string[];
+  /** Authoritative 5-suite commercial selections resolved & verified server-side. */
+  selectedSuites?: Array<'administration' | 'teaching' | 'assessment' | 'accounts_billing' | 'logistics_support'>;
+  optionalSuiteFeatures?: string[];
+  campusLogisticsCapabilities?: Array<'digital_library' | 'boarding_hostel' | 'school_transport' | 'central_vehicle_tracking_integration'>;
   applicationConfiguration?: ApplicationBuilderConfigurationV1;
   featureOverrides?: Record<string, Record<string, unknown>>;
   commercial: {
@@ -222,11 +226,24 @@ export interface SchoolProvisioningRequest {
     currency: string;
     billingInterval: 'month' | 'year' | 'lease';
     agreedAmountMinor?: number;
+    paymentReference?: string;
+    paymentProvider?: string;
+    deferredPaymentAuthorization?: {
+      authorizationId: string;
+      authorizedBy: string;
+      termsReference: string;
+      expiresAt: string;
+    };
   };
   deployment: {
     requestedSubdomain?: string;
     requestedCustomDomain?: string;
     applicationUrl?: string;
+    customerProjectId?: string;
+    region?: string;
+    databaseProvider?: 'supabase_postgres' | 'cloud_sql_postgres';
+    storageStrategy?: 'platform_storage' | 'private_drive' | 'hybrid';
+    piamApprovalId?: string;
   };
   institutionalVerification?: {
     jurisdictionCode: string;
@@ -251,7 +268,7 @@ export interface SchoolProvisioningRequest {
 
 export interface ApplicationInstanceConfigurationV1 extends ApplicationBuilderConfigurationV1 {
   tenantId: string;
-  architecture: 'shared_database';
+  architecture: ApplicationDeploymentArchitecture;
   template: { id: string; version: string };
   enabledFeatureIds: string[];
   featureDependencies: Record<string, string[]>;
@@ -295,9 +312,30 @@ export interface SchoolProvisioningConfirmation {
     | 'activated'
     | 'expired'
     | 'revoked';
-  invitationDeliveryStatus: 'pending' | 'sending' | 'delivered' | 'retryable_failure' | 'failed';
+  invitationDeliveryStatus:
+    | 'pending'
+    | 'queued'
+    | 'sending'
+    | 'sent'
+    | 'delivered'
+    | 'bounced'
+    | 'retryable_failure'
+    | 'failed';
   deploymentStatus: 'not_required' | 'pending' | 'manual_action_required' | 'verified' | 'failed';
   applicationId: string;
+  lifecycleState?: string;
+  databaseArchitecture?: ApplicationDeploymentArchitecture;
+  databaseProvider?: 'supabase_postgres' | 'cloud_sql_postgres';
+  commercialAuthorizationStatus?:
+    | 'verified_paid'
+    | 'verified_deferred_credit'
+    | 'commercial_authorization_pending'
+    | 'rejected';
+  deploymentEvidence?: {
+    imageDigest?: string | null;
+    revision?: string | null;
+    topology?: 'shared_multi_tenant' | 'isolated_standalone';
+  };
   createdAt: string;
   updatedAt: string;
   error?: { code: string; message: string; retryable: boolean };

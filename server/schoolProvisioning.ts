@@ -4,10 +4,23 @@ import type { SchoolProvisioningRequest } from '../packages/shared-types/src/api
 import { validateProvisionableFeatures } from '../src/data/applicationRegistryData';
 import { INITIAL_REGISTERED_APPLICATIONS } from '../src/data/applicationRegistryData';
 import {
+  PROVISIONABLE_ARCHITECTURES,
+  resolveAuthoritativeApplicationTemplate,
+  resolveDatabaseProviderForArchitecture,
   buildApplicationInstanceConfiguration,
   validateApplicationInstanceConfiguration,
   type ApplicationInstanceConfiguration
 } from '../src/data/applicationInstanceConfiguration';
+import { composeSchoolApplicationProvisioning } from '../src/data/provisioningCompositionEngine';
+import {
+  isCampusLogisticsCapabilityId,
+  isCanonicalFeatureSuiteId,
+  isCanonicalSchoolFeatureId,
+  type CampusLogisticsCapabilityId,
+  type CanonicalApplicationId,
+  type CanonicalFeatureSuiteId,
+  type CanonicalSchoolFeatureId
+} from '../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import { buildDefaultSilDisplayName, validateSilDisplayName } from './sil/silNamingAndProfiles';
 
 const scryptAsync = promisify(scrypt);
@@ -88,12 +101,30 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
   if (!application || application.lifecycleStatus !== 'published') {
     throw new Error('Choose a published application from the registry.');
   }
-  if (request.architecture !== 'shared_database') {
-    throw new Error('Only the shared PostgreSQL architecture is currently provisionable.');
+  if (!PROVISIONABLE_ARCHITECTURES.includes(request.architecture)) {
+    throw new Error(
+      `Unsupported deployment architecture '${String(request.architecture)}'. Approved architectures: shared_database, dedicated_database, dedicated_infrastructure.`
+    );
   }
-  if (request.applicationConfiguration?.databaseStrategy?.provider === 'cloud_sql_postgres') {
-    throw new Error('Shared school deployments must use Supabase PostgreSQL and cannot be assigned to Google Cloud SQL.');
+  const requestedDbProvider =
+    request.deployment?.databaseProvider ?? request.applicationConfiguration?.databaseStrategy?.provider;
+  const resolvedDbProvider = resolveDatabaseProviderForArchitecture(
+    request.architecture,
+    requestedDbProvider
+  );
+  if (request.architecture === 'dedicated_infrastructure') {
+    const customerProjectId = request.deployment?.customerProjectId?.trim() ?? '';
+    if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(customerProjectId)) {
+      throw new Error(
+        'Dedicated customer GCP project architecture requires a valid deployment.customerProjectId (6-30 lowercase letters, digits, or hyphens).'
+      );
+    }
   }
+  // Ensure resolved provider is explicitly bound on deployment metadata for downstream orchestration.
+  request.deployment = {
+    ...(request.deployment ?? {}),
+    databaseProvider: resolvedDbProvider
+  };
   if (!Array.isArray(request.enabledFeatures) || request.enabledFeatures.length === 0) {
     throw new Error('Select at least one production-approved application feature.');
   }
@@ -108,6 +139,85 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
     preferredSilDisplayName = silNameValidation.normalizedName;
   }
   const defaultSilName = preferredSilDisplayName ?? buildDefaultSilDisplayName(request.school.displayName || request.school.name);
+  // Authoritative Application Template Resolution (rejects deprecated tpl_curriculum_flow_standard@1.0.0, draft, retired)
+  const templateResolution = resolveAuthoritativeApplicationTemplate({
+    applicationId,
+    templateId: request.templateId?.trim(),
+    templateVersion: request.templateVersion?.trim(),
+    requestedSuites: request.selectedSuites
+  });
+  if (!templateResolution.valid) {
+    throw new Error(templateResolution.message);
+  }
+
+  // Optional 5-Suite Commercial Selection Validation via Unified Composition Engine
+  let validatedSuites: CanonicalFeatureSuiteId[] | undefined;
+  let validatedOptionalSuiteFeatures: CanonicalSchoolFeatureId[] | undefined;
+  let validatedCampusLogisticsCaps: CampusLogisticsCapabilityId[] | undefined;
+  let composedCanonicalFeatures: string[] | undefined;
+
+  if (request.selectedSuites !== undefined) {
+    if (!Array.isArray(request.selectedSuites) || request.selectedSuites.length === 0) {
+      throw new Error('selectedSuites must be a non-empty array of canonical suite identifiers when supplied.');
+    }
+    for (const suite of request.selectedSuites) {
+      if (typeof suite !== 'string' || !isCanonicalFeatureSuiteId(suite)) {
+        throw new Error(`Unsupported commercial application suite '${String(suite)}'.`);
+      }
+    }
+    validatedSuites = [...new Set(request.selectedSuites)];
+
+    if (request.optionalSuiteFeatures !== undefined) {
+      if (!Array.isArray(request.optionalSuiteFeatures)) {
+        throw new Error('optionalSuiteFeatures must be an array when supplied.');
+      }
+      for (const f of request.optionalSuiteFeatures) {
+        if (typeof f !== 'string' || !isCanonicalSchoolFeatureId(f)) {
+          throw new Error(`Unsupported optional suite feature '${String(f)}'.`);
+        }
+      }
+      validatedOptionalSuiteFeatures = [...new Set(request.optionalSuiteFeatures as CanonicalSchoolFeatureId[])];
+    }
+
+    if (request.campusLogisticsCapabilities !== undefined) {
+      if (!Array.isArray(request.campusLogisticsCapabilities)) {
+        throw new Error('campusLogisticsCapabilities must be an array when supplied.');
+      }
+      for (const cap of request.campusLogisticsCapabilities) {
+        if (typeof cap !== 'string' || !isCampusLogisticsCapabilityId(cap)) {
+          throw new Error(`Unsupported F15 campus logistics capability '${String(cap)}'.`);
+        }
+      }
+      validatedCampusLogisticsCaps = [...new Set(request.campusLogisticsCapabilities)];
+    }
+
+    const suiteComposition = composeSchoolApplicationProvisioning({
+      applicationId: applicationId as CanonicalApplicationId,
+      compositionModel: 'application_plus_suites',
+      selectedSuites: validatedSuites,
+      optionalSuiteFeatures: validatedOptionalSuiteFeatures,
+      campusLogisticsCapabilities: validatedCampusLogisticsCaps,
+      deploymentArchitecture: request.architecture,
+      templateId: request.templateId.trim(),
+      templateVersion: request.templateVersion.trim(),
+      entitledCentralServices: [
+        'central_iam',
+        'central_curriculum',
+        'central_textbooks',
+        'central_ai_gateway',
+        'central_messaging',
+        'central_storage',
+        'central_payment_connectivity',
+        'central_custom_domain_whitelabel',
+        'central_hybrid_edge_sync'
+      ]
+    });
+    if (!suiteComposition.valid) {
+      throw new Error(`SUITE_COMPOSITION_INVALID: ${suiteComposition.errors.join(' ')}`);
+    }
+    composedCanonicalFeatures = [...suiteComposition.resolvedInstallOrder];
+  }
+
   let applicationConfiguration: ApplicationInstanceConfiguration;
   try {
     applicationConfiguration = buildApplicationInstanceConfiguration({
@@ -159,6 +269,15 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
             defaultSilName
         }
       });
+    }
+    if (validatedSuites && composedCanonicalFeatures) {
+      applicationConfiguration = {
+        ...applicationConfiguration,
+        compositionModel: 'application_plus_suites',
+        selectedSuites: validatedSuites,
+        canonicalFeatures: composedCanonicalFeatures,
+        ...(validatedCampusLogisticsCaps ? { campusLogisticsCapabilities: validatedCampusLogisticsCaps } : {})
+      };
     }
   } catch (error) {
     throw new Error((error as Error).message.replace('INVALID_APPLICATION_CONFIGURATION: ', ''));

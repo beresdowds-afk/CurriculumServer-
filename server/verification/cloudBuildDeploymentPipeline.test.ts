@@ -126,7 +126,9 @@ test('All four dedicated Assignment 2 Cloud Build deployment pipelines exist and
       assert.match(nonComment, /postgres:17-alpine/, 'SCME deploy must validate durable outbox on PostgreSQL 17');
       assert.match(nonComment, /npm run test:scme/);
       assert.match(nonComment, /BEFORE_INGRESS="\$\(cat "\$\{OUT\}\/before-ingress\.txt"\)"/);
-      assert.match(nonComment, /SCME_BOOTSTRAP_INCOMPLETE/);
+      assert.match(nonComment, /SCME_COMMISSIONING_INCOMPLETE/);
+      assert.match(nonComment, /scmeCommissioningGate\.ts/);
+      assert.match(nonComment, /DATABASE_URL:curriculum-scme-postgres-runtime-url/);
       assert.match(nonComment, /--ingress=internal/);
       assert.match(nonComment, /--no-allow-unauthenticated/);
       assert.match(nonComment, /get-iam-policy/);
@@ -537,10 +539,10 @@ test('buildDeploymentAuditRecord and CLI emit-audit-report emit structured audit
   }
 });
 
-test('Assignment 2 retains all four original GitHub deployment workflows intact as temporary rollback references and preserves root cloudbuild.yaml SCME parity', () => {
+test('Assignment 2 confirms all four retired GitHub deployment workflows are deleted and preserves root cloudbuild.yaml SCME parity', () => {
   for (const serviceName of ALL_MANAGED_APPLICATION_SERVICES) {
     const wfPath = APPLICATION_DEPLOY_CONTRACTS[serviceName].legacyGithubWorkflowPath;
-    assert.equal(fs.existsSync(path.join(REPO_ROOT, wfPath)), true, `Rollback workflow must remain present: ${wfPath}`);
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, wfPath)), false, `Retired workflow must be deleted: ${wfPath}`);
   }
 
   const rootCloudBuild = readRepoFile('cloudbuild.yaml');

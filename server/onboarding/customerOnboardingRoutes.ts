@@ -14,12 +14,17 @@ import {
   CommercialEntitlementError,
   CommercialEntitlementService
 } from './commercialEntitlementService';
+import type { CommercialPlatformEngine } from '../commercial/commercialPlatformEngine';
+import type { BillingRemediationEngine } from '../billing/billingRemediationEngine';
+import type { CanonicalSuiteId } from '../../packages/shared-types/src/commercialBillingArchitecture';
 
 export interface CreateCustomerOnboardingRouterOptions {
   getPool: () => DatabasePool | undefined;
   authorizationMiddleware: Pick<AuthorizationMiddleware, 'platformAdministrator'>;
   googleVerifier?: CustomerGoogleTokenVerifier | null;
   notifier?: CustomerOnboardingCmagNotifier | null;
+  getCommercialEngine?: () => CommercialPlatformEngine;
+  getBillingEngine?: () => BillingRemediationEngine;
   resolvePublishedPriceBook?: () => Promise<{ versionCode: string; published: boolean }>;
   resolveActiveCommercialCatalog?: () => Promise<PublishedCatalogSnapshotForOnboarding> | PublishedCatalogSnapshotForOnboarding;
   onProvisioningRequestSubmitted?: (event: {
@@ -90,6 +95,13 @@ export function createCustomerOnboardingRouter(
     new CustomerAuthAndOnboardingService(pool, {
       googleVerifier: options.googleVerifier ?? null,
       notifier: options.notifier ?? null
+    });
+
+  const buildEntitlementService = (pool: DatabasePool) =>
+    new CommercialEntitlementService(pool, {
+      notifier: options.notifier ?? null,
+      priceBookAuthority: options.getCommercialEngine?.() ?? null,
+      billingEngine: options.getBillingEngine?.() ?? null
     });
 
   const requireCentralCustomer = (
@@ -380,32 +392,79 @@ export function createCustomerOnboardingRouter(
     }
   });
 
-  // --- Commercial Proposals & Customer Agreement Acceptance ---
+  // --- Commercial Proposals, Agreement Acceptance, Payment Initialization & Verification ---
 
   router.post('/customer/commercial/proposals', requireCentralCustomer, async (req: AuthenticatedCustomerRequest, res: Response) => {
     const pool = requirePool(res);
     if (!pool) return;
     try {
+      const commercialEngine = options.getCommercialEngine?.() ?? null;
+      if (commercialEngine) {
+        await commercialEngine.ensureHydrated();
+      }
       const pb = options.resolvePublishedPriceBook
         ? await options.resolvePublishedPriceBook()
-        : {
-            versionCode: String(req.body?.priceBookVersionCode || ''),
-            published: Boolean(req.body?.priceBookPublished)
-          };
-      const service = new CommercialEntitlementService(pool, { notifier: options.notifier ?? null });
+        : commercialEngine
+          ? (() => {
+              const published = commercialEngine.getPublishedPriceBook();
+              return {
+                versionCode: published?.versionCode || '',
+                published: Boolean(published && published.status === 'published')
+              };
+            })()
+          : {
+              // Fail closed: never trust a client-supplied priceBookPublished flag
+              versionCode: '',
+              published: false
+            };
+
+      const billingPeriodRaw = String(req.body?.billingPeriod || 'annual');
+      if (!['monthly', 'annual', 'lease_to_own', 'zero_payment'].includes(billingPeriodRaw)) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: `Unsupported billingPeriod '${billingPeriodRaw}'.`
+        });
+        return;
+      }
+
+      const service = buildEntitlementService(pool);
       const proposal = await service.createCommercialProposal({
         onboardingApplicationId: String(req.body?.onboardingApplicationId || ''),
         customerId: req.centralCustomer!.customerId,
         iiapeProfileId: String(req.body?.iiapeProfileId || ''),
         iiapeProfileVersion: Number(req.body?.iiapeProfileVersion || 1),
-        priceBookVersionCode: pb.versionCode,
+        priceBookVersionCode:
+          typeof req.body?.priceBookVersionCode === 'string' && req.body.priceBookVersionCode.trim()
+            ? req.body.priceBookVersionCode.trim()
+            : pb.versionCode,
+        expectedPriceBookVersionId:
+          typeof req.body?.expectedPriceBookVersionId === 'string'
+            ? req.body.expectedPriceBookVersionId.trim()
+            : undefined,
         priceBookPublished: pb.published,
+        planId: typeof req.body?.planId === 'string' ? req.body.planId.trim() : undefined,
+        serviceId: typeof req.body?.serviceId === 'string' ? req.body.serviceId.trim() : undefined,
+        selectedSuites: Array.isArray(req.body?.selectedSuites)
+          ? (req.body.selectedSuites.map(String) as CanonicalSuiteId[])
+          : undefined,
+        studentCapacityTierCode:
+          typeof req.body?.studentCapacityTierCode === 'string'
+            ? req.body.studentCapacityTierCode.trim()
+            : undefined,
         currency: String(req.body?.currency || 'NGN'),
-        billingPeriod: req.body?.billingPeriod || 'annual',
-        setupAmountMinor: Number(req.body?.setupAmountMinor || 0),
-        recurringAmountMinor: Number(req.body?.recurringAmountMinor || 0),
-        taxAmountMinor: Number(req.body?.taxAmountMinor || 0),
-        discountAmountMinor: Number(req.body?.discountAmountMinor || 0),
+        billingPeriod: billingPeriodRaw as 'monthly' | 'annual' | 'lease_to_own' | 'zero_payment',
+        // Pass client-supplied amounts strictly for server-side tampering detection when Price Book authority is active
+        setupAmountMinor: req.body?.setupAmountMinor !== undefined ? Number(req.body.setupAmountMinor) : undefined,
+        recurringAmountMinor:
+          req.body?.recurringAmountMinor !== undefined ? Number(req.body.recurringAmountMinor) : undefined,
+        taxAmountMinor: req.body?.taxAmountMinor !== undefined ? Number(req.body.taxAmountMinor) : undefined,
+        discountAmountMinor:
+          req.body?.discountAmountMinor !== undefined ? Number(req.body.discountAmountMinor) : undefined,
+        totalDueMinor: req.body?.totalDueMinor !== undefined ? Number(req.body.totalDueMinor) : undefined,
+        promoCode: typeof req.body?.promoCode === 'string' ? req.body.promoCode.trim() : undefined,
+        quotationValidDays:
+          req.body?.quotationValidDays !== undefined ? Number(req.body.quotationValidDays) : undefined,
         termsSummary: String(req.body?.termsSummary || 'Standard Curriculum Server Commercial Terms')
       });
       res.status(201).json({ success: true, data: proposal });
@@ -418,13 +477,179 @@ export function createCustomerOnboardingRouter(
     const pool = requirePool(res);
     if (!pool) return;
     try {
-      const service = new CommercialEntitlementService(pool, { notifier: options.notifier ?? null });
+      const commercialEngine = options.getCommercialEngine?.() ?? null;
+      if (commercialEngine) {
+        await commercialEngine.ensureHydrated();
+      }
+      const service = buildEntitlementService(pool);
       const accepted = await service.acceptCommercialAgreement(
         req.params.entitlementId,
         req.centralCustomer!.customerId,
-        req.centralCustomer!.email
+        req.centralCustomer!.email,
+        {
+          expectedSnapshotHash:
+            typeof req.body?.expectedSnapshotHash === 'string' ? req.body.expectedSnapshotHash.trim() : undefined
+        }
       );
       res.json({ success: true, data: accepted });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  });
+
+  router.get('/customer/commercial/entitlements/:entitlementId', requireCentralCustomer, async (req: AuthenticatedCustomerRequest, res: Response) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const service = buildEntitlementService(pool);
+      const status = await service.getEntitlementStatusForCustomer(
+        req.params.entitlementId,
+        req.centralCustomer!.customerId
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, data: status });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  });
+
+  router.get('/customer/commercial/entitlements/:entitlementId/payment-status', requireCentralCustomer, async (req: AuthenticatedCustomerRequest, res: Response) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const service = buildEntitlementService(pool);
+      const status = await service.getEntitlementStatusForCustomer(
+        req.params.entitlementId,
+        req.centralCustomer!.customerId
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        success: true,
+        data: {
+          entitlementId: status.entitlement.id,
+          onboardingApplicationId: status.entitlement.onboardingApplicationId,
+          agreementStatus: status.entitlement.agreementStatus,
+          invoiceReference: status.entitlement.invoiceReference,
+          paymentReference: status.entitlement.paymentReference,
+          paymentProvider: status.entitlement.paymentProvider,
+          settlementStatus: status.entitlement.settlementStatus,
+          settlementVerifiedAt: status.entitlement.settlementVerifiedAt,
+          entitlementStatus: status.entitlement.entitlementStatus,
+          currency: status.entitlement.currency,
+          totalDueMinor: status.entitlement.totalDueMinor,
+          commercialSnapshotHash:
+            typeof status.entitlement.proposal.commercialSnapshotHash === 'string'
+              ? status.entitlement.proposal.commercialSnapshotHash
+              : null,
+          invoice: status.invoice,
+          obligation: status.obligation,
+          transactions: status.transactions,
+          receipts: status.receipts,
+          subscription: status.subscription
+        }
+      });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  });
+
+  router.post('/customer/commercial/entitlements/:entitlementId/payments/initialize', requireCentralCustomer, async (req: AuthenticatedCustomerRequest, res: Response) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const providerRaw = String(req.body?.provider || 'paystack').trim().toLowerCase();
+      if (providerRaw !== 'paystack' && providerRaw !== 'flutterwave') {
+        res.status(400).json({
+          success: false,
+          code: 'INVALID_PAYMENT_PROVIDER',
+          error: `Unsupported payment provider '${providerRaw}'. Supported online providers: paystack, flutterwave.`
+        });
+        return;
+      }
+      const idempotencyKey = String(
+        req.get('Idempotency-Key') || req.get('X-Idempotency-Key') || req.body?.idempotencyKey || ''
+      ).trim();
+      const callbackUrl = String(
+        req.body?.callbackUrl ||
+          process.env.BILLING_PAYMENTS_RETURN_URL ||
+          'https://curriculumserver.com.ng/onboarding/payment-return'
+      ).trim();
+      const service = buildEntitlementService(pool);
+      const initialized = await service.initializeEntitlementPayment({
+        entitlementId: req.params.entitlementId,
+        customerId: req.centralCustomer!.customerId,
+        customerEmail: req.centralCustomer!.email,
+        provider: providerRaw,
+        idempotencyKey,
+        callbackUrl,
+        clientSuppliedAmountMinor:
+          req.body?.amountMinor !== undefined ? Number(req.body.amountMinor) : undefined,
+        clientSuppliedCurrency:
+          typeof req.body?.currency === 'string' ? req.body.currency : undefined,
+        rawClientPayload: req.body
+      });
+      res.status(initialized.reusedIdempotent ? 200 : 201).json({ success: true, data: initialized });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  });
+
+  router.post('/customer/commercial/entitlements/:entitlementId/payments/verify', requireCentralCustomer, async (req: AuthenticatedCustomerRequest, res: Response) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const providerRaw = String(req.body?.provider || 'paystack').trim().toLowerCase();
+      if (providerRaw !== 'paystack' && providerRaw !== 'flutterwave' && providerRaw !== 'bank_transfer') {
+        res.status(400).json({
+          success: false,
+          code: 'INVALID_PAYMENT_PROVIDER',
+          error: `Unsupported payment provider '${providerRaw}'.`
+        });
+        return;
+      }
+      const service = buildEntitlementService(pool);
+      const updated = await service.verifyPaymentAndActivateEntitlement({
+        entitlementId: req.params.entitlementId,
+        customerId: req.centralCustomer!.customerId,
+        paymentReference: String(req.body?.paymentReference || req.body?.reference || ''),
+        provider: providerRaw,
+        expectedInvoiceReference:
+          typeof req.body?.expectedInvoiceReference === 'string' ? req.body.expectedInvoiceReference : undefined,
+        expectedOnboardingApplicationId:
+          typeof req.body?.expectedOnboardingApplicationId === 'string'
+            ? req.body.expectedOnboardingApplicationId
+            : undefined,
+        rawClientPayload: req.body
+      });
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      sendOnboardingError(req, res, err);
+    }
+  });
+
+  router.post('/customer/commercial/webhooks/:provider', async (req: Request, res: Response) => {
+    const pool = requirePool(res);
+    if (!pool) return;
+    try {
+      const providerRaw = String(req.params.provider || '').trim().toLowerCase();
+      if (providerRaw !== 'paystack' && providerRaw !== 'flutterwave') {
+        res.status(400).json({
+          success: false,
+          code: 'INVALID_WEBHOOK_PROVIDER',
+          error: `Unsupported commercial payment webhook provider '${providerRaw}'.`
+        });
+        return;
+      }
+      const rawBody =
+        (req as Request & { rawBody?: Buffer }).rawBody ??
+        (Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {})));
+      const service = buildEntitlementService(pool);
+      const outcome = await service.reconcileProviderWebhook({
+        provider: providerRaw,
+        rawBody,
+        headers: req.headers
+      });
+      res.status(200).json({ success: true, data: outcome });
     } catch (err) {
       sendOnboardingError(req, res, err);
     }
@@ -483,13 +708,79 @@ export function createCustomerOnboardingRouter(
       if (!pool) return;
       try {
         const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
-        const service = new CommercialEntitlementService(pool, { notifier: options.notifier ?? null });
+        const service = buildEntitlementService(pool);
         const updated = await service.authorizeZeroPaymentArrangement({
           entitlementId: req.params.entitlementId,
           authorizedByPlatformAdmin: principal.email || principal.userId || 'platform-admin',
-          reason: String(req.body?.reason || '')
+          actorRole: principal.role,
+          reason: String(req.body?.reason || ''),
+          policyCode: typeof req.body?.policyCode === 'string' ? req.body.policyCode : undefined,
+          policyAllowsZeroPayment:
+            req.body?.policyAllowsZeroPayment !== undefined ? Boolean(req.body.policyAllowsZeroPayment) : undefined,
+          expiresAt: typeof req.body?.expiresAt === 'string' ? req.body.expiresAt : null,
+          expectedSnapshotHash:
+            typeof req.body?.expectedSnapshotHash === 'string' ? req.body.expectedSnapshotHash : undefined
         });
         res.json({ success: true, data: updated });
+      } catch (err) {
+        sendOnboardingError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/platform/commercial/entitlements/:entitlementId/governance',
+    options.authorizationMiddleware.platformAdministrator,
+    async (req: Request, res: Response) => {
+      const pool = requirePool(res);
+      if (!pool) return;
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const actionRaw = String(req.body?.action || '').trim().toLowerCase();
+        if (actionRaw !== 'suspend' && actionRaw !== 'revoke' && actionRaw !== 'reinstate') {
+          res.status(400).json({
+            success: false,
+            code: 'VALIDATION_FAILED',
+            error: "Governance action must be 'suspend', 'revoke', or 'reinstate'."
+          });
+          return;
+        }
+        const service = buildEntitlementService(pool);
+        const updated = await service.setEntitlementGovernanceStatus({
+          entitlementId: req.params.entitlementId,
+          action: actionRaw,
+          actorIdentity: principal.email || principal.userId || 'platform-admin',
+          actorRole: principal.role,
+          reason: String(req.body?.reason || 'Platform administrator commercial governance action')
+        });
+        res.json({ success: true, data: updated });
+      } catch (err) {
+        sendOnboardingError(req, res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/platform/commercial/entitlements/:entitlementId/refund',
+    options.authorizationMiddleware.platformAdministrator,
+    async (req: Request, res: Response) => {
+      const pool = requirePool(res);
+      if (!pool) return;
+      try {
+        const principal = req.trustedTenantContext as VerifiedTenantPrincipal;
+        const idempotencyKey = String(
+          req.get('Idempotency-Key') || req.get('X-Idempotency-Key') || req.body?.idempotencyKey || ''
+        ).trim();
+        const service = buildEntitlementService(pool);
+        const refunded = await service.processEntitlementRefund({
+          entitlementId: req.params.entitlementId,
+          amountMinor: Number(req.body?.amountMinor),
+          reason: String(req.body?.reason || ''),
+          idempotencyKey,
+          authorizedByPlatformAdmin: principal.email || principal.userId || 'platform-admin',
+          actorRole: principal.role
+        });
+        res.status(refunded.reusedIdempotent ? 200 : 201).json({ success: true, data: refunded });
       } catch (err) {
         sendOnboardingError(req, res, err);
       }

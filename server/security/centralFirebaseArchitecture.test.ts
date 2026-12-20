@@ -337,12 +337,15 @@ test('Real repository compliance scan confirms Firestore exclusion, PostgreSQL w
   assert.equal(report.centralFirebaseAuthImplemented, false);
   assert.equal(report.centralFirebaseStorageImplemented, false);
 
-  // Explicitly verify PostgreSQL workflow and script remain PostgreSQL-only
-  const workflowPath = path.join(process.cwd(), '.github', 'workflows', 'provision-postgresql-databases.yml');
+  // Explicitly verify authoritative Cloud Build PostgreSQL pipeline and script remain PostgreSQL-only,
+  // and retired GitHub Actions PostgreSQL workflow has been removed.
+  const retiredWorkflowPath = path.join(process.cwd(), '.github', 'workflows', 'provision-postgresql-databases.yml');
+  assert.equal(fs.existsSync(retiredWorkflowPath), false, 'Retired GitHub Actions PostgreSQL workflow must be deleted');
+  const pipelinePath = path.join(process.cwd(), 'deploy', 'cloud-build', 'provision-postgresql-databases.cloudbuild.yaml');
   const scriptPath = path.join(process.cwd(), 'deploy', 'provision-postgresql-databases.sh');
   const wfViolations = inspectProvisioningArtifactForFirestoreOrFirebase(
-    fs.readFileSync(workflowPath, 'utf8'),
-    '.github/workflows/provision-postgresql-databases.yml',
+    fs.readFileSync(pipelinePath, 'utf8'),
+    'deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml',
     { postgresOnlyArtifact: true }
   );
   const shViolations = inspectProvisioningArtifactForFirestoreOrFirebase(

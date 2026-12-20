@@ -103,6 +103,10 @@ export interface PaymentObligationRecord {
   subscriptionId?: string;
   installmentId?: string;
   continuousServiceId?: string;
+  entitlementId?: string;
+  onboardingApplicationId?: string;
+  customerId?: string;
+  commercialSnapshotHash?: string;
   billingPeriodKey?: string;
   amountMinor: number;
   amountPaidMinor: number;
@@ -126,6 +130,10 @@ export interface BillingInvoiceRecord {
   subscriptionId?: string;
   installmentId?: string;
   continuousServiceId?: string;
+  entitlementId?: string;
+  onboardingApplicationId?: string;
+  customerId?: string;
+  commercialSnapshotHash?: string;
   billingPeriodKey?: string;
   description: string;
   amountMinor: number;
@@ -360,6 +368,9 @@ export interface RecurringSubscriptionRecord {
   retryCount: number;
   lastPaymentFailureAt?: string;
   prorationCreditMinor: number;
+  entitlementId?: string;
+  onboardingApplicationId?: string;
+  priceBookVersionCode?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -2438,6 +2449,298 @@ export class BillingRemediationEngine {
 
   getReceiptsForInvoice(invoiceId: string): ReceiptRecord[] {
     return this.state.receipts.filter(r => r.invoiceId === invoiceId);
+  }
+
+  getTransactionByReference(reference: string): PaymentTransactionRecord | undefined {
+    return this.state.transactions.find(t => t.reference === reference);
+  }
+
+  getSettlementByTransactionId(transactionId: string): SettlementRecord | undefined {
+    return this.state.settlements.find(s => s.transactionId === transactionId);
+  }
+
+  getRefundsForTransaction(transactionId: string): RefundRecord[] {
+    return this.state.refunds.filter(r => r.transactionId === transactionId);
+  }
+
+  getSubscriptionsForTenant(tenantId: string): RecurringSubscriptionRecord[] {
+    return this.state.subscriptions.filter(s => s.tenantId === tenantId);
+  }
+
+  /**
+   * Issues an authoritative onboarding payment obligation and invoice inside the sole
+   * BillingRemediationEngine for an accepted commercial entitlement.
+   *
+   * - Separates one-time setup charges from recurring subscription charges on invoice line items.
+   * - Idempotent per entitlementId: never creates duplicate invoices/obligations for the same entitlement.
+   * - Issued invoice starts strictly 'open' (unpaid) and NEVER marks itself settled.
+   */
+  createCommercialOnboardingInvoice(input: {
+    tenantId: string;
+    schoolId: string;
+    customerId: string;
+    onboardingApplicationId: string;
+    entitlementId: string;
+    invoiceNumber?: string;
+    commercialSnapshotHash?: string;
+    description: string;
+    billingPeriod: 'monthly' | 'annual' | 'lease_to_own' | 'zero_payment';
+    setupAmountMinor: number;
+    recurringAmountMinor: number;
+    discountAmountMinor: number;
+    taxAmountMinor: number;
+    totalDueMinor: number;
+    currency: string;
+    dueDays?: number;
+    actorId?: string;
+  }): {
+    obligation: PaymentObligationRecord;
+    invoice: BillingInvoiceRecord;
+    created: boolean;
+  } {
+    this.assertPersistenceWritable();
+    const existingObligation = this.state.obligations.find(
+      o => o.entitlementId === input.entitlementId && o.status !== 'cancelled'
+    );
+    if (existingObligation) {
+      const existingInvoice = this.state.invoices.find(i => i.obligationId === existingObligation.id);
+      if (existingInvoice) {
+        return { obligation: existingObligation, invoice: existingInvoice, created: false };
+      }
+    }
+
+    const setupMinor = Math.max(0, Math.round(input.setupAmountMinor));
+    const recurringMinor = Math.max(0, Math.round(input.recurringAmountMinor));
+    const discountMinor = Math.max(0, Math.round(input.discountAmountMinor));
+    const taxMinor = Math.max(0, Math.round(input.taxAmountMinor));
+    const totalMinor = Math.max(0, Math.round(input.totalDueMinor));
+    const subtotalMinor = setupMinor + recurringMinor;
+    const taxableBaseMinor = Math.max(0, subtotalMinor - discountMinor);
+    const currency = (input.currency || 'NGN').trim().toUpperCase();
+    const now = new Date().toISOString();
+    const dueAt = new Date(Date.now() + Math.max(1, input.dueDays ?? 14) * 86_400_000).toISOString();
+
+    const category: BillingObligationCategory =
+      input.billingPeriod === 'lease_to_own'
+        ? 'lease_to_own'
+        : recurringMinor > 0
+          ? 'subscription'
+          : 'software_acquisition';
+
+    const calculationSnapshot: BillingCalculationSnapshot = {
+      subtotalMinor,
+      discountMinor,
+      prorationCreditMinor: 0,
+      taxableBaseMinor,
+      vatRateBps: taxableBaseMinor > 0 ? Math.round((taxMinor / taxableBaseMinor) * 10_000) : 0,
+      vatMinor: taxMinor,
+      totalMinor,
+      currency,
+      calculatedAt: now,
+      formulaVersion: 'commercial-entitlement-v1'
+    };
+
+    const obligationId = randomUUID();
+    const obligation: PaymentObligationRecord = {
+      id: obligationId,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      obligationCategory: category,
+      purpose: input.description,
+      entitlementId: input.entitlementId,
+      onboardingApplicationId: input.onboardingApplicationId,
+      customerId: input.customerId,
+      commercialSnapshotHash: input.commercialSnapshotHash,
+      amountMinor: totalMinor,
+      amountPaidMinor: 0,
+      outstandingMinor: totalMinor,
+      currency,
+      status: 'open',
+      dueAt,
+      calculationSnapshot,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.state.obligations.push(obligation);
+
+    const lineItems: BillingLineItem[] = [];
+    if (setupMinor > 0) {
+      lineItems.push({
+        id: randomUUID(),
+        description: `${input.description} — One-Time Setup & Onboarding`,
+        category: 'software_acquisition',
+        quantity: 1,
+        unitPriceMinor: setupMinor,
+        lineTotalMinor: setupMinor,
+        currency
+      });
+    }
+    if (recurringMinor > 0) {
+      lineItems.push({
+        id: randomUUID(),
+        description: `${input.description} — Initial ${input.billingPeriod} Subscription Charge`,
+        category: input.billingPeriod === 'lease_to_own' ? 'lease_to_own' : 'subscription',
+        quantity: 1,
+        unitPriceMinor: recurringMinor,
+        lineTotalMinor: recurringMinor,
+        currency
+      });
+    }
+    if (discountMinor > 0) {
+      lineItems.push({
+        id: randomUUID(),
+        description: 'Authorized Commercial Discount',
+        category: 'discount',
+        quantity: 1,
+        unitPriceMinor: -discountMinor,
+        lineTotalMinor: -discountMinor,
+        currency
+      });
+    }
+    if (taxMinor > 0) {
+      lineItems.push({
+        id: randomUUID(),
+        description: 'Value Added Tax (VAT)',
+        category: 'vat_tax',
+        quantity: 1,
+        unitPriceMinor: taxMinor,
+        lineTotalMinor: taxMinor,
+        currency
+      });
+    }
+
+    const invoice: BillingInvoiceRecord = {
+      id: randomUUID(),
+      invoiceNumber:
+        input.invoiceNumber?.trim() ||
+        `INV-ENT-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      obligationId,
+      obligationCategory: category,
+      entitlementId: input.entitlementId,
+      onboardingApplicationId: input.onboardingApplicationId,
+      customerId: input.customerId,
+      commercialSnapshotHash: input.commercialSnapshotHash,
+      description: input.description,
+      amountMinor: totalMinor,
+      amountPaidMinor: 0,
+      currency,
+      status: 'open',
+      lineItems,
+      calculationSnapshot,
+      issuedAt: now,
+      dueAt
+    };
+    this.state.invoices.push(invoice);
+
+    this.writeAudit({
+      tenantId: input.tenantId,
+      actorId: input.actorId,
+      action: 'commercial_entitlement_invoice_issued',
+      resourceId: invoice.id,
+      metadata: {
+        entitlementId: input.entitlementId,
+        onboardingApplicationId: input.onboardingApplicationId,
+        obligationId,
+        invoiceNumber: invoice.invoiceNumber,
+        setupMinor,
+        recurringMinor,
+        taxMinor,
+        discountMinor,
+        totalMinor,
+        currency
+      }
+    });
+
+    this.persistState();
+    return { obligation, invoice, created: true };
+  }
+
+  /**
+   * Establishes and activates the recurring subscription lifecycle ONLY after verified
+   * commercial entitlement settlement (or authorized zero-payment), keeping recurring
+   * obligations distinct from initial one-time setup charges.
+   */
+  activateSubscriptionForCommercialEntitlement(input: {
+    tenantId: string;
+    schoolId: string;
+    schoolName: string;
+    entitlementId: string;
+    onboardingApplicationId: string;
+    planName: string;
+    suites: string[];
+    interval: SubscriptionInterval;
+    recurringAmountMinor: number;
+    vatRateBps?: number;
+    gracePeriodDays?: number;
+    currency: string;
+    priceBookVersionCode?: string;
+    commencementDate?: string;
+    actorId: string;
+  }): { subscription: RecurringSubscriptionRecord; created: boolean } {
+    this.assertPersistenceWritable();
+    const existing = this.state.subscriptions.find(
+      s => s.entitlementId === input.entitlementId && s.status !== 'cancelled'
+    );
+    if (existing) {
+      if (existing.status === 'pending_payment') {
+        existing.status = 'active';
+        existing.updatedAt = new Date().toISOString();
+        this.persistState();
+      }
+      return { subscription: existing, created: false };
+    }
+
+    const now = new Date().toISOString();
+    const commencementDate = input.commencementDate ? isoDateOnly(input.commencementDate) : now.slice(0, 10);
+    const periodEnd = computeNextPeriodEnd(commencementDate, input.interval);
+    const subscription: RecurringSubscriptionRecord = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      schoolId: input.schoolId,
+      schoolName: input.schoolName,
+      planName: input.planName,
+      suites: [...input.suites],
+      interval: input.interval,
+      currency: (input.currency || 'NGN').trim().toUpperCase(),
+      recurringAmountMinor: Math.max(0, Math.round(input.recurringAmountMinor)),
+      vatRateBps: input.vatRateBps ?? 750,
+      gracePeriodDays: input.gracePeriodDays ?? 14,
+      autoRenew: true,
+      status: 'active',
+      commencementDate,
+      currentPeriodStart: commencementDate,
+      currentPeriodEnd: periodEnd,
+      nextBillingDate: periodEnd,
+      retryCount: 0,
+      prorationCreditMinor: 0,
+      entitlementId: input.entitlementId,
+      onboardingApplicationId: input.onboardingApplicationId,
+      priceBookVersionCode: input.priceBookVersionCode,
+      createdBy: input.actorId,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.state.subscriptions.push(subscription);
+
+    this.writeAudit({
+      tenantId: input.tenantId,
+      actorId: input.actorId,
+      action: 'commercial_entitlement_subscription_activated',
+      resourceId: subscription.id,
+      metadata: {
+        entitlementId: input.entitlementId,
+        onboardingApplicationId: input.onboardingApplicationId,
+        interval: subscription.interval,
+        recurringAmountMinor: subscription.recurringAmountMinor,
+        nextBillingDate: subscription.nextBillingDate,
+        gracePeriodDays: subscription.gracePeriodDays
+      }
+    });
+
+    this.persistState();
+    return { subscription, created: true };
   }
 
   // ===========================================================================

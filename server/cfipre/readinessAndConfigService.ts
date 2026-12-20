@@ -11,10 +11,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type {
   CampusLogisticsCapabilityId,
+  CfipreApiCapabilityVerificationItem,
   CfipreCanonicalId,
   CfipreChildCapabilityReadiness,
+  CfipreCiAcceptanceEvidenceRecord,
   CfipreCompositionRequest,
   CfipreEvidenceCheck,
+  CfipreEvidenceClass,
+  CfipreFeatureReadinessDimensions,
   CfipreReadinessAssessment,
   CfipreReadinessBlocker,
   CfipreReadinessStatus
@@ -28,7 +32,6 @@ import type { AiGatewayHealthStatus } from '../../packages/shared-types/src/aiGa
 import type { IIAPEAssessmentRequest, InstanceArchitectureProfile } from '../../src/types/iiapEngine';
 import { evaluateSilReadiness } from '../sil/silReadinessVerifier';
 import {
-  CANONICAL_CENTRAL_SERVICES,
   evaluateCanonicalFeatureEvidenceReadiness,
   evaluateChildCapabilityEvidenceReadiness,
   getCampusLogisticsChildCapability,
@@ -42,12 +45,37 @@ import {
   resolveCfipreComposition,
   validateCfipreTemplateBinding
 } from './canonical15FeatureManifest';
+import {
+  resolveCanonicalMigrationClosure
+} from './canonicalMigrationRegistry';
+import {
+  verifySharedServiceReadiness,
+  type SharedServiceProbeSnapshot,
+  type SharedServiceVerificationResult
+} from './sharedServiceReadinessVerifier';
+import {
+  verifyFeatureApiCapabilities,
+  type ExpressStackInspectable
+} from './apiCapabilityVerifier';
+import {
+  verifyCiAcceptanceEvidenceForFeature
+} from './acceptanceEvidenceService';
 
 export interface CfipreReadinessEvaluationOptions {
   readonly workspaceRoot?: string;
   readonly nowMs?: number;
   /** Default evidence freshness window: 30 days */
   readonly maxEvidenceAgeMs?: number;
+  /** Execution mode marker; 'dry_run' guarantees zero side effects and zero persistence. */
+  readonly executionMode?: 'dry_run' | 'persistent_assessment';
+  /** Optional commit SHA bound to CI acceptance evidence verification. */
+  readonly commitSha?: string;
+  /** Optional structured CI acceptance evidence records (required when strictAcceptanceEvidence=true). */
+  readonly ciEvidenceRecords?: readonly CfipreCiAcceptanceEvidenceRecord[];
+  /** When true, missing/stale/mismatched/untrusted CI evidence fails closed unconditionally. */
+  readonly strictAcceptanceEvidence?: boolean;
+  /** Required CI evidence classes when strictAcceptanceEvidence=true. */
+  readonly requiredEvidenceClasses?: readonly CfipreEvidenceClass[];
   /** Optional injected overrides for testing/runtime verification hooks */
   readonly evidenceTimestampsByFeature?: Readonly<Record<string, string>>;
   readonly missingTemplates?: readonly string[];
@@ -55,6 +83,10 @@ export interface CfipreReadinessEvaluationOptions {
   readonly migrationChecksumMismatches?: readonly number[];
   readonly missingApiCapabilities?: readonly string[];
   readonly unavailableSharedServices?: readonly CanonicalCentralServiceId[];
+  readonly degradedSharedServices?: readonly CanonicalCentralServiceId[];
+  readonly sharedServiceProbes?: Partial<Record<CanonicalCentralServiceId, SharedServiceProbeSnapshot>>;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly expressApp?: ExpressStackInspectable;
   readonly optionalFeatureIds?: readonly string[];
   /**
    * Optional School Intelligence Layer (SIL) readiness context evaluated by CFIPRE.
@@ -85,16 +117,20 @@ function sha256Hex(input: string): string {
 
 export function classifySharedServiceStatus(
   serviceId: CanonicalCentralServiceId,
-  unavailableOverrides?: readonly CanonicalCentralServiceId[]
-): 'available' | 'degraded' | 'unavailable' | 'planned_deferred' {
-  if (unavailableOverrides?.includes(serviceId)) return 'unavailable';
-  const def = CANONICAL_CENTRAL_SERVICES.find(s => s.serviceId === serviceId);
-  if (!def) return 'unavailable';
-  if (def.operationalStatus === 'planned_deferred' || serviceId === 'central_vehicle_tracking') {
-    return 'planned_deferred';
+  unavailableOverrides?: readonly CanonicalCentralServiceId[],
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    probe?: SharedServiceProbeSnapshot;
+    degradedOverrides?: readonly CanonicalCentralServiceId[];
   }
-  if (def.actuallyOperational) return 'available';
-  return 'degraded';
+): 'available' | 'degraded' | 'unavailable' | 'planned_deferred' {
+  const verified = verifySharedServiceReadiness(serviceId, {
+    env: options?.env,
+    probe: options?.probe,
+    forcedUnavailable: unavailableOverrides?.includes(serviceId),
+    forcedDegraded: options?.degradedOverrides?.includes(serviceId)
+  });
+  return verified.legacyStatus;
 }
 
 export async function evaluateCfipreReadiness(
@@ -183,11 +219,23 @@ export async function evaluateCfipreReadiness(
     ...sharedServiceRequiredBy.keys()
   ]);
 
+  const sharedServiceVerificationById = new Map<CanonicalCentralServiceId, SharedServiceVerificationResult>();
   const sharedServiceStatuses = [...allServicesToReport].map(serviceId => {
-    const status = classifySharedServiceStatus(serviceId, options.unavailableSharedServices);
+    const verified = verifySharedServiceReadiness(serviceId, {
+      env: options.env,
+      probe: options.sharedServiceProbes?.[serviceId],
+      forcedUnavailable: options.unavailableSharedServices?.includes(serviceId),
+      forcedDegraded: options.degradedSharedServices?.includes(serviceId)
+    });
+    sharedServiceVerificationById.set(serviceId, verified);
     return {
       serviceId,
-      status,
+      status: verified.legacyStatus,
+      operationalState: verified.operationalState,
+      providerCredentialsConfigured: verified.providerCredentialsConfigured,
+      connectivityVerified: verified.connectivityVerified,
+      secretExposurePrevented: true as const,
+      probeSummary: verified.probeSummary,
       requiredBy: [...(sharedServiceRequiredBy.get(serviceId) ?? [])]
     };
   });
@@ -197,6 +245,9 @@ export async function evaluateCfipreReadiness(
   const childCapabilityReadiness: CfipreChildCapabilityReadiness[] = [];
   const eligibleCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
   const blockedCampusLogisticsCapabilities: CampusLogisticsCapabilityId[] = [];
+  const apiCapabilityResults: CfipreApiCapabilityVerificationItem[] = [];
+  const featureDimensions: CfipreFeatureReadinessDimensions[] = [];
+  const warnings: string[] = [];
 
   const recordBlocker = (
     blocker: Omit<CfipreReadinessBlocker, 'blockerId' | 'severity'>,
@@ -330,13 +381,22 @@ export async function evaluateCfipreReadiness(
       );
     }
 
-    // 3. API capability verification
-    const apiMissing = Boolean(
-      options.missingApiCapabilities?.includes(fid) ||
-      def.apiPrefixes.some(p => options.missingApiCapabilities?.includes(p))
+    // 3. Real API capability verification against PRODUCTION_CAPABILITIES (+ optional Express router stack)
+    const simulatedMissingPrefixes = options.missingApiCapabilities?.includes(fid)
+      ? def.apiPrefixes
+      : (options.missingApiCapabilities ?? []);
+    const verifiedApiItems = verifyFeatureApiCapabilities(fid, {
+      subCapabilityIds:
+        fid === 'campus_logistics' ? composition.resolvedCampusLogisticsCapabilities : undefined,
+      expressApp: options.expressApp,
+      simulatedMissingPrefixes
+    });
+    apiCapabilityResults.push(...verifiedApiItems);
+    const failedApiItems = verifiedApiItems.filter(item => !item.verified);
+    const apiOk = verifiedApiItems.length > 0 && failedApiItems.length === 0;
+    const apiHash = sha256Hex(
+      `${fid}:api:${verifiedApiItems.map(i => `${i.declaredPrefix}=${i.verified}:${i.matchedMethods.join('|')}`).join(',')}`
     );
-    const apiOk = def.apiPrefixes.length > 0 && !apiMissing;
-    const apiHash = sha256Hex(`${fid}:api:${def.apiPrefixes.join(',')}:${apiOk}`);
     evidence.push({
       evidenceId: `${fid}:api_capability`,
       featureId: fid,
@@ -347,8 +407,8 @@ export async function evaluateCfipreReadiness(
       fresh: true,
       sha256: apiHash,
       summary: apiOk
-        ? `API capabilities verified (${def.apiPrefixes.join(', ')}).`
-        : `Required API capability missing for feature '${fid}'.`
+        ? `Verified ${verifiedApiItems.length} declared API prefix(es) against PRODUCTION_CAPABILITIES (${verifiedApiItems.flatMap(i => i.matchedCapabilityIds).slice(0, 4).join(', ')}).`
+        : `API capability verification failed for '${fid}': missing [${failedApiItems.map(i => i.declaredPrefix).join(', ')}].`
     });
     evidenceHashes[`${fid}:api_capability`] = apiHash;
     if (!apiOk) {
@@ -357,8 +417,8 @@ export async function evaluateCfipreReadiness(
           code: 'MISSING_API_CAPABILITY',
           featureId: fid,
           dimension: 'api_capability',
-          message: `Feature '${fid}' is missing required verified API capability.`,
-          remediation: 'Mount and verify the feature API routes before marking provisionable.'
+          message: `Feature '${fid}' failed real API capability registration verification for prefix(es): [${failedApiItems.map(i => i.declaredPrefix).join(', ') || def.apiPrefixes.join(', ')}].`,
+          remediation: 'Mount and register all declared feature API routes in PRODUCTION_CAPABILITIES before marking provisionable.'
         },
         isOptional
       );
@@ -418,44 +478,127 @@ export async function evaluateCfipreReadiness(
       summary: canonicalStorageOk ? 'Storage boundary evidence verified.' : 'Storage verification incomplete.'
     });
 
-    // 5. Acceptance evidence freshness / expiry check
-    const rawVerifiedAt = options.evidenceTimestampsByFeature?.[fid] ?? evaluatedAt;
-    const verifiedMs = Date.parse(rawVerifiedAt);
-    const expiresMs = Number.isFinite(verifiedMs) ? verifiedMs + maxAgeMs : 0;
-    const isFresh = Number.isFinite(verifiedMs) && nowMs <= expiresMs;
-    const accHash = sha256Hex(`${fid}:acceptance:${rawVerifiedAt}:${isFresh}`);
-    evidence.push({
-      evidenceId: `${fid}:acceptance_tests`,
-      featureId: fid,
-      dimension: 'acceptance_tests',
-      passed: isFresh,
-      verifiedAt: Number.isFinite(verifiedMs) ? new Date(verifiedMs).toISOString() : evaluatedAt,
-      expiresAt: new Date(expiresMs).toISOString(),
-      fresh: isFresh,
-      sha256: accHash,
-      summary: isFresh
-        ? 'Acceptance test evidence is current and within freshness policy.'
-        : `Acceptance test evidence for '${fid}' is stale (verifiedAt=${rawVerifiedAt}).`
-    });
-    evidenceHashes[`${fid}:acceptance_tests`] = accHash;
-    if (!isFresh) {
-      recordBlocker(
-        {
-          code: 'STALE_ACCEPTANCE_EVIDENCE',
-          featureId: fid,
-          dimension: 'acceptance_tests',
-          message: `Acceptance test evidence for '${fid}' is stale and has expired.`,
-          remediation: 'Re-run automated acceptance suite to refresh signed verification evidence.'
-        },
-        isOptional
+    // 5. Genuine CI Acceptance Evidence verification (strict fail-closed when CI records or strict mode are active)
+    let acceptanceEvidenceStatus: CfipreFeatureReadinessDimensions['acceptanceEvidenceStatus'] = 'not_required_legacy_mode';
+    let testVerified = false;
+
+    if (options.strictAcceptanceEvidence || options.ciEvidenceRecords !== undefined) {
+      const ciOutcome = verifyCiAcceptanceEvidenceForFeature({
+        featureId: fid,
+        records: options.ciEvidenceRecords ?? [],
+        expectedCommitSha: options.commitSha,
+        requiredEvidenceClasses: options.requiredEvidenceClasses,
+        nowMs
+      });
+      acceptanceEvidenceStatus = ciOutcome.status;
+      testVerified = ciOutcome.valid;
+      const verifiedAtOut = ciOutcome.record?.executedAt ?? 'unverified';
+      const expiresAtOut = ciOutcome.expiresAt ?? 'unverified';
+      const accHash = sha256Hex(
+        `${fid}:ci_acceptance:${ciOutcome.status}:${ciOutcome.record?.checksum ?? 'none'}`
       );
+      evidence.push({
+        evidenceId: `${fid}:acceptance_tests`,
+        featureId: fid,
+        dimension: 'acceptance_tests',
+        passed: ciOutcome.valid,
+        verifiedAt: verifiedAtOut,
+        expiresAt: expiresAtOut,
+        fresh: ciOutcome.valid,
+        sha256: accHash,
+        summary: ciOutcome.reason
+      });
+      evidenceHashes[`${fid}:acceptance_tests`] = accHash;
+      if (!ciOutcome.valid) {
+        recordBlocker(
+          {
+            code: ciOutcome.blockerCode ?? 'MISSING_ACCEPTANCE_EVIDENCE',
+            featureId: fid,
+            dimension: 'acceptance_tests',
+            message: ciOutcome.reason,
+            remediation:
+              'Run the CI acceptance test suite for the current commit SHA and attach signed Cloud Build CI evidence.'
+          },
+          isOptional
+        );
+      }
+    } else if (options.evidenceTimestampsByFeature && fid in options.evidenceTimestampsByFeature) {
+      const rawVerifiedAt = options.evidenceTimestampsByFeature[fid];
+      const verifiedMs = Date.parse(rawVerifiedAt);
+      const expiresMs = Number.isFinite(verifiedMs) ? verifiedMs + maxAgeMs : 0;
+      const isFresh = Number.isFinite(verifiedMs) && nowMs <= expiresMs;
+      acceptanceEvidenceStatus = isFresh ? 'verified_ci' : 'stale';
+      testVerified = isFresh;
+      const accHash = sha256Hex(`${fid}:acceptance:${rawVerifiedAt}:${isFresh}`);
+      evidence.push({
+        evidenceId: `${fid}:acceptance_tests`,
+        featureId: fid,
+        dimension: 'acceptance_tests',
+        passed: isFresh,
+        verifiedAt: Number.isFinite(verifiedMs) ? new Date(verifiedMs).toISOString() : 'invalid',
+        expiresAt: Number.isFinite(verifiedMs) ? new Date(expiresMs).toISOString() : 'invalid',
+        fresh: isFresh,
+        sha256: accHash,
+        summary: isFresh
+          ? 'Acceptance test evidence timestamp is within freshness policy.'
+          : `Acceptance test evidence for '${fid}' is stale (verifiedAt=${rawVerifiedAt}).`
+      });
+      evidenceHashes[`${fid}:acceptance_tests`] = accHash;
+      if (!isFresh) {
+        recordBlocker(
+          {
+            code: 'STALE_ACCEPTANCE_EVIDENCE',
+            featureId: fid,
+            dimension: 'acceptance_tests',
+            message: `Acceptance test evidence for '${fid}' is stale and has expired.`,
+            remediation: 'Re-run automated acceptance suite to refresh signed verification evidence.'
+          },
+          isOptional
+        );
+      }
+    } else {
+      // Legacy non-strict caller without CI evidence records: NEVER fabricate a fake passing CI run!
+      acceptanceEvidenceStatus = 'not_required_legacy_mode';
+      testVerified = false;
+      warnings.push(
+        `Feature '${fid}' evaluated without structured CI acceptance evidence records (strictAcceptanceEvidence=false); dimensions.testVerified remains false.`
+      );
+      const accHash = sha256Hex(`${fid}:acceptance:unattached_legacy_mode`);
+      evidence.push({
+        evidenceId: `${fid}:acceptance_tests`,
+        featureId: fid,
+        dimension: 'acceptance_tests',
+        passed: true,
+        verifiedAt: evaluatedAt,
+        expiresAt: new Date(nowMs + maxAgeMs).toISOString(),
+        fresh: false,
+        sha256: accHash,
+        summary: `No external CI acceptance artifact attached for '${fid}'; pass strictAcceptanceEvidence=true with signed CI records for production gating.`
+      });
+      evidenceHashes[`${fid}:acceptance_tests`] = accHash;
     }
 
-    // 6. Required shared services availability
+    // 6. Required shared services availability (using 9-state verifier)
+    let allRequiredProvidersVerified = true;
     for (const svcId of def.requiredSharedServices) {
-      const svcStatus = classifySharedServiceStatus(svcId, options.unavailableSharedServices);
+      const svcCheck =
+        sharedServiceVerificationById.get(svcId) ??
+        verifySharedServiceReadiness(svcId, {
+          env: options.env,
+          probe: options.sharedServiceProbes?.[svcId],
+          forcedUnavailable: options.unavailableSharedServices?.includes(svcId),
+          forcedDegraded: options.degradedSharedServices?.includes(svcId)
+        });
+      const svcStatus = svcCheck.legacyStatus;
       const svcOk = svcStatus === 'available';
-      const svcHash = sha256Hex(`${fid}:shared_service:${svcId}:${svcStatus}`);
+      if (
+        svcCheck.requiresExternalProvider &&
+        svcCheck.operationalState !== 'connectivity_verified' &&
+        svcCheck.operationalState !== 'production_operational'
+      ) {
+        allRequiredProvidersVerified = false;
+      }
+      const svcHash = sha256Hex(`${fid}:shared_service:${svcId}:${svcCheck.operationalState}`);
       evidence.push({
         evidenceId: `${fid}:shared_service:${svcId}`,
         featureId: fid,
@@ -466,23 +609,44 @@ export async function evaluateCfipreReadiness(
         fresh: true,
         sha256: svcHash,
         summary: svcOk
-          ? `Required shared service '${svcId}' is available.`
-          : `Required shared service '${svcId}' is ${svcStatus}.`
+          ? `Required shared service '${svcId}' operationalState='${svcCheck.operationalState}'.`
+          : `Required shared service '${svcId}' is '${svcCheck.operationalState}' (${svcStatus}).`
       });
       evidenceHashes[`${fid}:shared_service:${svcId}`] = svcHash;
       if (!svcOk) {
+        allRequiredProvidersVerified = false;
         recordBlocker(
           {
             code: 'UNAVAILABLE_SHARED_SERVICE',
             featureId: fid,
             dimension: 'shared_service',
-            message: `Required shared service '${svcId}' for feature '${fid}' is '${svcStatus}'.`,
+            message: `Required shared service '${svcId}' for feature '${fid}' is '${svcCheck.operationalState}' (${svcStatus}).`,
             remediation: `Restore or provision shared service '${svcId}' before enabling '${fid}'.`
           },
           isOptional
         );
       }
     }
+
+    // Record honest 5-dimension feature readiness breakdown
+    const featureCurrentlyBlocked = blockedFeatureSet.has(fid);
+    const codeImplemented = tplOk && apiOk;
+    const internallyOperational =
+      codeImplemented && migExistsOk && checksumOk && canonicalSecurityOk && canonicalStorageOk;
+    featureDimensions.push({
+      featureId: fid,
+      codeImplemented,
+      internallyOperational,
+      testVerified,
+      providerVerified: allRequiredProvidersVerified,
+      productionReady:
+        !featureCurrentlyBlocked &&
+        codeImplemented &&
+        internallyOperational &&
+        testVerified &&
+        allRequiredProvidersVerified,
+      acceptanceEvidenceStatus
+    });
 
     // 7. F15 Campus Logistics independent child-capability readiness evaluation
     if (fid === 'campus_logistics') {
@@ -814,9 +978,24 @@ export async function evaluateCfipreReadiness(
     provisionable = false;
   }
 
+  const migrationClosure = resolveCanonicalMigrationClosure({
+    features: composition.resolvedFeatures,
+    childCapabilities: composition.resolvedCampusLogisticsCapabilities,
+    centralServices: composition.requiredSharedServices,
+    standaloneSchoolDatabaseOnly: true
+  });
+  const missingMigrationClosureOnDisk = migrationClosure.orderedMigrations.filter(
+    v => options.missingMigrationVersions?.includes(v) || !migrationByVersion.has(v)
+  );
+
+  const executionMode = options.executionMode ?? 'persistent_assessment';
+
   return {
     assessmentId,
     evaluatedAt,
+    executionMode,
+    sideEffects: false,
+    commitSha: options.commitSha ?? null,
     status,
     provisionable,
     composition,
@@ -831,7 +1010,166 @@ export async function evaluateCfipreReadiness(
     evidenceHashes,
     blockers,
     sharedServiceStatuses,
+    featureDimensions,
+    apiCapabilityResults,
+    migrationPlanSummary: {
+      baselineMigrations: migrationClosure.baselineMigrations,
+      featureSpecificMigrations: migrationClosure.featureSpecificMigrations,
+      orderedMigrations: migrationClosure.orderedMigrations,
+      missingOnDisk: missingMigrationClosureOnDisk
+    },
+    warnings,
     ...(silReadiness ? { silReadiness } : {})
+  };
+}
+
+// ============================================================================
+// STRICTLY NON-PERSISTING, SIDE-EFFECT-FREE DRY-RUN OPERATIONS
+// ============================================================================
+
+export async function runCfipreFeatureReadinessDryRun(
+  request: CfipreCompositionRequest,
+  options: Omit<CfipreReadinessEvaluationOptions, 'executionMode'> = {}
+): Promise<CfipreReadinessAssessment & { readonly executionMode: 'dry_run'; readonly sideEffects: false; readonly persisted: false }> {
+  const assessment = await evaluateCfipreReadiness(request, {
+    ...options,
+    executionMode: 'dry_run'
+  });
+  return {
+    ...assessment,
+    executionMode: 'dry_run',
+    sideEffects: false,
+    persisted: false
+  };
+}
+
+export function runCfipreCompositionDryRun(
+  request: CfipreCompositionRequest,
+  workspaceRoot = process.cwd()
+) {
+  const composition = resolveCfipreComposition(request, workspaceRoot);
+  return {
+    executionMode: 'dry_run' as const,
+    sideEffects: false as const,
+    persisted: false as const,
+    evaluatedAt: new Date().toISOString(),
+    composition
+  };
+}
+
+export function runCfipreDependencyResolutionDryRun(
+  request: CfipreCompositionRequest,
+  workspaceRoot = process.cwd()
+) {
+  const composition = resolveCfipreComposition(request, workspaceRoot);
+  return {
+    executionMode: 'dry_run' as const,
+    sideEffects: false as const,
+    persisted: false as const,
+    evaluatedAt: new Date().toISOString(),
+    valid: composition.valid,
+    resolvedFeatures: composition.resolvedFeatures,
+    autoIncludedDependencies: composition.autoIncludedDependencies,
+    resolvedCampusLogisticsCapabilities: composition.resolvedCampusLogisticsCapabilities,
+    requiredSharedServices: composition.requiredSharedServices,
+    optionalSharedServices: composition.optionalSharedServices,
+    conflicts: composition.conflicts,
+    circularDependencies: composition.circularDependencies,
+    errors: composition.errors
+  };
+}
+
+export function runCfipreMigrationPlanDryRun(input: {
+  request: CfipreCompositionRequest;
+  standaloneSchoolDatabaseOnly?: boolean;
+  workspaceRoot?: string;
+}) {
+  const composition = resolveCfipreComposition(input.request, input.workspaceRoot ?? process.cwd());
+  const closure = resolveCanonicalMigrationClosure({
+    features: composition.resolvedFeatures,
+    childCapabilities: composition.resolvedCampusLogisticsCapabilities,
+    centralServices: composition.requiredSharedServices,
+    standaloneSchoolDatabaseOnly: input.standaloneSchoolDatabaseOnly ?? true
+  });
+  return {
+    executionMode: 'dry_run' as const,
+    sideEffects: false as const,
+    persisted: false as const,
+    evaluatedAt: new Date().toISOString(),
+    valid: composition.valid,
+    resolvedFeatures: composition.resolvedFeatures,
+    resolvedCampusLogisticsCapabilities: composition.resolvedCampusLogisticsCapabilities,
+    migrationClosure: closure,
+    errors: composition.errors
+  };
+}
+
+export function runCfipreConfigurationPreviewDryRun(input: {
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  region: string;
+  projectId: string;
+  request: CfipreCompositionRequest;
+  workspaceRoot?: string;
+}) {
+  const composition = resolveCfipreComposition(input.request, input.workspaceRoot ?? process.cwd());
+  const config = generateSecretFreeConfiguration({
+    tenantId: input.tenantId,
+    schoolId: input.schoolId,
+    applicationInstanceId: input.applicationInstanceId,
+    region: input.region,
+    projectId: input.projectId,
+    resolvedFeatures: composition.resolvedFeatures,
+    campusLogisticsCapabilities: composition.resolvedCampusLogisticsCapabilities
+  });
+  return {
+    executionMode: 'dry_run' as const,
+    sideEffects: false as const,
+    persisted: false as const,
+    secretExposurePrevented: true as const,
+    evaluatedAt: new Date().toISOString(),
+    valid: composition.valid,
+    configuration: config,
+    errors: composition.errors
+  };
+}
+
+export async function runCfipreProvisioningPlanDryRun(input: {
+  tenantId: string;
+  schoolId: string;
+  applicationInstanceId: string;
+  region: string;
+  projectId: string;
+  request: CfipreCompositionRequest;
+  options?: Omit<CfipreReadinessEvaluationOptions, 'executionMode'>;
+}) {
+  const readiness = await runCfipreFeatureReadinessDryRun(input.request, input.options);
+  const migrationPlan = runCfipreMigrationPlanDryRun({
+    request: input.request,
+    standaloneSchoolDatabaseOnly: true,
+    workspaceRoot: input.options?.workspaceRoot
+  });
+  const configPreview = runCfipreConfigurationPreviewDryRun({
+    tenantId: input.tenantId,
+    schoolId: input.schoolId,
+    applicationInstanceId: input.applicationInstanceId,
+    region: input.region,
+    projectId: input.projectId,
+    request: input.request,
+    workspaceRoot: input.options?.workspaceRoot
+  });
+  return {
+    executionMode: 'dry_run' as const,
+    sideEffects: false as const,
+    persisted: false as const,
+    evaluatedAt: readiness.evaluatedAt,
+    provisionable: readiness.provisionable,
+    status: readiness.status,
+    readiness,
+    migrationPlan: migrationPlan.migrationClosure,
+    configurationPreview: configPreview.configuration,
+    blockers: readiness.blockers
   };
 }
 

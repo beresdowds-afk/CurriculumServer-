@@ -529,29 +529,19 @@ export function resolveSilRoleProfileForRole(
 }
 
 /**
- * Roles permitted to administer school-level SIL settings (rename SIL, toggle
- * permitted optional capabilities, manage authorized school knowledge sources).
+ * Verifies explicit backend-authorized SIL administrative permissions.
+ * Security Invariant (WP2): Role strings alone NEVER grant SIL administration
+ * privileges; callers must hold an explicit verified `sil.config.manage` or
+ * `ai.school.config.manage` permission grant from PIAM / school RBAC.
  */
-const SIL_ADMIN_ROLES = new Set<string>([
-  TENANT_ROLES.proprietor,
-  TENANT_ROLES.tenantAdmin,
-  TENANT_ROLES.principal,
-  TENANT_ROLES.principalAdministrator,
-  'principal_admin',
-  TENANT_ROLES.ictSystemAdministrator,
-  'ict_system_admin'
-]);
-
-export function isAuthorizedSilAdmin(role: string, permissions?: readonly string[]): boolean {
-  const normalized = role.trim().toLowerCase();
-  if (SIL_ADMIN_ROLES.has(normalized)) return true;
-  if (
-    permissions?.includes('sil.config.manage') ||
-    permissions?.includes(PERMISSIONS.aiSchoolConfigManage)
-  ) {
-    return true;
+export function isAuthorizedSilAdmin(_role: string, permissions?: readonly string[]): boolean {
+  if (!Array.isArray(permissions) || permissions.length === 0) {
+    return false;
   }
-  return false;
+  return (
+    permissions.includes('sil.config.manage') ||
+    permissions.includes(PERMISSIONS.aiSchoolConfigManage)
+  );
 }
 
 /**

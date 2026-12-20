@@ -1,0 +1,721 @@
+IMPLEMENTATION DIRECTIVE: END-TO-END SCHOOL INSTANCE PROVISIONING, COMMERCIAL BILLING, PAYMENT SETTLEMENT AND ENTITLEMENT ENFORCEMENT
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Implementation environment: Google AI Studio
+Target branch: "main" (AI Studio commits directly to main)
+Implementation mode: Controlled repository remediation, integration, testing and documentation
+Priority: P0 — Commercial and production provisioning readiness
+
+---
+
+1. MISSION
+
+Implement all identified remediations from the end-to-end dry-run inspection of school instance provisioning, commercial billing and payment processing.
+
+The objective is to establish one authoritative, fully integrated customer journey:
+
+School registration → Requirements assessment → CFIPRE infrastructure assessment → Authoritative quotation → Customer agreement → Invoice → Payment initialization → Independent payment settlement verification → Commercial entitlement activation → Internal governance approval → Provisioning Orchestrator → Infrastructure provisioning → Post-provisioning verification → School activation → Subscription activation.
+
+The existing implementation already contains substantial components for these operations.
+
+Your responsibility is to integrate, correct, harden, test and document those existing components.
+
+Do not create another billing engine, payment engine, commercial entitlement engine, school provisioning engine or competing orchestration system.
+
+2. NON-NEGOTIABLE IMPLEMENTATION RULES
+
+1. Work directly on the existing "main" branch. Do not attempt to create a branch or pull request.
+2. Inspect the existing repository architecture before changing anything.
+3. Reuse existing services, interfaces, database models, migrations, authorization mechanisms and API routes wherever possible.
+4. Do not replace working implementations merely because a different implementation is easier to write.
+5. Do not introduce parallel or duplicate payment, invoice, subscription, entitlement or provisioning records.
+6. Do not bypass Central IAM, PIAM, tenant isolation, CFIPRE governance or existing authorization controls.
+7. Do not weaken existing human-approval requirements.
+8. Do not enable live Paystack or Flutterwave transactions as part of this exercise.
+9. Do not execute actual payment transactions, refunds, production provisioning or infrastructure mutations.
+10. Do not modify existing production secrets, API credentials, Cloud Run services, Cloud SQL, Supabase resources, Cloud Build triggers or IAM policies.
+11. Do not modify historical migrations 001–087. If additional database schema is genuinely necessary, create a new forward-only migration after inspecting the current migration sequence and PostgreSQL 17 compatibility requirements.
+12. Preserve the existing Cloud Build deployment authority. GitHub must not acquire deployment or infrastructure provisioning authority.
+13. Do not report a capability as production-ready merely because its source code or tests exist.
+14. Never mark an unverified payment as settled.
+15. Never treat customer approval of a quotation or infrastructure OPEX estimate as payment authorization or payment settlement.
+16. Never treat payment initialization, a browser redirect, a callback parameter or a client-side success message as proof of payment.
+17. Preserve all unrelated existing functionality.
+18. Make minimal, evidence-based changes and explain every material modification.
+
+3. PHASE ONE: COMPLETE ARCHITECTURAL DISCOVERY
+
+Before editing, inspect the current implementation and map the complete relationships between:
+
+Registration and commercial onboarding
+
+- "src/components/SchoolRegistrationWizard.tsx"
+- "src/services/commercialBillingClient.ts"
+- "server/onboarding/customerAuthAndOnboardingService.ts"
+- "server/onboarding/customerOnboardingRoutes.ts"
+- "server/onboarding/commercialEntitlementService.ts"
+- "server/onboarding/commercialEntitlementRoutes.ts"
+
+Commercial quotation and pricing
+
+- "server/commercial/commercialRoutes.ts"
+- "server/commercial/commercialPlatformEngine.ts"
+- The authoritative published Price Book implementation.
+- VAT, discount, recurring charges and setup-fee calculation.
+- Commercial proposal creation and agreement acceptance.
+
+Payment and billing
+
+- "server/billingPaymentsServer.ts"
+- "server/billingPaymentsProviders.ts"
+- "server/billing/billingRemediationEngine.ts"
+- Existing invoice, payment, settlement, refund and reconciliation persistence.
+- Paystack and Flutterwave adapters.
+- Webhook verification and idempotency implementations.
+
+CFIPRE
+
+- "server/cfipre/ail/cfipreAilService.ts"
+- CFIPRE AIL routes and approval handlers.
+- Financial snapshot generation.
+- Customer approval.
+- "submitApprovedProvisioning()".
+
+Provisioning and governance
+
+- "server/features/provisioningOrchestrator.ts"
+- Existing school provisioning services.
+- Commercial entitlement enforcement.
+- Platform Administrator approval.
+- Provisioning contracts and post-provisioning verification.
+- Production capability registry.
+
+Also inspect relevant tests, API authorization matrices, migration files, operational readiness documents and existing remediation reports.
+
+Produce an internal implementation map identifying:
+
+1. The authoritative owner of each operation.
+2. Existing persistence records.
+3. Existing API endpoints.
+4. Existing authorization requirements.
+5. Missing integrations.
+6. Duplicate or conflicting responsibilities.
+7. The exact points at which provisioning can currently proceed without verified commercial authorization.
+
+Do not begin implementation until this discovery is complete.
+
+4. PHASE TWO: AUTHORITATIVE PRICE BOOK AND PROPOSAL INTEGRITY
+
+Correct the commercial proposal pricing vulnerability.
+
+The inspection identified that proposal creation accepts financial fields such as:
+
+- "setupAmountMinor"
+- "recurringAmountMinor"
+- "taxAmountMinor"
+- "discountAmountMinor"
+
+from request payloads.
+
+These values must not be trusted as authoritative commercial prices.
+
+Implement the following:
+
+1. Resolve the selected plan and billing cycle against the published authoritative Price Book.
+2. Calculate setup fees, recurring charges, applicable VAT, discounts and totals on the server.
+3. Treat client-submitted amounts as informational only, or reject them where the API contract requires authoritative server calculation.
+4. Bind every quotation to:
+   - Customer identity.
+   - School application.
+   - Selected commercial plan.
+   - Billing cycle.
+   - Price Book identifier.
+   - Price Book version.
+   - Currency.
+   - Tax treatment.
+   - Discount authorization.
+   - Quotation validity period.
+   - Complete financial calculation snapshot.
+5. Reject unpublished, expired, withdrawn or superseded Price Book versions.
+6. Prevent customers from modifying approved commercial prices through request-body manipulation.
+7. Ensure that quotation recalculation creates a new identifiable snapshot rather than silently changing an accepted quotation.
+8. Preserve historical quotation records and auditability.
+
+An accepted quotation must be immutable.
+
+Changes in school configuration, infrastructure requirements, Price Book version or commercial terms must require a new quotation and renewed customer acceptance.
+
+5. PHASE THREE: CONNECT REGISTRATION, QUOTATION, AGREEMENT AND INVOICING
+
+Integrate the existing SchoolRegistrationWizard with the existing commercial services.
+
+The complete flow must support:
+
+1. Customer authentication.
+2. School registration.
+3. School application creation.
+4. Commercial catalogue retrieval.
+5. Plan and billing-cycle selection.
+6. Authoritative server-side pricing.
+7. Quotation generation.
+8. Customer review of financial terms.
+9. Explicit agreement acceptance.
+10. Invoice generation.
+11. Payment obligation creation.
+
+Maintain the distinction between:
+
+- School application.
+- Commercial proposal.
+- Accepted agreement.
+- Invoice.
+- Payment obligation.
+- Payment transaction.
+- Commercial entitlement.
+- Provisioning contract.
+
+These records must have explicit relationships and must not be treated as interchangeable.
+
+Use existing records and persistence wherever possible.
+
+A submitted registration must not automatically become an active school.
+
+An accepted quotation must not automatically become a settled invoice.
+
+An issued invoice must not automatically become a paid invoice.
+
+6. PHASE FOUR: CONNECT PAYMENT INITIALIZATION AND SETTLEMENT TO COMMERCIAL ENTITLEMENTS
+
+This is a critical P0 requirement.
+
+Integrate the existing payment engine with "CommercialEntitlementService".
+
+Reuse the existing Paystack and Flutterwave adapters, payment verification mechanisms, invoice persistence, transaction records and idempotency controls.
+
+Implement the missing operational payment-verification path for commercial entitlements.
+
+The exact route naming must follow the existing API conventions.
+
+The resulting workflow must:
+
+1. Accept an authenticated payment request associated with an existing invoice and commercial entitlement.
+2. Resolve the actual outstanding invoice balance from the database.
+3. Derive the payable amount and currency from authoritative invoice records.
+4. Reject client-supplied amounts that conflict with the invoice.
+5. Initialize payment through the existing provider adapter.
+6. Persist the provider reference and transaction state.
+7. Return the appropriate hosted checkout or provider response.
+8. Support secure customer return and status retrieval.
+9. Independently verify the transaction against the provider.
+10. Validate provider reference, merchant/account identity, amount, currency and final settlement status.
+11. Verify that the transaction belongs to the correct customer, school application, invoice and entitlement.
+12. Prevent replay and duplicate settlement.
+13. Update the invoice and payment transaction atomically or through a recoverable, idempotent settlement workflow.
+14. Activate the corresponding commercial entitlement only after successful independent settlement verification.
+15. Generate and persist the appropriate receipt and audit evidence.
+
+Webhook requirements
+
+Use the existing provider-specific webhook implementations.
+
+Verify signatures using the existing secure secret-management arrangements.
+
+Additionally:
+
+- Validate event type and provider identity.
+- Verify the transaction against the provider's authoritative API where required.
+- Prevent webhook replay.
+- Make repeated webhook delivery safe.
+- Reject mismatched amount, currency and references.
+- Never allow a webhook for one tenant to settle another tenant's invoice.
+- Preserve a complete audit trail.
+- Ensure that a failed or pending payment never activates an entitlement.
+
+Payment failure handling
+
+Support:
+
+- Abandoned checkout.
+- Declined payments.
+- Expired transactions.
+- Delayed settlement.
+- Duplicate callbacks.
+- Invalid webhook signatures.
+- Provider API outages.
+- Reconciliation discrepancies.
+- Refunds.
+- Partial or insufficient payment, where supported by existing billing policy.
+
+A failed transaction must not erase an existing invoice or create a false receipt.
+
+A delayed provider response must remain pending until independently verified.
+
+Important
+
+Do not create a new payment engine.
+
+Do not duplicate the existing "BillingRemediationEngine" or "billingPaymentsServer".
+
+The existing authoritative payment engine must remain the sole owner of payment execution and settlement.
+
+7. PHASE FIVE: MAKE COMMERCIAL ENTITLEMENT A MANDATORY PROVISIONING GATE
+
+This is the most important architectural remediation.
+
+Use the existing:
+
+"server/onboarding/commercialEntitlementService.ts"
+
+In particular:
+
+"assertProvisioningEntitlementValid()"
+
+Integrate it into the authoritative provisioning execution path.
+
+The enforcement must not exist only in the user interface, CFIPRE preview, API controller or advisory readiness report.
+
+It must be enforced at the server-side provisioning execution boundary.
+
+Before a school provisioning contract can be executed, verify:
+
+1. The customer is authenticated.
+2. The customer owns or is authorized for the school application.
+3. The application is in an eligible state.
+4. The commercial proposal is authoritative and accepted.
+5. The accepted quotation snapshot matches the provisioning contract.
+6. The invoice is valid.
+7. The payment obligation is satisfied.
+8. The required payment is independently verified as settled.
+
+Alternatively, permit a zero-payment arrangement only where:
+
+- The commercial policy explicitly permits it.
+- The amount and reason are recorded.
+- An authorized Platform Administrator approves the exception.
+- The approval is bound to the relevant customer, school application, commercial agreement and financial snapshot.
+- The approval is independently verifiable and auditable.
+
+Never permit an ordinary customer to authorize their own zero-payment exception.
+
+Mandatory fail-closed behaviour
+
+If payment or entitlement verification fails, provisioning must stop.
+
+This includes:
+
+- Missing invoice.
+- Missing payment transaction.
+- Pending payment.
+- Failed payment.
+- Unverified payment.
+- Incorrect amount.
+- Incorrect currency.
+- Incorrect customer.
+- Incorrect school application.
+- Expired quotation.
+- Revoked agreement.
+- Expired entitlement.
+- Suspended entitlement.
+- Missing or invalid zero-payment approval.
+
+The provisioning system must not interpret unavailable payment verification as permission to proceed.
+
+A provider outage must not bypass the payment gate.
+
+Snapshot integrity
+
+Bind the entitlement authorization to an immutable commercial snapshot containing the applicable:
+
+- School application.
+- Customer.
+- Plan.
+- Price Book version.
+- Accepted quotation.
+- Invoice.
+- Settlement evidence.
+- Provisioning configuration.
+- Relevant infrastructure financial obligations.
+
+Any material change must invalidate the previous authorization and require reassessment.
+
+Concurrency
+
+Prevent simultaneous requests from consuming the same entitlement or provisioning authorization incorrectly.
+
+Use database transactions, locking or the existing concurrency-control architecture.
+
+Maintain idempotent provisioning requests.
+
+Ensure that retries do not create duplicate school instances, duplicate charges or duplicate entitlement activations.
+
+8. PHASE SIX: CORRECT CFIPRE BILLING APPROVAL SEMANTICS
+
+Inspect "submitApprovedProvisioning()" and all related approval methods.
+
+Preserve the existing CFIPRE financial snapshot and customer approval functionality.
+
+However, explicitly distinguish:
+
+1. Infrastructure assessment approval.
+2. Customer approval of estimated OPEX.
+3. Customer acceptance of the commercial agreement.
+4. Invoice issuance.
+5. Payment initialization.
+6. Verified payment settlement.
+7. Internal Platform Administrator approval.
+8. Provisioning authorization.
+
+These are separate states and must remain separate in persistence, API responses, audit logs and UI.
+
+Customer approval of an OPEX estimate must never be interpreted as proof that the customer has paid.
+
+Integrate the mandatory entitlement verification gate into the CFIPRE execution flow.
+
+CFIPRE must:
+
+- Revalidate the relevant financial snapshot.
+- Confirm the accepted commercial agreement.
+- Confirm verified payment or approved zero-payment status.
+- Confirm the entitlement remains active.
+- Confirm mandatory internal approval.
+- Generate or submit the provisioning contract only when all applicable requirements pass.
+
+A stale snapshot must require reassessment and renewed approval.
+
+Do not allow the CFIPRE AI layer, natural-language interaction, voice interface or advisory service to bypass financial or provisioning authorization.
+
+9. PHASE SEVEN: RECONCILE SUBSCRIPTION AND RECURRING BILLING
+
+Ensure that commercial entitlement activation also establishes the correct subscription lifecycle.
+
+Use existing billing and subscription structures.
+
+Where supported by the current architecture, implement or complete:
+
+- Subscription activation.
+- Billing start date.
+- Billing cycle.
+- Next billing date.
+- Recurring invoice generation.
+- Renewal.
+- Grace period.
+- Payment failure handling.
+- Suspension.
+- Reactivation.
+- Cancellation.
+- Refund and credit treatment.
+
+The initial setup payment and recurring subscription obligations must be independently represented.
+
+Do not charge customers for infrastructure estimates that have not been contractually accepted.
+
+Do not create recurring charges from an unaccepted quotation.
+
+Do not automatically terminate an existing school instance merely because a recurring payment is temporarily delayed. Apply the existing documented suspension and recovery policies, with appropriate human governance where necessary.
+
+10. PHASE EIGHT: TENANT ISOLATION AND SECURITY
+
+Perform a focused security review of every new or modified route.
+
+Verify:
+
+- Central IAM authentication.
+- PIAM authorization where applicable.
+- Customer-to-school ownership.
+- Tenant-bound invoice retrieval.
+- Tenant-bound payment verification.
+- Commercial entitlement ownership.
+- Provider webhook authentication.
+- Secure service-to-service authentication.
+- Idempotency.
+- Audit logging.
+- Protection against IDOR.
+- Protection against replay.
+- Protection against privilege escalation.
+- Protection against amount manipulation.
+- Protection against currency manipulation.
+- Protection against cross-tenant payment reference reuse.
+
+Customers must not be able to:
+
+- Mark their own payments as settled.
+- Activate their own entitlements.
+- Approve their own zero-payment arrangements.
+- Modify authoritative quotation values.
+- Execute provisioning without mandatory authorization.
+- View another school's invoice or transaction.
+- Alter provisioning contracts after authorization.
+
+Use existing service identities and security infrastructure.
+
+Do not introduce broad IAM permissions or new privileged identities as a shortcut.
+
+11. PHASE NINE: TESTING AND DRY-RUN ACCEPTANCE
+
+Create comprehensive automated tests using the existing repository test architecture.
+
+Do not use live payment credentials.
+
+Use provider sandbox adapters, mocked provider responses and deterministic fixtures.
+
+A. Commercial pricing tests
+
+- Published Price Book accepted.
+- Unpublished Price Book rejected.
+- Superseded Price Book rejected.
+- Client amount manipulation rejected.
+- VAT calculation correct.
+- Discount authorization enforced.
+- Currency mismatch rejected.
+- Stale quotation rejected.
+- Accepted quotation immutable.
+
+B. Payment tests
+
+- Payment initialization succeeds.
+- Payment initialization fails safely.
+- Correct provider verification settles the payment.
+- Browser success without provider settlement does not settle payment.
+- Invalid webhook signature rejected.
+- Duplicate webhook does not duplicate settlement.
+- Duplicate initialization handled idempotently.
+- Incorrect amount rejected.
+- Incorrect currency rejected.
+- Wrong invoice reference rejected.
+- Wrong customer rejected.
+- Wrong school application rejected.
+- Provider outage leaves transaction pending.
+- Failed payment does not activate entitlement.
+- Refund updates the correct financial records.
+
+C. Entitlement tests
+
+- Verified settlement activates entitlement.
+- Unverified payment does not activate entitlement.
+- Pending payment blocks entitlement activation.
+- Failed payment blocks entitlement activation.
+- Expired entitlement blocks provisioning.
+- Suspended entitlement blocks provisioning.
+- Authorized zero-payment exception passes.
+- Unauthorized zero-payment exception fails.
+- Expired zero-payment approval fails.
+- Cross-tenant entitlement access fails.
+
+D. Provisioning tests
+
+- Provisioning with verified payment succeeds through the existing authorization path.
+- Provisioning without an invoice fails.
+- Provisioning with unpaid invoice fails.
+- Provisioning with pending payment fails.
+- Provisioning with failed payment fails.
+- Provisioning with mismatched commercial snapshot fails.
+- Provisioning with mismatched school application fails.
+- Provisioning with expired entitlement fails.
+- Provisioning with invalid zero-payment approval fails.
+- Provisioning without mandatory internal approval fails.
+- Duplicate provisioning requests do not create duplicate instances.
+- Retry after a recoverable failure is safe.
+- Provider outage does not bypass authorization.
+
+E. CFIPRE tests
+
+- Customer OPEX approval alone does not authorize provisioning.
+- Customer agreement acceptance alone does not authorize provisioning.
+- Financial snapshot modification invalidates previous approval.
+- Verified settlement plus valid entitlement permits the financial gate to pass.
+- Valid zero-payment exception permits the financial gate to pass.
+- Missing payment verification fails closed.
+- Internal approval remains mandatory where applicable.
+
+F. Full end-to-end scenario
+
+Build a deterministic simulated customer journey:
+
+1. Register a new school.
+2. Select an available plan.
+3. Retrieve authoritative pricing.
+4. Generate a commercial proposal.
+5. Accept the proposal.
+6. Generate an invoice.
+7. Initialize a simulated payment.
+8. Simulate provider checkout.
+9. Verify provider settlement independently.
+10. Activate the entitlement.
+11. Obtain the applicable internal approval.
+12. Submit the provisioning contract.
+13. Simulate the existing Provisioning Orchestrator.
+14. Verify successful provisioning readiness.
+15. Activate the simulated school instance.
+16. Activate the subscription.
+17. Generate the receipt and audit records.
+
+Then execute negative scenarios, especially attempting to provision before payment verification.
+
+The tests must demonstrate that the negative scenarios are rejected.
+
+No real payment or infrastructure creation may occur.
+
+12. PHASE TEN: PRODUCTION CAPABILITY AND DOCUMENTATION RECONCILIATION
+
+Correct the previously identified inconsistency between:
+
+- "server/capabilities/productionCapabilityRegistry.ts"
+- "docs/api-route-authorization-matrix.md"
+- "docs/architecture/phase-one-operational-readiness.md"
+
+Ensure that the capability registry reflects actual operational readiness rather than the mere existence of implementation code.
+
+Document the new end-to-end workflow, including:
+
+- API endpoints.
+- Authorization requirements.
+- State transitions.
+- Invoice and payment relationships.
+- Commercial entitlement enforcement.
+- Zero-payment exception governance.
+- CFIPRE integration.
+- Provisioning gate.
+- Retry and reconciliation behaviour.
+- Audit evidence.
+- Operational prerequisites.
+
+Document which steps are sandbox-certified and which remain uncommissioned.
+
+Do not claim live Paystack or Flutterwave readiness unless the necessary production checks have actually been performed.
+
+13. PHASE ELEVEN: PRESERVE PAYMENT AND DEPLOYMENT SAFETY
+
+Keep live payment execution disabled.
+
+Specifically:
+
+"BILLING_PAYMENTS_LIVE_ENABLED=false"
+
+Do not change this setting.
+
+Do not enable production payment providers.
+
+Do not modify live provider credentials.
+
+Do not initiate production payment transactions.
+
+Do not deploy school instances.
+
+Do not provision new Cloud SQL instances, databases, buckets, networks or other infrastructure.
+
+Do not alter production Cloud Run services.
+
+Do not change existing Cloud Build deployment triggers or IAM permissions.
+
+The implementation must be suitable for subsequent Cloud Build validation and separately authorized commissioning.
+
+14. PHASE TWELVE: VALIDATION AND COMPLETION REPORT
+
+After implementation:
+
+1. Run relevant unit tests.
+2. Run integration tests.
+3. Run the complete commercial and payment test suite.
+4. Run provisioning regression tests.
+5. Run PostgreSQL 17 migration validation.
+6. Run TypeScript type checking.
+7. Run ESLint.
+8. Run relevant production builds.
+9. Run security and authorization tests.
+10. Run repository-wide checks required by the existing CI architecture.
+11. Run "git diff --check".
+12. Inspect every modified file.
+13. Confirm historical migrations 001–087 remain unchanged.
+14. Confirm live payment remains disabled.
+15. Confirm no infrastructure or production deployment was initiated.
+
+Do not hide or downgrade existing failing tests.
+
+If any validation fails, investigate and correct it where safely possible. Otherwise report it explicitly.
+
+Required final report
+
+Provide:
+
+A. Implementation summary
+
+- Each modified file.
+- What changed.
+- Why it changed.
+
+B. Integration map
+
+- Registration to quotation.
+- Quotation to invoice.
+- Invoice to payment.
+- Payment to entitlement.
+- Entitlement to provisioning.
+- CFIPRE to Provisioning Orchestrator.
+- Provisioning to school activation.
+
+C. Security verification
+
+- Authorization.
+- Tenant isolation.
+- Payment integrity.
+- Idempotency.
+- Auditability.
+- Fail-closed enforcement.
+
+D. Test results
+
+- Tests executed.
+- Tests passed.
+- Tests failed.
+- Tests not executed.
+- Relevant validation output.
+
+E. Production readiness
+Explicitly distinguish:
+
+- Implemented.
+- Automated-test verified.
+- Sandbox verified.
+- Production configuration verified.
+- Production commissioned.
+
+F. Outstanding blockers
+List all outstanding issues without concealing incomplete work.
+
+G. Git status
+
+- Commit hashes.
+- Files modified.
+- Historical migration preservation.
+- Any remaining uncommitted changes.
+
+15. DEFINITION OF DONE
+
+This remediation is complete only when all the following are true:
+
+1. Commercial proposals use authoritative published Price Book pricing.
+2. School registration is connected to commercial agreement and invoicing.
+3. Invoice payment uses the existing authoritative payment engine.
+4. Payment settlement is independently verified.
+5. Commercial entitlement activation follows verified settlement or an authorized zero-payment exception.
+6. "assertProvisioningEntitlementValid()" is enforced at the actual provisioning execution boundary.
+7. CFIPRE cannot authorize provisioning merely through customer approval of estimated OPEX.
+8. Internal governance approvals remain intact.
+9. Cross-tenant payment and entitlement manipulation is prevented.
+10. All critical negative provisioning scenarios fail closed.
+11. Full end-to-end automated tests pass.
+12. Documentation and capability readiness are consistent.
+13. Live payment remains disabled pending separate commissioning.
+14. No unauthorized infrastructure changes or deployments have occurred.
+
+FINAL DIRECTIVE
+
+Do not merely produce a plan, recommendations or a list of suggested code changes.
+
+Implement the remediations in the existing repository, using minimal and controlled modifications.
+
+Do not stop after implementing individual functions. The critical deliverable is the verified integration of the entire school commercial billing and payment lifecycle with the existing authoritative provisioning system.
+
+If a prerequisite cannot be implemented safely because of missing code, configuration, credentials, infrastructure or external authorization, preserve fail-closed behaviour and document the exact blocker.
+
+Never manufacture a successful validation result or claim production readiness without evidence.

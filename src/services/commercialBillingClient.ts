@@ -51,6 +51,33 @@ export interface ValidatedPublicPlanSelection {
   isCustomQuote: boolean;
 }
 
+export interface CustomerCommercialPaymentStatus {
+  entitlementId: string;
+  onboardingApplicationId: string;
+  agreementStatus: 'proposed' | 'accepted' | 'rejected' | 'superseded';
+  invoiceReference: string | null;
+  paymentReference: string | null;
+  paymentProvider: string | null;
+  settlementStatus:
+    | 'unpaid'
+    | 'pending'
+    | 'verified'
+    | 'expired'
+    | 'failed'
+    | 'refunded'
+    | 'zero_payment_authorized';
+  settlementVerifiedAt: string | null;
+  entitlementStatus: 'pending' | 'active' | 'revoked' | 'superseded';
+  currency: string;
+  totalDueMinor: number;
+  commercialSnapshotHash: string | null;
+  invoice: Record<string, unknown> | null;
+  obligation: Record<string, unknown> | null;
+  transactions: Array<Record<string, unknown>>;
+  receipts: Array<Record<string, unknown>>;
+  subscription: Record<string, unknown> | null;
+}
+
 export class CommercialApiError extends Error {
   public readonly code?: string;
   public readonly status?: number;
@@ -586,5 +613,104 @@ export const commercialBillingClient = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+  },
+
+  // Customer Commercial Onboarding: Authoritative Proposal -> Agreement -> Invoice -> Payment Init -> Verification
+  async createCustomerCommercialProposal(
+    customerToken: string,
+    payload: {
+      onboardingApplicationId: string;
+      iiapeProfileId: string;
+      iiapeProfileVersion: number;
+      planId?: string;
+      serviceId?: string;
+      expectedPriceBookVersionId?: string;
+      currency?: string;
+      billingPeriod: 'monthly' | 'annual' | 'lease_to_own' | 'zero_payment';
+      promoCode?: string;
+      termsSummary?: string;
+    }
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>('/api/v1/customer/commercial/proposals', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customerToken}` },
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async acceptCustomerCommercialAgreement(
+    customerToken: string,
+    entitlementId: string,
+    payload?: { expectedSnapshotHash?: string }
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/customer/commercial/entitlements/${encodeURIComponent(entitlementId)}/accept`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${customerToken}` },
+        body: JSON.stringify(payload || {})
+      }
+    );
+  },
+
+  async getCustomerCommercialEntitlementStatus(
+    customerToken: string,
+    entitlementId: string
+  ): Promise<CustomerCommercialPaymentStatus> {
+    return apiRequest<CustomerCommercialPaymentStatus>(
+      `/api/v1/customer/commercial/entitlements/${encodeURIComponent(entitlementId)}/payment-status`,
+      {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${customerToken}` }
+      }
+    );
+  },
+
+  async initializeCustomerEntitlementPayment(
+    customerToken: string,
+    entitlementId: string,
+    payload: {
+      provider: 'paystack' | 'flutterwave';
+      idempotencyKey: string;
+      callbackUrl?: string;
+    }
+  ): Promise<{
+    entitlement: Record<string, unknown>;
+    invoice: Record<string, unknown>;
+    obligation: Record<string, unknown>;
+    transaction: Record<string, unknown>;
+    authorizationUrl: string;
+    reusedIdempotent: boolean;
+  }> {
+    return apiRequest(
+      `/api/v1/customer/commercial/entitlements/${encodeURIComponent(entitlementId)}/payments/initialize`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${customerToken}`,
+          'Idempotency-Key': payload.idempotencyKey
+        },
+        body: JSON.stringify(payload)
+      }
+    );
+  },
+
+  async verifyCustomerEntitlementPayment(
+    customerToken: string,
+    entitlementId: string,
+    payload: {
+      provider: 'paystack' | 'flutterwave' | 'bank_transfer';
+      paymentReference: string;
+      expectedInvoiceReference?: string;
+    }
+  ): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/customer/commercial/entitlements/${encodeURIComponent(entitlementId)}/payments/verify`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${customerToken}` },
+        body: JSON.stringify(payload)
+      }
+    );
   }
 };

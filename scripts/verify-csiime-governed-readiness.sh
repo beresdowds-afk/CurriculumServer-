@@ -209,66 +209,81 @@ if ! skip_if_local_dev "A2" "A" "Live independent PIAM endpoint reachability & h
 fi
 
 # =============================================================================
-# SECTION B — GitHub Governed Workflow Hardening (SHA Pins, Minimal Inputs, Zero Fabrication)
+# SECTION B — Cloud Build Governed Pipeline Hardening (Sole Authority, Minimal Inputs, Zero Fabrication)
 # =============================================================================
-WORKFLOW_FILE="${REPO_ROOT}/.github/workflows/csiime-governed-execution.yml"
+WORKFLOW_FILE="${REPO_ROOT}/deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml"
+RETIRED_GH_WORKFLOW="${REPO_ROOT}/.github/workflows/csiime-governed-execution.yml"
 
-if [ ! -f "${WORKFLOW_FILE}" ]; then
-  record_check "B1" "B" "Governed GitHub workflow exists and pins all actions to 40-char commit SHAs" "FAIL" \
-    "Workflow file ${WORKFLOW_FILE} missing" \
-    "All uses: directives pinned to 40-hex commit SHAs" \
-    "static:${WORKFLOW_FILE}" "Restore .github/workflows/csiime-governed-execution.yml with SHA-pinned actions"
-  record_check "B2" "B" "Governed workflow accepts only minimal dispatch reference inputs" "FAIL" \
-    "Workflow file missing" \
-    "Only dispatch_id, execution_id, contract_id, target_environment inputs" \
-    "static:${WORKFLOW_FILE}" "Restore workflow with minimal dispatch inputs"
-  record_check "B3" "B" "Governed workflow contains zero fabricated success evidence" "FAIL" \
-    "Workflow file missing" \
+if [ -f "${RETIRED_GH_WORKFLOW}" ]; then
+  record_check "B1" "B" "Governed Cloud Build pipeline exists and retired GitHub Actions workflow is removed" "FAIL" \
+    "Retired GitHub Actions workflow ${RETIRED_GH_WORKFLOW} still exists" \
+    "Google Cloud Build sole CI/CD authority; zero .github/workflows/csiime-governed-execution.yml" \
+    "static:${RETIRED_GH_WORKFLOW}" "Delete retired .github/workflows/csiime-governed-execution.yml"
+  record_check "B2" "B" "Governed pipeline accepts only minimal dispatch reference inputs" "FAIL" \
+    "Retired GitHub Actions workflow still present" \
+    "Only _DISPATCH_ID, _EXECUTION_ID, _CONTRACT_ID, _TARGET_ENVIRONMENT substitutions" \
+    "static:${WORKFLOW_FILE}" "Delete retired GitHub Actions workflow and enforce Cloud Build authority"
+  record_check "B3" "B" "Governed pipeline contains zero fabricated success evidence" "FAIL" \
+    "Retired GitHub Actions workflow still present" \
     "Zero hardcoded piamVerified:true / outcome:succeeded / verifiedResources:[]" \
-    "static:${WORKFLOW_FILE}" "Restore workflow delegating execution & read-back to governed-worker.mjs"
+    "static:${WORKFLOW_FILE}" "Delete retired GitHub Actions workflow and delegate to governed-worker.mjs"
+elif [ ! -f "${WORKFLOW_FILE}" ]; then
+  record_check "B1" "B" "Governed Cloud Build pipeline exists and retired GitHub Actions workflow is removed" "FAIL" \
+    "Cloud Build pipeline file ${WORKFLOW_FILE} missing" \
+    "Authoritative Cloud Build pipeline with canonical deployer SA and human approval gate" \
+    "static:${WORKFLOW_FILE}" "Restore deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml"
+  record_check "B2" "B" "Governed pipeline accepts only minimal dispatch reference inputs" "FAIL" \
+    "Cloud Build pipeline file missing" \
+    "Only _DISPATCH_ID, _EXECUTION_ID, _CONTRACT_ID, _TARGET_ENVIRONMENT substitutions" \
+    "static:${WORKFLOW_FILE}" "Restore Cloud Build pipeline with minimal dispatch substitutions"
+  record_check "B3" "B" "Governed pipeline contains zero fabricated success evidence" "FAIL" \
+    "Cloud Build pipeline file missing" \
+    "Zero hardcoded piamVerified:true / outcome:succeeded / verifiedResources:[]" \
+    "static:${WORKFLOW_FILE}" "Restore Cloud Build pipeline delegating execution & read-back to governed-worker.mjs"
 else
-  UNPINNED_USES="$(grep -E '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*' "${WORKFLOW_FILE}" | grep -Ev '@[0-9a-f]{40}([[:space:]]*#.*)?$' || true)"
-  if [ -z "${UNPINNED_USES}" ] && grep -qE 'uses:.*@[0-9a-f]{40}' "${WORKFLOW_FILE}"; then
-    record_check "B1" "B" "Governed GitHub workflow exists and pins all actions to 40-char commit SHAs" "PASS" \
-      "All GitHub Actions uses: directives pinned to 40-character immutable commit SHAs" \
-      "All uses: directives pinned to 40-hex commit SHAs" \
+  if grep -q "_DEPLOYER_SA:.*curriculum-ci-deployer@" "${WORKFLOW_FILE}" \
+     && grep -q "_HUMAN_APPROVAL_REQUIRED:.*'true'" "${WORKFLOW_FILE}" \
+     && ! grep -qi "credentials_json" "${WORKFLOW_FILE}"; then
+    record_check "B1" "B" "Governed Cloud Build pipeline exists and retired GitHub Actions workflow is removed" "PASS" \
+      "Authoritative Cloud Build pipeline verified with canonical deployer SA, human approval gate, and zero retired GitHub workflow" \
+      "Cloud Build sole authority with canonical deployer SA and zero static keys" \
       "static:${WORKFLOW_FILE}" "None"
   else
-    record_check "B1" "B" "Governed GitHub workflow exists and pins all actions to 40-char commit SHAs" "FAIL" \
-      "Unpinned or floating action reference detected: ${UNPINNED_USES:-none found}" \
-      "All uses: directives pinned to 40-hex commit SHAs" \
-      "static:${WORKFLOW_FILE}" "Pin every uses: action to a full 40-char immutable commit SHA"
+    record_check "B1" "B" "Governed Cloud Build pipeline exists and retired GitHub Actions workflow is removed" "FAIL" \
+      "Cloud Build pipeline missing deployer SA, human approval gate, or references static credentials" \
+      "Canonical deployer SA, _HUMAN_APPROVAL_REQUIRED='true', zero static keys" \
+      "static:${WORKFLOW_FILE}" "Harden deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml"
   fi
 
-  WORKFLOW_INPUTS_BLOCK="$(sed -n '/^on:/,/^permissions:/p' "${WORKFLOW_FILE}")"
-  if printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "dispatch_id:" \
-     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "execution_id:" \
-     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "contract_id:" \
-     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "target_environment:" \
-     && ! printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -qE '^[[:space:]]+(contract_hash|target_project_id|operation_type|piam_approval_id):'; then
-    record_check "B2" "B" "Governed workflow accepts only minimal dispatch reference inputs" "PASS" \
-      "Minimal inputs (dispatch_id, execution_id, contract_id, target_environment) enforced" \
+  WORKFLOW_INPUTS_BLOCK="$(sed -n '/^substitutions:/,/^options:/p' "${WORKFLOW_FILE}")"
+  if printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "_DISPATCH_ID:" \
+     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "_EXECUTION_ID:" \
+     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "_CONTRACT_ID:" \
+     && printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -q "_TARGET_ENVIRONMENT:" \
+     && ! printf '%s\n' "${WORKFLOW_INPUTS_BLOCK}" | grep -qE '^[[:space:]]+(_CONTRACT_HASH|_TARGET_PROJECT_ID|_OPERATION_TYPE|_PIAM_APPROVAL_ID):'; then
+    record_check "B2" "B" "Governed pipeline accepts only minimal dispatch reference inputs" "PASS" \
+      "Minimal substitutions (_DISPATCH_ID, _EXECUTION_ID, _CONTRACT_ID, _TARGET_ENVIRONMENT) enforced" \
       "Only minimal reference inputs; authoritative contract retrieved from CS-IIME API" \
       "static:${WORKFLOW_FILE}" "None"
   else
-    record_check "B2" "B" "Governed workflow accepts only minimal dispatch reference inputs" "FAIL" \
-      "Workflow inputs missing minimal refs or still accept raw untrusted execution fields" \
-      "Only dispatch_id, execution_id, contract_id, target_environment inputs" \
-      "static:${WORKFLOW_FILE}" "Remove raw contract/target inputs and fetch authoritative contract from CS-IIME API"
+    record_check "B2" "B" "Governed pipeline accepts only minimal dispatch reference inputs" "FAIL" \
+      "Pipeline substitutions missing minimal refs or accept raw untrusted execution fields" \
+      "Only _DISPATCH_ID, _EXECUTION_ID, _CONTRACT_ID, _TARGET_ENVIRONMENT substitutions" \
+      "static:${WORKFLOW_FILE}" "Remove raw contract/target substitutions and fetch authoritative contract from CS-IIME API"
   fi
 
   if grep -q "scripts/csiime-worker/governed-worker.mjs" "${WORKFLOW_FILE}" \
      && ! grep -qE '"piamVerified":[[:space:]]*true' "${WORKFLOW_FILE}" \
      && ! grep -qE '"outcome":[[:space:]]*"succeeded"' "${WORKFLOW_FILE}" \
      && ! grep -qE '"verifiedResources":[[:space:]]*\[\]' "${WORKFLOW_FILE}"; then
-    record_check "B3" "B" "Governed workflow contains zero fabricated success evidence" "PASS" \
-      "Workflow delegates execution, live read-back, and HMAC-signed reconciliation to governed-worker.mjs" \
-      "Zero hardcoded success evidence in workflow YAML" \
+    record_check "B3" "B" "Governed pipeline contains zero fabricated success evidence" "PASS" \
+      "Pipeline delegates execution, live read-back, and HMAC-signed reconciliation to governed-worker.mjs" \
+      "Zero hardcoded success evidence in Cloud Build YAML" \
       "static:${WORKFLOW_FILE}" "None"
   else
-    record_check "B3" "B" "Governed workflow contains zero fabricated success evidence" "FAIL" \
-      "Workflow contains fabricated static evidence or does not invoke governed-worker.mjs" \
-      "Zero hardcoded piamVerified/outcome/verifiedResources in workflow YAML" \
+    record_check "B3" "B" "Governed pipeline contains zero fabricated success evidence" "FAIL" \
+      "Pipeline contains fabricated static evidence or does not invoke governed-worker.mjs" \
+      "Zero hardcoded piamVerified/outcome/verifiedResources in Cloud Build YAML" \
       "static:${WORKFLOW_FILE}" "Replace static evidence stubs with scripts/csiime-worker/governed-worker.mjs"
   fi
 fi
@@ -353,7 +368,7 @@ fi
 # =============================================================================
 # SECTION D — Workload Identity Federation (WIF) & Least-Privilege Deployer SA
 # =============================================================================
-WF_FILE="${REPO_ROOT}/.github/workflows/csiime-governed-execution.yml"
+WF_FILE="${REPO_ROOT}/deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml"
 
 if ! skip_if_local_dev "D1" "D" "GCP Workload Identity Pool, Provider, Condition & Impersonation Binding" \
      "WIF pool & provider ACTIVE, OIDC issuer=GitHub, attributeCondition strictly scoped to ${GITHUB_REPO}, principalSet bound on ${DEPLOYER_SA}" \
@@ -503,14 +518,14 @@ if ! skip_if_local_dev "D1" "D" "GCP Workload Identity Pool, Provider, Condition
           }
         }
 
-        // 4. Workflow consistency check
+        // 4. Authoritative Cloud Build pipeline consistency check
         if (wfFile && fs.existsSync(wfFile)) {
           const wf = fs.readFileSync(wfFile, "utf8");
-          if (!wf.includes("workload_identity_provider:") || !wf.includes("service_account:")) {
-            failures.push("Governed workflow does not configure keyless workload_identity_provider + service_account");
+          if (!wf.includes("_DEPLOYER_SA:") || !wf.includes(deployerSa)) {
+            failures.push("Governed Cloud Build pipeline does not configure canonical _DEPLOYER_SA");
           }
           if (/credentials_json/i.test(wf)) {
-            failures.push("Governed workflow references static credentials_json instead of keyless WIF");
+            failures.push("Governed Cloud Build pipeline references static credentials_json");
           }
         }
 

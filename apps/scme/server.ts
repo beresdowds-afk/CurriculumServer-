@@ -5,9 +5,9 @@
  *
  * Architectural & Security Guarantees:
  *  - Zero Frontend / Vite assets or Unified Backend route mounting.
- *  - Independent Supabase PostgreSQL pool (`DATABASE_PROVIDER=supabase_postgres`,
- *    `DATABASE_POOL_MODE=supavisor_transaction`, `PGSSLMODE=verify-full`, `PG_POOL_MAX <= 3`,
- *    runtime non-owner credentials only — zero Cloud SQL dependencies).
+ *  - Independent dedicated Cloud SQL PostgreSQL 17 database (`DATABASE_PROVIDER=cloud_sql_postgres`,
+ *    `SCME_DATABASE_NAME=curriculum_scme`, `DATABASE_POOL_MODE=direct`, `PGSSLMODE=verify-full`,
+ *    `PG_POOL_MAX <= 3`, dedicated restricted non-owner `scme_runtime_user` — ZERO Supabase fallback).
  *  - Explicit Cloud KMS master-key envelope encryption wiring (`CloudKmsKeyManager` +
  *    `GoogleCloudKmsRestClient`) with project & region validation and production fail-closed guard.
  *  - Strict separation of duties: refuses any central audit-signing private key configuration

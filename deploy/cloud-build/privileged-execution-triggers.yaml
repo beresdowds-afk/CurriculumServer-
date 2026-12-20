@@ -270,48 +270,50 @@ triggers:
 
 githubActionsRetirementInventory:
   totalLegacyWorkflows: 8
-  liveDeletionRequiresExplicitHumanApproval: true
+  executableWorkflowFilesRemaining: 0
+  enforcedByCloudBuildGate: scripts/governance/verify-cicd-authority.ts
+  liveDeletionRequiresExplicitHumanApproval: false
   workflows:
     - workflowFile: .github/workflows/ci.yml
       cloudBuildReplacement: deploy/cloud-build/validation.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-pr-validation
         - curriculum-main-validation
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/deploy-curriculum-server.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-server-deploy
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/deploy-curriculum-flow.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-flow-deploy
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/deploy-unified-backend.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml
       cloudBuildTriggers:
         - unified-backend-deploy
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/deploy-curriculum-scme.yml
       cloudBuildReplacement: deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-scme-deploy
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/csiime-governed-execution.yml
       cloudBuildReplacement: deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml
       cloudBuildDestructiveReplacement: deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-csiime-governed-execution
         - curriculum-csiime-destructive-decommission
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/piam-human-in-the-loop.yml
       cloudBuildReplacement: deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-piam-governance-coordination
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD
     - workflowFile: .github/workflows/provision-postgresql-databases.yml
       cloudBuildReplacement: deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml
       cloudBuildTriggers:
         - curriculum-provision-postgresql-databases
-      disposition: RETIRE_AND_DISABLE_AFTER_LIVE_SOAK
+      disposition: RETIRED_AND_DELETED_ENFORCED_BY_CLOUD_BUILD

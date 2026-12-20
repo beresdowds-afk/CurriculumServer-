@@ -120,11 +120,11 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     serviceAccountEmail: CANONICAL_DEPLOYER_SA,
     category: 'deployer',
     lifecycleStatus: 'established_ci_deployer',
-    ownedWorkload: 'GitHub Actions keyless WIF deployment & CS-IIME governed Path B worker',
+    ownedWorkload: 'Google Cloud Build deployment & CS-IIME governed Path B worker (sole CI/CD authority)',
     canonicalManifestPath: null,
-    canonicalWorkflowPath: '.github/workflows/deploy-*.yml & .github/workflows/csiime-governed-execution.yml',
-    leastPrivilegeBoundary: 'Artifact Registry writer, Cloud Run deploy admin/developer, scoped actAs on canonical runtime SAs (cs-frontend-runtime, cf-frontend-runtime, backend-runtime); zero user keys; never attached as a Cloud Run runtime identity.',
-    deletionPolicy: 'PROTECTED — required for keyless WIF deployments.'
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-*.cloudbuild.yaml & deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Artifact Registry writer, Cloud Run deploy admin/developer, scoped actAs on canonical runtime SAs (cs-frontend-runtime, cf-frontend-runtime, backend-runtime, scme-runtime); zero user keys; never attached as a Cloud Run runtime identity.',
+    deletionPolicy: 'PROTECTED — required for Google Cloud Build deployments.'
   },
   {
     serviceAccountEmail: CANONICAL_CS_FRONTEND_SA,
@@ -132,7 +132,7 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: curriculum-server (https://curriculumserver.com.ng)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-server-service.yaml',
-    canonicalWorkflowPath: '.github/workflows/deploy-curriculum-server.yml',
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
     leastPrivilegeBoundary: 'Approved frontend roles only (roles/logging.logWriter, roles/monitoring.metricWriter); HTTP serving & reverse proxy to unified-backend; zero AI Platform, Cloud SQL, Secret Manager, Artifact Registry, Chat, Compute, or Developer Connect permissions.',
     deletionPolicy: 'PROTECTED — canonical Curriculum Server frontend runtime identity.'
   },
@@ -142,7 +142,7 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: curriculum-flow (https://curriculumflow.com.ng & *.curriculumflow.com.ng)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-flow-service.yaml',
-    canonicalWorkflowPath: '.github/workflows/deploy-curriculum-flow.yml',
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
     leastPrivilegeBoundary: 'Approved frontend roles only (roles/logging.logWriter, roles/monitoring.metricWriter); school-facing frontend HTTP serving & reverse proxy to unified-backend; zero AI Platform, Cloud SQL, Secret Manager, or IAM admin roles.',
     deletionPolicy: 'PROTECTED — canonical Curriculum Flow frontend runtime identity.'
   },
@@ -152,8 +152,8 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: unified-backend (API, PostgreSQL RLS runtime, ADC source identity for Vertex AI impersonation)',
     canonicalManifestPath: 'deploy/cloud-run/unified-backend-service.yaml',
-    canonicalWorkflowPath: '.github/workflows/deploy-unified-backend.yml',
-    leastPrivilegeBoundary: 'Cloud SQL client, resource-scoped Secret Manager runtime secret accessor, bucket-scoped object user, and roles/iam.serviceAccountTokenCreator on dedicated Gemini SA (ais-gemini-key-896645ef4fc7445@...); no direct Vertex AI execution role, zero IAM admin or project creation roles.',
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Resource-scoped Secret Manager runtime secret accessor, bucket-scoped object user, and roles/iam.serviceAccountTokenCreator on dedicated Gemini SA (ais-gemini-key-896645ef4fc7445@...); no direct Vertex AI execution role, zero IAM admin or project creation roles.',
     deletionPolicy: 'PROTECTED — canonical Unified Backend runtime identity.'
   },
   {
@@ -162,8 +162,8 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     lifecycleStatus: 'established_production_runtime',
     ownedWorkload: 'Cloud Run service: curriculum-scme (Central Secrets and Credentials Management Engine)',
     canonicalManifestPath: 'deploy/cloud-run/curriculum-scme-service.yaml',
-    canonicalWorkflowPath: null,
-    leastPrivilegeBoundary: 'Scoped Cloud SQL client for control_plane.scme_* registry, scoped Secret Manager lifecycle management for registered platform/tenant secrets, scoped Cloud KMS cryptoKeyEncrypterDecrypter on SCME key ring, logging/monitoring writers; zero IAM admin, zero frontend exposure, zero static keys.',
+    canonicalWorkflowPath: 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Scoped Cloud SQL client for dedicated SCME PostgreSQL 17 DB (curriculum_scme) on existing shared-core instance, scoped Secret Manager lifecycle management for registered platform/tenant secrets, scoped Cloud KMS cryptoKeyEncrypterDecrypter on SCME key ring, logging/monitoring writers; zero IAM admin, zero frontend exposure, zero static keys.',
     deletionPolicy: 'PROTECTED — canonical CS-SCME runtime identity (provisioned separately via approved GCP governance).'
   },
   {
@@ -540,35 +540,48 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     };
   });
 
-  const workflowTargets: Array<{
+  // Enforce complete retirement of GitHub Actions executable workflows
+  const workflowsDir = path.join(repoRoot, '.github', 'workflows');
+  if (fs.existsSync(workflowsDir)) {
+    const legacyWorkflows = fs
+      .readdirSync(workflowsDir)
+      .filter(f => /\.(?:ya?ml)$/i.test(f));
+    for (const wf of legacyWorkflows) {
+      violations.push(
+        `.github/workflows/${wf}: retired GitHub Actions workflow must not exist; Google Cloud Build is the sole CI/CD authority.`
+      );
+    }
+  }
+
+  const pipelineTargets: Array<{
     file: string;
     expectedRuntimeSa: string | null;
     expectedEnvPattern: RegExp;
-    mode: 'validation_only_frontend' | 'wif_deploy';
+    mode: 'cloudbuild_deploy' | 'cloudbuild_privileged';
   }> = [
     {
-      file: '.github/workflows/deploy-curriculum-server.yml',
+      file: 'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
       expectedRuntimeSa: CANONICAL_CS_FRONTEND_SA,
-      expectedEnvPattern: /Cloud Build/,
-      mode: 'validation_only_frontend'
+      expectedEnvPattern: /_EXECUTE_DEPLOY:\s*'false'/,
+      mode: 'cloudbuild_deploy'
     },
     {
-      file: '.github/workflows/deploy-curriculum-flow.yml',
+      file: 'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
       expectedRuntimeSa: CANONICAL_CF_FRONTEND_SA,
-      expectedEnvPattern: /Cloud Build/,
-      mode: 'validation_only_frontend'
+      expectedEnvPattern: /_EXECUTE_DEPLOY:\s*'false'/,
+      mode: 'cloudbuild_deploy'
     },
     {
-      file: '.github/workflows/deploy-unified-backend.yml',
+      file: 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
       expectedRuntimeSa: CANONICAL_BACKEND_SA,
-      expectedEnvPattern: /environment:\s*production/,
-      mode: 'wif_deploy'
+      expectedEnvPattern: /_EXECUTE_DEPLOY:\s*'false'/,
+      mode: 'cloudbuild_deploy'
     },
     {
-      file: '.github/workflows/csiime-governed-execution.yml',
+      file: 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
       expectedRuntimeSa: null,
-      expectedEnvPattern: /name:\s*csiime-privileged-\$\{\{\s*inputs\.target_environment\s*\}\}/,
-      mode: 'wif_deploy'
+      expectedEnvPattern: /_HUMAN_APPROVAL_REQUIRED:\s*'true'/,
+      mode: 'cloudbuild_privileged'
     }
   ];
 
@@ -592,10 +605,10 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     }
   }
 
-  const checkedWorkflows = workflowTargets.map(target => {
+  const checkedWorkflows = pipelineTargets.map(target => {
     const absPath = path.join(repoRoot, target.file);
     if (!fs.existsSync(absPath)) {
-      violations.push(`Missing workflow: ${target.file}`);
+      violations.push(`Missing Cloud Build pipeline: ${target.file}`);
       return {
         file: target.file,
         wifProviderAligned: false,
@@ -607,7 +620,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
       };
     }
     const content = fs.readFileSync(absPath, 'utf8');
-    const runtimeSaMatch = content.match(/^\s*RUNTIME_SERVICE_ACCOUNT:\s*([^\s#]+)/m);
+    const runtimeSaMatch = content.match(/^\s*_RUNTIME_SA:\s*([^\s#]+)/m);
     const declaredRuntimeSa = runtimeSaMatch ? runtimeSaMatch[1].trim() : null;
     const runtimeSaAligned = target.expectedRuntimeSa
       ? declaredRuntimeSa === target.expectedRuntimeSa &&
@@ -615,65 +628,47 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
         declaredRuntimeSa !== CANONICAL_DEPLOYER_SA
       : true;
     const zeroStaticKeys = !/credentials_json|GCP_SA_KEY|GOOGLE_APPLICATION_CREDENTIALS_JSON/i.test(content);
-    const usesMatches = [...content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
-    const unpinned = usesMatches.filter(m => !/@[0-9a-f]{40}$/.test(m[1]));
-    const allActionsShaPinned = usesMatches.length > 0 && unpinned.length === 0;
-
-    if (target.mode === 'validation_only_frontend') {
-      const noGcpDeployBypass =
-        !/\bgcloud\s+run\s+deploy\b/.test(content) &&
-        !/\bdocker\s+push\b/.test(content) &&
-        !/google-github-actions\/auth/.test(content) &&
-        !/id-token:\s*write/.test(content);
-      const usesProtectedEnvironment = noGcpDeployBypass && target.expectedEnvPattern.test(content);
-
-      if (!noGcpDeployBypass) {
-        violations.push(
-          `${target.file}: frontend GitHub Actions workflow must remain validation-only and must not deploy or push images outside GCP Cloud Build.`
-        );
-      }
-      if (!runtimeSaAligned) {
-        violations.push(
-          `${target.file}: RUNTIME_SERVICE_ACCOUNT '${declaredRuntimeSa || '<missing>'}' does not match canonical '${target.expectedRuntimeSa}'.`
-        );
-      }
-      if (!zeroStaticKeys) violations.push(`${target.file}: references forbidden static service-account JSON key.`);
-      if (!allActionsShaPinned) violations.push(`${target.file}: contains unpinned GitHub Action(s).`);
-
-      return {
-        file: target.file,
-        wifProviderAligned: noGcpDeployBypass,
-        deployerSaAligned: noGcpDeployBypass,
-        runtimeSaAligned,
-        usesProtectedEnvironment,
-        zeroStaticKeys,
-        allActionsShaPinned
-      };
-    }
-
-    const wifProviderAligned = content.includes(CANONICAL_WIF_PROVIDER_RESOURCE);
+    const noRetiredGithubWif = !/workloadIdentityPools\/github-actions-pool|google-github-actions\/auth/i.test(content);
     const deployerSaAligned = content.includes(CANONICAL_DEPLOYER_SA);
-    const usesProtectedEnvironment = target.expectedEnvPattern.test(content);
+    const usesProtectedEnvironment =
+      target.expectedEnvPattern.test(content) &&
+      (target.mode === 'cloudbuild_privileged'
+        ? /CB_BRANCH_NAME.*!=\s*"main"/.test(content)
+        : /BRANCH.*!=\s*"main"/.test(content));
+    const immutableDigestEnforced =
+      target.mode === 'cloudbuild_privileged'
+        ? true
+        : /@sha256:/.test(content) && !/--image\s+\S+:latest\b/.test(content);
 
-    if (!wifProviderAligned) violations.push(`${target.file}: missing canonical WIF provider '${CANONICAL_WIF_PROVIDER_RESOURCE}'.`);
-    if (!deployerSaAligned) violations.push(`${target.file}: missing canonical deployer SA '${CANONICAL_DEPLOYER_SA}'.`);
+    if (!noRetiredGithubWif) {
+      violations.push(`${target.file}: must not depend on retired GitHub Actions WIF execution.`);
+    }
+    if (!deployerSaAligned) {
+      violations.push(`${target.file}: missing canonical deployer SA '${CANONICAL_DEPLOYER_SA}'.`);
+    }
     if (!runtimeSaAligned) {
       violations.push(
-        `${target.file}: RUNTIME_SERVICE_ACCOUNT '${declaredRuntimeSa || '<missing>'}' does not match canonical '${target.expectedRuntimeSa}'.`
+        `${target.file}: _RUNTIME_SA '${declaredRuntimeSa || '<missing>'}' does not match canonical '${target.expectedRuntimeSa}'.`
       );
     }
-    if (!usesProtectedEnvironment) violations.push(`${target.file}: missing protected GitHub environment gate.`);
-    if (!zeroStaticKeys) violations.push(`${target.file}: references forbidden static service-account JSON key.`);
-    if (!allActionsShaPinned) violations.push(`${target.file}: contains unpinned GitHub Action(s).`);
+    if (!usesProtectedEnvironment) {
+      violations.push(`${target.file}: missing fail-closed main-branch / approval gate.`);
+    }
+    if (!zeroStaticKeys) {
+      violations.push(`${target.file}: references forbidden static service-account JSON key.`);
+    }
+    if (!immutableDigestEnforced) {
+      violations.push(`${target.file}: must deploy strictly by immutable @sha256: digest and ban :latest.`);
+    }
 
     return {
       file: target.file,
-      wifProviderAligned,
+      wifProviderAligned: noRetiredGithubWif,
       deployerSaAligned,
       runtimeSaAligned,
       usesProtectedEnvironment,
       zeroStaticKeys,
-      allActionsShaPinned
+      allActionsShaPinned: immutableDigestEnforced
     };
   });
 

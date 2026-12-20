@@ -18,6 +18,7 @@ import { CfipreProvisioningEngine } from './provisioningEngine';
 import {
   CfipreAiIntelligenceService,
   CfipreAilError,
+  type CfipreAilCommercialEntitlementVerifier,
   type CfipreAilOrchestratorSubmissionHook
 } from './ail/cfipreAilService';
 import { VertexAiCfipreIntelligenceAdapter } from './ail/geminiIntelligenceAdapter';
@@ -146,6 +147,9 @@ function createTestHarness(options: {
   auditEntries?: CfipreAilAuditEntry[];
   commercialEngine?: CommercialPlatformEngine;
   orchestratorHook?: CfipreAilOrchestratorSubmissionHook;
+  omitOrchestratorHook?: boolean;
+  commercialEntitlementVerifier?: CfipreAilCommercialEntitlementVerifier;
+  omitCommercialEntitlementVerifier?: boolean;
 } = {}) {
   const auditEntries = options.auditEntries ?? [];
   const commercialEngine = options.commercialEngine ?? new CommercialPlatformEngine();
@@ -163,6 +167,26 @@ function createTestHarness(options: {
         : ({ NODE_ENV: 'test' } as NodeJS.ProcessEnv)
   });
 
+  const defaultOrchestratorHook: CfipreAilOrchestratorSubmissionHook = {
+    async notifyProvisioningRun(params) {
+      return { orchestratorRunId: `orch_${params.contractId}` };
+    }
+  };
+
+  const defaultCommercialEntitlementVerifier: CfipreAilCommercialEntitlementVerifier = {
+    async verifyCommercialEntitlement(params) {
+      return {
+        authorized: true,
+        entitlementId: params.commercialEntitlementId ?? `ent_test_${params.sessionId.slice(-8)}`,
+        invoiceReference: `INV-TEST-${params.sessionId.slice(-6)}`,
+        paymentReference: `PAY-TEST-${params.sessionId.slice(-6)}`,
+        snapshotHash: params.opexSnapshotHash,
+        mode: 'provider_settlement',
+        verifiedAt: new Date().toISOString()
+      };
+    }
+  };
+
   const service = new CfipreAiIntelligenceService({
     cfipreEngine,
     commercialEngine,
@@ -172,7 +196,12 @@ function createTestHarness(options: {
         auditEntries.push(entry);
       }
     },
-    orchestratorHook: options.orchestratorHook
+    orchestratorHook: options.omitOrchestratorHook
+      ? undefined
+      : (options.orchestratorHook ?? defaultOrchestratorHook),
+    commercialEntitlementVerifier: options.omitCommercialEntitlementVerifier
+      ? undefined
+      : (options.commercialEntitlementVerifier ?? defaultCommercialEntitlementVerifier)
   });
 
   return { service, cfipreEngine, commercialEngine, piamAdapter, auditEntries };
@@ -986,4 +1015,145 @@ test('Scenario 20: Approved provisioning delegates to existing Provisioning Orch
   assert.equal(submitted.execution.orchestratorRunId, 'orch_run_existing_001');
   assert.equal(submitted.execution.activated, true);
 });
+
+test('WP3-1. Missing Feature Provisioning Orchestrator blocks execution fail-closed (no direct CFIPRE fallback)', async () => {
+  const { service, auditEntries } = createTestHarness({ omitOrchestratorHook: true });
+  const created = service.createSession(CUSTOMER_A, { schoolName: 'No Orchestrator School' });
+  const turn = await service.processMessage(created.sessionId, CUSTOMER_A, {
+    message: 'Shared hosting for 250 students with administration.',
+    inputMode: 'text'
+  });
+  service.recordCustomerApproval(created.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: turn.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+
+  await assert.rejects(
+    () =>
+      service.submitApprovedProvisioning(created.sessionId, CUSTOMER_A, {
+        evidenceBundle: createPassingEvidence({
+          tenantId: created.tenantId,
+          schoolId: created.schoolId,
+          applicationInstanceId: created.applicationInstanceId
+        })
+      }),
+    (err: unknown) => err instanceof CfipreAilError && err.code === 'PROVISIONING_BLOCKED' && err.httpStatus === 503
+  );
+  const current = service.getSession(created.sessionId, CUSTOMER_A);
+  assert.equal(current.lifecycleState, 'PROVISIONING_FAILED');
+  assert.equal(current.execution.activated, false);
+  assert.equal(current.execution.orchestratorRunId, null);
+  assert.ok(auditEntries.some(e => e.eventType === 'PROVISIONING_OR_VERIFICATION_FAILED'));
+});
+
+test('WP3-2. Orchestrator error or null return fails closed with zero direct CFIPRE execution and server.ts has zero synthetic school_admin principal', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const serverSrc = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const hookBlockStart = serverSrc.indexOf('const sharedCfipreAilService = new CfipreAiIntelligenceService');
+  const hookBlock = serverSrc.slice(hookBlockStart, hookBlockStart + 2200);
+  assert.equal(
+    hookBlock.includes("role: 'school_admin'"),
+    false,
+    'server.ts sharedCfipreAilService.orchestratorHook must NEVER fabricate a synthetic school_admin principal'
+  );
+  assert.equal(
+    hookBlock.includes('return null;'),
+    false,
+    'server.ts sharedCfipreAilService.orchestratorHook must NEVER silently return null on DB or Orchestrator failure'
+  );
+
+  // Orchestrator returning null must fail closed
+  const { service: nullSvc } = createTestHarness({
+    orchestratorHook: {
+      notifyProvisioningRun: async () => null
+    }
+  });
+  const s1 = nullSvc.createSession(CUSTOMER_A, { schoolName: 'Null Orchestrator School' });
+  const t1 = await nullSvc.processMessage(s1.sessionId, CUSTOMER_A, {
+    message: 'Shared hosting for 200 students with administration.',
+    inputMode: 'text'
+  });
+  nullSvc.recordCustomerApproval(s1.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: t1.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+  const r1 = await nullSvc.submitApprovedProvisioning(s1.sessionId, CUSTOMER_A, {
+    evidenceBundle: createPassingEvidence({
+      tenantId: s1.tenantId,
+      schoolId: s1.schoolId,
+      applicationInstanceId: s1.applicationInstanceId
+    })
+  });
+  assert.equal(r1.lifecycleState, 'PROVISIONING_FAILED');
+  assert.equal(r1.execution.activated, false);
+  assert.equal(r1.execution.orchestratorRunId, null);
+  assert.ok(r1.diagnostics.length >= 1);
+
+  // Orchestrator throwing error must fail closed
+  const { service: throwSvc } = createTestHarness({
+    orchestratorHook: {
+      notifyProvisioningRun: async () => {
+        throw new Error('Orchestrator database unavailable');
+      }
+    }
+  });
+  const s2 = throwSvc.createSession(CUSTOMER_A, { schoolName: 'Error Orchestrator School' });
+  const t2 = await throwSvc.processMessage(s2.sessionId, CUSTOMER_A, {
+    message: 'Shared hosting for 200 students with administration.',
+    inputMode: 'text'
+  });
+  throwSvc.recordCustomerApproval(s2.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: t2.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+  const r2 = await throwSvc.submitApprovedProvisioning(s2.sessionId, CUSTOMER_A, {
+    evidenceBundle: createPassingEvidence({
+      tenantId: s2.tenantId,
+      schoolId: s2.schoolId,
+      applicationInstanceId: s2.applicationInstanceId
+    })
+  });
+  assert.equal(r2.lifecycleState, 'PROVISIONING_FAILED');
+  assert.equal(r2.execution.activated, false);
+  assert.equal(r2.execution.orchestratorRunId, null);
+});
+
+test('Scenario 14: Customer OPEX estimate approval alone MUST NOT authorize provisioning without verified commercial entitlement', async () => {
+  const { service } = createTestHarness({ omitCommercialEntitlementVerifier: true });
+  const session = service.createSession(CUSTOMER_A, { schoolName: 'Unpaid Estimate Academy' });
+  const turn = await service.processMessage(session.sessionId, CUSTOMER_A, {
+    message: 'Shared multi-tenant setup for 300 students with Administration.',
+    inputMode: 'text'
+  });
+
+  const approved = service.recordCustomerApproval(session.sessionId, CUSTOMER_A, {
+    decision: 'APPROVE_AND_PROCEED',
+    expectedSnapshotHash: turn.session.activeSnapshotHash!,
+    interactionChannel: 'authenticated_ui_action'
+  });
+
+  assert.equal(approved.commercialStages.customerOpexApproval, 'approved');
+  assert.equal(approved.commercialStages.paymentSettlement, 'unpaid');
+  assert.equal(approved.commercialStages.provisioningAuthorization, 'awaiting_payment_or_entitlement');
+
+  await assert.rejects(
+    () =>
+      service.submitApprovedProvisioning(session.sessionId, CUSTOMER_A, {
+        evidenceBundle: createPassingEvidence({
+          tenantId: session.tenantId,
+          schoolId: session.schoolId,
+          applicationInstanceId: session.applicationInstanceId
+        })
+      }),
+    (err: unknown) =>
+      err instanceof CfipreAilError &&
+      err.code === 'COMMERCIAL_ENTITLEMENT_REQUIRED' &&
+      err.httpStatus === 402
+  );
+});
+
 

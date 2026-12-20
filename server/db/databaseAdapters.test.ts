@@ -789,7 +789,7 @@ test('CS-SCME PostgresScmeRepository operates identically over Supabase and Clou
 // 6. Unified Backend & CS-SCME Cloud Run Deployment Boundary Tests
 // ---------------------------------------------------------------------------
 
-test('Unified Backend and CS-SCME Cloud Run manifests enforce Supabase shared defaults, separate service accounts, and zero migration credential exposure', () => {
+test('Unified Backend and CS-SCME Cloud Run manifests enforce authoritative DB separation, separate service accounts, and zero migration credential exposure', () => {
   const root = process.cwd();
   const backendYaml = readFileSync(
     path.join(root, 'deploy/cloud-run/unified-backend-service.yaml'),
@@ -800,17 +800,24 @@ test('Unified Backend and CS-SCME Cloud Run manifests enforce Supabase shared de
     'utf8'
   );
 
-  for (const [label, manifest] of [
-    ['unified-backend', backendYaml],
-    ['curriculum-scme', scmeYaml]
-  ] as const) {
-    assert.match(manifest, /DATABASE_PROVIDER[\s\S]{0,80}supabase_postgres/, `${label} must default to supabase_postgres`);
-    assert.match(manifest, /DATABASE_POOL_MODE[\s\S]{0,80}supavisor_transaction/, `${label} must use supavisor_transaction`);
-    assert.match(manifest, /PGSSLMODE[\s\S]{0,80}verify-full/, `${label} must require verify-full TLS`);
-    assert.match(manifest, /curriculum-postgres-runtime-url/, `${label} must use restricted runtime DB secret`);
-    assert.equal(manifest.includes('MIGRATION_DATABASE_URL'), false, `${label} must never expose MIGRATION_DATABASE_URL`);
-    assert.equal(manifest.includes('cloudsql-instances'), false, `${label} shared manifest must not bind Cloud SQL`);
-  }
+  // Unified Backend: Supabase PG17 shared central platform
+  assert.match(backendYaml, /DATABASE_PROVIDER[\s\S]{0,80}supabase_postgres/, 'unified-backend must default to supabase_postgres');
+  assert.match(backendYaml, /DATABASE_POOL_MODE[\s\S]{0,80}supavisor_transaction/, 'unified-backend must use supavisor_transaction');
+  assert.match(backendYaml, /PGSSLMODE[\s\S]{0,80}verify-full/, 'unified-backend must require verify-full TLS');
+  assert.match(backendYaml, /curriculum-postgres-runtime-url/, 'unified-backend must use restricted central runtime DB secret');
+  assert.equal(backendYaml.includes('MIGRATION_DATABASE_URL'), false, 'unified-backend must never expose MIGRATION_DATABASE_URL');
+  assert.equal(backendYaml.includes('cloudsql-instances'), false, 'unified-backend shared manifest must not bind Cloud SQL');
+
+  // CS-SCME: Dedicated Cloud SQL PG17 database (`curriculum_scme`) on existing shared-core instance, ZERO Supabase fallback
+  assert.match(scmeYaml, /DATABASE_PROVIDER[\s\S]{0,80}cloud_sql_postgres/, 'curriculum-scme must use cloud_sql_postgres');
+  assert.match(scmeYaml, /DATABASE_POOL_MODE[\s\S]{0,80}direct/, 'curriculum-scme must use direct Cloud SQL pool mode');
+  assert.match(scmeYaml, /SCME_DATABASE_NAME[\s\S]{0,80}curriculum_scme/, 'curriculum-scme must target dedicated curriculum_scme DB');
+  assert.match(scmeYaml, /PGSSLMODE[\s\S]{0,80}verify-full/, 'curriculum-scme must require verify-full TLS');
+  assert.match(scmeYaml, /curriculum-scme-postgres-runtime-url/, 'curriculum-scme must use dedicated SCME runtime DB secret');
+  assert.equal(scmeYaml.includes('run.googleapis.com/cloudsql-instances'), true, 'curriculum-scme must bind existing shared-core Cloud SQL instance');
+  assert.equal(scmeYaml.includes('supabase_postgres'), false, 'curriculum-scme must never allow Supabase fallback');
+  assert.equal(scmeYaml.includes('curriculum-postgres-runtime-url'), false, 'curriculum-scme must never reuse central Supabase DB secret');
+  assert.equal(scmeYaml.includes('MIGRATION_DATABASE_URL'), false, 'curriculum-scme must never expose MIGRATION_DATABASE_URL');
 
   const backendSaMatch = backendYaml.match(/serviceAccountName:\s*([^\s]+)/);
   const scmeSaMatch = scmeYaml.match(/serviceAccountName:\s*([^\s]+)/);

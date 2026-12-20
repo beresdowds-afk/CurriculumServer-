@@ -2393,19 +2393,23 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
   },
   {
     id: 'customer_onboarding_iiape_commercial',
-    description: 'Authenticated institutional customer onboarding save/resume, durable versioned IIAPE profile evaluation/revision, and Authoritative Price Book commercial proposals and agreement acceptance.',
+    description: 'Authenticated institutional customer onboarding save/resume, durable versioned IIAPE profile evaluation/revision, Authoritative Price Book commercial proposals/agreement acceptance, and fail-closed entitlement payment initialization/independent settlement verification (BILLING_PAYMENTS_LIVE_ENABLED=false until live PSP commissioning).',
     routes: [
       { method: 'GET', path: exact('/customer/onboarding/applications') },
       { method: 'POST', path: exact('/customer/onboarding/applications', '/customer/onboarding/applications/submit', '/customer/iiape/evaluate', '/customer/commercial/proposals') },
       { method: 'GET', path: new RegExp(`^/customer/onboarding/applications/${uuid}$`, 'i') },
       { method: 'POST', path: new RegExp(`^/customer/onboarding/applications/${uuid}/submit$`, 'i') },
       { method: 'POST', path: new RegExp(`^/customer/iiape/profiles/${uuid}/(?:request|revise)$`, 'i') },
-      { method: 'POST', path: new RegExp(`^/customer/commercial/entitlements/${uuid}/accept$`, 'i') }
+      { method: 'GET', path: new RegExp(`^/customer/commercial/entitlements/${uuid}(?:/payment-status)?$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/customer/commercial/entitlements/${uuid}/accept$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/customer/commercial/entitlements/${uuid}/payments/(?:initialize|verify)$`, 'i') }
     ],
     requiredRepositories: [
       'CustomerAuthAndOnboardingService',
       'DurableIiapeService',
-      'CommercialEntitlementService'
+      'CommercialEntitlementService',
+      'CommercialPlatformEngine',
+      'BillingRemediationEngine'
     ],
     requiredMigrations: [86],
     authentication: 'central_customer_session',
@@ -2414,38 +2418,70 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       permissions: ['customer.onboarding.manage', 'customer.iiape.manage', 'customer.commercial.accept']
     },
     tenantContext: 'control_plane_transaction',
-    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    acceptanceTests: [
+      'server/fourUnitPlatformIntegration.test.ts',
+      'server/commercial/endToEndCommercialBillingAndProvisioning.test.ts'
+    ],
     readinessEvidence: [
       'durable_save_and_resume_onboarding_applications',
       'versioned_iiape_profiles_shared_supabase_vs_dedicated_cloud_sql',
-      'published_price_book_only_commercial_entitlements'
+      'published_price_book_only_commercial_entitlements',
+      'independent_settlement_verification_and_snapshot_hash_enforcement',
+      'live_psp_execution_disabled_until_commissioned_billing_payments_live_enabled_false'
+    ],
+    state: 'ready'
+  },
+  {
+    id: 'customer_commercial_payment_webhooks',
+    description: 'HMAC-SHA512/HMAC-SHA256 signature-verified Paystack and Flutterwave commercial onboarding payment settlement webhooks with idempotent replay protection and fail-closed entitlement reconciliation (BILLING_PAYMENTS_LIVE_ENABLED=false until live PSP commissioning).',
+    routes: [
+      { method: 'POST', path: /^\/customer\/commercial\/webhooks\/(?:paystack|flutterwave)$/i }
+    ],
+    requiredRepositories: [
+      'CommercialEntitlementService',
+      'BillingRemediationEngine'
+    ],
+    requiredMigrations: [86],
+    authentication: 'none',
+    authorization: { rule: 'public', permissions: [] },
+    tenantContext: 'none',
+    acceptanceTests: ['server/commercial/endToEndCommercialBillingAndProvisioning.test.ts'],
+    readinessEvidence: [
+      'hmac_verified_commercial_psp_webhook_reconciliation',
+      'idempotent_webhook_replay_protection_and_entitlement_activation'
     ],
     state: 'ready'
   },
   {
     id: 'platform_onboarding_iiape_commercial_governance',
-    description: 'Platform administrator approval gates for institutional verification outcomes, IIAPE architecture profile approvals, zero-payment commercial authorizations, and auditable CS-TAME to CS-IIME capacity recommendations.',
+    description: 'Platform administrator approval gates for institutional verification outcomes, IIAPE architecture profile approvals, zero-payment commercial authorizations, entitlement governance suspension/revocation/reinstatement, refunds, and auditable CS-TAME to CS-IIME capacity recommendations.',
     routes: [
       { method: 'GET', path: exact('/server/admin/traffic/capacity-recommendations') },
       { method: 'POST', path: exact('/server/admin/traffic/capacity-recommendations') },
       { method: 'POST', path: new RegExp(`^/platform/onboarding/applications/${uuid}/verification-outcome$`, 'i') },
       { method: 'POST', path: new RegExp(`^/platform/iiape/profiles/${uuid}/approve$`, 'i') },
       { method: 'POST', path: new RegExp(`^/platform/commercial/entitlements/${uuid}/authorize-zero-payment$`, 'i') },
+      { method: 'POST', path: new RegExp(`^/platform/commercial/entitlements/${uuid}/(?:governance|refund)$`, 'i') },
       { method: 'POST', path: new RegExp(`^/csiime/capacity-recommendations/${uuid}/review$`, 'i') }
     ],
     requiredRepositories: [
       'CustomerAuthAndOnboardingService',
       'DurableIiapeService',
       'CommercialEntitlementService',
+      'BillingRemediationEngine',
       'CsTameToCsIimeCapacityHandoffService'
     ],
     requiredMigrations: [86],
     authentication: 'platform_administrator',
     authorization: { rule: 'verified_platform_administrator', permissions: [] },
     tenantContext: 'control_plane_transaction',
-    acceptanceTests: ['server/fourUnitPlatformIntegration.test.ts'],
+    acceptanceTests: [
+      'server/fourUnitPlatformIntegration.test.ts',
+      'server/commercial/endToEndCommercialBillingAndProvisioning.test.ts'
+    ],
     readinessEvidence: [
       'platform_admin_only_iiape_and_zero_payment_approval_gates',
+      'platform_admin_only_entitlement_governance_and_refund_controls',
       'auditable_cstame_to_csiime_5d_capacity_recommendation_handoff'
     ],
     state: 'ready'
@@ -2639,18 +2675,20 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     acceptanceTests: [
       'server/commercial/authoritativePriceBookConsolidation.test.ts',
       'server/commercial/commercialProductionPersistenceAndAuth.test.ts',
-      'server/commercial/commercialPlatform.test.ts'
+      'server/commercial/commercialPlatform.test.ts',
+      'server/commercial/endToEndCommercialBillingAndProvisioning.test.ts'
     ],
     readinessEvidence: [
       'verified_tenant_jwt_and_active_session_authorization',
       'strict_cross_tenant_commercial_isolation',
-      'fail_closed_psp_payment_execution_gate'
+      'fail_closed_psp_payment_execution_gate',
+      'live_psp_execution_disabled_until_commissioned_billing_payments_live_enabled_false'
     ],
     state: 'ready'
   },
   {
     id: 'cfipre_provisioning_intelligence_layer',
-    description: 'Authenticated CFIPRE AI Provisioning Intelligence Layer (CFIPRE-AIL) conversational requirement discovery, OPEX advisory, snapshot-bound customer billing approval, and human-in-the-loop provisioning handoff with fail-closed PostgreSQL durable session persistence.',
+    description: 'Authenticated CFIPRE AI Provisioning Intelligence Layer (CFIPRE-AIL) conversational requirement discovery, OPEX advisory, 8-stage commercial lifecycle separation (OPEX estimate approval never equals payment settlement), fail-closed commercial entitlement verification, and human-in-the-loop provisioning handoff with PostgreSQL durable session persistence.',
     routes: [
       { method: 'GET', path: exact('/cfipre/ail/catalog') },
       { method: 'POST', path: exact('/cfipre/ail/sessions') },
@@ -2660,7 +2698,8 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     requiredRepositories: [
       'CfipreAiIntelligenceService',
       'DurableEngineStateRepository',
-      'CustomerAuthAndOnboardingService'
+      'CustomerAuthAndOnboardingService',
+      'CommercialEntitlementService'
     ],
     requiredMigrations: [83, 86],
     authentication: 'central_customer_session',
@@ -2671,12 +2710,14 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     tenantContext: 'control_plane_transaction',
     acceptanceTests: [
       'server/cfipre/cfipreAil.test.ts',
-      'server/criticalBlockersResolution.test.ts'
+      'server/criticalBlockersResolution.test.ts',
+      'server/commercial/endToEndCommercialBillingAndProvisioning.test.ts'
     ],
     readinessEvidence: [
       'durable_engine_state_postgresql_persistence_fail_closed',
       'cross_tenant_session_isolation_and_prompt_injection_guard',
-      'explicit_snapshot_bound_ui_billing_approval_and_human_gate'
+      'explicit_snapshot_bound_ui_billing_approval_and_human_gate',
+      'fail_closed_commercial_entitlement_required_before_provisioning_handoff'
     ],
     state: 'ready'
   },
@@ -2684,7 +2725,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
     id: 'cfipre_readiness_and_provisioning_api',
     description: 'CFIPRE application/feature/template discovery, composition validation, readiness evaluation, SIL readiness verification, durable provisioning requests/contracts/runs, and platform-admin-only controlled scripts and migrations.',
     routes: [
-      { method: 'GET', path: exact('/cfipre/applications', '/cfipre/features', '/cfipre/templates', '/cfipre/readiness/blockers', '/cfipre/scripts', '/cfipre/migrations/status') },
+      { method: 'GET', path: exact('/cfipre/applications', '/cfipre/features', '/cfipre/templates', '/cfipre/readiness/blockers', '/cfipre/readiness/suites', '/cfipre/shared-services/readiness', '/cfipre/coverage/migrations', '/cfipre/coverage/apis', '/cfipre/scripts', '/cfipre/migrations/status') },
       { method: 'GET', path: /^\/cfipre\/applications\/[A-Za-z0-9_-]+(?:\/templates)?$/ },
       { method: 'GET', path: /^\/cfipre\/features\/[A-Za-z0-9_-]+(?:\/(?:dependencies|compatibility))?$/ },
       { method: 'GET', path: /^\/cfipre\/readiness\/(?:assessments|evidence)\/[A-Za-z0-9_-]+$/ },
@@ -2693,7 +2734,7 @@ export const PRODUCTION_CAPABILITIES: readonly CapabilityRegistration[] = [
       { method: 'GET', path: /^\/cfipre\/provisioning\/runs\/[A-Za-z0-9_-]+$/ },
       { method: 'GET', path: /^\/cfipre\/scripts\/(?:executions\/)?[A-Za-z0-9_-]+$/ },
       { method: 'GET', path: /^\/cfipre\/migrations\/executions\/[A-Za-z0-9_-]+$/ },
-      { method: 'POST', path: exact('/cfipre/features/discover', '/cfipre/compositions/resolve', '/cfipre/compositions/validate', '/cfipre/compositions/compatibility-check', '/cfipre/templates/resolve', '/cfipre/templates/validate', '/cfipre/readiness/evaluate', '/cfipre/sil/readiness/verify', '/cfipre/provisioning/requests', '/cfipre/migrations/plan', '/cfipre/migrations/validate', '/cfipre/migrations/dry-run', '/cfipre/migrations/execute') },
+      { method: 'POST', path: exact('/cfipre/features/discover', '/cfipre/compositions/resolve', '/cfipre/compositions/validate', '/cfipre/compositions/compatibility-check', '/cfipre/compositions/dry-run', '/cfipre/dependencies/dry-run', '/cfipre/templates/resolve', '/cfipre/templates/validate', '/cfipre/readiness/evaluate', '/cfipre/readiness/dry-run', '/cfipre/readiness/suites/evaluate', '/cfipre/sil/readiness/verify', '/cfipre/provisioning/requests', '/cfipre/provisioning/plan/dry-run', '/cfipre/configurations/preview/dry-run', '/cfipre/migrations/plan', '/cfipre/migrations/plan/dry-run', '/cfipre/migrations/validate', '/cfipre/migrations/dry-run', '/cfipre/migrations/execute') },
       { method: 'POST', path: /^\/cfipre\/provisioning\/requests\/[A-Za-z0-9_-]+\/(?:plan|submit)$/ },
       { method: 'POST', path: /^\/cfipre\/provisioning\/runs\/[A-Za-z0-9_-]+\/reconcile$/ },
       { method: 'POST', path: /^\/cfipre\/scripts\/executions\/[A-Za-z0-9_-]+\/reconcile$/ },

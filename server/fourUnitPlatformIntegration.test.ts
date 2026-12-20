@@ -586,13 +586,21 @@ class FourUnitInMemoryDb {
           rowCount: 1
         };
       }
+      if (sql.includes('FROM production.customer_commercial_entitlements') && sql.includes('WHERE payment_reference = $1 AND id <> $2')) {
+        const rows = this.entitlements.filter(e => e.payment_reference === params[0] && e.id !== params[1]);
+        return { rows: rows as T[], rowCount: rows.length };
+      }
       if (sql.includes('FROM production.customer_commercial_entitlements WHERE id = $1')) {
         const rows = this.entitlements.filter(e => e.id === params[0]);
         return { rows: rows as T[], rowCount: rows.length };
       }
       if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes("agreement_status = 'superseded'")) {
         this.entitlements
-          .filter(e => e.iiape_profile_id === params[0] && Number(e.iiape_profile_version) < Number(params[1]) && e.entitlement_status !== 'revoked')
+          .filter(e =>
+            sql.includes('onboarding_application_id = $1')
+              ? e.onboarding_application_id === params[0] && e.agreement_status === 'proposed'
+              : e.iiape_profile_id === params[0] && Number(e.iiape_profile_version) < Number(params[1]) && e.entitlement_status !== 'revoked'
+          )
           .forEach(e => {
             e.agreement_status = 'superseded';
             e.entitlement_status = 'superseded';
@@ -605,6 +613,8 @@ class FourUnitInMemoryDb {
         row.agreement_status = 'accepted';
         row.agreement_accepted_by = params[1];
         row.agreement_accepted_at = new Date().toISOString();
+        if (params[2]) row.invoice_reference = params[2];
+        if (params[3]) row.proposal_json = JSON.parse(String(params[3]));
         return { rows: [row as unknown as T], rowCount: 1 };
       }
       if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes("settlement_status = 'verified'")) {
@@ -616,7 +626,17 @@ class FourUnitInMemoryDb {
         row.settlement_verified_at = new Date().toISOString();
         row.settlement_expires_at = params[3] ? new Date(String(params[3])).toISOString() : null;
         row.entitlement_status = 'active';
+        if (params[4]) row.proposal_json = JSON.parse(String(params[4]));
         return { rows: [row as unknown as T], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes("settlement_status = 'pending'")) {
+        const row = this.entitlements.find(e => e.id === params[0]);
+        if (row) {
+          row.payment_reference = params[1];
+          row.payment_provider = params[2];
+          row.settlement_status = 'pending';
+        }
+        return { rows: row ? [row as T] : ([] as T[]), rowCount: row ? 1 : 0 };
       }
       if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes('settlement_status = $4')) {
         const row = this.entitlements.find(e => e.id === params[0]);
@@ -635,7 +655,20 @@ class FourUnitInMemoryDb {
         row.settlement_verified_at = new Date().toISOString();
         row.zero_payment_authorized_by = params[1];
         row.zero_payment_reason = params[2];
+        if (params[3]) row.settlement_expires_at = new Date(String(params[3])).toISOString();
         row.entitlement_status = 'active';
+        if (params[4]) row.proposal_json = JSON.parse(String(params[4]));
+        return { rows: [row as unknown as T], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes('bound_provisioning_run_id = NULL')) {
+        const row = this.entitlements.find(e => e.id === params[0] && e.bound_provisioning_run_id === params[1]);
+        if (row) row.bound_provisioning_run_id = null;
+        return { rows: row ? [row as T] : ([] as T[]), rowCount: row ? 1 : 0 };
+      }
+      if (sql.includes('UPDATE production.customer_commercial_entitlements') && sql.includes('bound_provisioning_run_id = $2')) {
+        const row = this.entitlements.find(e => e.id === params[0]);
+        if (!row) return { rows: [] as T[], rowCount: 0 };
+        row.bound_provisioning_run_id = params[1];
         return { rows: [row as unknown as T], rowCount: 1 };
       }
 

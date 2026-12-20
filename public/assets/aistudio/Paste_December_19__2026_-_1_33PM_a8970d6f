@@ -1,0 +1,993 @@
+MASTER IMPLEMENTATION PROMPT
+
+CURRICULUM SERVER — END-TO-END SCHOOL PROVISIONING PRODUCTION REMEDIATION
+
+Repository: "beresdowds-afk/CurriculumServer-"
+Implementation branch: "main"
+Implementation authority: Google AI Studio
+Objective: Remediate every identified production blocker and establish a complete, secure, independently verifiable, end-to-end school provisioning lifecycle.
+
+---
+
+1. IMPLEMENTATION MANDATE
+
+Conduct a comprehensive engineering remediation of the Curriculum Server repository to make standalone school-instance provisioning production-ready.
+
+This is an implementation assignment, not a proposal, architecture-only exercise, or documentation exercise.
+
+You must inspect the existing source code, understand its architecture, implement the necessary changes, execute available automated tests, resolve discovered failures and commit the completed implementation directly to the existing GitHub "main" branch.
+
+Do not stop after identifying problems.
+
+Do not merely produce recommendations or implementation instructions.
+
+Implement the changes.
+
+The objective is to ensure that a school can progress through one authoritative provisioning lifecycle, from registration and commercial authorization through infrastructure provisioning, application deployment, administrator activation and independently verified operational commissioning.
+
+A school must never be declared provisioned merely because its registration record exists.
+
+---
+
+2. NON-NEGOTIABLE ARCHITECTURAL AUTHORITIES
+
+Preserve and strengthen the existing architectural authorities.
+
+Do not create competing systems or duplicate existing responsibilities.
+
+Component| Exclusive responsibility
+SchoolProvisioningRepository| Authoritative school, tenant and application-instance persistence
+CFIPRE| Feature assessment, eligibility and provisioning readiness
+FeatureProvisioningOrchestrator| Authoritative feature provisioning orchestration
+PIAM| Independent authorization and approval
+CS-IIME| Governed infrastructure execution
+SIRAT| Authentication and identity foundations
+SIL| School intelligence and school-specific configuration
+SCME| Central secrets management and cryptographic operations
+Cloud Build| Authoritative CI validation, infrastructure provisioning and deployment execution
+
+Existing services may delegate work to one another through authenticated, auditable interfaces.
+
+They must not independently perform responsibilities belonging to another architectural authority.
+
+In particular:
+
+1. Do not introduce a second school provisioning orchestrator.
+2. Do not duplicate FeatureProvisioningOrchestrator.
+3. Do not bypass PIAM.
+4. Do not allow school instances to access central secrets or master encryption keys.
+5. Do not allow individual school tenants to access another tenant's database or storage.
+6. Do not allow GitHub Actions to remain an alternative deployment or provisioning authority.
+
+GitHub remains the source-code repository.
+
+Cloud Build remains the authoritative execution environment.
+
+---
+
+3. CRITICAL DATABASE ARCHITECTURE REQUIREMENTS
+
+Preserve the established database allocation decisions.
+
+The architecture must distinguish between:
+
+A. Central Curriculum Server services
+
+- Existing central Curriculum Server database arrangements remain unchanged.
+- SCME retains its separately governed database arrangement.
+- Do not move these databases into the EastForte corporate Cloud SQL instance.
+- Do not introduce accidental database coupling between SCME and individual school databases.
+
+B. Standalone school instances
+
+The intended database architecture for standalone school instances must support the approved allocation strategy:
+
+- Shared database where explicitly authorised.
+- Dedicated database where required.
+- Dedicated customer-owned GCP project where contractually and technically required.
+
+The EastForte corporate Cloud SQL PostgreSQL instance is intended for standalone school-instance databases and other approved EastForte organisational projects.
+
+It is not a replacement for the existing central Curriculum Server or SCME database arrangements.
+
+The provisioning engine must enforce database allocation according to the approved architecture, customer agreement, governance requirements and infrastructure configuration.
+
+Required implementation
+
+Inspect:
+
+"server/tenantDatabaseProvisioner.ts"
+
+"server/db/schoolProvisioningRepository.ts"
+
+"server/schoolProvisioning.ts"
+
+Integrate the existing database provisioner into the authoritative school provisioning lifecycle.
+
+The current registration path's restriction to "shared_database" must be reconciled with the supported tenant database architectures.
+
+Implement:
+
+1. Architecture selection.
+2. Database allocation.
+3. Database creation where authorised.
+4. Tenant database credentials.
+5. Secure connection configuration.
+6. Migration execution.
+7. Migration checksum verification.
+8. Schema readiness verification.
+9. Connection verification.
+10. Tenant isolation verification.
+11. Failure recovery.
+12. Provisioning audit records.
+
+Use existing database infrastructure and service identities wherever possible.
+
+Do not create unnecessary new service accounts.
+
+Never expose database credentials to the browser, school administrators or tenant applications.
+
+Use Secret Manager and SCME according to their established responsibilities.
+
+Do not silently fall back from a failed dedicated-database allocation to shared-database provisioning.
+
+---
+
+4. UNIFY THE SCHOOL PROVISIONING LIFECYCLE
+
+This is the highest-priority remediation.
+
+The existing repository has separate registration and feature-provisioning pathways.
+
+Unify them into one authoritative lifecycle without introducing a new orchestration authority.
+
+The normal registration endpoint:
+
+"POST /api/v1/schools/provision"
+
+must initiate the authoritative provisioning process.
+
+The required execution sequence is:
+
+1. Validate registration.
+2. Validate administrator identity.
+3. Validate application selection.
+4. Validate commercial eligibility.
+5. Resolve the approved feature configuration.
+6. Execute CFIPRE readiness assessment.
+7. Obtain required PIAM approvals.
+8. Create the authoritative provisioning request.
+9. Persist the tenant registration and provisioning intent.
+10. Initiate FeatureProvisioningOrchestrator.
+11. Delegate infrastructure operations to CS-IIME.
+12. Provision the approved tenant database.
+13. Execute database migrations.
+14. Provision tenant storage.
+15. Establish SIRAT identity foundations.
+16. Establish SIL foundations.
+17. Provision approved features.
+18. Deploy the selected application.
+19. Configure domain and TLS.
+20. Verify application health.
+21. Prepare administrator invitation.
+22. Verify invitation delivery.
+23. Complete final security and isolation checks.
+24. Mark the school operational only after all mandatory commissioning checks pass.
+
+The lifecycle must support asynchronous execution.
+
+Do not hold an HTTP request open while waiting for long-running infrastructure operations.
+
+The API should return an authoritative provisioning operation identifier and its current status.
+
+Provide secure status retrieval and governed retry functionality.
+
+Important orchestrator requirement
+
+Inspect the latest CFIPRE integration in commit:
+
+"a0408f4d3bd2b431d8f0307faee72f9a7339ff48"
+
+The existing "orchestratorHook" must not silently swallow execution failures.
+
+Remove unsafe exception handling that allows a provisioning workflow to continue as though orchestration succeeded when the handoff failed.
+
+A failed orchestration handoff must produce an explicit, auditable failure or recoverable pending state.
+
+Do not duplicate provisioning operations.
+
+---
+
+5. IMPLEMENT PRODUCTION-SAFE PROVISIONING STATE MANAGEMENT
+
+Establish a durable provisioning state machine.
+
+Use the existing persistence architecture and extend it only where necessary.
+
+Recommended lifecycle:
+
+- "registration_received"
+- "registration_validated"
+- "commercial_authorization_pending"
+- "commercial_authorized"
+- "readiness_assessment"
+- "approval_pending"
+- "approved"
+- "provisioning_queued"
+- "tenant_created"
+- "database_provisioning"
+- "database_ready"
+- "storage_provisioning"
+- "storage_ready"
+- "identity_provisioning"
+- "identity_ready"
+- "feature_provisioning"
+- "features_ready"
+- "application_deploying"
+- "application_deployed"
+- "domain_configuration_pending"
+- "runtime_verification"
+- "administrator_invitation_pending"
+- "administrator_invited"
+- "commissioning"
+- "operational"
+- "failed"
+- "recovery_pending"
+- "suspended"
+- "cancelled"
+
+Use the existing naming conventions where equivalent states already exist.
+
+Do not create unnecessary duplicate state systems.
+
+Mandatory requirements
+
+- Every operation must have a unique identifier.
+- Every operation must be associated with the correct tenant.
+- Every step must have a durable execution record.
+- Every step must have timestamps.
+- Every retry must be traceable.
+- Every external operation must be idempotent.
+- Every irreversible action must have appropriate authorization.
+- Failed operations must preserve completed work.
+- Recovery must resume from the last verified checkpoint.
+- Concurrent retries must not create duplicate infrastructure.
+- State transitions must be validated.
+- Tenant identity must remain immutable.
+
+Use transactional outbox patterns where required to ensure database commits and asynchronous execution cannot silently diverge.
+
+---
+
+6. CONNECT DATABASE AND STORAGE PROVISIONING TO CS-IIME
+
+The existing "tenantDatabaseProvisioner.ts" must become an actively integrated execution component.
+
+Do not replace it unnecessarily.
+
+Ensure that CS-IIME receives approved, authenticated and sufficiently constrained provisioning requests.
+
+Implement or complete:
+
+Database provisioning
+
+- Correct architecture selection.
+- Database allocation.
+- Database creation.
+- Credential generation.
+- Secret storage.
+- Migration execution.
+- Migration verification.
+- Connection verification.
+- RLS verification.
+- Tenant isolation verification.
+
+Storage provisioning
+
+- Tenant-specific storage allocation.
+- Tenant-bound access policies.
+- Encryption.
+- Secure object access.
+- Storage quota configuration where applicable.
+- Storage health checks.
+- Cross-tenant access rejection.
+
+All operations must be recorded in the provisioning audit trail.
+
+A database or storage resource must not be considered ready merely because its creation API returned successfully.
+
+Independent verification is mandatory.
+
+---
+
+7. IMPLEMENT APPLICATION DEPLOYMENT AND RUNTIME COMMISSIONING
+
+This is another critical blocker.
+
+The current provisioning implementation can create deployment records requiring manual action.
+
+Complete the integration so that approved school applications can be deployed through the authoritative Cloud Build pipeline.
+
+Requirements
+
+1. Identify the approved application template.
+2. Resolve the immutable application image.
+3. Verify the image provenance.
+4. Resolve the correct tenant configuration.
+5. Deploy using the approved Cloud Build execution path.
+6. Apply the correct runtime service identity.
+7. Inject secrets through authorised secret-management mechanisms.
+8. Configure required environment variables.
+9. Configure the appropriate network access.
+10. Configure tenant-specific application routing.
+11. Verify deployment completion.
+12. Verify the application health endpoint.
+13. Verify database connectivity.
+14. Verify authentication.
+15. Verify required feature availability.
+16. Record the deployed image digest and revision.
+17. Record all commissioning evidence.
+
+Do not use mutable image tags as the final deployment identity.
+
+Use immutable image digests.
+
+Do not create new Cloud Run services for every school if the approved deployment architecture uses a shared multi-tenant runtime.
+
+Conversely, do not deploy a standalone school into a shared runtime where its approved architecture requires an isolated application instance.
+
+Respect the approved deployment topology.
+
+Cloud Build
+
+Use the established canonical triggers and service identities.
+
+Do not invent new competing triggers if existing canonical triggers can be reused.
+
+Routine application deployments must not require unnecessary human approval.
+
+Privileged infrastructure operations must retain the required PIAM and human approval controls.
+
+---
+
+8. FIX COMMERCIAL AUTHORIZATION AND PAYMENT VERIFICATION
+
+Inspect:
+
+- "server/schoolProvisioning.ts"
+- "server/db/schoolProvisioningRepository.ts"
+- "server.ts"
+- Existing commercial catalog and Price Book services.
+- Existing payment and billing integrations.
+
+Resolve the commercial authorization gaps.
+
+Mandatory requirements
+
+A school must not become operational solely because:
+
+- A registration form was submitted.
+- A manual commercial reference was supplied.
+- A draft Price Book exists.
+- A commercial agreement record was created.
+
+Implement authoritative checks for:
+
+1. Published Price Book.
+2. Approved commercial plan.
+3. Valid product and feature entitlements.
+4. Agreed amount and currency.
+5. Applicable payment conditions.
+6. Required payment confirmation.
+7. Authorised credit or deferred-payment arrangements.
+8. Commercial approval.
+9. Contractual restrictions.
+
+Payment confirmation must come from a trusted backend integration.
+
+Never trust payment status supplied by the browser.
+
+If payment is not required immediately because an approved credit or deferred-payment arrangement applies, record the actual authorisation evidence.
+
+A missing payment integration must result in an explicit pending state, not an assumed successful payment.
+
+Remove or secure the "manual-approval-required" pathway so that it cannot bypass commercial authorization.
+
+Ensure that draft prices are never exposed as authoritative customer pricing.
+
+---
+
+9. COMPLETE SIRAT AND ADMINISTRATOR ONBOARDING
+
+Preserve the existing SIRAT authentication foundation.
+
+Complete its integration into production commissioning.
+
+Verify:
+
+- Administrator identity.
+- Tenant association.
+- Organisation association.
+- School association.
+- Correct administrative role.
+- Invitation expiration.
+- One-time activation.
+- Secure password hashing.
+- Invitation token hashing.
+- Token revocation.
+- Replay prevention.
+- Account activation.
+- Login.
+- Session creation.
+- Tenant-bound authorization.
+
+Email delivery
+
+Complete the existing invitation outbox integration.
+
+Use the approved email delivery service.
+
+Implement:
+
+- Delivery confirmation.
+- Retry handling.
+- Failure recording.
+- Duplicate prevention.
+- Delivery status monitoring.
+
+Do not mark an administrator as invited merely because an email was queued.
+
+Distinguish:
+
+"queued"
+
+"sent"
+
+"delivered"
+
+"bounced"
+
+"failed"
+
+The school must not be declared fully commissioned if its mandatory administrator onboarding requirement remains unsatisfied.
+
+---
+
+10. FIX APPLICATION TEMPLATE READINESS
+
+Inspect:
+
+"src/data/applicationInstanceConfiguration.ts"
+
+"server/db/readiness.ts"
+
+Resolve the inconsistency between the published "school-standard" template and the legacy "SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE".
+
+The readiness evaluator must examine the actual mandatory templates used by the provisioning lifecycle.
+
+Implement validation of:
+
+- Template existence.
+- Published status.
+- Provisionable status.
+- Version.
+- Mandatory features.
+- Configuration compatibility.
+- Authentication dependencies.
+- Application deployment compatibility.
+
+Do not require an obsolete draft template when the authoritative production template is already available.
+
+Ensure that readiness results are based on the actual application template selected for the school.
+
+---
+
+11. TENANT SECURITY AND ISOLATION
+
+Conduct a comprehensive security review of the complete provisioning workflow.
+
+Verify:
+
+- Tenant identifiers cannot be arbitrarily substituted.
+- School administrators cannot provision other tenants.
+- Cross-tenant database reads are rejected.
+- Cross-tenant database writes are rejected.
+- Cross-tenant storage access is rejected.
+- Database credentials are tenant-bound.
+- Runtime identities have least privilege.
+- Secrets are accessible only through SCME-authorised operations.
+- School instances cannot access SCME master keys.
+- Tenant administrators cannot access platform administration functions.
+- PIAM approval cannot be forged or replayed.
+- Provisioning operations cannot be modified by unauthorised users.
+- Audit records cannot be silently altered.
+
+Preserve forced RLS and the existing PostgreSQL security architecture.
+
+Do not weaken existing security controls to make integration tests pass.
+
+---
+
+12. FAILURE RECOVERY AND IDEMPOTENCY
+
+Implement end-to-end recovery testing.
+
+Simulate failure at every major provisioning stage.
+
+Examples:
+
+- Database allocation fails.
+- Migration fails.
+- Storage allocation fails.
+- Feature provisioning fails.
+- Cloud Build deployment fails.
+- Runtime health check fails.
+- DNS verification fails.
+- TLS verification fails.
+- Email delivery fails.
+- Administrator activation fails.
+
+The platform must:
+
+1. Preserve previously successful stages.
+2. Record the precise failure.
+3. Avoid duplicate resource creation.
+4. Support authorised retry.
+5. Resume from the correct checkpoint.
+6. Reverify recovered resources.
+7. Prevent premature activation.
+8. Preserve complete audit history.
+
+Do not automatically delete customer resources as a recovery shortcut.
+
+Destructive cleanup requires appropriate authorisation.
+
+---
+
+13. GITHUB ACTIONS MIGRATION AND RETIREMENT
+
+The repository currently contains GitHub Actions workflows.
+
+The target architecture requires Cloud Build to be the single authoritative execution platform.
+
+Inspect every workflow under:
+
+".github/workflows/"
+
+This includes:
+
+- "ci.yml"
+- "csiime-governed-execution.yml"
+- "deploy-curriculum-flow.yml"
+- "deploy-curriculum-scme.yml"
+- "deploy-curriculum-server.yml"
+- "deploy-unified-backend.yml"
+- "piam-human-in-the-loop.yml"
+- "provision-postgresql-databases.yml"
+
+Complete the migration of all remaining responsibilities to Cloud Build.
+
+Requirements:
+
+1. Identify every remaining responsibility.
+2. Map it to an existing or appropriately consolidated Cloud Build trigger.
+3. Preserve validation coverage.
+4. Preserve security controls.
+5. Preserve PIAM approvals.
+6. Preserve auditability.
+7. Preserve migration validation.
+8. Preserve production deployment gates.
+9. Preserve rollback and recovery capabilities.
+10. Verify that Cloud Build can independently perform the migrated responsibilities.
+
+GitHub must remain the source repository.
+
+However, GitHub Actions must no longer compete with Cloud Build.
+
+After verifying that Cloud Build has assumed every required responsibility, retire the GitHub Actions workflows.
+
+Remove obsolete workflow files from the repository as part of the completed migration.
+
+Do not leave workflows disabled but operationally ambiguous.
+
+Do not retire GitHub Actions before Cloud Build has demonstrably assumed their responsibilities.
+
+Do not create a deployment or validation gap during the transition.
+
+---
+
+14. MANDATORY AUTOMATED ACCEPTANCE TESTS
+
+Create or extend automated tests for the complete provisioning lifecycle.
+
+Use isolated test infrastructure.
+
+Do not use real customer data.
+
+Do not create real production schools.
+
+A. Registration
+
+- Valid school registration.
+- Invalid registration.
+- Duplicate registration.
+- Invalid administrator identity.
+- Invalid application template.
+
+B. Commercial authorization
+
+- Published Price Book.
+- Draft Price Book.
+- Invalid commercial reference.
+- Missing payment evidence.
+- Confirmed payment.
+- Approved deferred payment.
+- Unauthorized manual approval.
+
+C. Database
+
+- Shared database allocation.
+- Dedicated database allocation.
+- Customer-owned project allocation.
+- Database creation failure.
+- Migration failure.
+- Migration checksum mismatch.
+- Connection failure.
+- RLS verification.
+- Cross-tenant access rejection.
+
+D. Orchestration
+
+- Successful CFIPRE assessment.
+- Failed CFIPRE assessment.
+- Successful PIAM approval.
+- Rejected PIAM approval.
+- Successful FeatureProvisioningOrchestrator execution.
+- Failed orchestration handoff.
+- Duplicate orchestration prevention.
+- Retry and recovery.
+
+E. Application deployment
+
+- Successful Cloud Build deployment.
+- Failed build.
+- Failed deployment.
+- Wrong image digest.
+- Wrong tenant configuration.
+- Failed health check.
+- Successful health verification.
+
+F. Storage
+
+- Successful allocation.
+- Tenant isolation.
+- Unauthorized access.
+- Storage provisioning failure.
+- Recovery.
+
+G. Authentication
+
+- Administrator invitation.
+- Invitation delivery.
+- Invitation expiration.
+- Token replay.
+- Successful activation.
+- Unauthorized activation.
+- Tenant-bound login.
+
+H. End-to-end acceptance
+
+Run the complete lifecycle:
+
+Registration → Commercial Authorization → CFIPRE → PIAM → FeatureProvisioningOrchestrator → CS-IIME → Database → Storage → SIRAT → SIL → Feature Provisioning → Cloud Build Deployment → Domain/TLS → Health Verification → Administrator Activation → Commissioning.
+
+The final expected state is:
+
+"operational"
+
+Only when all mandatory commissioning checks have passed.
+
+---
+
+15. DRY-RUN REQUIREMENTS
+
+Provide an explicit production provisioning dry-run mode.
+
+It must support a complete simulated school lifecycle without creating real customer infrastructure.
+
+The dry-run must:
+
+- Use disposable test tenants.
+- Use isolated PostgreSQL test databases.
+- Simulate infrastructure provisioning.
+- Simulate Cloud Build deployment where actual deployment is not authorised.
+- Simulate email delivery.
+- Exercise all approval gates.
+- Exercise failure and recovery paths.
+- Generate a complete provisioning execution report.
+- Record the exact stages passed and failed.
+
+Clearly distinguish:
+
+- Simulated success.
+- Real infrastructure verification.
+- Production deployment verification.
+
+Never represent a simulated deployment as an actual deployed application.
+
+Never allow dry-run mode to accidentally create production resources.
+
+---
+
+16. FIX THE CURRENT CI FAILURES FIRST
+
+The latest inspected commit:
+
+"a0408f4d3bd2b431d8f0307faee72f9a7339ff48"
+
+has four failed GitHub Actions workflow runs:
+
+- CI run 152.
+- Curriculum Flow validation run 125.
+- Curriculum Server validation run 133.
+- Unified Backend validation run 34.
+
+The main CI failure includes:
+
+- Ephemeral PostgreSQL 17 migrations, RLS and acceptance tests.
+- Type checking.
+- ESLint.
+- Unit/security tests.
+- Static migration validation.
+- Production builds.
+
+Investigate the underlying failures.
+
+Do not guess at their causes.
+
+Reproduce the failures locally or through the authoritative Cloud Build validation environment.
+
+Fix the actual root causes.
+
+Do not suppress tests, weaken assertions, skip migrations or downgrade security requirements.
+
+Once GitHub Actions migration is complete, execute the equivalent authoritative Cloud Build validation.
+
+---
+
+17. PRODUCTION READINESS GATES
+
+The implementation must not declare production readiness merely because source-code changes have been committed.
+
+Establish independently verifiable readiness gates.
+
+Gate 1 — Repository integrity
+
+- No unresolved TypeScript errors.
+- No unresolved lint errors.
+- No failed unit tests.
+- No failed security tests.
+- No migration checksum inconsistencies.
+- No unresolved build errors.
+
+Gate 2 — Database integrity
+
+- PostgreSQL integration tests pass.
+- Migration execution passes.
+- Forced RLS verified.
+- Tenant isolation verified.
+- Database architecture selection verified.
+
+Gate 3 — Provisioning integrity
+
+- One authoritative lifecycle.
+- Correct orchestration handoff.
+- Durable state transitions.
+- Idempotency verified.
+- Failure recovery verified.
+
+Gate 4 — Infrastructure integrity
+
+- CS-IIME execution verified.
+- Database provisioning verified.
+- Storage provisioning verified.
+- Cloud Build deployment verified.
+- Runtime health verification verified.
+
+Gate 5 — Identity and security
+
+- SIRAT verified.
+- Administrator onboarding verified.
+- Tenant authorization verified.
+- SCME integration respected.
+- PIAM approvals verified.
+
+Gate 6 — Commercial integrity
+
+- Published Price Book verified.
+- Payment authorization verified.
+- Deferred-payment authorization verified.
+- Feature entitlement enforcement verified.
+
+Gate 7 — Operational commissioning
+
+- Application deployment confirmed.
+- Domain and TLS confirmed where required.
+- Runtime health confirmed.
+- Administrator onboarding completed.
+- All mandatory audit evidence recorded.
+
+A gate must not pass merely because its implementation exists.
+
+It must have actual test or verification evidence.
+
+---
+
+18. DOCUMENTATION
+
+Update the authoritative technical documentation.
+
+Include:
+
+1. End-to-end school provisioning architecture.
+2. Provisioning state machine.
+3. API contracts.
+4. Commercial authorization requirements.
+5. Database architecture and allocation rules.
+6. CS-IIME execution responsibilities.
+7. FeatureProvisioningOrchestrator integration.
+8. PIAM approval requirements.
+9. Cloud Build trigger mapping.
+10. SIRAT administrator onboarding.
+11. SIL initialization.
+12. SCME integration boundaries.
+13. Failure recovery procedures.
+14. Dry-run execution instructions.
+15. Production commissioning checklist.
+16. Operational troubleshooting.
+17. Security and tenant-isolation controls.
+
+Documentation must reflect actual implemented behaviour.
+
+Do not document proposed functionality as completed functionality.
+
+---
+
+19. IMPLEMENTATION AND CHANGE CONTROL
+
+You are authorised to implement repository-level changes directly on "main".
+
+However, this authorisation does not extend to live production infrastructure changes.
+
+The following actions are prohibited without separate explicit approval:
+
+- Creating production Cloud SQL instances.
+- Creating production databases.
+- Creating or changing production secrets.
+- Changing production IAM permissions.
+- Creating production service accounts.
+- Deploying production services.
+- Changing production DNS.
+- Activating real customer schools.
+- Deleting production resources.
+- Performing destructive production migrations.
+
+You may implement the code, configuration, tests and Cloud Build definitions needed to support these operations.
+
+Use mock infrastructure, disposable test resources and read-only production inspection as appropriate.
+
+Preserve existing migrations and their checksums.
+
+Do not modify migrations 001–087 casually or rewrite historical migrations.
+
+Use new forward-only migrations where schema changes are required.
+
+Do not overwrite unrelated user work.
+
+Do not make broad changes outside the identified provisioning and associated governance responsibilities.
+
+---
+
+20. FINAL DELIVERABLES
+
+At completion, provide a detailed implementation report containing:
+
+A. Repository changes
+
+- Files modified.
+- Files created.
+- Files retired.
+- Database migrations added.
+- Cloud Build configurations changed.
+
+B. Production blockers
+
+For every previously identified blocker, state:
+
+- Original problem.
+- Implemented remediation.
+- Verification performed.
+- Final status.
+
+C. Test results
+
+Provide actual results for:
+
+- TypeScript.
+- ESLint.
+- Unit tests.
+- Security tests.
+- PostgreSQL integration tests.
+- Migration validation.
+- Tenant isolation.
+- Provisioning orchestration.
+- Database provisioning.
+- Storage provisioning.
+- Application deployment.
+- Administrator onboarding.
+- End-to-end dry-run.
+
+D. Cloud Build governance
+
+Confirm:
+
+- Cloud Build has assumed all required GitHub Actions responsibilities.
+- Canonical triggers are identified.
+- Correct service identities are used.
+- Approval requirements remain intact.
+- GitHub Actions have been retired only after successful migration.
+
+E. Production readiness
+
+Classify every requirement as:
+
+- PASS — implemented and independently verified.
+- PARTIAL — implemented but not fully verified.
+- BLOCKED — outstanding dependency.
+- NOT APPLICABLE — genuinely unnecessary for the selected architecture.
+
+Provide a final production commissioning verdict:
+
+- PRODUCTION READY.
+- CONDITIONALLY READY.
+- NOT READY.
+
+Do not claim PRODUCTION READY while any mandatory production gate remains unresolved.
+
+F. GitHub delivery
+
+Commit the completed implementation directly to "main".
+
+Provide:
+
+- Commit SHA.
+- Commit message.
+- Changed-file summary.
+- Validation results.
+- Outstanding blockers.
+
+---
+
+FINAL DIRECTIVE
+
+Complete the implementation, not merely the assessment.
+
+The desired outcome is a unified, secure, commercially governed, auditable and recoverable school provisioning system.
+
+A successful registration must lead to a genuinely operational school application, not simply a database record.
+
+Every school must receive the correct tenant identity, approved database architecture, isolated storage, application configuration, authenticated administrator access and independently verified runtime.
+
+Every operation must be attributable, auditable and recoverable.
+
+Preserve the existing architectural authorities.
+
+Do not introduce competing provisioning engines.
+
+Do not bypass governance.
+
+Do not weaken security to achieve green tests.
+
+Do not perform unauthorised live infrastructure operations.
+
+The final acceptance criterion is a fully passing end-to-end school provisioning dry-run, supported by actual automated test evidence and an explicit production-readiness assessment.

@@ -24,8 +24,10 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import * as dnsPromises from 'node:dns/promises';
-import * as tls from 'node:tls';
+import {
+  getConfiguredApprovedIngressIps,
+  TrustedDomainVerificationService
+} from '../domains/domainVerificationService';
 import type {
   CsIimeCapacitySnapshot,
   CsIimeCostAttributionRecord,
@@ -129,150 +131,101 @@ export interface DomainDnsTlsVerifier {
 }
 
 /**
- * Real Node.js DNS (`node:dns/promises`) and TLS (`node:tls`) verifier.
- * Performs live DNS resolution (CNAME/A/AAAA) + live TLS handshake with
- * certificate trust validation (`rejectUnauthorized: true`), hostname/SAN
- * verification (`tls.checkServerIdentity`), and expiry check.
+ * Real Node.js DNS (`node:dns/promises`) and TLS (`node:tls`) verifier backed by
+ * the unified `TrustedDomainVerificationService`.
+ *
+ * Security invariants enforced:
+ *  - SSRF & DNS-rebinding protection (blocks private/loopback/link-local/metadata IPs)
+ *  - Strict CNAME destination matching against authorized targets
+ *  - Strict A/AAAA matching against explicitly approved ingress IPs (never accepts
+ *    bare existence of an A or AAAA record as sufficient!)
+ *  - Independent TLS handshake with trust chain, hostname/SAN, and expiry verification
+ *  - Tamper-evident SHA-256 `evidenceHash`
  */
 export class NodeDnsTlsVerifier implements DomainDnsTlsVerifier {
-  public readonly verifierId = 'node-dns-tls-verifier-v1';
+  public readonly verifierId = 'node-dns-tls-verifier-v2-unified';
+  private readonly verifier: TrustedDomainVerificationService;
 
   constructor(
     private readonly options: {
       timeoutMs?: number;
       expectedIngressTarget?: string;
+      approvedIngressIps?: readonly string[];
+      verificationService?: TrustedDomainVerificationService;
     } = {}
-  ) {}
+  ) {
+    const timeoutMs = Math.min(10_000, Math.max(1_000, this.options.timeoutMs ?? 5_000));
+    this.verifier =
+      options.verificationService ??
+      new TrustedDomainVerificationService({
+        verifierId: this.verifierId,
+        timeoutMs
+      });
+  }
 
   async verify(route: CsIimeTenantWorkloadRoute): Promise<CsIimeRouteVerificationEvidence> {
-    const verifiedAt = new Date().toISOString();
     const hostname = route.hostname.trim().toLowerCase();
     const expectedTarget =
       this.options.expectedIngressTarget?.trim().toLowerCase() ||
       extractTargetHost(route.targetServiceUrl);
-    const timeoutMs = Math.min(10_000, Math.max(1_000, this.options.timeoutMs ?? 5_000));
 
-    // 1. Live DNS verification
-    const dnsRecordsObserved: string[] = [];
-    let dnsVerified = false;
-    let dnsFailureReason: string | null = null;
-    try {
-      const [cnames, aRecords, aaaaRecords] = await Promise.all([
-        dnsPromises.resolveCname(hostname).catch(() => [] as string[]),
-        dnsPromises.resolve4(hostname).catch(() => [] as string[]),
-        dnsPromises.resolve6(hostname).catch(() => [] as string[])
-      ]);
-      for (const c of cnames) dnsRecordsObserved.push(`CNAME:${c.toLowerCase().replace(/\.$/, '')}`);
-      for (const a of aRecords) dnsRecordsObserved.push(`A:${a}`);
-      for (const aaaa of aaaaRecords) dnsRecordsObserved.push(`AAAA:${aaaa}`);
+    const expectedCnameTargets = Array.from(
+      new Set(
+        [
+          expectedTarget,
+          'ghs.googlehosted.com',
+          'curriculumflow.com.ng'
+        ]
+          .map(t => t.trim().toLowerCase().replace(/\.$/, ''))
+          .filter(Boolean)
+      )
+    );
+    const approvedIngressIps = this.options.approvedIngressIps ?? getConfiguredApprovedIngressIps();
 
-      if (dnsRecordsObserved.length === 0) {
-        dnsFailureReason = `No DNS A, AAAA, or CNAME records resolved for '${hostname}'.`;
-      } else if (route.routeType === 'custom_school_domain' && cnames.length > 0) {
-        const normalizedCnames = cnames.map(c => c.toLowerCase().replace(/\.$/, ''));
-        const matchesTarget = normalizedCnames.some(
-          c => c === expectedTarget || c.endsWith('.curriculumflow.com.ng') || c.endsWith('.ghs.googlehosted.com') || c.endsWith('.run.app')
-        );
-        if (!matchesTarget) {
-          dnsFailureReason = `CNAME targets [${normalizedCnames.join(', ')}] do not point to authorized ingress '${expectedTarget}'.`;
-        } else {
-          dnsVerified = true;
-        }
-      } else {
-        dnsVerified = true;
-      }
-    } catch (err: unknown) {
-      dnsFailureReason = err instanceof Error ? err.message : 'DNS resolution failed.';
-    }
+    const evidence = await this.verifier.verifyDomain({
+      hostname,
+      requireOwnershipTxt: false,
+      expectedCnameTargets,
+      approvedIngressIps,
+      requireHttpsHealthCheck: false
+    });
 
-    // 2. Live TLS handshake & certificate inspection
-    let tlsVerified = false;
-    let tlsIssuer: string | null = null;
-    let tlsFingerprint256: string | null = null;
-    let tlsValidTo: string | null = null;
-    let tlsSubjectAltNames: string[] = [];
-    let tlsFailureReason: string | null = null;
+    const dnsRecordsObserved: string[] = [
+      ...evidence.observedCnameRecords.map(c => `CNAME:${c}`),
+      ...evidence.observedARecords.map(a => `A:${a}`),
+      ...evidence.observedAaaaRecords.map(aaaa => `AAAA:${aaaa}`)
+    ];
 
-    if (!dnsVerified) {
-      tlsFailureReason = 'Skipped TLS verification because DNS verification failed.';
-    } else {
-      await new Promise<void>(resolve => {
-        const socket = tls.connect(
-          {
-            host: hostname,
-            port: 443,
-            servername: hostname,
-            rejectUnauthorized: true,
-            timeout: timeoutMs
-          },
-          () => {
-            try {
-              const cert = socket.getPeerCertificate(false);
-              if (!cert || !cert.valid_to) {
-                tlsFailureReason = 'Peer TLS certificate missing.';
-              } else {
-                tlsIssuer = typeof cert.issuer?.O === 'string'
-                  ? cert.issuer.O
-                  : typeof cert.issuer?.CN === 'string'
-                    ? cert.issuer.CN
-                    : null;
-                tlsFingerprint256 = cert.fingerprint256 || null;
-                const validToMs = Date.parse(cert.valid_to);
-                tlsValidTo = Number.isFinite(validToMs) ? new Date(validToMs).toISOString() : null;
-                if (typeof cert.subjectaltname === 'string') {
-                  tlsSubjectAltNames = cert.subjectaltname
-                    .split(',')
-                    .map(s => s.trim().replace(/^DNS:/i, '').toLowerCase())
-                    .filter(Boolean);
-                }
+    const dnsFailureReason = evidence.destinationVerified
+      ? null
+      : evidence.errors.find(e =>
+          e.includes('SSRF') ||
+          e.includes('forbidden') ||
+          e.includes('DNS') ||
+          e.includes('approved') ||
+          e.includes('CNAME') ||
+          e.includes('A/AAAA')
+        ) || evidence.failureCodes.join(', ') || 'DNS destination verification failed.';
 
-                const identityError = tls.checkServerIdentity(hostname, cert);
-                if (identityError) {
-                  tlsFailureReason = `TLS certificate hostname mismatch: ${identityError.message}`;
-                } else if (!Number.isFinite(validToMs) || validToMs <= Date.now()) {
-                  tlsFailureReason = `TLS certificate expired at '${cert.valid_to}'.`;
-                } else if (!socket.authorized) {
-                  tlsFailureReason = `TLS trust chain validation failed: ${socket.authorizationError || 'unauthorized'}`;
-                } else {
-                  tlsVerified = true;
-                }
-              }
-            } catch (err: unknown) {
-              tlsFailureReason = err instanceof Error ? err.message : 'TLS certificate inspection error.';
-            } finally {
-              socket.end();
-              resolve();
-            }
-          }
-        );
-
-        socket.on('timeout', () => {
-          tlsFailureReason = `TLS handshake timed out after ${timeoutMs}ms.`;
-          socket.destroy();
-          resolve();
-        });
-        socket.on('error', (err: Error) => {
-          tlsFailureReason = `TLS handshake failed: ${err.message}`;
-          resolve();
-        });
-      });
-    }
+    const tlsFailureReason = evidence.tlsVerified
+      ? null
+      : evidence.tls.error || evidence.tls.authorizationError || 'TLS certificate verification failed.';
 
     const baseEvidence = {
       verifier: this.verifierId,
-      verifiedAt,
-      hostname,
+      verifiedAt: evidence.verifiedAt,
+      hostname: evidence.hostname,
       expectedTarget,
-      dnsVerified,
+      dnsVerified: evidence.destinationVerified && evidence.ssrfBlockedIps.length === 0,
       dnsRecordsObserved,
       dnsFailureReason,
-      tlsVerified,
-      tlsSubjectAltNames,
-      tlsIssuer,
-      tlsFingerprint256,
-      tlsValidTo,
+      tlsVerified: evidence.tlsVerified,
+      tlsSubjectAltNames: [...evidence.tls.sanList],
+      tlsIssuer: evidence.tls.issuer,
+      tlsFingerprint256: evidence.tls.fingerprint256,
+      tlsValidTo: evidence.tls.validTo,
       tlsFailureReason,
-      targetHealthy: dnsVerified && tlsVerified
+      targetHealthy: evidence.destinationVerified && evidence.tlsVerified && evidence.ssrfBlockedIps.length === 0
     };
 
     return {

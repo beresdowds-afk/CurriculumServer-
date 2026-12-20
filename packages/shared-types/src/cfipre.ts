@@ -270,7 +270,12 @@ export type CfipreReadinessBlockerCode =
   | 'MISSING_API_CAPABILITY'
   | 'SECURITY_EVIDENCE_MISSING'
   | 'STORAGE_EVIDENCE_MISSING'
+  | 'MISSING_ACCEPTANCE_EVIDENCE'
   | 'STALE_ACCEPTANCE_EVIDENCE'
+  | 'FAILED_ACCEPTANCE_EVIDENCE'
+  | 'ACCEPTANCE_EVIDENCE_COMMIT_MISMATCH'
+  | 'ACCEPTANCE_EVIDENCE_CHECKSUM_INVALID'
+  | 'UNTRUSTED_ACCEPTANCE_EVIDENCE_SOURCE'
   | 'UNAVAILABLE_SHARED_SERVICE'
   | 'DEFERRED_CAPABILITY_REQUESTED'
   | 'CHILD_CAPABILITY_UNSUPPORTED'
@@ -280,6 +285,86 @@ export type CfipreReadinessBlockerCode =
   | 'SIL_TENANT_MISMATCH'
   | 'SIL_ENTITLEMENT_INVALID'
   | 'SIL_AI_GATEWAY_UNAVAILABLE';
+
+/**
+ * Authoritative 9-state shared-service operational readiness taxonomy.
+ * Never exposes secret values; static manifest flags cannot override live probe results.
+ */
+export type CfipreSharedServiceOperationalState =
+  | 'not_implemented'
+  | 'planned_deferred'
+  | 'implemented'
+  | 'internally_operational'
+  | 'provider_credentials_configured'
+  | 'connectivity_verified'
+  | 'production_operational'
+  | 'degraded'
+  | 'unavailable';
+
+export type CfipreEvidenceClass =
+  | 'static_validation'
+  | 'unit_test'
+  | 'integration_test'
+  | 'security_isolation_test'
+  | 'database_migration_verification'
+  | 'external_provider_verification'
+  | 'e2e_acceptance_test';
+
+export type CfipreAcceptanceEvidenceSource =
+  | 'cloud_build_ci'
+  | 'verified_ci_runner'
+  | 'local_unverified'
+  | 'manual_untrusted';
+
+export interface CfipreCiAcceptanceEvidenceRecord {
+  readonly evidenceId: string;
+  readonly featureId: string;
+  readonly suiteId?: string;
+  readonly testName: string;
+  readonly commitSha: string;
+  readonly environment: 'ci' | 'staging' | 'production' | 'local';
+  readonly executedAt: string;
+  readonly result: 'passed' | 'failed' | 'skipped' | 'error';
+  readonly passedCount: number;
+  readonly failedCount: number;
+  readonly skippedCount: number;
+  readonly checksum: string;
+  readonly source: CfipreAcceptanceEvidenceSource;
+  readonly validityPeriodMs: number;
+  readonly evidenceClass: CfipreEvidenceClass;
+}
+
+export interface CfipreApiCapabilityVerificationItem {
+  readonly featureId: string;
+  readonly subCapabilityId?: CampusLogisticsCapabilityId;
+  readonly declaredPrefix: string;
+  readonly matchedCapabilityIds: readonly string[];
+  readonly matchedMethods: readonly string[];
+  readonly authProtected: boolean;
+  readonly rbacProtected: boolean;
+  readonly tenantScoped: boolean;
+  readonly mountedInRouter: boolean | null;
+  readonly verified: boolean;
+  readonly detail: string;
+}
+
+export interface CfipreFeatureReadinessDimensions {
+  readonly featureId: CfipreCanonicalId;
+  readonly codeImplemented: boolean;
+  readonly internallyOperational: boolean;
+  readonly testVerified: boolean;
+  readonly providerVerified: boolean;
+  readonly productionReady: boolean;
+  readonly acceptanceEvidenceStatus:
+    | 'verified_ci'
+    | 'missing'
+    | 'stale'
+    | 'failed'
+    | 'commit_mismatch'
+    | 'checksum_invalid'
+    | 'untrusted_source'
+    | 'not_required_legacy_mode';
+}
 
 export interface CfipreReadinessBlocker {
   readonly blockerId: string;
@@ -344,6 +429,9 @@ export interface CfipreChildCapabilityReadiness {
 export interface CfipreReadinessAssessment {
   readonly assessmentId: string;
   readonly evaluatedAt: string;
+  readonly executionMode?: 'dry_run' | 'persistent_assessment';
+  readonly sideEffects?: boolean;
+  readonly commitSha?: string | null;
   readonly status: CfipreReadinessStatus;
   readonly provisionable: boolean;
   readonly composition: CfipreCompositionResult;
@@ -361,8 +449,22 @@ export interface CfipreReadinessAssessment {
   readonly sharedServiceStatuses: ReadonlyArray<{
     readonly serviceId: CanonicalCentralServiceId;
     readonly status: 'available' | 'degraded' | 'unavailable' | 'planned_deferred';
+    readonly operationalState?: CfipreSharedServiceOperationalState;
+    readonly providerCredentialsConfigured?: boolean;
+    readonly connectivityVerified?: boolean;
+    readonly secretExposurePrevented?: true;
+    readonly probeSummary?: string;
     readonly requiredBy: readonly string[];
   }>;
+  readonly featureDimensions?: readonly CfipreFeatureReadinessDimensions[];
+  readonly apiCapabilityResults?: readonly CfipreApiCapabilityVerificationItem[];
+  readonly migrationPlanSummary?: {
+    readonly baselineMigrations: readonly number[];
+    readonly featureSpecificMigrations: readonly number[];
+    readonly orderedMigrations: readonly number[];
+    readonly missingOnDisk: readonly number[];
+  };
+  readonly warnings?: readonly string[];
   /** Mandatory CFIPRE School Intelligence Layer (SIL) readiness assessment. */
   readonly silReadiness?: SilReadinessAssessment;
 }

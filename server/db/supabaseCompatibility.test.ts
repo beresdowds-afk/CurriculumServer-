@@ -416,7 +416,7 @@ test('CS-TAME accepts provider-neutral CSTAME_DB_MAX_CONNECTIONS & CSTAME_DB_RES
   assert.equal(oversubscribed.valid, false);
 });
 
-test('Cloud Run manifests target Supabase PostgreSQL without Cloud SQL attachments and frontend never exposes DB/service-role secrets', () => {
+test('Cloud Run manifests enforce authoritative DB allocation (unified-backend -> Supabase PG17, curriculum-scme -> dedicated Cloud SQL PG17) and frontend never exposes DB/service-role secrets', () => {
   const unifiedManifest = readFileSync(
     path.join(process.cwd(), 'deploy', 'cloud-run', 'unified-backend-service.yaml'),
     'utf8'
@@ -426,19 +426,31 @@ test('Cloud Run manifests target Supabase PostgreSQL without Cloud SQL attachmen
     'utf8'
   );
 
-  for (const [name, content] of [
-    ['unified-backend-service.yaml', unifiedManifest],
-    ['curriculum-scme-service.yaml', scmeManifest]
-  ]) {
-    assert.equal(
-      content.includes('run.googleapis.com/cloudsql-instances'),
-      false,
-      `${name} must not attach Cloud SQL instances in Supabase production mode`
-    );
-    assert.match(content, /name:\s*DATABASE_PROVIDER\s*\n\s*value:\s*"supabase_postgres"/);
-    assert.match(content, /name:\s*DATABASE_POOL_MODE\s*\n\s*value:\s*"supavisor_transaction"/);
-    assert.match(content, /name:\s*PGSSLMODE\s*\n\s*value:\s*"verify-full"/);
-  }
+  // Central shared platform (`unified-backend`): MUST remain on Supabase PostgreSQL 17 with zero Cloud SQL attachment
+  assert.equal(
+    unifiedManifest.includes('run.googleapis.com/cloudsql-instances'),
+    false,
+    'unified-backend-service.yaml must not attach Cloud SQL instances in Supabase production mode'
+  );
+  assert.match(unifiedManifest, /name:\s*DATABASE_PROVIDER\s*\n\s*value:\s*"supabase_postgres"/);
+  assert.match(unifiedManifest, /name:\s*DATABASE_POOL_MODE\s*\n\s*value:\s*"supavisor_transaction"/);
+  assert.match(unifiedManifest, /name:\s*PGSSLMODE\s*\n\s*value:\s*"verify-full"/);
+  assert.match(unifiedManifest, /name:\s*curriculum-postgres-runtime-url/);
+
+  // Standalone SCME (`curriculum-scme`): MUST target dedicated Cloud SQL PG17 database (`curriculum_scme`) with ZERO Supabase fallback
+  assert.equal(
+    scmeManifest.includes('run.googleapis.com/cloudsql-instances'),
+    true,
+    'curriculum-scme-service.yaml must attach the existing shared-core Cloud SQL instance'
+  );
+  assert.match(scmeManifest, /name:\s*DATABASE_PROVIDER\s*\n\s*value:\s*"cloud_sql_postgres"/);
+  assert.match(scmeManifest, /name:\s*DATABASE_POOL_MODE\s*\n\s*value:\s*"direct"/);
+  assert.match(scmeManifest, /name:\s*SCME_DATABASE_NAME\s*\n\s*value:\s*"curriculum_scme"/);
+  assert.match(scmeManifest, /name:\s*PGSSLMODE\s*\n\s*value:\s*"verify-full"/);
+  assert.match(scmeManifest, /name:\s*curriculum-scme-postgres-runtime-url/);
+  assert.equal(scmeManifest.includes('supabase_postgres'), false, 'SCME manifest must never fall back to Supabase');
+  assert.equal(scmeManifest.includes('supavisor_transaction'), false, 'SCME manifest must never use Supavisor pooling');
+  assert.equal(scmeManifest.includes('curriculum-postgres-runtime-url'), false, 'SCME manifest must never reuse central Supabase DB secret');
 
   // Scan frontend src/ (excluding src/db/) to verify zero DB URL or Supabase service-role exposure
   const srcRoot = path.join(process.cwd(), 'src');

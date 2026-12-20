@@ -27,8 +27,13 @@ spec:
         autoscaling.knative.dev/maxScale: "6"
         run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/startup-cpu-boost: "true"
-        # Central production database is Supabase PostgreSQL over TLS via Supavisor transaction pooling.
-        # Connection budget: maxScale (6) x PG_POOL_MAX (3) = 18 max connections. Zero Cloud SQL attachments.
+        # AUTHORITATIVE SCME DATABASE ALLOCATION:
+        # Dedicated PostgreSQL 17 database (`curriculum_scme`) hosted on the existing shared-core
+        # Google Cloud SQL instance (outside Supabase — ZERO Supabase fallback).
+        # Live commissioning reconciliation note: confirm exact live Cloud SQL instance identifier
+        # (`curriculum-postgres-prod` vs `curriculum-postgres-primary`) before live commissioning.
+        # Shared-core connection budget: maxScale (6) x PG_POOL_MAX (3) = 18 max connections.
+        run.googleapis.com/cloudsql-instances: "curious-subject-477114-e4:europe-west1:curriculum-postgres-prod"
     spec:
       containerConcurrency: 40
       timeoutSeconds: 120
@@ -94,9 +99,13 @@ spec:
             - name: SCME_MAX_LEASE_SECONDS
               value: "900"
             - name: DATABASE_PROVIDER
-              value: "supabase_postgres"
+              value: "cloud_sql_postgres"
             - name: DATABASE_POOL_MODE
-              value: "supavisor_transaction"
+              value: "direct"
+            - name: SCME_DATABASE_NAME
+              value: "curriculum_scme"
+            - name: CLOUD_SQL_CONNECTION_NAME
+              value: "curious-subject-477114-e4:europe-west1:curriculum-postgres-prod"
             - name: PGSSLMODE
               value: "verify-full"
             - name: PG_POOL_MAX
@@ -104,7 +113,7 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: curriculum-postgres-runtime-url
+                  name: curriculum-scme-postgres-runtime-url
                   key: latest
             - name: STORAGE_VAULT_KEYS
               valueFrom:

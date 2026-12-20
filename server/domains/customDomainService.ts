@@ -2,19 +2,40 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseClient, DatabasePool } from '../db/postgres';
 import { withTenantTransaction, type VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
+  DnsExecutionService,
+  type DesiredDnsRecord,
+  type DnsExecutionReport
+} from './dnsExecutionService';
+import {
+  DomainVerificationPolicyError,
+  getConfiguredApprovedIngressIps,
+  getConfiguredExpectedCnameTargets,
+  normalizeAndValidateHostname,
+  TrustedDomainVerificationService,
+  type TrustedDomainVerificationEvidence
+} from './domainVerificationService';
+import {
   createDefaultRegistrarAdapters,
   defaultDnsTxtResolver,
+  getRegistrarCapabilityMatrix,
   RegistrarAdapterError,
   type DnsTxtResolver,
   type DomainAvailabilityResult,
   type DomainRegistrarAdapter,
+  type RegistrarCapabilities,
   type RegistrarProviderId
 } from './registrarAdapters';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const FORBIDDEN_SUFFIXES = ['.local', '.internal', '.localhost', '.invalid', '.example'];
+const SUPPORTED_REGISTRAR_PROVIDERS: readonly RegistrarProviderId[] = [
+  'go54',
+  'go45',
+  'cloudflare',
+  'namecheap',
+  'google_cloud_domains',
+  'external_dns'
+];
 
 export class CustomDomainError extends Error {
   constructor(
@@ -72,15 +93,27 @@ export interface WhitelabelBrandingRecord {
 }
 
 export function normalizeAndValidateDomain(rawDomain: string): string {
-  const normalized = rawDomain.trim().toLowerCase().replace(/\.+$/, '');
-  if (!DOMAIN_RE.test(normalized) || FORBIDDEN_SUFFIXES.some(suffix => normalized.endsWith(suffix))) {
+  try {
+    const normalized = normalizeAndValidateHostname(rawDomain, { allowCanonicalPlatformDomain: false });
+    if (normalized.asciiHostname.endsWith('.example')) {
+      throw new CustomDomainError(
+        'INVALID_DOMAIN_NAME',
+        'Reserved .example domains cannot be registered for production bindings.',
+        400
+      );
+    }
+    return normalized.asciiHostname;
+  } catch (err) {
+    if (err instanceof CustomDomainError) throw err;
+    if (err instanceof DomainVerificationPolicyError) {
+      throw new CustomDomainError(err.code, err.message, err.httpStatus, err.details);
+    }
     throw new CustomDomainError(
       'INVALID_DOMAIN_NAME',
       'Domain must be a valid public fully-qualified domain name (e.g., portal.school.edu.ng).',
       400
     );
   }
-  return normalized;
 }
 
 function mapBinding(row: Record<string, unknown>): CustomDomainBindingRecord {
@@ -142,16 +175,34 @@ async function emitDomainAudit(
 export class CustomDomainService {
   private readonly registrarAdapters: Partial<Record<RegistrarProviderId, DomainRegistrarAdapter>>;
   private readonly dnsTxtResolver: DnsTxtResolver;
+  private readonly verificationService: TrustedDomainVerificationService;
+  private readonly dnsExecutionService: DnsExecutionService;
+  private readonly expectedCnameTargets: readonly string[];
+  private readonly approvedIngressIps: readonly string[];
 
   constructor(
     private readonly pool: DatabasePool,
     options?: {
       registrarAdapters?: Partial<Record<RegistrarProviderId, DomainRegistrarAdapter>>;
       dnsTxtResolver?: DnsTxtResolver;
+      verificationService?: TrustedDomainVerificationService;
+      dnsExecutionService?: DnsExecutionService;
+      expectedCnameTargets?: readonly string[];
+      approvedIngressIps?: readonly string[];
     }
   ) {
     this.registrarAdapters = options?.registrarAdapters ?? createDefaultRegistrarAdapters();
     this.dnsTxtResolver = options?.dnsTxtResolver ?? defaultDnsTxtResolver;
+    this.verificationService = options?.verificationService ?? new TrustedDomainVerificationService();
+    this.dnsExecutionService =
+      options?.dnsExecutionService ??
+      new DnsExecutionService(this.registrarAdapters, { verificationService: this.verificationService });
+    this.expectedCnameTargets = options?.expectedCnameTargets ?? getConfiguredExpectedCnameTargets();
+    this.approvedIngressIps = options?.approvedIngressIps ?? getConfiguredApprovedIngressIps();
+  }
+
+  getRegistrarCapabilities(): Record<RegistrarProviderId, RegistrarCapabilities> {
+    return getRegistrarCapabilityMatrix();
   }
 
   async checkDomainAvailability(
@@ -167,7 +218,7 @@ export class CustomDomainService {
       return await adapter.checkAvailability(normalized);
     } catch (err) {
       if (err instanceof RegistrarAdapterError) {
-        throw new CustomDomainError(err.code, err.message, err.httpStatus);
+        throw new CustomDomainError(err.code, err.message, err.httpStatus, err.details);
       }
       throw err;
     }
@@ -205,13 +256,16 @@ export class CustomDomainService {
     if (!UUID_RE.test(input.applicationInstanceId)) {
       throw new CustomDomainError('INVALID_INSTANCE_ID', 'Valid applicationInstanceId UUID is required.', 400);
     }
-    if (!['cloudflare', 'namecheap', 'google_cloud_domains', 'external_dns'].includes(input.registrarProvider)) {
+    if (!SUPPORTED_REGISTRAR_PROVIDERS.includes(input.registrarProvider)) {
       throw new CustomDomainError('INVALID_REGISTRAR', 'Unsupported registrar provider.', 400);
     }
     const domainName = normalizeAndValidateDomain(input.domainName);
-    const ownershipTxtName = `_curriculum-verify.${domainName}`;
+    const ownershipTxtName = `_curriculumserver-verify.${domainName}`;
     const ownershipTxtValue = `curriculum-domain-verify=${randomBytes(24).toString('hex')}`;
-    const ingressCnameTarget = process.env.CUSTOM_DOMAIN_INGRESS_TARGET?.trim() || 'ingress.curriculumserver.ng';
+    const ingressCnameTarget =
+      process.env.CUSTOM_DOMAIN_INGRESS_TARGET?.trim() ||
+      this.expectedCnameTargets[0] ||
+      'ghs.googlehosted.com';
 
     return withTenantTransaction(this.pool, principal, async client => {
       const bindingId = randomUUID();
@@ -245,7 +299,8 @@ export class CustomDomainService {
 
         await emitDomainAudit(client, principal.tenantId, bindingId, principal.userId ?? null, 'domain_registered', {
           domainName,
-          registrarProvider: input.registrarProvider
+          registrarProvider: input.registrarProvider,
+          ingressCnameTarget
         });
         return mapBinding(res.rows[0]);
       } catch (err: unknown) {
@@ -260,6 +315,91 @@ export class CustomDomainService {
         throw err;
       }
     });
+  }
+
+  /**
+   * Executes idempotent DNS provisioning against the binding's DNS provider adapter,
+   * preserving unrelated zone records, blocking conflicting records, and reporting all
+   * 5 distinct DNS states without conflating provider write with public propagation.
+   */
+  async executeDnsRecords(
+    principal: VerifiedTenantPrincipal,
+    bindingId: string,
+    options?: { correlationId?: string; verifyPublicPropagation?: boolean }
+  ): Promise<DnsExecutionReport> {
+    if (!UUID_RE.test(bindingId)) {
+      throw new CustomDomainError('INVALID_BINDING_ID', 'Valid bindingId UUID is required.', 400);
+    }
+    const binding = await withTenantTransaction(this.pool, principal, async client => {
+      const res = await client.query(
+        `SELECT * FROM production.custom_domain_bindings WHERE tenant_id = $1 AND id = $2`,
+        [principal.tenantId, bindingId]
+      );
+      return res.rows[0] ? mapBinding(res.rows[0]) : null;
+    });
+    if (!binding) {
+      throw new CustomDomainError('DOMAIN_BINDING_NOT_FOUND', 'Domain binding not found for this tenant.', 404);
+    }
+    if (binding.bindingStatus === 'released') {
+      throw new CustomDomainError('DOMAIN_RELEASED', 'Cannot execute DNS provisioning on a released domain.', 409);
+    }
+
+    const ingressCnameTarget =
+      process.env.CUSTOM_DOMAIN_INGRESS_TARGET?.trim() ||
+      this.expectedCnameTargets[0] ||
+      'ghs.googlehosted.com';
+
+    const desiredRecords: DesiredDnsRecord[] = [
+      {
+        hostName: binding.ownershipTxtName,
+        recordType: 'TXT',
+        recordValue: binding.ownershipTxtValue,
+        ttlSeconds: 300,
+        purpose: 'ownership_txt'
+      },
+      {
+        hostName: binding.domainName,
+        recordType: 'CNAME',
+        recordValue: ingressCnameTarget,
+        ttlSeconds: 300,
+        purpose: 'ingress_routing'
+      }
+    ];
+
+    const report = await this.dnsExecutionService.executeDnsProvisioning({
+      domainName: binding.domainName,
+      provider: binding.registrarProvider,
+      desiredRecords,
+      expectedCnameTargets: this.expectedCnameTargets,
+      approvedIngressIps: this.approvedIngressIps,
+      ownershipTxtName: binding.ownershipTxtName,
+      ownershipTxtValue: binding.ownershipTxtValue,
+      correlationId: options?.correlationId,
+      verifyPublicPropagation: options?.verifyPublicPropagation
+    });
+
+    await withTenantTransaction(this.pool, principal, async client => {
+      await emitDomainAudit(client, principal.tenantId, bindingId, principal.userId ?? null, 'dns_execution_attempted', {
+        executionId: report.executionId,
+        provider: report.provider,
+        desiredState: report.desiredState,
+        providerExecutionState: report.providerExecutionState,
+        publicDnsObservedState: report.publicDnsObservedState,
+        ownershipVerificationState: report.ownershipVerificationState,
+        destinationVerificationState: report.destinationVerificationState,
+        conflictsCount: report.conflicts.length,
+        executedOperations: report.executedOperations.map(op => ({
+          recordType: op.recordType,
+          hostName: op.hostName,
+          action: op.action,
+          operationId: op.operationId,
+          confirmedInZoneReadback: op.confirmedInZoneReadback
+        })),
+        errorCode: report.errorCode
+      });
+    });
+
+    return report;
   }
 
   async verifyDnsOwnership(
@@ -336,53 +476,116 @@ export class CustomDomainService {
     });
   }
 
+  /**
+   * SECURITY REMEDIATION A:
+   * Caller-asserted TLS activation (`tlsStatus = 'active'` supplied by API clients) is
+   * unconditionally FORBIDDEN. Only the trusted backend `verifyTlsIndependently()` path
+   * may transition a domain binding to `tls_status = 'active'`.
+   */
   async recordTlsVerification(
     principal: VerifiedTenantPrincipal,
     bindingId: string,
     input: {
-      tlsStatus: 'provisioning' | 'active' | 'failed';
-      certificateIssuer: string;
+      tlsStatus?: string;
+      certificateIssuer?: string;
       tlsExpiresAt?: string;
     }
-  ): Promise<CustomDomainBindingRecord> {
+  ): Promise<never> {
+    if (UUID_RE.test(bindingId)) {
+      await withTenantTransaction(this.pool, principal, async client => {
+        await emitDomainAudit(
+          client,
+          principal.tenantId,
+          bindingId,
+          principal.userId ?? null,
+          'caller_asserted_tls_rejected',
+          {
+            attemptedTlsStatus: input.tlsStatus ?? null,
+            attemptedIssuer: input.certificateIssuer ?? null,
+            reason: 'Caller-asserted TLS evidence is forbidden; independent backend verification is mandatory.'
+          }
+        );
+      }).catch(() => {});
+    }
+    throw new CustomDomainError(
+      'CALLER_ASSERTED_TLS_FORBIDDEN',
+      'Caller-supplied TLS verification status cannot activate a domain. Invoke trusted backend verification (verifyTlsIndependently / POST /domains/:bindingId/verify-tls without client assertions).',
+      403
+    );
+  }
+
+  /**
+   * Authoritative Trusted Backend Verification (DNS ownership + DNS destination +
+   * SSRF guard + live TLS certificate inspection + optional HTTPS health probe).
+   * Persists tamper-evident audit evidence and transitions `tls_status` ONLY when
+   * independent backend checks pass.
+   */
+  async verifyTlsIndependently(
+    principal: VerifiedTenantPrincipal,
+    bindingId: string,
+    options?: {
+      correlationId?: string;
+      requireHttpsHealthCheck?: boolean;
+      expectedAppIdentity?: string;
+      now?: Date;
+    }
+  ): Promise<{
+    binding: CustomDomainBindingRecord;
+    evidence: TrustedDomainVerificationEvidence;
+  }> {
     if (!UUID_RE.test(bindingId)) {
       throw new CustomDomainError('INVALID_BINDING_ID', 'Valid bindingId UUID is required.', 400);
     }
-    if (!['provisioning', 'active', 'failed'].includes(input.tlsStatus) || !input.certificateIssuer.trim()) {
-      throw new CustomDomainError('INVALID_TLS_EVIDENCE', 'Valid tlsStatus and certificateIssuer are required.', 400);
-    }
 
-    let expiresIso: string | null = null;
-    if (input.tlsStatus === 'active') {
-      const parsedExp = input.tlsExpiresAt ? Date.parse(input.tlsExpiresAt) : NaN;
-      if (!Number.isFinite(parsedExp) || parsedExp <= Date.now()) {
-        throw new CustomDomainError('INVALID_TLS_EXPIRY', 'Active TLS certificate requires a future tlsExpiresAt timestamp.', 400);
-      }
-      expiresIso = new Date(parsedExp).toISOString();
-    }
-
-    return withTenantTransaction(this.pool, principal, async client => {
-      const currentRes = await client.query(
-        `SELECT * FROM production.custom_domain_bindings WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    const binding = await withTenantTransaction(this.pool, principal, async client => {
+      const res = await client.query(
+        `SELECT * FROM production.custom_domain_bindings WHERE tenant_id = $1 AND id = $2`,
         [principal.tenantId, bindingId]
       );
-      const current = currentRes.rows[0];
-      if (!current) {
-        throw new CustomDomainError('DOMAIN_BINDING_NOT_FOUND', 'Domain binding not found for this tenant.', 404);
-      }
-      if (input.tlsStatus === 'active' && (!current.ownership_verified || !current.dns_propagated)) {
-        throw new CustomDomainError(
-          'DNS_OWNERSHIP_REQUIRED_BEFORE_TLS',
-          'DNS TXT ownership must be verified before TLS can be marked active.',
-          409
-        );
-      }
+      return res.rows[0] ? mapBinding(res.rows[0]) : null;
+    });
 
-      const nextBindingStatus = input.tlsStatus === 'failed'
-        ? 'failed'
-        : current.binding_status === 'verified_active'
+    if (!binding) {
+      throw new CustomDomainError('DOMAIN_BINDING_NOT_FOUND', 'Domain binding not found for this tenant.', 404);
+    }
+    if (binding.bindingStatus === 'released') {
+      throw new CustomDomainError('DOMAIN_RELEASED', 'Released domain bindings cannot be verified.', 409);
+    }
+    if (!binding.ownershipVerified || !binding.dnsPropagated) {
+      throw new CustomDomainError(
+        'DNS_OWNERSHIP_REQUIRED_BEFORE_TLS',
+        'DNS TXT ownership must be verified before TLS can be verified and marked active.',
+        409
+      );
+    }
+
+    const evidence = await this.verificationService.verifyDomain({
+      hostname: binding.domainName,
+      expectedOwnershipTxtName: binding.ownershipTxtName,
+      expectedOwnershipTxtValue: binding.ownershipTxtValue,
+      requireOwnershipTxt: true,
+      expectedCnameTargets: this.expectedCnameTargets,
+      approvedIngressIps: this.approvedIngressIps,
+      requireHttpsHealthCheck: options?.requireHttpsHealthCheck ?? false,
+      expectedAppIdentity: options?.expectedAppIdentity,
+      correlationId: options?.correlationId,
+      now: options?.now
+    });
+
+    return withTenantTransaction(this.pool, principal, async client => {
+      const nextTlsStatus: CustomDomainBindingRecord['tlsStatus'] = evidence.eligibleForActivation
+        ? 'active'
+        : evidence.tls.revoked
+          ? 'revoked'
+          : evidence.tls.expired
+            ? 'expired'
+            : 'failed';
+
+      const nextBindingStatus: CustomDomainBindingRecord['bindingStatus'] = evidence.eligibleForActivation
+        ? binding.bindingStatus === 'verified_active'
           ? 'verified_active'
-          : 'tls_provisioning';
+          : 'tls_provisioning'
+        : 'failed';
 
       const updated = await client.query(
         `UPDATE production.custom_domain_bindings
@@ -393,15 +596,46 @@ export class CustomDomainService {
              updated_at = now()
          WHERE tenant_id = $1 AND id = $2
          RETURNING *`,
-        [principal.tenantId, bindingId, input.tlsStatus, expiresIso, nextBindingStatus]
+        [principal.tenantId, bindingId, nextTlsStatus, evidence.tls.validTo, nextBindingStatus]
       );
 
-      await emitDomainAudit(client, principal.tenantId, bindingId, principal.userId ?? null, 'tls_status_recorded', {
-        tlsStatus: input.tlsStatus,
-        certificateIssuer: input.certificateIssuer.trim(),
-        tlsExpiresAt: expiresIso
-      });
-      return mapBinding(updated.rows[0]);
+      await emitDomainAudit(
+        client,
+        principal.tenantId,
+        bindingId,
+        principal.userId ?? null,
+        evidence.eligibleForActivation ? 'trusted_backend_tls_verified' : 'trusted_backend_tls_verification_failed',
+        {
+          verificationId: evidence.verificationId,
+          correlationId: evidence.correlationId,
+          verifierId: evidence.verifierId,
+          evidenceHash: evidence.evidenceHash,
+          ownershipVerified: evidence.ownershipVerified,
+          destinationVerified: evidence.destinationVerified,
+          destinationMatchKind: evidence.destinationMatchKind,
+          ssrfBlockedIps: evidence.ssrfBlockedIps,
+          tlsVerified: evidence.tlsVerified,
+          tlsIssuer: evidence.tls.issuer,
+          tlsFingerprint256: evidence.tls.fingerprint256,
+          tlsValidTo: evidence.tls.validTo,
+          httpsHealthVerified: evidence.httpsHealthVerified,
+          failureCodes: evidence.failureCodes
+        }
+      );
+
+      const mapped = mapBinding(updated.rows[0]);
+      if (!evidence.eligibleForActivation) {
+        throw new CustomDomainError(
+          evidence.ssrfBlockedIps.length > 0
+            ? 'SSRF_FORBIDDEN_IP_DETECTED'
+            : evidence.failureCodes[0] || 'TLS_VERIFICATION_FAILED',
+          `Independent backend verification failed for '${binding.domainName}': ${evidence.errors.join(' ')}`,
+          evidence.ssrfBlockedIps.length > 0 ? 403 : 422,
+          { evidence }
+        );
+      }
+
+      return { binding: mapped, evidence };
     });
   }
 
@@ -422,15 +656,18 @@ export class CustomDomainService {
       if (!row) {
         throw new CustomDomainError('DOMAIN_BINDING_NOT_FOUND', 'Domain binding not found for this tenant.', 404);
       }
-      if (!row.ownership_verified || !row.dns_propagated || row.tls_status !== 'active') {
+      const tlsExpiresMs = row.tls_expires_at ? Date.parse(String(row.tls_expires_at)) : NaN;
+      const tlsNotExpired = !row.tls_expires_at || (Number.isFinite(tlsExpiresMs) && tlsExpiresMs > Date.now());
+      if (!row.ownership_verified || !row.dns_propagated || row.tls_status !== 'active' || !tlsNotExpired) {
         throw new CustomDomainError(
           'DOMAIN_ACTIVATION_PRECONDITION_FAILED',
-          'Domain cannot be activated until DNS ownership, propagation, and active HTTPS TLS certificate are all verified.',
+          'Domain cannot be activated until DNS ownership, propagation, and a valid non-expired HTTPS TLS certificate are independently verified.',
           409,
           {
             ownershipVerified: Boolean(row.ownership_verified),
             dnsPropagated: Boolean(row.dns_propagated),
-            tlsStatus: row.tls_status
+            tlsStatus: row.tls_status,
+            tlsNotExpired
           }
         );
       }
@@ -480,7 +717,8 @@ export class CustomDomainService {
         throw new CustomDomainError('DOMAIN_BINDING_NOT_FOUND', 'Domain binding not found or already released.', 404);
       }
       await emitDomainAudit(client, principal.tenantId, bindingId, principal.userId ?? null, `domain_${targetStatus}`, {
-        reason: reason.trim()
+        reason: reason.trim(),
+        actorUserId: principal.userId ?? null
       });
       return mapBinding(updated.rows[0]);
     });

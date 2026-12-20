@@ -158,7 +158,7 @@ function createMockDomainPool(): DatabasePool {
   } as unknown as DatabasePool;
 }
 
-test('registrar adapters fail closed when API credentials are unconfigured', async () => {
+test('registrar adapters fail closed when API credentials are unconfigured and Go45 reports PROVIDER_API_UNVERIFIED', async () => {
   const cf = new CloudflareRegistrarAdapter({});
   await assert.rejects(() => cf.checkAvailability('portal.apex.edu.ng'), (e: unknown) => e instanceof RegistrarAdapterError && e.code === 'REGISTRAR_NOT_CONFIGURED');
 
@@ -169,11 +169,41 @@ test('registrar adapters fail closed when API credentials are unconfigured', asy
   await assert.rejects(() => gcp.checkAvailability('portal.apex.edu.ng'), (e: unknown) => e instanceof RegistrarAdapterError && e.code === 'REGISTRAR_NOT_CONFIGURED');
 });
 
-test('CustomDomainService enforces DNS TXT ownership, HTTPS TLS before activation, anti-hijack global uniqueness, and white-label branding', async () => {
+test('CustomDomainService enforces DNS TXT ownership, rejects caller-asserted TLS, requires trusted backend TLS verification, anti-hijack global uniqueness, and white-label branding', async () => {
+  const { TrustedDomainVerificationService } = await import('./domainVerificationService');
   const pool = createMockDomainPool();
   const txtMap = new Map<string, string[]>();
+  const verifier = new TrustedDomainVerificationService({
+    probes: {
+      resolveTxt: async host => txtMap.get(host) ?? [],
+      resolveCname: async () => ['ghs.googlehosted.com'],
+      resolve4: async () => ['34.117.59.81'],
+      resolve6: async () => [],
+      probeTls: async ({ hostname }) => ({
+        connected: true,
+        authorized: true,
+        authorizationError: null,
+        hostnameMatchesCert: true,
+        protocol: 'TLSv1.3',
+        issuer: 'Google Trust Services',
+        subject: hostname,
+        sanList: [hostname],
+        fingerprint256: 'AA:BB:CC:DD:EE',
+        validFrom: new Date(Date.now() - 86_400_000).toISOString(),
+        validTo: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+        expired: false,
+        notYetValid: false,
+        daysRemaining: 90,
+        revoked: false,
+        revocationChecked: true,
+        error: null
+      })
+    }
+  });
   const service = new CustomDomainService(pool, {
-    dnsTxtResolver: async host => txtMap.get(host) ?? []
+    dnsTxtResolver: async host => txtMap.get(host) ?? [],
+    verificationService: verifier,
+    expectedCnameTargets: ['ghs.googlehosted.com']
   });
 
   const tenantA = makePrincipal();
@@ -223,13 +253,21 @@ test('CustomDomainService enforces DNS TXT ownership, HTTPS TLS before activatio
     (e: unknown) => e instanceof CustomDomainError && e.code === 'DOMAIN_ACTIVATION_PRECONDITION_FAILED'
   );
 
-  // 7. Record active TLS certificate and activate domain
-  const tlsVerified = await service.recordTlsVerification(tenantA, binding.id, {
-    tlsStatus: 'active',
-    certificateIssuer: 'Google Trust Services',
-    tlsExpiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString()
-  });
-  assert.equal(tlsVerified.tlsStatus, 'active');
+  // 7a. SECURITY: Caller-asserted TLS activation MUST be rejected (403)
+  await assert.rejects(
+    () => service.recordTlsVerification(tenantA, binding.id, {
+      tlsStatus: 'active',
+      certificateIssuer: 'Fake Self-Asserted CA',
+      tlsExpiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString()
+    }),
+    (e: unknown) => e instanceof CustomDomainError && e.code === 'CALLER_ASSERTED_TLS_FORBIDDEN' && e.httpStatus === 403
+  );
+
+  // 7b. Independent trusted backend verification activates TLS with tamper-evident evidenceHash
+  const tlsResult = await service.verifyTlsIndependently(tenantA, binding.id);
+  assert.equal(tlsResult.binding.tlsStatus, 'active');
+  assert.equal(tlsResult.evidence.tlsVerified, true);
+  assert.match(tlsResult.evidence.evidenceHash, /^[0-9a-f]{64}$/);
 
   const active = await service.activateDomainBinding(tenantA, binding.id);
   assert.equal(active.bindingStatus, 'verified_active');

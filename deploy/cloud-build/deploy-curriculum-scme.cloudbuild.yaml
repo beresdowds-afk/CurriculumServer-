@@ -42,6 +42,8 @@ substitutions:
   _EXECUTE_DEPLOY: 'false'
   _ALLOW_NON_MAIN_DRY_RUN: 'false'
   _APPROVAL_REF: CLOUD_BUILD_NATIVE_APPROVAL
+  _SCME_COMMISSIONING_APPROVED: 'false'
+  _SCME_COMMISSIONING_APPROVAL_REF: UNSET
   _COMMIT_SHA_OVERRIDE: ''
 
 options:
@@ -138,6 +140,8 @@ steps:
       - 'CB_TRIGGER_CONTEXT=$_TRIGGER_CONTEXT'
       - 'CB_EXECUTE_DEPLOY=$_EXECUTE_DEPLOY'
       - 'CB_ALLOW_NON_MAIN_DRY_RUN=$_ALLOW_NON_MAIN_DRY_RUN'
+      - 'SCME_COMMISSIONING_APPROVED=$_SCME_COMMISSIONING_APPROVED'
+      - 'SCME_COMMISSIONING_APPROVAL_REF=$_SCME_COMMISSIONING_APPROVAL_REF'
     script: |
       #!/usr/bin/env bash
       set -euo pipefail
@@ -150,8 +154,9 @@ steps:
       test -f package-lock.json
       npm ci
 
-      echo "==> 2.1 TypeScript governance boundary verification"
+      echo "==> 2.1 TypeScript governance boundary & sole CI/CD authority verification"
       npx tsx scripts/cloudbuild/deploymentHelpers.ts assert-deploy-boundary
+      npm run verify:cicd-authority
 
       echo "==> 2.2 TypeScript strict-null typecheck, ESLint, static migrations & shell governance"
       npm run typecheck
@@ -161,18 +166,30 @@ steps:
         --repo-root /workspace \
         --baseline scripts/governance/reviewed-script-baseline.json
 
-      echo "==> 2.3 Verify curriculum-scme Cloud Run manifest security invariants"
+      echo "==> 2.3 Verify curriculum-scme Cloud Run manifest security invariants (Dedicated Cloud SQL PG17, Zero Supabase Fallback)"
       MANIFEST="deploy/cloud-run/curriculum-scme-service.yaml"
       grep -q 'run.googleapis.com/ingress: internal' "${MANIFEST}"
       grep -q "serviceAccountName: ${CB_RUNTIME_SA}" "${MANIFEST}"
       grep -q 'DATABASE_PROVIDER' "${MANIFEST}"
-      grep -q 'supabase_postgres' "${MANIFEST}"
-      grep -q 'supavisor_transaction' "${MANIFEST}"
+      grep -q 'cloud_sql_postgres' "${MANIFEST}"
+      grep -q 'SCME_DATABASE_NAME' "${MANIFEST}"
+      grep -q 'curriculum_scme' "${MANIFEST}"
+      grep -q 'run.googleapis.com/cloudsql-instances' "${MANIFEST}"
+      grep -q 'curriculum-scme-postgres-runtime-url' "${MANIFEST}"
       grep -q 'verify-full' "${MANIFEST}"
       grep -q 'curriculum-scme-master-key' "${MANIFEST}"
-      ! grep -q 'cloudsql-instances' "${MANIFEST}"
+      ! grep -q 'supabase_postgres' "${MANIFEST}"
+      ! grep -q 'supavisor_transaction' "${MANIFEST}"
+      ! grep -q 'curriculum-postgres-runtime-url' "${MANIFEST}"
       ! grep -q 'MIGRATION_DATABASE_URL' "${MANIFEST}"
       ! grep -q 'AUDIT_SIGNING_KMS_KEY_VERSION' "${MANIFEST}"
+
+      echo "==> 2.3b Fail-Closed 15-Point SCME Commissioning Gate (blocks live deploy until all 15 points + human approval verified)"
+      if [[ "${CB_EXECUTE_DEPLOY}" == "true" ]]; then
+        npx tsx server/scme/scmeCommissioningGate.ts
+      else
+        echo "Dry-run mode (_EXECUTE_DEPLOY=false): live commissioning gate enforced exclusively prior to live deploy."
+      fi
 
       echo "==> 2.4 SCME unit, security, outbox, extraction, and pipeline governance tests"
       npx tsx --test \
@@ -318,12 +335,12 @@ steps:
       fi
       BEFORE_SECRETS="$(cat "${OUT}/before-secrets.txt")"
       for REQ_SECRET in \
-        "DATABASE_URL:curriculum-postgres-runtime-url" \
+        "DATABASE_URL:curriculum-scme-postgres-runtime-url" \
         "STORAGE_VAULT_KEYS:curriculum-scme-storage-vault-keys" \
         "STORAGE_VAULT_ACTIVE_KEY_ID:curriculum-scme-storage-vault-active-key-id" \
         "CONTROL_PLANE_SECRET:curriculum-control-plane-secret"; do
         if [[ ",${BEFORE_SECRETS}," != *",${REQ_SECRET},"* ]]; then
-          echo "ERROR: SCME_BOOTSTRAP_INCOMPLETE — live ${CB_SERVICE_NAME} is missing required Secret Manager binding '${REQ_SECRET}'. Complete approved Stage 5 secret/env bootstrap before deploying."
+          echo "ERROR: SCME_COMMISSIONING_INCOMPLETE — live ${CB_SERVICE_NAME} is missing required Secret Manager binding '${REQ_SECRET}'. Complete approved 15-point SCME commissioning before deploying."
           exit 1
         fi
       done

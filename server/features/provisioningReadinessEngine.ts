@@ -1215,3 +1215,22 @@ export async function evaluateAllCanonicalFeaturesReadiness(
   return results.filter((r): r is CanonicalFeatureRepoReadinessReport => r !== null);
 }
 
+export {
+  EIGHTEEN_READINESS_DIMENSIONS,
+  FIVE_SUITE_READINESS_STATES,
+  evaluateFiveSuiteReadiness,
+  evaluateSingleSuiteReadiness,
+  type EighteenReadinessDimensionId,
+  type EvaluateFiveSuiteReadinessInput,
+  type FiveSuiteCombinationReadinessReport,
+  type FiveSuiteReadinessState,
+  type SingleSuiteReadinessReport,
+  type SuiteDimensionEvaluation
+} from './fiveSuiteReadinessEvaluator';
+
+export {
+  evaluateCfipreReadiness as evaluateAuthoritativeF0ToF15Readiness,
+  runCfipreFeatureReadinessDryRun as evaluateAuthoritativeF0ToF15ReadinessDryRun
+} from '../cfipre/readinessAndConfigService';
+
+

@@ -44,6 +44,30 @@ import {
   ShellScriptGovernanceService
 } from '../csiime/shellScriptGovernanceService';
 import { evaluateCfipreReadiness } from '../cfipre/readinessAndConfigService';
+import type { SchoolProvisioningRequest } from '../../packages/shared-types/src/apiContracts';
+import { hashProvisioningRequest, validateSchoolProvisioningRequest } from '../schoolProvisioning';
+import { verifyCommercialAuthorization } from '../provisioning/commercialAuthorizationVerifier';
+import {
+  CommercialEntitlementError,
+  CommercialEntitlementService
+} from '../onboarding/commercialEntitlementService';
+import {
+  appendOutboxEvent,
+  createInitialSchoolProvisioningOperation,
+  createSiratInvitationRecord,
+  InMemorySchoolProvisioningLifecycleStore,
+  recordSiratInvitationDeliveryStatus,
+  transitionOperationState,
+  validateCloudBuildDeploymentEvidence,
+  validateDatabaseProvisioningEvidence,
+  validateMigrationVerificationEvidence,
+  validateStorageProvisioningEvidence,
+  verifyAndConsumeSiratInvitation,
+  type SchoolProvisioningExecutionAdapters,
+  type SchoolProvisioningLifecycleState,
+  type SchoolProvisioningLifecycleStore,
+  type SchoolProvisioningOperationState
+} from '../provisioning/schoolProvisioningLifecycle';
 
 export class ProvisioningOrchestrationError extends Error {
   constructor(
@@ -215,6 +239,7 @@ export interface FeatureProvisioningOrchestratorOptions {
   shellScriptGovernance?: ShellScriptGovernanceService | null;
   cfipreReadinessEvaluator?: CfipreReadinessEvaluatorFn | null;
   piamAdapter?: PiamVerificationAdapter | null;
+  lifecycleStore?: SchoolProvisioningLifecycleStore;
   defaultProjectId?: string;
   defaultRegion?: string;
   defaultExecutionIdentity?: string;
@@ -225,6 +250,7 @@ export class FeatureProvisioningOrchestrator {
   private readonly shellScriptGovernance: ShellScriptGovernanceService | null;
   private readonly cfipreReadinessEvaluator: CfipreReadinessEvaluatorFn | null;
   private readonly piamAdapter: PiamVerificationAdapter | null;
+  private readonly lifecycleStore: SchoolProvisioningLifecycleStore;
   private readonly defaultProjectId: string;
   private readonly defaultRegion: string;
   private readonly defaultExecutionIdentity: string;
@@ -238,6 +264,7 @@ export class FeatureProvisioningOrchestrator {
     this.shellScriptGovernance = options?.shellScriptGovernance ?? null;
     this.cfipreReadinessEvaluator = options?.cfipreReadinessEvaluator ?? null;
     this.piamAdapter = options?.piamAdapter ?? null;
+    this.lifecycleStore = options?.lifecycleStore ?? new InMemorySchoolProvisioningLifecycleStore();
     this.defaultProjectId = options?.defaultProjectId ?? env.GCP_PROJECT_ID ?? 'curious-subject-477114-e4';
     this.defaultRegion = options?.defaultRegion ?? env.GCP_REGION ?? 'europe-west1';
     this.defaultExecutionIdentity = options?.defaultExecutionIdentity ?? 'curriculum-infra-provisioner';
@@ -1129,6 +1156,7 @@ export class FeatureProvisioningOrchestrator {
         settlementStatus: string;
         paymentReference: string | null;
         zeroPaymentAuthorizedBy?: string | null;
+        expectedSnapshotHash?: string;
       };
       institutionalVerificationStatus: string;
       requestedFeatures: string[];
@@ -1223,7 +1251,7 @@ export class FeatureProvisioningOrchestrator {
       );
     }
 
-    // 3. Immutable Commercial Entitlement & Payment gate
+    // 3. Immutable Commercial Entitlement & Payment gate (in-memory check first, then authoritative DB verification below)
     const ent = input.commercialEntitlement;
     const validSettlement =
       ent.settlementStatus === 'verified' ||
@@ -1317,6 +1345,31 @@ export class FeatureProvisioningOrchestrator {
     }
 
     const runId = existing ? String(existing.id) : randomUUID();
+
+    // 6b. Authoritative fail-closed DB commercial entitlement verification + concurrency lock binding
+    const entitlementService = new CommercialEntitlementService(this.pool);
+    try {
+      await entitlementService.assertProvisioningEntitlementValid({
+        entitlementId: ent.id,
+        customerId: input.customerId,
+        onboardingApplicationId: input.onboardingApplicationId,
+        iiapeProfileId: input.iiapeProfile.id,
+        iiapeProfileVersion: input.iiapeProfile.version,
+        compositionHash: input.iiapeProfile.compositionHash,
+        expectedSnapshotHash: ent.expectedSnapshotHash,
+        bindProvisioningRunId: runId
+      });
+    } catch (err) {
+      if (err instanceof CommercialEntitlementError) {
+        throw new ProvisioningOrchestrationError(
+          'FORBIDDEN',
+          `${err.code}: ${err.message}`,
+          err.httpStatus
+        );
+      }
+      throw err;
+    }
+
     const checks: Record<string, boolean | string> = {
       institutionalVerification: true,
       iiapeApproved: true,
@@ -1398,6 +1451,14 @@ export class FeatureProvisioningOrchestrator {
                  updated_at = now()
              WHERE tenant_id = $1 AND id = $2`,
             [principal.tenantId, runId, lifecycleState, failureReason, JSON.stringify(checks)]
+          );
+        }
+        if (lifecycleState === 'FAILED') {
+          await client.query(
+            `UPDATE production.customer_commercial_entitlements
+             SET bound_provisioning_run_id = NULL, updated_at = now()
+             WHERE id = $1 AND bound_provisioning_run_id = $2`,
+            [input.commercialEntitlement.id, runId]
           );
         }
       });
@@ -1609,5 +1670,1357 @@ export class FeatureProvisioningOrchestrator {
         failureReason: reason
       };
     }
+  }
+
+  // ===========================================================================
+  // AUTHORITATIVE UNIFIED END-TO-END SCHOOL PROVISIONING LIFECYCLE
+  // (Extends FeatureProvisioningOrchestrator directly — ZERO competing orchestrator)
+  // ===========================================================================
+
+  async getSchoolProvisioningLifecycleState(
+    operationId: string
+  ): Promise<SchoolProvisioningOperationState | null> {
+    return this.lifecycleStore.getByOperationId(operationId);
+  }
+
+  async listSchoolProvisioningLifecycleOperations(): Promise<SchoolProvisioningOperationState[]> {
+    return this.lifecycleStore.listAll();
+  }
+
+  /**
+   * Initiates the unified durable school provisioning lifecycle:
+   * 1. Validates registration & enforces idempotency (same key + different payload -> 409 conflict).
+   * 2. Persists durable operation record with immutable tenantId.
+   * 3. Runs commercial authorization, CFIPRE readiness assessment, and PIAM approval gates.
+   * 4. Records transactional outbox handoff ('provisioning_queued').
+   * 5. In 'async' mode returns immediately (non-blocking HTTP 202); in 'sync' mode executes stages.
+   */
+  async initiateSchoolProvisioningLifecycle(input: {
+    rawPayload: unknown;
+    idempotencyKey: string;
+    initiatedBy: string;
+    executionStrategy?: 'async' | 'sync';
+    executionMode?: 'production' | 'dry_run_simulated';
+    adapters: SchoolProvisioningExecutionAdapters;
+  }): Promise<{
+    operation: SchoolProvisioningOperationState;
+    idempotentReplay: boolean;
+    rawInvitationToken?: string;
+  }> {
+    const nowFn = input.adapters.now ?? (() => new Date());
+    const idempotencyKey = input.idempotencyKey.trim();
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        'A valid Idempotency-Key between 8 and 128 characters is required.',
+        400
+      );
+    }
+
+    let validatedRequest: SchoolProvisioningRequest;
+    try {
+      validatedRequest = validateSchoolProvisioningRequest(input.rawPayload);
+    } catch (error) {
+      throw new ProvisioningOrchestrationError(
+        'VALIDATION_FAILED',
+        error instanceof Error ? error.message : 'Invalid school provisioning request.',
+        400
+      );
+    }
+
+    const requestHash = hashProvisioningRequest(validatedRequest);
+    const existing = await this.lifecycleStore.getByIdempotencyKey(idempotencyKey);
+    if (existing) {
+      if (existing.requestHash !== requestHash) {
+        throw new ProvisioningOrchestrationError(
+          'VALIDATION_FAILED',
+          'IDEMPOTENCY_CONFLICT: Idempotency key was already used for a different registration payload.',
+          409
+        );
+      }
+      return { operation: existing, idempotentReplay: true };
+    }
+
+    const op = createInitialSchoolProvisioningOperation({
+      idempotencyKey,
+      requestHash,
+      initiatedBy: input.initiatedBy,
+      executionMode: input.executionMode ?? 'production',
+      request: validatedRequest,
+      now: nowFn()
+    });
+    await this.lifecycleStore.create(op);
+
+    // Registration validated
+    transitionOperationState(
+      op,
+      'registration_validated',
+      input.initiatedBy,
+      'Registration input, architecture, template, and feature selection validated.',
+      nowFn()
+    );
+    op.lastVerifiedCheckpoint = 'registration_validated';
+    await this.lifecycleStore.save(op);
+
+    // Run pre-queue governance gates: Commercial -> CFIPRE -> PIAM -> Queued
+    const gatePassed = await this.runPreQueueGovernanceGates(op, input.rawPayload, input.adapters);
+    if (!gatePassed) {
+      return { operation: op, idempotentReplay: false };
+    }
+
+    if (input.executionStrategy === 'async') {
+      return { operation: op, idempotentReplay: false };
+    }
+
+    const execResult = await this.executeSchoolProvisioningOperation(op.operationId, input.adapters);
+    return {
+      operation: execResult.operation,
+      idempotentReplay: false,
+      rawInvitationToken: execResult.rawInvitationToken
+    };
+  }
+
+  private async runPreQueueGovernanceGates(
+    op: SchoolProvisioningOperationState,
+    rawPayload: unknown,
+    adapters: SchoolProvisioningExecutionAdapters
+  ): Promise<boolean> {
+    const nowFn = adapters.now ?? (() => new Date());
+    const actor = op.initiatedBy;
+
+    // Gate A: Commercial Authorization
+    if (!op.checkpoints.commercial?.authorized) {
+      const startedAt = nowFn().toISOString();
+      transitionOperationState(op, 'commercial_authorization_pending', actor, 'Evaluating published Price Book and payment authorization.', nowFn());
+      await this.lifecycleStore.save(op);
+
+      const commercialEval = await verifyCommercialAuthorization(
+        op.request,
+        adapters.commercial,
+        rawPayload
+      );
+      op.checkpoints.commercial = commercialEval;
+
+      if (!commercialEval.authorized) {
+        op.steps.push({
+          stepKey: 'commercial_authorization',
+          stage: 'commercial_authorization_pending',
+          status: 'failed',
+          attemptNumber: op.attemptCount + 1,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: commercialEval.code,
+          errorMessage: commercialEval.message,
+          retryable: commercialEval.status === 'commercial_authorization_pending',
+          evidence: commercialEval.evidence as unknown as Record<string, unknown>
+        });
+
+        if (commercialEval.status === 'commercial_authorization_pending') {
+          op.failure = {
+            stage: 'commercial_authorization_pending',
+            code: commercialEval.code,
+            message: commercialEval.message,
+            retryable: true,
+            occurredAt: nowFn().toISOString()
+          };
+          await this.lifecycleStore.save(op);
+          return false;
+        }
+
+        transitionOperationState(op, 'failed', actor, commercialEval.message, nowFn());
+        op.failure = {
+          stage: 'commercial_authorization_pending',
+          code: commercialEval.code,
+          message: commercialEval.message,
+          retryable: false,
+          occurredAt: nowFn().toISOString()
+        };
+        appendOutboxEvent(op, 'school.provisioning.failed', {
+          stage: 'commercial_authorization_pending',
+          code: commercialEval.code
+        }, nowFn());
+        await this.lifecycleStore.save(op);
+        return false;
+      }
+
+      op.request = {
+        ...op.request,
+        commercial: commercialEval.normalizedCommercial
+      };
+      op.steps.push({
+        stepKey: 'commercial_authorization',
+        stage: 'commercial_authorized',
+        status: 'completed',
+        attemptNumber: op.attemptCount + 1,
+        startedAt,
+        completedAt: nowFn().toISOString(),
+        errorCode: null,
+        errorMessage: null,
+        retryable: false,
+        evidence: commercialEval.evidence as unknown as Record<string, unknown>
+      });
+      transitionOperationState(op, 'commercial_authorized', actor, commercialEval.message, nowFn());
+      op.lastVerifiedCheckpoint = 'commercial_authorized';
+      op.failure = null;
+      await this.lifecycleStore.save(op);
+    }
+
+    // Gate B: CFIPRE Assessment
+    if (!op.checkpoints.cfipre?.approved) {
+      const startedAt = nowFn().toISOString();
+      transitionOperationState(op, 'cfipre_assessment_pending', actor, 'Running CFIPRE feature and readiness assessment.', nowFn());
+      await this.lifecycleStore.save(op);
+
+      const cfipre = await adapters.assessCfipre({ operation: op });
+      op.checkpoints.cfipre = cfipre;
+      if (!cfipre.assessed || !cfipre.approved) {
+        const reason = cfipre.reason || 'CFIPRE rejected provisioning eligibility.';
+        op.steps.push({
+          stepKey: 'cfipre_assessment',
+          stage: 'cfipre_assessment_pending',
+          status: 'failed',
+          attemptNumber: op.attemptCount + 1,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: 'CFIPRE_ASSESSMENT_REJECTED',
+          errorMessage: reason,
+          retryable: true,
+          evidence: cfipre as unknown as Record<string, unknown>
+        });
+        transitionOperationState(op, 'failed', actor, reason, nowFn());
+        op.failure = {
+          stage: 'cfipre_assessment_pending',
+          code: 'CFIPRE_ASSESSMENT_REJECTED',
+          message: reason,
+          retryable: true,
+          occurredAt: nowFn().toISOString()
+        };
+        appendOutboxEvent(op, 'school.provisioning.failed', {
+          stage: 'cfipre_assessment_pending',
+          code: 'CFIPRE_ASSESSMENT_REJECTED'
+        }, nowFn());
+        await this.lifecycleStore.save(op);
+        return false;
+      }
+
+      op.steps.push({
+        stepKey: 'cfipre_assessment',
+        stage: 'cfipre_approved',
+        status: 'completed',
+        attemptNumber: op.attemptCount + 1,
+        startedAt,
+        completedAt: nowFn().toISOString(),
+        errorCode: null,
+        errorMessage: null,
+        retryable: false,
+        evidence: cfipre as unknown as Record<string, unknown>
+      });
+      transitionOperationState(op, 'cfipre_approved', actor, 'CFIPRE readiness approved.', nowFn());
+      op.lastVerifiedCheckpoint = 'cfipre_approved';
+      op.failure = null;
+      await this.lifecycleStore.save(op);
+    }
+
+    // Gate C: PIAM Independent Authorization
+    if (!op.checkpoints.piam?.approved) {
+      const startedAt = nowFn().toISOString();
+      const requiresIndependentPiam =
+        op.architecture === 'dedicated_database' ||
+        op.architecture === 'dedicated_infrastructure' ||
+        Boolean(op.request.deployment?.piamApprovalId);
+      transitionOperationState(op, 'piam_approval_pending', actor, 'Verifying independent PIAM approval.', nowFn());
+      await this.lifecycleStore.save(op);
+
+      const piam = await adapters.verifyPiam({
+        operation: op,
+        piamApprovalId: op.request.deployment?.piamApprovalId ?? null
+      });
+      op.checkpoints.piam = piam;
+
+      if ((requiresIndependentPiam && (!piam.approved || !piam.approvalId || !piam.requesterApproverSeparated)) || !piam.approved) {
+        const reason =
+          piam.reason ||
+          'Independent PIAM approval (with requester/approver separation) is required before provisioning.';
+        op.steps.push({
+          stepKey: 'piam_approval',
+          stage: 'piam_approval_pending',
+          status: 'failed',
+          attemptNumber: op.attemptCount + 1,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: 'PIAM_APPROVAL_REQUIRED',
+          errorMessage: reason,
+          retryable: true,
+          evidence: piam as unknown as Record<string, unknown>
+        });
+        transitionOperationState(op, 'failed', actor, reason, nowFn());
+        op.failure = {
+          stage: 'piam_approval_pending',
+          code: 'PIAM_APPROVAL_REQUIRED',
+          message: reason,
+          retryable: true,
+          occurredAt: nowFn().toISOString()
+        };
+        appendOutboxEvent(op, 'school.provisioning.failed', {
+          stage: 'piam_approval_pending',
+          code: 'PIAM_APPROVAL_REQUIRED'
+        }, nowFn());
+        await this.lifecycleStore.save(op);
+        return false;
+      }
+
+      op.steps.push({
+        stepKey: 'piam_approval',
+        stage: 'piam_approved',
+        status: 'completed',
+        attemptNumber: op.attemptCount + 1,
+        startedAt,
+        completedAt: nowFn().toISOString(),
+        errorCode: null,
+        errorMessage: null,
+        retryable: false,
+        evidence: piam as unknown as Record<string, unknown>
+      });
+      transitionOperationState(op, 'piam_approved', actor, 'PIAM authorization verified.', nowFn());
+      op.lastVerifiedCheckpoint = 'piam_approved';
+      op.failure = null;
+      await this.lifecycleStore.save(op);
+    }
+
+    // Gate D: Queue for Asynchronous / Durable Orchestration via Transactional Outbox
+    if (op.currentState === 'piam_approved' || op.currentState === 'recovery_pending') {
+      transitionOperationState(op, 'provisioning_queued', actor, 'Queued in transactional outbox for governed execution.', nowFn());
+      op.lastVerifiedCheckpoint = 'provisioning_queued';
+      appendOutboxEvent(op, 'school.provisioning.queued', {
+        architecture: op.architecture,
+        databaseProvider: op.databaseProvider,
+        topology: op.topology,
+        executionMode: op.executionMode
+      }, nowFn());
+      await this.lifecycleStore.save(op);
+    }
+
+    return true;
+  }
+
+  /**
+   * Executes or resumes durable infrastructure, deployment, configuration, SIL, SIRAT,
+   * and administrator invitation stages from the last verified checkpoint.
+   * Protected by a concurrency lock so parallel retries cannot collide.
+   */
+  async executeSchoolProvisioningOperation(
+    operationId: string,
+    adapters: SchoolProvisioningExecutionAdapters,
+    options?: { lockOwner?: string }
+  ): Promise<{
+    operation: SchoolProvisioningOperationState;
+    rawInvitationToken?: string;
+  }> {
+    const nowFn = adapters.now ?? (() => new Date());
+    const lockOwner = options?.lockOwner ?? `worker-${randomUUID()}`;
+    const existing = await this.lifecycleStore.getByOperationId(operationId);
+    if (!existing) {
+      throw new ProvisioningOrchestrationError(
+        'NOT_FOUND',
+        `School provisioning operation '${operationId}' was not found.`,
+        404
+      );
+    }
+
+    const acquired = await this.lifecycleStore.acquireLock(operationId, lockOwner);
+    if (!acquired) {
+      throw new ProvisioningOrchestrationError(
+        'INVALID_STATE',
+        `CONCURRENT_PROVISIONING_LOCKED: Operation '${operationId}' is already executing under another worker.`,
+        409
+      );
+    }
+
+    let rawInvitationToken: string | undefined;
+    try {
+      const op = (await this.lifecycleStore.getByOperationId(operationId))!;
+      op.attemptCount += 1;
+      const attempt = op.attemptCount;
+      const actor = op.initiatedBy;
+
+      const failStage = async (
+        stage: SchoolProvisioningLifecycleState,
+        stepKey: string,
+        startedAt: string,
+        code: string,
+        message: string,
+        retryable = true
+      ): Promise<{ operation: SchoolProvisioningOperationState }> => {
+        op.steps.push({
+          stepKey,
+          stage,
+          status: 'failed',
+          attemptNumber: attempt,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: code,
+          errorMessage: message,
+          retryable,
+          evidence: {}
+        });
+        if (op.currentState !== 'failed') {
+          transitionOperationState(op, 'failed', actor, `${code}: ${message}`, nowFn());
+        }
+        op.failure = {
+          stage,
+          code,
+          message,
+          retryable,
+          occurredAt: nowFn().toISOString()
+        };
+        appendOutboxEvent(op, 'school.provisioning.failed', { stage, code, message, retryable }, nowFn());
+        await this.lifecycleStore.save(op);
+        return { operation: op };
+      };
+
+      // Mandatory fail-closed commercial authorization execution boundary guard:
+      // NEVER allocate infrastructure if commercial authorization is missing, revoked, or expired.
+      if (!op.checkpoints.commercial?.authorized) {
+        return await failStage(
+          'commercial_authorization_pending',
+          'commercial_execution_boundary_guard',
+          nowFn().toISOString(),
+          'COMMERCIAL_ENTITLEMENT_REQUIRED',
+          'Execution boundary refused provisioning: verified commercial authorization and active entitlement are mandatory.',
+          false
+        );
+      }
+
+      if (adapters.commercial.assertCommercialEntitlement) {
+        try {
+          const recheck = await adapters.commercial.assertCommercialEntitlement({
+            request: op.request,
+            paymentReference: op.checkpoints.commercial.evidence.paymentReference,
+            deferredAuthorizationId: op.checkpoints.commercial.evidence.deferredAuthorizationId
+          });
+          if (!recheck.valid) {
+            return await failStage(
+              'commercial_authorization_pending',
+              'commercial_execution_boundary_guard',
+              nowFn().toISOString(),
+              recheck.code || 'COMMERCIAL_ENTITLEMENT_INVALID',
+              recheck.reason || 'Commercial entitlement is no longer valid at provisioning execution time.',
+              false
+            );
+          }
+        } catch (err) {
+          return await failStage(
+            'commercial_authorization_pending',
+            'commercial_execution_boundary_guard',
+            nowFn().toISOString(),
+            'COMMERCIAL_ENTITLEMENT_CHECK_FAILED',
+            err instanceof Error ? err.message : 'Commercial entitlement execution check failed.',
+            true
+          );
+        }
+      }
+
+      // Mark queued outbox events dispatched on worker pick-up
+      for (const evt of op.outboxEvents) {
+        if (evt.eventType === 'school.provisioning.queued' && evt.status === 'pending') {
+          evt.status = 'dispatched';
+          evt.attempts += 1;
+          evt.dispatchedAt = nowFn().toISOString();
+        }
+      }
+
+      // Stage 1: Database Provisioning (resumes cleanly if already verified!)
+      if (!op.checkpoints.database) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'database_provisioning_in_progress', actor, 'Provisioning tenant database via CS-IIME / TenantDatabaseProvisioner.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const dbEvidence = await adapters.provisionDatabase({ operation: op });
+          const dbValidation = validateDatabaseProvisioningEvidence(
+            op.architecture,
+            op.request.deployment?.customerProjectId,
+            dbEvidence
+          );
+          if (!dbValidation.valid) {
+            return await failStage(
+              'database_provisioning_in_progress',
+              'database_provisioning',
+              startedAt,
+              'DATABASE_PROVISIONING_VALIDATION_FAILED',
+              dbValidation.errors.join(' '),
+              true
+            );
+          }
+          op.checkpoints.database = dbEvidence;
+          op.steps.push({
+            stepKey: 'database_provisioning',
+            stage: 'database_provisioned',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: dbEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'database_provisioned', actor, `Database '${dbEvidence.databaseName}' provisioned on ${dbEvidence.databaseProvider}.`, nowFn());
+          op.lastVerifiedCheckpoint = 'database_provisioned';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'database_provisioning_in_progress',
+            'database_provisioning',
+            startedAt,
+            'DATABASE_PROVISIONING_ERROR',
+            err instanceof Error ? err.message : 'Database provisioning failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'database_provisioning',
+          stage: 'database_provisioned',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { reusedDatabaseName: op.checkpoints.database.databaseName }
+        });
+      }
+
+      // Stage 2: Migrations Execution & Checksum Verification
+      if (!op.checkpoints.migrations) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'migrations_in_progress', actor, 'Executing and verifying PostgreSQL 17 migrations.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const migEvidence = await adapters.runAndVerifyMigrations({
+            operation: op,
+            database: op.checkpoints.database
+          });
+          const migValidation = validateMigrationVerificationEvidence(migEvidence);
+          if (!migValidation.valid) {
+            return await failStage(
+              'migrations_in_progress',
+              'migrations_verification',
+              startedAt,
+              'MIGRATIONS_VERIFICATION_FAILED',
+              migValidation.errors.join(' '),
+              true
+            );
+          }
+          op.checkpoints.migrations = migEvidence;
+          op.steps.push({
+            stepKey: 'migrations_verification',
+            stage: 'migrations_verified',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: migEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'migrations_verified', actor, `Verified ${migEvidence.appliedCount} migrations through v${migEvidence.highestVersion}.`, nowFn());
+          op.lastVerifiedCheckpoint = 'migrations_verified';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'migrations_in_progress',
+            'migrations_verification',
+            startedAt,
+            'MIGRATIONS_EXECUTION_ERROR',
+            err instanceof Error ? err.message : 'Migration execution failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'migrations_verification',
+          stage: 'migrations_verified',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { highestVersion: op.checkpoints.migrations.highestVersion }
+        });
+      }
+
+      // Stage 3: Storage Provisioning & Isolation Verification
+      if (!op.checkpoints.storage) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'storage_provisioning_in_progress', actor, 'Provisioning isolated tenant storage.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const storageEvidence = await adapters.provisionStorage({ operation: op });
+          const storageValidation = validateStorageProvisioningEvidence(op.tenantId, storageEvidence);
+          if (!storageValidation.valid) {
+            return await failStage(
+              'storage_provisioning_in_progress',
+              'storage_provisioning',
+              startedAt,
+              'STORAGE_PROVISIONING_VALIDATION_FAILED',
+              storageValidation.errors.join(' '),
+              true
+            );
+          }
+          op.checkpoints.storage = storageEvidence;
+          op.steps.push({
+            stepKey: 'storage_provisioning',
+            stage: 'storage_provisioned',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: storageEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'storage_provisioned', actor, `Tenant storage bucket '${storageEvidence.bucketName}' verified.`, nowFn());
+          op.lastVerifiedCheckpoint = 'storage_provisioned';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'storage_provisioning_in_progress',
+            'storage_provisioning',
+            startedAt,
+            'STORAGE_PROVISIONING_ERROR',
+            err instanceof Error ? err.message : 'Storage provisioning failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'storage_provisioning',
+          stage: 'storage_provisioned',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { bucketName: op.checkpoints.storage.bucketName }
+        });
+      }
+
+      // Stage 4: Governed Cloud Build Application Deployment & Runtime Verification
+      if (!op.checkpoints.applicationDeployment) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'application_deployment_in_progress', actor, 'Executing governed Cloud Build application deployment.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const deployEvidence = await adapters.deployApplicationViaCloudBuild({
+            operation: op,
+            database: op.checkpoints.database,
+            storage: op.checkpoints.storage
+          });
+          const deployValidation = validateCloudBuildDeploymentEvidence(
+            op.architecture,
+            op.request.templateId,
+            op.request.templateVersion,
+            op.request.enabledFeatures,
+            deployEvidence
+          );
+          if (!deployValidation.valid) {
+            return await failStage(
+              'application_deployment_in_progress',
+              'application_deployment',
+              startedAt,
+              'CLOUD_BUILD_DEPLOYMENT_VERIFICATION_FAILED',
+              deployValidation.errors.join(' '),
+              true
+            );
+          }
+          op.checkpoints.applicationDeployment = deployEvidence;
+          op.steps.push({
+            stepKey: 'application_deployment',
+            stage: 'application_deployed',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: deployEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'application_deployed', actor, `Application deployed via Cloud Build '${deployEvidence.cloudBuildId}' (${deployEvidence.serviceRevision}).`, nowFn());
+          op.lastVerifiedCheckpoint = 'application_deployed';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'application_deployment_in_progress',
+            'application_deployment',
+            startedAt,
+            'APPLICATION_DEPLOYMENT_ERROR',
+            err instanceof Error ? err.message : 'Application deployment failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'application_deployment',
+          stage: 'application_deployed',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { serviceRevision: op.checkpoints.applicationDeployment.serviceRevision }
+        });
+      }
+
+      // Stage 4b: Domain Allocation, DNS Execution, Independent DNS/TLS/HTTPS Verification & Route Registration
+      // Preserves existing database, migrations, storage, and application deployment checkpoints on failure.
+      if (adapters.provisionAndVerifyDomain && !op.checkpoints.domainProvisioning) {
+        const startedAt = nowFn().toISOString();
+        try {
+          const domainEvidence = await adapters.provisionAndVerifyDomain({
+            operation: op,
+            deployment: op.checkpoints.applicationDeployment
+          });
+          const domainVerifiedEndToEnd =
+            !domainEvidence.manualInterventionRequired &&
+            domainEvidence.dnsOwnershipVerified &&
+            domainEvidence.dnsDestinationVerified &&
+            domainEvidence.tlsVerified &&
+            domainEvidence.httpsHealthVerified &&
+            domainEvidence.routeRegistered;
+
+          if (!domainVerifiedEndToEnd) {
+            const errCode = domainEvidence.manualInterventionRequired
+              ? 'DOMAIN_MANUAL_INTERVENTION_REQUIRED'
+              : !domainEvidence.dnsOwnershipVerified || !domainEvidence.dnsDestinationVerified
+                ? 'DOMAIN_DNS_VERIFICATION_FAILED'
+                : !domainEvidence.tlsVerified
+                  ? 'DOMAIN_TLS_VERIFICATION_FAILED'
+                  : !domainEvidence.httpsHealthVerified
+                    ? 'DOMAIN_HTTPS_HEALTH_FAILED'
+                    : 'DOMAIN_ROUTE_REGISTRATION_FAILED';
+            const detail = domainEvidence.manualInterventionRequired
+              ? `Manual DNS configuration required for '${domainEvidence.hostname}': ${domainEvidence.manualInstructions.join('; ') || domainEvidence.failureCodes.join(', ')}`
+              : `Domain '${domainEvidence.hostname}' failed verification (${domainEvidence.failureCodes.join(', ') || errCode}). School runtime/data preserved for retry.`;
+            return await failStage(
+              'application_deployed',
+              'domain_provisioning_and_verification',
+              startedAt,
+              errCode,
+              detail,
+              true
+            );
+          }
+
+          op.checkpoints.domainProvisioning = domainEvidence;
+          op.steps.push({
+            stepKey: 'domain_provisioning_and_verification',
+            stage: 'application_deployed',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: domainEvidence as unknown as Record<string, unknown>
+          });
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'application_deployed',
+            'domain_provisioning_and_verification',
+            startedAt,
+            'DOMAIN_PROVISIONING_ERROR',
+            err instanceof Error ? err.message : 'Domain provisioning and verification failed.',
+            true
+          );
+        }
+      } else if (op.checkpoints.domainProvisioning) {
+        op.steps.push({
+          stepKey: 'domain_provisioning_and_verification',
+          stage: 'application_deployed',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: {
+            hostname: op.checkpoints.domainProvisioning.hostname,
+            evidenceHash: op.checkpoints.domainProvisioning.evidenceHash
+          }
+        });
+      }
+
+      // Stage 5: School Configuration & Mandatory School Intelligence Layer (SIL)
+      if (!op.checkpoints.schoolConfiguration) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'school_configuration_in_progress', actor, 'Configuring school profile, academic calendar, branding, and mandatory SIL.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const configEvidence = await adapters.configureSchoolAndSil({
+            operation: op,
+            deployment: op.checkpoints.applicationDeployment
+          });
+          if (!configEvidence.schoolProfilePersisted || !configEvidence.silProvisioned || !configEvidence.silAiGatewayBound) {
+            return await failStage(
+              'school_configuration_in_progress',
+              'school_configuration_and_sil',
+              startedAt,
+              'SCHOOL_CONFIGURATION_INCOMPLETE',
+              'School profile persistence and mandatory SIL provisioning with central AI gateway binding are required.',
+              true
+            );
+          }
+          op.checkpoints.schoolConfiguration = configEvidence;
+          op.steps.push({
+            stepKey: 'school_configuration_and_sil',
+            stage: 'school_configuration_completed',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: configEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'school_configuration_completed', actor, `School configuration and SIL '${configEvidence.silDisplayName}' completed.`, nowFn());
+          op.lastVerifiedCheckpoint = 'school_configuration_completed';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'school_configuration_in_progress',
+            'school_configuration_and_sil',
+            startedAt,
+            'SCHOOL_CONFIGURATION_ERROR',
+            err instanceof Error ? err.message : 'School configuration failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'school_configuration_and_sil',
+          stage: 'school_configuration_completed',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { silDisplayName: op.checkpoints.schoolConfiguration.silDisplayName }
+        });
+      }
+
+      // Stage 6: SIRAT Identity Foundation Initialization
+      if (!op.checkpoints.siratIdentity) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'sirat_identity_initializing', actor, 'Initializing tenant-bound SIRAT authentication and RBAC foundation.', nowFn());
+        await this.lifecycleStore.save(op);
+        try {
+          const siratEvidence = await adapters.initializeSiratIdentity({
+            operation: op,
+            deployment: op.checkpoints.applicationDeployment
+          });
+          if (!siratEvidence.tenantIdentityBoundaryInitialized || !siratEvidence.initialAdminMembershipCreated) {
+            return await failStage(
+              'sirat_identity_initializing',
+              'sirat_identity_initialization',
+              startedAt,
+              'SIRAT_INITIALIZATION_INCOMPLETE',
+              'SIRAT tenant identity boundary and initial administrator membership must be verified.',
+              true
+            );
+          }
+          op.checkpoints.siratIdentity = siratEvidence;
+          op.steps.push({
+            stepKey: 'sirat_identity_initialization',
+            stage: 'sirat_identity_ready',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: siratEvidence as unknown as Record<string, unknown>
+          });
+          transitionOperationState(op, 'sirat_identity_ready', actor, 'SIRAT tenant identity foundation ready.', nowFn());
+          op.lastVerifiedCheckpoint = 'sirat_identity_ready';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          return await failStage(
+            'sirat_identity_initializing',
+            'sirat_identity_initialization',
+            startedAt,
+            'SIRAT_INITIALIZATION_ERROR',
+            err instanceof Error ? err.message : 'SIRAT identity initialization failed.',
+            true
+          );
+        }
+      } else {
+        op.steps.push({
+          stepKey: 'sirat_identity_initialization',
+          stage: 'sirat_identity_ready',
+          status: 'skipped_from_checkpoint',
+          attemptNumber: attempt,
+          startedAt: nowFn().toISOString(),
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: { rolesSeeded: op.checkpoints.siratIdentity.tenantBoundRolesSeeded.length }
+        });
+      }
+
+      // Stage 7: Initial Administrator Invitation Outbox & Delivery Fidelity (queued/sent/delivered/bounced/failed)
+      const needsInvitationDispatch =
+        !op.checkpoints.invitation ||
+        op.checkpoints.invitation.deliveryStatus === 'queued' ||
+        op.checkpoints.invitation.deliveryStatus === 'bounced' ||
+        op.checkpoints.invitation.deliveryStatus === 'failed';
+
+      if (needsInvitationDispatch) {
+        const startedAt = nowFn().toISOString();
+        transitionOperationState(op, 'admin_invitation_pending', actor, 'Issuing one-time SIRAT administrator activation invitation.', nowFn());
+        const created = createSiratInvitationRecord({
+          tenantId: op.tenantId,
+          schoolId: op.schoolId,
+          administratorEmail: op.request.administrator.email,
+          administratorName: op.request.administrator.fullName,
+          now: nowFn()
+        });
+        rawInvitationToken = created.rawToken;
+        op.checkpoints.invitation = created.record;
+        appendOutboxEvent(op, 'school.admin.invitation_queued', {
+          invitationId: created.record.invitationId,
+          administratorEmail: created.record.administratorEmail
+        }, nowFn());
+        await this.lifecycleStore.save(op);
+
+        try {
+          const dispatch = await adapters.dispatchAdminInvitation({
+            operation: op,
+            invitation: created.record,
+            rawToken: created.rawToken
+          });
+          op.checkpoints.invitation = recordSiratInvitationDeliveryStatus(
+            op.checkpoints.invitation,
+            dispatch.deliveryStatus,
+            {
+              providerMessageId: dispatch.providerMessageId,
+              detail: dispatch.detail,
+              now: nowFn()
+            }
+          );
+
+          if (dispatch.deliveryStatus === 'bounced' || dispatch.deliveryStatus === 'failed') {
+            return await failStage(
+              'admin_invitation_pending',
+              'admin_invitation_dispatch',
+              startedAt,
+              dispatch.deliveryStatus === 'bounced' ? 'INVITATION_EMAIL_BOUNCED' : 'INVITATION_DELIVERY_FAILED',
+              dispatch.detail || `Administrator invitation delivery ended with status '${dispatch.deliveryStatus}'.`,
+              true
+            );
+          }
+
+          if (dispatch.deliveryStatus === 'queued') {
+            op.steps.push({
+              stepKey: 'admin_invitation_dispatch',
+              stage: 'admin_invitation_pending',
+              status: 'running',
+              attemptNumber: attempt,
+              startedAt,
+              completedAt: null,
+              errorCode: null,
+              errorMessage: null,
+              retryable: true,
+              evidence: { deliveryStatus: 'queued' }
+            });
+            await this.lifecycleStore.save(op);
+            return { operation: op, rawInvitationToken };
+          }
+
+          op.steps.push({
+            stepKey: 'admin_invitation_dispatch',
+            stage: 'admin_invitation_sent',
+            status: 'completed',
+            attemptNumber: attempt,
+            startedAt,
+            completedAt: nowFn().toISOString(),
+            errorCode: null,
+            errorMessage: null,
+            retryable: false,
+            evidence: {
+              invitationId: op.checkpoints.invitation.invitationId,
+              deliveryStatus: dispatch.deliveryStatus,
+              providerMessageId: dispatch.providerMessageId ?? null
+            }
+          });
+          transitionOperationState(op, 'admin_invitation_sent', actor, `Administrator invitation status: ${dispatch.deliveryStatus}. Awaiting one-time activation.`, nowFn());
+          op.lastVerifiedCheckpoint = 'admin_invitation_sent';
+          op.failure = null;
+          await this.lifecycleStore.save(op);
+        } catch (err) {
+          op.checkpoints.invitation = recordSiratInvitationDeliveryStatus(
+            op.checkpoints.invitation,
+            'failed',
+            {
+              detail: err instanceof Error ? err.message : 'Email provider dispatch failed.',
+              now: nowFn()
+            }
+          );
+          return await failStage(
+            'admin_invitation_pending',
+            'admin_invitation_dispatch',
+            startedAt,
+            'INVITATION_DISPATCH_ERROR',
+            err instanceof Error ? err.message : 'Administrator invitation delivery failed.',
+            true
+          );
+        }
+      }
+
+      // IMPORTANT INVARIANT: Never declare 'operational' until administrator activation + commissioning succeed!
+      return { operation: op, rawInvitationToken };
+    } finally {
+      await this.lifecycleStore.releaseLock(operationId, lockOwner);
+    }
+  }
+
+  /**
+   * Completes one-time SIRAT administrator activation, runs final end-to-end commissioning
+   * verification, and ONLY THEN transitions the school to 'operational'.
+   */
+  async completeAdministratorActivationAndCommission(
+    operationId: string,
+    input: {
+      rawToken: string;
+      actor?: string;
+    },
+    adapters: SchoolProvisioningExecutionAdapters
+  ): Promise<SchoolProvisioningOperationState> {
+    const nowFn = adapters.now ?? (() => new Date());
+    const lockOwner = `activate-${randomUUID()}`;
+    const existing = await this.lifecycleStore.getByOperationId(operationId);
+    if (!existing) {
+      throw new ProvisioningOrchestrationError(
+        'NOT_FOUND',
+        `School provisioning operation '${operationId}' was not found.`,
+        404
+      );
+    }
+    const acquired = await this.lifecycleStore.acquireLock(operationId, lockOwner);
+    if (!acquired) {
+      throw new ProvisioningOrchestrationError(
+        'INVALID_STATE',
+        `CONCURRENT_PROVISIONING_LOCKED: Operation '${operationId}' is currently locked.`,
+        409
+      );
+    }
+
+    try {
+      const op = (await this.lifecycleStore.getByOperationId(operationId))!;
+      const actor = input.actor ?? op.request.administrator.email;
+      const invitation = op.checkpoints.invitation;
+      if (!invitation) {
+        throw new ProvisioningOrchestrationError(
+          'INVALID_STATE',
+          'Administrator invitation has not been issued for this provisioning operation.',
+          409
+        );
+      }
+
+      const activation = verifyAndConsumeSiratInvitation(invitation, input.rawToken, nowFn());
+      op.checkpoints.invitation = activation.record;
+      await this.lifecycleStore.save(op);
+
+      if (!activation.valid) {
+        const httpStatus = activation.code === 'TOKEN_EXPIRED' || activation.code === 'TOKEN_REVOKED' ? 410 : 400;
+        throw new ProvisioningOrchestrationError(
+          'FORBIDDEN',
+          `SIRAT_ACTIVATION_REJECTED (${activation.code}): Administrator invitation could not be activated.`,
+          httpStatus,
+          { code: activation.code }
+        );
+      }
+
+      if (op.currentState === 'admin_invitation_sent') {
+        transitionOperationState(op, 'admin_activated', actor, 'Initial school administrator activated via one-time SIRAT token.', nowFn());
+        op.lastVerifiedCheckpoint = 'admin_activated';
+        await this.lifecycleStore.save(op);
+      }
+
+      const startedAt = nowFn().toISOString();
+      transitionOperationState(op, 'commissioning_verification_in_progress', actor, 'Running final end-to-end commissioning verification.', nowFn());
+      await this.lifecycleStore.save(op);
+
+      const commissioning = await adapters.verifyCommissioning({ operation: op });
+      op.checkpoints.commissioning = commissioning;
+
+      const checks = commissioning.checks;
+      const domainEvidence = op.checkpoints.domainProvisioning;
+      const domainGatePassed =
+        !domainEvidence ||
+        (!domainEvidence.manualInterventionRequired &&
+          domainEvidence.dnsOwnershipVerified &&
+          domainEvidence.dnsDestinationVerified &&
+          domainEvidence.tlsVerified &&
+          domainEvidence.httpsHealthVerified &&
+          domainEvidence.routeRegistered);
+
+      const allInvariantsPass =
+        commissioning.allChecksPassed &&
+        checks.databaseVerified &&
+        checks.migrationsVerified &&
+        checks.storageVerified &&
+        checks.applicationHealthy &&
+        checks.schoolConfigurationComplete &&
+        checks.silReady &&
+        checks.siratReady &&
+        checks.administratorActivated &&
+        checks.commercialStandingVerified &&
+        checks.scmeBoundaryIntact &&
+        domainGatePassed;
+
+      if (!allInvariantsPass) {
+        const failedChecks = Object.entries(checks)
+          .filter(([, passed]) => !passed)
+          .map(([name]) => name);
+        const message = `Commissioning verification failed checks: ${failedChecks.join(', ') || 'allChecksPassed=false'}.`;
+        op.steps.push({
+          stepKey: 'commissioning_verification',
+          stage: 'commissioning_verification_in_progress',
+          status: 'failed',
+          attemptNumber: op.attemptCount + 1,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: 'COMMISSIONING_VERIFICATION_FAILED',
+          errorMessage: message,
+          retryable: true,
+          evidence: commissioning as unknown as Record<string, unknown>
+        });
+        transitionOperationState(op, 'failed', actor, message, nowFn());
+        op.failure = {
+          stage: 'commissioning_verification_in_progress',
+          code: 'COMMISSIONING_VERIFICATION_FAILED',
+          message,
+          retryable: true,
+          occurredAt: nowFn().toISOString()
+        };
+        await this.lifecycleStore.save(op);
+        return op;
+      }
+
+      op.steps.push({
+        stepKey: 'commissioning_verification',
+        stage: 'operational',
+        status: 'completed',
+        attemptNumber: op.attemptCount + 1,
+        startedAt,
+        completedAt: nowFn().toISOString(),
+        errorCode: null,
+        errorMessage: null,
+        retryable: false,
+        evidence: commissioning as unknown as Record<string, unknown>
+      });
+      transitionOperationState(op, 'operational', actor, 'All end-to-end commissioning checks verified; school instance is operational.', nowFn());
+      op.lastVerifiedCheckpoint = 'operational';
+      op.commissionedAt = commissioning.commissionedAt;
+      op.failure = null;
+      appendOutboxEvent(op, 'school.commissioned.operational', {
+        schoolId: op.schoolId,
+        applicationInstanceId: op.applicationInstanceId,
+        commissionedAt: op.commissionedAt
+      }, nowFn());
+      await this.lifecycleStore.save(op);
+      return op;
+    } finally {
+      await this.lifecycleStore.releaseLock(operationId, lockOwner);
+    }
+  }
+
+  /**
+   * Governed failure recovery and retry:
+   * - Never deletes already-verified infrastructure checkpoints.
+   * - Preserves immutable tenantId across all retries.
+   * - Transitions failed -> recovery_pending and resumes from last verified checkpoint.
+   */
+  async retrySchoolProvisioningOperation(
+    operationId: string,
+    adapters: SchoolProvisioningExecutionAdapters,
+    options?: {
+      actor?: string;
+      updatedCommercial?: Partial<SchoolProvisioningRequest['commercial']>;
+      updatedPiamApprovalId?: string;
+    }
+  ): Promise<{
+    operation: SchoolProvisioningOperationState;
+    rawInvitationToken?: string;
+  }> {
+    const nowFn = adapters.now ?? (() => new Date());
+    const op = await this.lifecycleStore.getByOperationId(operationId);
+    if (!op) {
+      throw new ProvisioningOrchestrationError(
+        'NOT_FOUND',
+        `School provisioning operation '${operationId}' was not found.`,
+        404
+      );
+    }
+    if (op.currentState === 'operational') {
+      return { operation: op };
+    }
+    const actor = options?.actor ?? op.initiatedBy;
+
+    if (options?.updatedCommercial) {
+      op.request = {
+        ...op.request,
+        commercial: {
+          ...op.request.commercial,
+          ...options.updatedCommercial
+        }
+      };
+    }
+    if (options?.updatedPiamApprovalId) {
+      op.request = {
+        ...op.request,
+        deployment: {
+          ...op.request.deployment,
+          piamApprovalId: options.updatedPiamApprovalId
+        }
+      };
+    }
+
+    if (op.currentState === 'failed') {
+      transitionOperationState(op, 'recovery_pending', actor, 'Operator/system initiated checkpoint-preserving recovery.', nowFn());
+      appendOutboxEvent(op, 'school.provisioning.recovery_requested', {
+        lastVerifiedCheckpoint: op.lastVerifiedCheckpoint,
+        previousFailure: op.failure
+      }, nowFn());
+      await this.lifecycleStore.save(op);
+    }
+
+    // If pre-queue gates haven't completed yet (commercial, CFIPRE, PIAM), run them first.
+    const needsPreQueue =
+      !op.checkpoints.commercial?.authorized ||
+      !op.checkpoints.cfipre?.approved ||
+      !op.checkpoints.piam?.approved;
+
+    if (needsPreQueue) {
+      const gatePassed = await this.runPreQueueGovernanceGates(op, op.request, adapters);
+      if (!gatePassed) {
+        return { operation: op };
+      }
+    }
+
+    // If invitation already activated and failure occurred during commissioning, re-run commissioning only.
+    if (op.checkpoints.invitation?.activationStatus === 'activated' && op.lastVerifiedCheckpoint === 'admin_activated') {
+      const startedAt = nowFn().toISOString();
+      transitionOperationState(op, 'commissioning_verification_in_progress', actor, 'Retrying commissioning verification from verified admin_activated checkpoint.', nowFn());
+      await this.lifecycleStore.save(op);
+      const commissioning = await adapters.verifyCommissioning({ operation: op });
+      op.checkpoints.commissioning = commissioning;
+      if (commissioning.allChecksPassed && Object.values(commissioning.checks).every(Boolean)) {
+        op.steps.push({
+          stepKey: 'commissioning_verification',
+          stage: 'operational',
+          status: 'completed',
+          attemptNumber: op.attemptCount + 1,
+          startedAt,
+          completedAt: nowFn().toISOString(),
+          errorCode: null,
+          errorMessage: null,
+          retryable: false,
+          evidence: commissioning as unknown as Record<string, unknown>
+        });
+        transitionOperationState(op, 'operational', actor, 'Commissioning recovery succeeded; school is operational.', nowFn());
+        op.lastVerifiedCheckpoint = 'operational';
+        op.commissionedAt = commissioning.commissionedAt;
+        op.failure = null;
+        await this.lifecycleStore.save(op);
+        return { operation: op };
+      }
+      transitionOperationState(op, 'failed', actor, 'Commissioning verification retry failed.', nowFn());
+      await this.lifecycleStore.save(op);
+      return { operation: op };
+    }
+
+    return this.executeSchoolProvisioningOperation(operationId, adapters);
+  }
+
+  /**
+   * Revokes an existing unactivated invitation (preserving audit trail) and dispatches a fresh one-time token.
+   */
+  async revokeAndReissueAdminInvitation(
+    operationId: string,
+    adapters: SchoolProvisioningExecutionAdapters,
+    actor?: string
+  ): Promise<{ operation: SchoolProvisioningOperationState; rawInvitationToken: string }> {
+    const nowFn = adapters.now ?? (() => new Date());
+    const op = await this.lifecycleStore.getByOperationId(operationId);
+    if (!op) {
+      throw new ProvisioningOrchestrationError('NOT_FOUND', `Operation '${operationId}' not found.`, 404);
+    }
+    if (op.checkpoints.invitation) {
+      if (op.checkpoints.invitation.activationStatus === 'activated') {
+        throw new ProvisioningOrchestrationError(
+          'INVALID_STATE',
+          'Cannot revoke an administrator invitation that has already been activated.',
+          409
+        );
+      }
+      op.checkpoints.invitation = {
+        ...op.checkpoints.invitation,
+        activationStatus: 'revoked',
+        revokedAt: nowFn().toISOString()
+      };
+    }
+
+    const created = createSiratInvitationRecord({
+      tenantId: op.tenantId,
+      schoolId: op.schoolId,
+      administratorEmail: op.request.administrator.email,
+      administratorName: op.request.administrator.fullName,
+      now: nowFn()
+    });
+    if (op.currentState === 'admin_invitation_sent') {
+      transitionOperationState(op, 'admin_invitation_pending', actor ?? op.initiatedBy, 'Previous invitation revoked; issuing replacement invitation.', nowFn());
+    }
+    const dispatch = await adapters.dispatchAdminInvitation({
+      operation: op,
+      invitation: created.record,
+      rawToken: created.rawToken
+    });
+    op.checkpoints.invitation = recordSiratInvitationDeliveryStatus(created.record, dispatch.deliveryStatus, {
+      providerMessageId: dispatch.providerMessageId,
+      detail: dispatch.detail,
+      now: nowFn()
+    });
+    if (dispatch.deliveryStatus === 'sent' || dispatch.deliveryStatus === 'delivered') {
+      transitionOperationState(op, 'admin_invitation_sent', actor ?? op.initiatedBy, `Replacement invitation dispatched (${dispatch.deliveryStatus}).`, nowFn());
+    }
+    await this.lifecycleStore.save(op);
+    return { operation: op, rawInvitationToken: created.rawToken };
   }
 }

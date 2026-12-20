@@ -49,11 +49,40 @@ import {
   resolveToCanonicalIdentity
 } from './canonicalSchoolFeatureCatalog';
 import {
+  AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE,
   SUPPORTED_APPLICATION_TEMPLATES,
   buildApplicationInstanceConfiguration,
-  type ApplicationInstanceConfiguration
+  resolveAuthoritativeApplicationTemplate,
+  resolveDatabaseProviderForArchitecture,
+  type ApplicationInstanceConfiguration,
+  type DeploymentArchitecture
 } from './applicationInstanceConfiguration';
 import { INITIAL_REGISTERED_FEATURES, deriveFeatureReadiness } from './applicationRegistryData';
+
+export const PROVISIONING_COMPOSITION_VERSION = '2026.12.20-v2';
+export const CANONICAL_FEATURE_MANIFEST_VERSION = 'f0-f15-v2.0.0';
+export const SUITE_REGISTRY_VERSION = 'five-suites-v1.0.0';
+export const COMMERCIAL_CONTRACT_VERSION = 'commercial-v1';
+
+/**
+ * Pure deterministic 64-bit hex fingerprint (browser- and Node-safe, zero Node crypto dependency)
+ * so composition hashes are 100% reproducible across frontend previews and backend validation.
+ */
+function computeDeterministicCompositionHash(payload: unknown): string {
+  const serialized = JSON.stringify(payload);
+  let h1 = 0xdeadbeef ^ serialized.length;
+  let h2 = 0x41c6ce57 ^ serialized.length;
+  for (let i = 0; i < serialized.length; i += 1) {
+    const ch = serialized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const part1 = (h2 >>> 0).toString(16).padStart(8, '0');
+  const part2 = (h1 >>> 0).toString(16).padStart(8, '0');
+  return `comp_${part1}${part2}`;
+}
 
 export interface CompositionEvaluationOptions {
   /** Optional feature definition overrides (used for unit tests simulating unready or incompatible states) */
@@ -786,6 +815,51 @@ export function composeSchoolApplicationProvisioning(
     .filter(([, count]) => count > 1)
     .map(([fid]) => fid);
 
+  // 10b. Validate explicit contractually purchased suites (if supplied) so unpurchased suites cannot be activated
+  const contractuallyPurchasedSuites = request.entitledSuites
+    ? [...new Set(request.entitledSuites)]
+    : [...selectedSuites];
+  if (request.entitledSuites) {
+    const purchasedSet = new Set(request.entitledSuites);
+    const unpurchasedSuites = selectedSuites.filter(s => !purchasedSet.has(s));
+    if (unpurchasedSuites.length > 0) {
+      errors.push(
+        `Requested suite(s) [${unpurchasedSuites.join(', ')}] are not present in contractually purchased/entitled suites [${contractuallyPurchasedSuites.join(', ')}].`
+      );
+    }
+  }
+
+  // 10c. Validate authoritative application template compatibility (rejects deprecated tpl_curriculum_flow_standard@1.0.0)
+  const resolvedTemplate = resolveAuthoritativeApplicationTemplate({
+    applicationId: request.applicationId,
+    templateId: request.templateId ?? (
+      request.applicationId === 'app_curriculum_flow'
+        ? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId
+        : undefined
+    ),
+    templateVersion: request.templateVersion ?? (
+      request.applicationId === 'app_curriculum_flow'
+        ? AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion
+        : undefined
+    ),
+    requestedSuites: selectedSuites,
+    entitledSuites: request.entitledSuites
+  });
+  if (
+    request.applicationId === 'app_curriculum_flow' &&
+    !resolvedTemplate.valid
+  ) {
+    errors.push(resolvedTemplate.message);
+  }
+
+  const effectiveDeploymentArch: DeploymentArchitecture =
+    deploymentStrategy === 'dedicated_database'
+      ? 'dedicated_database'
+      : deploymentStrategy === 'dedicated_infrastructure'
+        ? 'dedicated_infrastructure'
+        : 'shared_database';
+  const resolvedDatabaseProvider = resolveDatabaseProviderForArchitecture(effectiveDeploymentArch);
+
   const uniqueErrors = [...new Set(errors)];
   const valid = uniqueErrors.length === 0;
 
@@ -797,8 +871,6 @@ export function composeSchoolApplicationProvisioning(
     if (legacyCapsSet.size === 0) {
       legacyCapsSet.add('feat_school_administration_identity');
     }
-    // Ensure legacy registry dependencies for mapped capabilities are also satisfied in the builder contract,
-    // strictly filtering to capabilities compatible with the target app and approved for production provisioning.
     const registeredById = new Map(INITIAL_REGISTERED_FEATURES.map(f => [f.featureId, f]));
     const isBuilderCompatible = (featureId: string): boolean => {
       const reg = registeredById.get(featureId);
@@ -851,11 +923,12 @@ export function composeSchoolApplicationProvisioning(
     if (appTemplate) {
       const built = buildApplicationInstanceConfiguration({
         applicationId: appDef.appId,
-        templateId: appTemplate.templateId,
-        templateVersion: appTemplate.versions[0],
+        templateId: resolvedTemplate.resolvedTemplateId ?? appTemplate.templateId,
+        templateVersion: resolvedTemplate.resolvedTemplateVersion ?? appTemplate.versions[0],
         enabledCapabilities: [...legacyCapsSet],
         centralServiceDependencies: legacyCentralServices,
-        deploymentArchitecture: deploymentStrategy === 'shared_database' ? 'shared_database' : 'shared_database'
+        // CRITICAL: Preserve requested dedicated_database / dedicated_infrastructure; never silently fall back to shared_database!
+        deploymentArchitecture: effectiveDeploymentArch
       });
       builderConfiguration = {
         ...built,
@@ -872,6 +945,44 @@ export function composeSchoolApplicationProvisioning(
     resolvedSet.has('campus_logistics')
       ? { campus_logistics: [...activeCampusLogisticsCapabilities] }
       : {};
+
+  const billableFeatures = installOrder.filter(
+    (fid): fid is Exclude<CanonicalFeatureOrFoundationId, 'school_instance_iam'> =>
+      fid !== CANONICAL_FOUNDATION_ID
+  );
+
+  const deferredOrUnavailableCapabilities = [
+    ...childCapabilityReadiness
+      .filter(c => !c.ready)
+      .map(c => ({
+        capabilityId: `campus_logistics:${c.capabilityId}`,
+        status: c.status,
+        reason: c.reasons.join(' ')
+      })),
+    ...centralServiceAssessments
+      .filter(a => a.status === 'degraded_deferred' || a.status === 'blocked_not_ready')
+      .map(a => ({
+        capabilityId: `central_service:${a.serviceId}`,
+        status: a.status,
+        reason: a.explanation
+      }))
+  ];
+
+  const sortedMigrations = [...requiredMigrations].sort((a, b) => a - b);
+  const compositionHash = computeDeterministicCompositionHash({
+    compositionVersion: PROVISIONING_COMPOSITION_VERSION,
+    applicationId: request.applicationId,
+    compositionModel: request.compositionModel,
+    selectedSuites: [...selectedSuites].sort(),
+    installOrder,
+    activeCampusLogisticsCapabilities: [...activeCampusLogisticsCapabilities].sort(),
+    deploymentStrategy,
+    provider: resolvedDatabaseProvider,
+    storageStrategy,
+    requiredMigrations: sortedMigrations,
+    templateId: resolvedTemplate.resolvedTemplateId ?? resolvedTemplate.requestedTemplateId,
+    templateVersion: resolvedTemplate.resolvedTemplateVersion ?? resolvedTemplate.requestedTemplateVersion
+  });
 
   return {
     valid,
@@ -892,8 +1003,9 @@ export function composeSchoolApplicationProvisioning(
     centralServiceAssessments,
     databaseArchitecture: {
       strategy: deploymentStrategy,
+      provider: resolvedDatabaseProvider,
       tenantIsolationMode: 'forced_rls_tenant_scoped',
-      requiredMigrations: [...requiredMigrations].sort((a, b) => a - b),
+      requiredMigrations: sortedMigrations,
       databaseTables: [...databaseTables]
     },
     storageArchitecture: {
@@ -910,6 +1022,37 @@ export function composeSchoolApplicationProvisioning(
     legacyAliasResolutions,
     migrationWarnings: [...new Set(migrationWarnings)],
     errors: uniqueErrors,
-    builderConfiguration
+    builderConfiguration,
+    compositionVersion: PROVISIONING_COMPOSITION_VERSION,
+    canonicalFeatureManifestVersion: CANONICAL_FEATURE_MANIFEST_VERSION,
+    suiteRegistryVersion: SUITE_REGISTRY_VERSION,
+    commercialContractVersion: COMMERCIAL_CONTRACT_VERSION,
+    compositionHash,
+    commerciallySelectedSuites: [...selectedSuites],
+    contractuallyPurchasedSuites,
+    billableFeatures,
+    deferredOrUnavailableCapabilities,
+    applicationTemplate: {
+      applicationId: request.applicationId,
+      templateId: resolvedTemplate.resolvedTemplateId ?? resolvedTemplate.requestedTemplateId,
+      templateVersion: resolvedTemplate.resolvedTemplateVersion ?? resolvedTemplate.requestedTemplateVersion,
+      status: resolvedTemplate.status,
+      valid: resolvedTemplate.valid
+    },
+    explanation: {
+      accepted: valid,
+      summary: valid
+        ? `Composition accepted (${installOrder.length} canonical capabilities, ${selectedSuites.length} suite(s), ${effectiveDeploymentArch} via ${resolvedDatabaseProvider}).`
+        : `Composition rejected with ${uniqueErrors.length} blocking error(s).`,
+      reasons: valid
+        ? [
+            `Mandatory Foundation F0 (${CANONICAL_FOUNDATION_ID}) included.`,
+            `Database architecture '${effectiveDeploymentArch}' pinned to '${resolvedDatabaseProvider}' without fallback.`,
+            ...(autoIncludedDeps.size > 0
+              ? [`Auto-included mandatory dependencies: [${[...autoIncludedDeps].join(', ')}].`]
+              : [])
+          ]
+        : uniqueErrors
+    }
   };
 }

@@ -35,6 +35,13 @@ import {
   getCfipre15Feature,
   resolveCfipreFeatureIdentifier
 } from './canonical15FeatureManifest';
+import {
+  resolveCanonicalMigrationClosure
+} from './canonicalMigrationRegistry';
+import type {
+  CampusLogisticsCapabilityId,
+  CanonicalFeatureOrFoundationId
+} from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 
 export const VALID_MIGRATION_STATUSES: readonly MigrationStatusValue[] = [
   'pending',
@@ -229,37 +236,44 @@ export function resolveMigrationDatabaseTarget(
 }
 
 /**
- * Builds the Feature -> Migration dependency map from the canonical 15-feature manifest.
+ * Builds the Feature -> Migration dependency map from the single authoritative
+ * Canonical Migration Dependency Registry (001–089) with transitive dependencies
+ * and zero duplication.
  */
 export function computeRequiredMigrationsForFeatures(
-  featureInputs: readonly string[]
+  featureInputs: readonly string[],
+  options?: { standaloneSchoolDatabaseOnly?: boolean }
 ): Map<number, Set<string>> {
-  const map = new Map<number, Set<string>>();
-  // Core control-plane + tenant foundation migrations are always baseline dependencies
-  for (const baseVersion of [1, 2, 3, 4, 5, 8, 10]) {
-    map.set(baseVersion, new Set(['platform_foundation']));
-  }
+  const canonicalFeatures: CanonicalFeatureOrFoundationId[] = [];
+  const childCapabilities: CampusLogisticsCapabilityId[] = [];
 
   for (const raw of featureInputs) {
     const res = resolveCfipreFeatureIdentifier(raw);
     if (!res.recognized || !res.canonicalFeatureId) continue;
     const def = getCfipre15Feature(res.canonicalFeatureId);
     if (!def) continue;
-    for (const v of def.migrationVersions) {
-      const featureSet = map.get(v) ?? new Set<string>();
-      featureSet.add(def.featureId);
-      map.set(v, featureSet);
+    if (!canonicalFeatures.includes(def.featureId)) {
+      canonicalFeatures.push(def.featureId);
     }
     if (res.childCapabilityId) {
       const sub = getCampusLogisticsSubCapability(res.childCapabilityId);
-      for (const v of sub?.migrationVersions ?? []) {
-        const subSet = map.get(v) ?? new Set<string>();
-        subSet.add(`campus_logistics:${res.childCapabilityId}`);
-        map.set(v, subSet);
+      if (sub && !childCapabilities.includes(sub.capabilityId)) {
+        childCapabilities.push(sub.capabilityId);
       }
     }
   }
 
+  const closure = resolveCanonicalMigrationClosure({
+    features: canonicalFeatures,
+    childCapabilities,
+    standaloneSchoolDatabaseOnly: options?.standaloneSchoolDatabaseOnly ?? false
+  });
+
+  const map = new Map<number, Set<string>>();
+  for (const version of closure.orderedMigrations) {
+    const owners = closure.ownersByVersion[version] ?? ['platform_foundation_baseline'];
+    map.set(version, new Set(owners));
+  }
   return map;
 }
 
@@ -394,13 +408,16 @@ export class CfipreMigrationOrchestrationService {
     approvedContractTargetIdentifier?: string | null;
     migrations?: readonly MigrationFile[];
     customDir?: string;
+    /** When true, guarantees zero in-memory mutation or persistence (strict dry-run mode). */
+    dryRunReadOnly?: boolean;
+    standaloneSchoolDatabaseOnly?: boolean;
   }): Promise<CfipreMigrationPlan> {
     const target = resolveMigrationDatabaseTarget(
       input.env ?? process.env,
       input.approvedContractTargetIdentifier
     );
     const errors: string[] = [];
-    if (!target.resolved && target.error) {
+    if (!target.resolved && target.error && !input.dryRunReadOnly) {
       errors.push(target.error);
     }
 
@@ -408,7 +425,9 @@ export class CfipreMigrationOrchestrationService {
       ? [...input.migrations]
       : await discoverMigrations(input.customDir ?? this.migrationsDirectory);
 
-    const featureMap = computeRequiredMigrationsForFeatures(input.requestedFeatures);
+    const featureMap = computeRequiredMigrationsForFeatures(input.requestedFeatures, {
+      standaloneSchoolDatabaseOnly: input.standaloneSchoolDatabaseOnly
+    });
     const rawStatuses = input.pool
       ? await this.inspectMigrationsFn(input.pool, migrations, { reportChecksumMismatch: true })
       : migrations.map(m => ({
@@ -470,7 +489,9 @@ export class CfipreMigrationOrchestrationService {
       errors
     };
 
-    this.plans.set(plan.planId, plan);
+    if (!input.dryRunReadOnly) {
+      this.plans.set(plan.planId, plan);
+    }
     return plan;
   }
 
