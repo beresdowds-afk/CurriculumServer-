@@ -5,13 +5,16 @@ import type {
   CfipreCanonicalId,
   CfipreReadinessAssessment
 } from '../../../packages/shared-types/src/cfipre';
+import {
+  CANONICAL_FOUNDATION_ID
+} from '../../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
+import {
+  CANONICAL_FEATURE_SUITES
+} from '../../../src/data/canonicalSchoolFeatureCatalog';
 import type {
   CanonicalSuiteId
 } from '../../../packages/shared-types/src/commercialBillingArchitecture';
 import type { DeploymentTargetOption } from '../../../src/types/iiapEngine';
-import {
-  CANONICAL_SUITE_INCLUDED_FEATURES
-} from '../../commercial/defaultDraftPriceBook';
 import type { CommercialPlatformEngine } from '../../commercial/commercialPlatformEngine';
 import { classifyExecutionOperation } from '../../csiime/executionPolicyEngine';
 import {
@@ -91,6 +94,11 @@ export interface CfipreAilOrchestratorSubmissionHook {
     contractHash: string;
     deploymentTarget: DeploymentTargetOption;
     selectedFeatures: readonly CfipreCanonicalId[];
+    selectedSuites?: readonly CanonicalSuiteId[];
+    optionalCapabilities?: readonly string[];
+    compositionHash?: string;
+    priceBookVersion?: string | null;
+    correlationId?: string;
     actorUserId: string;
     actorEmail?: string;
     actorRole: string;
@@ -141,13 +149,16 @@ const DEFAULT_AVAILABILITY: CfipreAilInfrastructureAvailabilitySnapshot = {
   ]
 };
 
-const SUITE_TO_CFIPRE_FEATURES: Readonly<Record<CanonicalSuiteId, readonly CfipreCanonicalId[]>> = {
-  administration: ['school_instance_iam', 'school_administration', 'student_guardian_management', 'attendance_punctuality'],
-  teaching: ['curriculum_intelligence', 'lesson_planning_delivery', 'adaptive_learning_remedial'],
-  assessment: ['question_bank_assessment', 'academic_records_reporting'],
-  accounts_billing: ['school_finance'],
-  logistics_support: ['gate_security_pickup', 'campus_logistics']
-};
+const SUITE_TO_CFIPRE_FEATURES: Readonly<Record<CanonicalSuiteId, readonly CfipreCanonicalId[]>> = Object.freeze(
+  Object.fromEntries(
+    CANONICAL_FEATURE_SUITES.map(suite => [
+      suite.suiteId,
+      suite.suiteId === 'administration'
+        ? [CANONICAL_FOUNDATION_ID, ...suite.requiredFeatureIds]
+        : [...suite.requiredFeatureIds]
+    ])
+  ) as unknown as Record<CanonicalSuiteId, readonly CfipreCanonicalId[]>
+);
 
 function stableSha256(payload: unknown): string {
   const canonicalize = (val: unknown): string => {
@@ -241,7 +252,7 @@ export class CfipreAiIntelligenceService {
         // Never leak unpublished draft prices via the public catalog discovery endpoint
         threeTermPriceNgn: publicCatalog.available ? (i.threeTermPriceNgn ?? i.amountNgn) : null,
         currency: i.currency,
-        includedFeatures: i.canonicalSuiteId ? CANONICAL_SUITE_INCLUDED_FEATURES[i.canonicalSuiteId] : []
+        includedFeatures: i.canonicalSuiteId ? SUITE_TO_CFIPRE_FEATURES[i.canonicalSuiteId] : []
       }));
 
     return {
@@ -1742,6 +1753,13 @@ export class CfipreAiIntelligenceService {
         contractHash: contract.contractHash,
         deploymentTarget: selectedOption.deploymentTarget,
         selectedFeatures: contract.selectedFeatures.map(f => f.featureId),
+        selectedSuites: session.requirements.selectedSuites.length > 0
+          ? [...session.requirements.selectedSuites]
+          : ['administration'],
+        optionalCapabilities: [...campusLogisticsCapabilities],
+        compositionHash: selectedOption.snapshotHash,
+        priceBookVersion: selectedOption.financialBreakdown.priceBookVersionCode ?? null,
+        correlationId: `corr_${session.sessionId}_${contract.contractHash.slice(0, 12)}`,
         actorUserId: caller.userId,
         actorEmail: caller.email,
         actorRole: caller.role,

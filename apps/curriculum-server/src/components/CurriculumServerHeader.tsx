@@ -60,6 +60,7 @@ export const CurriculumServerHeader: React.FC<CurriculumServerHeaderProps> = ({
       case 'version_rollout': return 'Release Engineering / Canary & Blue-Green Deployments';
       case 'pilot_validation': return 'Quality Assurance / Phase 12 Pilot Validation';
       case 'production_hardening': return 'Operations / Phase 14 Production Hardening';
+      case 'technical_glossary': return 'Reference / Technical Terms Glossary';
       default: return 'Platform Control Plane';
     }
   };

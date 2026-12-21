@@ -435,4 +435,3 @@ test('PostgresProvisioningRepository records PostgreSQL 17 metadata backed by ad
   assert.match(migration087, /production\.tenant_database_resources/);
   assert.match(migration087, /CHECK \(engine IN \('PostgreSQL 16', 'PostgreSQL 17'\)\)/);
 });
-

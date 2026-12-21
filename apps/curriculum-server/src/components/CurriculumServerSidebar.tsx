@@ -50,7 +50,8 @@ export type ServerNavTab =
   | 'export_governance'
   | 'version_rollout'
   | 'pilot_validation'
-  | 'production_hardening';
+  | 'production_hardening'
+  | 'technical_glossary';
 
 interface CurriculumServerSidebarProps {
   activeTab: ServerNavTab;
@@ -109,6 +110,7 @@ export const CurriculumServerSidebar: React.FC<CurriculumServerSidebarProps> = (
         { id: 'version_rollout' as ServerNavTab, label: 'Canary & App Releases', icon: History },
         { id: 'pilot_validation' as ServerNavTab, label: 'Phase 12 Pilot Validation', icon: Award },
         { id: 'production_hardening' as ServerNavTab, label: 'Phase 14 Hardening', icon: CheckCircle2, badge: '100%' },
+        { id: 'technical_glossary' as ServerNavTab, label: 'Glossary / Technical Reference', icon: BookOpen, badge: 'Ref' },
       ]
     }
   ];

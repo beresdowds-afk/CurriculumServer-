@@ -50,12 +50,10 @@ test('Test A: Every Curriculum Server -> Curriculum Flow public landing control 
     />
   );
 
-  // All 5 Server -> Flow landing page controls must carry the canonical Flow landing URL
+  // All Server -> Flow landing page controls must carry the canonical Flow landing URL
   const expectedControls = [
-    'Curriculum Flow ERP',
     'Explore Curriculum Flow',
-    'View Details',
-    'Experience Curriculum Flow'
+    'Curriculum Flow ERP'
   ];
 
   for (const label of expectedControls) {
@@ -69,12 +67,12 @@ test('Test A: Every Curriculum Server -> Curriculum Flow public landing control 
     );
   }
 
-  // Count all Server -> Flow controls on the page (Hero + Ecosystem + Card + Final CTA + Footer = 5)
+  // Count all Server -> Flow controls on the page (Product Suite card + Footer = 2)
   const flowDestinationMatches = serverHtml.match(/data-canonical-destination="https:\/\/curriculumflow\.com\.ng\/"/g) || [];
   assert.equal(
     flowDestinationMatches.length,
-    5,
-    `Expected all 5 Server -> Flow navigation controls to target ${CANONICAL_LANDING_URLS.FLOW}, found ${flowDestinationMatches.length}`
+    2,
+    `Expected both Server -> Flow navigation controls to target ${CANONICAL_LANDING_URLS.FLOW}, found ${flowDestinationMatches.length}`
   );
 
   // Even when LandingFooter is rendered without onExploreFlow callback, fallback must be canonical HTTPS link (not #ecosystem)
@@ -118,8 +116,6 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
 
   const expectedControls = [
     'Curriculum Server',
-    'Visit Curriculum Server Platform',
-    'Platform Information',
     'Powered by Curriculum Server'
   ];
 
@@ -134,12 +130,12 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
     );
   }
 
-  // Count all Flow -> Server controls on the page (Header + Architecture + Footer Corporate + Footer Platform Info + Footer Powered By = 5)
+  // Count all Flow -> Server controls on the page (Header + Footer Platform + Footer Powered By = 3)
   const serverDestinationMatches = flowHtml.match(/data-canonical-destination="https:\/\/curriculumserver\.com\.ng\/"/g) || [];
   assert.equal(
     serverDestinationMatches.length,
-    5,
-    `Expected all 5 Flow -> Server navigation controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
+    3,
+    `Expected all 3 Flow -> Server navigation controls to target ${CANONICAL_LANDING_URLS.SERVER}, found ${serverDestinationMatches.length}`
   );
 
   // Even when LandingFooter is rendered without onSwitchToServer callback, fallbacks must be canonical HTTPS links
@@ -152,10 +148,6 @@ test('Test B: Every Curriculum Flow -> Curriculum Server public landing control 
   assert.match(
     fallbackFooterHtml,
     /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Curriculum Server<\/a>/
-  );
-  assert.match(
-    fallbackFooterHtml,
-    /<a[^>]*href="https:\/\/curriculumserver\.com\.ng\/"[^>]*>Platform Information<\/a>/
   );
   assert.match(
     fallbackFooterHtml,

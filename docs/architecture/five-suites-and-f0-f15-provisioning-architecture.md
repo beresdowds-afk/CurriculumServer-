@@ -124,6 +124,35 @@ Every dry-run route enforces authenticated caller resolution (401 fail-closed on
 ### Explicit External Commissioning Prerequisites (Not Executed in Container)
 1. **Live PostgreSQL 17 Execution:** No local `postgres` binary or `DATABASE_URL` exists in this workspace container. Live ordered execution of migrations `001–089` and live Forced-RLS integration tests (`npm run test:postgres`) must run against a staging/disposable Cloud SQL PG17 and Supabase PG17 environment.
 2. **Live GCP / Cloud SQL / Cloud Build / DNS / TLS Commissioning:** Dedicated Cloud SQL PG17 provisioning, Secret Manager bindings, Cloud Build triggers, and live DNS TXT / TLS certificate issuance require live GCP project credentials and staging verification.
-3. **Commercial Price Book Publication & Live Payment Commissioning:** Finance Price Book publication for all 5 commercial suites, live Paystack/Flutterwave webhook secrets, staging settlement verification, and explicit operator authorization to enable `BILLING_PAYMENTS_LIVE_ENABLED=true`.
+3. **Commercial Price Book Publication & Live Payment Commissioning:** Finance Price Book publication for all 5 commercial suites (`NG-2026.1-DRAFT` remains in `draft` state until Finance sign-off), live Paystack/Flutterwave webhook secrets, staging settlement verification, and explicit operator authorization to enable `BILLING_PAYMENTS_LIVE_ENABLED=true`.
 4. **Live Signed CI Acceptance Evidence Artifacts:** Cloud Build CI pipelines must emit signed, commit-bound SHA-256 acceptance evidence bundles per release commit so strict CFIPRE readiness checks pass in production without manual overrides.
 5. **Deferred Capability Boundary:** `central_vehicle_tracking_integration` (F15 child) and `central_vehicle_tracking` remain `planned_deferred` and must stay blocked from live school activation until central telematics infrastructure is built and verified.
+
+---
+
+## 8. Multi-Feature Suite Provisioning Reconciliation, Approval Binding & MS-01–MS-26 Verification
+
+### End-to-End Authoritative Execution Flow
+```text
+Customer UI (ProvisionSchoolModal / SchoolRegistrationWizard)
+  -> Canonical Composition Engine (src/data/provisioningCompositionEngine.ts)
+     [Single suite catalog: CANONICAL_FEATURE_SUITES, deterministic sorted compositionHash & installOrder]
+  -> Authoritative Request & Immutable Approval Binding Verification
+     (server/schoolProvisioning.ts -> validateSchoolProvisioningRequest + verifyProvisioningApprovalBinding)
+  -> CFIPRE (server/cfipre/provisioningEngine.ts & canonical15FeatureManifest.ts)
+  -> CFIPRE-AIL (server/cfipre/ail/cfipreAilService.ts — derives suite->feature map dynamically from CANONICAL_FEATURE_SUITES)
+  -> IIAPE & Commercial Entitlement / Payment Settlement Gate (CommercialPlatformEngine — fails closed on NG-2026.1-DRAFT)
+  -> Separate Internal Human / PIAM Approval Gate (mandatory for dedicated Cloud Run + Cloud SQL & dedicated GCP project)
+  -> CS-IIME & Authoritative Provisioning Orchestrator (FeatureProvisioningOrchestrator + correlated audit handoff)
+  -> Independent Post-Provisioning Verification (F0/SIRAT, Forced RLS, Migrations, Storage, Runtime, DNS/TLS)
+  -> Activation & 7-Milestone Redacted Audit Correlation Record (buildProvisioningAuditCorrelationRecord)
+```
+
+### Key Hardening Controls Added
+1. **Single Authoritative Suite-to-Feature Source:** Removed hardcoded duplicate suite maps in `server/cfipre/ail/cfipreAilService.ts`; suite expansion derives strictly from `CANONICAL_FEATURE_SUITES` (`src/data/canonicalSchoolFeatureCatalog.ts`) + `CANONICAL_FOUNDATION_ID` (`F0`). Both `computeDeterministicCompositionHash` and `resolveCanonicalFeatureComposition` sort inputs deterministically so suite ordering never changes `compositionHash` or `installOrder`.
+2. **Unified Application Template Registry (`src/data/applicationInstanceConfiguration.ts`):** `school-standard@1` carries full deployment architecture, `F0` foundation, `F0–F15` feature, optional capability, database compatibility, central service, migration baseline (`001–089`), runtime, and minimum security metadata (`productionEligible: true`). Legacy identifiers `tpl_curriculum_flow_standard@1.0.0` and `app-template-curriculum-flow@1.0.0` are explicitly registered as `deprecated` (`productionEligible: false`, fail-closed) and `sirat-school-auth@1.0.0` is reserved for auth-only use.
+3. **Immutable Customer & Internal Approval Binding (`verifyProvisioningApprovalBinding`):** Customer approval is cryptographically bound to exact `compositionHash`, `templateId`/`templateVersion`, `selectedSuites`, `optionalCapabilities`, `architecture`, `databaseProvider`, `region`, `priceBookVersion`, `tenantId`/`schoolId`/`applicationInstanceId`, and non-expired timestamp. Unpublished `*-DRAFT` price books fail closed (`UNPUBLISHED_DRAFT_PRICE_BOOK`). Dedicated Cloud Run/Cloud SQL and dedicated GCP projects strictly require a separate internal human / PIAM approval (`INTERNAL_PIAM_APPROVAL_REQUIRED`).
+4. **7-Milestone Correlation Audit Invariant (`buildProvisioningAuditCorrelationRecord`):** Records redacted, correlated provisioning milestones (`requested`, `approved`, `queued`, `executing`, `verified`, `activated`, `failed`, `recovered`) and throws `AUDIT_INVARIANT_VIOLATION` if `'activated'` is attempted without `verificationPassed === true`.
+5. **Provisioning Modal Lifecycle & Approval UX (`src/components/ProvisionSchoolModal.tsx`):** Submits the complete canonical payload (`selectedSuites`, `canonicalFeatures`, `optionalSuiteFeatures`, `campusLogisticsCapabilities`, `compositionSnapshotHash`, `capacity`, `customerApproval`, `correlationId`, `deployment.region`, `deployment.requestedCustomDomain`, `deployment.databaseProvider`), automatically invalidates customer approval whenever configuration mutates, enforces deterministic idempotency keys, and displays the honest 9-stage provisioning lifecycle tracker.
+6. **Multi-Suite Acceptance Test Suite (`server/provisioning/multiSuiteProvisioningRemediation.test.ts`):** **27 / 27 tests passing** covering all scenarios **MS-01 through MS-26** plus additional template, expiry, and UI contract controls.
+

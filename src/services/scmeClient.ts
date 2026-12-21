@@ -6,6 +6,8 @@
  *  - NEVER caches or persists secret values in localStorage, sessionStorage, or telemetry.
  */
 
+import { unifiedApiClient } from './unifiedApiClient';
+
 export interface ScmeReadinessData {
   service: 'curriculum-scme';
   runtimeServiceAccount: string | null;
@@ -252,9 +254,10 @@ export interface ScmeExpiryMonitoringData {
 }
 
 async function scmeFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = typeof window !== 'undefined' ? window.sessionStorage.getItem('curriculum_admin_token') : null;
+  const token = unifiedApiClient.getControlPlaneToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'fetch',
     ...(token ? { Authorization: `Bearer ${token}` } : {})
   };
   const response = await fetch(`/api/v1/scme${path}`, {

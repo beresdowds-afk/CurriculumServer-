@@ -4441,9 +4441,9 @@ app.get('/api/v1/server/status', requireSuperAdmin, (req: Request, res: Response
   });
 });
 
-app.post('/api/v1/server/auth/verify', (req: Request, res: Response) => {
+app.post('/api/v1/server/auth/verify', authLoginRateLimiter, (req: Request, res: Response) => {
   const { token } = req.body;
-  if (!token) {
+  if (!token || typeof token !== 'string') {
     res.status(400).json({ error: 'Missing token in request body', valid: false });
     return;
   }
@@ -4677,7 +4677,7 @@ app.get('/api/v1/integration/test', (_req: Request, res: Response) => {
 });
 
 // 2. Control Plane Authentication & Operations (/api/v1/server/*)
-app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
+app.post('/api/v1/server/auth/login', authLoginRateLimiter, (req: Request, res: Response) => {
   const { email, securityKey } = req.body || {};
   const adminEmail = typeof email === 'string' ? normalizeEmail(email) : '';
   if (!hasSecureControlPlaneSecret() ||
@@ -4692,6 +4692,17 @@ app.post('/api/v1/server/auth/login', (req: Request, res: Response) => {
     return;
   }
   if (!platformCredentialsAreValid(adminEmail, typeof securityKey === 'string' ? securityKey : '')) {
+    TamperEvidentAuditService.logPlatformAction({
+      actor: adminEmail || 'anonymous',
+      actorRole: 'anonymous',
+      tenantId: 'platform_control_plane',
+      action: 'control_plane_login_failed',
+      target: 'session:denied',
+      result: 'BLOCKED',
+      outcome: 'BLOCKED',
+      details: 'Control plane administrator login rejected due to invalid credentials.',
+      ipAddress: resolveRequestClientIp(req)
+    });
     res.status(401).json({
       success: false,
       error: 'Email or security key is invalid.',
@@ -5483,7 +5494,7 @@ app.post('/api/v1/schools/auth/logout', authorizationMiddleware.activeMembership
   }
 });
 
-app.get('/api/v1/schools/auth/oidc/google/start', async (req: Request, res: Response) => {
+app.get('/api/v1/schools/auth/oidc/google/start', authLoginRateLimiter, async (req: Request, res: Response) => {
   const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : '';
   const redirectUri = typeof req.query.redirectUri === 'string' ? req.query.redirectUri : '';
   if (!tenantId || !redirectUri) {
@@ -5534,6 +5545,10 @@ app.post('/api/v1/schools/auth/oidc/google/callback', authLoginRateLimiter, asyn
       subscriptionTier: 'standard',
       status: 'active'
     } as unknown as Parameters<typeof ServerTenantTokenService.issueTenantToken>[0], signedIn.role, 12 * 60 * 60, signedIn.email, signedIn.userId, signedIn.sessionId);
+    setSiratAuthCookies(req, res, {
+      tenantToken: token,
+      expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString()
+    });
     res.json({
       success: true,
       data: {
@@ -5551,7 +5566,7 @@ app.post('/api/v1/schools/auth/oidc/google/callback', authLoginRateLimiter, asyn
   }
 });
 
-app.get('/api/v1/schools/invitations/preview', async (req: Request, res: Response) => {
+app.get('/api/v1/schools/invitations/preview', authLoginRateLimiter, async (req: Request, res: Response) => {
   const token = typeof req.query.token === 'string' ? req.query.token : '';
   if (!/^[A-Za-z0-9_-]{40,80}$/.test(token)) {
     res.status(400).json({ success: false, error: 'A valid invitation token is required.', code: 'VALIDATION_FAILED' });
@@ -8922,6 +8937,7 @@ const sharedShellScriptGovernance = new ShellScriptGovernanceService();
 const getSharedCsIimeEngine = createSharedCsIimeEngineResolver({
   getPool: getOptionalPool
 });
+app.use('/api/v1/customer/auth', authLoginRateLimiter);
 app.use(
   '/api/v1',
   createFeaturesRouter({ getPool: getOptionalPool, authorizationMiddleware }),
@@ -9121,6 +9137,25 @@ const sharedCfipreAilService = new CfipreAiIntelligenceService({
         idempotencyKey: `cfipre-ail-orch:${input.contractHash.slice(0, 24)}`,
         requiresGcpProjectCreation: input.deploymentTarget === 'dedicated_gcp_project',
         requiresBillingAssociation: input.deploymentTarget === 'dedicated_gcp_project'
+      });
+      serverAuditLedger.logPlatformAction({
+        actor: input.actorUserId,
+        actorRole: input.actorRole,
+        tenantId: input.tenantId,
+        action: 'CFIPRE_AIL_ORCHESTRATOR_HANDOFF',
+        target: input.applicationInstanceId,
+        result: 'SUCCESS',
+        details: JSON.stringify({
+          status: 'SUCCESS',
+          correlationId: input.correlationId ?? `corr_${input.sessionId}`,
+          orchestratorRunId: run.runId,
+          contractId: input.contractId,
+          contractHash: input.contractHash,
+          selectedSuites: input.selectedSuites ?? [],
+          selectedFeatureCount: input.selectedFeatures.length,
+          deploymentTarget: input.deploymentTarget,
+          priceBookVersion: input.priceBookVersion ?? null
+        })
       });
       return { orchestratorRunId: run.runId };
     }

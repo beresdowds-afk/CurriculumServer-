@@ -243,11 +243,10 @@ run_sql() {
 import { Client } from 'pg';
 const url = process.env.SQL_TARGET_URL;
 const statement = process.env.SQL_STATEMENT;
-const parsed = new URL(url);
-const sslmode = parsed.searchParams.get('sslmode');
+const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
 const client = new Client({
   connectionString: url,
-  ssl: sslmode === 'disable' || parsed.hostname.startsWith('/') ? false : { rejectUnauthorized: false }
+  ssl: sslDisabled ? false : { rejectUnauthorized: false }
 });
 await client.connect();
 try {

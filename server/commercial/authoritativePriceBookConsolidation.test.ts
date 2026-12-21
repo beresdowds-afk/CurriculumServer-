@@ -392,8 +392,10 @@ test('Category C: CurriculumServerPublicHome renders live published prices, hand
       initialCatalog: unpublishedCatalog
     })
   );
-  assert.match(unpublishedHtml, /Published Commercial Pricing Unavailable/);
-  assert.match(unpublishedHtml, /Request Official Quotation/);
+  assert.match(unpublishedHtml, /data-pricing-state="custom_quote"/);
+  assert.match(unpublishedHtml, /Request a Custom Quote/);
+  assert.doesNotMatch(unpublishedHtml, /Published Commercial Pricing Unavailable/);
+  assert.doesNotMatch(unpublishedHtml, /Retry Loading Pricing/);
   assert.doesNotMatch(unpublishedHtml, /₦\d/);
   assert.doesNotMatch(unpublishedHtml, /<button\b[^>]*\sdisabled(?:=""|\s|>)/i);
 

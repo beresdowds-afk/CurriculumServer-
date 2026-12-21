@@ -75,8 +75,8 @@ test('Public landing pages render live edited footer fields and NEVER expose Edi
   assert.match(serverHomeHtml, /custom-server@curriculumserver\.ng/);
   assert.match(serverHomeHtml, /\+234 700 888 1212/);
   assert.doesNotMatch(serverHomeHtml, /Edit Footer/);
-  assert.match(serverHomeHtml, /IIAPE_CAPACITY_ESTIMATOR/);
-  assert.match(serverHomeHtml, /Governed Onboarding Journey/);
+  assert.match(serverHomeHtml, /Right-sized for your school/);
+  assert.match(serverHomeHtml, /Up and running in days/);
 
   // Legacy overlapping public landing pages are permanently retired and deleted
   assert.equal(existsSync('src/components/CurriculumServerLandingPage.tsx'), false);
@@ -360,17 +360,21 @@ test('Curriculum Server and Curriculum Flow landing pages have zero broken ancho
     />
   );
   assertAnchorsAndButtons(serverHtml, 'CurriculumServerPublicHome');
-  assertButtonLabel(serverHtml, 'Open Registry', 'CurriculumServerPublicHome');
-  assertButtonLabel(serverHtml, 'Storage &amp; Database Portal', 'CurriculumServerPublicHome');
-  assertButtonLabel(serverHtml, 'IAM &amp; Audit Governance', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Get Started', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Login', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Explore Curriculum Flow', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'See Exam Features', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Explore Analytics', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Start with this Setup', 'CurriculumServerPublicHome');
+  assertButtonLabel(serverHtml, 'Request a Custom Quote', 'CurriculumServerPublicHome');
   assertButtonLabel(serverHtml, 'Curriculum Flow ERP', 'CurriculumServerPublicHome');
-  assertButtonLabel(serverHtml, 'Research &amp; Policy Analytics', 'CurriculumServerPublicHome');
-  assertButtonLabel(serverHtml, 'CBT Sovereign Engine', 'CurriculumServerPublicHome');
-  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>SHA-256 Tamper Ledger<\/a>/);
-  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>Statutory NERDC Alignment<\/a>/);
-  assert.match(serverHtml, /<a[^>]*href="#faq"[^>]*>NDPR \/ FERPA Compliance<\/a>/);
-  assert.match(serverHtml, /<a[^>]*href="#architecture"[^>]*>/);
-  assert.match(serverHtml, /<section[^>]*id="architecture"/);
+  assertButtonLabel(serverHtml, 'Admin Login', 'CurriculumServerPublicHome');
+  assert.match(serverHtml, /<a[^>]*href="#products"[^>]*>/);
+  assert.match(serverHtml, /<section[^>]*id="products"/);
+  assert.match(serverHtml, /<section[^>]*id="estimator"/);
+  assert.match(serverHtml, /<section[^>]*id="security"/);
+  assert.match(serverHtml, /<section[^>]*id="pricing"/);
+  assert.match(serverHtml, /<section[^>]*id="faq"/);
 
   const flowHtml = renderToStaticMarkup(
     <CurriculumFlowPublicHome
@@ -381,24 +385,19 @@ test('Curriculum Server and Curriculum Flow landing pages have zero broken ancho
     />
   );
   assertAnchorsAndButtons(flowHtml, 'CurriculumFlowPublicHome');
-  assert.match(flowHtml, /<a[^>]*href="#overview"[^>]*>/);
-  assert.match(flowHtml, /id="overview"/);
-  assert.match(flowHtml, /<a[^>]*href="#academics"[^>]*>/);
-  assert.match(flowHtml, /id="academics"/);
-  assert.match(flowHtml, /<a[^>]*href="#teaching"[^>]*>/);
-  assert.match(flowHtml, /id="teaching"/);
-  assert.match(flowHtml, /<a[^>]*href="#finance"[^>]*>/);
-  assert.match(flowHtml, /id="finance"/);
-  assert.match(flowHtml, /<a[^>]*href="#campus-operations"[^>]*>/);
-  assert.match(flowHtml, /id="campus-operations"/);
+  assert.match(flowHtml, /<a[^>]*href="#features"[^>]*>/);
+  assert.match(flowHtml, /id="features"/);
   assert.match(flowHtml, /<a[^>]*href="#demo"[^>]*>/);
   assert.match(flowHtml, /id="demo"/);
+  assert.match(flowHtml, /<a[^>]*href="#security"[^>]*>/);
+  assert.match(flowHtml, /id="security"/);
+  assert.match(flowHtml, /<a[^>]*href="#faq"[^>]*>/);
+  assert.match(flowHtml, /id="faq"/);
   assertButtonLabel(flowHtml, 'Onboard Your School', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Institutional Sign In', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Sign In to Your School', 'CurriculumFlowPublicHome');
+  assertButtonLabel(flowHtml, 'Open School Access Portal', 'CurriculumFlowPublicHome');
   assertButtonLabel(flowHtml, 'Curriculum Server', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Platform Information', 'CurriculumFlowPublicHome');
-  assertButtonLabel(flowHtml, 'Institutional Deployment', 'CurriculumFlowPublicHome');
-  assert.match(flowHtml, /<a[^>]*href="#security"[^>]*>Privacy &amp; NDPR Compliance<\/a>/);
+  assertButtonLabel(flowHtml, 'School Sign In', 'CurriculumFlowPublicHome');
   assert.doesNotMatch(flowHtml, /Open Bursary Workspace|Open Messaging Gateway|Flow Admin SSO/);
 });
 

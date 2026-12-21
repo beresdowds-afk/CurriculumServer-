@@ -94,6 +94,7 @@ import { ProvisioningJob } from '../types/gcpProvisioning';
 export interface AuthenticatedSessionClaims {
   tenantId: string;
   appId: string;
+  applicationInstanceId?: string;
   schoolName: string;
   role: string;
   email?: string;
@@ -198,18 +199,12 @@ class UnifiedApiClient {
   private schoolFlowToken: string | null = null;
 
   private constructor() {
-    // Dynamic determination of backend base URL and session hydration
+    // Dynamic determination of backend base URL.
+    // Tokens are kept strictly in memory (never written to localStorage/sessionStorage);
+    // cross-reload continuity relies on server-issued HttpOnly cookies via credentials: 'include'.
     if (typeof window !== 'undefined') {
       const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
       this.baseUrl = metaEnv?.VITE_API_URL || window.location.origin;
-      try {
-        const savedCP = window.sessionStorage?.getItem('cf_control_plane_jwt');
-        if (savedCP) this.controlPlaneToken = savedCP;
-        const savedSF = window.sessionStorage?.getItem('cf_school_flow_jwt');
-        if (savedSF) this.schoolFlowToken = savedSF;
-      } catch {
-        // sessionStorage unavailable in restricted browser contexts
-      }
     } else {
       this.baseUrl = process.env.API_BASE_URL || 'http://localhost:3000';
     }
@@ -224,59 +219,23 @@ class UnifiedApiClient {
 
   public setControlPlaneToken(token: string) {
     this.controlPlaneToken = token;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage?.setItem('cf_control_plane_jwt', token);
-      } catch {
-        // sessionStorage unavailable; token remains stored in memory for current page lifecycle
-      }
-    }
   }
 
   public setSchoolFlowToken(token: string, _tenantId?: string) {
     this.schoolFlowToken = token;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage?.setItem('cf_school_flow_jwt', token);
-      } catch {
-        // sessionStorage unavailable; token remains stored in memory for current page lifecycle
-      }
-    }
   }
 
   public clearControlPlaneToken() {
     this.controlPlaneToken = null;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage?.removeItem('cf_control_plane_jwt');
-      } catch {
-        // sessionStorage unavailable; in-memory token already cleared
-      }
-    }
   }
 
   public clearSchoolFlowToken() {
     this.schoolFlowToken = null;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage?.removeItem('cf_school_flow_jwt');
-      } catch {
-        // sessionStorage unavailable; in-memory token already cleared
-      }
-    }
   }
 
   public clearTokens() {
     this.controlPlaneToken = null;
     this.schoolFlowToken = null;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage?.removeItem('cf_control_plane_jwt');
-        window.sessionStorage?.removeItem('cf_school_flow_jwt');
-      } catch {
-        // sessionStorage unavailable; in-memory tokens already cleared
-      }
-    }
   }
 
   /**
@@ -317,6 +276,14 @@ class UnifiedApiClient {
 
   public getActiveTenantId(): string | null {
     return this.getSchoolFlowSession()?.tenantId || null;
+  }
+
+  public getControlPlaneToken(): string | null {
+    return this.controlPlaneToken;
+  }
+
+  public getSchoolFlowToken(): string | null {
+    return this.schoolFlowToken;
   }
 
   public getActiveToken(): string | null {

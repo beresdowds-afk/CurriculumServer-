@@ -28,24 +28,15 @@ test('Curriculum Flow public landing page enforces institutional ERP product ide
     />
   );
 
-  // Core institutional ERP product positioning
+  // Core institutional workspace product positioning
   assert.match(html, /Curriculum Flow/);
-  assert.match(html, /Institutional School ERP/i);
+  assert.match(html, /One simple workspace for your entire school\./i);
   assert.match(html, /Powered by Curriculum Server/i);
 
-  // All 15 cohesive landing sections and public anchors must exist
+  // Clean refactored landing sections and public anchors must exist
   const requiredSectionIds = [
-    'overview',
+    'features',
     'demo',
-    'academics',
-    'administration',
-    'finance',
-    'campus-operations',
-    'teaching',
-    'engagement',
-    'intelligence',
-    'architecture',
-    'deployment',
     'security',
     'faq',
     'portal-login'
@@ -74,27 +65,21 @@ test('Curriculum Flow public landing page separates Visitor Journeys A, B, and C
     />
   );
 
-  // Journey A: Prospective school governed onboarding CTAs
+  // Journey A: Prospective school onboarding CTAs
   assert.match(html, /Onboard Your School/);
-  assert.match(html, /Request Institutional Deployment/);
-  assert.match(html, /Deploy Curriculum Flow/);
-  assert.match(html, /Enquire About Institutional Adoption/);
+  assert.match(html, /Onboard School/);
 
-  // Journey B: Existing school representative authentication entry (with tenant ID, email, and password required)
-  assert.match(html, /Institutional Sign In/);
-  assert.match(html, /Staff and Student Access/);
+  // Journey B: Existing school representative authentication entry (with school code, email, and password required)
+  assert.match(html, /School Portal Sign In/);
+  assert.match(html, /Sign In to Your School/);
+  assert.match(html, /Open School Access Portal/);
   assert.match(html, /type="email"[^>]*required|required[^>]*type="email"/);
   assert.match(html, /type="password"[^>]*required|required[^>]*type="password"/);
 
-  // Journey C: Clearly labeled isolated demonstration with zero live tenant data
-  assert.match(html, /Public Interactive Product Walkthrough/i);
-  assert.match(html, /Isolated Demonstration/i);
-  assert.match(html, /isolated from production school workspaces and live tenant data/i);
-
-  // Honest capability disclosures matching productionCapabilityRegistry.ts
-  assert.match(html, /Hardware &amp; Device Gated|Biometric.*gated|RFID.*gated/i);
-  assert.match(html, /deferred|Planned \/ Deferred/i);
-  assert.match(html, /provider credentials|provider activation/i);
+  // Journey C: Clearly labeled interactive tour with zero live school data
+  assert.match(html, /Interactive Tour/i);
+  assert.match(html, /No live school data is shown\./i);
+  assert.match(html, /NDPR &amp; FERPA Privacy Aligned/i);
 });
 
 test('Three application experiences stay strictly separated and domainRouter never falls back to tenant-apex-01', () => {
@@ -156,21 +141,15 @@ test('LandingFooter enforces Section 11 structure on Curriculum Flow and never f
     />
   );
 
-  // Section 11 required columns and links
-  assert.match(flowFooterHtml, /Product Navigation/);
-  assert.match(flowFooterHtml, /Institutional Access/);
-  assert.match(flowFooterHtml, /Corporate Navigation/);
-  assert.match(flowFooterHtml, /Academic Management/);
-  assert.match(flowFooterHtml, /Teaching and Learning/);
-  assert.match(flowFooterHtml, /Examinations and CBT/);
-  assert.match(flowFooterHtml, /Finance and Bursary/);
-  assert.match(flowFooterHtml, /Campus Operations/);
-  assert.match(flowFooterHtml, /Security and Attendance/);
-  assert.match(flowFooterHtml, /Communications/);
+  // Clean refactored footer sections and canonical links
+  assert.match(flowFooterHtml, /Explore/);
+  assert.match(flowFooterHtml, /Platform/);
+  assert.match(flowFooterHtml, /Features/);
+  assert.match(flowFooterHtml, /Interactive Demo/);
+  assert.match(flowFooterHtml, /Safety &amp; Roles/);
+  assert.match(flowFooterHtml, /FAQ/);
   assert.match(flowFooterHtml, /Onboard Your School/);
-  assert.match(flowFooterHtml, /Institutional Sign In/);
-  assert.match(flowFooterHtml, /Product Demonstration/);
-  assert.match(flowFooterHtml, /Platform Information/);
+  assert.match(flowFooterHtml, /School Access Portal/);
   assert.match(flowFooterHtml, /Powered by Curriculum Server/);
   assert.match(
     flowFooterHtml,

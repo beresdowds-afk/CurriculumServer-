@@ -974,7 +974,7 @@ export function composeSchoolApplicationProvisioning(
     applicationId: request.applicationId,
     compositionModel: request.compositionModel,
     selectedSuites: [...selectedSuites].sort(),
-    installOrder,
+    installOrder: [...installOrder].sort(),
     activeCampusLogisticsCapabilities: [...activeCampusLogisticsCapabilities].sort(),
     deploymentStrategy,
     provider: resolvedDatabaseProvider,

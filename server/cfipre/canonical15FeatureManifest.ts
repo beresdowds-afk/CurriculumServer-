@@ -1381,7 +1381,7 @@ export function resolveCfipreComposition(
     }
   };
 
-  for (const fid of directCanonicalSet) {
+  for (const fid of [...directCanonicalSet].sort()) {
     visit(fid, true);
   }
 

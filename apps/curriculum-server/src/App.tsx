@@ -23,6 +23,7 @@ import { PlatformMessagingGatewayPortal } from '../../../src/components/Platform
 import { PlatformAiAdminTab } from '../../../src/components/PlatformAiAdminTab';
 import { TextbookGovernanceControlPlane } from '../../../src/components/TextbookGovernanceControlPlane';
 import { CentralSchoolOwnershipConsole } from '../../../src/components/CentralSchoolOwnershipConsole';
+import { TechnicalTermsGlossaryPage } from '../../../src/components/TechnicalTermsGlossaryPage';
 
 // Modals
 import { ProvisionSchoolModal } from '../../../src/components/ProvisionSchoolModal';
@@ -325,12 +326,19 @@ export const CurriculumServerApp: React.FC = () => {
 
   // Public landing-page section links must never open the control plane.
   const publicLandingAnchors = [
+    'top',
     'overview',
     'ecosystem',
+    'products',
+    'estimator',
+    'how-it-works',
+    'security',
     'iiape',
     'architecture',
     'pricing',
-    'faq'
+    'faq',
+    'get-started',
+    'contact'
   ];
 
   if (!hash || hash === 'home' || hash === 'landing' ||
@@ -478,6 +486,13 @@ export const CurriculumServerApp: React.FC = () => {
   ) {
     setActiveTab('version_rollout');
   } else if (
+    hash === 'technical_glossary' ||
+    hash === 'technical-glossary' ||
+    hash === 'admin/glossary' ||
+    hash === 'glossary'
+  ) {
+    setActiveTab('technical_glossary');
+  } else if (
     hash === 'platform_overview' ||
     hash === 'platform-overview'
   ) {
@@ -521,7 +536,8 @@ export const CurriculumServerApp: React.FC = () => {
       'export_governance',
       'version_rollout',
       'pilot_validation',
-      'production_hardening'
+      'production_hardening',
+      'technical_glossary'
     ];
     const resolvedTab: ServerNavTab = validTabs.includes(tab as ServerNavTab)
       ? (tab as ServerNavTab)
@@ -811,6 +827,7 @@ export const CurriculumServerApp: React.FC = () => {
                   onToggleTenantStatus={handleToggleTenantStatus}
                   onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
                   onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
+                  onOpenGlossary={() => handleSelectTab('technical_glossary')}
                 />
               </div>
             )}
@@ -858,6 +875,7 @@ export const CurriculumServerApp: React.FC = () => {
                   onToggleTenantStatus={handleToggleTenantStatus}
                   onOpenGovernanceModal={(t) => setSelectedTenantForGovernance(t)}
                   onOpenLandingPageEditor={(t) => setSelectedTenantForLandingEditor(t)}
+                  onOpenGlossary={() => handleSelectTab('technical_glossary')}
                 />
               </div>
             )}
@@ -1088,6 +1106,12 @@ export const CurriculumServerApp: React.FC = () => {
                   </div>
                 </div>
               </div>
+            )}
+
+            {activeTab === 'technical_glossary' && (
+              <TechnicalTermsGlossaryPage
+                onBackToDashboard={() => handleSelectTab('platform_overview')}
+              />
             )}
           </div>
         </main>

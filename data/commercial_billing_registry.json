@@ -12,9 +12,183 @@
       "termsPerAcademicYear": 3,
       "roundingPolicy": "final_instalment_adjustment",
       "effectiveFrom": "2026-09-01T00:00:00.000Z",
-      "changeReason": "Complete Nigeria NGN draft price book covering 5 suites, optional modules, 3 acquisition models, continuous services, infra upgrades, professional services and tax policy.",
+      "changeReason": "MS test Finance approval",
       "createdBy": "platform_finance_draft",
       "items": [
+        {
+          "id": "item_plan_starter_academy",
+          "serviceId": "PLAN_STARTER_ACADEMY",
+          "itemCategory": "subscription_plan",
+          "displayName": "Starter Academy",
+          "description": "Ideal for growing private primary & secondary schools adopting sovereign NERDC digital curriculum.",
+          "currency": "NGN",
+          "billingModel": "subscription",
+          "billingUnit": "school_month",
+          "billingFrequency": "monthly",
+          "amountNgn": 180000,
+          "monthlyPriceNgn": 180000,
+          "threeTermPriceNgn": 540000,
+          "annualPriceNgn": 1800000,
+          "oneTimeAcquisitionNgn": 3600000,
+          "leaseToOwnPriceNgn": 5280000,
+          "leaseToOwnMonthlyNgn": 220000,
+          "leaseDepositPercent": 15,
+          "leaseDurationMonths": 24,
+          "estimatedProviderCostNgn": 36000,
+          "includedAllowance": 350,
+          "overagePolicy": "soft_grace_upgrade",
+          "dependencies": [],
+          "productionReadiness": "production_ready",
+          "annualDiscountEligible": true,
+          "taxClassification": "taxable_standard",
+          "approvalStatus": "DRAFT — PENDING FINANCE SIGN-OFF",
+          "priceSource": "authoritative_commercial_plan_catalog",
+          "effectiveFrom": "2026-09-01T00:00:00.000Z",
+          "version": 1,
+          "isActive": true,
+          "changeReason": "Canonical Starter Academy commercial plan tier in Authoritative Price Book",
+          "createdBy": "platform_finance_draft",
+          "metadata": {
+            "planId": "plan_starter",
+            "tierKey": "starter",
+            "tagline": "Ideal for growing private primary & secondary schools.",
+            "badgeText": "",
+            "isCustomQuote": false,
+            "studentCapacity": 350,
+            "studentCapacityLabel": "Up to 350 Students (Tier 1 Shared Cloud)",
+            "storageLimitMb": 5120,
+            "trialDays": 14,
+            "includedSuites": [
+              "administration",
+              "teaching"
+            ],
+            "ctaLabel": "Select Starter Plan",
+            "sortOrder": 1,
+            "features": [
+              "Up to 350 Students (Tier 1 Shared Cloud)",
+              "Full NERDC Curriculum Engine & Auto-Sync",
+              "Standard Academic Portal & Broadsheet",
+              "Automated Termly Invoicing & Student Fees"
+            ]
+          },
+          "approvedBy": "finance@curriculumserver.com.ng"
+        },
+        {
+          "id": "item_plan_pro_college",
+          "serviceId": "PLAN_PRO_COLLEGE",
+          "itemCategory": "subscription_plan",
+          "displayName": "Pro College",
+          "description": "Complete multi-campus ERP & isolated sovereignty for established colleges.",
+          "currency": "NGN",
+          "billingModel": "subscription",
+          "billingUnit": "school_month",
+          "billingFrequency": "monthly",
+          "amountNgn": 320000,
+          "monthlyPriceNgn": 320000,
+          "threeTermPriceNgn": 960000,
+          "annualPriceNgn": 3192000,
+          "oneTimeAcquisitionNgn": 6800000,
+          "leaseToOwnPriceNgn": 9120000,
+          "leaseToOwnMonthlyNgn": 380000,
+          "leaseDepositPercent": 15,
+          "leaseDurationMonths": 24,
+          "estimatedProviderCostNgn": 68000,
+          "includedAllowance": 1200,
+          "overagePolicy": "soft_grace_upgrade",
+          "dependencies": [],
+          "productionReadiness": "production_ready",
+          "annualDiscountEligible": true,
+          "taxClassification": "taxable_standard",
+          "approvalStatus": "DRAFT — PENDING FINANCE SIGN-OFF",
+          "priceSource": "authoritative_commercial_plan_catalog",
+          "effectiveFrom": "2026-09-01T00:00:00.000Z",
+          "version": 1,
+          "isActive": true,
+          "changeReason": "Canonical Pro College commercial plan tier in Authoritative Price Book",
+          "createdBy": "platform_finance_draft",
+          "metadata": {
+            "planId": "plan_pro",
+            "tierKey": "pro",
+            "tagline": "Complete multi-campus ERP & isolated sovereignty.",
+            "badgeText": "Most Popular",
+            "isPopular": true,
+            "isCustomQuote": false,
+            "studentCapacity": 1200,
+            "studentCapacityLabel": "Up to 1,200 Students (Tier 2 Dedicated Schema)",
+            "storageLimitMb": 25600,
+            "trialDays": 14,
+            "includedSuites": [
+              "administration",
+              "teaching",
+              "assessment",
+              "accounts_billing"
+            ],
+            "ctaLabel": "Select Pro College",
+            "sortOrder": 2,
+            "features": [
+              "Up to 1,200 Students (Tier 2 Dedicated Schema)",
+              "All Starter Features + AI Curriculum Advisor",
+              "Anti-Leak CBT Vault & Lockdown Browser",
+              "Biometric Attendance Hardware & RFID Sync",
+              "Custom .sch.ng Domain Registration & SSL"
+            ]
+          },
+          "approvedBy": "finance@curriculumserver.com.ng"
+        },
+        {
+          "id": "item_plan_sovereign_enterprise",
+          "serviceId": "PLAN_SOVEREIGN_ENTERPRISE",
+          "itemCategory": "subscription_plan",
+          "displayName": "Sovereign Enterprise",
+          "description": "Federal colleges, state boards & university groups with dedicated GCP project or on-premise cloud.",
+          "currency": "NGN",
+          "billingModel": "one_time",
+          "billingUnit": "custom_contract",
+          "billingFrequency": "custom_contract",
+          "amountNgn": 0,
+          "estimatedProviderCostNgn": 0,
+          "includedAllowance": 0,
+          "overagePolicy": "not_applicable",
+          "dependencies": [],
+          "productionReadiness": "production_ready",
+          "annualDiscountEligible": false,
+          "taxClassification": "taxable_standard",
+          "approvalStatus": "DRAFT — PENDING FINANCE SIGN-OFF",
+          "priceSource": "authoritative_commercial_plan_catalog",
+          "effectiveFrom": "2026-09-01T00:00:00.000Z",
+          "version": 1,
+          "isActive": true,
+          "changeReason": "Canonical Sovereign Enterprise custom quotation tier in Authoritative Price Book",
+          "createdBy": "platform_finance_draft",
+          "metadata": {
+            "planId": "plan_enterprise",
+            "tierKey": "enterprise",
+            "tagline": "Federal colleges, state boards & university groups.",
+            "badgeText": "",
+            "isCustomQuote": true,
+            "customPriceCaption": "Dedicated GCP project or on-premise cloud",
+            "studentCapacity": 5000,
+            "studentCapacityLabel": "Unlimited Students (Tier 3 Dedicated Node)",
+            "storageLimitMb": 102400,
+            "trialDays": 30,
+            "includedSuites": [
+              "administration",
+              "teaching",
+              "assessment",
+              "accounts_billing",
+              "logistics_support"
+            ],
+            "ctaLabel": "Request Architecture Review",
+            "sortOrder": 3,
+            "features": [
+              "Unlimited Students (Tier 3 Dedicated Node)",
+              "Complete Source Ownership & 100% Data Sovereignty",
+              "Dedicated IIAPE Infrastructure Sizing SLA",
+              "24/7 Priority Architecture & Compliance Support"
+            ]
+          },
+          "approvedBy": "finance@curriculumserver.com.ng"
+        },
         {
           "id": "item_suite_administration",
           "serviceId": "SUITE_ADMINISTRATION",
@@ -48,7 +222,8 @@
           "version": 2,
           "isActive": true,
           "changeReason": "Finance sign-off approved",
-          "baseTermPriceNgn": 75000
+          "baseTermPriceNgn": 75000,
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_suite_teaching",
@@ -83,7 +258,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial Nigeria NGN 5-suite draft price book",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_suite_assessment",
@@ -118,7 +294,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial Nigeria NGN 5-suite draft price book",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_suite_accounts_billing",
@@ -153,7 +330,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial Nigeria NGN 5-suite draft price book",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_suite_logistics_support",
@@ -188,7 +366,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial Nigeria NGN 5-suite draft price book",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_acq_complete_onetime",
@@ -215,7 +394,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial complete outright software acquisition price",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_acq_complete_lto",
@@ -244,7 +424,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Preserved lease-to-own baseline with explicit separation of continuous services",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f3_cf_hr",
@@ -278,7 +459,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F3 CF-HR",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f7_qbank",
@@ -311,7 +493,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F7 Question Bank Provisioning",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f8_secure_cbt",
@@ -346,7 +529,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F8 Secure CBT",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f9_adaptive_remedial",
@@ -381,7 +565,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F9 Adaptive Remedial Learning",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f11_school_finance",
@@ -413,7 +598,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F11 School Finance",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f14_gate_security",
@@ -447,7 +633,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F14 Gate Security",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f15_digital_library",
@@ -481,7 +668,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F15 Digital Library",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f15_boarding_hostel",
@@ -515,7 +703,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F15 Boarding/Hostel",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f15_school_transport",
@@ -549,7 +738,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F15 School Transport",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_f15_vehicle_tracking",
@@ -585,7 +775,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for F15 Vehicle Tracking Integration",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_feat_custom_domain",
@@ -617,7 +808,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft NGN price for Custom Domain & White-Label",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_comm_sms",
@@ -645,7 +837,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft SMS unit rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_comm_whatsapp",
@@ -673,7 +866,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft WhatsApp unit rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_comm_otp",
@@ -701,7 +895,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft OTP message rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_comm_email",
@@ -729,7 +924,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft email delivery rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_domain_sch_ng_reg",
@@ -756,7 +952,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft .sch.ng domain registration fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_domain_annual_renewal",
@@ -783,7 +980,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft annual domain renewal rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_domain_premium_dns_ssl",
@@ -810,7 +1008,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft premium DNS/SSL management fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_vt_per_vehicle",
@@ -838,7 +1037,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft per-active-vehicle tracking fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_vt_sim_data",
@@ -866,7 +1066,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft SIM/data connectivity charge",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_shared",
@@ -894,7 +1095,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft shared cloud hosting maintenance rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_isolated_db",
@@ -921,7 +1123,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft INFRA_ISOLATED_DB rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_dedicated_cloud_run",
@@ -948,7 +1151,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft INFRA_DEDICATED_CLOUD_RUN rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_dedicated_gcp_project",
@@ -975,7 +1179,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft INFRA_DEDICATED_GCP_PROJECT rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_storage_gb",
@@ -1003,7 +1208,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft extra storage rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_infra_egress_gb",
@@ -1031,7 +1237,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft network egress rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ai_tokens_1k",
@@ -1059,7 +1266,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft AI token consumption rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ai_question_gen",
@@ -1087,7 +1295,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft AI question generation unit rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ai_script_marking",
@@ -1115,7 +1324,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft AI script marking unit rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_cbt_sitting",
@@ -1143,7 +1353,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft CBT sitting rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ext_biometric_cloud",
@@ -1171,7 +1382,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft biometric cloud connectivity rate",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_standard_onboarding",
@@ -1197,7 +1409,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft standard onboarding price",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_assisted_onboarding",
@@ -1223,7 +1436,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft assisted onboarding price",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_data_migration",
@@ -1249,7 +1463,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft data migration price",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_domain_setup",
@@ -1275,7 +1490,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft domain setup fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_training",
@@ -1301,7 +1517,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft staff training fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_integration",
@@ -1327,7 +1544,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft custom integration fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         },
         {
           "id": "item_ps_dedicated_infra_setup",
@@ -1353,7 +1571,8 @@
           "version": 1,
           "isActive": true,
           "changeReason": "Initial draft dedicated infrastructure setup fee",
-          "createdBy": "platform_finance_draft"
+          "createdBy": "platform_finance_draft",
+          "approvedBy": "finance@curriculumserver.com.ng"
         }
       ],
       "multiSuiteDiscounts": [

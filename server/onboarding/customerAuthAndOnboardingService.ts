@@ -384,6 +384,13 @@ export class CustomerAuthAndOnboardingService {
         if (row.status !== 'active') {
           throw new CustomerOnboardingError('CUSTOMER_ACCOUNT_INACTIVE', 'Customer account is inactive.', 403);
         }
+        if (row.google_sub && String(row.google_sub) !== verified.sub) {
+          throw new CustomerOnboardingError(
+            'GOOGLE_SUBJECT_MISMATCH',
+            'This customer account is already linked to a different Google identity.',
+            409
+          );
+        }
         const linked = await client.query<Record<string, unknown>>(
           `UPDATE production.central_customer_identities
            SET google_sub = COALESCE(google_sub, $2),

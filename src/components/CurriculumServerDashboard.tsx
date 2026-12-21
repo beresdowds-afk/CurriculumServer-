@@ -47,7 +47,8 @@ import {
   LayoutGrid,
   Zap,
   Bot,
-  Layout
+  Layout,
+  BookOpen
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -67,6 +68,7 @@ import { OPTIONAL_FEATURE_DEFINITIONS, INITIAL_SAAS_METRICS } from '../mockCurri
 import { InstanceLifecycleCenter } from './InstanceLifecycleCenter';
 import { ProductionHardeningDeck } from './ProductionHardeningDeck';
 import { CipaProvisioningAgentPortal } from './CipaProvisioningAgentPortal';
+import { TechnicalTermsGlossaryPage } from './TechnicalTermsGlossaryPage';
 
 interface CurriculumServerDashboardProps {
   tenants: TenantSchoolApp[];
@@ -85,6 +87,7 @@ interface CurriculumServerDashboardProps {
   onOpenUniversalWizard?: () => void;
   onOpenGovernanceModal?: (tenant: TenantSchoolApp) => void;
   onOpenLandingPageEditor?: (tenant: TenantSchoolApp) => void;
+  onOpenGlossary?: () => void;
 }
 
 export type SaaSActiveTab = 
@@ -98,7 +101,8 @@ export type SaaSActiveTab =
   | 'lease_contracts'
   | 'features_matrix'
   | 'security_vault'
-  | 'cipa_agent';
+  | 'cipa_agent'
+  | 'technical_glossary';
 
 export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps> = ({
   tenants,
@@ -116,7 +120,8 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
   onNavigateToDomainPortal = () => {},
   onOpenUniversalWizard,
   onOpenGovernanceModal = (_t) => {},
-  onOpenLandingPageEditor
+  onOpenLandingPageEditor,
+  onOpenGlossary
 }) => {
   const [activeTab, setActiveTab] = useState<SaaSActiveTab>('provisioned_schools');
   const [searchQuery, setSearchQuery] = useState('');
@@ -506,14 +511,21 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
             { id: 'invoicing_ledger', label: 'Billing Invoices Ledger', count: invoices.length, icon: CreditCard },
             { id: 'lease_contracts', label: 'Lease-to-Own Buyouts', count: metrics.leaseToOwnTenants, icon: Award },
             { id: 'features_matrix', label: 'Feature Flags Matrix', count: OPTIONAL_FEATURE_DEFINITIONS.length, icon: Sliders },
-            { id: 'security_vault', label: 'Security & Webhooks', icon: ShieldCheck }
+            { id: 'security_vault', label: 'Security & Webhooks', icon: ShieldCheck },
+            { id: 'technical_glossary', label: 'Glossary / Technical Reference', icon: BookOpen }
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as SaaSActiveTab)}
+                onClick={() => {
+                  if (tab.id === 'technical_glossary' && onOpenGlossary) {
+                    onOpenGlossary();
+                    return;
+                  }
+                  setActiveTab(tab.id as SaaSActiveTab);
+                }}
                 className={`pb-3 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-2 whitespace-nowrap ${
                   isActive
                     ? 'border-emerald-500 text-emerald-400'
@@ -538,6 +550,11 @@ export const CurriculumServerDashboard: React.FC<CurriculumServerDashboardProps>
       {/* CIPA AGENT PORTAL */}
       {activeTab === 'cipa_agent' && (
         <CipaProvisioningAgentPortal />
+      )}
+
+      {/* TECHNICAL TERMS GLOSSARY */}
+      {activeTab === 'technical_glossary' && (
+        <TechnicalTermsGlossaryPage onBackToDashboard={() => setActiveTab('provisioned_schools')} />
       )}
 
       {/* TAB 1: MASTER SAAS OVERVIEW & TELEMETRY */}

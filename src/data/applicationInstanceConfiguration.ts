@@ -155,6 +155,16 @@ export interface ApplicationTemplateRegistration extends SupportedApplicationTem
   capabilities: readonly string[];
   /** Authoritative 5-suite bindings supported by this template (never enables unentitled suites automatically). */
   supportedSuites?: readonly ('administration' | 'teaching' | 'assessment' | 'accounts_billing' | 'logistics_support')[];
+  supportedDeploymentArchitectures?: readonly ('shared_database' | 'dedicated_database' | 'dedicated_infrastructure')[];
+  mandatoryFoundationId?: 'school_instance_iam';
+  supportedFeatureIds?: readonly string[];
+  optionalCapabilities?: readonly string[];
+  databaseCompatibility?: readonly ('supabase_postgres' | 'cloud_sql_postgres')[];
+  requiredCentralServices?: readonly string[];
+  requiredMigrationBaseline?: number;
+  runtimeCompatibility?: readonly ('shared_cloud_run' | 'dedicated_cloud_run' | 'dedicated_gcp_project')[];
+  minimumSecurityRequirements?: readonly string[];
+  productionEligible?: boolean;
   versionHistory?: ReadonlyArray<{
     version: string;
     status: ApplicationTemplateLifecycleStatus;
@@ -181,6 +191,49 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
       'accounts_billing',
       'logistics_support'
     ],
+    supportedDeploymentArchitectures: [
+      'shared_database',
+      'dedicated_database',
+      'dedicated_infrastructure'
+    ],
+    mandatoryFoundationId: 'school_instance_iam',
+    supportedFeatureIds: [
+      'school_instance_iam',
+      'school_administration',
+      'student_guardian_management',
+      'cf_hr',
+      'attendance_punctuality',
+      'curriculum_intelligence',
+      'lesson_planning_delivery',
+      'question_bank_assessment',
+      'secure_cbt',
+      'adaptive_learning_remedial',
+      'academic_records_reporting',
+      'school_finance',
+      'parent_guardian_engagement',
+      'school_communications',
+      'gate_security_pickup',
+      'campus_logistics'
+    ],
+    optionalCapabilities: [
+      'cf_hr',
+      'secure_cbt',
+      'digital_library',
+      'boarding_hostel',
+      'school_transport'
+    ],
+    databaseCompatibility: ['supabase_postgres', 'cloud_sql_postgres'],
+    requiredCentralServices: ['central_iam', 'central_storage'],
+    requiredMigrationBaseline: 89,
+    runtimeCompatibility: ['shared_cloud_run', 'dedicated_cloud_run', 'dedicated_gcp_project'],
+    minimumSecurityRequirements: [
+      'postgresql_forced_rls',
+      'sirat_f0_per_school_auth',
+      'signed_transaction_tenant_context',
+      'scme_secret_isolation',
+      'piam_approval_for_standalone_infra'
+    ],
+    productionEligible: true,
     versionHistory: [
       {
         version: '1',
@@ -197,6 +250,7 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     versions: ['1.0.0'],
     status: 'deprecated',
     provisionable: false,
+    productionEligible: false,
     capabilities: ['school_identity'],
     supportedSuites: [],
     versionHistory: [
@@ -212,10 +266,31 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
   },
   {
     applicationId: 'app_curriculum_flow',
+    templateId: 'app-template-curriculum-flow',
+    versions: ['1.0.0'],
+    status: 'deprecated',
+    provisionable: false,
+    productionEligible: false,
+    capabilities: ['school_identity'],
+    supportedSuites: [],
+    versionHistory: [
+      {
+        version: '1.0.0',
+        status: 'deprecated',
+        releasedAt: '2025-11-01T00:00:00.000Z',
+        notes: 'Legacy manifest alias replaced by authoritative school-standard@1. Preserved only for historical instance audit resolution.'
+      }
+    ],
+    replacementTemplateId: 'school-standard',
+    replacementTemplateVersion: '1'
+  },
+  {
+    applicationId: 'app_curriculum_flow',
     templateId: SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.templateId,
     versions: [SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.templateVersion],
     status: 'draft',
     provisionable: false,
+    productionEligible: false,
     capabilities: SCHOOL_ADMINISTRATION_IDENTITY_TEMPLATE.capabilities
   },
   {
@@ -224,6 +299,12 @@ export const APPLICATION_TEMPLATE_REGISTRY: readonly ApplicationTemplateRegistra
     versions: [SIRAT_AUTHENTICATION_TEMPLATE.templateVersion],
     status: SIRAT_AUTHENTICATION_TEMPLATE.status,
     provisionable: SIRAT_AUTHENTICATION_TEMPLATE.provisionable,
+    productionEligible: SIRAT_AUTHENTICATION_TEMPLATE.provisionable,
+    mandatoryFoundationId: 'school_instance_iam',
+    databaseCompatibility: ['supabase_postgres', 'cloud_sql_postgres'],
+    requiredCentralServices: ['central_iam'],
+    requiredMigrationBaseline: 52,
+    minimumSecurityRequirements: ['postgresql_forced_rls', 'sirat_f0_per_school_auth'],
     capabilities: [
       'school_instance_identity',
       'google_sso_oidc',

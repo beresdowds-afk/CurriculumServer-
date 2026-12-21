@@ -213,8 +213,22 @@ export interface SchoolProvisioningRequest {
   enabledFeatures: string[];
   /** Authoritative 5-suite commercial selections resolved & verified server-side. */
   selectedSuites?: Array<'administration' | 'teaching' | 'assessment' | 'accounts_billing' | 'logistics_support'>;
+  /** Resolved canonical F0–F15 feature identifiers from the authoritative composition engine. */
+  canonicalFeatures?: string[];
   optionalSuiteFeatures?: string[];
   campusLogisticsCapabilities?: Array<'digital_library' | 'boarding_hostel' | 'school_transport' | 'central_vehicle_tracking_integration'>;
+  /** Deterministic SHA-256 hash of the canonical composition snapshot. */
+  compositionSnapshotHash?: string;
+  capacity?: {
+    expectedStudents?: number;
+    expectedConcurrentUsers?: number;
+  };
+  /** Explicit authenticated customer approval bound immutably to composition, architecture, and price book. */
+  customerApproval?: ProvisioningCustomerApprovalBinding;
+  /** Separate internal human/PIAM approval required for standalone dedicated infrastructure. */
+  internalApproval?: ProvisioningInternalApprovalBinding;
+  /** Cross-subsystem correlation identifier spanning UI -> CFIPRE -> CFIPRE-AIL -> IIAPE -> CS-IIME -> Orchestrator. */
+  correlationId?: string;
   applicationConfiguration?: ApplicationBuilderConfigurationV1;
   featureOverrides?: Record<string, Record<string, unknown>>;
   commercial: {
@@ -264,6 +278,47 @@ export interface SchoolProvisioningRequest {
     authorityEvidenceRef?: string;
     initialKycChoice: 'verify_now' | 'verify_later';
   };
+}
+
+export type MultiSuiteProvisioningLifecycleStage =
+  | 'draft_configuration'
+  | 'readiness_evaluation'
+  | 'awaiting_customer_approval'
+  | 'awaiting_internal_approval'
+  | 'approved'
+  | 'provisioning_in_progress'
+  | 'verification_in_progress'
+  | 'provisioning_failed'
+  | 'provisioned_and_activated';
+
+export interface ProvisioningCustomerApprovalBinding {
+  readonly approved: boolean;
+  readonly approvedByCustomerId?: string;
+  readonly approvedByEmail?: string;
+  readonly approvedAt: string;
+  readonly expiresAt?: string;
+  readonly boundCompositionHash: string;
+  readonly boundTemplateId: string;
+  readonly boundTemplateVersion: string;
+  readonly boundSuites: readonly string[];
+  readonly boundOptionalCapabilities?: readonly string[];
+  readonly boundArchitecture: ApplicationDeploymentArchitecture;
+  readonly boundDatabaseProvider?: 'supabase_postgres' | 'cloud_sql_postgres';
+  readonly boundRegion?: string;
+  readonly boundPriceBookVersion?: string;
+  readonly boundTenantId?: string;
+  readonly boundSchoolId?: string;
+  readonly boundApplicationInstanceId?: string;
+}
+
+export interface ProvisioningInternalApprovalBinding {
+  readonly approvalId: string;
+  readonly piamApprovalId: string;
+  readonly approvedBy: string;
+  readonly approvedAt: string;
+  readonly expiresAt?: string;
+  readonly boundContractHash: string;
+  readonly scope: 'dedicated_database' | 'dedicated_infrastructure' | 'dedicated_gcp_project';
 }
 
 export interface ApplicationInstanceConfigurationV1 extends ApplicationBuilderConfigurationV1 {

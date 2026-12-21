@@ -1118,13 +1118,7 @@ export const SchoolRegistrationWizard: React.FC<SchoolRegistrationWizardProps> =
 
         {wizardMode === 'ai_advisor' && (
           <CfipreProvisioningAssistant
-            authToken={
-              customerToken ||
-              (typeof window !== 'undefined'
-                ? window.sessionStorage?.getItem('cf_school_flow_jwt') ||
-                  window.sessionStorage?.getItem('cf_control_plane_jwt')
-                : null)
-            }
+            authToken={customerToken || unifiedApiClient.getActiveToken()}
             initialSchoolName={school.name}
             onRequireSignIn={() => setCustomerSavePanelOpen(true)}
           />

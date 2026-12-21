@@ -16,8 +16,7 @@ import {
   Check,
   X,
   Smartphone,
-  Globe,
-  UserCheck
+  Globe
 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -34,6 +33,15 @@ interface AuthModalProps {
   onMfaVerified?: () => void;
 }
 
+type ActiveAuthMode = 'signin' | 'signup' | 'phone_verify' | 'google_sso' | 'mfa_challenge' | 'forgot_password';
+
+function normalizeInitialMode(initialMode: AuthModalProps['initialMode']): ActiveAuthMode {
+  if (!initialMode || initialMode === 'switch_account') {
+    return 'signin';
+  }
+  return initialMode;
+}
+
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
@@ -47,30 +55,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   mfaReason,
   onMfaVerified
 }) => {
-  const [mode, setMode] = useState<'signin' | 'signup' | 'phone_verify' | 'google_sso' | 'mfa_challenge' | 'switch_account' | 'forgot_password'>(initialMode);
-  
+  const [mode, setMode] = useState<ActiveAuthMode>(() => normalizeInitialMode(initialMode));
+
   // Form State
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [_fullName, _setFullName] = useState('');
-  const [_staffId, _setStaffId] = useState('');
-  
-  // Phone verification state (CMAG SMS / WhatsApp OTP)
+
+  // School scope & phone verification state (CMAG SMS / WhatsApp OTP)
   const [tenantIdInput, setTenantIdInput] = useState(
     () => unifiedApiClient.getActiveTenantId() || ''
   );
+  const [applicationInstanceIdInput, setApplicationInstanceIdInput] = useState(
+    () => unifiedApiClient.getSchoolFlowSession()?.applicationInstanceId || ''
+  );
   const [otpChannel, setOtpChannel] = useState<'sms' | 'whatsapp'>('sms');
   const [countryCode, setCountryCode] = useState('+234');
-  const [phoneNumber, setPhoneNumber] = useState(currentAccount.phone ? currentAccount.phone.replace('+234 ', '').replace('+234', '') : '803 111 2233');
+  const [phoneNumber, setPhoneNumber] = useState(
+    currentAccount.phone ? currentAccount.phone.replace('+234 ', '').replace('+234', '') : ''
+  );
   const [otpCode, setOtpCode] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [maskedRecipient, setMaskedRecipient] = useState<string>('');
   const [otpSent, setOtpSent] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
-  
+
+  // Password Recovery state (wired to SIRAT /api/v1/schools/auth/recovery/*)
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoveryChannel, setRecoveryChannel] = useState<'email' | 'sms' | 'whatsapp'>('email');
+  const [recoveryChallengeId, setRecoveryChallengeId] = useState<string | null>(null);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+
   // Google SSO state
-  const [selectedGoogleEmail, setSelectedGoogleEmail] = useState('principal@curriculumflow.edu.ng');
   const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
 
   // Status & Alerts
@@ -79,32 +96,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    setMode(initialMode);
+    setMode(normalizeInitialMode(initialMode));
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [initialMode, isOpen]);
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (resendTimer > 0) {
       interval = setInterval(() => {
-        setResendTimer(prev => prev - 1);
+        setResendTimer(prev => (prev > 0 ? prev - 1 : 0));
       }, 1000);
     }
-    return () => clearInterval(interval);
+    return () => {
+      if (interval) clearInterval(interval);
+    };
   }, [resendTimer]);
 
   if (!isOpen) return null;
 
+  const resolveTenantId = () => tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+  const resolveInstanceId = () =>
+    applicationInstanceIdInput.trim() ||
+    unifiedApiClient.getSchoolFlowSession()?.applicationInstanceId ||
+    '';
+
   // --- Handlers ---
   const handleEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    const resolvedTenantId = resolveTenantId();
     if (!resolvedTenantId) {
       setErrorMsg('Enter your School Tenant ID to authenticate against your school instance.');
       return;
     }
     setErrorMsg(null);
+    setSuccessMsg(null);
     setIsSubmitting(true);
     try {
       const response = await unifiedApiClient.loginSchoolAdministrator(
@@ -136,7 +162,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleGoogleSignIn = async () => {
-    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    const resolvedTenantId = resolveTenantId();
     if (!resolvedTenantId) {
       setErrorMsg('Enter your School Tenant ID before starting Google Workspace OIDC sign-in.');
       return;
@@ -162,7 +188,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSendPhoneOtp = async () => {
     const e164Phone = formatE164Phone();
-    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    const resolvedTenantId = resolveTenantId();
     if (!/^\+[1-9]\d{7,14}$/.test(e164Phone)) {
       setErrorMsg('Please enter a valid mobile phone number.');
       return;
@@ -203,7 +229,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const resolvedTenantId = tenantIdInput.trim() || unifiedApiClient.getActiveTenantId() || '';
+    const resolvedTenantId = resolveTenantId();
     if (!challengeId) {
       setErrorMsg('Request a verification code first.');
       return;
@@ -260,10 +286,79 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleQuickSwitch = (account: UserAuthAccount) => {
-    onLoginSuccess(account, account.lastLoginMethod || 'email_password');
-    setSuccessMsg(`Switched active session to ${account.fullName} (${account.primaryRole})`);
-    setTimeout(() => onClose(), 700);
+  const handleRequestPasswordRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const resolvedTenantId = resolveTenantId();
+    const resolvedInstanceId = resolveInstanceId();
+    if (!resolvedTenantId || !resolvedInstanceId) {
+      setErrorMsg('Enter both your School Tenant ID and School Instance ID to initiate password recovery.');
+      return;
+    }
+    if (!recoveryEmail.trim()) {
+      setErrorMsg('Enter your registered institutional email address.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const receipt = await unifiedApiClient.requestPasswordRecovery({
+        tenantId: resolvedTenantId,
+        applicationInstanceId: resolvedInstanceId,
+        email: recoveryEmail.trim().toLowerCase(),
+        preferredChannel: recoveryChannel
+      });
+      if (receipt.challengeId) {
+        setRecoveryChallengeId(receipt.challengeId);
+      }
+      setSuccessMsg(
+        receipt.message ||
+          'If an active account matches that address in this school instance, a recovery verification code has been dispatched.'
+      );
+    } catch (err) {
+      const candidate = err as { error?: string; message?: string };
+      setErrorMsg(candidate?.error || candidate?.message || 'Unable to start password recovery.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCompletePasswordRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const resolvedTenantId = resolveTenantId();
+    const resolvedInstanceId = resolveInstanceId();
+    if (!resolvedTenantId || !resolvedInstanceId || !recoveryChallengeId) {
+      setErrorMsg('Request a password recovery challenge first.');
+      return;
+    }
+    if (newRecoveryPassword.length < 12) {
+      setErrorMsg('New password must be at least 12 characters long.');
+      return;
+    }
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await unifiedApiClient.completePasswordRecovery({
+        tenantId: resolvedTenantId,
+        applicationInstanceId: resolvedInstanceId,
+        email: recoveryEmail.trim().toLowerCase(),
+        challengeId: recoveryChallengeId,
+        code: recoveryCode.trim(),
+        newPassword: newRecoveryPassword
+      });
+      setRecoveryChallengeId(null);
+      setRecoveryCode('');
+      setNewRecoveryPassword('');
+      setSuccessMsg('Password updated and previous sessions revoked. Sign in with your new password.');
+      setMode('signin');
+    } catch (err) {
+      const candidate = err as { error?: string; message?: string };
+      setErrorMsg(candidate?.error || candidate?.message || 'Password recovery verification failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -277,17 +372,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-white tracking-tight">Institutional Auth & IAM Portal</h3>
+                <h3 className="text-base font-bold text-white tracking-tight">Institutional Auth &amp; IAM Portal</h3>
                 <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded bg-purple-950/80 text-purple-300 border border-purple-800/60">
-                  Office of Principal
+                  School Instance
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Email, Google Workspace SSO, Phone OTP Verification & Role Governance
+                Email, Google Workspace SSO, Phone OTP Verification &amp; Password Recovery
               </p>
             </div>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
           >
@@ -295,9 +391,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {/* Navigation Tabs */}
+        {/* Navigation Tabs (Strictly server-verified authentication methods only) */}
         <div className="flex border-b border-slate-800 bg-slate-950/60 px-4 pt-2 gap-1 overflow-x-auto">
           <button
+            type="button"
             onClick={() => { setMode('signin'); setErrorMsg(null); }}
             className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-lg transition-all border-b-2 ${
               mode === 'signin'
@@ -310,6 +407,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={() => { setMode('google_sso'); setErrorMsg(null); }}
             className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-lg transition-all border-b-2 ${
               mode === 'google_sso'
@@ -322,9 +420,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={() => { setMode('phone_verify'); setErrorMsg(null); }}
             className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-lg transition-all border-b-2 ${
-              mode === 'phone_verify'
+              mode === 'phone_verify' || mode === 'mfa_challenge'
                 ? 'text-emerald-300 border-emerald-500 bg-slate-900'
                 : 'text-slate-400 border-transparent hover:text-slate-200'
             }`}
@@ -334,15 +433,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
 
           <button
-            onClick={() => { setMode('switch_account'); setErrorMsg(null); }}
+            type="button"
+            onClick={() => { setMode('forgot_password'); setErrorMsg(null); }}
             className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-lg transition-all border-b-2 ${
-              mode === 'switch_account'
+              mode === 'forgot_password'
                 ? 'text-amber-300 border-amber-500 bg-slate-900'
                 : 'text-slate-400 border-transparent hover:text-slate-200'
             }`}
           >
-            <UserCheck className="w-3.5 h-3.5 text-amber-400" />
-            Quick Switch
+            <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+            Recovery
           </button>
         </div>
 
@@ -350,7 +450,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="p-6 overflow-y-auto space-y-5">
           {/* Status Banners */}
           {errorMsg && (
-            <div className="p-3.5 bg-rose-950/60 border border-rose-800/80 rounded-xl text-xs text-rose-200 flex items-start gap-2.5">
+            <div role="alert" className="p-3.5 bg-rose-950/60 border border-rose-800/80 rounded-xl text-xs text-rose-200 flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
@@ -408,9 +508,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
 
-          {/* 1. EMAIL SIGN IN / UP */}
+          {/* 1. EMAIL SIGN IN */}
           {mode === 'signin' && (
-            <form onSubmit={handleEmailSignIn} className="space-y-4">
+            <form onSubmit={e => void handleEmailSignIn(e)} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  School Tenant ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={tenantIdInput}
+                  onChange={e => setTenantIdInput(e.target.value)}
+                  placeholder="Enter your school tenant UUID"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Institutional Email Address
@@ -421,8 +535,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="e.g. principal@curriculumflow.edu.ng"
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="e.g. principal@yourschool.edu.ng"
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                   />
                 </div>
@@ -441,7 +555,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={e => setPassword(e.target.value)}
                     placeholder="Enter account password"
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                   />
@@ -455,11 +569,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs pt-1">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-400">
-                  <input type="checkbox" defaultChecked className="rounded border-slate-700 bg-slate-950 text-purple-600 focus:ring-purple-500" />
-                  <span>Remember session on this device</span>
-                </label>
+              <div className="flex items-center justify-end text-xs pt-1">
                 <button
                   type="button"
                   onClick={() => setMode('forgot_password')}
@@ -527,65 +637,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
                 <h4 className="text-sm font-bold text-white">Google Workspace Single Sign-On</h4>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Instant sign-in with your official school Google Workspace account (@curriculumflow.edu.ng).
+                  Redirects to Google OIDC to verify your explicitly linked school account using PKCE.
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Select Google Account:
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  School Tenant ID
                 </label>
-                
-                {allAccounts.slice(0, 4).map((acc) => (
-                  <div
-                    key={acc.id}
-                    onClick={() => setSelectedGoogleEmail(acc.email)}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                      selectedGoogleEmail === acc.email
-                        ? 'bg-sky-950/40 border-sky-500/70 text-sky-100 ring-1 ring-sky-500/40'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-sky-300">
-                        {acc.avatar}
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-white flex items-center gap-2">
-                          <span>{acc.fullName}</span>
-                          {acc.primaryRole === 'principal_admin' && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-800">
-                              Principal Admin
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          <span>{acc.email}</span>
-                          {acc.alternativeAccessEmail && (
-                            <span className="ml-1 text-[10px] text-amber-300/80 font-mono">
-                              (Alt: {acc.alternativeAccessEmail})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    {selectedGoogleEmail === acc.email && (
-                      <CheckCircle2 className="w-4 h-4 text-sky-400" />
-                    )}
-                  </div>
-                ))}
+                <input
+                  type="text"
+                  value={tenantIdInput}
+                  onChange={e => setTenantIdInput(e.target.value)}
+                  placeholder="Enter your school tenant UUID"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                />
               </div>
 
               <button
                 type="button"
-                onClick={() => handleGoogleSignIn()}
+                onClick={() => void handleGoogleSignIn()}
                 disabled={googleAuthLoading}
                 className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold transition-all shadow-lg flex items-center justify-center gap-2.5 cursor-pointer mt-2"
               >
                 {googleAuthLoading ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin text-slate-900" />
-                    <span>Synchronizing Google Workspace Identity...</span>
+                    <span>Starting Google Workspace OIDC...</span>
                   </>
                 ) : (
                   <>
@@ -595,7 +673,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                       <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                     </svg>
-                    <span>Continue with Google Workspace ({selectedGoogleEmail})</span>
+                    <span>Continue with Google Workspace</span>
                   </>
                 )}
               </button>
@@ -627,7 +705,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <input
                         type="text"
                         value={tenantIdInput}
-                        onChange={(e) => setTenantIdInput(e.target.value)}
+                        onChange={e => setTenantIdInput(e.target.value)}
                         placeholder="School tenant UUID"
                         className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
@@ -638,7 +716,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </label>
                       <select
                         value={otpChannel}
-                        onChange={(e) => setOtpChannel(e.target.value as 'sms' | 'whatsapp')}
+                        onChange={e => setOtpChannel(e.target.value as 'sms' | 'whatsapp')}
                         className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                       >
                         <option value="sms">SMS</option>
@@ -653,7 +731,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <div className="flex gap-2">
                       <select
                         value={countryCode}
-                        onChange={(e) => setCountryCode(e.target.value)}
+                        onChange={e => setCountryCode(e.target.value)}
                         className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                       >
                         <option value="+234">Nigeria (+234)</option>
@@ -666,7 +744,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <input
                         type="tel"
                         value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        onChange={e => setPhoneNumber(e.target.value)}
                         placeholder="803 111 2233"
                         className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                       />
@@ -676,7 +754,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    onClick={handleSendPhoneOtp}
+                    onClick={() => void handleSendPhoneOtp()}
                     className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-all shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4" />
@@ -684,7 +762,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleVerifyPhoneOtp} className="space-y-3">
+                <form onSubmit={e => void handleVerifyPhoneOtp(e)} className="space-y-3">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-semibold text-slate-300">
@@ -703,7 +781,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         maxLength={6}
                         required
                         value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                        onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
                         placeholder="Enter 6-digit code"
                         className="w-full bg-slate-950 border border-emerald-500/80 rounded-xl pl-9 pr-4 py-2.5 text-sm text-white font-mono tracking-widest placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-center"
                       />
@@ -711,13 +789,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-slate-400">
-                    <span>Didn't receive code?</span>
+                    <span>Didn&apos;t receive code?</span>
                     {resendTimer > 0 ? (
                       <span className="text-slate-500 text-[11px]">Resend in {resendTimer}s</span>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleSendPhoneOtp}
+                        onClick={() => void handleSendPhoneOtp()}
                         className="text-emerald-400 hover:text-emerald-300 font-semibold"
                       >
                         Resend Code
@@ -738,7 +816,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ) : (
                       <>
                         <Check className="w-4 h-4" />
-                        <span>Verify Mobile Phone & Grant Access</span>
+                        <span>Verify Mobile Phone &amp; Grant Access</span>
                       </>
                     )}
                   </button>
@@ -747,117 +825,144 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* 4. QUICK SWITCH STAFF ACCOUNT */}
-          {mode === 'switch_account' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-300">Registered Institutional Accounts:</span>
-                <span className="text-[10px] text-slate-400">Instant test login</span>
-              </div>
-
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                {allAccounts.map((acc) => {
-                  const isCurrent = acc.id === currentAccount.id;
-                  return (
-                    <div
-                      key={acc.id}
-                      onClick={() => handleQuickSwitch(acc)}
-                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                        isCurrent
-                          ? 'bg-purple-950/40 border-purple-500/70 text-purple-100 ring-1 ring-purple-500/40'
-                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-sm text-purple-300">
-                          {acc.avatar}
-                        </div>
-                        <div>
-                          <div className="text-xs font-bold text-white flex items-center gap-2">
-                            <span>{acc.fullName}</span>
-                            {acc.primaryRole === 'principal_admin' && (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800 font-semibold">
-                                Principal Admin
-                              </span>
-                            )}
-                            {acc.assignedAdminRoles.includes('vice_principal_academic') && (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
-                                VP Academic
-                              </span>
-                            )}
-                            {acc.assignedAdminRoles.includes('examination_officer') && (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">
-                                Exam Officer
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
-                            <span>{acc.email}</span>
-                            <span>•</span>
-                            <span className="text-emerald-400">{acc.phone}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right">
-                        {isCurrent ? (
-                          <span className="px-2 py-0.5 rounded bg-purple-900/60 text-purple-300 text-[10px] font-bold border border-purple-700/50">
-                            Active
-                          </span>
-                        ) : (
-                          <button className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors">
-                            Switch
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* 5. FORGOT PASSWORD */}
+          {/* 4. FORGOT PASSWORD (REAL SIRAT RECOVERY FLOW) */}
           {mode === 'forgot_password' && (
             <div className="space-y-4">
               <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-2 text-center">
                 <Mail className="w-8 h-8 text-purple-400 mx-auto" />
                 <h4 className="text-xs font-bold text-white">Reset Account Password</h4>
                 <p className="text-xs text-slate-400">
-                  Enter your registered institutional email or phone number to receive a secure recovery code.
+                  Enter your school details and registered email to receive a server-issued recovery code.
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Email or Mobile Number
-                </label>
-                <input
-                  type="text"
-                  placeholder="principal@curriculumflow.edu.ng or +234..."
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
-                />
-              </div>
+              {!recoveryChallengeId ? (
+                <form onSubmit={e => void handleRequestPasswordRecovery(e)} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        School Tenant ID
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={tenantIdInput}
+                        onChange={e => setTenantIdInput(e.target.value)}
+                        placeholder="School tenant UUID"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        School Instance ID
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={applicationInstanceIdInput}
+                        onChange={e => setApplicationInstanceIdInput(e.target.value)}
+                        placeholder="School application instance UUID"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMode('signin')}
-                  className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
-                >
-                  Back to Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSuccessMsg('Reset code dispatched to email & mobile number.');
-                    setTimeout(() => setMode('signin'), 1500);
-                  }}
-                  className="flex-1 py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold"
-                >
-                  Send Recovery Link
-                </button>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Registered Email Address
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={recoveryEmail}
+                        onChange={e => setRecoveryEmail(e.target.value)}
+                        placeholder="principal@yourschool.edu.ng"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Channel
+                      </label>
+                      <select
+                        value={recoveryChannel}
+                        onChange={e => setRecoveryChannel(e.target.value as 'email' | 'sms' | 'whatsapp')}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                      >
+                        <option value="email">Email</option>
+                        <option value="sms">SMS</option>
+                        <option value="whatsapp">WhatsApp</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMode('signin')}
+                      className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                    >
+                      Back to Sign In
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="flex-1 py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold disabled:opacity-60"
+                    >
+                      {isSubmitting ? 'Dispatching...' : 'Send Recovery Code'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={e => void handleCompletePasswordRecovery(e)} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      6-Digit Recovery Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      value={recoveryCode}
+                      onChange={e => setRecoveryCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Enter 6-digit code"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      New Password (12+ characters)
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={12}
+                      value={newRecoveryPassword}
+                      onChange={e => setNewRecoveryPassword(e.target.value)}
+                      placeholder="Enter a strong new password"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRecoveryChallengeId(null)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                    >
+                      Start Over
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="flex-1 py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold disabled:opacity-60"
+                    >
+                      {isSubmitting ? 'Updating Password...' : 'Reset Password'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
         </div>
@@ -866,10 +971,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="px-6 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
           <div className="flex items-center gap-1.5">
             <Building2 className="w-3.5 h-3.5 text-purple-400" />
-            <span>Office of the Principal • Root IAM Security Layer</span>
+            <span>School Instance Auth • Server-Enforced Session Layer</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-slate-500">256-Bit SSL Enforced</span>
+            <span className="text-slate-500">Zero-Trust Verified</span>
           </div>
         </div>
       </div>

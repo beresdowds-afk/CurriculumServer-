@@ -40,7 +40,10 @@ import type {
   CanonicalFeatureSuiteId
 } from '../../packages/shared-types/src/canonicalSchoolFeatureArchitecture';
 import type { PublicCommercialCatalog } from '../../packages/shared-types/src/commercialBillingArchitecture';
-import type { SchoolProvisioningConfirmation } from '../../packages/shared-types/src/apiContracts';
+import type {
+  MultiSuiteProvisioningLifecycleStage,
+  SchoolProvisioningConfirmation
+} from '../../packages/shared-types/src/apiContracts';
 
 interface ProvisionSchoolModalProps {
   isOpen: boolean;
@@ -155,6 +158,13 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
   const [questionBankProvisioningEnabled, setQuestionBankProvisioningEnabled] = useState(false);
   const [questionBankSourceMode, setQuestionBankSourceMode] = useState<'school_owned_textbooks' | 'central_ai_textbook_bank'>('school_owned_textbooks');
   const [stepError, setStepError] = useState('');
+
+  // Section 5 Multi-Suite Capacity, Region, Custom Domain & Bound Customer Approval
+  const [expectedConcurrentUsers, setExpectedConcurrentUsers] = useState(150);
+  const [deploymentRegion, setDeploymentRegion] = useState<'europe-west1' | 'europe-west4' | 'us-central1'>('europe-west1');
+  const [requestedCustomDomain, setRequestedCustomDomain] = useState('');
+  const [approvedCompositionHash, setApprovedCompositionHash] = useState<string | null>(null);
+  const [lifecycleStage, setLifecycleStage] = useState<MultiSuiteProvisioningLifecycleStage>('draft_configuration');
 
   // Step 4: Provisioning Animation & Result State
   const [isProvisioning, setIsProvisioning] = useState(false);
@@ -275,12 +285,23 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
       `Submitting authoritative school provisioning request for "${trimmedSchoolName}" to POST /api/v1/schools/provision...`
     ]);
 
+    const isApprovalBound = approvedCompositionHash === compositionPreview.compositionHash;
+    if (!isApprovalBound) {
+      setProvisioningError(
+        'Explicit authenticated customer approval bound to the current composition snapshot hash is required before submission.'
+      );
+      setLifecycleStage('awaiting_customer_approval');
+      return;
+    }
+
+    setLifecycleStage('readiness_evaluation');
     const slug = trimmedSchoolName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'school-instance';
 
     try {
+      setLifecycleStage('provisioning_in_progress');
       const enabledFeatureIds = [
         'feat_school_administration_identity',
         ...REUSABLE_FEATURE_IDS.filter(fid => enabledFeatures[fid])
@@ -298,7 +319,11 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
             ? 'lease'
             : 'year';
 
-      const idempotencyKey = `prov_${slug}_${Date.now()}`;
+      const resolvedCompositionHash = compositionPreview.compositionHash ?? '';
+      const idempotencyKey = `prov_${slug}_${resolvedCompositionHash.slice(0, 16)}`;
+      const correlationId = `corr_ui_${slug}_${resolvedCompositionHash.slice(0, 12)}`;
+      const approvedAt = new Date().toISOString();
+      const priceBookVersion = publishedCatalog?.available ? publishedCatalog.versionCode || '' : '';
       const response = await unifiedApiClient.provisionSchool(
         {
           school: {
@@ -341,14 +366,33 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
           templateVersion: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion,
           enabledFeatures: enabledFeatureIds,
           selectedSuites: selectedSuiteIds,
+          canonicalFeatures: [...compositionPreview.resolvedInstallOrder],
           optionalSuiteFeatures: selectedOptionalFeatureIds,
           campusLogisticsCapabilities: selectedLogisticsChildIds,
+          compositionSnapshotHash: compositionPreview.compositionHash ?? '',
+          capacity: {
+            expectedStudents: studentCapacity,
+            expectedConcurrentUsers
+          },
+          customerApproval: {
+            approved: true,
+            approvedByEmail: trimmedAdminEmail,
+            approvedAt,
+            boundCompositionHash: compositionPreview.compositionHash ?? '',
+            boundTemplateId: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateId,
+            boundTemplateVersion: AUTHORITATIVE_DEFAULT_SCHOOL_TEMPLATE.templateVersion,
+            boundSuites: selectedSuiteIds,
+            boundOptionalCapabilities: [...selectedOptionalFeatureIds, ...selectedLogisticsChildIds],
+            boundArchitecture: deploymentArchitecture,
+            boundDatabaseProvider: compositionPreview.databaseArchitecture.provider,
+            boundRegion: deploymentRegion,
+            boundPriceBookVersion: priceBookVersion || undefined
+          },
+          correlationId,
           commercial: {
             commercialModel: commercialModelValue,
             planReference: authoritativePlan?.serviceId || '',
-            priceReference: publishedCatalog?.available
-              ? publishedCatalog.versionCode || ''
-              : '',
+            priceReference: priceBookVersion,
             priceBookVersionId: publishedCatalog?.priceBookVersionId || undefined,
             serviceId: authoritativePlan?.serviceId,
             currency: 'NGN',
@@ -361,16 +405,28 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                   : undefined
           },
           deployment: {
-            requestedSubdomain: slug
+            requestedSubdomain: slug,
+            requestedCustomDomain: requestedCustomDomain.trim() || undefined,
+            region: deploymentRegion,
+            databaseProvider: compositionPreview.databaseArchitecture.provider
           }
         },
         idempotencyKey
       );
 
       setProvisioningConfirmation(response);
+      const isDedicatedArch = deploymentArchitecture !== 'shared_database';
+      if (response.instanceStatus === 'active' && response.provisioningStatus === 'ready') {
+        setLifecycleStage('provisioned_and_activated');
+      } else if (isDedicatedArch) {
+        setLifecycleStage('awaiting_internal_approval');
+      } else {
+        setLifecycleStage('verification_in_progress');
+      }
       setProvisioningLogs(prev => [
         ...prev,
         `Provisioning operation recorded: ${response.operationId} (status: ${response.provisioningStatus}).`,
+        `Correlation ID: ${correlationId} · Composition Hash: ${resolvedCompositionHash.slice(0, 16)}…`,
         `Tenant ID: ${response.tenantId} · School ID: ${response.schoolId} · Instance ID: ${response.instanceId}.`,
         `Invitation delivery: ${response.invitationDeliveryStatus} · Admin activation: ${response.administratorActivationStatus}.`
       ]);
@@ -529,6 +585,7 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
         (err instanceof Error ? err.message : errObj.message) ||
         'Provisioning request was rejected by the backend. Ensure you are authenticated as a Platform Administrator and PostgreSQL persistence is active.';
       setProvisioningError(msg);
+      setLifecycleStage('provisioning_failed');
       setProvisioningLogs(prev => [...prev, `FAILED: ${msg}`]);
     } finally {
       setIsProvisioning(false);
@@ -1275,6 +1332,70 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                     </span>
                   )}
                 </div>
+
+                {/* Concurrency, Target Region & Custom Domain Requirements */}
+                <div className="pt-2 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Expected Concurrent Users</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={50000}
+                      value={expectedConcurrentUsers}
+                      onChange={e => setExpectedConcurrentUsers(Math.max(10, Number(e.target.value) || 50))}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Target Cloud Region</label>
+                    <select
+                      value={deploymentRegion}
+                      onChange={e => setDeploymentRegion(e.target.value as 'europe-west1' | 'europe-west4' | 'us-central1')}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                    >
+                      <option value="europe-west1">europe-west1 (Belgium)</option>
+                      <option value="europe-west4">europe-west4 (Netherlands)</option>
+                      <option value="us-central1">us-central1 (Iowa)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Optional Custom Domain</label>
+                    <input
+                      type="text"
+                      value={requestedCustomDomain}
+                      onChange={e => setRequestedCustomDomain(e.target.value)}
+                      placeholder="portal.yourschool.edu.ng"
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Explicit Authenticated Customer Approval Bound to Immutable Snapshot Hash */}
+                <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                  <label className="flex items-start gap-2.5 text-[11px] text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={approvedCompositionHash === compositionPreview.compositionHash}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        setApprovedCompositionHash(checked ? (compositionPreview.compositionHash ?? null) : null);
+                        setLifecycleStage(checked ? 'approved' : 'awaiting_customer_approval');
+                      }}
+                      className="mt-0.5 rounded border-slate-600 bg-slate-900 text-emerald-500"
+                    />
+                    <span>
+                      <strong>Explicit Customer Configuration Approval:</strong> I approve provisioning the exact selected
+                      suites, optional capabilities, and <span className="font-mono">{deploymentArchitecture}</span>{' '}
+                      architecture bound to snapshot hash{' '}
+                      <span className="font-mono text-indigo-300">{(compositionPreview.compositionHash ?? '').slice(0, 16)}…</span>.
+                      {deploymentArchitecture !== 'shared_database' && (
+                        <span className="block text-amber-300 mt-0.5">
+                          Standalone dedicated infrastructure additionally requires separate internal human/PIAM approval before activation.
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                </div>
               </div>
 
               {/* Optional Question Bank & Content Provisioning Selector (Disabled by Default) */}
@@ -1458,16 +1579,62 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
                 </div>
               ) : createdTenant && provisioningConfirmation ? (
                 <div className="space-y-4">
+                  {/* Honest 9-Stage Provisioning Lifecycle Tracker */}
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                        Authoritative Provisioning Lifecycle State
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-amber-300">
+                        {lifecycleStage}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-[10px]">
+                      {(
+                        [
+                          ['draft_configuration', 'Draft'],
+                          ['readiness_evaluation', 'Readiness'],
+                          ['awaiting_customer_approval', 'Customer Approval'],
+                          ['awaiting_internal_approval', 'Internal PIAM'],
+                          ['approved', 'Approved'],
+                          ['provisioning_in_progress', 'Provisioning'],
+                          ['verification_in_progress', 'Verifying'],
+                          ['provisioning_failed', 'Failed'],
+                          ['provisioned_and_activated', 'Activated']
+                        ] as const
+                      ).map(([stageId, label]) => (
+                        <div
+                          key={stageId}
+                          className={`px-2 py-1 rounded border text-center font-medium ${
+                            lifecycleStage === stageId
+                              ? stageId === 'provisioned_and_activated'
+                                ? 'bg-emerald-950 border-emerald-500 text-emerald-300'
+                                : stageId === 'provisioning_failed'
+                                  ? 'bg-rose-950 border-rose-500 text-rose-300'
+                                  : 'bg-amber-950/70 border-amber-500 text-amber-200'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-500'
+                          }`}
+                        >
+                          {label}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-3">
                     <div className="p-2 rounded-lg bg-emerald-900/80 text-emerald-300">
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-white">
-                        Authoritative Provisioning Recorded ({provisioningConfirmation.provisioningStatus})
+                        {lifecycleStage === 'provisioned_and_activated'
+                          ? 'Provisioned and Activated'
+                          : lifecycleStage === 'awaiting_internal_approval'
+                            ? 'Recorded — Awaiting Independent Internal/PIAM Approval'
+                            : `Provisioning Recorded — Verification Pending (${provisioningConfirmation.provisioningStatus})`}
                       </h4>
                       <p className="text-xs text-emerald-300/90">
-                        {createdTenant.schoolName} was created on the backend (Operation {provisioningConfirmation.operationId}).
+                        {createdTenant.schoolName} operation {provisioningConfirmation.operationId} is persisted on the backend. School activation completes only after all mandatory verification gates pass.
                       </p>
                     </div>
                   </div>
@@ -1559,7 +1726,17 @@ export const ProvisionSchoolModal: React.FC<ProvisionSchoolModalProps> = ({
           {currentStep === 3 && (
             <button
               onClick={handleStartProvisioning}
-              className="ml-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-950/50 flex items-center gap-2 transition-all"
+              disabled={approvedCompositionHash !== compositionPreview.compositionHash}
+              title={
+                approvedCompositionHash !== compositionPreview.compositionHash
+                  ? 'Confirm explicit customer configuration approval above before submitting.'
+                  : 'Submit approved multi-suite provisioning request'
+              }
+              className={`ml-auto px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-lg flex items-center gap-2 transition-all ${
+                approvedCompositionHash === compositionPreview.compositionHash
+                  ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/50'
+                  : 'bg-slate-700 text-slate-400 cursor-not-allowed'
+              }`}
             >
               <Sparkles className="w-4 h-4" />
               <span>Provision School Instance</span>

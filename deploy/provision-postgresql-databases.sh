@@ -55,12 +55,6 @@ SEED_NERDC_BASELINE="false"
 #   - Strictly PostgreSQL 17+ provisioning & migration script.
 #   - Firestore is EXPRESSLY EXCLUDED; central Firebase Auth/Storage are out of scope here.
 #   - WIF / CI service-account bindings are unchanged.
-#   - Instance-name discrepancy note (preserved without silent renaming): this script,
-#     deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml, and legacy
-#     .github/workflows/provision-postgresql-databases.yml default to `curriculum-postgres-prod`,
-#     while Phase 1 / CS-IIME IAM spec docs reference `curriculum-postgres-primary`.
-#     Tracked explicitly for separate operator reconciliation.
-# GCP / Cloud SQL defaults aligned with deploy/provision-curriculum-gcp-foundation.sh
 PROJECT_ID="${PROJECT_ID:-curious-subject-477114-e4}"
 REGION="${REGION:-europe-west1}"
 CLOUD_SQL_INSTANCE="${CLOUD_SQL_INSTANCE:-curriculum-postgres-prod}"
@@ -109,6 +103,8 @@ usage() {
 for arg in "$@"; do
   case "$arg" in
     --mode=*) MODE="${arg#*=}" ;;
+    --action=dry-run) ACTION="dry-run" ;;
+    --action=apply) ACTION="apply" ;;
     --apply) ACTION="apply" ;;
     --dry-run) ACTION="dry-run" ;;
     --yes|-y) AUTO_APPROVE="true" ;;
@@ -125,6 +121,7 @@ for arg in "$@"; do
 done
 
 case "$MODE" in
+  supabase) MODE="supabase-postgres" ;;
   supabase-postgres|direct-postgres|gcp-cloudsql) ;;
   *)
     echo "ERROR: Invalid --mode='$MODE'. Expected 'supabase-postgres', 'direct-postgres', or 'gcp-cloudsql'." >&2
@@ -178,7 +175,7 @@ validate_control_plane_secret() {
   return 0
 }
 
-# Build psql or node SQL execution helper so verification works whether psql is installed or not.
+# Build psql or Node.js SQL execution helper (never logs passwords)
 run_sql_file_or_stdin() {
   local db_url="$1"
   local sql_content="$2"
@@ -195,11 +192,10 @@ SQL
 import { Client } from 'pg';
 const url = process.env.SQL_TARGET_URL;
 const statement = process.env.SQL_STATEMENT;
-const parsed = new URL(url);
-const sslmode = parsed.searchParams.get('sslmode');
+const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
 const client = new Client({
   connectionString: url,
-  ssl: sslmode === 'disable' || parsed.hostname.startsWith('/') ? false : { rejectUnauthorized: false }
+  ssl: sslDisabled ? false : { rejectUnauthorized: false }
 });
 await client.connect();
 try {
@@ -223,11 +219,10 @@ run_sql_scalar() {
 import { Client } from 'pg';
 const url = process.env.SQL_TARGET_URL;
 const statement = process.env.SQL_STATEMENT;
-const parsed = new URL(url);
-const sslmode = parsed.searchParams.get('sslmode');
+const sslDisabled = /sslmode=disable/i.test(url) || /127\.0\.0\.1|localhost/i.test(url);
 const client = new Client({
   connectionString: url,
-  ssl: sslmode === 'disable' || parsed.hostname.startsWith('/') ? false : { rejectUnauthorized: false }
+  ssl: sslDisabled ? false : { rejectUnauthorized: false }
 });
 await client.connect();
 try {
@@ -763,7 +758,7 @@ run_direct_postgres_mode() {
 }
 
 run_gcp_cloudsql_mode() {
-  log "Mode: gcp-cloudsql | Project: ${PROJECT_ID} | Region: ${REGION} | Instance: ${CLOUD_SQL_INSTANCE} | Action: ${ACTION}"
+  log "Mode: gcp-cloudsql | Project: ${PROJECT_ID} | Region: ${REGION} | Instance: ${CLOUD_SQL_INSTANCE} | Database: ${PG_DATABASE} | Action: ${ACTION}"
 
   require_cmd gcloud
   require_cmd jq
@@ -776,8 +771,8 @@ run_gcp_cloudsql_mode() {
   if [[ "$ACTION" == "apply" && "$VERIFY_ONLY" != "true" && "$AUTO_APPROVE" != "true" ]]; then
     echo
     echo "This will provision/reconcile Cloud SQL PostgreSQL 17 (${CLOUD_SQL_INSTANCE}),"
-    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply migrations 001–086,"
-    echo "and verify restricted runtime role '${RUNTIME_ROLE}'."
+    echo "create database '${PG_DATABASE}', manage Secret Manager secrets, apply all verified"
+    echo "migrations, and verify restricted runtime role '${RUNTIME_ROLE}'."
     read -r -p "Type exactly 'APPLY POSTGRES PROVISIONING': " confirm
     [[ "$confirm" == "APPLY POSTGRES PROVISIONING" ]] || die "Confirmation failed."
   fi

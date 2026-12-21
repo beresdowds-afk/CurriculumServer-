@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { unifiedApiClient } from '../services/unifiedApiClient';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -50,12 +51,11 @@ interface QaExecutionRun {
 }
 
 function getAuthHeaders(): HeadersInit {
-  const token =
-    (typeof window !== 'undefined' &&
-      (window.localStorage.getItem('curriculum_tenant_token') ||
-        window.localStorage.getItem('tenant_auth_token'))) ||
-    '';
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = unifiedApiClient.getActiveToken() || '';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'fetch'
+  };
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
@@ -77,12 +77,12 @@ export const QualityAssuranceTab: React.FC<{ applicationInstanceId?: string }> =
     setErrorMessage(null);
     try {
       const [suitesRes, runsRes] = await Promise.all([
-        fetch('/api/v1/qa/suites', { headers: getAuthHeaders() }),
+        fetch('/api/v1/qa/suites', { headers: getAuthHeaders(), credentials: 'include' }),
         fetch(
           instanceIdInput.trim()
             ? `/api/v1/qa/runs?applicationInstanceId=${encodeURIComponent(instanceIdInput.trim())}`
             : '/api/v1/qa/runs',
-          { headers: getAuthHeaders() }
+          { headers: getAuthHeaders(), credentials: 'include' }
         )
       ]);
 
@@ -104,7 +104,8 @@ export const QualityAssuranceTab: React.FC<{ applicationInstanceId?: string }> =
 
       if (fetchedRuns.length > 0) {
         const detailRes = await fetch(`/api/v1/qa/runs/${encodeURIComponent(fetchedRuns[0].id)}`, {
-          headers: getAuthHeaders()
+          headers: getAuthHeaders(),
+          credentials: 'include'
         });
         if (detailRes.ok) {
           const detailPayload = await detailRes.json();
@@ -137,6 +138,7 @@ export const QualityAssuranceTab: React.FC<{ applicationInstanceId?: string }> =
       const res = await fetch('/api/v1/qa/runs', {
         method: 'POST',
         headers: getAuthHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
           applicationInstanceId: instanceIdInput.trim(),
           triggerMode: 'manual',

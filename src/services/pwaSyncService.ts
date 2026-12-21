@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { unifiedApiClient } from './unifiedApiClient';
 
 export interface PwaMutation {
   id: string;
@@ -157,19 +158,12 @@ class PwaSyncManager {
   private getSyncAuthHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Accept: 'application/json'
+      Accept: 'application/json',
+      'X-Requested-With': 'fetch'
     };
-    if (typeof window !== 'undefined') {
-      try {
-        const token =
-          window.sessionStorage?.getItem('cf_school_flow_jwt') ||
-          window.sessionStorage?.getItem('cf_control_plane_jwt');
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-      } catch {
-        // sessionStorage unavailable in restricted browser contexts; proceed without stored token
-      }
+    const token = unifiedApiClient.getActiveToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
     return headers;
   }

@@ -27,7 +27,7 @@ export function createDefaultLandingFooter(appKey: LandingFooterAppKey): Landing
   }
   return {
     appKey: 'curriculum_flow',
-    copyrightText: `© ${year} Curriculum Flow Academic OS. All rights reserved.`,
+    copyrightText: `© ${year} Curriculum Flow. An EastForte platform. All rights reserved.`,
     institutionalAddress: 'Km 12, Academic Boulevard, Ikeja GRA, Lagos State, Nigeria',
     email: 'hello@curriculumflow.com.ng',
     phoneNumber: '+234 803 555 0192',

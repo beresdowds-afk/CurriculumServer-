@@ -215,6 +215,25 @@ export function validateSchoolProvisioningRequest(value: unknown): SchoolProvisi
     if (!suiteComposition.valid) {
       throw new Error(`SUITE_COMPOSITION_INVALID: ${suiteComposition.errors.join(' ')}`);
     }
+    if (
+      request.compositionSnapshotHash &&
+      request.compositionSnapshotHash.trim() !== '' &&
+      request.compositionSnapshotHash.trim() !== suiteComposition.compositionHash
+    ) {
+      throw new Error(
+        `COMPOSITION_HASH_MISMATCH: Submitted compositionSnapshotHash '${request.compositionSnapshotHash}' does not match canonical resolved composition hash '${suiteComposition.compositionHash}'.`
+      );
+    }
+    if (request.customerApproval) {
+      const approvalCheck = verifyProvisioningApprovalBinding({
+        request,
+        resolvedCompositionHash: suiteComposition.compositionHash ?? '',
+        resolvedDatabaseProvider: resolvedDbProvider
+      });
+      if (!approvalCheck.valid) {
+        throw new Error(`${approvalCheck.code}: ${approvalCheck.reason}`);
+      }
+    }
     composedCanonicalFeatures = [...suiteComposition.resolvedInstallOrder];
   }
 
@@ -636,3 +655,236 @@ function escapeHtml(value: string): string {
     "'": '&#39;'
   })[character]!);
 }
+
+export interface ApprovalBindingVerificationResult {
+  readonly valid: boolean;
+  readonly code?:
+    | 'CUSTOMER_APPROVAL_MISSING'
+    | 'CUSTOMER_APPROVAL_EXPIRED'
+    | 'APPROVAL_COMPOSITION_MISMATCH'
+    | 'APPROVAL_TEMPLATE_MISMATCH'
+    | 'APPROVAL_SUITES_MISMATCH'
+    | 'APPROVAL_ARCHITECTURE_MISMATCH'
+    | 'APPROVAL_DATABASE_PROVIDER_MISMATCH'
+    | 'APPROVAL_REGION_MISMATCH'
+    | 'APPROVAL_PRICE_BOOK_MISMATCH'
+    | 'UNPUBLISHED_DRAFT_PRICE_BOOK'
+    | 'INTERNAL_PIAM_APPROVAL_REQUIRED'
+    | 'INTERNAL_APPROVAL_EXPIRED'
+    | 'INTERNAL_APPROVAL_HASH_MISMATCH'
+    | 'APPROVAL_TENANT_SCOPE_MISMATCH';
+  readonly reason?: string;
+}
+
+/**
+ * Authoritative Section 11 Immutable Approval-Binding Verifier.
+ * Ensures customer approval is cryptographically bound to the exact composition,
+ * template@version, suites, architecture, database provider, region, and price book,
+ * and enforces separate internal human/PIAM approval for standalone dedicated infrastructure.
+ */
+export function verifyProvisioningApprovalBinding(input: {
+  readonly request: SchoolProvisioningRequest;
+  readonly resolvedCompositionHash: string;
+  readonly resolvedDatabaseProvider: 'supabase_postgres' | 'cloud_sql_postgres';
+  readonly requirePublishedPriceBook?: boolean;
+  readonly requireInternalApprovalForDedicated?: boolean;
+  readonly expectedTenantId?: string;
+  readonly expectedSchoolId?: string;
+  readonly expectedApplicationInstanceId?: string;
+  readonly nowMs?: number;
+}): ApprovalBindingVerificationResult {
+  const nowMs = input.nowMs ?? Date.now();
+  const approval = input.request.customerApproval;
+  if (!approval || approval.approved !== true) {
+    return {
+      valid: false,
+      code: 'CUSTOMER_APPROVAL_MISSING',
+      reason: 'Explicit authenticated customer approval is required before provisioning.'
+    };
+  }
+  if (approval.expiresAt) {
+    const exp = Date.parse(approval.expiresAt);
+    if (!Number.isFinite(exp) || exp <= nowMs) {
+      return {
+        valid: false,
+        code: 'CUSTOMER_APPROVAL_EXPIRED',
+        reason: `Customer approval expired at ${approval.expiresAt}; fresh approval is required.`
+      };
+    }
+  }
+  if (approval.boundCompositionHash !== input.resolvedCompositionHash) {
+    return {
+      valid: false,
+      code: 'APPROVAL_COMPOSITION_MISMATCH',
+      reason: 'Configuration changed after customer approval (composition hash mismatch); prior approval is invalidated.'
+    };
+  }
+  if (
+    approval.boundTemplateId !== input.request.templateId.trim() ||
+    approval.boundTemplateVersion !== input.request.templateVersion.trim()
+  ) {
+    return {
+      valid: false,
+      code: 'APPROVAL_TEMPLATE_MISMATCH',
+      reason: 'Application template or version changed after customer approval.'
+    };
+  }
+  const reqSuites = [...(input.request.selectedSuites ?? [])].sort().join(',');
+  const boundSuites = [...(approval.boundSuites ?? [])].sort().join(',');
+  if (reqSuites !== boundSuites) {
+    return {
+      valid: false,
+      code: 'APPROVAL_SUITES_MISMATCH',
+      reason: 'Selected suites changed after customer approval; prior approval is invalidated.'
+    };
+  }
+  if (approval.boundArchitecture !== input.request.architecture) {
+    return {
+      valid: false,
+      code: 'APPROVAL_ARCHITECTURE_MISMATCH',
+      reason: 'Deployment architecture changed after customer approval; prior approval is invalidated.'
+    };
+  }
+  if (approval.boundDatabaseProvider && approval.boundDatabaseProvider !== input.resolvedDatabaseProvider) {
+    return {
+      valid: false,
+      code: 'APPROVAL_DATABASE_PROVIDER_MISMATCH',
+      reason: 'Database provider changed after customer approval.'
+    };
+  }
+  if (
+    approval.boundRegion &&
+    input.request.deployment?.region &&
+    approval.boundRegion !== input.request.deployment.region
+  ) {
+    return {
+      valid: false,
+      code: 'APPROVAL_REGION_MISMATCH',
+      reason: 'Target deployment region changed after customer approval.'
+    };
+  }
+  const priceRef = (input.request.commercial?.priceReference || '').trim();
+  if (
+    approval.boundPriceBookVersion &&
+    priceRef &&
+    approval.boundPriceBookVersion !== priceRef
+  ) {
+    return {
+      valid: false,
+      code: 'APPROVAL_PRICE_BOOK_MISMATCH',
+      reason: 'Commercial price book version changed after customer approval; fresh approval is required.'
+    };
+  }
+  if (
+    input.requirePublishedPriceBook &&
+    (!priceRef || /draft/i.test(priceRef) || priceRef.toUpperCase().includes('NG-2026.1-DRAFT'))
+  ) {
+    return {
+      valid: false,
+      code: 'UNPUBLISHED_DRAFT_PRICE_BOOK',
+      reason: `Billable production provisioning is blocked: price book '${priceRef || 'UNPUBLISHED'}' is not a published Finance-approved production price book.`
+    };
+  }
+  if (
+    (input.expectedTenantId && approval.boundTenantId && approval.boundTenantId !== input.expectedTenantId) ||
+    (input.expectedSchoolId && approval.boundSchoolId && approval.boundSchoolId !== input.expectedSchoolId) ||
+    (input.expectedApplicationInstanceId &&
+      approval.boundApplicationInstanceId &&
+      approval.boundApplicationInstanceId !== input.expectedApplicationInstanceId)
+  ) {
+    return {
+      valid: false,
+      code: 'APPROVAL_TENANT_SCOPE_MISMATCH',
+      reason: 'Approval tenant, school, or application-instance binding does not match target context.'
+    };
+  }
+
+  const isDedicated =
+    input.request.architecture === 'dedicated_database' ||
+    input.request.architecture === 'dedicated_infrastructure';
+  if (isDedicated && (input.requireInternalApprovalForDedicated || input.request.internalApproval)) {
+    const internal = input.request.internalApproval;
+    if (!internal || !internal.approvalId?.trim() || !internal.piamApprovalId?.trim()) {
+      return {
+        valid: false,
+        code: 'INTERNAL_PIAM_APPROVAL_REQUIRED',
+        reason:
+          'Customer approval never replaces separate internal human/PIAM approval for standalone dedicated infrastructure.'
+      };
+    }
+    if (internal.expiresAt) {
+      const iExp = Date.parse(internal.expiresAt);
+      if (!Number.isFinite(iExp) || iExp <= nowMs) {
+        return {
+          valid: false,
+          code: 'INTERNAL_APPROVAL_EXPIRED',
+          reason: `Internal PIAM approval '${internal.approvalId}' has expired.`
+        };
+      }
+    }
+    if (internal.boundContractHash !== input.resolvedCompositionHash) {
+      return {
+        valid: false,
+        code: 'INTERNAL_APPROVAL_HASH_MISMATCH',
+        reason: 'Internal PIAM approval hash does not match the current immutable provisioning contract.'
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+export type ProvisioningAuditMilestone =
+  | 'requested'
+  | 'evaluated'
+  | 'approved'
+  | 'submitted'
+  | 'executed'
+  | 'verified'
+  | 'activated';
+
+export interface ProvisioningAuditCorrelationRecord {
+  readonly provisioningRunId: string;
+  readonly correlationId: string;
+  readonly customerId: string | null;
+  readonly tenantId: string;
+  readonly schoolId: string;
+  readonly applicationInstanceId: string;
+  readonly canonicalContractId: string;
+  readonly contractHash: string;
+  readonly selectedSuites: readonly string[];
+  readonly selectedFeatures: readonly string[];
+  readonly optionalCapabilities: readonly string[];
+  readonly templateVersion: string;
+  readonly architecture: string;
+  readonly priceBookVersion: string | null;
+  readonly approvalReferences: {
+    readonly customerApprovedAt: string | null;
+    readonly internalApprovalId: string | null;
+    readonly piamApprovalId: string | null;
+  };
+  readonly milestone: ProvisioningAuditMilestone;
+  readonly verificationPassed: boolean;
+  readonly failureDetails: string | null;
+  readonly retryCount: number;
+  readonly recordedAt: string;
+}
+
+/**
+ * Builds a structured, redacted audit record enforcing Section 14 observability invariants.
+ * Strictly blocks recording 'activated' before independent verification succeeds.
+ */
+export function buildProvisioningAuditCorrelationRecord(
+  input: Omit<ProvisioningAuditCorrelationRecord, 'recordedAt'>
+): ProvisioningAuditCorrelationRecord {
+  if (input.milestone === 'activated' && !input.verificationPassed) {
+    throw new Error(
+      'AUDIT_INVARIANT_VIOLATION: Cannot record milestone "activated" before independent verificationPassed=true.'
+    );
+  }
+  return {
+    ...input,
+    recordedAt: new Date().toISOString()
+  };
+}
+

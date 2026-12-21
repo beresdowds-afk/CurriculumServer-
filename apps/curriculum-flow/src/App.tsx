@@ -268,6 +268,8 @@ const handleHash = () => {
 
   // These hashes belong to the public Curriculum Flow product landing page.
   const publicLandingAnchors = [
+    'top',
+    'features',
     'overview',
     'about',
     'academics',
@@ -282,7 +284,8 @@ const handleHash = () => {
     'security',
     'faq',
     'portal-login',
-    'demo'
+    'demo',
+    'contact'
   ];
 
   if (

@@ -1,106 +1,201 @@
-import React from 'react';
-import { Server, GraduationCap, MapPin, Mail, Phone, Pencil } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Edit3, Save, X } from 'lucide-react';
+import {
+  FooterEditableFields,
+  LandingFooterAppKey,
+  LandingFooterConfig
+} from '../types/homepageEngine';
+import { createDefaultLandingFooter } from '../data/homepageTemplatesData';
+import { homepageClient } from '../services/homepageClient';
 import { CANONICAL_LANDING_URLS } from '../services/domainRouter';
-import type { LandingFooterAppKey, FooterEditableFields } from '../types/homepageEngine';
 
 export interface LandingFooterProps {
   variant: LandingFooterAppKey;
-  footer: FooterEditableFields;
-  onEditFooter?: () => void;
+  footer?: FooterEditableFields;
   canEditFooter?: boolean;
-  // Optional navigation callbacks for Curriculum Server variant
+  onEditFooter?: () => void;
+  onFooterUpdated?: (footer: LandingFooterConfig) => void;
   onExploreFlow?: () => void;
-  onOpenControlPlaneLogin?: () => void;
-  onOpenCustomerPortalLogin?: () => void;
-  onNavigateToControlPlaneTab?: (tab: string) => void;
-  // Optional navigation callbacks for Curriculum Flow variant
   onSwitchToServer?: () => void;
   onOpenUniversalOnboarding?: () => void;
   onOpenSchoolSignIn?: () => void;
-  onOpenWorkspaceTab?: (tab: string) => void;
+  onOpenControlPlaneLogin?: () => void;
+  onAction?: (actionId: string) => void;
 }
 
 export const LandingFooter: React.FC<LandingFooterProps> = ({
   variant,
-  footer,
-  onEditFooter,
+  footer: externalFooter,
   canEditFooter = false,
+  onEditFooter,
+  onFooterUpdated,
   onExploreFlow,
-  onOpenControlPlaneLogin,
-  onOpenCustomerPortalLogin,
-  onNavigateToControlPlaneTab,
   onSwitchToServer,
   onOpenUniversalOnboarding,
-  onOpenSchoolSignIn
+  onOpenSchoolSignIn,
+  onOpenControlPlaneLogin,
+  onAction
 }) => {
   const isServer = variant === 'curriculum_server';
+  const defaultFooter = createDefaultLandingFooter(variant);
+  const [footer, setFooter] = useState<FooterEditableFields>(externalFooter || defaultFooter);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState<FooterEditableFields>(externalFooter || defaultFooter);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const scrollToAnchor = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
-    const el = typeof document !== 'undefined' ? document.getElementById(sectionId) : null;
-    if (el) {
-      e.preventDefault();
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${sectionId}`);
-      }
+  useEffect(() => {
+    if (externalFooter) {
+      setFooter(externalFooter);
+      setDraft(externalFooter);
+    }
+  }, [externalFooter]);
+
+  const handleOpenEdit = () => {
+    if (onEditFooter) {
+      onEditFooter();
+      return;
+    }
+    setDraft(footer);
+    setSaveError(null);
+    setSaveMessage(null);
+    setIsEditing(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    try {
+      const result = await homepageClient.updatePlatformFooter(variant, {
+        copyrightText: draft.copyrightText,
+        institutionalAddress: draft.institutionalAddress,
+        email: draft.email,
+        phoneNumber: draft.phoneNumber
+      });
+      setFooter(result.config);
+      setDraft(result.config);
+      setIsEditing(false);
+      setSaveMessage('Footer contact details saved.');
+      onFooterUpdated?.(result.config);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to save footer updates. Super Admin permissions required.';
+      setSaveError(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hasFlowCallback = Boolean(onExploreFlow || onAction);
+  const hasServerCallback = Boolean(onSwitchToServer || onAction);
+
+  const handleFlowClick = () => {
+    if (onExploreFlow) {
+      onExploreFlow();
+      return;
+    }
+    if (onAction) {
+      onAction('open_flow');
+    }
+  };
+
+  const handleServerClick = () => {
+    if (onSwitchToServer) {
+      onSwitchToServer();
+      return;
+    }
+    if (onAction) {
+      onAction('open_server');
+    }
+  };
+
+  const handleSchoolPortalClick = () => {
+    if (onOpenSchoolSignIn) {
+      onOpenSchoolSignIn();
+      return;
+    }
+    if (onAction) {
+      onAction('open_school_portal');
+    }
+  };
+
+  const handleOnboardingClick = () => {
+    if (onOpenUniversalOnboarding) {
+      onOpenUniversalOnboarding();
+      return;
+    }
+    if (onAction) {
+      onAction('open_onboarding');
+    }
+  };
+
+  const handleAdminLoginClick = () => {
+    if (onOpenControlPlaneLogin) {
+      onOpenControlPlaneLogin();
+      return;
+    }
+    if (onAction) {
+      onAction('open_admin_login');
     }
   };
 
   return (
-    <footer className="bg-[#05070B] border-t border-slate-800/80 py-12 text-slate-400 text-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
-        <div className="lg:col-span-2 space-y-4">
-          <button
-            type="button"
-            onClick={() => typeof window !== 'undefined' && window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2 text-white font-bold text-sm hover:opacity-90 transition-opacity cursor-pointer"
-          >
-            {isServer ? (
-              <Server className="w-4 h-4 text-purple-400" />
-            ) : (
-              <GraduationCap className="w-4 h-4 text-emerald-400" />
-            )}
-            <span>{isServer ? 'CURRICULUM SERVER' : 'CURRICULUM FLOW'}</span>
-          </button>
-          <p className="leading-relaxed max-w-md text-slate-400">
-            {isServer
-              ? 'Authoritative multi-architecture educational SaaS platform providing sovereign instance provisioning, PostgreSQL relational storage, and NERDC curriculum management.'
-              : 'Institutional school ERP uniting academic management, school administration, bursary governance, campus operations, and stakeholder communications.'}
-          </p>
+    <footer
+      id="contact"
+      data-footer-variant={variant}
+      className={
+        isServer
+          ? 'border-t border-white/10 bg-[#07070c] py-14 text-sm text-slate-400'
+          : 'border-t border-white/10 bg-[#020617] py-12 text-xs text-slate-400'
+      }
+    >
+      {isServer ? (
+        <>
+          <div className="mx-auto grid max-w-6xl gap-10 px-5 md:grid-cols-4">
+            {/* Brand & Contact */}
+            <div className="md:col-span-1">
+              <div className="text-base font-bold text-white">Curriculum Server</div>
+              <p className="mt-3 text-xs leading-relaxed">{footer.institutionalAddress}</p>
+              <p className="mt-2 text-xs">
+                <a href={`mailto:${footer.email}`} className="hover:text-white">
+                  {footer.email}
+                </a>
+              </p>
+              <p className="mt-1 text-xs">{footer.phoneNumber}</p>
 
-          <div className="space-y-2 pt-1 text-slate-300">
-            <div className="flex items-start gap-2">
-              <MapPin className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${isServer ? 'text-purple-400' : 'text-emerald-400'}`} />
-              <span>{footer.institutionalAddress}</span>
+              {canEditFooter && !isEditing && (
+                <button
+                  type="button"
+                  onClick={handleOpenEdit}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-[#9333ea]/40 bg-[#9333ea]/15 px-3 py-1.5 text-xs font-semibold text-purple-200 transition hover:bg-[#9333ea]/25"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Edit Footer</span>
+                </button>
+              )}
+              {saveMessage && (
+                <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                  <Check className="h-3.5 w-3.5" /> {saveMessage}
+                </p>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <Mail className={`w-3.5 h-3.5 shrink-0 ${isServer ? 'text-purple-400' : 'text-emerald-400'}`} />
-              <a href={`mailto:${footer.email}`} className="hover:text-white transition-colors">
-                {footer.email}
-              </a>
-            </div>
-            <div className="flex items-center gap-2">
-              <Phone className={`w-3.5 h-3.5 shrink-0 ${isServer ? 'text-purple-400' : 'text-emerald-400'}`} />
-              <a href={`tel:${footer.phoneNumber.replace(/\s+/g, '')}`} className="hover:text-white transition-colors">
-                {footer.phoneNumber}
-              </a>
-            </div>
-          </div>
-        </div>
 
-        {isServer ? (
-          <>
+            {/* Column 1 */}
             <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Applications</h4>
-              <ul className="space-y-2">
+              <div className="font-semibold text-white">Products</div>
+              <ul className="mt-3 space-y-2 text-xs">
                 <li>
-                  {onExploreFlow ? (
+                  {hasFlowCallback ? (
                     <button
                       type="button"
-                      onClick={onExploreFlow}
                       data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
-                      title={`Open Curriculum Flow (${CANONICAL_LANDING_URLS.FLOW})`}
-                      className="hover:text-white transition-colors cursor-pointer"
+                      onClick={handleFlowClick}
+                      className="text-left hover:text-white"
                     >
                       Curriculum Flow ERP
                     </button>
@@ -108,300 +203,419 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                     <a
                       href={CANONICAL_LANDING_URLS.FLOW}
                       data-canonical-destination={CANONICAL_LANDING_URLS.FLOW}
-                      className="hover:text-white transition-colors"
+                      className="hover:text-white"
                     >
                       Curriculum Flow ERP
                     </a>
                   )}
                 </li>
                 <li>
-                  {onNavigateToControlPlaneTab ? (
-                    <button type="button" onClick={() => onNavigateToControlPlaneTab('application_registry')} className="hover:text-white transition-colors cursor-pointer">
-                      Research &amp; Policy Analytics
-                    </button>
-                  ) : (
-                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
-                      Research &amp; Policy Analytics
-                    </a>
-                  )}
-                </li>
-                <li>
-                  {onNavigateToControlPlaneTab ? (
-                    <button type="button" onClick={() => onNavigateToControlPlaneTab('application_registry')} className="hover:text-white transition-colors cursor-pointer">
-                      CBT Sovereign Engine
-                    </button>
-                  ) : (
-                    <a href="#ecosystem" onClick={(e) => scrollToAnchor(e, 'ecosystem')} className="hover:text-white transition-colors">
-                      CBT Sovereign Engine
-                    </a>
-                  )}
-                </li>
-                <li>
-                  {onNavigateToControlPlaneTab ? (
-                    <button type="button" onClick={() => onNavigateToControlPlaneTab('curriculum_changes_audit')} className="hover:text-white transition-colors cursor-pointer">
-                      NERDC Annual Worker
-                    </button>
-                  ) : (
-                    <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
-                      NERDC Annual Worker
-                    </a>
-                  )}
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Architecture &amp; Security</h4>
-              <ul className="space-y-2">
-                <li>
-                  <a href="#iiape" onClick={(e) => scrollToAnchor(e, 'iiape')} className="hover:text-white transition-colors">
-                    IIAPE Engine
+                  <a href="#products" className="hover:text-white">
+                    CBT Exam Engine
                   </a>
                 </li>
                 <li>
-                  <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
-                    PostgreSQL 17 LTS
-                  </a>
-                </li>
-                <li>
-                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
-                    Customer Storage Choice
-                  </a>
-                </li>
-                <li>
-                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
-                    SHA-256 Tamper Ledger
+                  <a href="#products" className="hover:text-white">
+                    Policy &amp; Analytics
                   </a>
                 </li>
               </ul>
             </div>
 
+            {/* Column 2 */}
             <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Governance</h4>
-              <ul className="space-y-2">
+              <div className="font-semibold text-white">Resources</div>
+              <ul className="mt-3 space-y-2 text-xs">
                 <li>
-                  {onOpenControlPlaneLogin ? (
-                    <button type="button" onClick={onOpenControlPlaneLogin} className="hover:text-white transition-colors cursor-pointer">
-                      Platform Admin Access
-                    </button>
-                  ) : (
-                    <a href="#overview" onClick={(e) => scrollToAnchor(e, 'overview')} className="hover:text-white transition-colors">
-                      Platform Admin Access
-                    </a>
-                  )}
-                </li>
-                <li>
-                  {onOpenCustomerPortalLogin ? (
-                    <button type="button" onClick={onOpenCustomerPortalLogin} className="hover:text-white transition-colors cursor-pointer">
-                      Customer Self-Service
-                    </button>
-                  ) : (
-                    <a href="#pricing" onClick={(e) => scrollToAnchor(e, 'pricing')} className="hover:text-white transition-colors">
-                      Customer Self-Service
-                    </a>
-                  )}
-                </li>
-                <li>
-                  <a href="#architecture" onClick={(e) => scrollToAnchor(e, 'architecture')} className="hover:text-white transition-colors">
-                    Statutory NERDC Alignment
+                  <a href="#security" className="hover:text-white">
+                    Technical Architecture
                   </a>
                 </li>
                 <li>
-                  <a href="#faq" onClick={(e) => scrollToAnchor(e, 'faq')} className="hover:text-white transition-colors">
-                    NDPR / FERPA Compliance
+                  <button
+                    type="button"
+                    onClick={handleAdminLoginClick}
+                    className="text-left hover:text-white"
+                  >
+                    Admin Login
+                  </button>
+                </li>
+                <li>
+                  <a href="#faq" className="hover:text-white">
+                    Help &amp; FAQ
                   </a>
                 </li>
               </ul>
             </div>
-          </>
-        ) : (
-          <>
+
+            {/* Column 3 */}
             <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Product Navigation</h4>
-              <ul className="space-y-2">
+              <div className="font-semibold text-white">Compliance</div>
+              <ul className="mt-3 space-y-2 text-xs">
                 <li>
-                  <a href="#academics" onClick={(e) => scrollToAnchor(e, 'academics')} className="hover:text-emerald-300 transition-colors">
-                    Academic Management
+                  <a href="#security" className="hover:text-white">
+                    NERDC 2026 Aligned
                   </a>
                 </li>
                 <li>
-                  <a href="#teaching" onClick={(e) => scrollToAnchor(e, 'teaching')} className="hover:text-emerald-300 transition-colors">
-                    Teaching and Learning
+                  <a href="#security" className="hover:text-white">
+                    NDPR Privacy
                   </a>
                 </li>
                 <li>
-                  <a href="#teaching" onClick={(e) => scrollToAnchor(e, 'teaching')} className="hover:text-emerald-300 transition-colors">
-                    Examinations and CBT
+                  <a href="#security" className="hover:text-white">
+                    FERPA Ready
+                  </a>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {canEditFooter && isEditing && (
+            <div className="mx-auto mt-8 max-w-6xl px-5">
+              <form
+                onSubmit={handleSave}
+                className="rounded-2xl border border-white/15 bg-slate-900/95 p-5 shadow-xl"
+              >
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">
+                      Edit Curriculum Server Public Footer
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Changes publish immediately for this platform footer.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(false)}
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                    aria-label="Close footer editor"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Copyright Text
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.copyrightText}
+                      onChange={e => setDraft(prev => ({ ...prev, copyrightText: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Institutional Address
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.institutionalAddress}
+                      onChange={e =>
+                        setDraft(prev => ({ ...prev, institutionalAddress: e.target.value }))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Official Contact Email
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={draft.email}
+                      onChange={e => setDraft(prev => ({ ...prev, email: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Support Phone Number
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.phoneNumber}
+                      onChange={e => setDraft(prev => ({ ...prev, phoneNumber: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {saveError && (
+                  <p className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {saveError}
+                  </p>
+                )}
+
+                <div className="mt-4 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(false)}
+                    className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#9333ea] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#a855f7] disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {saving ? 'Saving...' : 'Save Footer'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          <div className="mx-auto mt-10 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-xs text-slate-500 sm:flex-row">
+            <span>{footer.copyrightText}</span>
+            <span>Unified Platform v1.4.0</span>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mx-auto grid max-w-6xl gap-8 px-5 sm:grid-cols-3">
+            <div>
+              <div className="text-sm font-bold text-white">Curriculum Flow</div>
+              <p className="mt-2 leading-relaxed">
+                One simple workspace for modern schools. Powered by Curriculum Server.
+              </p>
+              <p className="mt-3 leading-relaxed text-slate-400">{footer.institutionalAddress}</p>
+              <p className="mt-1">
+                <a href={`mailto:${footer.email}`} className="hover:text-white">
+                  {footer.email}
+                </a>
+                {' · '}
+                <span>{footer.phoneNumber}</span>
+              </p>
+
+              {canEditFooter && !isEditing && (
+                <button
+                  type="button"
+                  onClick={handleOpenEdit}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-[#10b981]/40 bg-[#10b981]/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-[#10b981]/25"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Edit Footer</span>
+                </button>
+              )}
+              {saveMessage && (
+                <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                  <Check className="h-3.5 w-3.5" /> {saveMessage}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="font-semibold text-white">Explore</div>
+              <ul className="mt-2 space-y-1.5">
+                <li>
+                  <a href="#features" className="hover:text-white">
+                    Features
                   </a>
                 </li>
                 <li>
-                  <a href="#finance" onClick={(e) => scrollToAnchor(e, 'finance')} className="hover:text-emerald-300 transition-colors">
-                    Finance and Bursary
+                  <a href="#demo" className="hover:text-white">
+                    Interactive Demo
                   </a>
                 </li>
                 <li>
-                  <a href="#campus-operations" onClick={(e) => scrollToAnchor(e, 'campus-operations')} className="hover:text-emerald-300 transition-colors">
-                    Campus Operations
+                  <a href="#security" className="hover:text-white">
+                    Safety &amp; Roles
                   </a>
                 </li>
                 <li>
-                  <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-emerald-300 transition-colors">
-                    Security and Attendance
-                  </a>
-                </li>
-                <li>
-                  <a href="#engagement" onClick={(e) => scrollToAnchor(e, 'engagement')} className="hover:text-emerald-300 transition-colors">
-                    Communications
+                  <a href="#faq" className="hover:text-white">
+                    FAQ
                   </a>
                 </li>
               </ul>
             </div>
 
             <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Institutional Access</h4>
-              <ul className="space-y-2">
+              <div className="font-semibold text-white">Platform</div>
+              <ul className="mt-2 space-y-1.5">
                 <li>
-                  {onOpenUniversalOnboarding ? (
-                    <button type="button" onClick={onOpenUniversalOnboarding} className="hover:text-emerald-300 transition-colors cursor-pointer">
-                      Onboard Your School
-                    </button>
-                  ) : (
-                    <a href="#deployment" onClick={(e) => scrollToAnchor(e, 'deployment')} className="hover:text-emerald-300 transition-colors">
-                      Onboard Your School
-                    </a>
-                  )}
-                </li>
-                <li>
-                  {onOpenSchoolSignIn ? (
-                    <button type="button" onClick={onOpenSchoolSignIn} className="hover:text-emerald-300 transition-colors cursor-pointer">
-                      Institutional Sign In
-                    </button>
-                  ) : (
-                    <a href="#portal-login" onClick={(e) => scrollToAnchor(e, 'portal-login')} className="hover:text-emerald-300 transition-colors">
-                      Institutional Sign In
-                    </a>
-                  )}
-                </li>
-                <li>
-                  <a href="#demo" onClick={(e) => scrollToAnchor(e, 'demo')} className="hover:text-emerald-300 transition-colors">
-                    Product Demonstration
-                  </a>
-                </li>
-                <li>
-                  <a href="#security" onClick={(e) => scrollToAnchor(e, 'security')} className="hover:text-emerald-300 transition-colors">
-                    Privacy &amp; NDPR Compliance
-                  </a>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h4 className="text-white font-bold text-xs uppercase tracking-wider mb-3">Corporate Navigation</h4>
-              <ul className="space-y-2">
-                <li>
-                  {onSwitchToServer ? (
+                  {hasServerCallback ? (
                     <button
                       type="button"
-                      onClick={onSwitchToServer}
                       data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-                      title={`Open Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
-                      className="hover:text-white transition-colors cursor-pointer"
+                      onClick={handleServerClick}
+                      className="text-left hover:text-white"
                     >
-                      Curriculum Server
+                      Curriculum Server &#8599;
                     </button>
                   ) : (
                     <a
                       href={CANONICAL_LANDING_URLS.SERVER}
                       data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-                      className="hover:text-white transition-colors"
+                      className="hover:text-white"
                     >
                       Curriculum Server
                     </a>
                   )}
                 </li>
                 <li>
-                  {onOpenUniversalOnboarding ? (
-                    <button type="button" onClick={onOpenUniversalOnboarding} className="hover:text-white transition-colors cursor-pointer">
-                      Institutional Deployment
-                    </button>
-                  ) : (
-                    <a href="#deployment" onClick={(e) => scrollToAnchor(e, 'deployment')} className="hover:text-white transition-colors">
-                      Institutional Deployment
-                    </a>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleSchoolPortalClick}
+                    className="text-left hover:text-white"
+                  >
+                    School Access Portal &#8599;
+                  </button>
                 </li>
                 <li>
-                  {onSwitchToServer ? (
-                    <button
-                      type="button"
-                      onClick={onSwitchToServer}
-                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-                      title={`Platform Information on Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
-                      className="hover:text-white transition-colors cursor-pointer"
-                    >
-                      Platform Information
-                    </button>
-                  ) : (
-                    <a
-                      href={CANONICAL_LANDING_URLS.SERVER}
-                      data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-                      className="hover:text-white transition-colors"
-                    >
-                      Platform Information
-                    </a>
-                  )}
-                </li>
-                <li>
-                  <a href={`mailto:${footer.email}`} className="hover:text-white transition-colors">
-                    Contact and Support
-                  </a>
+                  <button
+                    type="button"
+                    onClick={handleOnboardingClick}
+                    className="text-left hover:text-white"
+                  >
+                    Onboard Your School
+                  </button>
                 </li>
               </ul>
             </div>
-          </>
-        )}
-      </div>
+          </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <p className="text-slate-300">{footer.copyrightText}</p>
-        <div className="flex flex-wrap items-center gap-4">
-          {canEditFooter && onEditFooter && (
-            <button
-              type="button"
-              onClick={onEditFooter}
-              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isServer
-                  ? 'bg-purple-950/60 hover:bg-purple-900/70 text-purple-200 border-purple-700/60'
-                  : 'bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-200 border-emerald-700/60'
-              }`}
-            >
-              <Pencil className="w-3 h-3" />
-              <span>Edit Footer</span>
-            </button>
+          {canEditFooter && isEditing && (
+            <div className="mx-auto mt-8 max-w-6xl px-5">
+              <form
+                onSubmit={handleSave}
+                className="rounded-2xl border border-white/15 bg-slate-900/95 p-5 shadow-xl"
+              >
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-white">
+                      Edit Curriculum Flow Public Footer
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Changes publish immediately for this platform footer.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(false)}
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                    aria-label="Close footer editor"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Copyright Text
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.copyrightText}
+                      onChange={e => setDraft(prev => ({ ...prev, copyrightText: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Institutional Address
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.institutionalAddress}
+                      onChange={e =>
+                        setDraft(prev => ({ ...prev, institutionalAddress: e.target.value }))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Official Contact Email
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={draft.email}
+                      onChange={e => setDraft(prev => ({ ...prev, email: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                      Support Phone Number
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.phoneNumber}
+                      onChange={e => setDraft(prev => ({ ...prev, phoneNumber: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {saveError && (
+                  <p className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {saveError}
+                  </p>
+                )}
+
+                <div className="mt-4 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(false)}
+                    className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#10b981] disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {saving ? 'Saving...' : 'Save Footer'}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
-          {isServer ? (
-            <span className="text-slate-500">Unified Architecture v1.4.0</span>
-          ) : onSwitchToServer ? (
-            <button
-              type="button"
-              onClick={onSwitchToServer}
-              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-              title={`Return to Curriculum Server (${CANONICAL_LANDING_URLS.SERVER})`}
-              className="text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              Powered by Curriculum Server
-            </button>
-          ) : (
-            <a
-              href={CANONICAL_LANDING_URLS.SERVER}
-              data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
-              className="text-slate-400 hover:text-white transition-colors"
-            >
-              Powered by Curriculum Server
-            </a>
-          )}
-        </div>
-      </div>
+
+          <div className="mx-auto mt-8 flex max-w-6xl flex-col justify-between gap-2 border-t border-white/10 px-5 pt-6 text-slate-500 sm:flex-row">
+            <span>{footer.copyrightText}</span>
+            {hasServerCallback ? (
+              <button
+                type="button"
+                data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                onClick={handleServerClick}
+                className="text-left transition hover:text-slate-300"
+              >
+                Powered by Curriculum Server
+              </button>
+            ) : (
+              <a
+                href={CANONICAL_LANDING_URLS.SERVER}
+                data-canonical-destination={CANONICAL_LANDING_URLS.SERVER}
+                className="transition hover:text-slate-300"
+              >
+                Powered by Curriculum Server
+              </a>
+            )}
+          </div>
+        </>
+      )}
     </footer>
   );
 };
+
+export default LandingFooter;

@@ -1,17 +1,17 @@
 # Database Security and Recovery Architecture
 
-> **Governing Provider Scope:** **Supabase PostgreSQL** is the primary and default database provider for shared platform data and shared school deployments (distinguishing shared-schema isolation, separate databases, and separate Supabase projects). **Google Cloud SQL** is retained as an alternative provider for approved standalone or dedicated database deployments and is never auto-provisioned for Supabase-assigned deployments. See `docs/postgresql-foundation.md`.
+> **Governing Provider Scope:** **Supabase PostgreSQL** is the primary and default PostgreSQL provider for Curriculum Server and Curriculum Flow. **Google Cloud SQL** is retained as an optional alternative PostgreSQL provider where explicitly configured. See `docs/postgresql-foundation.md` for full provider configuration, Supavisor pooling, and TLS rules.
 
 ## 1. Runtime Identities & Permissions
-- **Application Runtime Role (`curriculum_runtime` / restricted application role)**: Restricted permissions to execute DML (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) on operational tables. No DDL privileges (`DROP`, `ALTER`), non-owner, `NOSUPERUSER`, `NOBYPASSRLS`.
-- **Migration Role (separate privileged migration credential)**: Granted schema migration privileges (`CREATE`, `ALTER`) used exclusively during controlled migration pipelines; never shared with runtime workloads.
-- **Superuser Prohibition**: PostgreSQL superuser credentials (`postgres`, `supabase_admin`, or `service_role`) are strictly restricted from runtime application connections.
+- **Application Runtime Role:** Restricted strictly to DML (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) on authorized tables. Enforced non-owner, `NOSUPERUSER`, `NOBYPASSRLS`.
+- **Migration Role:** Separate privileged migration credential used solely inside controlled migration pipelines; never shared with runtime application workloads.
+- **Superuser Prohibition:** Superuser roles are prohibited for application runtime connections.
 
 ## 2. Multi-Tenant Isolation & Row-Level Security (RLS)
-- Tenant isolation is enforced at the application service layer via parameterized queries requiring `instance_id` or `tenant_id` and verified server-side authorization contexts.
-- PostgreSQL Row-Level Security (RLS) policies (`ENABLE + FORCE ROW LEVEL SECURITY`) protect shared operational and control-plane tables using transaction-local verified contexts to prevent cross-tenant data leaks.
+- Tenant isolation is enforced at both the application boundary (verified server-side authorization contexts + parameterized `tenant_id` scoping) and the PostgreSQL engine layer (`ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`).
+- All runtime database access executes inside transaction-local signed contexts (`set_config(..., true)`) to prevent cross-tenant leakage across recycled pooled connections.
 
 ## 3. Backup and Recovery Expectations
-- **Automated Backups**: Daily automated snapshots with point-in-time recovery (PITR) targets verified against the selected provider plan (Supabase plan/PITR add-on for shared deployments; Cloud SQL backup/PITR configuration for standalone deployments).
-- **High Availability**: Regional HA / provider-managed resilience configured and independently verified prior to production sign-off.
-- **Deletion Protection**: Enabled on all production standalone Cloud SQL instances and protected at the project/organization governance layer on Supabase deployments to prevent accidental termination.
+- **Automated Backups:** Daily automated backups with retention policy enforcement and WAL-based Point-in-Time Recovery (PITR) are required for production databases.
+- **High Availability:** Regional HA / managed failover configuration is expected for production deployments.
+- **Deletion Protection:** Production database instances must enforce deletion protection against accidental destruction.

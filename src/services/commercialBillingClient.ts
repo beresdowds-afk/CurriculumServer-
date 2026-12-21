@@ -1,3 +1,4 @@
+import { unifiedApiClient } from './unifiedApiClient';
 import type {
   AuthoritativePriceBook,
   CommercialPromoOffer,
@@ -128,21 +129,7 @@ export function notifyPriceBookUpdated(): void {
 }
 
 function getAuthToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return (
-      window.sessionStorage.getItem('cf_control_plane_jwt') ||
-      window.sessionStorage.getItem('cf_school_flow_jwt') ||
-      window.sessionStorage.getItem('curriculum_server_admin_token') ||
-      window.localStorage.getItem('curriculum_server_admin_token') ||
-      window.sessionStorage.getItem('curriculum_server_tenant_token') ||
-      window.localStorage.getItem('curriculum_server_tenant_token') ||
-      window.localStorage.getItem('cs_jwt_token') ||
-      null
-    );
-  } catch {
-    return null;
-  }
+  return unifiedApiClient.getControlPlaneToken() || unifiedApiClient.getSchoolFlowToken() || null;
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

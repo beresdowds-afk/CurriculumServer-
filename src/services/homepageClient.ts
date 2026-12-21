@@ -165,8 +165,7 @@ export class HomepageClient {
   }
 
   private getAuthHeaders(): Record<string, string> {
-    const token = unifiedApiClient.getActiveToken() ||
-      (typeof localStorage !== 'undefined' ? localStorage.getItem('cs_tenant_token') : null);
+    const token = unifiedApiClient.getActiveToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
@@ -177,9 +176,7 @@ export class HomepageClient {
   }
 
   private hasActiveAuthToken(): boolean {
-    const token = unifiedApiClient.getActiveToken() ||
-      (typeof localStorage !== 'undefined' ? localStorage.getItem('cs_tenant_token') : null);
-    return Boolean(token);
+    return Boolean(unifiedApiClient.getActiveToken());
   }
 
   private resolveClientActor(
