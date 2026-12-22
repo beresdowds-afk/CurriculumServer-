@@ -1391,6 +1391,21 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     centralServices: ['central_custom_domain_whitelabel'],
     dependsOnVersions: [48, 74],
     postgresql17Compatible: true
+  },
+  {
+    version: 90,
+    filename: '090_textbook_generator_production_readiness.sql',
+    purpose: 'Textbook generator durable job leasing, heartbeat, retry/dead-letter, citation/objective deduplication, and coverage manifest granularity',
+    scope: 'central_shared_service',
+    databaseTarget: 'control_plane_central_db',
+    baselineRequired: false,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'central_textbooks',
+    features: ['curriculum_intelligence'],
+    childCapabilities: [],
+    centralServices: ['central_textbooks'],
+    dependsOnVersions: [15, 16, 55],
+    postgresql17Compatible: true
   }
 ];
 

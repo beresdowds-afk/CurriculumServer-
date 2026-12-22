@@ -39,7 +39,8 @@ export class CentralTextbookError extends Error {
       | 'VALIDATION_ERROR'
       | 'APPROVAL_REQUIRED'
       | 'FORBIDDEN'
-      | 'CONFLICT',
+      | 'CONFLICT'
+      | 'GENERATION_FAILED',
     message: string
   ) {
     super(message);
@@ -111,10 +112,20 @@ function mapGenerationJob(row: Record<string, unknown>): CentralTextbookGenerati
     attemptCount: Number(row.attempt_count ?? 0),
     maxAttempts: Number(row.max_attempts ?? 3),
     lastError: row.last_error ? String(row.last_error) : null,
+    failureClass: (row.failure_class ? String(row.failure_class) : null) as CentralTextbookGenerationJob['failureClass'],
+    workerId: row.worker_id ? String(row.worker_id) : null,
+    leaseExpiresAt: row.lease_expires_at ? toIso(row.lease_expires_at) : null,
+    heartbeatAt: row.heartbeat_at ? toIso(row.heartbeat_at) : null,
+    nextRetryAt: row.next_retry_at ? toIso(row.next_retry_at) : null,
+    deadLetteredAt: row.dead_lettered_at ? toIso(row.dead_lettered_at) : null,
+    cancellationRequested: Boolean(row.cancellation_requested),
     idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : null,
     geminiModel: row.gemini_model ? String(row.gemini_model) : null,
     promptVersion: row.prompt_version ? String(row.prompt_version) : null,
     generationConfig: (row.generation_config && typeof row.generation_config === 'object' ? row.generation_config : {}) as Record<string, unknown>,
+    provenanceMetadata: (row.provenance_metadata && typeof row.provenance_metadata === 'object' ? row.provenance_metadata : {}) as Record<string, unknown>,
+    tokenUsage: (row.token_usage && typeof row.token_usage === 'object' ? row.token_usage : {}) as Record<string, unknown>,
+    telemetryMetrics: (row.telemetry_metrics && typeof row.telemetry_metrics === 'object' ? row.telemetry_metrics : {}) as Record<string, unknown>,
     validationReportId: row.validation_report_id ? String(row.validation_report_id) : null,
     isTestGeneration: Boolean(row.is_test_generation),
     resolvedContextId: row.resolved_context_id ? String(row.resolved_context_id) : null,
@@ -140,8 +151,16 @@ function mapCoverageManifest(row: Record<string, unknown>): CentralTextbookCover
     topicsCoveredBySections: Number(row.topics_covered_by_sections ?? 0),
     totalLearningObjectives: Number(row.total_learning_objectives ?? 0),
     objectivesMappedToContent: Number(row.objectives_mapped_to_content ?? 0),
+    objectivesAssignedToChapters: row.objectives_assigned_to_chapters !== undefined ? Number(row.objectives_assigned_to_chapters) : undefined,
+    objectivesAddressedBySections: row.objectives_addressed_by_sections !== undefined ? Number(row.objectives_addressed_by_sections) : undefined,
+    objectivesVerified: row.objectives_verified !== undefined ? Number(row.objectives_verified) : undefined,
+    objectivesPartiallyAddressed: row.objectives_partially_addressed !== undefined ? Number(row.objectives_partially_addressed) : undefined,
+    objectivesMissing: row.objectives_missing !== undefined ? Number(row.objectives_missing) : undefined,
     coveragePercentage: Number(row.coverage_percentage ?? 0),
     missingRequirements: Array.isArray(row.missing_requirements) ? (row.missing_requirements as CentralTextbookCoverageManifest['missingRequirements']) : [],
+    coverageBreakdown: (row.coverage_breakdown && typeof row.coverage_breakdown === 'object'
+      ? row.coverage_breakdown
+      : undefined) as CentralTextbookCoverageManifest['coverageBreakdown'],
     sectionsAwaitingReview: Number(row.sections_awaiting_review ?? 0),
     approvedContentCount: Number(row.approved_content_count ?? 0),
     rejectedContentCount: Number(row.rejected_content_count ?? 0),
@@ -179,6 +198,7 @@ export class CentralTextbookRepository {
 
       if (!controlPlane) {
         conditions.push(`tb.publication_status = 'published'`);
+        conditions.push(`COALESCE(tb.is_test_generation, false) = false`);
       } else if (params.publicationStatus) {
         values.push(params.publicationStatus);
         conditions.push(`tb.publication_status = $${values.length}`);
@@ -199,6 +219,10 @@ export class CentralTextbookRepository {
       if (params.classGrade?.trim() && params.classGrade !== 'all') {
         values.push(params.classGrade.trim());
         conditions.push(`tb.class_grade_name = $${values.length}`);
+      }
+      if (params.editionVersion?.trim()) {
+        values.push(params.editionVersion.trim());
+        conditions.push(`tb.current_version = $${values.length}`);
       }
       if (params.search?.trim()) {
         values.push(`%${params.search.trim()}%`);
@@ -934,11 +958,20 @@ export class CentralTextbookRepository {
           );
         }
 
+        // Replace section-level objective mappings idempotently so retries/remediation never create duplicates
+        await client.query(
+          `DELETE FROM production.central_textbook_objective_mappings WHERE section_id = $1`,
+          [sec.id]
+        );
         for (const mapping of sec.objectiveMappings || []) {
           await client.query(
             `INSERT INTO production.central_textbook_objective_mappings
                (textbook_id, chapter_id, section_id, topic_id, learning_objective_id, mapping_strength)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (textbook_id, chapter_id, COALESCE(section_id, ''), learning_objective_id)
+             DO UPDATE SET
+               topic_id = EXCLUDED.topic_id,
+               mapping_strength = EXCLUDED.mapping_strength`,
             [
               textbookId,
               chapterId,
@@ -951,11 +984,24 @@ export class CentralTextbookRepository {
         }
       }
 
+      if ((chapterExtras?.citations || []).length > 0) {
+        await client.query(
+          `DELETE FROM production.central_textbook_citations WHERE textbook_id = $1 AND chapter_id = $2`,
+          [textbookId, chapterId]
+        );
+      }
       for (const cit of chapterExtras?.citations || []) {
         await client.query(
           `INSERT INTO production.central_textbook_citations
              (textbook_id, chapter_id, citation_key, author_or_source, title, publication_year, publisher, source_url)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (textbook_id, COALESCE(chapter_id, ''), citation_key)
+           DO UPDATE SET
+             author_or_source = EXCLUDED.author_or_source,
+             title = EXCLUDED.title,
+             publication_year = EXCLUDED.publication_year,
+             publisher = EXCLUDED.publisher,
+             source_url = EXCLUDED.source_url`,
           [
             textbookId,
             chapterId,
@@ -1354,7 +1400,7 @@ export class CentralTextbookRepository {
            (textbook_id, revision_number, previous_version_number, new_version_number, revision_type, summary, diff_metadata, created_by)
          VALUES ($1,
            COALESCE((SELECT MAX(revision_number) FROM central_textbooks.textbook_revisions WHERE textbook_id = $1), 0) + 1,
-           $2, $2, 'superseded', $3, $4::jsonb, $5)`,
+           $2, $2, 'supersession', $3, $4::jsonb, $5)`,
         [
           textbookId,
           existing.rows[0].current_version || '1.0.0',
@@ -1379,5 +1425,408 @@ export class CentralTextbookRepository {
     const updated = await this.getTextbookById(actor, textbookId);
     if (!updated) throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
     return updated;
+  }
+
+  // =========================================================================
+  // DURABLE BACKGROUND WORKER OPERATIONS (FOR UPDATE SKIP LOCKED)
+  // =========================================================================
+
+  async findActiveJobForScope(
+    actor: VerifiedTenantPrincipal,
+    scope: {
+      textbookId?: string | null;
+      subjectId?: string;
+      classGradeName?: string;
+      curriculumVersionId?: string;
+      jobType: CentralTextbookGenerationJob['jobType'];
+    }
+  ): Promise<CentralTextbookGenerationJob | undefined> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      if (scope.textbookId) {
+        const res = await client.query(
+          `SELECT * FROM production.central_textbook_generation_jobs
+           WHERE textbook_id = $1
+             AND job_type = $2
+             AND status IN ('queued', 'running')
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [scope.textbookId, scope.jobType]
+        );
+        return res.rowCount ? mapGenerationJob(res.rows[0]) : undefined;
+      }
+      if (scope.subjectId && scope.classGradeName && scope.curriculumVersionId) {
+        const res = await client.query(
+          `SELECT * FROM production.central_textbook_generation_jobs
+           WHERE subject_id = $1
+             AND lower(class_grade_name) = lower($2)
+             AND curriculum_version_id = $3
+             AND job_type = $4
+             AND status IN ('queued', 'running')
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [scope.subjectId, scope.classGradeName, scope.curriculumVersionId, scope.jobType]
+        );
+        return res.rowCount ? mapGenerationJob(res.rows[0]) : undefined;
+      }
+      return undefined;
+    });
+  }
+
+  async claimNextRunnableJob(
+    actor: VerifiedTenantPrincipal,
+    options: {
+      workerId: string;
+      leaseDurationMs: number;
+      maxGlobalActiveJobs?: number;
+    }
+  ): Promise<CentralTextbookGenerationJob | undefined> {
+    const leaseSeconds = Math.max(15, Math.round(options.leaseDurationMs / 1000));
+    const maxGlobal = Math.max(1, options.maxGlobalActiveJobs ?? 4);
+
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const activeRes = await client.query<{ active_count: string }>(
+        `SELECT count(*)::text AS active_count
+         FROM production.central_textbook_generation_jobs
+         WHERE status = 'running'
+           AND (lease_expires_at IS NULL OR lease_expires_at > now())`
+      );
+      if (Number(activeRes.rows[0]?.active_count ?? 0) >= maxGlobal) {
+        return undefined;
+      }
+
+      const candidate = await client.query(
+        `SELECT j.*
+         FROM production.central_textbook_generation_jobs j
+         WHERE (
+           (j.status IN ('queued', 'paused_for_recovery') AND (j.next_retry_at IS NULL OR j.next_retry_at <= now()))
+           OR (j.status = 'running' AND j.lease_expires_at IS NOT NULL AND j.lease_expires_at <= now())
+         )
+         AND COALESCE(j.cancellation_requested, false) = false
+         AND NOT EXISTS (
+           SELECT 1
+           FROM production.central_textbook_generation_jobs active
+           WHERE active.id <> j.id
+             AND active.textbook_id IS NOT NULL
+             AND active.textbook_id = j.textbook_id
+             AND active.status = 'running'
+             AND (active.lease_expires_at IS NULL OR active.lease_expires_at > now())
+         )
+         ORDER BY j.created_at ASC
+         FOR UPDATE SKIP LOCKED
+         LIMIT 1`
+      );
+      if (candidate.rowCount === 0) return undefined;
+
+      const job = candidate.rows[0];
+      const claimed = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET status = 'running',
+             worker_id = $2,
+             lease_expires_at = now() + ($3 || ' seconds')::interval,
+             heartbeat_at = now(),
+             started_at = COALESCE(started_at, now()),
+             attempt_count = attempt_count + 1,
+             current_step = CASE
+               WHEN status = 'running' THEN 'Reclaimed expired worker lease; resuming from checkpoint'
+               ELSE 'Claimed by background worker'
+             END,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING *`,
+        [job.id, options.workerId, String(leaseSeconds)]
+      );
+      return claimed.rowCount ? mapGenerationJob(claimed.rows[0]) : undefined;
+    });
+  }
+
+  async renewJobLease(
+    actor: VerifiedTenantPrincipal,
+    jobId: string,
+    workerId: string,
+    leaseDurationMs: number,
+    progressPatch?: { progressPercent?: number; currentStep?: string; checkpointData?: Record<string, unknown> }
+  ): Promise<boolean> {
+    const leaseSeconds = Math.max(15, Math.round(leaseDurationMs / 1000));
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const res = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET lease_expires_at = now() + ($3 || ' seconds')::interval,
+             heartbeat_at = now(),
+             progress_percent = COALESCE($4, progress_percent),
+             current_step = COALESCE($5, current_step),
+             checkpoint_data = CASE
+               WHEN $6::jsonb IS NOT NULL THEN COALESCE(checkpoint_data, '{}'::jsonb) || $6::jsonb
+               ELSE checkpoint_data
+             END,
+             updated_at = now()
+         WHERE id = $1 AND worker_id = $2 AND status = 'running'
+         RETURNING id`,
+        [
+          jobId,
+          workerId,
+          String(leaseSeconds),
+          progressPatch?.progressPercent ?? null,
+          progressPatch?.currentStep ?? null,
+          progressPatch?.checkpointData ? JSON.stringify(progressPatch.checkpointData) : null
+        ]
+      );
+      return (res.rowCount || 0) > 0;
+    });
+  }
+
+  async scheduleJobRetryOrDeadLetter(
+    actor: VerifiedTenantPrincipal,
+    input: {
+      jobId: string;
+      workerId?: string | null;
+      errorMessage: string;
+      failureClass: NonNullable<CentralTextbookGenerationJob['failureClass']>;
+      nextRetryAt?: Date | null;
+      checkpointData?: Record<string, unknown>;
+      forceDeadLetter?: boolean;
+    }
+  ): Promise<CentralTextbookGenerationJob> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const existing = await client.query(
+        `SELECT * FROM production.central_textbook_generation_jobs WHERE id = $1 FOR UPDATE`,
+        [input.jobId]
+      );
+      if (existing.rowCount === 0) {
+        throw new CentralTextbookError('NOT_FOUND', `Generation job ${input.jobId} not found.`);
+      }
+      const row = existing.rows[0];
+      const attempts = Number(row.attempt_count ?? 0);
+      const maxAttempts = Number(row.max_attempts ?? 3);
+      const isTerminal =
+        Boolean(input.forceDeadLetter) ||
+        input.failureClass === 'permanent' ||
+        input.failureClass === 'validation' ||
+        attempts >= maxAttempts;
+
+      const nextStatus: GenerationJobStatus = isTerminal ? 'dead_lettered' : 'queued';
+      const mergedCheckpoint = input.checkpointData
+        ? { ...(row.checkpoint_data || {}), ...input.checkpointData }
+        : row.checkpoint_data || {};
+
+      const updated = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET status = $2,
+             failure_class = $3,
+             last_error = $4,
+             worker_id = NULL,
+             lease_expires_at = NULL,
+             next_retry_at = $5,
+             dead_lettered_at = CASE WHEN $6 THEN now() ELSE dead_lettered_at END,
+             completed_at = CASE WHEN $6 THEN now() ELSE completed_at END,
+             current_step = $7,
+             checkpoint_data = $8::jsonb,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING *`,
+        [
+          input.jobId,
+          nextStatus,
+          input.failureClass,
+          input.errorMessage,
+          isTerminal ? null : (input.nextRetryAt || new Date(Date.now() + 5000)).toISOString(),
+          isTerminal,
+          isTerminal
+            ? `Moved to dead-letter (${input.failureClass}) after ${attempts}/${maxAttempts} attempt(s)`
+            : `Scheduled retry (${input.failureClass}) after attempt ${attempts}/${maxAttempts}`,
+          JSON.stringify(mergedCheckpoint)
+        ]
+      );
+      return mapGenerationJob(updated.rows[0]);
+    });
+  }
+
+  async requestJobCancellation(
+    actor: VerifiedTenantPrincipal,
+    jobId: string,
+    reason = 'Cancelled by Super Admin operator'
+  ): Promise<CentralTextbookGenerationJob> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const existing = await client.query(
+        `SELECT * FROM production.central_textbook_generation_jobs WHERE id = $1 FOR UPDATE`,
+        [jobId]
+      );
+      if (existing.rowCount === 0) {
+        throw new CentralTextbookError('NOT_FOUND', `Generation job ${jobId} not found.`);
+      }
+      const prevStatus = String(existing.rows[0].status);
+      if (prevStatus === 'completed' || prevStatus === 'cancelled') {
+        return mapGenerationJob(existing.rows[0]);
+      }
+      const immediateCancel = prevStatus !== 'running';
+      const updated = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET cancellation_requested = true,
+             status = CASE WHEN $2 THEN 'cancelled' ELSE status END,
+             failure_class = CASE WHEN $2 THEN 'cancelled' ELSE failure_class END,
+             worker_id = CASE WHEN $2 THEN NULL ELSE worker_id END,
+             lease_expires_at = CASE WHEN $2 THEN NULL ELSE lease_expires_at END,
+             current_step = $3,
+             completed_at = CASE WHEN $2 THEN now() ELSE completed_at END,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING *`,
+        [jobId, immediateCancel, immediateCancel ? reason : `Cancellation requested: ${reason}`]
+      );
+      return mapGenerationJob(updated.rows[0]);
+    });
+  }
+
+  async isJobCancellationRequested(
+    actor: VerifiedTenantPrincipal,
+    jobId: string
+  ): Promise<boolean> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const res = await client.query<{ cancellation_requested?: boolean; status?: string }>(
+        `SELECT cancellation_requested, status
+         FROM production.central_textbook_generation_jobs
+         WHERE id = $1`,
+        [jobId]
+      );
+      if (res.rowCount === 0) return false;
+      return Boolean(res.rows[0].cancellation_requested) || res.rows[0].status === 'cancelled';
+    });
+  }
+
+  async reclaimExpiredLeases(
+    actor: VerifiedTenantPrincipal
+  ): Promise<CentralTextbookGenerationJob[]> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const res = await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET status = 'paused_for_recovery',
+             worker_id = NULL,
+             lease_expires_at = NULL,
+             current_step = 'Worker lease expired; reclaimed for checkpoint recovery',
+             updated_at = now()
+         WHERE status = 'running'
+           AND lease_expires_at IS NOT NULL
+           AND lease_expires_at <= now()
+         RETURNING *`
+      );
+      return res.rows.map(mapGenerationJob);
+    });
+  }
+
+  async updateJobProvenanceAndTelemetry(
+    actor: VerifiedTenantPrincipal,
+    jobId: string,
+    patch: {
+      provenanceMetadata?: Record<string, unknown>;
+      tokenUsage?: Record<string, unknown>;
+      telemetryMetrics?: Record<string, unknown>;
+      failureClass?: CentralTextbookGenerationJob['failureClass'];
+      correlationId?: string | null;
+      durationMs?: number;
+    }
+  ): Promise<void> {
+    const mergedTelemetry: Record<string, unknown> = {
+      ...(patch.telemetryMetrics || {}),
+      ...(patch.correlationId ? { correlationId: patch.correlationId } : {}),
+      ...(patch.durationMs !== undefined ? { durationMs: patch.durationMs } : {})
+    };
+    await withControlPlaneTransaction(this.pool, actor, async client => {
+      await client.query(
+        `UPDATE production.central_textbook_generation_jobs
+         SET provenance_metadata = COALESCE(provenance_metadata, '{}'::jsonb) || $2::jsonb,
+             token_usage = COALESCE(token_usage, '{}'::jsonb) || $3::jsonb,
+             telemetry_metrics = COALESCE(telemetry_metrics, '{}'::jsonb) || $4::jsonb,
+             failure_class = COALESCE($5, failure_class),
+             updated_at = now()
+         WHERE id = $1`,
+        [
+          jobId,
+          JSON.stringify(patch.provenanceMetadata || {}),
+          JSON.stringify(patch.tokenUsage || {}),
+          JSON.stringify(mergedTelemetry),
+          patch.failureClass ?? null
+        ]
+      );
+    });
+  }
+
+  async getOperationalQueueSnapshot(
+    actor: VerifiedTenantPrincipal
+  ): Promise<{
+    queuedCount: number;
+    runningCount: number;
+    pausedForRecoveryCount: number;
+    failedCount: number;
+    deadLetteredCount: number;
+    stuckExpiredLeaseCount: number;
+  }> {
+    return withControlPlaneTransaction(this.pool, actor, async client => {
+      const res = await client.query<{
+        queued_count: string;
+        running_count: string;
+        paused_count: string;
+        failed_count: string;
+        dead_lettered_count: string;
+        stuck_count: string;
+      }>(
+        `SELECT
+           count(*) FILTER (WHERE status = 'queued')::text AS queued_count,
+           count(*) FILTER (WHERE status = 'running')::text AS running_count,
+           count(*) FILTER (WHERE status = 'paused_for_recovery')::text AS paused_count,
+           count(*) FILTER (WHERE status = 'failed')::text AS failed_count,
+           count(*) FILTER (WHERE status = 'dead_lettered')::text AS dead_lettered_count,
+           count(*) FILTER (WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now())::text AS stuck_count
+         FROM production.central_textbook_generation_jobs`
+      );
+      const r = res.rows[0];
+      return {
+        queuedCount: Number(r?.queued_count ?? 0),
+        runningCount: Number(r?.running_count ?? 0),
+        pausedForRecoveryCount: Number(r?.paused_count ?? 0),
+        failedCount: Number(r?.failed_count ?? 0),
+        deadLetteredCount: Number(r?.dead_lettered_count ?? 0),
+        stuckExpiredLeaseCount: Number(r?.stuck_count ?? 0)
+      };
+    });
+  }
+
+  async recordStorageAuditLog(
+    actor: VerifiedTenantPrincipal,
+    input: {
+      textbookId?: string | null;
+      mediaAssetId?: string | null;
+      storageProvider: string;
+      storageBucket?: string | null;
+      storageKey: string;
+      operation: 'write' | 'read' | 'delete' | 'signed_url' | 'integrity_check' | 'publish_lock';
+      outcome: 'success' | 'failure';
+      checksumSha256?: string | null;
+      bytesSize?: number | null;
+      errorCode?: string | null;
+      correlationId?: string | null;
+    }
+  ): Promise<void> {
+    const actorName = actor.email || actor.userId || 'system';
+    await withControlPlaneTransaction(this.pool, actor, async client => {
+      await client.query(
+        `INSERT INTO central_textbooks.textbook_storage_audit_logs
+           (textbook_id, media_asset_id, storage_provider, storage_bucket, storage_key,
+            operation, outcome, checksum_sha256, bytes_size, actor, error_code, correlation_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          input.textbookId || null,
+          input.mediaAssetId || null,
+          input.storageProvider,
+          input.storageBucket || null,
+          input.storageKey,
+          input.operation,
+          input.outcome,
+          input.checksumSha256 || null,
+          input.bytesSize ?? null,
+          actorName,
+          input.errorCode || null,
+          input.correlationId || null
+        ]
+      );
+    });
   }
 }

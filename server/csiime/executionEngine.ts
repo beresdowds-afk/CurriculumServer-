@@ -21,13 +21,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type {
+import {
+  CsIimeCloudBuildExecutionEvidence,
+  CsIimeCloudBuildRunRecord,
   CsIimeExecutionContract,
   CsIimeExecutionPlan,
   CsIimeExecutionRunRecord,
   CsIimeExecutionState,
-  CsIimeGitHubExecutionEvidence,
-  CsIimeGitHubWorkflowRunRecord,
   CsIimeProviderAdapterContext,
   CsIimeProviderRollbackResult,
   CsIimeStepExecutionRecord,
@@ -39,6 +39,10 @@ import {
   CsIimeAuthorizationGovernance,
   type CsIimeProjectCreationGateInput
 } from './authorizationGovernance';
+import {
+  assertNotLegacyGitHubActionsPlatform,
+  CloudBuildExecutionAdapter
+} from './cloudBuildExecutionAdapter';
 import { CsIimeDiscoveryService } from './discoveryService';
 import { CsIimeExecutionPlanner } from './executionPlanner';
 import {
@@ -46,7 +50,6 @@ import {
   classifyExecutionOperation,
   CsIimePolicyError
 } from './executionPolicyEngine';
-import { GitHubActionsExecutionAdapter } from './githubActionsAdapter';
 import {
   CsIimeLedgerError,
   sha256Hex,
@@ -64,6 +67,7 @@ export class CsIimeExecutionError extends Error {
       | 'RECONCILIATION_REQUIRED_BEFORE_RETRY'
       | 'MAX_RETRIES_EXCEEDED'
       | 'ADAPTER_NOT_REGISTERED'
+      | 'LEGACY_EXECUTION_PLATFORM_RETIRED'
       | 'LEASE_CONFLICT',
     message: string,
     public readonly httpStatus = 409
@@ -91,22 +95,22 @@ export interface ExecutePlanInput {
 export class CsIimeExecutionEngine {
   public readonly planner: CsIimeExecutionPlanner;
   public readonly discovery: CsIimeDiscoveryService;
-  public readonly githubAdapter?: GitHubActionsExecutionAdapter;
+  public readonly cloudBuildAdapter?: CloudBuildExecutionAdapter;
 
   constructor(
     public readonly ledger: CsIimeLedgerStore,
     public readonly governance: CsIimeAuthorizationGovernance,
     public readonly adapters: CsIimeProviderAdapterRegistry,
     options?: {
-      githubAdapter?: GitHubActionsExecutionAdapter;
+      cloudBuildAdapter?: CloudBuildExecutionAdapter;
     }
   ) {
     this.planner = new CsIimeExecutionPlanner(ledger, governance);
     this.discovery = new CsIimeDiscoveryService(ledger, adapters);
-    const registered = adapters.get('github_actions');
-    this.githubAdapter =
-      options?.githubAdapter ??
-      (registered instanceof GitHubActionsExecutionAdapter ? registered : undefined);
+    const registered = adapters.get('cloud_build');
+    this.cloudBuildAdapter =
+      options?.cloudBuildAdapter ??
+      (registered instanceof CloudBuildExecutionAdapter ? registered : undefined);
   }
 
   private leaseKeyForPlan(plan: CsIimeExecutionPlan): string {
@@ -131,6 +135,17 @@ export class CsIimeExecutionEngine {
     if (!plan) {
       throw new CsIimeExecutionError('PLAN_NOT_FOUND', `Execution plan '${input.planId}' not found.`, 404);
     }
+    // 2a. Permanently reject plans attempting to execute on retired GitHub Actions provider
+    for (const step of plan.steps) {
+      if ((step.provider as string) === 'github_actions') {
+        throw new CsIimeExecutionError(
+          'LEGACY_EXECUTION_PLATFORM_RETIRED',
+          `Plan step '${step.stepKey}' specifies retired provider 'github_actions'. Google Cloud Build ('cloud_build') is the sole authoritative execution platform.`,
+          410
+        );
+      }
+    }
+
     if (plan.status !== 'APPROVED' || !plan.immutable) {
       throw new CsIimeExecutionError(
         'PLAN_NOT_APPROVED',
@@ -1088,15 +1103,21 @@ export class CsIimeExecutionEngine {
   /**
    * Two-Path Governed Execution Entry Point:
    *  - Path A (DIRECT_SHARED_EXECUTION): executes directly via executePlan() without
-   *    GitHub Actions dispatch or routine human approval.
-   *  - Path B (GITHUB_GOVERNED_EXECUTION): validates immutable contract + PIAM, creates a
-   *    run in GITHUB_APPROVAL_PENDING, and dispatches the protected GitHub Actions workflow.
+   *    privileged Cloud Build trigger dispatch or routine human approval.
+   *  - Path B (CLOUD_BUILD_GOVERNED_EXECUTION / legacy DB alias GITHUB_GOVERNED_EXECUTION):
+   *    validates immutable contract + Shell Governance + PIAM, creates a run awaiting
+   *    Cloud Build dual-control human approval, and dispatches the protected Google Cloud
+   *    Build trigger via CloudBuildExecutionAdapter. Legacy GitHub Actions execution is
+   *    permanently retired and rejected fail-closed.
    */
   async executeGovernedContract(
     input: {
       contractId: string;
       executionIdentity: string;
       requestedBy: string;
+      callingServiceIdentity?: string;
+      auditCorrelationId?: string;
+      executionPlatform?: string;
       authorizationId?: string | null;
       piamApprovalId?: string | null;
       destructiveConfirmationToken?: string | null;
@@ -1105,11 +1126,17 @@ export class CsIimeExecutionEngine {
     },
     principal?: VerifiedTenantPrincipal
   ): Promise<{
-    classification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+    classification: 'DIRECT_SHARED_EXECUTION' | 'CLOUD_BUILD_GOVERNED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
     contract: CsIimeExecutionContract;
     run: CsIimeExecutionRunRecord;
-    githubRun: CsIimeGitHubWorkflowRunRecord | null;
+    cloudBuildRun: CsIimeCloudBuildRunRecord | null;
+    /** @deprecated Use cloudBuildRun; retained for response-shape compatibility while strictly backed by Google Cloud Build. */
+    githubRun: CsIimeCloudBuildRunRecord | null;
   }> {
+    if (input.executionPlatform) {
+      assertNotLegacyGitHubActionsPlatform({ executionPlatform: input.executionPlatform });
+    }
+
     const contract = await this.ledger.getExecutionContract(input.contractId, principal);
     if (!contract) {
       throw new CsIimeExecutionError('PLAN_NOT_FOUND', `Execution contract '${input.contractId}' not found.`, 404);
@@ -1126,7 +1153,16 @@ export class CsIimeExecutionEngine {
       tenantId: contract.tenantId,
       schoolId: contract.schoolId
     });
-    if (!decision.allowed || decision.classification !== contract.executionClassification) {
+    const isPathBContract =
+      contract.executionClassification === 'CLOUD_BUILD_GOVERNED_EXECUTION' ||
+      contract.executionClassification === 'GITHUB_GOVERNED_EXECUTION';
+    const isPathBDecision =
+      decision.classification === 'CLOUD_BUILD_GOVERNED_EXECUTION' ||
+      decision.classification === 'GITHUB_GOVERNED_EXECUTION';
+    const classificationMatches =
+      decision.classification === contract.executionClassification || (isPathBContract && isPathBDecision);
+
+    if (!decision.allowed || !classificationMatches) {
       throw new CsIimePolicyError(
         decision.blockCode === 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
           ? 'CURRICULUM_SERVER_INDEPENDENT_SCALING_VIOLATION'
@@ -1137,7 +1173,7 @@ export class CsIimeExecutionEngine {
       );
     }
 
-    // Path A: Direct Shared Infrastructure Execution (NO GitHub Actions)
+    // Path A: Direct Shared Infrastructure Execution (NO privileged Cloud Build trigger)
     if (contract.executionClassification === 'DIRECT_SHARED_EXECUTION') {
       const run = await this.executePlan(
         {
@@ -1167,15 +1203,16 @@ export class CsIimeExecutionEngine {
         classification: 'DIRECT_SHARED_EXECUTION',
         contract,
         run: tagged,
+        cloudBuildRun: null,
         githubRun: null
       };
     }
 
-    // Path B: GitHub Governed Execution (Dual Control: PIAM + Protected GitHub Environment)
-    if (!this.githubAdapter) {
+    // Path B: Google Cloud Build Governed Execution (Dual Control: PIAM + Cloud Build Manual Approval)
+    if (!this.cloudBuildAdapter) {
       throw new CsIimeExecutionError(
         'ADAPTER_NOT_REGISTERED',
-        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        'CloudBuildExecutionAdapter is not registered on CsIimeExecutionEngine.',
         503
       );
     }
@@ -1183,12 +1220,14 @@ export class CsIimeExecutionEngine {
 
     const existingByKey = await this.ledger.getExecutionRunByIdempotencyKey(contract.idempotencyKey, principal);
     if (existingByKey) {
-      const existingGh = (await this.ledger.listGitHubWorkflowRuns({ executionId: existingByKey.executionId }, principal))[0] ?? null;
+      const existingCb =
+        (await this.ledger.listGitHubWorkflowRuns({ executionId: existingByKey.executionId }, principal))[0] ?? null;
       return {
-        classification: 'GITHUB_GOVERNED_EXECUTION',
+        classification: 'CLOUD_BUILD_GOVERNED_EXECUTION',
         contract,
         run: existingByKey,
-        githubRun: existingGh
+        cloudBuildRun: existingCb,
+        githubRun: existingCb
       };
     }
 
@@ -1204,10 +1243,10 @@ export class CsIimeExecutionEngine {
       applicationInstanceId: contract.applicationInstanceId,
       schoolId: contract.schoolId,
       targetProjectId: contract.targetProjectId,
-      provider: 'github_actions',
+      provider: 'cloud_build',
       operationType: contract.operationType === 'destructive_resource_decommission' ? 'decommission' : 'create',
       lifecycleStatus: 'GITHUB_APPROVAL_PENDING',
-      executionClassification: 'GITHUB_GOVERNED_EXECUTION',
+      executionClassification: contract.executionClassification,
       contractId: contract.contractId,
       contractHash: contract.contractHash,
       idempotencyKey: contract.idempotencyKey,
@@ -1227,30 +1266,33 @@ export class CsIimeExecutionEngine {
     const savedRun = await this.ledger.saveExecutionRun(initialRun, principal);
 
     try {
-      const githubRun = await this.githubAdapter.dispatchGovernedContract(
+      const cloudBuildRun = await this.cloudBuildAdapter.dispatchGovernedContract(
         {
           executionId: savedRun.executionId,
           contract,
           piamApprovalId: input.piamApprovalId ?? '',
           dispatchedBy: input.requestedBy,
+          callingServiceIdentity: input.callingServiceIdentity,
+          auditCorrelationId: input.auditCorrelationId,
           repository: input.repository,
           authorizationId: input.authorizationId ?? null
         },
         principal
       );
       return {
-        classification: 'GITHUB_GOVERNED_EXECUTION',
+        classification: 'CLOUD_BUILD_GOVERNED_EXECUTION',
         contract,
         run: savedRun,
-        githubRun
+        cloudBuildRun,
+        githubRun: cloudBuildRun
       };
     } catch (err: unknown) {
       await this.ledger.updateExecutionRun(
         {
           ...savedRun,
           lifecycleStatus: 'BLOCKED',
-          failureCode: err instanceof Error ? err.name : 'GITHUB_DISPATCH_BLOCKED',
-          failureDetails: err instanceof Error ? err.message : 'GitHub governed dispatch blocked.',
+          failureCode: err instanceof Error ? err.name : 'CLOUD_BUILD_DISPATCH_BLOCKED',
+          failureDetails: err instanceof Error ? err.message : 'Cloud Build governed dispatch blocked.',
           completedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         },
@@ -1261,62 +1303,64 @@ export class CsIimeExecutionEngine {
   }
 
   /**
-   * Atomically claims one-time execution ownership for a Path B GitHub Actions worker run.
+   * Atomically claims one-time execution ownership for a Path B Google Cloud Build worker run.
    */
-  async claimGovernedGitHubRun(
-    input: Parameters<GitHubActionsExecutionAdapter['claimGovernedExecution']>[0],
+  async claimGovernedCloudBuildRun(
+    input: Parameters<CloudBuildExecutionAdapter['claimGovernedExecution']>[0],
     principal?: VerifiedTenantPrincipal
   ) {
-    if (!this.githubAdapter) {
+    if (!this.cloudBuildAdapter) {
       throw new CsIimeExecutionError(
         'ADAPTER_NOT_REGISTERED',
-        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        'CloudBuildExecutionAdapter is not registered on CsIimeExecutionEngine.',
         503
       );
     }
-    return this.githubAdapter.claimGovernedExecution(input, principal);
+    return this.cloudBuildAdapter.claimGovernedExecution(input, principal);
   }
 
   /**
-   * Reconciles cryptographic evidence from a GitHub Actions governed workflow run
-   * and transitions both the GitHub run record and parent CS-IIME execution run.
+   * Reconciles cryptographic evidence from a Google Cloud Build governed trigger run
+   * and transitions both the Cloud Build run record and parent CS-IIME execution run.
    */
-  async reconcileGovernedGitHubRun(
+  async reconcileGovernedCloudBuildRun(
     dispatchId: string,
-    evidence: CsIimeGitHubExecutionEvidence,
+    evidence: CsIimeCloudBuildExecutionEvidence,
     requestedBy: string,
     principal?: VerifiedTenantPrincipal,
-    options?: Parameters<GitHubActionsExecutionAdapter['reconcileGitHubEvidence']>[4]
+    options?: Parameters<CloudBuildExecutionAdapter['reconcileCloudBuildEvidence']>[4]
   ): Promise<{
-    githubRun: CsIimeGitHubWorkflowRunRecord;
+    cloudBuildRun: CsIimeCloudBuildRunRecord;
+    /** @deprecated Use cloudBuildRun; retained for response-shape compatibility. */
+    githubRun: CsIimeCloudBuildRunRecord;
     executionRun: CsIimeExecutionRunRecord | null;
   }> {
-    if (!this.githubAdapter) {
+    if (!this.cloudBuildAdapter) {
       throw new CsIimeExecutionError(
         'ADAPTER_NOT_REGISTERED',
-        'GitHubActionsExecutionAdapter is not registered on CsIimeExecutionEngine.',
+        'CloudBuildExecutionAdapter is not registered on CsIimeExecutionEngine.',
         503
       );
     }
 
-    const githubRun = await this.githubAdapter.reconcileGitHubEvidence(
+    const cloudBuildRun = await this.cloudBuildAdapter.reconcileCloudBuildEvidence(
       dispatchId,
       evidence,
       requestedBy,
       principal,
       options
     );
-    const parentRun = await this.ledger.getExecutionRun(githubRun.executionId, principal);
+    const parentRun = await this.ledger.getExecutionRun(cloudBuildRun.executionId, principal);
     if (!parentRun) {
-      return { githubRun, executionRun: null };
+      return { cloudBuildRun, githubRun: cloudBuildRun, executionRun: null };
     }
 
     const mappedStatus: CsIimeExecutionState =
-      githubRun.status === 'COMPLETED'
+      cloudBuildRun.status === 'COMPLETED'
         ? 'COMPLETED'
-        : githubRun.status === 'MANUAL_RECOVERY_REQUIRED'
+        : cloudBuildRun.status === 'MANUAL_RECOVERY_REQUIRED'
           ? 'MANUAL_RECOVERY_REQUIRED'
-          : githubRun.status === 'EXPIRED'
+          : cloudBuildRun.status === 'EXPIRED'
             ? 'EXPIRED'
             : 'FAILED';
 
@@ -1324,13 +1368,13 @@ export class CsIimeExecutionEngine {
       {
         ...parentRun,
         lifecycleStatus: mappedStatus,
-        failureCode: mappedStatus === 'COMPLETED' ? null : githubRun.status,
-        failureDetails: githubRun.failureReason,
-        completedAt: githubRun.completedAt ?? new Date().toISOString(),
+        failureCode: mappedStatus === 'COMPLETED' ? null : cloudBuildRun.status,
+        failureDetails: cloudBuildRun.failureReason,
+        completedAt: cloudBuildRun.completedAt ?? new Date().toISOString(),
         updatedAt: new Date().toISOString()
       },
       principal
     );
-    return { githubRun, executionRun: updatedParent };
+    return { cloudBuildRun, githubRun: cloudBuildRun, executionRun: updatedParent };
   }
 }

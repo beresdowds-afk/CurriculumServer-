@@ -187,10 +187,11 @@
   - `cloudrun-curriculumserver--git2-europe-west1-beresdowds-afk-vtw` (buildpacks push to hardcoded tag `:f0c6b21f...`, zero deploy step).
   - `cloudrun-curriculum-server-git-africa-south1-east-forte-fabrhfg` (`disabled: true`).
   - *Action*: Untouched in Stage 4; disable/retire only under explicit Stage 5/7 operational approval after Cloud Build parity verification.
-- **GitHub Actions Workflows (`.github/workflows/*.yml`, all 8 former files) — COMPLETELY RETIRED & DELETED**:
-  - GitHub is source-code VCS **only**; Google Cloud Build is the **sole CI/CD execution authority**.
-  - All 8 legacy `.github/workflows/*.yml` files have been deleted (`0` workflow files remain).
-  - Anti-reintroduction enforcement is active in `scripts/governance/verify-cicd-authority.ts` (`npm run verify:cicd-authority`), wired into `deploy/cloud-build/validation.cloudbuild.yaml` and `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml`, and verified by `server/verification/githubActionsRetirementGovernance.test.ts`.
+- **GitHub Actions Workflows & Legacy Execution Adapters — COMPLETELY RETIRED & DELETED**:
+  - GitHub is source-code VCS **only**; Google Cloud Build is the **sole CI/CD and infrastructure-execution authority**.
+  - All 8 legacy `.github/workflows/*.yml` files and `server/csiime/githubActionsAdapter.ts` have been deleted (`0` workflow files remain), legacy `/api/v1/csiime/github/*` routes return HTTP `410 Gone` (`GITHUB_ACTIONS_EXECUTION_RETIRED`), and `server/csiime/cloudBuildExecutionAdapter.ts` is the sole authoritative Path B execution adapter.
+  - Anti-reintroduction enforcement (all 14 invariants) is active in `scripts/governance/verify-cicd-authority.ts` (`npm run verify:cicd-authority`), wired into `deploy/cloud-build/validation.cloudbuild.yaml` and `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml`, and verified by `server/verification/githubActionsRetirementGovernance.test.ts`.
+  - See `docs/infrastructure/CLOUD_BUILD_TRIGGER_RECONCILIATION.md` and `docs/security/GITHUB_ACTIONS_WIF_RETIREMENT_RECONCILIATION.md` for live GCP trigger and WIF cleanup reconciliation.
 - **Preserved Local Termux Untracked Files on `infra/scme-cloud-build-validation`**:
   - `.scme-validation/`, `deploy/cloud-build/curriculum-scme.cloudbuild.yaml`, `deploy/cloud-build/curriculum-scme.cloudbuild.yaml.backup`.
   - Preserved untouched outside tracked repository state; production pipelines standardize exclusively on **PostgreSQL 17** (`postgres:17-alpine`) and never use test-only credentials in production config, Secret Manager, or deployment defaults.

@@ -1,0 +1,1005 @@
+MASTER ENGINEERING DIRECTIVE
+
+CURRICULUM SERVER — TEXTBOOK GENERATOR PRODUCTION READINESS REMEDIATION
+
+1. YOUR ROLE
+
+Act as the Principal Software Architect, Senior TypeScript/Node.js Engineer, PostgreSQL Database Architect, AI Systems Engineer, DevOps Engineer, and Quality Assurance Lead responsible for bringing the existing Curriculum Server Central Textbook Generator to production-grade operational readiness.
+
+You are working on the existing repository:
+
+"beresdowds-afk/CurriculumServer-"
+
+Your responsibility is to inspect, repair, strengthen, test, and document the existing textbook-generation implementation.
+
+This is an EXISTING SYSTEM REMEDIATION assignment.
+
+Do not rebuild the textbook generator from scratch.
+
+Do not replace established architecture with unnecessary alternative technologies.
+
+Do not introduce parallel implementations where existing services can be corrected and extended.
+
+Preserve all working functionality.
+
+Your objective is to deliver a reliable, secure, scalable, curriculum-grounded, AI-assisted textbook production system suitable for commercial deployment and use across multiple schools.
+
+---
+
+2. AUTHORITATIVE ARCHITECTURAL REQUIREMENTS
+
+The following requirements are mandatory.
+
+2.1 Central textbook governance
+
+Curriculum Server is the authoritative central platform for:
+
+- Curriculum retrieval.
+- Textbook generation.
+- Textbook quality assurance.
+- Editorial review.
+- Textbook approval.
+- Textbook publication.
+- Textbook version management.
+- Authoritative textbook distribution.
+
+Individual schools consume authorized published textbooks.
+
+Schools must not independently alter authoritative central textbook content.
+
+School-specific learning resources and assessments must remain under the school's own data ownership and authorization boundaries.
+
+2.2 Database architecture
+
+The platform uses:
+
+- Supabase PostgreSQL 17 for the central Curriculum Server database.
+- PostgreSQL 17-compatible SQL and database operations.
+- Existing repository migration conventions.
+- Existing tenant-context and control-plane transaction mechanisms.
+
+Do not introduce Cloud SQL as an alternative central textbook database.
+
+Do not create a separate textbook database without an explicit architectural requirement.
+
+Do not bypass existing tenant isolation, PIAM authorization, or control-plane transaction mechanisms.
+
+2.3 AI architecture
+
+All textbook-generation AI requests must use the existing central AI Gateway.
+
+The textbook generator must not introduce an independent Gemini integration that bypasses the gateway.
+
+Preserve the existing Gemini adapter and improve it where necessary.
+
+Support the approved production authentication mechanism:
+
+- Vertex AI using application credentials and the authorized runtime service account.
+- Existing approved server-side Gemini API key authentication, where explicitly configured.
+
+Never expose AI credentials to browsers, school instances, or end users.
+
+2.4 Infrastructure and deployment
+
+Cloud Build is the authoritative CI/CD and deployment system.
+
+GitHub is the source repository.
+
+Do not restore retired GitHub Actions application build or deployment workflows.
+
+Do not deploy production services during this remediation exercise.
+
+Do not alter live infrastructure, production secrets, databases, IAM, Cloud Run services, or Cloud Build triggers without explicit authorization.
+
+---
+
+3. FIRST TASK: REPOSITORY-WIDE INSPECTION
+
+Before modifying anything, inspect the complete existing textbook-generation implementation.
+
+Start with:
+
+"server/textbooks/"
+
+Pay particular attention to:
+
+- centralTextbookGenerationService.ts
+- centralTextbookRepository.ts
+- centralTextbookStorage.ts
+- centralTextbookService.ts
+- centralTextbookCoverageService.ts
+- centralTextbookPublishingService.ts
+- centralTextbookEditorialService.ts
+- geminiTextbookAdapter.ts
+- textbookPolicyEngine.ts
+- textbookQualityAssuranceEngine.ts
+- textbookValidationAdapter.ts
+- textbookGovernanceRepository.ts
+- textbookIllustrationService.ts
+- textbookGovernanceRoutes.ts
+
+Also inspect:
+
+- Central AI Gateway implementation.
+- AI model configuration.
+- Curriculum retrieval adapters.
+- Curriculum repositories.
+- Database tenant-context implementation.
+- Existing textbook migrations.
+- Existing database indexes and constraints.
+- Textbook frontend components.
+- API route registration.
+- Cloud Build validation configurations.
+- Existing textbook tests.
+- Existing deployment documentation.
+
+Identify the actual implementation and its dependencies before making changes.
+
+Produce a concise inspection report identifying:
+
+1. Existing functionality.
+2. Confirmed implementation defects.
+3. Missing production capabilities.
+4. Security vulnerabilities.
+5. Database integrity concerns.
+6. Test coverage deficiencies.
+7. Infrastructure prerequisites.
+8. Files requiring modification.
+
+Do not report an implementation as missing merely because it is located in a different file or implemented through an existing abstraction.
+
+Do not invent missing components.
+
+---
+
+4. REMEDIATION WORKSTREAM A: CURRICULUM INTEGRITY
+
+This is a critical requirement.
+
+The textbook generator must produce content that is genuinely grounded in the approved curriculum.
+
+Inspect and correct the curriculum topic and learning-objective mapping implementation.
+
+Known issue requiring investigation:
+
+The existing chapter-generation implementation appears to associate learning objectives with the first topic in a chapter:
+
+"topicId: chapter.topicIds[0] || null"
+
+This is not a reliable mapping strategy.
+
+Replace this approach with authoritative curriculum relationships.
+
+Required implementation
+
+Establish the following relationship:
+
+Curriculum Framework
+→ Curriculum Version
+→ Subject
+→ Class/Grade
+→ Curriculum Topic
+→ Learning Objective
+→ Textbook Chapter
+→ Textbook Section
+→ Verified Content Coverage.
+
+For every generated chapter and section:
+
+1. Retrieve the authoritative curriculum topics.
+2. Retrieve their associated learning objectives.
+3. Validate all curriculum identifiers against the actual curriculum repository.
+4. Establish accurate topic-to-objective relationships.
+5. Map each learning objective to the relevant textbook chapter.
+6. Map each learning objective to the relevant textbook section.
+7. Persist verified mappings.
+8. Reject fabricated or unrecognized curriculum identifiers.
+
+Do not infer that an objective belongs to a topic merely because both appear in the same chapter.
+
+Where the curriculum repository does not provide sufficient relationship information, flag the relationship for resolution rather than manufacturing it.
+
+Coverage reporting
+
+Implement accurate differentiation between:
+
+- Topics included in the textbook outline.
+- Topics addressed by generated content.
+- Objectives assigned to chapters.
+- Objectives addressed by sections.
+- Objectives independently verified.
+- Partially addressed objectives.
+- Missing objectives.
+
+A mapping record must not automatically count as proof of actual content coverage.
+
+Coverage calculations must be based on validated content relationships.
+
+Persist the results in the existing coverage-manifest architecture.
+
+Add tests for:
+
+- Multiple topics per chapter.
+- Multiple objectives per topic.
+- Objectives shared across relevant topics.
+- Incorrect objective identifiers.
+- Incorrect topic identifiers.
+- Objectives mapped to the wrong chapter.
+- Objectives mapped without supporting content.
+- Missing mandatory objectives.
+
+---
+
+5. REMEDIATION WORKSTREAM B: GENERATION ENGINE
+
+Harden:
+
+"centralTextbookGenerationService.ts"
+
+The generator must support reliable production generation of complete textbooks.
+
+Required generation lifecycle
+
+1. Resolve the requested curriculum version.
+2. Resolve the subject and class.
+3. Retrieve authoritative curriculum topics.
+4. Retrieve mandatory learning objectives.
+5. Resolve applicable generation policies.
+6. Compile the approved system instructions.
+7. Generate the textbook outline.
+8. Validate the outline.
+9. Persist the textbook draft.
+10. Generate chapters.
+11. Generate sections.
+12. Generate supporting learning resources.
+13. Generate illustrations where required.
+14. Persist generation checkpoints.
+15. Execute chapter-level QA.
+16. Execute complete-textbook QA.
+17. Recompute curriculum coverage.
+18. Produce a generation completion report.
+19. Submit the textbook for editorial review.
+
+Generation must never automatically publish a textbook.
+
+Generation resilience
+
+Implement or strengthen:
+
+- Idempotency.
+- Duplicate-request prevention.
+- Retry policies.
+- Exponential backoff with jitter.
+- Request timeouts.
+- Rate-limit handling.
+- Failure classification.
+- Checkpoint restoration.
+- Partial-generation recovery.
+- Job cancellation where safe.
+- Generation progress reporting.
+
+Do not retry permanent failures indefinitely.
+
+Do not regenerate completed chapters unnecessarily.
+
+Do not lose previously completed chapters when another chapter fails.
+
+Every generation operation must have an auditable record.
+
+---
+
+6. REMEDIATION WORKSTREAM C: DURABLE BACKGROUND JOB EXECUTION
+
+Inspect the existing generation-job persistence implementation.
+
+The current service supports persistent jobs and recovery methods, but awaited service calls alone do not establish durable background execution.
+
+Extend the existing architecture.
+
+Preferred architecture:
+
+Textbook Generation API
+→ PostgreSQL Generation Jobs
+→ Durable Job Dispatcher
+→ Generation Workers
+→ Gemini AI Gateway
+→ Content Validation
+→ PostgreSQL Persistence
+→ QA
+→ Editorial Review.
+
+Use existing PostgreSQL infrastructure and job records wherever practical.
+
+Do not introduce Redis, Kafka, another database, or an external queue merely for architectural fashion.
+
+Implement safe job claiming and concurrency controls.
+
+Where PostgreSQL supports the required approach, use transactional job claiming with appropriate row locking, including "FOR UPDATE SKIP LOCKED" where suitable.
+
+Required capabilities:
+
+- Atomic job claiming.
+- Worker ownership.
+- Lease expiration.
+- Heartbeat or equivalent progress tracking.
+- Safe recovery after worker termination.
+- Maximum attempt limits.
+- Retry scheduling.
+- Dead-letter or terminal failure status.
+- Duplicate execution prevention.
+- Per-textbook concurrency limits.
+- Global worker concurrency limits.
+- Graceful shutdown.
+
+The system must recover interrupted jobs without corrupting previously completed work.
+
+Ensure job state transitions are validated.
+
+Document the worker execution model and its Cloud Run compatibility.
+
+Do not assume an HTTP request can safely remain open throughout full textbook generation.
+
+---
+
+7. REMEDIATION WORKSTREAM D: CHAPTER QA AND WHOLE-TEXTBOOK QA
+
+Harden:
+
+"textbookQualityAssuranceEngine.ts"
+
+A chapter-level evaluation must not incorrectly evaluate unrelated chapters against a restricted chapter-specific curriculum scope.
+
+Implement two distinct validation modes.
+
+Mode 1: Chapter-level QA
+
+Evaluate the chapter being generated against:
+
+- Its assigned curriculum topics.
+- Its assigned learning objectives.
+- Its actual generated sections.
+- Its learning outcomes.
+- Its internal consistency.
+- Its age and grade appropriateness.
+
+Do not treat valid objectives belonging to other chapters as fabricated references.
+
+Mode 2: Whole-textbook QA
+
+After all chapters have been generated, perform comprehensive validation against the entire applicable curriculum.
+
+Retain and strengthen the existing seven-dimensional QA framework:
+
+1. NERDC curriculum alignment.
+2. Academic accuracy.
+3. Age and grade appropriateness.
+4. Content completeness.
+5. Language and structural consistency.
+6. Pedagogical quality.
+7. Assessment alignment.
+
+Check:
+
+- Missing curriculum topics.
+- Missing mandatory learning objectives.
+- Fabricated curriculum references.
+- Incorrect explanations.
+- Unsupported claims.
+- Contradictory explanations.
+- Incorrect mathematical calculations.
+- Incorrect scientific explanations.
+- Poorly constructed examples.
+- Repetitive content.
+- Inappropriate vocabulary.
+- Missing prerequisites.
+- Missing summaries.
+- Missing exercises.
+- Missing assessment activities.
+- Incorrect answer keys.
+- Unreferenced external material.
+
+Where external references are required, verify that citations are genuine and relevant.
+
+Never fabricate citations, authors, publications, or curriculum approval claims.
+
+QA decisions
+
+Preserve the existing decision model unless tests establish a specific defect:
+
+- Reject.
+- Correction required.
+- Eligible for academic review.
+- Eligible for review and approval.
+
+Critical failures must override numerical scores.
+
+Human approval must remain mandatory.
+
+Do not allow an AI model to approve its own generated textbook.
+
+---
+
+8. REMEDIATION WORKSTREAM E: CENTRAL STORAGE
+
+Harden:
+
+"centralTextbookStorage.ts"
+
+The existing local durable storage implementation must remain available for appropriate development and testing environments.
+
+Implement a production-grade Google Cloud Storage adapter.
+
+Required architecture:
+
+Central Textbook Storage Service
+→ Storage Provider Interface
+→ Google Cloud Storage Production Adapter.
+
+Support:
+
+- PDF textbooks.
+- Chapter illustrations.
+- Diagrams.
+- Educational images.
+- Supporting media.
+- Published textbook editions.
+- Versioned assets.
+
+Storage requirements
+
+1. Use the authorized runtime service account.
+2. Avoid long-lived service-account keys.
+3. Preserve SHA-256 checksums.
+4. Verify uploaded object integrity.
+5. Support safe uploads.
+6. Support safe replacement and deletion.
+7. Prevent path traversal.
+8. Prevent unauthorized object access.
+9. Store metadata in PostgreSQL.
+10. Support signed URLs where appropriate.
+11. Enforce appropriate object access policies.
+12. Record storage operations for auditing.
+
+Use immutable or versioned object references for published editions.
+
+A new textbook version must not silently overwrite the assets belonging to an earlier published version.
+
+Never make central textbook storage publicly writable.
+
+School applications must not receive unrestricted access to central storage buckets.
+
+All school access must respect the platform's authorization and entitlement mechanisms.
+
+Add tests using an appropriate storage emulator or mock provider.
+
+Do not require production bucket creation during this remediation.
+
+---
+
+9. REMEDIATION WORKSTREAM F: GEMINI AND AI GATEWAY
+
+Harden:
+
+"geminiTextbookAdapter.ts"
+
+and the existing central AI Gateway.
+
+Ensure:
+
+- All requests pass through the central gateway.
+- Model configuration is centrally controlled.
+- Production authentication is secure.
+- Timeouts are configurable.
+- Retries are bounded.
+- Rate limits are respected.
+- Token usage is recorded.
+- Model identifiers are recorded.
+- Prompt versions are recorded.
+- Generation configuration is preserved.
+- Provider errors are classified.
+- Invalid model responses are rejected.
+- Structured output is validated before persistence.
+
+Do not assume a model's successful HTTP response means its generated textbook content is valid.
+
+Implement strict parsing and schema validation.
+
+Where structured generation fails, allow controlled repair or regeneration without silently accepting malformed output.
+
+Record generation provenance:
+
+- Model identifier.
+- Provider.
+- Prompt version.
+- Policy version.
+- Curriculum version.
+- Generation job ID.
+- Generation timestamp.
+- Relevant configuration.
+- Token usage.
+- QA result.
+
+Do not expose secrets in logs, exception messages, or API responses.
+
+Do not hard-code a model identifier where the existing configuration system supports environment-controlled model selection.
+
+Verify the configured production model against currently supported provider capabilities rather than assuming that a configured model name is operationally valid.
+
+---
+
+10. REMEDIATION WORKSTREAM G: DATABASE AND DATA INTEGRITY
+
+Inspect the existing textbook migrations and PostgreSQL repository implementation.
+
+Maintain compatibility with PostgreSQL 17.
+
+Use existing migration numbering and conventions.
+
+Do not modify previously applied migrations.
+
+Where database changes are necessary, create new forward-only migrations.
+
+Inspect:
+
+- Generation jobs.
+- Generation checkpoints.
+- Textbook records.
+- Chapters.
+- Sections.
+- Objective mappings.
+- Coverage manifests.
+- Editorial reviews.
+- QA reports.
+- Textbook versions.
+- Media assets.
+- Governance audit records.
+
+Add appropriate:
+
+- Foreign keys.
+- Unique constraints.
+- Check constraints.
+- Indexes.
+- Referential integrity.
+- Transaction boundaries.
+- Data consistency safeguards.
+
+Verify that generation jobs cannot create duplicate textbooks or duplicate chapters under concurrent execution.
+
+Verify that published versions have immutable content snapshots and reproducible checksums.
+
+Preserve existing tenant-context transaction mechanisms.
+
+Do not bypass PostgreSQL row-level security or application authorization.
+
+Where central control-plane operations require privileged database access, preserve the existing authorized transaction mechanism.
+
+Do not grant broad database privileges to runtime identities.
+
+---
+
+11. REMEDIATION WORKSTREAM H: EDITORIAL AND PUBLISHING GOVERNANCE
+
+Harden:
+
+- "centralTextbookEditorialService.ts"
+- "centralTextbookPublishingService.ts"
+- "textbookGovernanceRepository.ts"
+
+The publishing lifecycle must be:
+
+DRAFT
+→ GENERATION COMPLETED
+→ CHAPTER QA
+→ WHOLE-TEXTBOOK QA
+→ EDITORIAL REVIEW
+→ CORRECTION, IF REQUIRED
+→ ACADEMIC APPROVAL
+→ CENTRAL APPROVAL
+→ PUBLICATION
+→ VERSIONED DISTRIBUTION.
+
+Publishing must be impossible where:
+
+- The textbook is a controlled test generation.
+- Mandatory objectives remain uncovered.
+- Critical QA failures exist.
+- Required sections are missing.
+- Required editorial reviews are incomplete.
+- Approval records are absent.
+- Required content integrity checks fail.
+
+Preserve the requirement for human approval.
+
+Ensure that publication and version creation are transactionally consistent.
+
+Inspect the existing publishing implementation for race conditions between pre-publication checks and the final database transaction.
+
+Ensure concurrent publication requests cannot bypass approval requirements.
+
+A published version must have a reproducible checksum and immutable content identity.
+
+---
+
+12. REMEDIATION WORKSTREAM I: TEXTBOOK FRONTEND AND API
+
+Inspect the actual frontend and backend integration.
+
+Do not assume the backend is production-ready simply because its services exist.
+
+Verify the complete user journey.
+
+Required workflow:
+
+1. Authorized administrator opens textbook generation.
+2. Selects curriculum framework.
+3. Selects curriculum version.
+4. Selects education level.
+5. Selects class or grade.
+6. Selects subject.
+7. Reviews applicable curriculum topics.
+8. Reviews mandatory learning objectives.
+9. Selects generation options.
+10. Submits generation.
+11. Receives a persistent job identifier.
+12. Views generation progress.
+13. Views completed chapters.
+14. Identifies failed chapters.
+15. Requests targeted remediation.
+16. Reviews QA results.
+17. Submits for editorial review.
+18. Approves or rejects the textbook.
+19. Publishes the approved edition.
+20. Inspects published versions.
+
+Ensure the frontend never displays a successful completion status merely because a generation request was accepted.
+
+Use persisted backend job state as the authoritative source of progress.
+
+Implement meaningful failure messages and recovery actions.
+
+Protect all administrative endpoints with the existing authentication, authorization, and PIAM mechanisms.
+
+Ensure ordinary school users cannot access central generation or publishing administration.
+
+---
+
+13. REMEDIATION WORKSTREAM J: CENTRAL TEXTBOOK DISTRIBUTION
+
+Verify the published-textbook consumption architecture.
+
+Schools must be able to discover and access textbooks they are authorized to consume.
+
+The distribution layer must support:
+
+- Published textbook discovery.
+- Subject and class filtering.
+- Curriculum version identification.
+- Textbook edition identification.
+- Entitlement checks.
+- Version compatibility.
+- Secure PDF access.
+- Chapter retrieval.
+- Media retrieval.
+- Publication status.
+- Superseded-edition handling.
+
+Unpublished drafts must never be exposed through school-facing endpoints.
+
+Do not allow a school to alter a central published textbook.
+
+Do not mix centrally published textbook content with school-owned Question Bank records.
+
+---
+
+14. REMEDIATION WORKSTREAM K: TESTING
+
+Expand the existing test suites.
+
+Preserve existing tests and avoid weakening assertions to make tests pass.
+
+Run:
+
+1. TypeScript compilation.
+2. ESLint.
+3. Existing textbook unit tests.
+4. Textbook governance tests.
+5. Database integration tests.
+6. PostgreSQL 17 compatibility tests.
+7. Gemini adapter tests.
+8. AI Gateway tests.
+9. Storage adapter tests.
+10. Job recovery tests.
+11. Concurrency tests.
+12. Curriculum mapping tests.
+13. Chapter QA tests.
+14. Whole-textbook QA tests.
+15. Publishing authorization tests.
+16. School-access isolation tests.
+17. Frontend integration tests.
+18. End-to-end textbook lifecycle tests.
+
+Where external providers are involved, use controlled mocks for routine CI validation and separate integration tests for actual provider connectivity.
+
+Do not claim production provider verification from mocked tests.
+
+Mandatory acceptance scenarios
+
+Scenario A: Complete generation
+
+Generate a representative textbook containing multiple chapters and sections.
+
+Verify that every generated chapter is persisted.
+
+Scenario B: Partial failure
+
+Force one chapter generation to fail.
+
+Verify that completed chapters remain intact.
+
+Retry the failed chapter without duplicating completed content.
+
+Scenario C: Worker interruption
+
+Terminate a worker during generation.
+
+Verify safe recovery and checkpoint restoration.
+
+Scenario D: Curriculum integrity
+
+Introduce an invalid curriculum objective identifier.
+
+Verify that the QA engine detects and rejects it.
+
+Scenario E: Coverage integrity
+
+Create a mapping without supporting content.
+
+Verify that the objective is not counted as fully covered.
+
+Scenario F: Storage resilience
+
+Simulate an interrupted media upload.
+
+Verify that incomplete assets are not treated as successfully stored.
+
+Scenario G: Publishing protection
+
+Attempt to publish:
+
+- A test generation.
+- A rejected textbook.
+- A textbook with missing mandatory objectives.
+- A textbook without editorial approval.
+
+All attempts must fail.
+
+Scenario H: School isolation
+
+Verify that School A cannot access School B's private Question Bank or unauthorized resources.
+
+Verify that school users can only consume centrally published textbooks through authorized access.
+
+Scenario I: Version integrity
+
+Publish an approved edition and subsequently create a new edition.
+
+Verify that the earlier published edition remains reproducible and unchanged.
+
+---
+
+15. REMEDIATION WORKSTREAM L: OBSERVABILITY AND OPERATIONS
+
+Introduce or strengthen operational monitoring.
+
+Track:
+
+- Generation requests.
+- Successful generations.
+- Failed generations.
+- Generation duration.
+- Average chapter-generation duration.
+- AI provider latency.
+- Token consumption.
+- Estimated generation cost.
+- Retry frequency.
+- Worker failures.
+- Queue depth.
+- Stuck jobs.
+- QA rejection rates.
+- Editorial review duration.
+- Publication activity.
+- Storage failures.
+
+Provide structured logs with:
+
+- Request correlation ID.
+- Generation job ID.
+- Textbook ID.
+- Chapter ID.
+- Provider.
+- Model.
+- Operation status.
+
+Never log:
+
+- API keys.
+- Database passwords.
+- Secret values.
+- Private access tokens.
+- Sensitive user information.
+
+Make it possible for authorized administrators to diagnose failed generation jobs without accessing provider credentials.
+
+---
+
+16. IMPLEMENTATION AND CHANGE CONTROL
+
+Follow these rules throughout the assignment.
+
+1. Inspect before modifying.
+2. Preserve existing architecture.
+3. Make minimal, focused changes.
+4. Avoid unnecessary dependencies.
+5. Do not duplicate existing services.
+6. Do not introduce alternative databases.
+7. Do not bypass the central AI Gateway.
+8. Do not weaken authorization.
+9. Do not modify unrelated application modules.
+10. Do not modify unrelated migrations.
+11. Do not delete existing tests.
+12. Do not silently change established API contracts.
+13. Do not deploy production infrastructure.
+14. Do not alter live secrets or IAM.
+15. Do not claim a capability is operational without evidence.
+
+Preserve all unrelated uncommitted user work.
+
+Do not modify:
+
+- GitHub Actions retirement decisions.
+- Cloud Build authority decisions.
+- SCME architecture.
+- Existing database migrations that have already been applied.
+- Unrelated application modules.
+
+If a change requires a broader architectural decision, document it and request approval instead of improvising.
+
+---
+
+17. REQUIRED DELIVERABLES
+
+At completion, provide:
+
+Deliverable 1 — Implementation report
+
+List:
+
+- Files inspected.
+- Files modified.
+- New files.
+- Existing functionality preserved.
+- Defects corrected.
+- New capabilities implemented.
+
+Deliverable 2 — Database report
+
+List:
+
+- New migrations.
+- Database objects changed.
+- Constraints added.
+- Indexes added.
+- Compatibility findings.
+
+Deliverable 3 — Testing report
+
+For every test category, provide:
+
+- Command executed.
+- Result.
+- Pass count.
+- Failure count.
+- Unresolved issues.
+
+Do not fabricate test results.
+
+Deliverable 4 — Production configuration checklist
+
+Identify:
+
+- Required environment variables.
+- Required service accounts.
+- Required IAM permissions.
+- Required GCS configuration.
+- Required AI Gateway configuration.
+- Required database configuration.
+- Required worker configuration.
+
+Do not create these resources without authorization.
+
+Deliverable 5 — Production readiness assessment
+
+Classify each capability as:
+
+- IMPLEMENTED AND VERIFIED.
+- IMPLEMENTED BUT NOT VERIFIED.
+- PARTIALLY IMPLEMENTED.
+- NOT IMPLEMENTED.
+- BLOCKED BY EXTERNAL PREREQUISITE.
+
+Deliverable 6 — Deployment readiness report
+
+Provide the exact Cloud Build validation requirements.
+
+Do not trigger a production deployment.
+
+Deliverable 7 — Outstanding blockers
+
+Identify every issue preventing production release.
+
+Assign each blocker:
+
+- Severity.
+- Affected component.
+- Required action.
+- Verification method.
+
+---
+
+18. FINAL ACCEPTANCE CRITERIA
+
+The textbook generator must not be declared production-ready until all the following are demonstrated:
+
+1. Curriculum-grounded generation works.
+2. Topic and objective mappings are accurate.
+3. Complete textbooks can be generated reliably.
+4. Failed jobs can recover safely.
+5. Chapter QA works independently.
+6. Whole-textbook QA works correctly.
+7. Curriculum coverage reflects actual content.
+8. Gemini requests use the central AI Gateway.
+9. Production authentication is verified.
+10. Textbook media is durably stored.
+11. Database integrity is maintained.
+12. Editorial governance is enforced.
+13. Human approval is mandatory.
+14. Published editions are immutable and versioned.
+15. School access is properly isolated.
+16. Frontend workflows work end to end.
+17. PostgreSQL 17 compatibility is demonstrated.
+18. Automated validation passes.
+19. Operational monitoring is available.
+20. All production infrastructure prerequisites are verified.
+
+A successful compilation is not production readiness.
+
+Passing unit tests is not production readiness.
+
+A successful Gemini API request is not production readiness.
+
+Only a complete, evidence-backed operational acceptance process can establish production readiness.
+
+---
+
+19. EXECUTION INSTRUCTION
+
+Begin with the repository inspection and gap analysis.
+
+Then implement the remediation in logically separated workstreams.
+
+After each workstream:
+
+1. Run its relevant tests.
+2. Review the resulting changes.
+3. Check for regressions.
+4. Document the outcome.
+5. Continue only when its acceptance conditions are satisfied.
+
+Do not attempt an uncontrolled, repository-wide rewrite.
+
+Prioritize curriculum integrity, generation reliability, durable job execution, QA correctness, and central storage.
+
+At the end, present the implementation report and an honest production-readiness assessment.
+
+The desired result is a production-grade Central Textbook Generation and Publishing System that can reliably produce authoritative, curriculum-aligned educational textbooks for the Curriculum Server ecosystem.

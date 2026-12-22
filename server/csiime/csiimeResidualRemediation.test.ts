@@ -107,11 +107,11 @@ function makeStep(overrides: Partial<CsIimePlanStepSpec>): CsIimePlanStepSpec {
   return {
     stepKey: `step-${randomUUID().slice(0, 8)}`,
     sequence: 1,
-    provider: 'github_actions',
+    provider: 'cloud_build',
     resourceType: 'cloud_run_service',
     resourceIdentifier: 'curriculum-flow-school1',
     operation: 'create',
-    adapterOrScriptRef: 'csiime-github-actions-v2',
+    adapterOrScriptRef: 'csiime-cloud-build-v3',
     expectedConfiguration: {},
     dependsOn: [],
     rollbackSupported: true,

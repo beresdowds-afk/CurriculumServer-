@@ -5,19 +5,22 @@
  * `curious-subject-477114-e4` (project number `797788066041`, region `europe-west1`).
  *
  * Strictly software-only preparation — performs ZERO live IAM mutations.
- * Canonical runtime and deployment identities:
+ * Canonical runtime, validation, and Cloud Build deployment identities:
  *  - `cs-frontend-runtime` (Curriculum Server frontend runtime — logging & monitoring only)
  *  - `cf-frontend-runtime` (Curriculum Flow frontend runtime — logging & monitoring only)
  *  - `backend-runtime` (Unified Backend & Central AI Gateway runtime)
+ *  - `scme-runtime` (Internal CS-SCME secrets/cryptographic authority runtime)
  *  - `provisioning-agent-runtime` (Provisioning Agent runtime)
- *  - `curriculum-ci-deployer` (GitHub Actions WIF deployment identity — NO user refresh tokens)
+ *  - `curriculum-ci-deployer` (Google Cloud Build deployment & privileged execution identity — NO static keys or GitHub Actions WIF dependency)
+ *  - `scme-build-validator` (Google Cloud Build read-only validation & governance audit identity)
  *  - `ais-gemini-key-896645ef4fc7445@797788066041` (dedicated Gemini/Vertex AI identity — isolated from frontends)
+ *  - Legacy `github-actions-pool` WIF trust binding is RETIRED from active execution authority (pending live GCP IAM removal).
  *  - Legacy `vertex-express` is no longer an active frontend target; pending production detachment & approved retirement.
  */
 
 export interface IamGrantSpecification {
   readonly grantId: string;
-  /** 1. Principal (service account or WIF principalSet). */
+  /** 1. Principal (service account or retired WIF principalSet). */
   readonly principal: string;
   /** 2. Purpose. */
   readonly purpose: string;
@@ -33,13 +36,24 @@ export interface IamGrantSpecification {
   readonly verificationProcedure: string;
   /** 8. Removal procedure where temporary (or decommission procedure). */
   readonly removalProcedure: string;
-  readonly identityStatus: 'PRESERVED_EXISTING_CANDIDATE' | 'WIF_FEDERATED_CI' | 'FUTURE_PHASE5_PROPOSED';
+  readonly identityStatus:
+    | 'PRESERVED_EXISTING_CANDIDATE'
+    | 'CLOUD_BUILD_EXECUTION_SA'
+    | 'CLOUD_BUILD_VALIDATION_SA'
+    | 'GCP_INFRA_EXECUTION_SA'
+    | 'RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP'
+    | 'FUTURE_PHASE5_PROPOSED';
   readonly liveBindingVerified: false;
 }
 
 const PROJECT_ID = 'curious-subject-477114-e4';
 const PROJECT_NUM = '797788066041';
 const REGION = 'europe-west1';
+
+export const CURRICULUM_INFRA_PROVISIONER_SA =
+  `curriculum-infra-provisioner@${PROJECT_ID}.iam.gserviceaccount.com`;
+export const CURRICULUM_INFRA_PROVISIONER_PRINCIPAL =
+  `serviceAccount:${CURRICULUM_INFRA_PROVISIONER_SA}`;
 
 export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
   // 1a. Canonical Curriculum Server frontend runtime — Cloud Logging
@@ -167,60 +181,74 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     identityStatus: 'PRESERVED_EXISTING_CANDIDATE',
     liveBindingVerified: false
   },
-  // 6. GitHub Actions WIF Trust Binding (NO user refresh tokens or static JSON keys!)
+  // 6. RETIRED Legacy GitHub Actions WIF Trust Binding (tracked strictly for live GCP IAM removal)
   {
     grantId: 'iam-ci-wif-federation-trust',
     principal: `principalSet://iam.googleapis.com/projects/${PROJECT_NUM}/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-`,
-    purpose: 'Allow GitHub Actions workflows in beresdowds-afk/CurriculumServer- to federate into curriculum-ci-deployer via OIDC WIF (zero static SA keys or refresh tokens)',
+    purpose: 'RETIRED LEGACY BINDING — GitHub Actions CI/CD execution is permanently retired in favor of Google Cloud Build; tracked solely for controlled live GCP IAM binding removal and WIF pool/provider decommissioning',
     exactPermissionsOrRole: 'roles/iam.workloadIdentityUser',
     resourceScope: `projects/${PROJECT_ID}/serviceAccounts/curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    grantType: 'permanent',
-    durationOrReviewDate: 'Quarterly WIF attribute-condition audit (next review: 2027-03-01)',
-    verificationProcedure: `gcloud iam service-accounts get-iam-policy curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID}`,
-    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --member="principalSet://..." --role=roles/iam.workloadIdentityUser`,
-    identityStatus: 'WIF_FEDERATED_CI',
+    grantType: 'temporary',
+    durationOrReviewDate: 'Retired from active execution — remove live GCP IAM binding and disable/delete github-actions-provider/github-actions-pool after operator Cloud Build cutover sign-off',
+    verificationProcedure: `gcloud iam service-accounts get-iam-policy curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --project=${PROJECT_ID} && gcloud iam workload-identity-pools providers describe github-actions-provider --workload-identity-pool=github-actions-pool --location=global --project=${PROJECT_ID}`,
+    removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUM}/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-" --role=roles/iam.workloadIdentityUser --project=${PROJECT_ID} && gcloud iam workload-identity-pools providers delete github-actions-provider --workload-identity-pool=github-actions-pool --location=global --project=${PROJECT_ID}`,
+    identityStatus: 'RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP',
     liveBindingVerified: false
   },
-  // 7. CI Deployer — Artifact Registry Writer (repository-scoped; canonical curriculum-registry)
+  // 7. Google Cloud Build Deployer — Artifact Registry Writer (repository-scoped; canonical curriculum-registry)
   {
     grantId: 'iam-ci-artifact-registry-writer',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Push immutable SHA-256 container images to the canonical Curriculum Server Artifact Registry repository (curriculum-registry)',
+    purpose: 'Push immutable SHA-256 container images from Google Cloud Build to the canonical Curriculum Server Artifact Registry repository (curriculum-registry)',
     exactPermissionsOrRole: 'roles/artifactregistry.writer',
     resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/repositories/curriculum-registry`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
     verificationProcedure: `gcloud artifacts repositories get-iam-policy curriculum-registry --location=${REGION} --project=${PROJECT_ID}`,
     removalProcedure: `gcloud artifacts repositories remove-iam-policy-binding curriculum-registry --location=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/artifactregistry.writer`,
-    identityStatus: 'WIF_FEDERATED_CI',
+    identityStatus: 'CLOUD_BUILD_EXECUTION_SA',
     liveBindingVerified: false
   },
-  // 8. CI Deployer — Cloud Run Developer (service-scoped including internal curriculum-scme)
+  // 8. Google Cloud Build Deployer — Cloud Run Developer (service-scoped including internal curriculum-scme)
   {
     grantId: 'iam-ci-cloudrun-developer',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Deploy revisions strictly to curriculum-server, curriculum-flow, unified-backend, and internal curriculum-scme Cloud Run services',
+    purpose: 'Deploy revisions from Google Cloud Build strictly to curriculum-server, curriculum-flow, unified-backend, and internal curriculum-scme Cloud Run services',
     exactPermissionsOrRole: 'roles/run.developer',
     resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/services/{curriculum-server,curriculum-flow,unified-backend,curriculum-scme}`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
     verificationProcedure: `gcloud run services get-iam-policy curriculum-scme --region=${REGION} --project=${PROJECT_ID}`,
     removalProcedure: `gcloud run services remove-iam-policy-binding <SERVICE> --region=${REGION} --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/run.developer`,
-    identityStatus: 'WIF_FEDERATED_CI',
+    identityStatus: 'CLOUD_BUILD_EXECUTION_SA',
     liveBindingVerified: false
   },
-  // 9. CI Deployer — Narrow actAs ONLY on canonical runtime service accounts (including scme-runtime)
+  // 9. Google Cloud Build Deployer — Narrow actAs ONLY on canonical runtime service accounts (including scme-runtime)
   {
     grantId: 'iam-ci-actas-runtime-sas',
     principal: `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
-    purpose: 'Attach canonical runtime service accounts during Cloud Run deployment (scoped strictly to individual target runtime SAs, NEVER project-wide)',
+    purpose: 'Attach canonical runtime service accounts during Google Cloud Build Cloud Run deployment (scoped strictly to individual target runtime SAs, NEVER project-wide)',
     exactPermissionsOrRole: 'roles/iam.serviceAccountUser',
     resourceScope: `projects/${PROJECT_ID}/serviceAccounts/{cs-frontend-runtime,cf-frontend-runtime,backend-runtime,scme-runtime}@${PROJECT_ID}.iam.gserviceaccount.com`,
     grantType: 'permanent',
     durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
     verificationProcedure: `for sa in cs-frontend-runtime cf-frontend-runtime backend-runtime scme-runtime; do gcloud iam service-accounts get-iam-policy "\${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project=${PROJECT_ID}; done`,
     removalProcedure: `gcloud iam service-accounts remove-iam-policy-binding <RUNTIME_SA> --member=serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser`,
-    identityStatus: 'WIF_FEDERATED_CI',
+    identityStatus: 'CLOUD_BUILD_EXECUTION_SA',
+    liveBindingVerified: false
+  },
+  // 9a. Google Cloud Build Read-Only Validator — Logs Writer ONLY (zero deployment or secret-read authority)
+  {
+    grantId: 'iam-cb-scme-build-validator-logs',
+    principal: `serviceAccount:scme-build-validator@${PROJECT_ID}.iam.gserviceaccount.com`,
+    purpose: 'Execute read-only Google Cloud Build validation, CI tests, and shell-script governance audits (zero Cloud Run deploy, zero Secret Manager read, zero IAM write)',
+    exactPermissionsOrRole: 'roles/logging.logWriter',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:scme-build-validator@"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=serviceAccount:scme-build-validator@${PROJECT_ID}.iam.gserviceaccount.com --role=roles/logging.logWriter`,
+    identityStatus: 'CLOUD_BUILD_VALIDATION_SA',
     liveBindingVerified: false
   },
   // 9b. Unified Backend -> Internal SCME Cloud Run Invoker (service-scoped)
@@ -264,8 +292,90 @@ export const IAM_GRANT_SPECIFICATIONS: readonly IamGrantSpecification[] = [
     removalProcedure: `Immediately upon bootstrap verification completion (or IAM condition expiry), execute gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=serviceAccount:infrastructure-deployer@${PROJECT_ID}.iam.gserviceaccount.com --role=<ROLE> and verify absence via get-iam-policy`,
     identityStatus: 'FUTURE_PHASE5_PROPOSED',
     liveBindingVerified: false
+  },
+  // 11a. Dedicated CS-IIME GCP Infrastructure Execution Identity — Cloud Build & Telemetry Baseline
+  {
+    grantId: 'iam-infra-provisioner-cloudbuild-editor',
+    principal: CURRICULUM_INFRA_PROVISIONER_PRINCIPAL,
+    purpose: 'Submit and monitor CS-IIME-authorized infrastructure execution jobs in Google Cloud Build (strictly least-privilege; zero roles/owner, roles/editor, or SCME master key access)',
+    exactPermissionsOrRole: 'roles/cloudbuild.builds.editor',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:${CURRICULUM_INFRA_PROVISIONER_SA} AND bindings.role:roles/cloudbuild.builds.editor"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=roles/cloudbuild.builds.editor`,
+    identityStatus: 'GCP_INFRA_EXECUTION_SA',
+    liveBindingVerified: false
+  },
+  // 11b. Dedicated CS-IIME GCP Infrastructure Execution Identity — Read-Only Logging & Monitoring Verification
+  {
+    grantId: 'iam-infra-provisioner-observability-viewer',
+    principal: CURRICULUM_INFRA_PROVISIONER_PRINCIPAL,
+    purpose: 'Emit structured CS-IIME execution logs and perform read-only post-execution verification of Cloud Logging sinks and Cloud Monitoring alert policies',
+    exactPermissionsOrRole: 'roles/logging.viewer, roles/logging.logWriter, roles/monitoring.viewer',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[].members" --filter="bindings.members:${CURRICULUM_INFRA_PROVISIONER_SA}"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=<ROLE>`,
+    identityStatus: 'GCP_INFRA_EXECUTION_SA',
+    liveBindingVerified: false
+  },
+  // 11c. Dedicated CS-IIME GCP Infrastructure Execution Identity — Service Usage & Artifact Registry Scoped Admin
+  {
+    grantId: 'iam-infra-provisioner-artifact-and-storage-scoped',
+    principal: CURRICULUM_INFRA_PROVISIONER_PRINCIPAL,
+    purpose: 'Manage approved regional Artifact Registry repositories and governed Cloud Storage buckets via Cloud Build (no raw SCME secret access)',
+    exactPermissionsOrRole: 'roles/artifactregistry.admin, roles/storage.admin (resource-scoped to approved repositories/buckets)',
+    resourceScope: `projects/${PROJECT_ID}/locations/${REGION}/repositories/*`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[]" --filter="bindings.members:${CURRICULUM_INFRA_PROVISIONER_SA}"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=<ROLE>`,
+    identityStatus: 'GCP_INFRA_EXECUTION_SA',
+    liveBindingVerified: false
+  },
+  // 11d. Dedicated CS-IIME GCP Infrastructure Execution Identity — Secret Manager & KMS Metadata-Only Viewer (SCME Boundary)
+  {
+    grantId: 'iam-infra-provisioner-scme-metadata-only-viewer',
+    principal: CURRICULUM_INFRA_PROVISIONER_PRINCIPAL,
+    purpose: 'Inspect Secret Manager container metadata and Cloud KMS keyRing/cryptoKey lifecycle metadata ONLY (strictly zero secretAccessor or cryptoKeyDecrypter; SCME remains sole cryptographic authority)',
+    exactPermissionsOrRole: 'roles/secretmanager.viewer, roles/cloudkms.viewer',
+    resourceScope: `projects/${PROJECT_ID}`,
+    grantType: 'permanent',
+    durationOrReviewDate: 'Quarterly review (next review: 2027-03-01)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[]" --filter="bindings.members:${CURRICULUM_INFRA_PROVISIONER_SA} AND (bindings.role:roles/secretmanager.viewer OR bindings.role:roles/cloudkms.viewer)"`,
+    removalProcedure: `gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=<ROLE>`,
+    identityStatus: 'GCP_INFRA_EXECUTION_SA',
+    liveBindingVerified: false
+  },
+  // 11e. Dedicated CS-IIME GCP Infrastructure Execution Identity — Temporary PIAM-Controlled JIT Cloud SQL & VPC Elevation
+  {
+    grantId: 'iam-infra-provisioner-jit-standalone-school-sql-vpc',
+    principal: CURRICULUM_INFRA_PROVISIONER_PRINCIPAL,
+    purpose: 'Temporary PIAM-controlled JIT elevation for standalone school Cloud SQL PostgreSQL and Serverless VPC Access connector provisioning ONLY (never central Curriculum Server Supabase)',
+    exactPermissionsOrRole: 'roles/cloudsql.admin, roles/vpcaccess.admin (temporary JIT IAM Condition only)',
+    resourceScope: `projects/${PROJECT_ID}/instances/school-*`,
+    grantType: 'temporary',
+    durationOrReviewDate: 'Maximum 4 hours per PIAM + independent human-approved change window (IAM Condition request.time expiry)',
+    verificationProcedure: `gcloud projects get-iam-policy ${PROJECT_ID} --flatten="bindings[]" --filter="bindings.members:${CURRICULUM_INFRA_PROVISIONER_SA} AND bindings.condition:*"`,
+    removalProcedure: `Immediately after standalone school post-execution reconciliation (or upon IAM Condition expiry), run gcloud projects remove-iam-policy-binding ${PROJECT_ID} --member=${CURRICULUM_INFRA_PROVISIONER_PRINCIPAL} --role=<ROLE> --condition=... and verify zero remaining conditional bindings`,
+    identityStatus: 'GCP_INFRA_EXECUTION_SA',
+    liveBindingVerified: false
   }
 ];
+
+export function getIamGrantsForPrincipal(
+  principalEmailOrMember: string,
+  grants: readonly IamGrantSpecification[] = IAM_GRANT_SPECIFICATIONS
+): readonly IamGrantSpecification[] {
+  const normalized = (principalEmailOrMember || '').trim().toLowerCase();
+  return grants.filter(
+    (g) =>
+      g.principal.toLowerCase() === normalized ||
+      g.principal.toLowerCase() === `serviceaccount:${normalized}`
+  );
+}
 
 const FORBIDDEN_BROAD_ROLES = ['roles/owner', 'roles/editor', 'roles/iam.securityAdmin', 'roles/aiplatform.admin'];
 const FRONTEND_PRINCIPALS = new Set([
@@ -291,6 +401,8 @@ export interface IamSpecificationAuditResult {
   readonly permanentGrants: number;
   readonly temporaryGrants: number;
   readonly wifPreserved: boolean;
+  readonly activeGithubActionsWifProhibited: boolean;
+  readonly cloudBuildAuthoritativeIdentitiesPresent: boolean;
   readonly establishedIdentitiesPreserved: boolean;
   readonly violations: string[];
 }
@@ -309,6 +421,14 @@ export function validateIamSpecificationRegistry(
     if (g.principal === LEGACY_VERTEX_EXPRESS_PRINCIPAL) {
       violations.push(
         `[${g.grantId}] Legacy vertex-express must not hold active runtime grant specifications (migrated to cs-frontend-runtime).`
+      );
+    }
+    if (
+      g.principal.includes('workloadIdentityPools/github-actions-pool') &&
+      (g.identityStatus !== 'RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP' || g.grantType !== 'temporary')
+    ) {
+      violations.push(
+        `[${g.grantId}] Legacy GitHub Actions WIF binding (github-actions-pool) must be classified as RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP and temporary with explicit removalProcedure.`
       );
     }
     if (FRONTEND_PRINCIPALS.has(g.principal) && !ALLOWED_FRONTEND_ROLES.has(g.exactPermissionsOrRole)) {
@@ -333,13 +453,23 @@ export function validateIamSpecificationRegistry(
   }
 
   const principals = new Set(grants.map(g => g.principal));
+  const activeGithubActionsWifProhibited = !grants.some(
+    g =>
+      g.principal.includes('workloadIdentityPools/github-actions-pool') &&
+      g.identityStatus !== 'RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP'
+  );
   const wifPreserved = grants.some(
     g =>
       g.principal.startsWith('principalSet://iam.googleapis.com/') &&
-      g.exactPermissionsOrRole === 'roles/iam.workloadIdentityUser'
+      g.exactPermissionsOrRole === 'roles/iam.workloadIdentityUser' &&
+      g.identityStatus === 'RETIRED_LEGACY_WIF_PENDING_LIVE_CLEANUP'
   );
-  if (!wifPreserved) {
-    violations.push('GitHub Actions Workload Identity Federation trust binding is missing.');
+
+  const cloudBuildAuthoritativeIdentitiesPresent =
+    principals.has(`serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`) &&
+    principals.has(`serviceAccount:scme-build-validator@${PROJECT_ID}.iam.gserviceaccount.com`);
+  if (!cloudBuildAuthoritativeIdentitiesPresent) {
+    violations.push('Canonical Google Cloud Build identities (curriculum-ci-deployer, scme-build-validator) must both be present.');
   }
 
   const requiredEstablished = [
@@ -347,11 +477,12 @@ export function validateIamSpecificationRegistry(
     `serviceAccount:cf-frontend-runtime@${PROJECT_ID}.iam.gserviceaccount.com`,
     BACKEND_RUNTIME_PRINCIPAL,
     DEDICATED_GEMINI_AI_PRINCIPAL,
-    `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`
+    `serviceAccount:curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com`,
+    `serviceAccount:scme-build-validator@${PROJECT_ID}.iam.gserviceaccount.com`
   ];
   const establishedIdentitiesPreserved = requiredEstablished.every(p => principals.has(p));
   if (!establishedIdentitiesPreserved) {
-    violations.push('One or more canonical runtime/CI/AI service-account identities are missing.');
+    violations.push('One or more canonical runtime/Cloud Build/AI service-account identities are missing.');
   }
 
   const hasTokenCreatorBinding = grants.some(
@@ -372,6 +503,8 @@ export function validateIamSpecificationRegistry(
     permanentGrants: grants.filter(g => g.grantType === 'permanent').length,
     temporaryGrants: grants.filter(g => g.grantType === 'temporary').length,
     wifPreserved,
+    activeGithubActionsWifProhibited,
+    cloudBuildAuthoritativeIdentitiesPresent,
     establishedIdentitiesPreserved,
     violations
   };

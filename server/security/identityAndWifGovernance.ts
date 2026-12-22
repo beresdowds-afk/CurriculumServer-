@@ -30,6 +30,10 @@ export const CANONICAL_WIF_PRINCIPAL_SET =
   `principalSet://iam.googleapis.com/projects/${CANONICAL_GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/${CANONICAL_WIF_POOL_ID}/attribute.repository/${CANONICAL_GITHUB_REPOSITORY}`;
 export const CANONICAL_DEPLOYER_SA =
   `curriculum-ci-deployer@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const CANONICAL_VALIDATION_SA =
+  `scme-build-validator@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
+export const GITHUB_ACTIONS_WIF_RETIREMENT_STATUS =
+  'RETIRED_FROM_ACTIVE_EXECUTION_PENDING_LIVE_IAM_CLEANUP' as const;
 export const CANONICAL_CS_FRONTEND_SA =
   `cs-frontend-runtime@${CANONICAL_GCP_PROJECT_ID}.iam.gserviceaccount.com`;
 export const CANONICAL_CF_FRONTEND_SA =
@@ -125,6 +129,16 @@ export const PRODUCTION_IDENTITY_OWNERSHIP_MATRIX: readonly ServiceIdentityOwner
     canonicalWorkflowPath: 'deploy/cloud-build/deploy-*.cloudbuild.yaml & deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
     leastPrivilegeBoundary: 'Artifact Registry writer, Cloud Run deploy admin/developer, scoped actAs on canonical runtime SAs (cs-frontend-runtime, cf-frontend-runtime, backend-runtime, scme-runtime); zero user keys; never attached as a Cloud Run runtime identity.',
     deletionPolicy: 'PROTECTED — required for Google Cloud Build deployments.'
+  },
+  {
+    serviceAccountEmail: CANONICAL_VALIDATION_SA,
+    category: 'deployer',
+    lifecycleStatus: 'established_ci_deployer',
+    ownedWorkload: 'Google Cloud Build read-only CI validation, security testing, and shell-script governance audits',
+    canonicalManifestPath: null,
+    canonicalWorkflowPath: 'deploy/cloud-build/ci-validation.cloudbuild.yaml & deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml',
+    leastPrivilegeBoundary: 'Logging writer only; zero Cloud Run deploy permissions, zero Secret Manager read permissions, zero IAM mutation permissions.',
+    deletionPolicy: 'PROTECTED — canonical read-only Google Cloud Build validation identity.'
   },
   {
     serviceAccountEmail: CANONICAL_CS_FRONTEND_SA,
@@ -540,7 +554,7 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
     };
   });
 
-  // Enforce complete retirement of GitHub Actions executable workflows
+  // Enforce complete retirement of GitHub Actions executable workflows AND legacy adapter
   const workflowsDir = path.join(repoRoot, '.github', 'workflows');
   if (fs.existsSync(workflowsDir)) {
     const legacyWorkflows = fs
@@ -551,6 +565,18 @@ export function auditRepositoryIdentityAndWorkflowCompliance(
         `.github/workflows/${wf}: retired GitHub Actions workflow must not exist; Google Cloud Build is the sole CI/CD authority.`
       );
     }
+  }
+  const legacyAdapterPath = path.join(repoRoot, 'server', 'csiime', 'githubActionsAdapter.ts');
+  if (fs.existsSync(legacyAdapterPath)) {
+    violations.push(
+      'server/csiime/githubActionsAdapter.ts: retired legacy GitHub Actions execution adapter must not exist.'
+    );
+  }
+  const cloudBuildAdapterPath = path.join(repoRoot, 'server', 'csiime', 'cloudBuildExecutionAdapter.ts');
+  if (!fs.existsSync(cloudBuildAdapterPath)) {
+    violations.push(
+      'Missing authoritative Google Cloud Build execution adapter: server/csiime/cloudBuildExecutionAdapter.ts'
+    );
   }
 
   const pipelineTargets: Array<{

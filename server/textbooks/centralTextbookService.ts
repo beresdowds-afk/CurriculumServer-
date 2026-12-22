@@ -1,6 +1,7 @@
 import type { GovernedIllustrationMetadata } from '../../packages/shared-types/src/textbookGovernance';
 import type { DatabasePool } from '../db/postgres';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
+import type { CentralAiGatewayService } from '../ai/gatewayService';
 import {
   CurriculumRetrievalAdapter,
   type CurriculumRetrievalPort
@@ -10,14 +11,20 @@ import type { PaginatedResult } from '../curriculum/centralCurriculumTypes';
 import { CentralTextbookCoverageService } from './centralTextbookCoverageService';
 import { CentralTextbookEditorialService } from './centralTextbookEditorialService';
 import { CentralTextbookGenerationService, type TextbookAiAdapter } from './centralTextbookGenerationService';
+import { GeminiTextbookOperationalAdapter } from './geminiTextbookAdapter';
 import { CentralTextbookPublishingService } from './centralTextbookPublishingService';
 import { CentralTextbookError, CentralTextbookRepository } from './centralTextbookRepository';
-import { CentralTextbookStorageProvider, defaultTextbookStorageProvider } from './centralTextbookStorage';
+import {
+  createTextbookStorageProvider,
+  type TextbookStorageProvider
+} from './centralTextbookStorage';
 import {
   TextbookGovernanceRepository,
   type TextbookGovernanceRepositoryContract
 } from './textbookGovernanceRepository';
 import { TextbookIllustrationService } from './textbookIllustrationService';
+import { TextbookGenerationJobWorker } from './textbookJobWorker';
+import { TextbookObservabilityTracker } from './textbookObservability';
 import type {
   CentralTextbookCoverageManifest,
   CentralTextbookDetail,
@@ -36,22 +43,47 @@ export class CentralTextbookService {
   readonly editorial: CentralTextbookEditorialService;
   readonly publishing: CentralTextbookPublishingService;
   readonly generation: CentralTextbookGenerationService;
-  readonly storage: CentralTextbookStorageProvider;
+  readonly storage: TextbookStorageProvider;
+  readonly observability: TextbookObservabilityTracker;
+  readonly worker: TextbookGenerationJobWorker;
 
   constructor(
     pool: DatabasePool,
     options: {
-      storage?: CentralTextbookStorageProvider;
+      storage?: TextbookStorageProvider;
       curriculumPort?: CurriculumRetrievalPort;
       curriculumRepo?: CentralCurriculumRepository;
       aiAdapter?: TextbookAiAdapter;
+      aiGateway?: CentralAiGatewayService;
       governanceRepo?: TextbookGovernanceRepositoryContract;
       illustrationService?: TextbookIllustrationService;
+      observability?: TextbookObservabilityTracker;
     } = {}
   ) {
-    this.storage = options.storage || defaultTextbookStorageProvider;
+    this.observability = options.observability || new TextbookObservabilityTracker({ pool });
+    this.storage = options.storage || createTextbookStorageProvider(process.env, {
+      onAudit: event => {
+        this.observability.record({
+          eventCategory: 'storage',
+          eventName: `storage_${event.operation}`,
+          status: event.outcome === 'success' ? 'succeeded' : 'failed',
+          correlationId: event.correlationId || null,
+          metadata: {
+            provider: event.storageProvider,
+            storageBucket: event.storageBucket,
+            storageKey: event.storageKey,
+            bytesSize: event.bytesSize,
+            checksumSha256: event.checksumSha256,
+            errorCode: event.errorCode
+          }
+        });
+      }
+    });
+
     const curriculumPort: CurriculumRetrievalPort = options.curriculumPort
       || new CurriculumRetrievalAdapter(options.curriculumRepo || new CentralCurriculumRepository(pool));
+    const aiAdapter = options.aiAdapter || new GeminiTextbookOperationalAdapter({ gateway: options.aiGateway });
+
     this.repository = new CentralTextbookRepository(pool);
     this.governance = options.governanceRepo || new TextbookGovernanceRepository(pool);
     this.illustrations = options.illustrationService || new TextbookIllustrationService();
@@ -61,16 +93,28 @@ export class CentralTextbookService {
       this.repository,
       this.coverage,
       curriculumPort,
-      this.governance
+      this.governance,
+      { observability: this.observability }
     );
-    this.publishing = new CentralTextbookPublishingService(pool, this.repository, this.coverage);
+    this.publishing = new CentralTextbookPublishingService(
+      pool,
+      this.repository,
+      this.coverage,
+      { observability: this.observability }
+    );
     this.generation = new CentralTextbookGenerationService(
       pool,
       curriculumPort,
       this.repository,
       this.coverage,
-      options.aiAdapter,
-      this.governance
+      aiAdapter,
+      this.governance,
+      { observability: this.observability }
+    );
+    this.worker = new TextbookGenerationJobWorker(
+      this.repository,
+      this.generation,
+      { observability: this.observability }
     );
   }
 
@@ -112,6 +156,8 @@ export class CentralTextbookService {
       fileName: string;
       content: Buffer;
       accessScope?: 'editorial_only' | 'entitled_private';
+      editionVersion?: string;
+      immutable?: boolean;
     }
   ): Promise<CentralTextbookMediaAsset> {
     if (actor.role !== 'super_admin') {
@@ -121,8 +167,14 @@ export class CentralTextbookService {
     if (!book) {
       throw new CentralTextbookError('NOT_FOUND', `Textbook ${input.textbookId} not found.`);
     }
-    const stored = await this.storage.writeMedia(input.textbookId, input.fileName, input.content);
-    return this.repository.recordMediaAsset(actor, {
+    const isImmutable = Boolean(input.immutable || book.publicationStatus === 'published');
+    const stored = await this.storage.writeMedia(input.textbookId, input.fileName, input.content, {
+      contentType: input.mimeType,
+      editionVersion: input.editionVersion || (isImmutable ? book.currentVersion : undefined),
+      immutable: isImmutable
+    });
+
+    const recorded = await this.repository.recordMediaAsset(actor, {
       textbookId: input.textbookId,
       chapterId: input.chapterId,
       sectionId: input.sectionId,
@@ -136,6 +188,20 @@ export class CentralTextbookService {
       bytesSize: stored.bytesSize,
       accessScope: input.accessScope || 'entitled_private'
     });
+
+    await this.repository.recordStorageAuditLog(actor, {
+      textbookId: input.textbookId,
+      mediaAssetId: recorded.id,
+      operation: 'write',
+      storageProvider: stored.storageProvider,
+      storageBucket: stored.storageBucket,
+      storageKey: stored.storageKey,
+      checksumSha256: stored.checksumSha256,
+      bytesSize: stored.bytesSize,
+      outcome: 'success'
+    });
+
+    return recorded;
   }
 
   async renderAndVerifyIllustration(
@@ -225,7 +291,34 @@ export class CentralTextbookService {
       throw new CentralTextbookError('NOT_FOUND', `Entitled media asset ${assetId} not found.`);
     }
     const buffer = await this.storage.readMedia(asset.storageKey, asset.checksumSha256);
+    if (principal.role === 'super_admin') {
+      await this.repository.recordStorageAuditLog(principal, {
+        textbookId,
+        mediaAssetId: asset.id,
+        operation: 'read',
+        storageProvider: asset.storageProvider,
+        storageKey: asset.storageKey,
+        checksumSha256: asset.checksumSha256,
+        bytesSize: buffer.byteLength,
+        outcome: 'success'
+      });
+    }
     return { asset, buffer };
+  }
+
+  async getEntitledMediaSignedUrl(
+    principal: VerifiedTenantPrincipal,
+    textbookId: string,
+    assetId: string,
+    expiresInSeconds = 300
+  ): Promise<{ asset: CentralTextbookMediaAsset; signedUrl: string; expiresAt: string } | null> {
+    if (!this.storage.getSignedReadUrl) return null;
+    const asset = await this.repository.getMediaAsset(principal, textbookId, assetId);
+    if (!asset) {
+      throw new CentralTextbookError('NOT_FOUND', `Entitled media asset ${assetId} not found.`);
+    }
+    const signed = await this.storage.getSignedReadUrl(asset.storageKey, expiresInSeconds);
+    return { asset, signedUrl: signed.url, expiresAt: signed.expiresAt };
   }
 
   listGenerationJobs(
@@ -233,5 +326,27 @@ export class CentralTextbookService {
     filter?: { status?: CentralTextbookGenerationJob['status']; textbookId?: string }
   ): Promise<CentralTextbookGenerationJob[]> {
     return this.repository.listGenerationJobs(actor, filter);
+  }
+
+  async getOperationalSummary(actor: VerifiedTenantPrincipal): Promise<{
+    queue: Awaited<ReturnType<CentralTextbookRepository['getOperationalQueueSnapshot']>>;
+    metrics: ReturnType<TextbookObservabilityTracker['getSnapshot']>;
+    worker: { workerId: string; running: boolean; activeJobCount: number };
+    storageProvider: string;
+  }> {
+    if (actor.role !== 'super_admin') {
+      throw new CentralTextbookError('FORBIDDEN', 'Only Super Admin operators may inspect textbook operational metrics.');
+    }
+    const queue = await this.repository.getOperationalQueueSnapshot(actor);
+    return {
+      queue,
+      metrics: this.observability.getSnapshot(),
+      worker: {
+        workerId: this.worker.workerId,
+        running: this.worker.isRunning(),
+        activeJobCount: this.worker.getActiveJobCount()
+      },
+      storageProvider: this.storage.providerName
+    };
   }
 }

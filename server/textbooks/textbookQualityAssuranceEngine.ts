@@ -5,15 +5,37 @@ import type {
   QaDimensionScore,
   ResolvedEffectiveTextbookPolicy,
   TextbookQaDecision,
-  TextbookQaDimensionWeights
+  TextbookQaDimensionWeights,
+  TextbookQaEvaluationMode
 } from '../../packages/shared-types/src/textbookGovernance';
 import type { CurriculumTopicRecord } from '../curriculum/centralCurriculumTypes';
 import type {
   CentralTextbookDetail,
   CentralTextbookValidationFinding
 } from './centralTextbookTypes';
+import { buildCurriculumRelationshipIndex } from './curriculumIntegrityEngine';
 import { evaluateDeterministicVisualVerbalConsistency } from './textbookIllustrationService';
 import { DEFAULT_QA_WEIGHTS } from './textbookPolicyEngine';
+
+function computeTextJaccardSimilarity(a: string, b: string): number {
+  const tokenize = (s: string) =>
+    new Set(
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length >= 4)
+    );
+  const setA = tokenize(a);
+  const setB = tokenize(b);
+  if (setA.size < 10 || setB.size < 10) return 0;
+  let intersection = 0;
+  for (const token of setA) {
+    if (setB.has(token)) intersection += 1;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
 
 function clampScore(value: number): number {
   return Number(Math.max(0, Math.min(100, value)).toFixed(2));
@@ -126,6 +148,9 @@ function normalizeIllustrationFromTextbook(
 export interface TextbookQualityEvaluationInput {
   textbook: CentralTextbookDetail;
   requiredTopics: CurriculumTopicRecord[];
+  allCurriculumTopics?: CurriculumTopicRecord[];
+  evaluationMode?: TextbookQaEvaluationMode;
+  targetChapterId?: string | null;
   resolvedPolicy?: ResolvedEffectiveTextbookPolicy | null;
   governedIllustrations?: GovernedIllustrationMetadata[];
   validatedBy?: string;
@@ -133,7 +158,12 @@ export interface TextbookQualityEvaluationInput {
 
 /**
  * Independent 7-dimension weighted Textbook Quality Assurance Engine.
- * Evaluates generated textbooks separately from the generation stage and enforces:
+ * Supports two explicit evaluation modes:
+ * - 'chapter': validates a single target chapter against its assigned curriculum topics/objectives
+ *   without falsely flagging valid references or ungenerated sections in other chapters.
+ * - 'whole_textbook': validates complete curriculum coverage, cross-chapter consistency, citations,
+ *   pedagogical quality, and publication readiness across the entire textbook.
+ * Enforces:
  * - Configurable 7-dimension weighted scorecard
  * - Strict decision bands (<80 reject, 80-89 correction_required, 90-94 academic review, 95-100 review & approval)
  * - Critical failure overrides that force REJECT regardless of numeric score
@@ -142,6 +172,8 @@ export interface TextbookQualityEvaluationInput {
 export class TextbookQualityAssuranceEngine {
   evaluate(input: TextbookQualityEvaluationInput): IndependentTextbookQaReport {
     const { textbook, requiredTopics, resolvedPolicy } = input;
+    const evaluationMode: TextbookQaEvaluationMode = input.evaluationMode || 'whole_textbook';
+    const targetChapterId = evaluationMode === 'chapter' ? (input.targetChapterId || null) : null;
     const weights: TextbookQaDimensionWeights = resolvedPolicy?.qaWeights || { ...DEFAULT_QA_WEIGHTS };
     const thresholds = resolvedPolicy?.qaThresholds || {
       rejectBelow: 80,
@@ -153,10 +185,35 @@ export class TextbookQualityAssuranceEngine {
     const findings: CentralTextbookValidationFinding[] = [];
     const criticalFailures: QaCriticalFailure[] = [];
 
-    const validTopicIds = new Set(requiredTopics.map(t => t.id));
-    const validObjectiveIds = new Set(requiredTopics.flatMap(t => t.objectives.map(o => o.id)));
-    const allChapters = textbook.chapters || [];
+    const fullChapters = textbook.chapters || [];
+    const allChapters =
+      evaluationMode === 'chapter' && targetChapterId
+        ? fullChapters.filter(c => c.id === targetChapterId)
+        : fullChapters;
     const allSections = allChapters.flatMap(c => c.sections || []);
+    const sectionById = new Map(allSections.map(s => [s.id, s]));
+
+    // Build authoritative curriculum graph. In chapter mode, scope required topics to target chapter's
+    // topics when full curriculum was passed, while using allCurriculumTopics (if supplied) for valid-ID lookups.
+    const targetChapterTopicSet =
+      evaluationMode === 'chapter' && allChapters.length === 1
+        ? new Set(allChapters[0].topicIds || [])
+        : null;
+    const scopedRequiredTopics =
+      targetChapterTopicSet && targetChapterTopicSet.size > 0
+        ? requiredTopics.filter(t => targetChapterTopicSet.has(t.id))
+        : requiredTopics;
+    const effectiveRequiredTopics =
+      scopedRequiredTopics.length > 0 ? scopedRequiredTopics : requiredTopics;
+
+    const scopedIndex = buildCurriculumRelationshipIndex(effectiveRequiredTopics);
+    const fullIndex = buildCurriculumRelationshipIndex(
+      input.allCurriculumTopics && input.allCurriculumTopics.length > 0
+        ? input.allCurriculumTopics
+        : requiredTopics
+    );
+    const validTopicIds = scopedIndex.validTopicIds;
+    const validObjectiveIds = scopedIndex.validObjectiveIds;
 
     // ---------------------------------------------------------------------
     // 1. NERDC CURRICULUM ALIGNMENT (Default 25%)
@@ -169,8 +226,10 @@ export class TextbookQualityAssuranceEngine {
 
     for (const ch of allChapters) {
       let chapterHasValidMapping = false;
+      const chValidTopics = new Set<string>();
+
       for (const tId of ch.topicIds || []) {
-        if (validTopicIds.size > 0 && !validTopicIds.has(tId)) {
+        if (fullIndex.validTopicIds.size > 0 && !fullIndex.validTopicIds.has(tId)) {
           criticalFailures.push({
             code: 'FABRICATED_CURRICULUM_REFERENCE',
             message: `Chapter ${ch.chapterNumber} ("${ch.title}") references unrecognized curriculum topicId "${tId}".`,
@@ -186,11 +245,13 @@ export class TextbookQualityAssuranceEngine {
           });
         } else {
           chapterTopicIds.add(tId);
+          chValidTopics.add(tId);
           chapterHasValidMapping = true;
         }
       }
       for (const objId of ch.learningObjectiveIds || []) {
-        if (validObjectiveIds.size > 0 && !validObjectiveIds.has(objId)) {
+        const ref = fullIndex.objectiveById.get(objId);
+        if (fullIndex.validObjectiveIds.size > 0 && !ref) {
           criticalFailures.push({
             code: 'FABRICATED_CURRICULUM_REFERENCE',
             message: `Chapter ${ch.chapterNumber} ("${ch.title}") references unrecognized learningObjectiveId "${objId}".`,
@@ -204,6 +265,21 @@ export class TextbookQualityAssuranceEngine {
             message: `Chapter ${ch.chapterNumber} references unknown learningObjectiveId "${objId}".`,
             chapterId: ch.id
           });
+        } else if (ref && chValidTopics.size > 0 && !chValidTopics.has(ref.topicId)) {
+          // Objective exists in the curriculum, but belongs to a topic NOT assigned to this chapter
+          criticalFailures.push({
+            code: 'FABRICATED_CURRICULUM_REFERENCE',
+            message: `Chapter ${ch.chapterNumber} ("${ch.title}") maps objective "${objId}" from unrelated topic "${ref.topicId}".`,
+            chapterId: ch.id,
+            remediationTarget: 'chapter'
+          });
+          findings.push({
+            code: 'WRONG_CHAPTER_OBJECTIVE_MAPPING',
+            severity: 'error',
+            category: 'missing_learning_outcomes',
+            message: `Objective "${objId}" belongs to topic "${ref.topicId}" which is not assigned to Chapter ${ch.chapterNumber}.`,
+            chapterId: ch.id
+          });
         } else {
           chapterObjectiveIds.add(objId);
           chapterHasValidMapping = true;
@@ -214,10 +290,15 @@ export class TextbookQualityAssuranceEngine {
       }
     }
 
-    for (const mapping of textbook.objectiveMappings || []) {
-      if (validObjectiveIds.size === 0 || validObjectiveIds.has(mapping.learningObjectiveId)) {
-        mappedObjectiveIds.add(mapping.learningObjectiveId);
-      } else {
+    const scopedMappings =
+      evaluationMode === 'chapter' && targetChapterId
+        ? (textbook.objectiveMappings || []).filter(m => m.chapterId === targetChapterId)
+        : (textbook.objectiveMappings || []);
+
+    const chapterMap = new Map(allChapters.map(c => [c.id, c]));
+    for (const mapping of scopedMappings) {
+      const ref = fullIndex.objectiveById.get(mapping.learningObjectiveId);
+      if (fullIndex.validObjectiveIds.size > 0 && !ref) {
         criticalFailures.push({
           code: 'FABRICATED_CURRICULUM_REFERENCE',
           message: `Objective mapping references invalid learningObjectiveId "${mapping.learningObjectiveId}".`,
@@ -225,7 +306,37 @@ export class TextbookQualityAssuranceEngine {
           sectionId: mapping.sectionId || undefined,
           remediationTarget: mapping.sectionId ? 'section' : 'chapter'
         });
+        continue;
       }
+
+      const ownerChapter = chapterMap.get(mapping.chapterId);
+      if (ref && ownerChapter && ownerChapter.topicIds.length > 0 && !ownerChapter.topicIds.includes(ref.topicId)) {
+        criticalFailures.push({
+          code: 'FABRICATED_CURRICULUM_REFERENCE',
+          message: `Objective mapping in Chapter ${ownerChapter.chapterNumber} attributes objective "${mapping.learningObjectiveId}" whose authoritative topic is "${ref.topicId}".`,
+          chapterId: mapping.chapterId,
+          sectionId: mapping.sectionId || undefined,
+          remediationTarget: mapping.sectionId ? 'section' : 'chapter'
+        });
+        continue;
+      }
+
+      // Only credit a section-level objective mapping if the target section exists and has non-trivial content
+      if (mapping.sectionId) {
+        const sec = sectionById.get(mapping.sectionId);
+        if (!sec || countWords(sec.contentMarkdown || '') < 15) {
+          findings.push({
+            code: 'UNSUPPORTED_OBJECTIVE_MAPPING',
+            severity: 'warning',
+            category: 'missing_learning_outcomes',
+            message: `Objective "${mapping.learningObjectiveId}" is mapped to section "${mapping.sectionId}" which lacks substantive prose.`,
+            chapterId: mapping.chapterId,
+            sectionId: mapping.sectionId
+          });
+          continue;
+        }
+      }
+      mappedObjectiveIds.add(mapping.learningObjectiveId);
     }
 
     const fullyCoveredObjectives = new Set<string>();
@@ -235,10 +346,12 @@ export class TextbookQualityAssuranceEngine {
     for (const objId of validObjectiveIds) {
       const inChapter = chapterObjectiveIds.has(objId);
       const inSectionMapping = mappedObjectiveIds.has(objId);
-      const hasAuthoredSection = allChapters.some(
-        ch => (ch.learningObjectiveIds || []).includes(objId) && (ch.sections || []).length > 0
+      const hasAuthoredSubstantiveSection = allChapters.some(
+        ch =>
+          (ch.learningObjectiveIds || []).includes(objId) &&
+          (ch.sections || []).some(sec => countWords(sec.contentMarkdown || '') >= 15)
       );
-      if ((inChapter && hasAuthoredSection) || inSectionMapping) {
+      if (inSectionMapping || (inChapter && hasAuthoredSubstantiveSection)) {
         fullyCoveredObjectives.add(objId);
       } else if (inChapter) {
         partiallyCoveredObjectives.add(objId);
@@ -259,16 +372,19 @@ export class TextbookQualityAssuranceEngine {
         code: 'MISSING_CURRICULUM_OBJECTIVES',
         severity: 'error',
         category: 'missing_learning_outcomes',
-        message: `${uncoveredObjectives.length} mandatory NERDC learning objective(s) are not covered: ${uncoveredObjectives.slice(0, 5).join(', ')}.`
+        message: `${uncoveredObjectives.length} mandatory NERDC learning objective(s) are not covered: ${uncoveredObjectives.slice(0, 5).join(', ')}.`,
+        chapterId: targetChapterId || undefined
       });
-      const requiredMinCoverage = resolvedPolicy?.completenessRules.minObjectiveCoveragePercent ?? 100;
-      if (objectiveCoveragePercent < requiredMinCoverage) {
-        criticalFailures.push({
-          code: 'MISSING_MANDATORY_OBJECTIVES',
-          message: `Curriculum objective coverage is ${objectiveCoveragePercent}%, below required ${requiredMinCoverage}% (${uncoveredObjectives.length} missing objective(s)).`,
-          remediationTarget: 'textbook'
-        });
-      }
+    }
+    const requiredMinCoverage = resolvedPolicy?.completenessRules.minObjectiveCoveragePercent ?? 100;
+    if (validObjectiveIds.size > 0 && objectiveCoveragePercent < requiredMinCoverage) {
+      const unverifiedCount = uncoveredObjectives.length + partiallyCoveredObjectives.size;
+      criticalFailures.push({
+        code: 'MISSING_MANDATORY_OBJECTIVES',
+        message: `Curriculum objective coverage is ${objectiveCoveragePercent}%, below required ${requiredMinCoverage}% (${unverifiedCount} missing or unauthored objective(s)).`,
+        chapterId: targetChapterId || undefined,
+        remediationTarget: evaluationMode === 'chapter' ? 'chapter' : 'textbook'
+      });
     }
 
     let nerdcAlignmentScore =
@@ -279,7 +395,7 @@ export class TextbookQualityAssuranceEngine {
       nerdcAlignmentScore = Math.min(nerdcAlignmentScore, 40);
     }
     alignmentNotes.push(
-      `Topics covered: ${coveredTopicsCount}/${validTopicIds.size || 'n/a'}; Objectives covered: ${fullyCoveredObjectives.size}/${validObjectiveIds.size || 'n/a'} (${objectiveCoveragePercent}%).`
+      `[${evaluationMode}] Topics covered: ${coveredTopicsCount}/${validTopicIds.size || 'n/a'}; Objectives covered: ${fullyCoveredObjectives.size}/${validObjectiveIds.size || 'n/a'} (${objectiveCoveragePercent}%).`
     );
 
     // ---------------------------------------------------------------------
@@ -467,7 +583,65 @@ export class TextbookQualityAssuranceEngine {
         }
       }
     }
-    completenessNotes.push(`Chapters: ${allChapters.length}; Sections: ${allSections.length}.`);
+    // Detect duplicate / repetitive section content across evaluated sections
+    for (let i = 0; i < allSections.length; i += 1) {
+      for (let j = i + 1; j < allSections.length; j += 1) {
+        const sim = computeTextJaccardSimilarity(
+          allSections[i].contentMarkdown || '',
+          allSections[j].contentMarkdown || ''
+        );
+        if (sim >= 0.85) {
+          completenessScore -= 18;
+          findings.push({
+            code: 'REPETITIVE_SECTION_CONTENT',
+            severity: 'error',
+            category: 'duplicate_chapters',
+            message: `Sections "${allSections[i].title}" and "${allSections[j].title}" contain highly repetitive content (${Math.round(sim * 100)}% lexical overlap).`,
+            chapterId: allSections[j].chapterId,
+            sectionId: allSections[j].id
+          });
+        }
+      }
+    }
+
+    // Citation integrity validation
+    const scopedCitations =
+      evaluationMode === 'chapter' && targetChapterId
+        ? (textbook.citations || []).filter(c => !c.chapterId || c.chapterId === targetChapterId)
+        : (textbook.citations || []);
+    const placeholderCitationPattern = /\b(tbd|todo|lorem\s+ipsum|unknown\s+author|placeholder|fake\s+source|n\/a)\b/i;
+    for (const cit of scopedCitations) {
+      if (
+        !cit.title?.trim() ||
+        !cit.authorOrSource?.trim() ||
+        placeholderCitationPattern.test(`${cit.title} ${cit.authorOrSource}`)
+      ) {
+        completenessScore -= 15;
+        findings.push({
+          code: 'SUSPECT_OR_PLACEHOLDER_CITATION',
+          severity: 'error',
+          category: 'unsupported_claims',
+          message: `Citation "${cit.citationKey || cit.title}" appears malformed or placeholder-based.`,
+          chapterId: cit.chapterId || undefined
+        });
+      }
+    }
+    if (
+      (resolvedPolicy?.completenessRules.requireAuthoritativeCitations ?? false) &&
+      scopedCitations.length === 0 &&
+      allSections.length > 0
+    ) {
+      completenessScore -= 8;
+      findings.push({
+        code: 'MISSING_AUTHORITATIVE_CITATIONS',
+        severity: 'warning',
+        category: 'unsupported_claims',
+        message: 'No authoritative syllabus or reference citations are attached to the evaluated content.',
+        chapterId: targetChapterId || undefined
+      });
+    }
+
+    completenessNotes.push(`Chapters: ${allChapters.length}; Sections: ${allSections.length}; Citations: ${scopedCitations.length}.`);
 
     // ---------------------------------------------------------------------
     // 5. GRAPHICAL & VERBAL CONSISTENCY (Default 10%)
@@ -477,9 +651,13 @@ export class TextbookQualityAssuranceEngine {
     const associatedIllustrationIds: string[] = [];
 
     const illustrationsToCheck: Array<{ meta: GovernedIllustrationMetadata; sectionMarkdown: string }> = [];
-    if (input.governedIllustrations && input.governedIllustrations.length > 0) {
+    const scopedGovernedIllustrations =
+      evaluationMode === 'chapter' && targetChapterId
+        ? (input.governedIllustrations || []).filter(ill => ill.chapterId === targetChapterId)
+        : (input.governedIllustrations || []);
+    if (scopedGovernedIllustrations.length > 0) {
       const sectionMarkdownMap = new Map(allSections.map(s => [s.id, s.contentMarkdown || '']));
-      for (const ill of input.governedIllustrations) {
+      for (const ill of scopedGovernedIllustrations) {
         illustrationsToCheck.push({
           meta: ill,
           sectionMarkdown: (ill.sectionId ? sectionMarkdownMap.get(ill.sectionId) : '') || ''
@@ -720,6 +898,8 @@ export class TextbookQualityAssuranceEngine {
       textbookId: textbook.id,
       curriculumVersionId: textbook.curriculumVersionId,
       policyResolutionChecksum: resolvedPolicy?.resolutionChecksum || 'legacy-unpinned',
+      evaluationMode,
+      targetChapterId,
       weightedScore,
       qaDecision,
       overallPassed,

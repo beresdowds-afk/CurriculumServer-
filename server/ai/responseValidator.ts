@@ -99,17 +99,33 @@ export function validateAiResponse(taskType: AiTaskType, rawText: string): unkno
     case 'textbook_outline': {
       const obj = assertObject(parsed, taskType);
       assertNonEmptyString(obj.title, 'title', taskType);
-      assertNonEmptyArray(obj.chapters, 'chapters', taskType);
+      const chapters = assertNonEmptyArray(obj.chapters, 'chapters', taskType);
+      for (let i = 0; i < chapters.length; i += 1) {
+        const ch = assertObject(chapters[i], taskType);
+        assertNonEmptyString(ch.title, `chapters[${i}].title`, taskType);
+        if (ch.topicIds !== undefined && !Array.isArray(ch.topicIds)) {
+          throw new AiGatewayError('INVALID_AI_RESPONSE', `chapters[${i}].topicIds must be an array for textbook_outline.`, 502);
+        }
+        if (ch.learningObjectiveIds !== undefined && !Array.isArray(ch.learningObjectiveIds)) {
+          throw new AiGatewayError('INVALID_AI_RESPONSE', `chapters[${i}].learningObjectiveIds must be an array for textbook_outline.`, 502);
+        }
+      }
       return obj;
     }
 
     case 'textbook_chapter': {
       const obj = assertObject(parsed, taskType);
       const sections = assertNonEmptyArray(obj.sections, 'sections', taskType);
-      for (const s of sections) {
-        const sec = assertObject(s, taskType);
-        assertNonEmptyString(sec.title, 'sections[].title', taskType);
-        assertNonEmptyString(sec.contentMarkdown, 'sections[].contentMarkdown', taskType);
+      for (let i = 0; i < sections.length; i += 1) {
+        const sec = assertObject(sections[i], taskType);
+        assertNonEmptyString(sec.title, `sections[${i}].title`, taskType);
+        assertNonEmptyString(sec.contentMarkdown, `sections[${i}].contentMarkdown`, taskType);
+        if (sec.topicIds !== undefined && !Array.isArray(sec.topicIds)) {
+          throw new AiGatewayError('INVALID_AI_RESPONSE', `sections[${i}].topicIds must be an array for textbook_chapter.`, 502);
+        }
+        if (sec.learningObjectiveIds !== undefined && !Array.isArray(sec.learningObjectiveIds)) {
+          throw new AiGatewayError('INVALID_AI_RESPONSE', `sections[${i}].learningObjectiveIds must be an array for textbook_chapter.`, 502);
+        }
       }
       return obj;
     }

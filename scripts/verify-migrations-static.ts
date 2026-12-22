@@ -10,7 +10,7 @@ async function main() {
   }
 
   const migrations = await discoverMigrations(migrationsDir);
-  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88];
+  const requiredVersions = [1, 25, 34, 58, 60, 61, 62, 63, 64, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
   if (missing.length > 0) {
@@ -99,6 +99,35 @@ async function main() {
     }
   }
 
+  // Explicitly audit Migration 090 (Textbook Generator Production Readiness) invariants
+  const migration090 = migrations.find(m => m.version === 90);
+  if (!migration090) {
+    console.error('Static migration validation failed: Migration 090 (Textbook Generator Production Readiness) is missing.');
+    process.exit(1);
+  }
+  const m090Tables = [
+    'central_textbooks.textbook_storage_audit_logs',
+    'central_textbooks.textbook_operational_events'
+  ];
+  for (const table of m090Tables) {
+    if (!migration090.sql.includes(`CREATE TABLE IF NOT EXISTS ${table}`)) {
+      console.error(`Static migration validation failed: Migration 090 missing table ${table}`);
+      process.exit(1);
+    }
+    const hasRls =
+      migration090.sql.includes(`'${table}'`) &&
+      /ALTER TABLE %s ENABLE ROW LEVEL SECURITY/i.test(migration090.sql) &&
+      /ALTER TABLE %s FORCE ROW LEVEL SECURITY/i.test(migration090.sql);
+    if (!hasRls) {
+      console.error(`Static migration validation failed: Migration 090 missing Forced RLS on ${table}`);
+      process.exit(1);
+    }
+  }
+  if (!/trg_prevent_published_version_mutation/i.test(migration090.sql)) {
+    console.error('Static migration validation failed: Migration 090 missing published version immutability trigger');
+    process.exit(1);
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -115,6 +144,13 @@ async function main() {
           forcedRls: true,
           immutableTenantTriggers: true,
           permissionsSeeded: silPermissions
+        },
+        migration090Verified: {
+          name: migration090.name,
+          checksum: migration090.checksum,
+          tables: m090Tables,
+          forcedRls: true,
+          publishedVersionImmutabilityTrigger: true
         },
         requiredVersionsVerified: requiredVersions,
         supabaseCompatible: true

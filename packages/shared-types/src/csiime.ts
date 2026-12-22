@@ -36,6 +36,8 @@ export type CsIimeExecutionState =
 
 export type CsIimeExecutionClassification =
   | 'DIRECT_SHARED_EXECUTION'
+  | 'CLOUD_BUILD_GOVERNED_EXECUTION'
+  /** Legacy Migration 059 DB CHECK constraint alias for Path B privileged Cloud Build execution (never executes on GitHub Actions). */
   | 'GITHUB_GOVERNED_EXECUTION'
   | 'BLOCKED_EXECUTION'
   | 'MANUAL_RECOVERY_REQUIRED';
@@ -83,6 +85,8 @@ export interface CsIimeApprovalPolicy {
   readonly requiresPiam: boolean;
   readonly requiresGitHubEnvironmentApproval: boolean;
   readonly requiredGitHubEnvironment: string | null;
+  readonly requiresCloudBuildHumanApproval?: boolean;
+  readonly requiredCloudBuildTrigger?: string | null;
   readonly minimumReviewers: number;
   readonly preventSelfReview: boolean;
   readonly requiresSeparateDestructiveToken: boolean;
@@ -95,6 +99,7 @@ export interface CsIimePolicyDecision {
   readonly classification: CsIimeExecutionClassification;
   readonly allowed: boolean;
   readonly requiresGitHubWorkflow: boolean;
+  readonly requiresCloudBuildTrigger?: boolean;
   readonly approvalPolicy: CsIimeApprovalPolicy;
   readonly curriculumServerProtected: boolean;
   readonly rationale: string;
@@ -109,7 +114,10 @@ export interface CsIimeExecutionContract {
   readonly planVersion: number;
   readonly planHash: string;
   readonly operationType: CsIimeGovernedOperationType;
-  readonly executionClassification: 'DIRECT_SHARED_EXECUTION' | 'GITHUB_GOVERNED_EXECUTION';
+  readonly executionClassification:
+    | 'DIRECT_SHARED_EXECUTION'
+    | 'CLOUD_BUILD_GOVERNED_EXECUTION'
+    | 'GITHUB_GOVERNED_EXECUTION';
   readonly targetApplication: CsIimeTargetApplication;
   readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
   readonly targetProjectId: string;
@@ -134,6 +142,52 @@ export interface CsIimeExecutionContract {
   readonly immutable: boolean;
 }
 
+/**
+ * Authoritative WP3 Cloud Build Execution Request/Metadata Envelope.
+ * Every privileged execution dispatched through CS-IIME carries these fields.
+ */
+export interface CsIimeCloudBuildExecutionContractEnvelope {
+  readonly executionId: string;
+  readonly requestingPrincipal: string;
+  readonly callingServiceIdentity: string;
+  readonly targetExecutionPlatform: 'GOOGLE_CLOUD_BUILD';
+  readonly operationCategory: CsIimeGovernedOperationType;
+  readonly resourceScope: {
+    readonly projectId: string;
+    readonly region: string;
+    readonly targetApplication: CsIimeTargetApplication;
+    readonly infrastructureArchitecture: CsIimeInfrastructureArchitecture;
+  };
+  readonly tenantBinding: {
+    readonly tenantId: string | null;
+    readonly schoolId: string | null;
+    readonly applicationInstanceId: string | null;
+  };
+  readonly requestedPermissions: readonly string[];
+  readonly approvalRequirements: {
+    readonly requiresPiam: boolean;
+    readonly requiresCloudBuildHumanApproval: boolean;
+    readonly cloudBuildTriggerName: string;
+    readonly minimumReviewers: number;
+    readonly preventSelfReview: boolean;
+    readonly requiresSeparateDestructiveToken: boolean;
+  };
+  readonly authorizationDecision: {
+    readonly decision: 'APPROVED' | 'DENIED' | 'PENDING_HUMAN_APPROVAL';
+    readonly piamApprovalId: string;
+    readonly piamVerified: boolean;
+    readonly shellGovernanceVerified: boolean;
+    readonly projectAuthorizationId: string | null;
+  };
+  readonly executionStatus: CsIimeGitHubWorkflowRunRecord['status'];
+  readonly auditCorrelationId: string;
+}
+
+/**
+ * Governed Path B Execution Run Record (persisted in Migration 059 durable ledger table).
+ * All active executions target Google Cloud Build (`GOOGLE_CLOUD_BUILD`); legacy column
+ * field names remain schema-compatible with Migration 059 without modifying SQL migrations 001-090.
+ */
 export interface CsIimeGitHubWorkflowRunRecord {
   readonly dispatchId: string;
   readonly executionId: string;
@@ -172,7 +226,17 @@ export interface CsIimeGitHubWorkflowRunRecord {
   readonly claimTokenHash?: string | null;
   readonly completedAt: string | null;
   readonly updatedAt: string;
+  readonly executionPlatform?: 'GOOGLE_CLOUD_BUILD';
+  readonly cloudBuildTriggerName?: string | null;
+  readonly cloudBuildConfigFile?: string | null;
+  readonly cloudBuildBuildId?: string | null;
+  readonly cloudBuildLogUrl?: string | null;
+  readonly auditCorrelationId?: string | null;
+  readonly callingServiceIdentity?: string | null;
+  readonly executionContractEnvelope?: CsIimeCloudBuildExecutionContractEnvelope | null;
 }
+
+export type CsIimeCloudBuildRunRecord = CsIimeGitHubWorkflowRunRecord;
 
 export interface CsIimeGitHubVerifiedResourceEvidence {
   readonly resourceType: CsIimeResourceType;
@@ -190,12 +254,19 @@ export interface CsIimeGitHubVerifiedResourceEvidence {
   readonly afterState?: Record<string, unknown>;
 }
 
+export type CsIimeCloudBuildVerifiedResourceEvidence = CsIimeGitHubVerifiedResourceEvidence;
+
 export interface CsIimeGitHubExecutionEvidence {
   readonly dispatchId: string;
   readonly contractId: string;
   readonly contractHash: string;
   readonly githubRunId: string;
   readonly githubRunUrl: string;
+  readonly cloudBuildBuildId?: string;
+  readonly cloudBuildLogUrl?: string;
+  readonly cloudBuildServiceAccount?: string;
+  readonly executionPlatform?: 'GOOGLE_CLOUD_BUILD';
+  readonly auditCorrelationId?: string;
   readonly githubJobId?: string;
   readonly wifPrincipal?: string;
   readonly commitSha: string;
@@ -212,6 +283,8 @@ export interface CsIimeGitHubExecutionEvidence {
   readonly evidenceHash: string;
   readonly evidenceSignature?: string;
 }
+
+export type CsIimeCloudBuildExecutionEvidence = CsIimeGitHubExecutionEvidence;
 
 export interface CsIimeCapacitySnapshot {
   readonly snapshotId: string;
@@ -368,7 +441,7 @@ export type CsIimeProviderId =
   | 'dns_registrar'
   | 'pubsub'
   | 'shell_script'
-  | 'github_actions';
+  | 'cloud_build';
 
 export type CsIimeResourceType =
   | 'gcp_project'
@@ -390,6 +463,7 @@ export type CsIimeResourceType =
   | 'pubsub_topic'
   | 'secret_metadata'
   | 'script_target'
+  | 'cloud_build_run'
   | 'github_workflow_run';
 
 export type CsIimeConcreteOperationName =
@@ -617,7 +691,9 @@ export type CsIimeReconciliationStatus =
   | 'NON_COMPLIANT'
   | 'CONFLICTING'
   | 'ORPHANED'
-  | 'OWNERSHIP_UNCERTAIN';
+  | 'OWNERSHIP_UNCERTAIN'
+  | 'INSPECTION_DENIED'
+  | 'UNKNOWN';
 
 export type CsIimeVerificationLevel =
   | 'desired'
@@ -647,6 +723,13 @@ export interface CsIimeDiscoveredResource {
   readonly evidenceRef: string;
 }
 
+export interface CsIimeDiscoveryProvenance {
+  readonly source: string;
+  readonly inspectedAt: string;
+  readonly confidence: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNVERIFIED';
+  readonly errorCode?: string;
+}
+
 export interface CsIimeReconciliationFinding {
   readonly resourceIdentifier: string;
   readonly resourceType: CsIimeResourceType;
@@ -657,6 +740,7 @@ export interface CsIimeReconciliationFinding {
   readonly observedConfigHash: string | null;
   readonly ownershipVerified: boolean;
   readonly recommendedAction: string;
+  readonly provenance?: CsIimeDiscoveryProvenance;
 }
 
 export interface CsIimeReconciliationReport {
@@ -672,6 +756,8 @@ export interface CsIimeReconciliationReport {
     readonly conflicting: number;
     readonly orphaned: number;
     readonly ownershipUncertain: number;
+    readonly inspectionDenied?: number;
+    readonly unknown?: number;
   };
 }
 

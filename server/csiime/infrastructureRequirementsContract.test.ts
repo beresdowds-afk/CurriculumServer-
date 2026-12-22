@@ -171,13 +171,32 @@ test('WP-E Level 2: resolves multi-subsystem dependency DAG, detects cycles, bri
   assert.ok(cyclic.circularDependencies.length >= 1);
 });
 
-test('WP-F Level 1: IAM specification registry enforces least privilege, preserves established identities & GitHub WIF, and validates temporary removal procedures', () => {
+test('WP-F Level 1: IAM specification registry enforces least privilege, preserves established identities, retires legacy GitHub WIF, and validates temporary removal procedures', () => {
   const audit = validateIamSpecificationRegistry(IAM_GRANT_SPECIFICATIONS);
   assert.equal(audit.valid, true);
   assert.equal(audit.wifPreserved, true);
   assert.equal(audit.establishedIdentitiesPreserved, true);
+  assert.equal(audit.activeGithubActionsWifProhibited, true);
+  assert.equal(audit.cloudBuildAuthoritativeIdentitiesPresent, true);
   assert.ok(audit.permanentGrants >= 8);
   assert.ok(audit.temporaryGrants >= 1);
+
+  // Reject any active (non-retired) GitHub Actions WIF binding
+  const activeLegacyWif = validateIamSpecificationRegistry([
+    ...IAM_GRANT_SPECIFICATIONS,
+    {
+      ...IAM_GRANT_SPECIFICATIONS[0],
+      grantId: 'bad-active-gh-wif',
+      principal:
+        'principalSet://iam.googleapis.com/projects/797788066041/locations/global/workloadIdentityPools/github-actions-pool/attribute.repository/beresdowds-afk/CurriculumServer-',
+      exactPermissionsOrRole: 'roles/iam.workloadIdentityUser',
+      grantType: 'permanent',
+      identityStatus: 'PRESERVED_EXISTING_CANDIDATE'
+    }
+  ]);
+  assert.equal(activeLegacyWif.valid, false);
+  assert.equal(activeLegacyWif.activeGithubActionsWifProhibited, false);
+  assert.ok(activeLegacyWif.violations.some(v => /github-actions-pool/i.test(v)));
 
   // Reject temporary grant lacking removal procedure
   const badTemp = validateIamSpecificationRegistry([

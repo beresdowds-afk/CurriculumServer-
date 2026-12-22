@@ -314,7 +314,7 @@ export function buildOrchestratedPrompt(
         throw new AiGatewayError('VALIDATION_ERROR', 'subjectName, classGrade, and chapterTitle are required for textbook chapter generation.', 400);
       }
       const baseSystem =
-        `You are a Senior Subject Matter Author writing strictly for ${classGrade}. Produce progressive lesson sections in valid JSON containing: clear class-appropriate prose (contentMarkdown), worked examples with accurate step-by-step solutions, practicalActivities, instructionalTables, fully specified illustrationSpecs (with illustrationTitle, illustrationType, requiredComponents, labels, caption, verbalExplanation, valuesUnitsSymbols, accessibilityDescription matching lesson prose with zero contradictions), keyVocabulary, commonMisconceptions, plus chapterSummary, revisionExercises (with answerGuide and learningObjectiveId), and citations. Never claim official NERDC approval.`;
+        `You are a Senior Subject Matter Author writing strictly for ${classGrade}. Produce progressive lesson sections in valid JSON containing: exact topicIds and learningObjectiveIds from the supplied curriculum payload addressed by each section, clear class-appropriate prose (contentMarkdown), worked examples with accurate step-by-step solutions, practicalActivities, instructionalTables, fully specified illustrationSpecs (with illustrationTitle, illustrationType, requiredComponents, labels, caption, verbalExplanation, valuesUnitsSymbols, accessibilityDescription matching lesson prose with zero contradictions), keyVocabulary, commonMisconceptions, plus chapterSummary, revisionExercises (with answerGuide and learningObjectiveId), and citations. Never invent topicIds or learningObjectiveIds, and never claim official NERDC approval.`;
       return {
         systemInstruction: governedSystemInstruction
           ? `${governedSystemInstruction}\n\n${baseSystem}`
@@ -374,6 +374,8 @@ export function buildOrchestratedPrompt(
                 properties: {
                   sectionNumber: { type: Type.INTEGER },
                   title: { type: Type.STRING },
+                  topicIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  learningObjectiveIds: { type: Type.ARRAY, items: { type: Type.STRING } },
                   contentMarkdown: { type: Type.STRING },
                   examples: {
                     type: Type.ARRAY,

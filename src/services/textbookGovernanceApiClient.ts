@@ -185,16 +185,69 @@ export const textbookGovernanceApiClient = {
     classGrade: string;
     curriculumVersionId?: string;
     academicYear?: string;
+    resumeTextbookId?: string;
   }) =>
     callControlPlane<{ textbook?: { id?: string; title?: string } } & Record<string, unknown>>('/api/v1/platform/shared/textbooks/generate-full', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
 
-  validateTextbook: (textbookId: string) =>
+  enqueueFullTextbookGeneration: (payload: {
+    subjectIdOrCode: string;
+    classGrade: string;
+    curriculumVersionId?: string;
+    academicYear?: string;
+    idempotencyKey?: string;
+    resumeTextbookId?: string;
+  }) =>
+    callControlPlane<{
+      job: {
+        id: string;
+        status: string;
+        progressPercent: number;
+        currentStep?: string | null;
+        textbookId?: string | null;
+        lastError?: string | null;
+        failureClass?: string | null;
+        checkpointData?: Record<string, unknown>;
+      };
+      accepted: boolean;
+      deduplicated: boolean;
+    }>('/api/v1/platform/shared/textbooks/generate-async', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  getGenerationJob: (jobId: string) =>
+    callControlPlane<Record<string, unknown>>(
+      `/api/v1/platform/shared/textbooks/generation-jobs/${encodeURIComponent(jobId)}`
+    ),
+
+  cancelGenerationJob: (jobId: string, reason?: string) =>
+    callControlPlane<Record<string, unknown>>(
+      `/api/v1/platform/shared/textbooks/generation-jobs/${encodeURIComponent(jobId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }
+    ),
+
+  submitTextbookForReview: (textbookId: string, notes?: string) =>
+    callControlPlane<Record<string, unknown>>(
+      `/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/submit-review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes })
+      }
+    ),
+
+  validateTextbook: (
+    textbookId: string,
+    options?: { evaluationMode?: 'chapter' | 'whole_textbook'; targetChapterId?: string }
+  ) =>
     callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/validate`, {
       method: 'POST',
-      body: JSON.stringify({})
+      body: JSON.stringify(options || {})
     }),
 
   approveTextbook: (textbookId: string, notes: string) =>
@@ -209,10 +262,10 @@ export const textbookGovernanceApiClient = {
       body: JSON.stringify({ reason, requestChangesOnly })
     }),
 
-  publishTextbook: (textbookId: string, changelog: string) =>
+  publishTextbook: (textbookId: string, changelog: string, versionNumber?: string) =>
     callControlPlane<Record<string, unknown>>(`/api/v1/platform/shared/textbooks/${encodeURIComponent(textbookId)}/publish`, {
       method: 'POST',
-      body: JSON.stringify({ changelog })
+      body: JSON.stringify({ changelog, versionNumber })
     }),
 
   remediateChapter: (textbookId: string, chapterId: string, remediationGuidance: string) =>
@@ -251,6 +304,23 @@ export const textbookGovernanceApiClient = {
       method: 'POST',
       body: JSON.stringify({})
     }),
+
+  getObservabilitySummary: () =>
+    callControlPlane<{
+      queue: {
+        queued: number;
+        running: number;
+        pausedForRecovery: number;
+        completed: number;
+        failed: number;
+        deadLettered: number;
+        cancelled: number;
+        expiredRunningLeases: number;
+      };
+      metrics: Record<string, unknown>;
+      worker: { workerId: string; running: boolean; activeJobCount: number };
+      storageProvider: string;
+    }>('/api/v1/platform/textbook-governance/observability'),
 
   listAuditLogs: (limit = 100) =>
     callControlPlane<GovernanceAuditEntry[]>(`/api/v1/platform/textbook-governance/audit-logs?limit=${limit}`)

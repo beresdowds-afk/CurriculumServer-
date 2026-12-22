@@ -267,19 +267,27 @@ async function csIimeApiRequest(baseUrl, workerSecret, method, pathSuffix, body)
 
 export function resolveExecutionPlatform(env = process.env) {
   const explicit = String(env.EXECUTION_PLATFORM || '').trim().toLowerCase();
-  if (explicit === 'cloud_build' || explicit === 'cloud-build') return 'cloud_build';
-  if (explicit === 'github_actions' || explicit === 'github-actions') return 'github_actions';
-  if ((env.CLOUD_BUILD_ID || env.BUILD_ID) && !env.GITHUB_RUN_ID) {
+  if (explicit === 'github_actions' || explicit === 'github-actions' || explicit === 'github') {
+    throw new Error(
+      'GITHUB_ACTIONS_EXECUTION_RETIRED: Legacy GitHub Actions execution is permanently retired. Google Cloud Build (cloud_build) is the sole authoritative execution platform.'
+    );
+  }
+  if (explicit === 'cloud_build' || explicit === 'cloud-build' || explicit === 'google_cloud_build') {
     return 'cloud_build';
   }
-  return 'github_actions';
+  if (env.GITHUB_ACTIONS === 'true' || (env.GITHUB_RUN_ID && !env.CLOUD_BUILD_ID && !env.BUILD_ID)) {
+    throw new Error(
+      'GITHUB_ACTIONS_EXECUTION_RETIRED: GitHub Actions runtime detected without Google Cloud Build authority. Legacy GitHub Actions execution is permanently retired.'
+    );
+  }
+  if (explicit) {
+    throw new Error(`UNSUPPORTED_EXECUTION_PLATFORM: Unsupported EXECUTION_PLATFORM '${explicit}'. Only 'cloud_build' is permitted.`);
+  }
+  return 'cloud_build';
 }
 
 function writeOutput(values) {
   const content = Object.entries(values).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, content, 'utf8');
-  }
   if (process.env.CLOUD_BUILD_OUTPUT_FILE) {
     appendFileSync(process.env.CLOUD_BUILD_OUTPUT_FILE, content, 'utf8');
   }
@@ -299,45 +307,28 @@ export function validateMinimalInputs(env) {
     throw new Error('target_environment must be staging or production.');
   }
 
-  if (platform === 'cloud_build') {
-    const prNumber = String(env.CLOUD_BUILD_PR_NUMBER || env._PR_NUMBER || '').trim();
-    if (prNumber) {
-      throw new Error('PR_PRIVILEGED_EXECUTION_FORBIDDEN: Pull-request builds cannot run the CS-IIME governed worker.');
-    }
-    const rawBranch = String(env.CLOUD_BUILD_BRANCH || env.BRANCH_NAME || env.GITHUB_REF || '').trim();
-    if (rawBranch !== 'main' && rawBranch !== 'refs/heads/main') {
-      throw new Error(`Governed worker must only run from protected main branch (got '${rawBranch || '<unset>'}').`);
-    }
-    const refProtected = String(env.CLOUD_BUILD_REF_PROTECTED || env.GITHUB_REF_PROTECTED || 'true').trim();
-    if (refProtected !== 'true') {
-      throw new Error('Governed worker requires protected main branch enforcement.');
-    }
-    const executionTier = String(env.CLOUD_BUILD_EXECUTION_TIER || 'privileged_infrastructure').trim();
-    const defaultConfigFile =
-      executionTier === 'destructive_infrastructure'
-        ? 'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml'
-        : 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml';
-    const workflowFile = String(env.CSIIME_WORKFLOW_FILE || defaultConfigFile).trim();
-    return {
-      platform,
-      dispatchId,
-      executionId,
-      contractId,
-      targetEnvironment,
-      executionTier,
-      workflowFile,
-      ref: 'refs/heads/main',
-      githubEnvironment: `csiime-privileged-${targetEnvironment}`
-    };
+  const prNumber = String(env.CLOUD_BUILD_PR_NUMBER || env._PR_NUMBER || '').trim();
+  if (prNumber) {
+    throw new Error('PR_PRIVILEGED_EXECUTION_FORBIDDEN: Pull-request builds cannot run the CS-IIME governed worker.');
   }
-
-  const ref = String(env.GITHUB_REF || '').trim();
-  const refProtected = String(env.GITHUB_REF_PROTECTED || '').trim();
-  if (ref !== 'refs/heads/main') {
-    throw new Error('Governed worker must only run from refs/heads/main.');
+  const rawBranch = String(env.CLOUD_BUILD_BRANCH || env.BRANCH_NAME || '').trim();
+  if (rawBranch !== 'main' && rawBranch !== 'refs/heads/main') {
+    throw new Error(`Governed worker must only run from protected main branch (got '${rawBranch || '<unset>'}').`);
   }
+  const refProtected = String(env.CLOUD_BUILD_REF_PROTECTED || 'true').trim();
   if (refProtected !== 'true') {
-    throw new Error('Governed worker requires a protected branch (github.ref_protected == true).');
+    throw new Error('Governed worker requires protected main branch enforcement.');
+  }
+  const executionTier = String(env.CLOUD_BUILD_EXECUTION_TIER || 'privileged_infrastructure').trim();
+  const defaultConfigFile =
+    executionTier === 'destructive_infrastructure'
+      ? 'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml'
+      : 'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml';
+  const workflowFile = String(env.CSIIME_WORKFLOW_FILE || defaultConfigFile).trim();
+  if (workflowFile.startsWith('.github/workflows/') || workflowFile.includes('/.github/workflows/')) {
+    throw new Error(
+      `GITHUB_ACTIONS_EXECUTION_RETIRED: Legacy workflow '${workflowFile}' is permanently retired; only deploy/cloud-build/*.cloudbuild.yaml configs are authorized.`
+    );
   }
   return {
     platform,
@@ -345,9 +336,9 @@ export function validateMinimalInputs(env) {
     executionId,
     contractId,
     targetEnvironment,
-    executionTier: 'privileged_infrastructure',
-    workflowFile: '.github/workflows/csiime-governed-execution.yml',
-    ref,
+    executionTier,
+    workflowFile,
+    ref: 'refs/heads/main',
     githubEnvironment: `csiime-privileged-${targetEnvironment}`
   };
 }
@@ -359,8 +350,11 @@ export function validateAuthoritativeContract(contract, expectedEnvironment, now
   if (contract.immutable !== true) {
     throw new Error(`Contract '${contract.contractId}' is not marked immutable.`);
   }
-  if (contract.executionClassification !== 'GITHUB_GOVERNED_EXECUTION') {
-    throw new Error(`Contract '${contract.contractId}' is not GITHUB_GOVERNED_EXECUTION.`);
+  if (
+    contract.executionClassification !== 'CLOUD_BUILD_GOVERNED_EXECUTION' &&
+    contract.executionClassification !== 'GITHUB_GOVERNED_EXECUTION'
+  ) {
+    throw new Error(`Contract '${contract.contractId}' is not a Path B Cloud Build governed contract.`);
   }
   const recomputed = computeContractHash(contract);
   if (!SHA256_RE.test(contract.contractHash || '') || recomputed !== contract.contractHash) {
@@ -1810,6 +1804,18 @@ export function executeContractPlan(contract, plan, options = {}) {
 }
 
 async function runCli() {
+  const rawPlatform = String(process.env.EXECUTION_PLATFORM || process.env.CSIIME_EXECUTION_PLATFORM || '')
+    .trim()
+    .toLowerCase();
+  if (
+    rawPlatform === 'github_actions' ||
+    rawPlatform === 'github-actions' ||
+    String(process.env.GITHUB_ACTIONS || '').trim().toLowerCase() === 'true'
+  ) {
+    throw new Error(
+      'GITHUB_ACTIONS_EXECUTION_RETIRED: GitHub Actions execution is permanently retired. Google Cloud Build (cloud_build) is the sole authoritative execution platform.'
+    );
+  }
   const command = process.argv[2];
   const baseUrl = validateApiBaseUrl(process.env.CSIIME_API_BASE_URL);
   const workerSecret = String(process.env.CSIIME_WORKER_AUTH_SECRET || '').trim();
@@ -1857,46 +1863,34 @@ async function runCli() {
   }
 
   if (command === 'claim-execute-and-reconcile') {
-    const isCloudBuild = minimal.platform === 'cloud_build';
     const projectId = String(process.env.CLOUD_BUILD_PROJECT_ID || 'curious-subject-477114-e4').trim();
     const region = String(process.env.CLOUD_BUILD_REGION || 'europe-west1').trim();
-    const runId = isCloudBuild
-      ? String(process.env.CLOUD_BUILD_ID || process.env.BUILD_ID || '').trim()
-      : String(process.env.GITHUB_RUN_ID || '').trim();
-    const jobId = isCloudBuild
-      ? String(process.env.CLOUD_BUILD_TRIGGER_NAME || 'cloud-build-manual-trigger').trim()
-      : String(process.env.GITHUB_JOB || '').trim();
-    const repo = String(process.env.CLOUD_BUILD_REPOSITORY || process.env.GITHUB_REPOSITORY || 'beresdowds-afk/CurriculumServer-').trim();
-    const githubServerUrl = String(process.env.GITHUB_SERVER_URL || 'https://github.com').trim();
-    const commitSha = isCloudBuild
-      ? String(process.env.CLOUD_BUILD_COMMIT_SHA || process.env.COMMIT_SHA || process.env.GITHUB_SHA || '').trim()
-      : String(process.env.GITHUB_SHA || '').trim();
-    const actor = isCloudBuild
-      ? String(process.env.CLOUD_BUILD_ACTOR || process.env.CLOUD_BUILD_SERVICE_ACCOUNT || 'cloud-build-worker').trim()
-      : String(process.env.GITHUB_ACTOR || 'github-actions').trim();
-    const activePrincipal = isCloudBuild
-      ? String(process.env.CLOUD_BUILD_SERVICE_ACCOUNT || process.env.ACTIVE_WIF_PRINCIPAL || '').trim()
-      : String(process.env.ACTIVE_WIF_PRINCIPAL || '').trim();
-    const runUrl = isCloudBuild
-      ? `https://console.cloud.google.com/cloud-build/builds;region=${encodeURIComponent(region)}/${encodeURIComponent(runId)}?project=${encodeURIComponent(projectId)}`
-      : `${githubServerUrl}/${repo}/actions/runs/${runId}`;
+    const runId = String(process.env.CLOUD_BUILD_ID || process.env.BUILD_ID || '').trim();
+    const jobId = String(process.env.CLOUD_BUILD_TRIGGER_NAME || 'cloud-build-manual-trigger').trim();
+    const repo = String(process.env.CLOUD_BUILD_REPOSITORY || 'beresdowds-afk/CurriculumServer-').trim();
+    const commitSha = String(process.env.CLOUD_BUILD_COMMIT_SHA || process.env.COMMIT_SHA || '').trim();
+    const actor = String(process.env.CLOUD_BUILD_ACTOR || process.env.CLOUD_BUILD_SERVICE_ACCOUNT || 'cloud-build-worker').trim();
+    const activePrincipal = String(process.env.CLOUD_BUILD_SERVICE_ACCOUNT || '').trim();
+    const runUrl = `https://console.cloud.google.com/cloud-build/builds;region=${encodeURIComponent(region)}/${encodeURIComponent(runId)}?project=${encodeURIComponent(projectId)}`;
 
     if (!runId) {
-      throw new Error(isCloudBuild ? 'CLOUD_BUILD_ID (or BUILD_ID) is required to claim execution.' : 'GITHUB_RUN_ID is required to claim execution.');
+      throw new Error('CLOUD_BUILD_ID (or BUILD_ID) is required to claim execution.');
     }
 
-    // 1. Atomic single-use claim from CS-IIME control plane
+    // 1. Atomic single-use claim from CS-IIME control plane (canonical Cloud Build endpoint)
     const claimRes = await csIimeApiRequest(
       baseUrl,
       workerSecret,
       'POST',
-      `/api/v1/csiime/github/runs/${encodeURIComponent(minimal.dispatchId)}/claim`,
+      `/api/v1/csiime/cloud-build/runs/${encodeURIComponent(minimal.dispatchId)}/claim`,
       {
         executionId: minimal.executionId,
         contractId: minimal.contractId,
         repository: repo,
         workflowFile: minimal.workflowFile,
-        executionPlatform: minimal.platform,
+        executionPlatform: 'cloud_build',
+        cloudBuildBuildId: runId,
+        cloudBuildLogUrl: runUrl,
         githubRunId: runId,
         githubRunUrl: runUrl,
         githubEnvironment: minimal.githubEnvironment,
@@ -1911,7 +1905,7 @@ async function runCli() {
     const plan = claimRes.plan;
 
     // Enforce Tier B vs Tier C destructive token gate before executing any step
-    if (isCloudBuild && contract.operationType === 'destructive_resource_decommission') {
+    if (contract.operationType === 'destructive_resource_decommission') {
       const destructiveToken = String(process.env.DESTRUCTIVE_CONFIRMATION_TOKEN || '').trim();
       if (minimal.executionTier !== 'destructive_infrastructure' || !destructiveToken || destructiveToken === 'UNSET') {
         throw new Error(
@@ -1930,6 +1924,10 @@ async function runCli() {
       dispatchId: minimal.dispatchId,
       contractId: contract.contractId,
       contractHash: contract.contractHash,
+      executionPlatform: 'GOOGLE_CLOUD_BUILD',
+      cloudBuildBuildId: runId,
+      cloudBuildLogUrl: runUrl,
+      cloudBuildServiceAccount: activePrincipal || undefined,
       githubRunId: runId,
       githubRunUrl: runUrl,
       githubJobId: jobId || undefined,
@@ -1959,20 +1957,20 @@ async function runCli() {
       mode: 0o600
     });
 
-    // 3. Submit signed evidence back to CS-IIME for authoritative reconciliation
+    // 3. Submit signed evidence back to CS-IIME for authoritative reconciliation (canonical Cloud Build endpoint)
     await csIimeApiRequest(
       baseUrl,
       workerSecret,
       'POST',
-      `/api/v1/csiime/github/runs/${encodeURIComponent(minimal.dispatchId)}/reconcile`,
+      `/api/v1/csiime/cloud-build/runs/${encodeURIComponent(minimal.dispatchId)}/reconcile`,
       { evidence: signedEvidence }
     );
 
     if (outcome !== 'succeeded') {
-      throw new Error(`Governed execution did not succeed (outcome=${outcome}); evidence submitted to CS-IIME.`);
+      throw new Error(`Governed Cloud Build execution did not succeed (outcome=${outcome}); evidence submitted to CS-IIME.`);
     }
     console.log(
-      `Governed execution succeeded and verified evidence reconciled (platform=${minimal.platform}, dispatchId=${minimal.dispatchId}, runId=${runId}).`
+      `Governed Cloud Build execution succeeded and verified evidence reconciled (platform=cloud_build, dispatchId=${minimal.dispatchId}, buildId=${runId}).`
     );
     return;
   }

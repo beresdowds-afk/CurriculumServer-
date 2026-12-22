@@ -758,12 +758,17 @@ function getCentralCurriculumService(): CentralCurriculumService {
   return new CentralCurriculumService(postgresRuntime.getPool());
 }
 
+let cachedCentralTextbookService: CentralTextbookService | undefined;
 function getCentralTextbookService(): CentralTextbookService {
-  const curriculumService = getCentralCurriculumService();
-  return new CentralTextbookService(postgresRuntime.getPool(), {
-    curriculumPort: curriculumService.retrieval,
-    aiAdapter: new GeminiTextbookOperationalAdapter(centralAiGatewayService)
-  });
+  if (!cachedCentralTextbookService) {
+    const curriculumService = getCentralCurriculumService();
+    cachedCentralTextbookService = new CentralTextbookService(postgresRuntime.getPool(), {
+      curriculumPort: curriculumService.retrieval,
+      aiGateway: centralAiGatewayService,
+      aiAdapter: new GeminiTextbookOperationalAdapter({ gateway: centralAiGatewayService })
+    });
+  }
+  return cachedCentralTextbookService;
 }
 
 function getInstanceQuestionBankService(): InstanceQuestionBankService {
@@ -6042,6 +6047,7 @@ app.get(
         curriculumVersionId: req.query.curriculumVersionId as string | undefined,
         subjectId: req.query.subjectId as string | undefined,
         classGrade: req.query.classGrade as string | undefined,
+        editionVersion: req.query.editionVersion as string | undefined,
         search: req.query.search as string | undefined,
         page: parsePositiveInt(req.query.page),
         limit: parsePositiveInt(req.query.limit)
@@ -6258,6 +6264,43 @@ app.get('/api/v1/platform/shared/textbooks/generation-jobs', requireProvisioning
   }
 });
 
+app.get('/api/v1/platform/shared/textbooks/generation-jobs/:id', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const job = await getCentralTextbookService().repository.getGenerationJob(requireTrustedTenantContext(req), req.params.id);
+    if (!job) {
+      res.status(404).json({ success: false, error: `Generation job ${req.params.id} not found`, code: 'NOT_FOUND' });
+      return;
+    }
+    res.json({ success: true, data: job, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(503).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Failed to fetch generation job', code: 'TEXTBOOK_SERVICE_UNAVAILABLE' });
+  }
+});
+
+app.post('/api/v1/platform/shared/textbooks/generation-jobs/:id/cancel', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const cancelled = await getCentralTextbookService().generation.cancelJob(
+      requireTrustedTenantContext(req),
+      req.params.id,
+      typeof req.body?.reason === 'string' ? req.body.reason : undefined
+    );
+    res.json({ success: true, data: cancelled, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Job cancellation failed', code: errObj?.code || 'CANCEL_FAILED' });
+  }
+});
+
+app.post('/api/v1/platform/shared/textbooks/generation-jobs/poll-worker', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const outcome = await getCentralTextbookService().worker.pollOnce(requireTrustedTenantContext(req));
+    res.json({ success: true, data: outcome, correlationId: req.correlationId, timestamp: new Date().toISOString() });
+  } catch (err: unknown) {
+    res.status(500).json({ success: false, error: (err instanceof Error ? err.message : String(err)) || 'Worker poll failed', code: 'WORKER_POLL_FAILED' });
+  }
+});
+
 app.post('/api/v1/platform/shared/textbooks/generation-jobs/recover', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const recovered = await getCentralTextbookService().generation.recoverInterruptedJobs(requireTrustedTenantContext(req));
@@ -6278,6 +6321,54 @@ app.post('/api/v1/platform/shared/textbooks/generation-jobs/:id/retry', requireP
   }
 });
 
+app.post('/api/v1/platform/shared/textbooks/generate-async', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
+  try {
+    const {
+      subjectIdOrCode,
+      classGrade,
+      curriculumVersionId,
+      authorName,
+      publisherName,
+      academicYear,
+      idempotencyKey,
+      resumeTextbookId
+    } = req.body ?? {};
+    if (!subjectIdOrCode || !classGrade) {
+      res.status(400).json({ success: false, error: 'subjectIdOrCode and classGrade are required', code: 'VALIDATION_FAILED' });
+      return;
+    }
+    const actor = requireTrustedTenantContext(req);
+    const service = getCentralTextbookService();
+    const enqueued = await service.generation.enqueueFullTextbookGeneration(actor, {
+      subjectIdOrCode,
+      classGrade,
+      curriculumVersionId,
+      authorName,
+      publisherName,
+      academicYear,
+      idempotencyKey,
+      resumeTextbookId,
+      correlationId: req.correlationId
+    });
+    // Kick durable worker asynchronously without blocking HTTP 202 response
+    if (!enqueued.deduplicated) {
+      setImmediate(() => {
+        void service.worker.pollOnce(actor).catch(() => {});
+      });
+    }
+    res.status(202).json({
+      success: true,
+      data: enqueued,
+      correlationId: req.correlationId,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: unknown) {
+    const errObj = (err ?? {}) as { code?: string; message?: string };
+    const status = err instanceof CentralTextbookError && errObj.code === 'VALIDATION_ERROR' ? 400 : 500;
+    res.status(status).json({ success: false, error: (err instanceof Error ? err.message : errObj.message) || 'Async textbook generation enqueue failed', code: errObj?.code || 'ENQUEUE_FAILED' });
+  }
+});
+
 app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
     const { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey } = req.body ?? {};
@@ -6287,7 +6378,7 @@ app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioni
     }
     const result = await getCentralTextbookService().generation.generateTextbookOutline(
       requireTrustedTenantContext(req),
-      { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
+      { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey, correlationId: req.correlationId }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: unknown) {
@@ -6299,14 +6390,14 @@ app.post('/api/v1/platform/shared/textbooks/generate-outline', requireProvisioni
 
 app.post('/api/v1/platform/shared/textbooks/generate-full', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey } = req.body ?? {};
+    const { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey, resumeTextbookId } = req.body ?? {};
     if (!subjectIdOrCode || !classGrade) {
       res.status(400).json({ success: false, error: 'subjectIdOrCode and classGrade are required', code: 'VALIDATION_FAILED' });
       return;
     }
     const result = await getCentralTextbookService().generation.generateFullTextbook(
       requireTrustedTenantContext(req),
-      { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey }
+      { subjectIdOrCode, classGrade, curriculumVersionId, authorName, publisherName, academicYear, idempotencyKey, resumeTextbookId, correlationId: req.correlationId }
     );
     res.status(201).json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: unknown) {
@@ -6320,7 +6411,7 @@ app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', r
   try {
     const result = await getCentralTextbookService().generation.generateChapterContent(
       requireTrustedTenantContext(req),
-      { textbookId: req.params.id, chapterId: req.params.chapterId, idempotencyKey: req.body?.idempotencyKey }
+      { textbookId: req.params.id, chapterId: req.params.chapterId, idempotencyKey: req.body?.idempotencyKey, correlationId: req.correlationId }
     );
     res.json({ success: true, data: result, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: unknown) {
@@ -6332,9 +6423,12 @@ app.post('/api/v1/platform/shared/textbooks/:id/chapters/:chapterId/generate', r
 
 app.post('/api/v1/platform/shared/textbooks/:id/validate', requireProvisioningPlatformAdmin, async (req: Request, res: Response) => {
   try {
+    const evaluationMode = req.body?.evaluationMode === 'chapter' ? 'chapter' : 'whole_textbook';
+    const targetChapterId = typeof req.body?.targetChapterId === 'string' ? req.body.targetChapterId : undefined;
     const report = await getCentralTextbookService().editorial.validateTextbook(
       requireTrustedTenantContext(req),
-      req.params.id
+      req.params.id,
+      { evaluationMode, targetChapterId }
     );
     res.json({ success: true, data: report, correlationId: req.correlationId, timestamp: new Date().toISOString() });
   } catch (err: unknown) {

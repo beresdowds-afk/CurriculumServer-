@@ -28,9 +28,11 @@ import type {
   CloudBuildScriptExecutionRequest,
   CloudBuildSubmissionResult,
   ShellScriptBaselineManifest,
+  ShellScriptCanonicalClassification,
   ShellScriptControlRecord,
   ShellScriptDatabaseProvider,
   ShellScriptEligibilityDecision,
+  ShellScriptEligibilityOutcome,
   ShellScriptEligibilityRequest,
   ShellScriptExecutionAuditEvidence,
   ShellScriptOperation,
@@ -174,6 +176,80 @@ function normalizeScriptPath(scriptPath: string): string {
 
 function isMutatingOperation(op: ShellScriptOperation): boolean {
   return MUTATING_OPERATIONS.has(op);
+}
+
+export function mapToCanonicalScriptClassification(
+  category: string,
+  scriptPath: string,
+  operation?: ShellScriptOperation
+): ShellScriptCanonicalClassification {
+  const cat = (category || '').toUpperCase();
+  const rel = (scriptPath || '').toLowerCase();
+  if (cat.includes('DESTRUCT') || rel.includes('decommission') || rel.includes('destroy') || rel.includes('delete')) {
+    return 'DESTRUCTIVE';
+  }
+  if (cat.includes('MIGRAT') || rel.includes('migrat') || operation === 'migrate') {
+    return 'MIGRATION';
+  }
+  if (cat.includes('READ_ONLY') || cat.includes('AUDIT') || rel.includes('governance')) {
+    return 'READ_ONLY';
+  }
+  if (cat.includes('VERIFY') || cat.includes('VALIDAT') || rel.includes('verify')) {
+    return 'VALIDATION';
+  }
+  if (cat.includes('PROVISION') || rel.includes('provision') || rel.includes('install')) {
+    return 'PROVISIONING';
+  }
+  if (cat.includes('CONFIG') || rel.includes('config') || rel.includes('bootstrap')) {
+    return 'CONFIGURATION';
+  }
+  return 'MODIFICATION';
+}
+
+export function resolveScriptBoundResourceTypes(scriptPath: string): readonly string[] {
+  const rel = (scriptPath || '').toLowerCase();
+  if (rel.includes('storage')) return ['storage_bucket', 'iam_binding'];
+  if (rel.includes('textbook-db') || rel.includes('postgres') || rel.includes('tenant-db') || rel.includes('migrat')) {
+    return ['postgresql_database', 'postgresql_schema', 'cloud_sql_instance'];
+  }
+  if (rel.includes('sirat') || rel.includes('auth')) return ['cloud_run_service', 'postgresql_database', 'secret_metadata'];
+  if (rel.includes('cf-hr')) return ['postgresql_schema', 'cloud_run_service'];
+  if (rel.includes('governance') || rel.includes('verify')) return ['script_target'];
+  return ['cloud_run_service', 'script_target'];
+}
+
+export function deriveShellScriptEligibilityOutcome(params: {
+  eligible: boolean;
+  code: string;
+  requiresHumanApproval: boolean;
+  approvalVerified: boolean;
+  driftDetected?: boolean;
+}): ShellScriptEligibilityOutcome {
+  if (params.eligible) return 'ELIGIBLE';
+  if (
+    params.driftDetected ||
+    params.code === 'SCRIPT_CONTENT_DRIFT_DETECTED' ||
+    params.code === 'COMMIT_SHA_MISMATCH'
+  ) {
+    return 'REQUIRES_REVALIDATION';
+  }
+  if (
+    params.code === 'APPROVAL_ENFORCEMENT_FAILED' ||
+    params.code === 'TENANT_DB_MUTATING_APPROVAL_REQUIRED' ||
+    (params.requiresHumanApproval && !params.approvalVerified)
+  ) {
+    return 'REQUIRES_APPROVAL';
+  }
+  if (
+    params.code === 'INVALID_OR_BATCH_SCRIPT_PATH' ||
+    params.code === 'SCRIPT_PATH_TRAVERSAL_BLOCKED' ||
+    params.code === 'SCRIPT_UNCLASSIFIED_BLOCKED' ||
+    params.code === 'SCRIPT_COMPOSITE_BATCH_PROHIBITED' ||
+    params.code === 'UNAUTHORIZED_EXECUTION_IDENTITY'
+  ) {
+    return 'REJECTED';
+  }
+  return 'INELIGIBLE';
 }
 
 function isEnvironmentAllowed(allowedEnv: string, target: ShellScriptTargetEnvironment): boolean {
@@ -472,13 +548,33 @@ export class ShellScriptGovernanceService {
       adoptBeforeCreateVerified: boolean;
       databaseProviderCompliant: boolean;
       cfipreReadinessVerified: boolean;
+      commitVerified?: boolean;
     }): Promise<{
       decision: ShellScriptEligibilityDecision;
       evidence: ShellScriptExecutionAuditEvidence;
     }> => {
+      const canonicalClassification = mapToCanonicalScriptClassification(
+        params.category,
+        scriptPath,
+        request.operation
+      );
+      const boundResourceTypes = resolveScriptBoundResourceTypes(scriptPath);
+      const commitVerified = params.commitVerified ?? true;
+      const eligibilityOutcome = deriveShellScriptEligibilityOutcome({
+        eligible: params.eligible,
+        code: params.code,
+        requiresHumanApproval: params.requiresHumanApproval,
+        approvalVerified: params.approvalVerified,
+        driftDetected: params.code === 'SCRIPT_CONTENT_DRIFT_DETECTED'
+      });
+
       const decision: ShellScriptEligibilityDecision = {
         decisionId,
         eligible: params.eligible,
+        eligibilityOutcome,
+        canonicalClassification,
+        boundResourceTypes,
+        commitVerified,
         code: params.code,
         reasons: [...reasons],
         scriptPath,
@@ -634,8 +730,36 @@ export class ShellScriptGovernanceService {
         approvalVerified: false,
         adoptBeforeCreateVerified: false,
         databaseProviderCompliant: false,
-        cfipreReadinessVerified: false
+        cfipreReadinessVerified: false,
+        commitVerified: false
       });
+    }
+
+    // 4b. Repository commit verification when expectedCommitSha is supplied
+    let commitVerified = true;
+    if (request.expectedCommitSha?.trim()) {
+      const actualCommit = (request.commitSha ?? '').trim();
+      if (!actualCommit || actualCommit !== request.expectedCommitSha.trim()) {
+        commitVerified = false;
+        reasons.push(
+          `Repository commit SHA mismatch: expected '${request.expectedCommitSha.trim()}', observed '${actualCommit || 'UNSPECIFIED'}'. Revalidation required.`
+        );
+        return finalize({
+          eligible: false,
+          code: 'COMMIT_SHA_MISMATCH',
+          liveSha256,
+          baselineSha256,
+          category: record.category,
+          risk: record.risk,
+          autoExecPolicy: record.autoExecPolicy,
+          requiresHumanApproval: true,
+          approvalVerified: false,
+          adoptBeforeCreateVerified: false,
+          databaseProviderCompliant: false,
+          cfipreReadinessVerified: false,
+          commitVerified: false
+        });
+      }
     }
 
     // 5. Unresolved overlap conflict block (e.g. deploy-central-curriculum-textbook-databases.sh)
@@ -837,6 +961,26 @@ export class ShellScriptGovernanceService {
               `databaseProvider '${databaseProvider}' does not match approved provider '${approvalRecord.allowedDatabaseProvider}'`
             );
           }
+          if (
+            approvalRecord.approvedTargetScope &&
+            approvalRecord.approvedTargetScope.trim() !== (request.targetResourceScope || '').trim()
+          ) {
+            approvalFailures.push(
+              `targetResourceScope '${request.targetResourceScope}' does not match approved scope '${approvalRecord.approvedTargetScope}'`
+            );
+          }
+          const approverNorm = approvalRecord.approvedBy.trim().toLowerCase();
+          const requesterNorm = (request.requestedBy || '').trim().toLowerCase();
+          if (approverNorm && requesterNorm && approverNorm === requesterNorm) {
+            approvalFailures.push(
+              `separation-of-duties violation: requester '${request.requestedBy}' cannot self-approve execution`
+            );
+          }
+          if (/(?:^|[-_.@])(?:gemini|ai|llm|csiime|assistant|auto[-_]?approv)/i.test(approverNorm)) {
+            approvalFailures.push(
+              `unauthorized approving principal '${approvalRecord.approvedBy}': AI/automated self-approval is prohibited`
+            );
+          }
           if (requiresAdopt && !approvalRecord.adoptBeforeCreateVerified) {
             approvalFailures.push('approval record does not attest adoptBeforeCreateVerified=true');
           }
@@ -873,7 +1017,8 @@ export class ShellScriptGovernanceService {
       approvalVerified,
       adoptBeforeCreateVerified,
       databaseProviderCompliant,
-      cfipreReadinessVerified
+      cfipreReadinessVerified,
+      commitVerified
     });
   }
 
@@ -938,6 +1083,15 @@ export class ShellScriptGovernanceService {
     };
 
     const submission = await this.dispatcher.submit(cbRequest);
+
+    // Enforce single-use replay protection for mutating reviewed approvals upon accepted submission
+    if (submission.accepted && isMutatingOperation(request.operation) && request.approvalRef?.trim()) {
+      const ref = request.approvalRef.trim();
+      const existingApproval = this.approvals.get(ref);
+      if (existingApproval && existingApproval.status === 'ACTIVE') {
+        this.approvals.set(ref, { ...existingApproval, status: 'CONSUMED' });
+      }
+    }
 
     const evidence = await this.recordEvidence(
       {

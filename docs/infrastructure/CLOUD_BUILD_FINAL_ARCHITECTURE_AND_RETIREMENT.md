@@ -42,10 +42,10 @@ The completed migration separates responsibilities cleanly across independent co
 
 ### Preserved CS-IIME Security Controls
 1. **Minimal Execution Inputs:** Triggers accept only `_DISPATCH_ID`, `_EXECUTION_ID`, `_CONTRACT_ID`, and `_TARGET_ENVIRONMENT` (plus `_PIAM_APPROVAL_ID` and `_DESTRUCTIVE_CONFIRMATION_TOKEN` in Tier C). Authoritative contract payloads are fetched directly from the CS-IIME API and verified via SHA-256 before execution.
-2. **Worker & Adapter Compatibility (`scripts/csiime-worker/governed-worker.mjs`, `server/csiime/githubActionsAdapter.ts`, `server/csiime/routes.ts`):**
-   - Added `EXECUTION_PLATFORM=cloud_build` mode while maintaining 100% backward compatibility with legacy GitHub Actions during the soak period.
-   - `POST /api/csiime/github/runs/:dispatchId/claim` accepts `executionPlatform: 'cloud_build'` with canonical Cloud Build config paths (`deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml` or `deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml`), enforces atomic single-use claim tokens, and rejects replays with HTTP `409`.
-   - Typed `execFileSync` provider adapters (`shell: false`), live provider readback verification, and HMAC-SHA256 evidence reconciliation (`POST /api/csiime/github/runs/:dispatchId/reconcile`) remain completely intact.
+2. **Authoritative Cloud Build Worker & Adapter (`scripts/csiime-worker/governed-worker.mjs`, `server/csiime/cloudBuildExecutionAdapter.ts`, `server/csiime/routes.ts`):**
+   - `server/csiime/githubActionsAdapter.ts` has been permanently deleted and replaced by `server/csiime/cloudBuildExecutionAdapter.ts` (`CloudBuildExecutionAdapter`, `GoogleCloudBuildApiClient`, `providerId: 'cloud_build'`).
+   - All legacy `/api/v1/csiime/github/*` routes return fail-closed HTTP `410 Gone` (`code: 'GITHUB_ACTIONS_EXECUTION_RETIRED'`); `POST /api/v1/csiime/cloud-build/runs/:dispatchId/claim` and `POST /api/v1/csiime/cloud-build/runs/:dispatchId/reconcile` are the sole authoritative worker endpoints, enforcing `executionPlatform: 'GOOGLE_CLOUD_BUILD'`, canonical Cloud Build config paths, atomic single-use claim tokens (`409` on replay), and HMAC-SHA256 evidence reconciliation.
+   - `scripts/csiime-worker/governed-worker.mjs` permanently rejects `EXECUTION_PLATFORM=github_actions` (`GITHUB_ACTIONS_EXECUTION_RETIRED`), while preserving typed `execFileSync` provider adapters (`shell: false`) and live provider readback verification.
 3. **Deterministic Runtime Handoff:** Step 2 (`node:22-bookworm-slim`) verifies the contract and copies the pinned `node` binary into a shared Cloud Build volume (`node-runtime` mounted at `/opt/node`), giving Step 3 (`gcr.io/google.com/cloudsdktool/cloud-sdk`) both `gcloud` and Node.js 22 with zero external downloads or unpinned container installs.
 4. **Tier B vs Tier C Isolation:** `governed-worker.mjs` and `scripts/cloudbuild/privilegedExecutionHelpers.ts` reject `destructive_resource_decommission` in Tier B and reject non-destructive contracts in Tier C. Both pipelines fail closed by default (`_EXECUTE_LIVE: 'false'`).
 5. **Secret Management:** `CSIIME_WORKER_AUTH_SECRET` is injected exclusively from Google Secret Manager (`projects/curious-subject-477114-e4/secrets/csiime-worker-auth-secret/versions/latest`) via `availableSecrets` and is never echoed to logs or audit JSON artifacts.
@@ -132,24 +132,24 @@ All of the following operations are explicitly enforced by `MANDATORY_HUMAN_APPR
 
 ## 7. Complete 8-Workflow GitHub Actions Retirement Matrix
 
-All 8 legacy workflows currently remain on disk as temporary rollback references until live Cloud Build triggers pass operator-verified soak testing and explicit human deletion approval is granted.
+All 8 legacy `.github/workflows/*.yml` files and `server/csiime/githubActionsAdapter.ts` have been **permanently retired and deleted from the repository** (`0` GitHub Actions workflows remain; anti-reintroduction enforced by `scripts/governance/verify-cicd-authority.ts`). Live GitHub repository settings/secrets/environments and GCP WIF pool (`github-actions-pool`) decommission remain operator actions tracked in `docs/security/GITHUB_ACTIONS_WIF_RETIREMENT_RECONCILIATION.md`.
 
-| # | Legacy GitHub Workflow | Authoritative Cloud Build Replacement Config | Cloud Build Trigger(s) | Reused SA | Tier | GitHub Secrets / Vars / Envs / WIF to Retire Post-Soak |
+| # | Legacy GitHub Workflow | Authoritative Cloud Build Replacement Config | Cloud Build Trigger(s) | Reused SA | Tier | GitHub Secrets / Vars / Envs / WIF Pending Live Cleanup |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `.github/workflows/ci.yml` | `deploy/cloud-build/validation.cloudbuild.yaml` | `curriculum-pr-validation`, `curriculum-main-validation` | `scme-build-validator` | Tier A | None |
-| 2 | `.github/workflows/deploy-curriculum-server.yml` | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml` | `curriculum-server-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
-| 3 | `.github/workflows/deploy-curriculum-flow.yml` | `deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml` | `curriculum-flow-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
-| 4 | `.github/workflows/deploy-unified-backend.yml` | `deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml` | `unified-backend-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
-| 5 | `.github/workflows/deploy-curriculum-scme.yml` | `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` | `curriculum-scme-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
-| 6 | `.github/workflows/csiime-governed-execution.yml` | `deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml` & `deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml` | `curriculum-csiime-governed-execution`, `curriculum-csiime-destructive-decommission` | `curriculum-ci-deployer` | Tier B / Tier C | Secret: `CSIIME_WORKER_AUTH_SECRET`; Var: `CSIIME_API_BASE_URL`; Envs: `csiime-privileged-staging`, `csiime-privileged-production`; WIF binding |
-| 7 | `.github/workflows/piam-human-in-the-loop.yml` | `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` | `curriculum-piam-governance-coordination` | `scme-build-validator` | Tier B (Read-Only Governance) | Envs: `piam-review`, `provisioning-staging`, `provisioning-production` |
-| 8 | `.github/workflows/provision-postgresql-databases.yml` | `deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml` | `curriculum-provision-postgresql-databases` | `curriculum-ci-deployer` | Tier B | Secrets: `MIGRATION_DATABASE_URL`, `CONTROL_PLANE_SECRET`, `RUNTIME_DB_PASSWORD`, `RUNTIME_DATABASE_URL`; Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `provisioning-production`; WIF binding |
+| 1 | `.github/workflows/ci.yml` *(DELETED)* | `deploy/cloud-build/validation.cloudbuild.yaml` | `curriculum-pr-validation`, `curriculum-main-validation` | `scme-build-validator` | Tier A | Update branch protection required check to Cloud Build |
+| 2 | `.github/workflows/deploy-curriculum-server.yml` *(DELETED)* | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml` | `curriculum-server-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
+| 3 | `.github/workflows/deploy-curriculum-flow.yml` *(DELETED)* | `deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml` | `curriculum-flow-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
+| 4 | `.github/workflows/deploy-unified-backend.yml` *(DELETED)* | `deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml` | `unified-backend-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
+| 5 | `.github/workflows/deploy-curriculum-scme.yml` *(DELETED)* | `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` | `curriculum-scme-deploy` | `curriculum-ci-deployer` | Tier A (App Deploy) | Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `production`; WIF binding |
+| 6 | `.github/workflows/csiime-governed-execution.yml` *(DELETED)* | `deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml` & `deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml` | `curriculum-csiime-governed-execution`, `curriculum-csiime-destructive-decommission` | `curriculum-ci-deployer` | Tier B / Tier C | Secret: `CSIIME_WORKER_AUTH_SECRET`; Var: `CSIIME_API_BASE_URL`; Envs: `csiime-privileged-staging`, `csiime-privileged-production`; WIF binding |
+| 7 | `.github/workflows/piam-human-in-the-loop.yml` *(DELETED)* | `deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml` | `curriculum-piam-governance-coordination` | `scme-build-validator` | Tier B (Read-Only Governance) | Envs: `piam-review`, `provisioning-staging`, `provisioning-production` |
+| 8 | `.github/workflows/provision-postgresql-databases.yml` *(DELETED)* | `deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml` | `curriculum-provision-postgresql-databases` | `curriculum-ci-deployer` | Tier B | Secrets: `MIGRATION_DATABASE_URL`, `CONTROL_PLANE_SECRET`, `RUNTIME_DB_PASSWORD`, `RUNTIME_DATABASE_URL`; Var: `ENABLE_GCP_DEPLOYMENTS`; Env: `provisioning-production`; WIF binding |
 
 ---
 
-## 8. Remaining GitHub Configuration Cleanup Plan (Phased Operator Execution)
+## 8. Remaining Live GCP & GitHub Configuration Cleanup Plan (Operator Execution)
 
-**Do NOT delete workflows, secrets, or WIF bindings until Phase 1 succeeds in live GCP.**
+Repository-side workflow deletion, legacy adapter removal, and anti-reintroduction gates are **COMPLETE**. Execute the remaining live GCP/GitHub cleanup steps in order after explicit human approval:
 
 ### Phase 1 — Register Privileged Cloud Build Triggers & Execute Live Dry-Run Soak
 1. Ensure Secret Manager secret `csiime-worker-auth-secret` exists and grant `roles/secretmanager.secretAccessor` exclusively on the required secrets to `curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com` (never project-wide).
@@ -216,7 +216,7 @@ All 8 legacy workflows currently remain on disk as temporary rollback references
 
 ## 10. Rollback Procedures
 
-1. **During Phase 1–2 (Before Workflow Deletion / WIF Revocation):**
+1. **Pausing a Faulty Cloud Build Trigger (No GitHub Actions Rollback):**
    - Pause the affected Cloud Build trigger(s) in `europe-west1`:
      ```bash
      gcloud builds triggers update manual <TRIGGER_NAME> \
@@ -224,7 +224,7 @@ All 8 legacy workflows currently remain on disk as temporary rollback references
        --region=europe-west1 \
        --disabled
      ```
-   - Re-enable the corresponding legacy GitHub Actions workflow under `.github/workflows/` (which remains intact and backward-compatible because `governed-worker.mjs`, `githubActionsAdapter.ts`, and `scripts/piam-governance/cli.mjs` preserve legacy GitHub Actions execution paths).
+   - Never re-enable or recreate legacy GitHub Actions workflows. All rollback, hotfix, and recovery actions execute strictly through Google Cloud Build, Cloud Run revision traffic splitting, or governed CS-IIME remediation contracts.
 2. **Failed CS-IIME Contract Execution:**
    - Never force-retry a claimed dispatch; CS-IIME atomic claim prevents duplicate replay (`HTTP 409`). Inspect the HMAC-signed evidence ledger and issue a new immutable rollback/remediation contract through CS-IIME + independent PIAM.
 3. **Failed PostgreSQL Migration / Provisioning:**

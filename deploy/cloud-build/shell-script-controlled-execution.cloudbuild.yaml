@@ -18,6 +18,14 @@
 substitutions:
   _PROJECT_ID: curious-subject-477114-e4
   _REGION: europe-west1
+  _REPOSITORY: beresdowds-afk/CurriculumServer-
+  _EXPECTED_COMMIT_SHA: UNSET
+  _EXECUTION_ID: UNSET
+  _PIAM_AUTHORIZATION_ID: UNSET
+  _EXECUTION_CONTRACT_SHA256: UNSET
+  _INFRASTRUCTURE_PLAN_SHA256: UNSET
+  _CAPABILITY_ID: UNSET
+  _EXECUTION_MODE: VALIDATION
   _SCRIPT_PATH: UNSET
   _SCRIPT_SHA256: UNSET
   _OPERATION: dry_run
@@ -47,6 +55,14 @@ steps:
         const path = require('node:path');
 
         const workspace = '/workspace';
+        const repository = '${_REPOSITORY}'.trim();
+        const expectedCommitSha = '${_EXPECTED_COMMIT_SHA}'.trim();
+        const executionId = '${_EXECUTION_ID}'.trim();
+        const piamAuthorizationId = '${_PIAM_AUTHORIZATION_ID}'.trim();
+        const executionContractSha256 = '${_EXECUTION_CONTRACT_SHA256}'.trim().toLowerCase();
+        const infrastructurePlanSha256 = '${_INFRASTRUCTURE_PLAN_SHA256}'.trim().toLowerCase();
+        const capabilityId = '${_CAPABILITY_ID}'.trim();
+        const executionMode = '${_EXECUTION_MODE}'.trim().toUpperCase();
         const scriptPath = '${_SCRIPT_PATH}'.trim();
         const expectedSha = '${_SCRIPT_SHA256}'.trim().toLowerCase();
         const operation = '${_OPERATION}'.trim();
@@ -65,6 +81,11 @@ steps:
             severity: 'ERROR',
             timestamp: new Date().toISOString(),
             code,
+            executionId,
+            piamAuthorizationId,
+            executionContractSha256,
+            executionMode,
+            repository,
             scriptPath,
             expectedSha,
             operation,
@@ -79,6 +100,27 @@ steps:
             reason: message
           }));
           process.exit(1);
+        }
+
+        // 0. Section 10 Repository, Mode, Commit & Execution Contract Safeguards
+        if (repository !== 'beresdowds-afk/CurriculumServer-') {
+          fail('INVALID_REPOSITORY', `Repository '${repository}' does not match authoritative repository 'beresdowds-afk/CurriculumServer-'.`);
+        }
+        if (!['VALIDATION', 'LIVE_EXECUTION'].includes(executionMode)) {
+          fail('INVALID_EXECUTION_MODE', `Execution mode '${executionMode}' is not permitted in Cloud Build (SIMULATION must never submit builds).`);
+        }
+        if (executionMode === 'VALIDATION' && executeLive) {
+          fail('VALIDATION_MODE_LIVE_EXECUTION_FORBIDDEN', '_EXECUTE_LIVE=true is forbidden when _EXECUTION_MODE=VALIDATION.');
+        }
+        const liveCommit = '${COMMIT_SHA}'.trim();
+        if (expectedCommitSha && expectedCommitSha !== 'UNSET' && expectedCommitSha !== 'UNSPECIFIED_COMMIT' && liveCommit && liveCommit !== expectedCommitSha) {
+          fail('COMMIT_SHA_MISMATCH', `Live commit '${liveCommit}' does not match expected commit '${expectedCommitSha}'.`);
+        }
+        if (executionContractSha256 && executionContractSha256 !== 'unset' && !/^[a-f0-9]{64}$/.test(executionContractSha256)) {
+          fail('INVALID_EXECUTION_CONTRACT_SHA256', '_EXECUTION_CONTRACT_SHA256 must be a valid 64-char SHA-256 hex digest when supplied.');
+        }
+        if (infrastructurePlanSha256 && infrastructurePlanSha256 !== 'unset' && !/^[a-f0-9]{64}$/.test(infrastructurePlanSha256)) {
+          fail('INVALID_INFRASTRUCTURE_PLAN_SHA256', '_INFRASTRUCTURE_PLAN_SHA256 must be a valid 64-char SHA-256 hex digest when supplied.');
         }
 
         // 1. Fail-closed UNSET checks and single-script path hygiene
@@ -136,11 +178,20 @@ steps:
           fail('UNAUTHORIZED_EXECUTION_IDENTITY', `Execution identity '${execIdentity}' does not match policy identity '${record.executionIdentity}'.`);
         }
 
-        // 5. Mutating operations, DB provider, adopt-before-create, and approval enforcement
+        // 5. Mutating operations, DB provider, adopt-before-create, PIAM & approval enforcement
         const mutating = ['apply', 'migrate', 'seed'].includes(operation);
         if (mutating) {
-          if (!executeLive) {
-            fail('LIVE_EXECUTION_NOT_ENABLED', 'Mutating operation requires explicit _EXECUTE_LIVE=true after CS-IIME + human approval.');
+          if (!executeLive || executionMode !== 'LIVE_EXECUTION') {
+            fail('LIVE_EXECUTION_NOT_ENABLED', 'Mutating operation requires explicit _EXECUTE_LIVE=true and _EXECUTION_MODE=LIVE_EXECUTION after CS-IIME + human approval.');
+          }
+          if (!executionId || executionId === 'UNSET') {
+            fail('MISSING_EXECUTION_ID', 'Mutating LIVE_EXECUTION requires a CS-IIME _EXECUTION_ID.');
+          }
+          if (!piamAuthorizationId || piamAuthorizationId === 'UNSET') {
+            fail('MISSING_PIAM_AUTHORIZATION', 'Mutating LIVE_EXECUTION requires an authoritative _PIAM_AUTHORIZATION_ID.');
+          }
+          if (!/^[a-f0-9]{64}$/.test(executionContractSha256)) {
+            fail('MISSING_EXECUTION_CONTRACT_SHA256', 'Mutating LIVE_EXECUTION requires a valid 64-char _EXECUTION_CONTRACT_SHA256.');
           }
           if (!approvalRef || approvalRef === 'UNSET' || approvalRef === 'READ_ONLY_OR_DRY_RUN_NO_APPLY_APPROVAL') {
             fail('APPROVAL_REQUIRED', `Mutating operation '${operation}' on '${scriptPath}' requires a reviewed human/CS-IIME _APPROVAL_REF.`);
@@ -156,6 +207,13 @@ steps:
         }
 
         fs.writeFileSync('/workspace/.governed-script-meta.json', JSON.stringify({
+          executionId,
+          piamAuthorizationId,
+          executionContractSha256,
+          infrastructurePlanSha256,
+          capabilityId,
+          executionMode,
+          repository,
           scriptPath,
           liveSha,
           category: record.category,
@@ -171,7 +229,7 @@ steps:
           executeLive
         }), 'utf8');
 
-        console.log(`CS-IIME + Cloud Build single-script gate verified: ${scriptPath} (${liveSha.slice(0, 12)}) op=${operation} env=${targetEnv}`);
+        console.log(`CS-IIME + Cloud Build single-script gate verified: ${scriptPath} (${liveSha.slice(0, 12)}) op=${operation} mode=${executionMode} env=${targetEnv}`);
 
   - id: verify-repository-governance-baseline
     name: gcr.io/cloud-builders/gcloud
@@ -262,6 +320,8 @@ steps:
           databaseProvider: meta.dbProvider,
           adoptBeforeCreateVerified: meta.adoptVerified,
           csiimeDecisionId: meta.decisionId,
+          infrastructurePlanSha256: meta.infrastructurePlanSha256 || 'UNSET',
+          capabilityId: meta.capabilityId || 'UNSET',
           outcome,
           verificationStatus,
           exitCode: Number(exitCode || 0)

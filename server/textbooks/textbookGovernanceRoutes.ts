@@ -560,5 +560,29 @@ export function createTextbookGovernanceRouter(deps: {
     }
   });
 
+  // 16. Operational Observability Summary (Queue Health, Latency, Tokens, Cost, QA & Publishing Metrics)
+  router.get('/observability', async (req: Request, res: Response) => {
+    const actor = getSuperAdminPrincipal(req, res);
+    if (!actor) return;
+    try {
+      const summary = await deps.getTextbookService().getOperationalSummary(actor);
+      res.json({
+        success: true,
+        data: summary,
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      const mapped = mapGovernanceError(err);
+      res.status(mapped.status).json({
+        success: false,
+        error: mapped.message,
+        code: mapped.code,
+        correlationId: req.correlationId,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
   return router;
 }

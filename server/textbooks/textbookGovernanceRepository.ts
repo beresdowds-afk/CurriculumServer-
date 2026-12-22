@@ -1308,13 +1308,16 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
     resolvedContextId?: string | null
   ): Promise<IndependentTextbookQaReport> {
     const actorName = this.assertSuperAdmin(actor);
+    const evaluationMode = report.evaluationMode || 'whole_textbook';
+    const targetChapterId = evaluationMode === 'chapter' ? (report.targetChapterId || null) : null;
+
     return withControlPlaneTransaction(this.pool, actor, async client => {
       const inserted = await client.query(
         `INSERT INTO central_textbooks.textbook_validation_reports
            (textbook_id, curriculum_version_id, overall_passed, readiness_score, findings, summary, validated_by,
             resolved_context_id, qa_decision, weighted_score, dimension_scores, critical_failures,
-            curriculum_coverage, requires_human_approval)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13::jsonb, true)
+            curriculum_coverage, requires_human_approval, evaluation_mode, target_chapter_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13::jsonb, true, $14, $15)
          RETURNING *`,
         [
           report.textbookId,
@@ -1325,6 +1328,8 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
           JSON.stringify({
             qaDecision: report.qaDecision,
             weightedScore: report.weightedScore,
+            evaluationMode,
+            targetChapterId,
             policyResolutionChecksum: report.policyResolutionChecksum,
             criticalFailureCount: report.criticalFailures.length,
             requiresHumanApproval: true
@@ -1335,18 +1340,32 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
           report.weightedScore,
           JSON.stringify(report.dimensionScores || []),
           JSON.stringify(report.criticalFailures || []),
-          JSON.stringify(report.curriculumCoverage || {})
+          JSON.stringify(report.curriculumCoverage || {}),
+          evaluationMode,
+          targetChapterId
         ]
       );
-      await client.query(
-        `UPDATE production.central_textbooks
-         SET validation_passed = $2,
-             latest_qa_decision = $3,
-             latest_qa_score = $4,
-             updated_at = now()
-         WHERE id = $1`,
-        [report.textbookId, report.overallPassed, report.qaDecision, report.weightedScore]
-      );
+      if (evaluationMode === 'whole_textbook') {
+        await client.query(
+          `UPDATE production.central_textbooks
+           SET validation_passed = $2,
+               latest_qa_decision = $3,
+               latest_qa_score = $4,
+               updated_at = now()
+           WHERE id = $1`,
+          [report.textbookId, report.overallPassed, report.qaDecision, report.weightedScore]
+        );
+      } else {
+        // Chapter-level QA updates latest score/decision only if textbook has not yet passed whole-textbook validation
+        await client.query(
+          `UPDATE production.central_textbooks
+           SET latest_qa_decision = COALESCE(latest_qa_decision, $2),
+               latest_qa_score = COALESCE(latest_qa_score, $3),
+               updated_at = now()
+           WHERE id = $1`,
+          [report.textbookId, report.qaDecision, report.weightedScore]
+        );
+      }
       await client.query(
         `INSERT INTO central_textbooks.textbook_governance_audit_logs
            (event_type, entity_type, entity_id, actor, actor_role, summary, payload)
@@ -1355,9 +1374,11 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
           report.textbookId,
           actorName,
           actor.role,
-          `Independent QA scored ${report.weightedScore}/100 (${report.qaDecision}, criticalFailures=${report.criticalFailures.length})`,
+          `Independent QA [${evaluationMode}] scored ${report.weightedScore}/100 (${report.qaDecision}, criticalFailures=${report.criticalFailures.length})`,
           JSON.stringify({
             reportId: inserted.rows[0].id,
+            evaluationMode,
+            targetChapterId,
             weightedScore: report.weightedScore,
             qaDecision: report.qaDecision,
             overallPassed: report.overallPassed
@@ -1366,6 +1387,8 @@ export class TextbookGovernanceRepository implements TextbookGovernanceRepositor
       );
       return {
         ...report,
+        evaluationMode,
+        targetChapterId,
         id: inserted.rows[0].id,
         validatedBy: inserted.rows[0].validated_by,
         validatedAt: toIso(inserted.rows[0].validated_at)

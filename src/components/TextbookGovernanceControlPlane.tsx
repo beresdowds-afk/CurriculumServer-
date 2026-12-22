@@ -145,7 +145,17 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     status: string;
     progressPercent: number;
     lastError?: string | null;
+    failureClass?: string | null;
     currentStep?: string | null;
+    textbookId?: string | null;
+    attemptCount?: number;
+    maxAttempts?: number;
+    checkpointData?: {
+      totalChapters?: number;
+      completedChapterIds?: string[];
+      failedChapters?: Array<{ chapterId: string; chapterNumber: number; title: string; error: string }>;
+      [k: string]: unknown;
+    };
     [k: string]: unknown;
   }
   interface TextbookQaOutputDto {
@@ -162,6 +172,7 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
   const [textbooks, setTextbooks] = useState<GovernedTextbookDto[]>([]);
   const [jobs, setJobs] = useState<TextbookJobDto[]>([]);
   const [auditLogs, setAuditLogs] = useState<GovernanceAuditEntry[]>([]);
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
 
   // Matrix Filters
   const [matrixSearch, setMatrixSearch] = useState('');
@@ -231,6 +242,46 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Live backend polling for active durable textbook generation jobs (never fabricates completion)
+  useEffect(() => {
+    const hasActiveJob =
+      Boolean(trackedJobId) ||
+      jobs.some(j => j.status === 'queued' || j.status === 'running' || j.status === 'paused_for_recovery');
+    if (!hasActiveJob) return;
+
+    const timer = setInterval(async () => {
+      try {
+        if (trackedJobId) {
+          const latest = (await textbookGovernanceApiClient.getGenerationJob(trackedJobId)) as TextbookJobDto;
+          setJobs(prev => {
+            const exists = prev.some(j => j.id === latest.id);
+            return exists ? prev.map(j => (j.id === latest.id ? latest : j)) : [latest, ...prev];
+          });
+          if (['completed', 'failed', 'dead_lettered', 'cancelled'].includes(latest.status)) {
+            setTrackedJobId(null);
+            if (latest.status === 'completed') {
+              setNotice(
+                `Generation job ${latest.id.slice(0, 8)} completed (${latest.currentStep || 'draft ready for editorial review'}).`
+              );
+            } else if (latest.status === 'cancelled') {
+              setNotice(`Generation job ${latest.id.slice(0, 8)} was cancelled cleanly.`);
+            } else {
+              setError(`Generation job ${latest.id.slice(0, 8)} ${latest.status}: ${latest.lastError || 'Check job checkpoint for chapter recovery.'}`);
+            }
+            await loadAll();
+          }
+        } else {
+          const refreshedJobs = (await textbookGovernanceApiClient.listJobs()) as TextbookJobDto[];
+          setJobs(refreshedJobs || []);
+        }
+      } catch {
+        // Transient poll error; keep polling on next tick
+      }
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [trackedJobId, jobs, loadAll]);
 
   const loadPolicyHistory = useCallback(async (policyId: string) => {
     try {
@@ -457,16 +508,52 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
     setError(null);
     setNotice(null);
     try {
-      const res = await textbookGovernanceApiClient.generateFullTextbook({
+      const enqueued = await textbookGovernanceApiClient.enqueueFullTextbookGeneration({
         subjectIdOrCode: row.subjectId,
         classGrade: row.classGradeName,
-        curriculumVersionId: row.curriculumVersionId
+        curriculumVersionId: row.curriculumVersionId,
+        idempotencyKey: `gen-${row.subjectId}-${row.classGradeId}-${row.curriculumVersionId}-${Date.now()}`
       });
-      setNotice(`Initiated policy-governed textbook generation (${res?.textbook?.id || 'draft created'}).`);
+      setTrackedJobId(enqueued.job.id);
+      setNotice(
+        enqueued.deduplicated
+          ? `Tracking existing active generation job ${enqueued.job.id.slice(0, 8)} (${enqueued.job.status}, ${enqueued.job.progressPercent}%).`
+          : `Queued durable textbook generation job ${enqueued.job.id.slice(0, 8)} (status: ${enqueued.job.status}). Live progress will update from PostgreSQL.`
+      );
       await loadAll();
-      setSection('qa_publication');
+      setSection('jobs');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Full textbook generation failed.');
+      setError(err instanceof Error ? err.message : 'Full textbook generation enqueue failed.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSubmitForReview = async (textbookId: string) => {
+    setBusyAction(`review_${textbookId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      await textbookGovernanceApiClient.submitTextbookForReview(textbookId, approvalNotes || 'Submitted for central editorial review');
+      setNotice(`Textbook ${textbookId} submitted for editorial review.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Submit for review failed.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelJob = async (jobId: string) => {
+    setBusyAction(`cancel_${jobId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      await textbookGovernanceApiClient.cancelGenerationJob(jobId, 'Cancelled from Super Admin Control Plane');
+      setNotice(`Cancellation requested for job ${jobId.slice(0, 8)}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Job cancellation failed.');
     } finally {
       setBusyAction(null);
     }
@@ -1368,6 +1455,16 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                         >
                           Run QA
                         </button>
+                        {!tb.isTestGeneration && tb.publicationStatus === 'draft' && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleSubmitForReview(tb.id)}
+                            className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
+                          >
+                            Submit Review
+                          </button>
+                        )}
                         {!tb.isTestGeneration && tb.editorialApprovalStatus !== 'approved' && (
                           <button
                             type="button"
@@ -1524,42 +1621,74 @@ export const TextbookGovernanceControlPlane: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {jobs.map(j => (
-                  <tr key={j.id}>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
-                      {j.jobType} {j.isTestGeneration ? '[TEST]' : ''}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="text-white">{j.classGradeName}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">{j.geminiModel || 'default'}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="text-slate-200 capitalize">{j.status} ({j.progressPercent}%)</div>
-                      <div className="text-[11px] text-slate-400">{j.lastError || j.currentStep}</div>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {(j.status === 'failed' || j.status === 'paused_for_recovery') && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setBusyAction(`retry_${j.id}`);
-                            try {
-                              await textbookGovernanceApiClient.retryJob(j.id);
-                              await loadAll();
-                            } catch (err) {
-                              setError(err instanceof Error ? err.message : 'Job retry failed.');
-                            } finally {
-                              setBusyAction(null);
-                            }
-                          }}
-                          className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {jobs.map(j => {
+                  const completedCount = Array.isArray(j.checkpointData?.completedChapterIds)
+                    ? j.checkpointData.completedChapterIds.length
+                    : null;
+                  const failedChapters = Array.isArray(j.checkpointData?.failedChapters)
+                    ? j.checkpointData.failedChapters
+                    : [];
+                  const totalCh = typeof j.checkpointData?.totalChapters === 'number'
+                    ? j.checkpointData.totalChapters
+                    : null;
+                  return (
+                    <tr key={j.id}>
+                      <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
+                        <div>{j.jobType} {j.isTestGeneration ? '[TEST]' : ''}</div>
+                        <div className="text-[10px] text-slate-500">{j.id.slice(0, 12)}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-white">{j.classGradeName}</div>
+                        <div className="text-[11px] text-slate-400 font-mono">{j.geminiModel || 'default'}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-slate-200 capitalize">
+                          {j.status} ({j.progressPercent}%)
+                          {j.failureClass ? ` · ${j.failureClass}` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-400">{j.lastError || j.currentStep}</div>
+                        {completedCount !== null && totalCh !== null && (
+                          <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                            Chapters: {completedCount}/{totalCh} completed
+                            {failedChapters.length > 0 ? ` · ${failedChapters.length} failed` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-1.5">
+                        {(j.status === 'queued' || j.status === 'running' || j.status === 'paused_for_recovery') && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleCancelJob(j.id)}
+                            className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        {(j.status === 'failed' || j.status === 'paused_for_recovery' || j.status === 'dead_lettered') && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={async () => {
+                              setBusyAction(`retry_${j.id}`);
+                              try {
+                                await textbookGovernanceApiClient.retryJob(j.id);
+                                await loadAll();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Job retry failed.');
+                              } finally {
+                                setBusyAction(null);
+                              }
+                            }}
+                            className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                          >
+                            Retry / Resume
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

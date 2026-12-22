@@ -69,6 +69,14 @@ triggers:
     substitutions:
       _PROJECT_ID: curious-subject-477114-e4
       _REGION: europe-west1
+      _REPOSITORY: beresdowds-afk/CurriculumServer-
+      _EXPECTED_COMMIT_SHA: UNSET
+      _EXECUTION_ID: UNSET
+      _PIAM_AUTHORIZATION_ID: UNSET
+      _EXECUTION_CONTRACT_SHA256: UNSET
+      _INFRASTRUCTURE_PLAN_SHA256: UNSET
+      _CAPABILITY_ID: UNSET
+      _EXECUTION_MODE: VALIDATION
       _SCRIPT_PATH: UNSET
       _SCRIPT_SHA256: UNSET
       _OPERATION: dry_run

@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import type { CsIimeGitHubExecutionEvidence } from '../../packages/shared-types/src/csiime';
+import type { CsIimeCloudBuildExecutionEvidence } from '../../packages/shared-types/src/csiime';
 import {
   assertPiamApprovalMatchesContract,
   createProductionPiamVerificationAdapter,
@@ -49,12 +49,15 @@ import {
 import { CsIimeExecutionEngine } from './executionEngine';
 import { buildImmutableExecutionContract } from './executionPolicyEngine';
 import {
-  computeGitHubEvidenceHash,
-  computeGitHubEvidenceSignature,
-  CsIimeGitHubError,
-  GitHubActionsExecutionAdapter,
-  type GitHubApiClient
-} from './githubActionsAdapter';
+  CloudBuildExecutionAdapter,
+  computeCloudBuildEvidenceHash,
+  computeCloudBuildEvidenceSignature,
+  CsIimeCloudBuildError,
+  CSIIME_CLOUD_BUILD_CONFIG_FILE,
+  CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE,
+  CSIIME_CLOUD_BUILD_EXECUTION_SA,
+  type CloudBuildApiClient
+} from './cloudBuildExecutionAdapter';
 import { InMemoryCsIimeLedgerStore, sha256Hex } from './ledgerRepository';
 import { CsIimeProviderAdapterRegistry } from './providerAdapters';
 import { createCsIimeRouter } from './routes';
@@ -63,34 +66,43 @@ const PROJECT_ID = 'curious-subject-477114-e4';
 const VALID_DIGEST = `europe-west1-docker.pkg.dev/${PROJECT_ID}/curriculum-apps/curriculum-flow@sha256:${'d'.repeat(64)}`;
 const WORKER_SECRET = 'csiime-test-worker-hmac-secret-0123456789';
 
-function createStubGitHubClient(): GitHubApiClient & {
-  dispatches: Array<{ repository: string; workflowFile: string; ref: string; inputs: Record<string, string> }>;
+function createStubCloudBuildClient(): CloudBuildApiClient & {
+  dispatches: Array<{
+    projectId: string;
+    region: string;
+    triggerName: string;
+    branchName: string;
+    substitutions: Record<string, string>;
+  }>;
 } {
-  const dispatches: Array<{ repository: string; workflowFile: string; ref: string; inputs: Record<string, string> }> = [];
+  const dispatches: Array<{
+    projectId: string;
+    region: string;
+    triggerName: string;
+    branchName: string;
+    substitutions: Record<string, string>;
+  }> = [];
   return {
     dispatches,
-    async getEnvironmentProtection(_repo, envName) {
+    async getTriggerProtection({ projectId, triggerName }) {
+      const isDestructive = triggerName.includes('destructive');
       return {
-        name: envName,
-        protection_rules: [
-          {
-            type: 'required_reviewers',
-            prevent_self_review: true,
-            reviewers: [{ type: 'User', reviewer: { id: 42 } }]
-          }
-        ],
-        deployment_branch_policy: {
-          protected_branches: true,
-          custom_branch_policies: false
-        }
+        name: triggerName,
+        disabled: false,
+        filename: isDestructive ? CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE : CSIIME_CLOUD_BUILD_CONFIG_FILE,
+        serviceAccount: `projects/${projectId}/serviceAccounts/${CSIIME_CLOUD_BUILD_EXECUTION_SA}`,
+        approvalConfig: { approvalRequired: true },
+        github: { owner: 'beresdowds-afk', name: 'CurriculumServer-', push: { branch: '^main$' } }
       };
     },
-    async dispatchWorkflow(input) {
+    async runTrigger(input) {
       dispatches.push(input);
+      const buildId = `cb-run-${dispatches.length}`;
       return {
         accepted: true,
-        githubRunId: `gh-run-${dispatches.length}`,
-        githubRunUrl: `https://github.com/${input.repository}/actions/runs/${dispatches.length}`
+        cloudBuildBuildId: buildId,
+        cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${input.region}/${buildId}?project=${input.projectId}`,
+        operationName: `projects/${input.projectId}/locations/${input.region}/operations/op-${dispatches.length}`
       };
     }
   };
@@ -347,18 +359,18 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
   // 2. Full end-to-end Path B claim, replay, worker CLI & signed evidence reconciliation over Express router
   const ledger = new InMemoryCsIimeLedgerStore();
   const governance = new CsIimeAuthorizationGovernance(ledger, { piamAdapter: createStubPiamAdapter() });
-  const ghClient = createStubGitHubClient();
-  const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance, { apiClient: ghClient });
+  const cbClient = createStubCloudBuildClient();
+  const cloudBuildAdapter = new CloudBuildExecutionAdapter(ledger, governance, { apiClient: cbClient });
   const adapters = new CsIimeProviderAdapterRegistry();
-  adapters.register(githubAdapter);
-  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+  adapters.register(cloudBuildAdapter);
+  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { cloudBuildAdapter });
 
   const auth = await governance.registerProjectAuthorization({
     projectId: PROJECT_ID,
     projectNumber: '797788066041',
     ownershipScope: 'platform',
     approvedOperations: ['discover', 'create', 'update', 'configure', 'migrate', 'deploy', 'verify', 'decommission'],
-    approvedResourceTypes: ['github_workflow_run', 'cloud_run_service'],
+    approvedResourceTypes: ['cloud_build_run', 'cloud_run_service'],
     billingConstraint: 'platform-shared-budget',
     approvedBy: 'super-admin',
     expiresAt: new Date(Date.now() + 86_400_000).toISOString()
@@ -374,11 +386,11 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     steps: [
       {
         stepKey: 'deploy-dedicated-flow',
-        provider: 'github_actions',
+        provider: 'cloud_build',
         resourceType: 'cloud_run_service',
         resourceIdentifier: 'curriculum-flow-p2',
         operation: 'create',
-        adapterOrScriptRef: 'csiime-github-actions-v2',
+        adapterOrScriptRef: 'csiime-cloud-build-v3',
         expectedConfiguration: { image: VALID_DIGEST },
         dependsOn: [],
         rollbackSupported: true,
@@ -421,50 +433,52 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     authorizationId: auth.authorizationId,
     piamApprovalId: 'piam-p2-001'
   });
-  const dispatchId = dispatched.githubRun!.dispatchId;
+  const dispatchId = dispatched.cloudBuildRun!.dispatchId;
 
-  // Claim BEFORE GitHub Environment approval MUST fail closed
+  // Claim BEFORE Cloud Build human approval MUST fail closed
   await assert.rejects(
     () =>
-      engine.claimGovernedGitHubRun({
+      engine.claimGovernedCloudBuildRun({
         dispatchId,
         executionId: dispatched.run.executionId,
         contractId: contract.contractId,
         repository: 'beresdowds-afk/CurriculumServer-',
-        workflowFile: 'csiime-governed-execution.yml',
-        githubRunId: 'gh-run-1',
+        workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+        executionPlatform: 'GOOGLE_CLOUD_BUILD',
+        cloudBuildBuildId: 'cb-run-1',
         githubEnvironment: 'csiime-privileged-production',
         ref: 'refs/heads/main',
         refProtected: true,
-        actor: 'github-actions[bot]'
+        actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
       }),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'DUAL_CONTROL_INCOMPLETE'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'DUAL_CONTROL_INCOMPLETE'
   );
 
-  // Approve GitHub Environment via independent reviewer
-  await githubAdapter.recordGitHubEnvironmentApproval(dispatchId, {
+  // Approve Cloud Build human gate via independent reviewer
+  await cloudBuildAdapter.recordCloudBuildApproval(dispatchId, {
     reviewerIdentity: 'independent-reviewer',
     approved: true,
-    githubRunId: 'gh-run-1',
-    githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/1'
+    cloudBuildBuildId: 'cb-run-1',
+    cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-1?project=${PROJECT_ID}`
   });
 
   // Unprotected branch claim MUST be rejected
   await assert.rejects(
     () =>
-      engine.claimGovernedGitHubRun({
+      engine.claimGovernedCloudBuildRun({
         dispatchId,
         executionId: dispatched.run.executionId,
         contractId: contract.contractId,
         repository: 'beresdowds-afk/CurriculumServer-',
-        workflowFile: 'csiime-governed-execution.yml',
-        githubRunId: 'gh-run-1',
+        workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+        executionPlatform: 'GOOGLE_CLOUD_BUILD',
+        cloudBuildBuildId: 'cb-run-1',
         githubEnvironment: 'csiime-privileged-production',
         ref: 'refs/heads/feature-untrusted',
         refProtected: false,
-        actor: 'github-actions[bot]'
+        actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
       }),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'CLAIM_VALIDATION_FAILED'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'CLAIM_VALIDATION_FAILED'
   );
 
   // Start Express router to test worker token auth, worker CLI retrieve-and-verify, concurrent claim & signed reconciliation
@@ -504,14 +518,17 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
         execFileAsync('node', [workerScript, 'retrieve-and-verify'], {
           env: {
             ...process.env,
+            EXECUTION_PLATFORM: 'cloud_build',
             CSIIME_API_BASE_URL: `http://127.0.0.1:${port}`,
             CSIIME_WORKER_AUTH_SECRET: WORKER_SECRET,
             DISPATCH_ID: dispatchId,
             EXECUTION_ID: dispatched.run.executionId,
             CONTRACT_ID: contract.contractId,
             TARGET_ENVIRONMENT: 'production',
-            GITHUB_REF: 'refs/heads/main',
-            GITHUB_REF_PROTECTED: 'true'
+            CLOUD_BUILD_BRANCH: 'main',
+            CLOUD_BUILD_REF_PROTECTED: 'true',
+            CLOUD_BUILD_EXECUTION_TIER: 'privileged_infrastructure',
+            CSIIME_WORKFLOW_FILE: CSIIME_CLOUD_BUILD_CONFIG_FILE
           },
           encoding: 'utf8'
         }),
@@ -525,6 +542,7 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     const cliRun = await execFileAsync('node', [workerScript, 'retrieve-and-verify'], {
       env: {
         ...process.env,
+        EXECUTION_PLATFORM: 'cloud_build',
         CSIIME_ALLOW_LOCAL_HTTP: 'true',
         CSIIME_API_BASE_URL: `http://127.0.0.1:${port}`,
         CSIIME_WORKER_AUTH_SECRET: WORKER_SECRET,
@@ -532,8 +550,10 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
         EXECUTION_ID: dispatched.run.executionId,
         CONTRACT_ID: contract.contractId,
         TARGET_ENVIRONMENT: 'production',
-        GITHUB_REF: 'refs/heads/main',
-        GITHUB_REF_PROTECTED: 'true'
+        CLOUD_BUILD_BRANCH: 'main',
+        CLOUD_BUILD_REF_PROTECTED: 'true',
+        CLOUD_BUILD_EXECUTION_TIER: 'privileged_infrastructure',
+        CSIIME_WORKFLOW_FILE: CSIIME_CLOUD_BUILD_CONFIG_FILE
       },
       encoding: 'utf8'
     });
@@ -541,24 +561,25 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
 
     // Priority 2: Concurrent claim race -> exactly 1 succeeds, 1 fails with 409 REPLAY_OR_ALREADY_CLAIMED
     const claimPayload = {
+      executionPlatform: 'GOOGLE_CLOUD_BUILD',
       executionId: dispatched.run.executionId,
       contractId: contract.contractId,
       repository: 'beresdowds-afk/CurriculumServer-',
-      workflowFile: '.github/workflows/csiime-governed-execution.yml',
-      githubRunId: 'gh-run-1',
-      githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/1',
+      workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      cloudBuildBuildId: 'cb-run-1',
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-1?project=${PROJECT_ID}`,
       githubEnvironment: 'csiime-privileged-production',
       ref: 'refs/heads/main',
       refProtected: true,
-      actor: 'github-actions[bot]'
+      actor: CSIIME_CLOUD_BUILD_EXECUTION_SA
     };
     const [claimA, claimB] = await Promise.all([
-      fetch(`${baseUrl}/github/runs/${dispatchId}/claim`, {
+      fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
         body: JSON.stringify(claimPayload)
       }),
-      fetch(`${baseUrl}/github/runs/${dispatchId}/claim`, {
+      fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
         body: JSON.stringify(claimPayload)
@@ -568,12 +589,12 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     assert.deepEqual(claimStatuses, [200, 409], 'Concurrent claim must allow exactly one winner');
 
     // Priority 4: Unsigned evidence rejected (403 EVIDENCE_SIGNATURE_INVALID)
-    const emptyBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
+    const emptyBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
       dispatchId,
       contractId: contract.contractId,
       contractHash: contract.contractHash,
-      githubRunId: 'gh-run-1',
-      githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/1',
+      githubRunId: 'cb-run-1',
+      githubRunUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-1?project=${PROJECT_ID}`,
       commitSha: '1'.repeat(40),
       githubEnvironment: 'csiime-privileged-production',
       environmentApproved: true,
@@ -586,11 +607,11 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
       outcome: 'succeeded',
       completedAt: new Date().toISOString()
     };
-    const unsignedEv: CsIimeGitHubExecutionEvidence = {
+    const unsignedEv: CsIimeCloudBuildExecutionEvidence = {
       ...emptyBase,
-      evidenceHash: computeGitHubEvidenceHash(emptyBase)
+      evidenceHash: computeCloudBuildEvidenceHash(emptyBase)
     };
-    const unsignedRes = await fetch(`${baseUrl}/github/runs/${dispatchId}/reconcile`, {
+    const unsignedRes = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/reconcile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
       body: JSON.stringify({ evidence: unsignedEv })
@@ -598,11 +619,11 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     assert.equal(unsignedRes.status, 403);
 
     // Priority 4: Signed but EMPTY verifiedResources on succeeded outcome MUST be rejected
-    const signedEmptyEv: CsIimeGitHubExecutionEvidence = {
+    const signedEmptyEv: CsIimeCloudBuildExecutionEvidence = {
       ...unsignedEv,
-      evidenceSignature: computeGitHubEvidenceSignature(unsignedEv, WORKER_SECRET)
+      evidenceSignature: computeCloudBuildEvidenceSignature(unsignedEv, WORKER_SECRET)
     };
-    const emptyRes = await fetch(`${baseUrl}/github/runs/${dispatchId}/reconcile`, {
+    const emptyRes = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/reconcile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
       body: JSON.stringify({ evidence: signedEmptyEv })
@@ -610,7 +631,7 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     assert.equal(emptyRes.status, 403);
 
     // Priority 4: Unapproved extra resource not in execution plan MUST be rejected
-    const extraBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
+    const extraBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
       ...emptyBase,
       verifiedResources: [
         {
@@ -635,15 +656,15 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
         }
       ]
     };
-    const extraUnsigned: CsIimeGitHubExecutionEvidence = {
+    const extraUnsigned: CsIimeCloudBuildExecutionEvidence = {
       ...extraBase,
-      evidenceHash: computeGitHubEvidenceHash(extraBase)
+      evidenceHash: computeCloudBuildEvidenceHash(extraBase)
     };
-    const extraEv: CsIimeGitHubExecutionEvidence = {
+    const extraEv: CsIimeCloudBuildExecutionEvidence = {
       ...extraUnsigned,
-      evidenceSignature: computeGitHubEvidenceSignature(extraUnsigned, WORKER_SECRET)
+      evidenceSignature: computeCloudBuildEvidenceSignature(extraUnsigned, WORKER_SECRET)
     };
-    const extraRes = await fetch(`${baseUrl}/github/runs/${dispatchId}/reconcile`, {
+    const extraRes = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/reconcile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
       body: JSON.stringify({ evidence: extraEv })
@@ -651,7 +672,7 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     assert.equal(extraRes.status, 403);
 
     // Priority 4: Valid HMAC-signed evidence matching plan reconciles to COMPLETED
-    const validBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
+    const validBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
       ...emptyBase,
       verifiedResources: [
         {
@@ -666,23 +687,23 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
         }
       ]
     };
-    const validUnsigned: CsIimeGitHubExecutionEvidence = {
+    const validUnsigned: CsIimeCloudBuildExecutionEvidence = {
       ...validBase,
-      evidenceHash: computeGitHubEvidenceHash(validBase)
+      evidenceHash: computeCloudBuildEvidenceHash(validBase)
     };
-    const validEv: CsIimeGitHubExecutionEvidence = {
+    const validEv: CsIimeCloudBuildExecutionEvidence = {
       ...validUnsigned,
-      evidenceSignature: computeGitHubEvidenceSignature(validUnsigned, WORKER_SECRET)
+      evidenceSignature: computeCloudBuildEvidenceSignature(validUnsigned, WORKER_SECRET)
     };
-    const okRes = await fetch(`${baseUrl}/github/runs/${dispatchId}/reconcile`, {
+    const okRes = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/reconcile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSIIME-Worker-Token': WORKER_SECRET },
       body: JSON.stringify({ evidence: validEv })
     });
     assert.equal(okRes.status, 200);
-    const okJson = (await okRes.json()) as { success: boolean; githubRun: { status: string } };
+    const okJson = (await okRes.json()) as { success: boolean; cloudBuildRun: { status: string } };
     assert.equal(okJson.success, true);
-    assert.equal(okJson.githubRun.status, 'COMPLETED');
+    assert.equal(okJson.cloudBuildRun.status, 'COMPLETED');
   } finally {
     srv.closeAllConnections?.();
     await new Promise<void>(resolve => srv.close(() => resolve()));
@@ -714,17 +735,17 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     authorizationId: auth.authorizationId,
     piamApprovalId: 'piam-partial-001'
   });
-  await githubAdapter.recordGitHubEnvironmentApproval(partialDispatched.githubRun!.dispatchId, {
+  await cloudBuildAdapter.recordCloudBuildApproval(partialDispatched.cloudBuildRun!.dispatchId, {
     reviewerIdentity: 'independent-reviewer',
     approved: true,
-    githubRunId: 'gh-run-partial'
+    cloudBuildBuildId: 'cb-run-partial'
   });
-  const partialBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
-    dispatchId: partialDispatched.githubRun!.dispatchId,
+  const partialBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
+    dispatchId: partialDispatched.cloudBuildRun!.dispatchId,
     contractId: partialContract.contractId,
     contractHash: partialContract.contractHash,
-    githubRunId: 'gh-run-partial',
-    githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/99',
+    githubRunId: 'cb-run-partial',
+    githubRunUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-partial?project=${PROJECT_ID}`,
     commitSha: '2'.repeat(40),
     githubEnvironment: 'csiime-privileged-staging',
     environmentApproved: true,
@@ -758,22 +779,22 @@ test('Priorities 2, 3, 4 & 5: Worker auth, atomic single-use claim, replay/concu
     outcome: 'failed',
     completedAt: new Date().toISOString()
   };
-  const partialUnsigned: CsIimeGitHubExecutionEvidence = {
+  const partialUnsigned: CsIimeCloudBuildExecutionEvidence = {
     ...partialBase,
-    evidenceHash: computeGitHubEvidenceHash(partialBase)
+    evidenceHash: computeCloudBuildEvidenceHash(partialBase)
   };
-  const partialEv: CsIimeGitHubExecutionEvidence = {
+  const partialEv: CsIimeCloudBuildExecutionEvidence = {
     ...partialUnsigned,
-    evidenceSignature: computeGitHubEvidenceSignature(partialUnsigned, WORKER_SECRET)
+    evidenceSignature: computeCloudBuildEvidenceSignature(partialUnsigned, WORKER_SECRET)
   };
-  const partialRec = await engine.reconcileGovernedGitHubRun(
-    partialDispatched.githubRun!.dispatchId,
+  const partialRec = await engine.reconcileGovernedCloudBuildRun(
+    partialDispatched.cloudBuildRun!.dispatchId,
     partialEv,
-    'github-actions-worker',
+    'cloud-build-worker',
     undefined,
     { workerAuthSecret: WORKER_SECRET, requireSignature: true }
   );
-  assert.equal(partialRec.githubRun.status, 'MANUAL_RECOVERY_REQUIRED');
+  assert.equal(partialRec.cloudBuildRun.status, 'MANUAL_RECOVERY_REQUIRED');
   assert.equal(partialRec.executionRun?.lifecycleStatus, 'MANUAL_RECOVERY_REQUIRED');
 });
 

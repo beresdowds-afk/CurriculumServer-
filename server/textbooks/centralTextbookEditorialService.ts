@@ -8,6 +8,7 @@ import { CentralTextbookCoverageService } from './centralTextbookCoverageService
 import { TextbookContentValidationAdapter } from './textbookValidationAdapter';
 import { TextbookQualityAssuranceEngine } from './textbookQualityAssuranceEngine';
 import type { TextbookGovernanceRepositoryContract } from './textbookGovernanceRepository';
+import { TextbookObservabilityTracker } from './textbookObservability';
 import type { IndependentTextbookQaReport } from '../../packages/shared-types/src/textbookGovernance';
 import type {
   CentralTextbookDetail,
@@ -19,15 +20,18 @@ export class CentralTextbookEditorialService {
   private readonly validator = new TextbookContentValidationAdapter();
   private readonly qaEngine = new TextbookQualityAssuranceEngine();
   private readonly curriculumPort: CurriculumRetrievalPort;
+  private readonly observability: TextbookObservabilityTracker;
 
   constructor(
     private readonly pool: DatabasePool,
     private readonly repo: CentralTextbookRepository = new CentralTextbookRepository(pool),
     private readonly coverageService: CentralTextbookCoverageService = new CentralTextbookCoverageService(pool),
     curriculumPort?: CurriculumRetrievalPort,
-    private readonly governanceRepo?: TextbookGovernanceRepositoryContract
+    private readonly governanceRepo?: TextbookGovernanceRepositoryContract,
+    options?: { observability?: TextbookObservabilityTracker }
   ) {
     this.curriculumPort = curriculumPort || new CurriculumRetrievalAdapter(new CentralCurriculumRepository(pool));
+    this.observability = options?.observability || new TextbookObservabilityTracker({ pool });
   }
 
   private assertEditorialAdmin(actor: VerifiedTenantPrincipal): void {
@@ -38,7 +42,8 @@ export class CentralTextbookEditorialService {
 
   async validateTextbook(
     actor: VerifiedTenantPrincipal,
-    textbookId: string
+    textbookId: string,
+    options: { evaluationMode?: 'chapter' | 'whole_textbook'; targetChapterId?: string } = {}
   ): Promise<CentralTextbookValidationReport & { qaReport?: IndependentTextbookQaReport }> {
     this.assertEditorialAdmin(actor);
     const book = await this.repo.getTextbookById(actor, textbookId);
@@ -58,17 +63,48 @@ export class CentralTextbookEditorialService {
       requiredTopics = [];
     }
 
+    const evaluationMode = options.evaluationMode || (options.targetChapterId ? 'chapter' : 'whole_textbook');
+
     if (this.governanceRepo) {
       const resolvedCtx = await this.governanceRepo.getLatestResolvedContextForTextbook(actor, book.id);
       const illustrations = await this.governanceRepo.getIllustrationsForTextbook(actor, book.id);
+      const targetChapter = options.targetChapterId
+        ? book.chapters.find(c => c.id === options.targetChapterId)
+        : undefined;
+      const scopedTopics =
+        evaluationMode === 'chapter' && targetChapter && targetChapter.topicIds.length > 0
+          ? requiredTopics.filter(t => targetChapter.topicIds.includes(t.id))
+          : requiredTopics;
+
       const qaReport = this.qaEngine.evaluate({
         textbook: book,
-        requiredTopics,
+        requiredTopics: scopedTopics,
+        allCurriculumTopics: requiredTopics,
+        evaluationMode,
+        targetChapterId: options.targetChapterId,
         resolvedPolicy: resolvedCtx?.resolvedPolicy || null,
         governedIllustrations: illustrations,
         validatedBy: actor.email || actor.userId || 'independent_textbook_qa_engine'
       });
       const saved = await this.governanceRepo.saveIndependentQaReport(actor, qaReport, resolvedCtx?.id || null);
+
+      this.observability.record(
+        {
+          eventCategory: 'qa',
+          eventName: `${evaluationMode}_qa_validated`,
+          status: saved.overallPassed ? 'succeeded' : 'failed',
+          textbookId: book.id,
+          chapterId: options.targetChapterId || null,
+          metadata: {
+            evaluationMode,
+            weightedScore: saved.weightedScore,
+            qaDecision: saved.qaDecision,
+            criticalFailureCount: saved.criticalFailures.length
+          }
+        },
+        actor
+      );
+
       return {
         id: saved.id || `qa-${Date.now()}`,
         textbookId: saved.textbookId,
@@ -83,6 +119,8 @@ export class CentralTextbookEditorialService {
         requiresHumanApproval: true,
         findings: saved.findings as unknown as CentralTextbookValidationReport['findings'],
         summary: {
+          evaluationMode,
+          targetChapterId: options.targetChapterId || null,
           qaDecision: saved.qaDecision,
           weightedScore: saved.weightedScore,
           criticalFailureCount: saved.criticalFailures.length,
@@ -115,7 +153,7 @@ export class CentralTextbookEditorialService {
 
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const tbRes = await client.query(
-        `SELECT publication_status, is_test_generation FROM production.central_textbooks WHERE id = $1`,
+        `SELECT publication_status, is_test_generation FROM production.central_textbooks WHERE id = $1 FOR UPDATE`,
         [textbookId]
       );
       if (tbRes.rowCount === 0) {
@@ -169,7 +207,8 @@ export class CentralTextbookEditorialService {
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const existing = await client.query(
         `SELECT review_status FROM production.central_textbook_sections
-         WHERE id = $1 AND textbook_id = $2 AND chapter_id = $3`,
+         WHERE id = $1 AND textbook_id = $2 AND chapter_id = $3
+         FOR UPDATE`,
         [input.sectionId, input.textbookId, input.chapterId]
       );
       if (existing.rowCount === 0) {
@@ -222,17 +261,26 @@ export class CentralTextbookEditorialService {
   ): Promise<CentralTextbookDetail> {
     this.assertEditorialAdmin(actor);
     const actorName = actor.email || actor.userId || 'editorial_admin';
+    const startedAt = Date.now();
+    let reviewDurationMs = 0;
 
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const tbRes = await client.query(
-        `SELECT publication_status, is_test_generation, provenance_kind, validation_passed, latest_qa_decision
-         FROM production.central_textbooks WHERE id = $1`,
+        `SELECT publication_status, is_test_generation, provenance_kind, validation_passed, latest_qa_decision, created_at
+         FROM production.central_textbooks WHERE id = $1 FOR UPDATE`,
         [textbookId]
       );
       if (tbRes.rowCount === 0) {
         throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
       }
       const tbRow = tbRes.rows[0];
+      if (tbRow.created_at) {
+        const createdMs = new Date(tbRow.created_at).getTime();
+        if (Number.isFinite(createdMs)) {
+          reviewDurationMs = Math.max(0, Date.now() - createdMs);
+        }
+      }
+
       if (tbRow.is_test_generation) {
         throw new CentralTextbookError('VALIDATION_ERROR', 'Controlled test-generation drafts cannot be approved for publication.');
       }
@@ -260,9 +308,14 @@ export class CentralTextbookEditorialService {
         }
       }
 
-      const secStats = await client.query<{ total: string; rejected: string }>(
+      const secStats = await client.query<{
+        total: string;
+        rejected: string;
+        chapters_with_sections?: string;
+      }>(
         `SELECT count(*)::text AS total,
-                count(*) FILTER (WHERE review_status = 'rejected')::text AS rejected
+                count(*) FILTER (WHERE review_status = 'rejected')::text AS rejected,
+                count(DISTINCT chapter_id)::text AS chapters_with_sections
          FROM production.central_textbook_sections
          WHERE textbook_id = $1`,
         [textbookId]
@@ -272,6 +325,19 @@ export class CentralTextbookEditorialService {
       }
       if (Number(secStats.rows[0]?.rejected || 0) > 0) {
         throw new CentralTextbookError('VALIDATION_ERROR', 'Resolve all rejected sections before granting editorial approval.');
+      }
+
+      const chCountRes = await client.query<{ total_chapters: string }>(
+        `SELECT count(*)::text AS total_chapters FROM production.central_textbook_chapters WHERE textbook_id = $1`,
+        [textbookId]
+      );
+      const totalChapters = Number(chCountRes.rows[0]?.total_chapters || 0);
+      const chaptersWithSections = Number(secStats.rows[0]?.chapters_with_sections || 0);
+      if (totalChapters > 0 && chaptersWithSections > 0 && chaptersWithSections < totalChapters) {
+        throw new CentralTextbookError(
+          'VALIDATION_ERROR',
+          `Cannot approve textbook: ${totalChapters - chaptersWithSections} chapter(s) still have zero authored sections.`
+        );
       }
 
       await client.query(
@@ -311,6 +377,18 @@ export class CentralTextbookEditorialService {
     await this.coverageService.recomputeAndPersistCoverage(actor, textbookId);
     const updated = await this.repo.getTextbookById(actor, textbookId);
     if (!updated) throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);
+
+    this.observability.record(
+      {
+        eventCategory: 'editorial',
+        eventName: 'textbook_approved',
+        status: 'succeeded',
+        textbookId,
+        durationMs: reviewDurationMs || Date.now() - startedAt,
+        metadata: { approvedBy: actorName }
+      },
+      actor
+    );
     return updated;
   }
 
@@ -325,7 +403,7 @@ export class CentralTextbookEditorialService {
 
     await withControlPlaneTransaction(this.pool, actor, async client => {
       const tbRes = await client.query(
-        `SELECT publication_status FROM production.central_textbooks WHERE id = $1`,
+        `SELECT publication_status FROM production.central_textbooks WHERE id = $1 FOR UPDATE`,
         [textbookId]
       );
       if (tbRes.rowCount === 0) {
@@ -362,6 +440,17 @@ export class CentralTextbookEditorialService {
         ]
       );
     });
+
+    this.observability.record(
+      {
+        eventCategory: 'editorial',
+        eventName: 'textbook_rejected',
+        status: 'failed',
+        textbookId,
+        metadata: { requestChangesOnly, reason }
+      },
+      actor
+    );
 
     const updated = await this.repo.getTextbookById(actor, textbookId);
     if (!updated) throw new CentralTextbookError('NOT_FOUND', `Textbook ${textbookId} not found.`);

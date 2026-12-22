@@ -6,6 +6,8 @@ import {
   renderReviewSummary,
   transitionState,
   validateRequest,
+  verifyCloudBuildPreflight,
+  verifyCloudBuildTriggerProtection,
   verifyEnvironmentProtection,
   verifyPreflight
 } from './governance.mjs';
@@ -38,58 +40,73 @@ test('validates controlled request fields and rejects unsafe references or misma
   }), /require a valid target GCP project ID/);
 });
 
-test('requires a protected main-branch manual run and clean checkout', () => {
+test('enforces Google Cloud Build manual_approved preflight and rejects retired GitHub Actions workflow_dispatch', () => {
   const valid = {
-    eventName: 'workflow_dispatch',
-    ref: 'refs/heads/main',
-    refProtected: 'true',
+    triggerContext: 'manual_approved',
+    branch: 'main',
+    prNumber: '',
+    approvalRequired: true,
+    serviceAccount: 'curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
     repositoryState: 'clean'
   };
-  assert.equal(verifyPreflight(valid).status, 'passed');
+  assert.equal(verifyCloudBuildPreflight(valid).status, 'passed');
+  assert.equal(verifyCloudBuildPreflight(valid).platform, 'cloud_build');
   for (const override of [
-    { eventName: 'pull_request' },
-    { ref: 'refs/heads/feature' },
-    { refProtected: 'false' },
+    { triggerContext: 'pull_request' },
+    { branch: 'feature/test' },
+    { prNumber: '42' },
+    { approvalRequired: false },
+    { serviceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com' },
+    { serviceAccount: 'vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com' },
     { repositoryState: 'dirty' }
   ]) {
-    assert.throws(() => verifyPreflight({ ...valid, ...override }));
+    assert.throws(() => verifyCloudBuildPreflight({ ...valid, ...override }));
   }
+
+  // Legacy GitHub Actions workflow_dispatch preflight is permanently retired
+  assert.throws(
+    () => verifyPreflight({
+      eventName: 'workflow_dispatch',
+      ref: 'refs/heads/main',
+      refProtected: 'true',
+      repositoryState: 'clean'
+    }),
+    /GITHUB_ACTIONS_EXECUTION_RETIRED/
+  );
 });
 
-test('requires a required reviewer, self-review prevention, and protected-branch environment policy', () => {
+test('enforces Cloud Build trigger protection and rejects retired GitHub Environment protection checks', () => {
   const configured = {
-    name: 'piam-review',
-    protection_rules: [{
-      type: 'required_reviewers',
-      reviewers: [{ type: 'Team', reviewer: { id: 123 } }],
-      prevent_self_review: true
-    }],
-    deployment_branch_policy: { protected_branches: true, custom_branch_policies: false }
+    name: 'piam-governance-coordination-manual',
+    approvalConfig: { approvalRequired: true },
+    serviceAccount: 'projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com'
   };
-  assert.equal(verifyEnvironmentProtection(configured, 'piam-review').requiredReviewers, 1);
+  assert.equal(verifyCloudBuildTriggerProtection(configured, 'piam-governance-coordination-manual').approvalRequired, true);
   for (const change of [
-    { protection_rules: [] },
-    { protection_rules: [{ type: 'required_reviewers', reviewers: [], prevent_self_review: true }] },
-    { protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'Admin', reviewer: { id: 1 } }], prevent_self_review: true }] },
-    { protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { id: 0 } }], prevent_self_review: true }] },
-    { protection_rules: [{ type: 'required_reviewers', reviewers: [{ id: 1 }], prevent_self_review: false }] },
-    { deployment_branch_policy: null },
-    { name: 'another-environment' }
+    { approvalConfig: { approvalRequired: false } },
+    { github: { pullRequest: { branch: '^main$' } } },
+    { serviceAccount: 'backend-runtime@curious-subject-477114-e4.iam.gserviceaccount.com' },
+    { serviceAccount: 'vertex-express@curious-subject-477114-e4.iam.gserviceaccount.com' },
+    { name: 'another-trigger' }
   ]) {
-    assert.throws(() => verifyEnvironmentProtection({ ...configured, ...change }, 'piam-review'));
+    assert.throws(() => verifyCloudBuildTriggerProtection({ ...configured, ...change }, 'piam-governance-coordination-manual'));
   }
+
+  // Legacy GitHub Environment protection check is permanently retired
+  assert.throws(() => verifyEnvironmentProtection({}, 'piam-review'), /GITHUB_ACTIONS_EXECUTION_RETIRED/);
 });
 
-test('PIAM unavailable cannot transition to verified and GitHub approval does not change PIAM status', () => {
+test('PIAM unavailable cannot transition to verified and Cloud Build approval does not change PIAM status', () => {
   assert.throws(() => transitionState('PIAM_UNAVAILABLE', 'PIAM_VERIFIED'), /Invalid governance state transition/);
   const summary = renderReviewSummary(request);
   assert.match(summary, /PIAM_UNAVAILABLE/);
   assert.match(summary, /not PIAM approval/i);
   const report = createExecutionReport({
+    executionPlatform: 'cloud_build',
     repository: request.repository,
     commitSha: 'a'.repeat(40),
-    workflowRunId: '42',
-    workflowRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/42',
+    workflowRunId: 'cb-build-42',
+    workflowRunUrl: 'https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-build-42?project=curious-subject-477114-e4',
     initiator: 'requester',
     requestId: request.requestId,
     tenantId: request.tenantId,
@@ -104,20 +121,47 @@ test('PIAM unavailable cannot transition to verified and GitHub approval does no
     startedAt: new Date(0).toISOString(),
     completedAt: new Date(1).toISOString()
   });
+  assert.equal(report.executionPlatform, 'cloud_build');
   assert.equal(report.piamVerification, 'PIAM_UNAVAILABLE');
-  assert.equal(report.githubHumanAuthorization, 'approved_by_environment_protection');
+  assert.equal(report.cloudBuildHumanAuthorization, 'approved_by_cloud_build_native_approval_not_piam');
   assert.equal(report.state, 'COMPLETED');
   assert.ok(report.stateTransitions.includes('PIAM_UNAVAILABLE'));
   assert.ok(!report.stateTransitions.includes('PIAM_VERIFIED'));
   assert.deepEqual(report.infrastructureChanges, []);
+
+  // Legacy github_actions execution reports are permanently rejected
+  assert.throws(
+    () => createExecutionReport({
+      executionPlatform: 'github_actions',
+      repository: request.repository,
+      commitSha: 'a'.repeat(40),
+      workflowRunId: '42',
+      workflowRunUrl: 'https://example.invalid',
+      initiator: 'requester',
+      requestId: request.requestId,
+      tenantId: request.tenantId,
+      targetProjectId: '',
+      targetEnvironment: 'staging',
+      operation: request.operation,
+      remediationMode: 'repository',
+      reference: request.reference,
+      preflightResult: 'success',
+      humanReviewResult: 'success',
+      repositoryRemediationResult: 'success',
+      startedAt: new Date(0).toISOString(),
+      completedAt: new Date(1).toISOString()
+    }),
+    /GITHUB_ACTIONS_EXECUTION_RETIRED/
+  );
 });
 
-test('infrastructure requests remain blocked after GitHub human approval', () => {
+test('infrastructure requests remain blocked after Cloud Build human approval without independent PIAM', () => {
   const report = createExecutionReport({
+    executionPlatform: 'cloud_build',
     repository: request.repository,
     commitSha: 'b'.repeat(40),
-    workflowRunId: '43',
-    workflowRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/43',
+    workflowRunId: 'cb-build-43',
+    workflowRunUrl: 'https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-build-43?project=curious-subject-477114-e4',
     initiator: 'requester',
     requestId: request.requestId,
     tenantId: request.tenantId,

@@ -44,9 +44,9 @@ import {
   CsIimePolicyError
 } from './executionPolicyEngine';
 import {
-  CsIimeGitHubError,
-  GitHubActionsExecutionAdapter
-} from './githubActionsAdapter';
+  CloudBuildExecutionAdapter,
+  CsIimeCloudBuildError
+} from './cloudBuildExecutionAdapter';
 import {
   CsIimeLedgerError,
   InMemoryCsIimeLedgerStore,
@@ -67,6 +67,36 @@ import {
   ShellScriptGovernanceError,
   ShellScriptGovernanceService
 } from './shellScriptGovernanceService';
+import {
+  CsIimeGovernedOrchestrationService,
+  DEFAULT_CSIIME_OPERATING_MODE,
+  GovernedOrchestrationError
+} from './governedOrchestrationService';
+import { CloudBuildSubmissionError } from './cloudBuildSubmissionAdapter';
+import {
+  CsIimePiamGovernanceAdapter,
+  PiamGovernanceBridgeError
+} from './piamGovernanceBridge';
+import { runCloudBuildConnectivitySuite } from './cloudBuildConnectivitySuite';
+import {
+  GcpCapabilityRegistryError,
+  GCP_INFRASTRUCTURE_DOMAINS
+} from './gcpCapabilityRegistry';
+import {
+  GcpInfrastructureExecutionError,
+  GcpInfrastructureExecutionService,
+  type GcpExecutionLifecycleState
+} from './gcpInfrastructureExecutionService';
+import {
+  CURRICULUM_INFRA_PROVISIONER_SA,
+  getIamGrantsForPrincipal,
+  validateIamSpecificationRegistry
+} from './iamSpecificationRegistry';
+import {
+  GeminiInfrastructureAdvisoryService,
+  JitAndAdvisoryGovernanceError,
+  PiamJitAuthorizationOrchestrator
+} from './jitAndAdvisoryGovernance';
 
 export interface CreateCsIimeRouterOptions {
   readonly getPool?: () => DatabasePool | undefined;
@@ -77,6 +107,8 @@ export interface CreateCsIimeRouterOptions {
   readonly capacityEngineOptions?: CsIimeCapacityEngineOptions;
   readonly scriptEngine?: CfipreScriptExecutionEngine;
   readonly shellScriptGovernance?: ShellScriptGovernanceService;
+  readonly governedOrchestration?: CsIimeGovernedOrchestrationService;
+  readonly gcpExecutionService?: GcpInfrastructureExecutionService;
   readonly workerAuthSecret?: string;
   readonly resolveCaller?: (req: Request) => {
     authenticated: boolean;
@@ -110,9 +142,9 @@ export function createSharedCsIimeEngineResolver(options: {
       pool: pool ?? null,
       scriptEngine: sharedScriptEngine
     });
-    const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance);
-    adapters.register(githubAdapter);
-    return new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+    const cloudBuildAdapter = new CloudBuildExecutionAdapter(ledger, governance);
+    adapters.register(cloudBuildAdapter);
+    return new CsIimeExecutionEngine(ledger, governance, adapters, { cloudBuildAdapter });
   };
 
   return () => {
@@ -162,10 +194,16 @@ function handleCsIimeError(res: Response, err: unknown): void {
     err instanceof CsIimeOperationError ||
     err instanceof CsIimeLedgerError ||
     err instanceof CsIimePolicyError ||
-    err instanceof CsIimeGitHubError ||
+    err instanceof CsIimeCloudBuildError ||
     err instanceof CsIimeCapacityError ||
     err instanceof ScriptOrchestrationError ||
-    err instanceof ShellScriptGovernanceError
+    err instanceof ShellScriptGovernanceError ||
+    err instanceof GovernedOrchestrationError ||
+    err instanceof CloudBuildSubmissionError ||
+    err instanceof PiamGovernanceBridgeError ||
+    err instanceof GcpCapabilityRegistryError ||
+    err instanceof GcpInfrastructureExecutionError ||
+    err instanceof JitAndAdvisoryGovernanceError
   ) {
     res.status(err.httpStatus).json({
       success: false,
@@ -197,6 +235,44 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     return fallbackShellGovernance;
   };
 
+  let fallbackGovernedOrchestration: CsIimeGovernedOrchestrationService | null = null;
+  const getGovernedOrchestration = (): CsIimeGovernedOrchestrationService => {
+    if (options.governedOrchestration) return options.governedOrchestration;
+    if (!fallbackGovernedOrchestration) {
+      const eng = getEngine();
+      fallbackGovernedOrchestration = new CsIimeGovernedOrchestrationService({
+        ledger: eng.ledger,
+        shellGovernance: getShellScriptGovernance(),
+        piamAdapter: new CsIimePiamGovernanceAdapter({
+          piamAdapter: createProductionPiamVerificationAdapter(),
+          governance: eng.governance
+        })
+      });
+    }
+    return fallbackGovernedOrchestration;
+  };
+
+  let fallbackGcpExecutionService: GcpInfrastructureExecutionService | null = null;
+  const getGcpExecutionService = (): GcpInfrastructureExecutionService => {
+    if (options.gcpExecutionService) return options.gcpExecutionService;
+    if (!fallbackGcpExecutionService) {
+      const eng = getEngine();
+      fallbackGcpExecutionService = new GcpInfrastructureExecutionService({
+        ledger: eng.ledger,
+        shellGovernance: getShellScriptGovernance(),
+        piamAdapter: new CsIimePiamGovernanceAdapter({
+          piamAdapter: createProductionPiamVerificationAdapter(),
+          governance: eng.governance
+        })
+      });
+    }
+    return fallbackGcpExecutionService;
+  };
+
+  const advisoryService = new GeminiInfrastructureAdvisoryService();
+  const getJitOrchestrator = (): PiamJitAuthorizationOrchestrator =>
+    new PiamJitAuthorizationOrchestrator(getEngine().ledger);
+
   const buildEngine = (): CsIimeExecutionEngine => {
     if (options.engine) return options.engine;
     const pool = options.getPool?.();
@@ -222,9 +298,9 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
       pool: pool ?? null,
       scriptEngine: sharedScriptEngine
     });
-    const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance);
-    adapters.register(githubAdapter);
-    return new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+    const cloudBuildAdapter = new CloudBuildExecutionAdapter(ledger, governance);
+    adapters.register(cloudBuildAdapter);
+    return new CsIimeExecutionEngine(ledger, governance, adapters, { cloudBuildAdapter });
   };
 
   // Lazy singleton when using default in-memory ledger (non-production tests/dev only),
@@ -283,7 +359,7 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
 
   const isWorkerEndpoint = (req: Request): boolean => {
     if (req.method === 'GET' && /^\/contracts\/[^/]+$/.test(req.path)) return true;
-    if (req.method === 'POST' && /^\/github\/runs\/[^/]+\/(claim|reconcile)$/.test(req.path)) return true;
+    if (req.method === 'POST' && /^\/cloud-build\/runs\/[^/]+\/(claim|reconcile)$/.test(req.path)) return true;
     return false;
   };
 
@@ -1158,9 +1234,9 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   });
 
   // ---------------------------------------------------------------------------
-  // 8. GitHub Actions Governed Execution (Path B Worker)
+  // 8. Google Cloud Build Governed Execution (Authoritative Path B Worker)
   // ---------------------------------------------------------------------------
-  router.post('/github/dispatch', async (req: Request, res: Response) => {
+  router.post('/cloud-build/dispatch', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
       const contractId = String(req.body?.contractId || '').trim();
@@ -1173,6 +1249,12 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
           contractId,
           executionIdentity: String(req.body?.executionIdentity || 'curriculum-ci-deployer'),
           requestedBy: caller.userId,
+          callingServiceIdentity:
+            typeof req.body?.callingServiceIdentity === 'string' ? req.body.callingServiceIdentity : undefined,
+          auditCorrelationId:
+            typeof req.body?.auditCorrelationId === 'string' ? req.body.auditCorrelationId : undefined,
+          executionPlatform:
+            typeof req.body?.executionPlatform === 'string' ? req.body.executionPlatform : undefined,
           authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
           piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
           repository: typeof req.body?.repository === 'string' ? req.body.repository : undefined
@@ -1185,7 +1267,7 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
     }
   });
 
-  router.get('/github/runs', async (req: Request, res: Response) => {
+  router.get('/cloud-build/runs', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
       const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
@@ -1196,13 +1278,13 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         },
         caller.principal
       )).filter(r => !statusFilter || r.status === statusFilter);
-      res.json({ success: true, runs });
+      res.json({ success: true, executionPlatform: 'GOOGLE_CLOUD_BUILD', runs });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
 
-  router.get('/github/runs/:dispatchId', async (req: Request, res: Response) => {
+  router.get('/cloud-build/runs/:dispatchId', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
       const run = await getEngine().ledger.getGitHubWorkflowRun(req.params.dispatchId, caller.principal);
@@ -1210,82 +1292,106 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         res.status(404).json({ success: false, code: 'DISPATCH_NOT_FOUND', error: `Dispatch '${req.params.dispatchId}' not found.` });
         return;
       }
-      res.json({ success: true, run });
+      res.json({ success: true, executionPlatform: 'GOOGLE_CLOUD_BUILD', run });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
 
-  router.post('/github/runs/:dispatchId/environment-approval', async (req: Request, res: Response) => {
+  router.post('/cloud-build/runs/:dispatchId/approval', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
-      const adapter = getEngine().githubAdapter;
+      const adapter = getEngine().cloudBuildAdapter;
       if (!adapter) {
-        res.status(503).json({ success: false, code: 'GITHUB_UNAVAILABLE', error: 'GitHubActionsExecutionAdapter is not registered.' });
+        res.status(503).json({ success: false, code: 'CLOUD_BUILD_UNAVAILABLE', error: 'CloudBuildExecutionAdapter is not registered.' });
         return;
       }
-      const run = await adapter.recordGitHubEnvironmentApproval(
+      const run = await adapter.recordCloudBuildApproval(
         req.params.dispatchId,
         {
           reviewerIdentity: String(req.body?.reviewerIdentity || caller.userId),
           approved: Boolean(req.body?.approved),
+          cloudBuildBuildId: typeof req.body?.cloudBuildBuildId === 'string' ? req.body.cloudBuildBuildId : null,
+          cloudBuildLogUrl: typeof req.body?.cloudBuildLogUrl === 'string' ? req.body.cloudBuildLogUrl : null,
           githubRunId: typeof req.body?.githubRunId === 'string' ? req.body.githubRunId : null,
           githubRunUrl: typeof req.body?.githubRunUrl === 'string' ? req.body.githubRunUrl : null
         },
         caller.principal
       );
-      res.json({ success: true, run });
+      res.json({ success: true, executionPlatform: 'GOOGLE_CLOUD_BUILD', run });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
 
-  router.post('/github/runs/:dispatchId/claim', async (req: Request, res: Response) => {
+  router.post('/cloud-build/runs/:dispatchId/claim', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
-      const result = await getEngine().claimGovernedGitHubRun(
+      const result = await getEngine().claimGovernedCloudBuildRun(
         {
           dispatchId: req.params.dispatchId,
           executionId: String(req.body?.executionId || ''),
           contractId: String(req.body?.contractId || ''),
           repository: String(req.body?.repository || ''),
           workflowFile: String(req.body?.workflowFile || ''),
-          executionPlatform: req.body?.executionPlatform === 'cloud_build' ? 'cloud_build' : undefined,
-          githubRunId: String(req.body?.githubRunId || ''),
+          executionPlatform: typeof req.body?.executionPlatform === 'string' ? req.body.executionPlatform : 'cloud_build',
+          cloudBuildBuildId: typeof req.body?.cloudBuildBuildId === 'string' ? req.body.cloudBuildBuildId : undefined,
+          cloudBuildLogUrl: typeof req.body?.cloudBuildLogUrl === 'string' ? req.body.cloudBuildLogUrl : null,
+          githubRunId: typeof req.body?.githubRunId === 'string' ? req.body.githubRunId : undefined,
           githubRunUrl: typeof req.body?.githubRunUrl === 'string' ? req.body.githubRunUrl : null,
           githubEnvironment: String(req.body?.githubEnvironment || ''),
           ref: String(req.body?.ref || ''),
           refProtected: req.body?.refProtected === true,
-          actor: String(req.body?.actor || caller.userId || 'github-actions-worker')
+          actor: String(req.body?.actor || caller.userId || 'cloud-build-worker')
         },
         caller.principal
       );
-      res.json({ success: true, ...result });
+      res.json({ success: true, executionPlatform: 'GOOGLE_CLOUD_BUILD', ...result });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
 
-  router.post('/github/runs/:dispatchId/reconcile', async (req: Request, res: Response) => {
+  router.post('/cloud-build/runs/:dispatchId/reconcile', async (req: Request, res: Response) => {
     try {
       const caller = resolveCaller(req);
       const isWorker = Boolean((req as Request & { csiimeWorkerAuthenticated?: boolean }).csiimeWorkerAuthenticated);
       const workerSecret = getWorkerAuthSecret();
-      const result = await getEngine().reconcileGovernedGitHubRun(
+      const result = await getEngine().reconcileGovernedCloudBuildRun(
         req.params.dispatchId,
         req.body?.evidence ?? req.body,
-        caller.userId || (isWorker ? 'github-actions-worker' : 'platform-admin'),
+        caller.userId || (isWorker ? 'cloud-build-worker' : 'platform-admin'),
         caller.principal,
         {
           workerAuthSecret: workerSecret || null,
           requireSignature: Boolean(workerSecret) || isWorker
         }
       );
-      res.json({ success: result.githubRun.status === 'COMPLETED', ...result });
+      res.json({ success: result.cloudBuildRun.status === 'COMPLETED', executionPlatform: 'GOOGLE_CLOUD_BUILD', ...result });
     } catch (err) {
       handleCsIimeError(res, err);
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // 8b. Permanently Retired Legacy GitHub Actions Execution Endpoints (HTTP 410)
+  // ---------------------------------------------------------------------------
+  const rejectRetiredGitHubActionsRoute = (req: Request, res: Response): void => {
+    res.status(410).json({
+      success: false,
+      code: 'GITHUB_ACTIONS_EXECUTION_RETIRED',
+      authoritativePlatform: 'GOOGLE_CLOUD_BUILD',
+      error: `Legacy GitHub Actions execution endpoint '${req.method} /api/v1/csiime${req.path}' is permanently retired. Google Cloud Build (/api/v1/csiime/cloud-build/*) is the sole authoritative execution platform.`,
+      replacementEndpoint: '/api/v1/csiime/cloud-build/*'
+    });
+  };
+
+  router.post('/github/dispatch', rejectRetiredGitHubActionsRoute);
+  router.get('/github/runs', rejectRetiredGitHubActionsRoute);
+  router.get('/github/runs/:dispatchId', rejectRetiredGitHubActionsRoute);
+  router.post('/github/runs/:dispatchId/environment-approval', rejectRetiredGitHubActionsRoute);
+  router.post('/github/runs/:dispatchId/claim', rejectRetiredGitHubActionsRoute);
+  router.post('/github/runs/:dispatchId/reconcile', rejectRetiredGitHubActionsRoute);
 
   // ---------------------------------------------------------------------------
   // 9. Capacity Intelligence, Workload Placement & Cloud Run Lifecycle
@@ -1720,6 +1826,507 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
         return;
       }
       res.json({ success: true, checkpoint });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 12. Master Governed Orchestration (14-State Machine, 3 Modes) & Cloud Build Connectivity
+  // ---------------------------------------------------------------------------
+  router.post('/orchestrations', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
+      if (!idempotencyKey) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: 'idempotencyKey (body or Idempotency-Key header) is required.'
+        });
+        return;
+      }
+
+      const rawMode = typeof req.body?.operatingMode === 'string' ? req.body.operatingMode.trim().toUpperCase() : DEFAULT_CSIIME_OPERATING_MODE;
+      if (!['SIMULATION', 'VALIDATION', 'LIVE_EXECUTION'].includes(rawMode)) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: `Unsupported operatingMode '${rawMode}'. Allowed: SIMULATION, VALIDATION, LIVE_EXECUTION.`
+        });
+        return;
+      }
+
+      const target = req.body?.target && typeof req.body.target === 'object' ? req.body.target : null;
+      if (!target || typeof target.resourceIdentifier !== 'string' || !target.resourceIdentifier.trim()) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: 'target object with non-empty resourceIdentifier is required.'
+        });
+        return;
+      }
+
+      const record = await getGovernedOrchestration().initiateOrchestration(
+        {
+          idempotencyKey,
+          operatingMode: rawMode as 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION',
+          adapterKind: String(req.body?.adapterKind || 'google_cloud_infrastructure'),
+          operation: String(req.body?.operation || 'verify'),
+          target: {
+            projectId: String(target.projectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+            region: String(target.region || process.env.GCP_REGION || 'europe-west1'),
+            resourceType: target.resourceType ?? 'cloud_run_service',
+            resourceIdentifier: String(target.resourceIdentifier),
+            tenantId: typeof target.tenantId === 'string' ? target.tenantId : null,
+            environment: target.environment ?? 'staging',
+            configuration: target.configuration && typeof target.configuration === 'object' ? target.configuration : {}
+          },
+          principal: {
+            userId: caller.userId,
+            role: caller.role,
+            status: 'active',
+            authenticated: caller.authenticated,
+            mfaVerified: req.body?.mfaVerified !== false,
+            grantedPermissions: Array.isArray(req.body?.grantedPermissions)
+              ? req.body.grantedPermissions.map(String)
+              : ['platform.infrastructure.execute']
+          },
+          buildServiceAccount: typeof req.body?.buildServiceAccount === 'string' ? req.body.buildServiceAccount : undefined,
+          buildConfigPathOverride: typeof req.body?.buildConfigPathOverride === 'string' ? req.body.buildConfigPathOverride : undefined,
+          triggerNameOverride: typeof req.body?.triggerNameOverride === 'string' ? req.body.triggerNameOverride : undefined,
+          repository: typeof req.body?.repository === 'string' ? req.body.repository : undefined,
+          commitSha: typeof req.body?.commitSha === 'string' ? req.body.commitSha : undefined,
+          expectedCommitSha: typeof req.body?.expectedCommitSha === 'string' ? req.body.expectedCommitSha : null,
+          scriptPath: typeof req.body?.scriptPath === 'string' ? req.body.scriptPath : null,
+          scriptOperation: req.body?.scriptOperation,
+          scriptSha256Override: typeof req.body?.scriptSha256Override === 'string' ? req.body.scriptSha256Override : null,
+          databaseProvider: req.body?.databaseProvider,
+          usesSeparateMigrationCredentials: Boolean(req.body?.usesSeparateMigrationCredentials),
+          adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+          policyVersion: typeof req.body?.policyVersion === 'string' ? req.body.policyVersion : undefined,
+          requiredPermissions: Array.isArray(req.body?.requiredPermissions)
+            ? req.body.requiredPermissions.map(String)
+            : undefined,
+          piamAction: typeof req.body?.piamAction === 'string' ? req.body.piamAction : undefined,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          approvalBoundPlanHash: typeof req.body?.approvalBoundPlanHash === 'string' ? req.body.approvalBoundPlanHash : null,
+          approvalExpiresAt: typeof req.body?.approvalExpiresAt === 'string' ? req.body.approvalExpiresAt : null,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          destructive: Boolean(req.body?.destructive),
+          standaloneSchoolProvisioning: Boolean(req.body?.standaloneSchoolProvisioning),
+          privilegedIamModification: Boolean(req.body?.privilegedIamModification),
+          requestedRoles: Array.isArray(req.body?.requestedRoles) ? req.body.requestedRoles.map(String) : undefined,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          applicationInstanceId: typeof req.body?.applicationInstanceId === 'string' ? req.body.applicationInstanceId : undefined,
+          priorExecutionId: typeof req.body?.priorExecutionId === 'string' ? req.body.priorExecutionId : null
+        },
+        caller.principal
+      );
+
+      const status =
+        record.state === 'SUBMITTED'
+          ? 202
+          : record.state === 'READY_FOR_EXECUTION'
+            ? 200
+            : record.state === 'APPROVAL_PENDING'
+              ? 202
+              : record.state === 'REJECTED'
+                ? 403
+                : 502;
+      res.status(status).json({
+        success: record.state === 'SUBMITTED' || record.state === 'READY_FOR_EXECUTION',
+        orchestration: record
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/orchestrations', (req: Request, res: Response) => {
+    try {
+      const operatingMode =
+        typeof req.query.operatingMode === 'string'
+          ? (req.query.operatingMode as 'SIMULATION' | 'VALIDATION' | 'LIVE_EXECUTION')
+          : undefined;
+      const records = getGovernedOrchestration().listRecords({ operatingMode });
+      res.json({ success: true, orchestrations: records });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/orchestrations/:executionId', (req: Request, res: Response) => {
+    try {
+      const record = getGovernedOrchestration().getRecord(req.params.executionId);
+      if (!record) {
+        res.status(404).json({
+          success: false,
+          code: 'EXECUTION_NOT_FOUND',
+          error: `Governed execution '${req.params.executionId}' not found.`
+        });
+        return;
+      }
+      res.json({ success: true, orchestration: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/orchestrations/:executionId/monitor', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGovernedOrchestration().monitorExecution(req.params.executionId, caller.principal);
+      res.json({ success: record.state !== 'FAILED', orchestration: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/orchestrations/:executionId/verify', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGovernedOrchestration().verifyExecution(req.params.executionId, caller.principal);
+      const status = record.state === 'VERIFIED' ? 200 : record.state === 'VERIFICATION_PENDING' ? 202 : 422;
+      res.status(status).json({ success: record.state === 'VERIFIED', orchestration: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/orchestrations/:executionId/cancel', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGovernedOrchestration().cancelExecution(
+        req.params.executionId,
+        String(req.body?.reason || 'Cancelled by administrator.'),
+        caller.principal
+      );
+      res.json({ success: true, orchestration: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/connectivity/cloud-build', async (req: Request, res: Response) => {
+    try {
+      const report = await runCloudBuildConnectivitySuite({
+        mode: 'live',
+        projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+        region: typeof req.body?.region === 'string' ? req.body.region : undefined,
+        triggerName: typeof req.body?.triggerName === 'string' ? req.body.triggerName : undefined,
+        ledger: getEngine().ledger
+      });
+      const httpStatus = report.overallStatus === 'PASS' ? 200 : report.overallStatus === 'NOT_TESTED' ? 503 : 502;
+      res.status(httpStatus).json({
+        success: report.liveConnectivityVerified,
+        report
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 13. CS-IIME GCP Infrastructure Execution, Capability Registry, JIT IAM & Advisory
+  // ---------------------------------------------------------------------------
+  router.get('/gcp-execution/capabilities', (req: Request, res: Response) => {
+    try {
+      const registry = getGcpExecutionService().getCapabilityRegistry();
+      const domain = typeof req.query.domain === 'string' ? req.query.domain.trim() : '';
+      const capabilities = domain
+        ? registry.list().filter((c) => c.domain === domain)
+        : registry.list();
+      res.json({
+        success: true,
+        domains: GCP_INFRASTRUCTURE_DOMAINS,
+        count: capabilities.length,
+        capabilities
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/gcp-execution/capabilities/:capabilityId', (req: Request, res: Response) => {
+    try {
+      const capability = getGcpExecutionService().getCapabilityRegistry().require(req.params.capabilityId);
+      res.json({ success: true, capability });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/gcp-execution/identities/iam-spec', (req: Request, res: Response) => {
+    try {
+      const principal =
+        typeof req.query.principal === 'string' && req.query.principal.trim()
+          ? req.query.principal.trim()
+          : CURRICULUM_INFRA_PROVISIONER_SA;
+      const grants = getIamGrantsForPrincipal(principal);
+      const audit = validateIamSpecificationRegistry();
+      res.json({
+        success: true,
+        principal,
+        grants,
+        registryAudit: audit
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/operations', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
+      const capabilityId = String(req.body?.capabilityId || '').trim();
+      const targetResource = String(req.body?.targetResource || '').trim();
+      if (!idempotencyKey || !capabilityId || !targetResource) {
+        res.status(400).json({
+          success: false,
+          code: 'VALIDATION_FAILED',
+          error: 'idempotencyKey, capabilityId, and targetResource are required.'
+        });
+        return;
+      }
+
+      const targetProjectId = String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4').trim();
+      const targetRegion = String(req.body?.targetRegion || process.env.GCP_REGION || 'europe-west1').trim();
+      const targetEnvironment =
+        req.body?.targetEnvironment === 'production' || req.body?.targetEnvironment === 'ci'
+          ? req.body.targetEnvironment
+          : 'staging';
+      const operation = String(req.body?.operation || 'inspect').trim();
+
+      const plan = req.body?.plan && typeof req.body.plan === 'object'
+        ? {
+            summary: String(req.body.plan.summary || `${capabilityId}:${operation}`),
+            capabilityId,
+            operation,
+            targetProjectId,
+            targetRegion,
+            targetResource,
+            targetEnvironment,
+            parameters:
+              req.body.plan.parameters && typeof req.body.plan.parameters === 'object'
+                ? req.body.plan.parameters
+                : {},
+            recoveryStrategy:
+              typeof req.body.plan.recoveryStrategy === 'string'
+                ? req.body.plan.recoveryStrategy
+                : typeof req.body?.recoveryStrategy === 'string'
+                  ? req.body.recoveryStrategy
+                  : null
+          }
+        : {
+            summary: `${capabilityId}:${operation}`,
+            capabilityId,
+            operation,
+            targetProjectId,
+            targetRegion,
+            targetResource,
+            targetEnvironment,
+            parameters: {},
+            recoveryStrategy: typeof req.body?.recoveryStrategy === 'string' ? req.body.recoveryStrategy : null
+          };
+
+      const record = await getGcpExecutionService().submitOperation(
+        {
+          idempotencyKey,
+          capabilityId,
+          operation,
+          principal: {
+            userId: caller.userId,
+            role: caller.role,
+            status: 'active',
+            authenticated: caller.authenticated,
+            mfaVerified: req.body?.mfaVerified !== false,
+            grantedPermissions: Array.isArray(req.body?.grantedPermissions)
+              ? req.body.grantedPermissions.map(String)
+              : ['platform.infrastructure.execute']
+          },
+          targetProjectId,
+          targetRegion,
+          targetResource,
+          targetEnvironment,
+          executionIdentity: String(req.body?.executionIdentity || CURRICULUM_INFRA_PROVISIONER_SA).trim(),
+          plan,
+          approvalBoundPlanHash: typeof req.body?.approvalBoundPlanHash === 'string' ? req.body.approvalBoundPlanHash : null,
+          scriptPath: typeof req.body?.scriptPath === 'string' ? req.body.scriptPath : null,
+          scriptSha256: typeof req.body?.scriptSha256 === 'string' ? req.body.scriptSha256 : null,
+          expectedScriptSha256: typeof req.body?.expectedScriptSha256 === 'string' ? req.body.expectedScriptSha256 : null,
+          scriptOperation: req.body?.scriptOperation,
+          buildConfigPath: typeof req.body?.buildConfigPath === 'string' ? req.body.buildConfigPath : undefined,
+          triggerName: typeof req.body?.triggerName === 'string' ? req.body.triggerName : undefined,
+          repository: typeof req.body?.repository === 'string' ? req.body.repository : undefined,
+          commitSha: typeof req.body?.commitSha === 'string' ? req.body.commitSha : undefined,
+          policyVersion: typeof req.body?.policyVersion === 'string' ? req.body.policyVersion : undefined,
+          piamApprovalId: typeof req.body?.piamApprovalId === 'string' ? req.body.piamApprovalId : null,
+          approverIdentity: typeof req.body?.approverIdentity === 'string' ? req.body.approverIdentity : null,
+          approvalExpiresAt: typeof req.body?.approvalExpiresAt === 'string' ? req.body.approvalExpiresAt : null,
+          authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : null,
+          tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId : null,
+          schoolId: typeof req.body?.schoolId === 'string' ? req.body.schoolId : null,
+          standaloneSchoolProvisioning: Boolean(req.body?.standaloneSchoolProvisioning),
+          centralPlatformDatabaseTarget: Boolean(req.body?.centralPlatformDatabaseTarget),
+          privilegedIamModification: Boolean(req.body?.privilegedIamModification),
+          destructive: Boolean(req.body?.destructive),
+          requestedRoles: Array.isArray(req.body?.requestedRoles) ? req.body.requestedRoles.map(String) : undefined,
+          requestedSecretPayloadAccess: Boolean(req.body?.requestedSecretPayloadAccess),
+          identityGrantedIamPermissions: Array.isArray(req.body?.identityGrantedIamPermissions)
+            ? req.body.identityGrantedIamPermissions.map(String)
+            : undefined,
+          recoveryStrategy: typeof req.body?.recoveryStrategy === 'string' ? req.body.recoveryStrategy : null,
+          adoptBeforeCreateVerified: Boolean(req.body?.adoptBeforeCreateVerified),
+          databaseProvider: req.body?.databaseProvider,
+          bypassCloudBuild: Boolean(req.body?.bypassCloudBuild),
+          executeReadOnlyDirectly: Boolean(req.body?.executeReadOnlyDirectly)
+        },
+        caller.principal
+      );
+
+      const httpStatus =
+        record.executionStatus === 'COMPLETED'
+          ? 200
+          : record.executionStatus === 'SUBMITTED'
+            ? 202
+            : ['REJECTED', 'BLOCKED', 'EXPIRED'].includes(record.executionStatus)
+              ? 403
+              : 502;
+      res.status(httpStatus).json({
+        success: record.executionStatus === 'SUBMITTED' || record.executionStatus === 'COMPLETED',
+        operation: record
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/gcp-execution/operations', (req: Request, res: Response) => {
+    try {
+      const status =
+        typeof req.query.status === 'string' && req.query.status.trim()
+          ? (req.query.status.trim() as GcpExecutionLifecycleState)
+          : undefined;
+      const capabilityId = typeof req.query.capabilityId === 'string' ? req.query.capabilityId.trim() : undefined;
+      const operations = getGcpExecutionService().listOperations({ status, capabilityId });
+      res.json({ success: true, count: operations.length, operations });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.get('/gcp-execution/operations/:executionId', (req: Request, res: Response) => {
+    try {
+      const record = getGcpExecutionService().getOperation(req.params.executionId);
+      if (!record) {
+        res.status(404).json({
+          success: false,
+          code: 'EXECUTION_NOT_FOUND',
+          error: `GCP infrastructure execution '${req.params.executionId}' not found.`
+        });
+        return;
+      }
+      res.json({ success: true, operation: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/operations/:executionId/monitor', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGcpExecutionService().monitorOperation(req.params.executionId, caller.principal);
+      res.json({
+        success: record.executionStatus !== 'FAILED' && record.executionStatus !== 'ROLLBACK_REQUIRED',
+        operation: record
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/operations/:executionId/reconcile', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGcpExecutionService().reconcileOperation(req.params.executionId, caller.principal);
+      const httpStatus = record.executionStatus === 'COMPLETED' ? 200 : 422;
+      res.status(httpStatus).json({
+        success: record.executionStatus === 'COMPLETED',
+        operation: record
+      });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/operations/:executionId/rollback', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const record = await getGcpExecutionService().executeAuthorizedRollback(
+        req.params.executionId,
+        {
+          principal: {
+            userId: caller.userId,
+            role: caller.role,
+            status: 'active',
+            authenticated: caller.authenticated,
+            mfaVerified: req.body?.mfaVerified !== false,
+            grantedPermissions: ['platform.infrastructure.execute']
+          },
+          piamApprovalId: String(req.body?.piamApprovalId || ''),
+          approverIdentity: String(req.body?.approverIdentity || ''),
+          approvalExpiresAt: String(req.body?.approvalExpiresAt || ''),
+          reason: String(req.body?.reason || 'Operator-initiated PIAM-approved rollback')
+        },
+        caller.principal
+      );
+      res.json({ success: record.executionStatus === 'ROLLED_BACK', operation: record });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/jit/plan', async (req: Request, res: Response) => {
+    try {
+      const caller = resolveCaller(req);
+      const plan = await getJitOrchestrator().prepareJitElevationPlan(
+        {
+          executionId: String(req.body?.executionId || `jit_req_${Date.now()}`),
+          targetProjectId: String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+          targetResourceScope: String(req.body?.targetResourceScope || ''),
+          executionIdentity: String(req.body?.executionIdentity || CURRICULUM_INFRA_PROVISIONER_SA),
+          requestedBy: caller.userId,
+          capabilityId: String(req.body?.capabilityId || ''),
+          currentPermissions: Array.isArray(req.body?.currentPermissions) ? req.body.currentPermissions.map(String) : [],
+          requiredPermissions: Array.isArray(req.body?.requiredPermissions) ? req.body.requiredPermissions.map(String) : [],
+          candidateNarrowRole: String(req.body?.candidateNarrowRole || ''),
+          durationSeconds: typeof req.body?.durationSeconds === 'number' ? req.body.durationSeconds : undefined,
+          piamAuthorizationRef: typeof req.body?.piamAuthorizationRef === 'string' ? req.body.piamAuthorizationRef : null,
+          humanApprovalRef: typeof req.body?.humanApprovalRef === 'string' ? req.body.humanApprovalRef : null,
+          approverIdentity: typeof req.body?.approverIdentity === 'string' ? req.body.approverIdentity : null
+        },
+        caller.principal
+      );
+      res.status(201).json({ success: true, jitPlan: plan });
+    } catch (err) {
+      handleCsIimeError(res, err);
+    }
+  });
+
+  router.post('/gcp-execution/advisory/analyze', (req: Request, res: Response) => {
+    try {
+      const analysis = advisoryService.analyzeInfrastructureRequest({
+        capabilityId: String(req.body?.capabilityId || ''),
+        operation: String(req.body?.operation || 'inspect'),
+        targetProjectId: String(req.body?.targetProjectId || process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4'),
+        targetResource: String(req.body?.targetResource || ''),
+        region: typeof req.body?.region === 'string' ? req.body.region : 'europe-west1',
+        scriptPath: typeof req.body?.scriptPath === 'string' ? req.body.scriptPath : null,
+        standaloneSchoolScope: typeof req.body?.standaloneSchoolScope === 'boolean' ? req.body.standaloneSchoolScope : undefined
+      });
+      res.json({ success: true, advisory: analysis });
     } catch (err) {
       handleCsIimeError(res, err);
     }

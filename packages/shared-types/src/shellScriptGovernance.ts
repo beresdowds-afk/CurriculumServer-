@@ -12,6 +12,22 @@
 
 export type ShellScriptRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
+export type ShellScriptCanonicalClassification =
+  | 'READ_ONLY'
+  | 'VALIDATION'
+  | 'CONFIGURATION'
+  | 'PROVISIONING'
+  | 'MODIFICATION'
+  | 'DESTRUCTIVE'
+  | 'MIGRATION';
+
+export type ShellScriptEligibilityOutcome =
+  | 'ELIGIBLE'
+  | 'INELIGIBLE'
+  | 'REQUIRES_APPROVAL'
+  | 'REQUIRES_REVALIDATION'
+  | 'REJECTED';
+
 export type ShellScriptOperation =
   | 'audit'
   | 'verify'
@@ -113,7 +129,7 @@ export interface ShellScriptReviewedApprovalRecord {
   readonly expiresAt: string;
   readonly piamApprovalId: string | null;
   readonly adoptBeforeCreateVerified: boolean;
-  readonly status: 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+  readonly status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'CONSUMED';
   readonly notes?: string;
 }
 
@@ -142,6 +158,8 @@ export interface ShellScriptEligibilityRequest {
   readonly adoptBeforeCreateVerified?: boolean;
   readonly approvalRef?: string | null;
   readonly commitSha?: string | null;
+  readonly expectedCommitSha?: string | null;
+  readonly boundTargetResource?: string | null;
   readonly cfipreReadiness?: CfipreReadinessAttestation | null;
   readonly args?: readonly string[];
   readonly idempotencyKey?: string;
@@ -150,6 +168,10 @@ export interface ShellScriptEligibilityRequest {
 export interface ShellScriptEligibilityDecision {
   readonly decisionId: string;
   readonly eligible: boolean;
+  readonly eligibilityOutcome: ShellScriptEligibilityOutcome;
+  readonly canonicalClassification: ShellScriptCanonicalClassification;
+  readonly boundResourceTypes: readonly string[];
+  readonly commitVerified: boolean;
   readonly code: string;
   readonly reasons: readonly string[];
   readonly scriptPath: string;

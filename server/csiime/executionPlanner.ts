@@ -12,7 +12,8 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CsIimeExecutionPlan,
-  CsIimePlanStepSpec
+  CsIimePlanStepSpec,
+  CsIimeReconciliationFinding
 } from '../../packages/shared-types/src/csiime';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
 import {
@@ -20,6 +21,160 @@ import {
   CsIimeAuthorizationGovernance
 } from './authorizationGovernance';
 import { sha256Hex, type CsIimeLedgerStore } from './ledgerRepository';
+
+export const INTERNAL_ONLY_PROTECTED_SERVICES: ReadonlySet<string> = new Set([
+  'unified-backend',
+  'curriculum-scme'
+]);
+
+export type CsIimeAdoptBeforeCreateAction =
+  | 'ADOPT_EXISTING'
+  | 'RECONCILE_EXISTING'
+  | 'CREATE_NEW'
+  | 'REPLACE_EXISTING'
+  | 'DELETE_EXISTING'
+  | 'NO_ACTION'
+  | 'BLOCKED';
+
+export interface CsIimeAdoptBeforeCreateDecision {
+  readonly resourceIdentifier: string;
+  readonly resourceType: CsIimeReconciliationFinding['resourceType'];
+  readonly provider: CsIimeReconciliationFinding['provider'];
+  readonly reconciliationStatus: CsIimeReconciliationFinding['status'];
+  readonly action: CsIimeAdoptBeforeCreateAction;
+  readonly requiresPiam: boolean;
+  readonly requiresHumanApproval: boolean;
+  readonly rationale: string;
+}
+
+/**
+ * Deterministic adopt-before-create planning classifier (Stage 4.2 / Part E3).
+ *
+ * Never proposes `CREATE_NEW` when an existing resource was observed (even if unadopted
+ * or drifted), and always returns `BLOCKED` on `INSPECTION_DENIED`, `UNKNOWN`, or
+ * `CONFLICTING` findings. Replacement and deletion require explicit caller opt-in AND
+ * always require PIAM + independent human approval.
+ */
+export function evaluateAdoptBeforeCreatePlan(
+  findings: readonly CsIimeReconciliationFinding[],
+  options?: {
+    allowExplicitReplacementIds?: readonly string[];
+    allowExplicitDeletionIds?: readonly string[];
+  }
+): readonly CsIimeAdoptBeforeCreateDecision[] {
+  const replaceSet = new Set(options?.allowExplicitReplacementIds ?? []);
+  const deleteSet = new Set(options?.allowExplicitDeletionIds ?? []);
+
+  return findings.map((finding): CsIimeAdoptBeforeCreateDecision => {
+    switch (finding.status) {
+      case 'COMPLIANT':
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'NO_ACTION',
+          requiresPiam: false,
+          requiresHumanApproval: false,
+          rationale: 'Observed resource matches desired configuration.'
+        };
+      case 'OWNERSHIP_UNCERTAIN':
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'ADOPT_EXISTING',
+          requiresPiam: true,
+          requiresHumanApproval: true,
+          rationale: 'Compatible existing resource lacks CS-IIME ownership metadata; adopt existing resource rather than recreating.'
+        };
+      case 'NON_COMPLIANT':
+        if (replaceSet.has(finding.resourceIdentifier)) {
+          return {
+            resourceIdentifier: finding.resourceIdentifier,
+            resourceType: finding.resourceType,
+            provider: finding.provider,
+            reconciliationStatus: finding.status,
+            action: 'REPLACE_EXISTING',
+            requiresPiam: true,
+            requiresHumanApproval: true,
+            rationale: 'Explicit replacement requested for drifted resource; requires PIAM authorization and independent human approval.'
+          };
+        }
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'RECONCILE_EXISTING',
+          requiresPiam: true,
+          requiresHumanApproval: true,
+          rationale: 'Existing resource drifted from desired state; reconcile in-place rather than blindly recreating.'
+        };
+      case 'MISSING':
+        if (finding.provenance && finding.provenance.confidence === 'UNVERIFIED') {
+          return {
+            resourceIdentifier: finding.resourceIdentifier,
+            resourceType: finding.resourceType,
+            provider: finding.provider,
+            reconciliationStatus: finding.status,
+            action: 'BLOCKED',
+            requiresPiam: true,
+            requiresHumanApproval: true,
+            rationale: 'Absence confidence is UNVERIFIED; creation is blocked until read-only discovery succeeds.'
+          };
+        }
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'CREATE_NEW',
+          requiresPiam: true,
+          requiresHumanApproval: true,
+          rationale: 'Resource verified absent by discovery; eligible for governed creation plan.'
+        };
+      case 'ORPHANED':
+        if (deleteSet.has(finding.resourceIdentifier)) {
+          return {
+            resourceIdentifier: finding.resourceIdentifier,
+            resourceType: finding.resourceType,
+            provider: finding.provider,
+            reconciliationStatus: finding.status,
+            action: 'DELETE_EXISTING',
+            requiresPiam: true,
+            requiresHumanApproval: true,
+            rationale: 'Explicit decommissioning requested for orphaned resource; requires destructive PIAM authorization and independent human approval.'
+          };
+        }
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'BLOCKED',
+          requiresPiam: true,
+          requiresHumanApproval: true,
+          rationale: 'Orphaned resource detected; automatic deletion prohibited without explicit decommissioning approval.'
+        };
+      case 'INSPECTION_DENIED':
+      case 'UNKNOWN':
+      case 'CONFLICTING':
+      default:
+        return {
+          resourceIdentifier: finding.resourceIdentifier,
+          resourceType: finding.resourceType,
+          provider: finding.provider,
+          reconciliationStatus: finding.status,
+          action: 'BLOCKED',
+          requiresPiam: true,
+          requiresHumanApproval: true,
+          rationale: `Fail-closed block: resource status '${finding.status}' prohibits creation, modification, or replacement.`
+        };
+    }
+  });
+}
 
 export class CsIimePlanningError extends Error {
   constructor(
@@ -32,7 +187,8 @@ export class CsIimePlanningError extends Error {
       | 'CROSS_TENANT_STEP_TARGET'
       | 'INVALID_PLAN_STATE'
       | 'PLAN_NOT_FOUND'
-      | 'FORBIDDEN_BROAD_IAM_ROLE',
+      | 'FORBIDDEN_BROAD_IAM_ROLE'
+      | 'FORBIDDEN_INTERNAL_INGRESS_WEAKENING',
     message: string,
     public readonly httpStatus = 400
   ) {
@@ -187,6 +343,23 @@ export class CsIimeExecutionPlanner {
           `Step '${step.stepKey}' targets tenant '${stepTenant}' which does not match plan tenant '${input.tenantId}'.`,
           403
         );
+      }
+
+      if (step.resourceType === 'cloud_run_service' && INTERNAL_ONLY_PROTECTED_SERVICES.has(step.resourceIdentifier.trim().toLowerCase())) {
+        const rawIngress = String(
+          step.expectedConfiguration.ingress ??
+            step.expectedConfiguration['run.googleapis.com/ingress'] ??
+            ''
+        )
+          .trim()
+          .toLowerCase();
+        if (rawIngress === 'all' || rawIngress === 'ingress_traffic_all' || rawIngress === 'public') {
+          throw new CsIimePlanningError(
+            'FORBIDDEN_INTERNAL_INGRESS_WEAKENING',
+            `Protected internal-only Cloud Run service '${step.resourceIdentifier}' must retain internal ingress; weakening to '${rawIngress}' is prohibited.`,
+            403
+          );
+        }
       }
 
       if (step.resourceType === 'iam_binding') {

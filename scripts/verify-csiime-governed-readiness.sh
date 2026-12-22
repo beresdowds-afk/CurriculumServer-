@@ -1027,22 +1027,23 @@ fi
 # SECTION J — Controlled Worker CLI & Signed Evidence Reconciliation Integrity
 # =============================================================================
 WORKER_FILE="${REPO_ROOT}/scripts/csiime-worker/governed-worker.mjs"
-GH_ADAPTER_FILE="${REPO_ROOT}/server/csiime/githubActionsAdapter.ts"
+CB_ADAPTER_FILE="${REPO_ROOT}/server/csiime/cloudBuildExecutionAdapter.ts"
+LEGACY_GH_ADAPTER_FILE="${REPO_ROOT}/server/csiime/githubActionsAdapter.ts"
 
-if [ -f "${WORKER_FILE}" ] && [ -f "${GH_ADAPTER_FILE}" ] \
+if [ -f "${WORKER_FILE}" ] && [ -f "${CB_ADAPTER_FILE}" ] && [ ! -f "${LEGACY_GH_ADAPTER_FILE}" ] \
    && grep -q "X-CSIIME-Worker-Token" "${WORKER_FILE}" \
    && grep -q "evidenceSignature" "${WORKER_FILE}" \
-   && grep -q "claimGovernedExecution" "${GH_ADAPTER_FILE}" \
-   && grep -q "verifyGitHubEvidenceSignature" "${GH_ADAPTER_FILE}"; then
+   && grep -q "claimGovernedExecution" "${CB_ADAPTER_FILE}" \
+   && grep -q "verifyCloudBuildEvidenceSignature" "${CB_ADAPTER_FILE}"; then
   record_check "J1" "J" "Controlled worker CLI, replay-protected claim, and HMAC-signed evidence verified" "PASS" \
-    "governed-worker.mjs and githubActionsAdapter.ts enforce atomic claim + HMAC-SHA256 evidence signature" \
-    "Worker CLI with claim, real read-back, and HMAC-SHA256 signed evidence" \
+    "governed-worker.mjs and cloudBuildExecutionAdapter.ts enforce atomic claim + HMAC-SHA256 evidence signature (legacy githubActionsAdapter.ts retired)" \
+    "Cloud Build worker CLI with claim, real read-back, and HMAC-SHA256 signed evidence" \
     "static:${WORKER_FILE}" "None"
 else
   record_check "J1" "J" "Controlled worker CLI, replay-protected claim, and HMAC-signed evidence verified" "FAIL" \
-    "Missing governed-worker.mjs, claimGovernedExecution, or verifyGitHubEvidenceSignature" \
-    "Worker CLI with claim, real read-back, and HMAC-SHA256 signed evidence" \
-    "static:${WORKER_FILE}" "Restore scripts/csiime-worker/governed-worker.mjs and signature verification"
+    "Missing governed-worker.mjs, cloudBuildExecutionAdapter.ts, claimGovernedExecution, verifyCloudBuildEvidenceSignature, or residual legacy githubActionsAdapter.ts present" \
+    "Cloud Build worker CLI with claim, real read-back, and HMAC-SHA256 signed evidence" \
+    "static:${WORKER_FILE}" "Restore scripts/csiime-worker/governed-worker.mjs and server/csiime/cloudBuildExecutionAdapter.ts and remove legacy githubActionsAdapter.ts"
 fi
 
 # =============================================================================

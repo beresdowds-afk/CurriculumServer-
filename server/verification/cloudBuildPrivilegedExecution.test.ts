@@ -13,7 +13,7 @@
  *     including standalone school infrastructure human approval enforcement, anti-self-approval,
  *     Tier B vs Tier C destructive isolation, and all 3 PostgreSQL provisioning modes.
  *  4. End-to-end Cloud Build execution mode in `scripts/csiime-worker/governed-worker.mjs`
- *     and `server/csiime/githubActionsAdapter.ts` / `routes.ts` (SHA-256 contract verification,
+ *     and `server/csiime/cloudBuildExecutionAdapter.ts` / `routes.ts` (SHA-256 contract verification,
  *     atomic replay-protected Cloud Build claim, HMAC-SHA256 evidence reconciliation).
  *  5. End-to-end Cloud Build mode in `scripts/piam-governance/governance.mjs` and `cli.mjs`
  *     (zero `gh` CLI dependency, honest `PIAM_UNAVAILABLE`, non-fabrication of `PIAM_VERIFIED`,
@@ -31,19 +31,19 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import type { CsIimeGitHubExecutionEvidence } from '../../packages/shared-types/src/csiime';
+import type { CsIimeCloudBuildExecutionEvidence } from '../../packages/shared-types/src/csiime';
 import type { PiamVerificationAdapter, PiamVerificationRequest } from '../piamVerificationAdapter';
 import { CsIimeAuthorizationGovernance } from '../csiime/authorizationGovernance';
 import { CsIimeExecutionEngine } from '../csiime/executionEngine';
 import { buildImmutableExecutionContract } from '../csiime/executionPolicyEngine';
 import {
-  computeGitHubEvidenceHash,
-  computeGitHubEvidenceSignature,
+  CloudBuildExecutionAdapter,
+  computeCloudBuildEvidenceHash,
+  computeCloudBuildEvidenceSignature,
   CSIIME_CLOUD_BUILD_CONFIG_FILE,
   CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE,
-  GitHubActionsExecutionAdapter,
-  type GitHubApiClient
-} from '../csiime/githubActionsAdapter';
+  type CloudBuildApiClient
+} from '../csiime/cloudBuildExecutionAdapter';
 import { InMemoryCsIimeLedgerStore, sha256Hex } from '../csiime/ledgerRepository';
 import { CsIimeProviderAdapterRegistry } from '../csiime/providerAdapters';
 import { createCsIimeRouter } from '../csiime/routes';
@@ -104,31 +104,28 @@ function extractTopLevelSubstitutionKeys(yamlContent: string): string[] {
   return keys;
 }
 
-function createStubGitHubClient(): GitHubApiClient {
+function createStubCloudBuildClient(): CloudBuildApiClient {
   let count = 0;
   return {
-    async getEnvironmentProtection(_repo, envName) {
+    async getTriggerProtection({ triggerName }) {
+      const isDestructive = triggerName.includes('destructive');
       return {
-        name: envName,
-        protection_rules: [
-          {
-            type: 'required_reviewers',
-            prevent_self_review: true,
-            reviewers: [{ type: 'User', reviewer: { id: 101 } }]
-          }
-        ],
-        deployment_branch_policy: {
-          protected_branches: true,
-          custom_branch_policies: false
-        }
+        name: triggerName,
+        disabled: false,
+        filename: isDestructive ? CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE : CSIIME_CLOUD_BUILD_CONFIG_FILE,
+        serviceAccount: `projects/${CANONICAL_PROJECT_ID}/serviceAccounts/${CANONICAL_DEPLOYER_SA}`,
+        approvalConfig: { approvalRequired: true },
+        github: { owner: 'beresdowds-afk', name: 'CurriculumServer-', push: { branch: '^main$' } }
       };
     },
-    async dispatchWorkflow(input) {
+    async runTrigger({ projectId, region }) {
       count += 1;
+      const buildId = `cb-dispatch-${count}`;
       return {
         accepted: true,
-        githubRunId: `dispatch-run-${count}`,
-        githubRunUrl: `https://github.com/${input.repository}/actions/runs/${count}`
+        cloudBuildBuildId: buildId,
+        cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${region}/${buildId}?project=${projectId}`,
+        operationName: `projects/${projectId}/locations/${region}/operations/op-${count}`
       };
     }
   };
@@ -652,18 +649,18 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
   const ledger = new InMemoryCsIimeLedgerStore();
   const piam = createStubPiamAdapter();
   const governance = new CsIimeAuthorizationGovernance(ledger, { piamAdapter: piam });
-  const ghClient = createStubGitHubClient();
-  const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance, { apiClient: ghClient });
+  const cbClient = createStubCloudBuildClient();
+  const cloudBuildAdapter = new CloudBuildExecutionAdapter(ledger, governance, { apiClient: cbClient });
   const adapters = new CsIimeProviderAdapterRegistry();
-  adapters.register(githubAdapter);
-  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+  adapters.register(cloudBuildAdapter);
+  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { cloudBuildAdapter });
 
   const auth = await governance.registerProjectAuthorization({
     projectId: CANONICAL_PROJECT_ID,
     projectNumber: '797788066041',
     ownershipScope: 'platform',
     approvedOperations: ['discover', 'create', 'update', 'configure', 'migrate', 'deploy', 'verify', 'decommission'],
-    approvedResourceTypes: ['github_workflow_run', 'cloud_run_service'],
+    approvedResourceTypes: ['cloud_build_run', 'cloud_run_service'],
     billingConstraint: 'platform-shared-budget',
     approvedBy: 'super-admin',
     expiresAt: new Date(Date.now() + 86_400_000).toISOString()
@@ -679,11 +676,11 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
     steps: [
       {
         stepKey: 'deploy-dedicated-flow',
-        provider: 'github_actions',
+        provider: 'cloud_build',
         resourceType: 'cloud_run_service',
         resourceIdentifier: 'curriculum-flow-school-alpha',
         operation: 'create',
-        adapterOrScriptRef: 'csiime-cloud-build-v1',
+        adapterOrScriptRef: 'csiime-cloud-build-v3',
         expectedConfiguration: { image: validDigest },
         dependsOn: [],
         rollbackSupported: true,
@@ -726,14 +723,14 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
     authorizationId: auth.authorizationId,
     piamApprovalId: 'piam-cb-flow-001'
   });
-  const dispatchId = dispatched.githubRun!.dispatchId;
+  const dispatchId = dispatched.cloudBuildRun!.dispatchId;
 
   // Record independent human approval prior to Cloud Build claim
-  await githubAdapter.recordGitHubEnvironmentApproval(dispatchId, {
+  await cloudBuildAdapter.recordCloudBuildApproval(dispatchId, {
     reviewerIdentity: 'ops-director@curriculum.ng',
     approved: true,
-    githubRunId: 'cb-tierb-001',
-    githubRunUrl: `https://console.cloud.google.com/cloud-build/builds;region=${CANONICAL_REGION}/cb-tierb-001?project=${CANONICAL_PROJECT_ID}`
+    cloudBuildBuildId: 'cb-tierb-001',
+    cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${CANONICAL_REGION}/cb-tierb-001?project=${CANONICAL_PROJECT_ID}`
   });
 
   const app = express();
@@ -838,19 +835,19 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
 
     // (d) Atomic Cloud Build claim succeeds once and rejects replay on second attempt
     const claimPayload = {
-      executionPlatform: 'cloud_build',
+      executionPlatform: 'GOOGLE_CLOUD_BUILD',
       executionId: dispatched.run.executionId,
       contractId: contract.contractId,
       repository: CANONICAL_REPOSITORY,
       workflowFile: CSIIME_CLOUD_BUILD_CONFIG_FILE,
-      githubRunId: 'cb-tierb-001',
-      githubRunUrl: `https://console.cloud.google.com/cloud-build/builds;region=${CANONICAL_REGION}/cb-tierb-001?project=${CANONICAL_PROJECT_ID}`,
+      cloudBuildBuildId: 'cb-tierb-001',
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${CANONICAL_REGION}/cb-tierb-001?project=${CANONICAL_PROJECT_ID}`,
       githubEnvironment: 'csiime-privileged-staging',
       ref: 'refs/heads/main',
       refProtected: true,
       actor: CANONICAL_DEPLOYER_SA
     };
-    const claimResp = await fetch(`${baseUrl}/github/runs/${dispatchId}/claim`, {
+    const claimResp = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/claim`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -860,18 +857,18 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
     });
     assert.equal(claimResp.status, 200, `Cloud Build claim failed: ${await claimResp.clone().text()}`);
 
-    const replayResp = await fetch(`${baseUrl}/github/runs/${dispatchId}/claim`, {
+    const replayResp = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/claim`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-CSIIME-Worker-Token': WORKER_SECRET
       },
-      body: JSON.stringify({ ...claimPayload, githubRunId: 'cb-tierb-002' })
+      body: JSON.stringify({ ...claimPayload, cloudBuildBuildId: 'cb-tierb-002' })
     });
     assert.equal(replayResp.status, 409, 'Replay claim must be rejected with 409');
 
     // (e) HMAC-SHA256 evidence reconciliation succeeds for the claimed Cloud Build execution
-    const evidenceBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
+    const evidenceBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
       dispatchId,
       contractId: contract.contractId,
       contractHash: contract.contractHash,
@@ -900,16 +897,16 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
       outcome: 'succeeded',
       completedAt: new Date().toISOString()
     };
-    const unsignedEv: CsIimeGitHubExecutionEvidence = {
+    const unsignedEv: CsIimeCloudBuildExecutionEvidence = {
       ...evidenceBase,
-      evidenceHash: computeGitHubEvidenceHash(evidenceBase)
+      evidenceHash: computeCloudBuildEvidenceHash(evidenceBase)
     };
-    const fullEvidence: CsIimeGitHubExecutionEvidence = {
+    const fullEvidence: CsIimeCloudBuildExecutionEvidence = {
       ...unsignedEv,
-      evidenceSignature: computeGitHubEvidenceSignature(unsignedEv, WORKER_SECRET)
+      evidenceSignature: computeCloudBuildEvidenceSignature(unsignedEv, WORKER_SECRET)
     };
 
-    const reconcileResp = await fetch(`${baseUrl}/github/runs/${dispatchId}/reconcile`, {
+    const reconcileResp = await fetch(`${baseUrl}/cloud-build/runs/${dispatchId}/reconcile`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -918,9 +915,9 @@ test('CS-IIME governed-worker.mjs & routes support Cloud Build contract verifica
       body: JSON.stringify({ evidence: fullEvidence })
     });
     assert.equal(reconcileResp.status, 200, `Reconcile failed: ${await reconcileResp.clone().text()}`);
-    const reconciled = (await reconcileResp.json()) as { success: boolean; githubRun: { status: string } };
+    const reconciled = (await reconcileResp.json()) as { success: boolean; cloudBuildRun: { status: string } };
     assert.equal(reconciled.success, true);
-    assert.equal(reconciled.githubRun.status, 'COMPLETED');
+    assert.equal(reconciled.cloudBuildRun.status, 'COMPLETED');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     server.closeAllConnections?.();

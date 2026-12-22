@@ -18,8 +18,8 @@ import path from 'node:path';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type {
+  CsIimeCloudBuildExecutionEvidence,
   CsIimeExecutionContract,
-  CsIimeGitHubExecutionEvidence,
   CsIimeProviderAdapter,
   CsIimeVerificationEvidence
 } from '../../packages/shared-types/src/csiime';
@@ -46,12 +46,15 @@ import {
   verifyExecutionContractIntegrity
 } from './executionPolicyEngine';
 import {
-  computeGitHubEvidenceHash,
-  CsIimeGitHubError,
-  GitHubActionsExecutionAdapter,
-  type GitHubApiClient,
-  type GitHubEnvironmentProtectionInfo
-} from './githubActionsAdapter';
+  CloudBuildExecutionAdapter,
+  computeCloudBuildEvidenceHash,
+  CsIimeCloudBuildError,
+  CSIIME_CLOUD_BUILD_CONFIG_FILE,
+  CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE,
+  CSIIME_CLOUD_BUILD_EXECUTION_SA,
+  type CloudBuildApiClient,
+  type CloudBuildTriggerProtectionInfo
+} from './cloudBuildExecutionAdapter';
 import { InMemoryCsIimeLedgerStore, sha256Hex } from './ledgerRepository';
 import { CsIimeProviderAdapterRegistry } from './providerAdapters';
 import { createCsIimeRouter } from './routes';
@@ -89,40 +92,48 @@ class StubVerifiedPiamAdapter implements PiamVerificationAdapter {
   }
 }
 
-class StubGitHubApiClient implements GitHubApiClient {
-  public dispatchCalls: Array<{ repository: string; workflowFile: string; ref: string; inputs: Record<string, string> }> = [];
+class StubCloudBuildApiClient implements CloudBuildApiClient {
+  public dispatchCalls: Array<{
+    projectId: string;
+    region: string;
+    triggerName: string;
+    branchName: string;
+    substitutions: Record<string, string>;
+  }> = [];
 
-  constructor(private readonly envOverride?: Partial<GitHubEnvironmentProtectionInfo>) {}
+  constructor(private readonly triggerOverride?: Partial<CloudBuildTriggerProtectionInfo>) {}
 
-  async getEnvironmentProtection(_repository: string, environmentName: string): Promise<GitHubEnvironmentProtectionInfo> {
+  async getTriggerProtection(input: {
+    projectId: string;
+    region: string;
+    triggerName: string;
+  }): Promise<CloudBuildTriggerProtectionInfo> {
+    const isDestructive = input.triggerName.includes('destructive');
     return {
-      name: environmentName,
-      protection_rules: [
-        {
-          type: 'required_reviewers',
-          prevent_self_review: true,
-          reviewers: [{ type: 'User', reviewer: { id: 9001 } }]
-        }
-      ],
-      deployment_branch_policy: {
-        protected_branches: true,
-        custom_branch_policies: false
-      },
-      ...this.envOverride
+      name: input.triggerName,
+      disabled: false,
+      filename: isDestructive ? CSIIME_CLOUD_BUILD_DESTRUCTIVE_CONFIG_FILE : CSIIME_CLOUD_BUILD_CONFIG_FILE,
+      serviceAccount: `projects/${input.projectId}/serviceAccounts/${CSIIME_CLOUD_BUILD_EXECUTION_SA}`,
+      approvalConfig: { approvalRequired: true },
+      github: { owner: 'beresdowds-afk', name: 'CurriculumServer-', push: { branch: '^main$' } },
+      ...this.triggerOverride
     };
   }
 
-  async dispatchWorkflow(input: {
-    repository: string;
-    workflowFile: string;
-    ref: string;
-    inputs: Record<string, string>;
+  async runTrigger(input: {
+    projectId: string;
+    region: string;
+    triggerName: string;
+    branchName: string;
+    substitutions: Record<string, string>;
   }) {
     this.dispatchCalls.push(input);
+    const buildId = `cb-run-${this.dispatchCalls.length}`;
     return {
       accepted: true,
-      githubRunId: `gh-run-${this.dispatchCalls.length}`,
-      githubRunUrl: `https://github.com/${input.repository}/actions/runs/${this.dispatchCalls.length}`
+      cloudBuildBuildId: buildId,
+      cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=${input.region}/${buildId}?project=${input.projectId}`,
+      operationName: `projects/${input.projectId}/locations/${input.region}/operations/op-${this.dispatchCalls.length}`
     };
   }
 }
@@ -183,18 +194,18 @@ class StubDirectPostgresAdapter implements CsIimeProviderAdapter {
 
 async function setupGovernedHarness(options?: {
   piamMode?: 'valid' | 'mismatched_hash' | 'unavailable';
-  envOverride?: Partial<GitHubEnvironmentProtectionInfo>;
+  triggerOverride?: Partial<CloudBuildTriggerProtectionInfo>;
 }) {
   const ledger = new InMemoryCsIimeLedgerStore();
   const piam = new StubVerifiedPiamAdapter(options?.piamMode ?? 'valid');
   const governance = new CsIimeAuthorizationGovernance(ledger, { piamAdapter: piam });
-  const ghClient = new StubGitHubApiClient(options?.envOverride);
-  const githubAdapter = new GitHubActionsExecutionAdapter(ledger, governance, { apiClient: ghClient });
+  const cbClient = new StubCloudBuildApiClient(options?.triggerOverride);
+  const cloudBuildAdapter = new CloudBuildExecutionAdapter(ledger, governance, { apiClient: cbClient });
   const pgAdapter = new StubDirectPostgresAdapter();
   const adapters = new CsIimeProviderAdapterRegistry();
   adapters.register(pgAdapter);
-  adapters.register(githubAdapter);
-  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { githubAdapter });
+  adapters.register(cloudBuildAdapter);
+  const engine = new CsIimeExecutionEngine(ledger, governance, adapters, { cloudBuildAdapter });
   let routeVerifyMode: 'dns_only' | 'full_pass' = 'full_pass';
   const stubDnsTlsVerifier: DomainDnsTlsVerifier = {
     verifierId: 'stub-backend-dns-tls-v1',
@@ -306,13 +317,13 @@ async function setupGovernedHarness(options?: {
     projectNumber: '797788066041',
     ownershipScope: 'platform',
     approvedOperations: ['discover', 'create', 'update', 'configure', 'migrate', 'deploy', 'verify', 'decommission'],
-    approvedResourceTypes: ['postgresql_schema', 'github_workflow_run', 'cloud_run_service', 'gcp_project'],
+    approvedResourceTypes: ['postgresql_schema', 'cloud_build_run', 'cloud_run_service', 'gcp_project'],
     billingConstraint: 'platform-shared-budget',
     approvedBy: 'super-admin-root',
     expiresAt: new Date(Date.now() + 86_400_000).toISOString()
   });
 
-  return { ledger, piam, governance, ghClient, githubAdapter, pgAdapter, engine, capacity, auth, setRouteVerifyMode };
+  return { ledger, piam, governance, cbClient, cloudBuildAdapter, pgAdapter, engine, capacity, auth, setRouteVerifyMode };
 }
 
 test('Phase 3: Policy classifies all Path A shared ops directly and all Path B privileged ops to GitHub Actions', () => {
@@ -413,8 +424,8 @@ test('Phase 3: Curriculum Server independent scaling guard blocks school-driven 
   );
 });
 
-test('Phase 3 & 4: Path A school onboarding executes directly WITHOUT GitHub Actions or routine PIAM', async () => {
-  const { ledger, engine, ghClient, pgAdapter, piam, auth } = await setupGovernedHarness();
+test('Phase 3 & 4: Path A school onboarding executes directly WITHOUT Cloud Build dispatch or routine PIAM', async () => {
+  const { ledger, engine, cbClient, pgAdapter, piam, auth } = await setupGovernedHarness();
 
   // Create & approve a routine shared tenant schema plan (Path A)
   const plan = await engine.planner.createPlan({
@@ -481,17 +492,17 @@ test('Phase 3 & 4: Path A school onboarding executes directly WITHOUT GitHub Act
   });
 
   assert.equal(result.classification, 'DIRECT_SHARED_EXECUTION');
-  assert.equal(result.githubRun, null);
+  assert.equal(result.cloudBuildRun, null);
   assert.equal(result.run.lifecycleStatus, 'COMPLETED');
   assert.equal(result.run.contractId, contract.contractId);
   assert.equal(result.run.contractHash, contract.contractHash);
-  assert.equal(ghClient.dispatchCalls.length, 0, 'Path A must NEVER invoke GitHub Actions');
+  assert.equal(cbClient.dispatchCalls.length, 0, 'Path A must NEVER invoke Cloud Build privileged triggers');
   assert.equal(piam.calls.length, 0, 'Path A must NEVER require routine PIAM approval');
   assert.deepEqual(pgAdapter.executedSteps, ['create-tenant-schema']);
 });
 
-test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects tampering/self-approval, and reconciles verified evidence', async () => {
-  const { ledger, engine, ghClient, githubAdapter, auth } = await setupGovernedHarness();
+test('Phase 4: Path B requires dual control (PIAM + Cloud Build human approval), rejects tampering/self-approval, and reconciles verified evidence', async () => {
+  const { ledger, engine, cbClient, cloudBuildAdapter, auth } = await setupGovernedHarness();
 
   const { contract } = await buildImmutableExecutionContract(
     {
@@ -518,7 +529,7 @@ test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects
 
   assert.equal(contract.executionClassification, 'GITHUB_GOVERNED_EXECUTION');
 
-  // 1. Dispatch Path B -> enters GITHUB_APPROVAL_PENDING (NEVER COMPLETED on dispatch!)
+  // 1. Dispatch Path B -> enters approval-pending state (NEVER COMPLETED on dispatch!)
   const dispatched = await engine.executeGovernedContract({
     contractId: contract.contractId,
     executionIdentity: 'curriculum-ci-deployer',
@@ -527,56 +538,54 @@ test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects
     piamApprovalId: 'piam-appr-001'
   });
 
-  assert.equal(dispatched.classification, 'GITHUB_GOVERNED_EXECUTION');
+  assert.equal(dispatched.classification, 'CLOUD_BUILD_GOVERNED_EXECUTION');
   assert.equal(dispatched.run.lifecycleStatus, 'GITHUB_APPROVAL_PENDING');
-  assert.ok(dispatched.githubRun);
-  assert.equal(dispatched.githubRun.status, 'GITHUB_APPROVAL_PENDING');
-  assert.equal(dispatched.githubRun.piamVerified, true);
-  assert.equal(dispatched.githubRun.githubEnvironmentApproved, false);
-  assert.equal(ghClient.dispatchCalls.length, 1);
-  // Priority 2: Dispatch passes ONLY minimal reference inputs; authoritative contract is fetched by worker from API
-  assert.deepEqual(Object.keys(ghClient.dispatchCalls[0].inputs).sort(), [
-    'contract_id',
-    'dispatch_id',
-    'execution_id',
-    'target_environment'
-  ]);
-  assert.equal(ghClient.dispatchCalls[0].inputs.contract_id, contract.contractId);
-  assert.equal(ghClient.dispatchCalls[0].inputs.dispatch_id, dispatched.githubRun.dispatchId);
+  assert.ok(dispatched.cloudBuildRun);
+  assert.equal(dispatched.cloudBuildRun.executionPlatform, 'GOOGLE_CLOUD_BUILD');
+  assert.equal(dispatched.cloudBuildRun.executionContractEnvelope?.targetExecutionPlatform, 'GOOGLE_CLOUD_BUILD');
+  assert.equal(dispatched.cloudBuildRun.status, 'GITHUB_APPROVAL_PENDING');
+  assert.equal(dispatched.cloudBuildRun.piamVerified, true);
+  assert.equal(dispatched.cloudBuildRun.githubEnvironmentApproved, false);
+  assert.equal(cbClient.dispatchCalls.length, 1);
+  // Minimal reference substitutions passed to Cloud Build trigger; authoritative contract is fetched by worker from API
+  assert.equal(cbClient.dispatchCalls[0].substitutions._CONTRACT_ID, contract.contractId);
+  assert.equal(cbClient.dispatchCalls[0].substitutions._DISPATCH_ID, dispatched.cloudBuildRun.dispatchId);
+  assert.equal(cbClient.dispatchCalls[0].substitutions._TARGET_ENVIRONMENT, 'production');
+  assert.ok(cbClient.dispatchCalls[0].substitutions._AUDIT_CORRELATION_ID);
 
-  // 2. Dual control is NOT satisfied yet without GitHub Environment approval
+  // 2. Dual control is NOT satisfied yet without Cloud Build human approval
   await assert.rejects(
-    () => githubAdapter.assertDualControlSatisfied(dispatched.githubRun!.dispatchId),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'DUAL_CONTROL_INCOMPLETE'
+    () => cloudBuildAdapter.assertDualControlSatisfied(dispatched.cloudBuildRun!.dispatchId),
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'DUAL_CONTROL_INCOMPLETE'
   );
 
   // 3. Self-approval by requester is strictly forbidden
   await assert.rejects(
     () =>
-      githubAdapter.recordGitHubEnvironmentApproval(dispatched.githubRun!.dispatchId, {
+      cloudBuildAdapter.recordCloudBuildApproval(dispatched.cloudBuildRun!.dispatchId, {
         reviewerIdentity: 'ops-requester',
         approved: true
       }),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'SELF_APPROVAL_FORBIDDEN'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'SELF_APPROVAL_FORBIDDEN'
   );
 
-  // 4. Independent GitHub Environment human reviewer approves -> READY_TO_EXECUTE
-  const approvedGh = await githubAdapter.recordGitHubEnvironmentApproval(dispatched.githubRun!.dispatchId, {
+  // 4. Independent Cloud Build human reviewer approves -> READY_TO_EXECUTE
+  const approvedCb = await cloudBuildAdapter.recordCloudBuildApproval(dispatched.cloudBuildRun!.dispatchId, {
     reviewerIdentity: 'lead-platform-approver',
     approved: true,
-    githubRunId: 'gh-run-1',
-    githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/1'
+    cloudBuildBuildId: 'cb-run-1',
+    cloudBuildLogUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-1?project=${PROJECT_ID}`
   });
-  assert.equal(approvedGh.status, 'READY_TO_EXECUTE');
-  assert.equal(approvedGh.githubEnvironmentApproved, true);
+  assert.equal(approvedCb.status, 'READY_TO_EXECUTE');
+  assert.equal(approvedCb.githubEnvironmentApproved, true);
 
   // 5. Tampered evidence (wrong contractHash) is rejected fail-closed
-  const tamperedBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
-    dispatchId: dispatched.githubRun.dispatchId,
+  const tamperedBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
+    dispatchId: dispatched.cloudBuildRun.dispatchId,
     contractId: contract.contractId,
     contractHash: '0'.repeat(64), // Tampered!
-    githubRunId: 'gh-run-1',
-    githubRunUrl: 'https://github.com/beresdowds-afk/CurriculumServer-/actions/runs/1',
+    githubRunId: 'cb-run-1',
+    githubRunUrl: `https://console.cloud.google.com/cloud-build/builds;region=europe-west1/cb-run-1?project=${PROJECT_ID}`,
     commitSha: '9'.repeat(40),
     githubEnvironment: 'csiime-privileged-production',
     environmentApproved: true,
@@ -591,16 +600,16 @@ test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects
   };
   await assert.rejects(
     () =>
-      engine.reconcileGovernedGitHubRun(
-        dispatched.githubRun!.dispatchId,
-        { ...tamperedBase, evidenceHash: computeGitHubEvidenceHash(tamperedBase) },
+      engine.reconcileGovernedCloudBuildRun(
+        dispatched.cloudBuildRun!.dispatchId,
+        { ...tamperedBase, evidenceHash: computeCloudBuildEvidenceHash(tamperedBase) },
         'ops-requester'
       ),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'EVIDENCE_VERIFICATION_FAILED'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'EVIDENCE_VERIFICATION_FAILED'
   );
 
   // 6. Valid cryptographic evidence reconciles cleanly to COMPLETED and writes verified inventory
-  const validEvidenceBase: Omit<CsIimeGitHubExecutionEvidence, 'evidenceHash'> = {
+  const validEvidenceBase: Omit<CsIimeCloudBuildExecutionEvidence, 'evidenceHash'> = {
     ...tamperedBase,
     contractHash: contract.contractHash,
     verifiedResources: [
@@ -613,18 +622,18 @@ test('Phase 4: Path B requires dual control (PIAM + GitHub Environment), rejects
       }
     ]
   };
-  const validEvidence: CsIimeGitHubExecutionEvidence = {
+  const validEvidence: CsIimeCloudBuildExecutionEvidence = {
     ...validEvidenceBase,
-    evidenceHash: computeGitHubEvidenceHash(validEvidenceBase)
+    evidenceHash: computeCloudBuildEvidenceHash(validEvidenceBase)
   };
 
-  const reconciled = await engine.reconcileGovernedGitHubRun(
-    dispatched.githubRun.dispatchId,
+  const reconciled = await engine.reconcileGovernedCloudBuildRun(
+    dispatched.cloudBuildRun.dispatchId,
     validEvidence,
     'ops-requester'
   );
-  assert.equal(reconciled.githubRun.status, 'COMPLETED');
-  assert.equal(reconciled.githubRun.evidenceVerified, true);
+  assert.equal(reconciled.cloudBuildRun.status, 'COMPLETED');
+  assert.equal(reconciled.cloudBuildRun.evidenceVerified, true);
   assert.equal(reconciled.executionRun?.lifecycleStatus, 'COMPLETED');
 
   const inventory = await ledger.listDiscoveredResources({ projectId: PROJECT_ID, resourceType: 'cloud_run_service' });
@@ -664,12 +673,10 @@ test('Phase 4: Fail-closed rejections for PIAM unavailable, contract hash mismat
     /PIAM_UNAVAILABLE/
   );
 
-  // Unprotected GitHub Environment (prevent_self_review=false) -> fails closed
+  // Unprotected Cloud Build trigger (approvalRequired=false) -> fails closed
   const h2 = await setupGovernedHarness({
-    envOverride: {
-      protection_rules: [
-        { type: 'required_reviewers', prevent_self_review: false, reviewers: [{ type: 'User', reviewer: { id: 1 } }] }
-      ]
+    triggerOverride: {
+      approvalConfig: { approvalRequired: false }
     }
   });
   const { contract: c2 } = await buildImmutableExecutionContract(
@@ -697,7 +704,7 @@ test('Phase 4: Fail-closed rejections for PIAM unavailable, contract hash mismat
         requestedBy: 'super-admin',
         piamApprovalId: 'piam-ok'
       }),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'ENVIRONMENT_PROTECTION_INVALID'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'TRIGGER_PROTECTION_INVALID'
   );
 
   // Contract tampering invalidates integrity
@@ -728,7 +735,7 @@ test('Phase 4: Fail-closed rejections for PIAM unavailable, contract hash mismat
     (err: unknown) => err instanceof CsIimePolicyError && err.code === 'MUTABLE_CONTAINER_IMAGE_FORBIDDEN'
   );
 
-  // Expired approval window transitions GitHub run to EXPIRED
+  // Expired approval window transitions Cloud Build run to EXPIRED
   const h3 = await setupGovernedHarness();
   const { contract: c3 } = await buildImmutableExecutionContract(
     {
@@ -757,14 +764,14 @@ test('Phase 4: Fail-closed rejections for PIAM unavailable, contract hash mismat
   });
   await assert.rejects(
     () =>
-      h3.githubAdapter.recordGitHubEnvironmentApproval(d3.githubRun!.dispatchId, {
+      h3.cloudBuildAdapter.recordCloudBuildApproval(d3.cloudBuildRun!.dispatchId, {
         reviewerIdentity: 'second-reviewer',
         approved: true,
         nowMs: Date.parse(c3.approvalExpiry) + 60_000
       }),
-    (err: unknown) => err instanceof CsIimeGitHubError && err.code === 'CONTRACT_EXPIRED'
+    (err: unknown) => err instanceof CsIimeCloudBuildError && err.code === 'CONTRACT_EXPIRED'
   );
-  const expiredRun = await h3.ledger.getGitHubWorkflowRun(d3.githubRun!.dispatchId);
+  const expiredRun = await h3.ledger.getGitHubWorkflowRun(d3.cloudBuildRun!.dispatchId);
   assert.equal(expiredRun?.status, 'EXPIRED');
 });
 

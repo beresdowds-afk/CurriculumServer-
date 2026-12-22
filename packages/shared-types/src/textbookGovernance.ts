@@ -283,11 +283,15 @@ export interface QaCriticalFailure {
   remediationTarget: 'chapter' | 'section' | 'illustration' | 'textbook';
 }
 
+export type TextbookQaEvaluationMode = 'chapter' | 'whole_textbook';
+
 export interface IndependentTextbookQaReport {
   id?: string;
   textbookId: string;
   curriculumVersionId: string;
   policyResolutionChecksum: string;
+  evaluationMode?: TextbookQaEvaluationMode;
+  targetChapterId?: string | null;
   weightedScore: number;
   qaDecision: TextbookQaDecision;
   overallPassed: boolean;

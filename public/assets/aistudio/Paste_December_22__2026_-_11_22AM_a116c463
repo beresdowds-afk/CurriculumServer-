@@ -1,0 +1,1011 @@
+GOOGLE AI STUDIO — CURRICULUM SERVER
+
+STAGE 4.1–4.3 REMEDIATION AND PREREQUISITE-CLOSURE IMPLEMENTATION PROMPT
+
+Programme: Curriculum Server — Stage 4 Operational Acceptance and Production Readiness
+Implementation scope: Stage 4.1, Stage 4.2 and Stage 4.3
+Project: "curious-subject-477114-e4"
+Project number: "797788066041"
+Primary region: "europe-west1"
+Repository: "beresdowds-afk/CurriculumServer-"
+Execution environment: Google AI Studio repository workspace
+
+---
+
+PART A — YOUR ASSIGNMENT
+
+Act as the senior platform architect, DevSecOps engineer, infrastructure automation engineer, database governance engineer and implementation reviewer responsible for the next controlled remediation phase of Curriculum Server.
+
+Your task is to inspect the existing repository and implement the necessary repository-level corrections, missing engineering artifacts, architecture reconciliations, tests and documentation required to close the outstanding prerequisites identified in the Stage 4 Operational Acceptance and Production Readiness Final Report.
+
+This is a continuation of the existing implementation programme.
+
+Stages 1, 2 and 3 have already been implemented. Stage 4 repository-level acceptance has also been substantially implemented. Do not rebuild these foundations.
+
+You must preserve all previously completed work and make only targeted, evidence-based changes.
+
+Your immediate assignment is to close:
+
+1. Stage 4.1 — Readiness assessment, baseline reconciliation and prerequisite closure.
+2. Stage 4.2 — CS-IIME discovery, infrastructure planning and implementation-readiness closure.
+3. Stage 4.3 — PIAM, authorization governance and Shell Script Governance acceptance closure.
+
+The work must prepare the repository for the later controlled live-execution phases. It must not execute those live phases.
+
+---
+
+PART B — AUTHORITATIVE EXISTING IMPLEMENTATION BASELINE
+
+The following work has already been implemented and verified. Treat these as existing foundations to inspect and preserve.
+
+B1. Cloud Build CI/CD authority
+
+The repository has:
+
+- Cloud Build established as the authoritative CI/CD execution platform.
+- No ".github/workflows" files.
+- "scripts/governance/verify-cicd-authority.ts".
+- Fourteen enforced CI/CD authority governance invariants.
+- Cloud Build validation and controlled-execution configurations.
+- Existing deployment and privileged-execution governance structures.
+
+Do not restore GitHub Actions workflows or introduce another production deployment authority.
+
+GitHub remains the source repository. Cloud Build remains the authoritative validation, build, deployment and approved infrastructure-execution platform.
+
+B2. Shell Script Governance
+
+The repository has:
+
+- "scripts/governance/reviewed-script-baseline.json".
+- Shell Script Governance checks.
+- Eighteen repository shell scripts classified.
+- Eighteen matching SHA-256 baseline digests.
+- Zero unclassified scripts.
+- Zero detected digest drift.
+
+Preserve the baseline and its integrity. Do not regenerate or replace approved hashes merely to make a failing check pass.
+
+B3. CS-IIME architecture
+
+The existing "server/csiime/" implementation includes the architectural foundations for:
+
+- Infrastructure discovery.
+- Infrastructure planning.
+- Authorization governance.
+- PIAM integration and independence.
+- Shell Script Governance.
+- Cloud Build submission and execution adapters.
+- Capability registration.
+- GCP infrastructure execution.
+- Provider adapters.
+- Provisioning workflow coordination.
+- Execution evidence and reconciliation.
+
+Inspect the actual implementations before deciding whether a capability is missing, incomplete or already implemented.
+
+B4. Stage 4 acceptance implementation
+
+The repository already contains:
+
+"server/verification/stage4OperationalAcceptance.test.ts"
+
+This is explicitly a mocked repository acceptance suite. It is not live GCP acceptance.
+
+The following documentation already exists under "docs/stage-4/":
+
+1. "STAGE_4_READINESS_ASSESSMENT.md"
+2. "CS_IIME_DISCOVERY_AND_PLANNING_ACCEPTANCE.md"
+3. "PIAM_AND_SHELL_GOVERNANCE_ACCEPTANCE.md"
+4. "CLOUD_BUILD_CONTROLLED_EXECUTION_ACCEPTANCE.md"
+5. "GCP_INFRASTRUCTURE_EXECUTION_ACCEPTANCE.md"
+6. "PROVISIONING_COMPONENT_ACCEPTANCE.md"
+7. "SECURITY_RECOVERY_AND_RECONCILIATION.md"
+8. "END_TO_END_ACCEPTANCE_REPORT.md"
+9. "STAGE_4_PRODUCTION_READINESS_MATRIX.md"
+
+Review and update these documents where required. Do not create duplicate documents with different names.
+
+B5. Previously verified test results
+
+The Stage 4 report recorded:
+
+- TypeScript compilation: PASS.
+- ESLint: PASS.
+- Production build: PASS.
+- CI/CD authority verification: PASS.
+- Shell governance: 18/18 PASS.
+- Static migration integrity: migrations 001–090 PASS.
+- PIAM governance tests: 5/5 PASS.
+- CS-IIME tests: 84/84 PASS.
+- SCME tests: 63/63 PASS.
+- Separation tests: 22/22 PASS.
+- Security and release governance tests: 29/29 PASS.
+- Stage 4 mocked operational acceptance: 5/5 PASS.
+
+One existing provisioning test defect was identified:
+
+"server/provisioning/fiveSuitesProvisioningAcceptance.test.ts"
+
+Scenario 46 expects 89 migrations, although migrations 001–090 exist. This must be investigated and corrected narrowly.
+
+The live GCP acceptance plan was not executed. Docker and live PostgreSQL 17 migration replay were unavailable in the AI Studio environment.
+
+These historical results must not be represented as newly executed tests unless you actually rerun them.
+
+---
+
+PART C — NON-NEGOTIABLE GOVERNANCE AND SAFETY RULES
+
+C1. Repository preservation
+
+Before making changes:
+
+1. Inspect the repository structure and relevant source files.
+2. Inspect the existing Git status if Git metadata is available.
+3. Identify existing modifications, untracked files and generated artifacts.
+4. Preserve all pre-existing work.
+5. Establish the precise scope of files you intend to change.
+6. Report any missing repository history or Git metadata.
+
+The previous AI Studio workspace did not have ".git" metadata. If this remains true, do not pretend that you can verify branches, commits, diffs or working-tree cleanliness.
+
+Do not overwrite existing work to make the implementation easier.
+
+C2. No live GCP mutation
+
+This assignment is repository implementation and offline acceptance only.
+
+You are not authorized to:
+
+- Create or delete GCP resources.
+- Create or modify service accounts.
+- Grant or revoke IAM permissions.
+- Create or modify Cloud Build triggers.
+- Execute privileged Cloud Build builds.
+- Create buckets, VPC connectors, networks or private worker pools.
+- Change Cloud Run services or revisions.
+- Deploy SCME or provisioning components.
+- Read, rotate or change production secrets.
+- Provision standalone school infrastructure.
+- Execute destructive or irreversible operations.
+
+Do not use production credentials or attempt to bypass the absence of live authorization.
+
+Where live verification is needed, prepare a precise, human-approved execution specification and mark the operation "BLOCKED_LIVE_AUTHORIZATION".
+
+C3. PIAM independence
+
+PIAM remains the independent authorization authority.
+
+CS-IIME must not:
+
+- Create its own approval in place of PIAM.
+- Treat a planning decision as an authorization.
+- Convert a missing approval into an implicit approval.
+- Manufacture approval references.
+- Execute a privileged action because a script hash is valid.
+- Bypass human approval requirements.
+
+All authorization checks must fail closed.
+
+C4. Immutable migration history
+
+Do not modify, renumber, delete, reset, squash or regenerate SQL migrations 001–090.
+
+Migration 081 remains checksum-sensitive.
+
+The central Curriculum Server and SCME database arrangements remain on Supabase under the established architecture, unless an explicit formal architecture decision changes that arrangement.
+
+Cloud SQL is reserved for approved standalone school/customer-owned GCP workloads and other EastForte workloads.
+
+C5. No public ingress workaround
+
+"unified-backend" must retain internal ingress.
+
+Do not make it publicly accessible to simplify private connectivity tests.
+
+C6. No invented runtime artifacts
+
+Do not invent entrypoints, service contracts, environment variables, execution commands, container images or Workflows definitions without grounding them in the actual source architecture.
+
+Where an interface is missing, design and document it before implementing it.
+
+C7. No fabricated acceptance evidence
+
+Every test result must distinguish:
+
+- Executed and passed.
+- Executed and failed.
+- Not executed.
+- Blocked by tooling.
+- Blocked by live authorization.
+- Mocked or simulated.
+- Pending independent verification.
+
+Do not describe mocked acceptance as live operational acceptance.
+
+---
+
+PART D — STAGE 4.1: READINESS BASELINE AND PREREQUISITE CLOSURE
+
+Objective
+
+Reconcile the existing Stage 4 final report against the current repository and produce an authoritative, technically accurate remediation baseline.
+
+D1. Re-inspect the existing implementation
+
+Inspect at minimum:
+
+- "cloudbuild.yaml"
+- "deploy/cloud-build/"
+- "deploy/cloud-run/"
+- "server/csiime/"
+- "server/scme/"
+- "server/provisioning/"
+- "server/verification/"
+- "scripts/governance/"
+- "scripts/gcp-acceptance/"
+- "scripts/piam-governance/"
+- "docs/stage-4/"
+- Relevant package scripts and test configurations.
+- SQL migration inventory 001–090.
+
+Determine whether the previous Stage 4 report accurately describes the current source.
+
+Identify:
+
+- Missing implementations.
+- Incomplete implementations.
+- Incorrect configuration.
+- Contradictory architecture decisions.
+- Missing test coverage.
+- Stale documentation.
+- Existing defects.
+- Prerequisites that require live GCP access.
+
+Do not assume that a previous report is correct merely because it was previously accepted.
+
+D2. Resolve the SCME database architecture discrepancy
+
+This is a mandatory architecture reconciliation task.
+
+The Stage 4 report identified a discrepancy between:
+
+- "deploy/cloud-run/curriculum-scme-service.yaml", which specifies Cloud SQL "curriculum_scme".
+- The established Curriculum Server database architecture, which retains the central Curriculum Server and SCME database arrangements on Supabase unless separately approved.
+
+The authoritative architecture for this implementation is:
+
+1. Central Curriculum Server database arrangements, including SCME, remain on Supabase.
+2. Cloud SQL is not to be introduced as an unapproved replacement for the central SCME database.
+3. Cloud SQL remains available for approved standalone school/customer-owned GCP workloads and other EastForte workloads.
+4. Runtime and migration database connectivity must remain appropriately separated.
+5. Runtime connectivity must preserve the approved Supavisor configuration and TLS requirements.
+
+Required work:
+
+- Inspect the SCME service manifest and all associated deployment/build configuration.
+- Trace the actual database connection configuration used by SCME.
+- Identify whether Cloud SQL references are active, illustrative, stale or mandatory.
+- Identify any conflicting environment variables, secret references, connection strings or documentation.
+- Propose the smallest safe correction.
+- Implement the correction only where the intended Supabase architecture is unambiguous.
+- Do not invent a production connection URL or secret value.
+- Do not create or modify a production secret.
+- Update the SCME architecture and commissioning documentation.
+
+If the source architecture does not conclusively establish the correct implementation detail, do not guess. Record the precise decision required from Architecture Governance and mark it "BLOCKED_ARCHITECTURE_DECISION".
+
+D3. Resolve the provisioning migration-count test defect
+
+Inspect:
+
+"server/provisioning/fiveSuitesProvisioningAcceptance.test.ts"
+
+Investigate Scenario 46 and determine why it expects 89 migrations when the repository contains migrations 001–090.
+
+Requirements:
+
+- Determine whether the test expectation is stale.
+- Verify that the test is checking the intended migration inventory rather than a historical subset.
+- Correct only the stale assertion if that is the proven cause.
+- Do not alter any SQL migration.
+- Do not weaken the assertion or remove the test.
+- Add an explanatory assertion or comment if useful.
+- Run the affected provisioning test suite.
+- Run migration static verification.
+
+Report the exact change and test results.
+
+D4. Establish the PG17 verification readiness contract
+
+The existing report records that Docker and psql were unavailable.
+
+Prepare a repository-level verification contract for PostgreSQL 17 migration and RLS replay.
+
+Inspect the existing migration test tooling and determine:
+
+- Required PostgreSQL 17 image and version.
+- Required extensions.
+- Required environment variables.
+- Migration execution order.
+- RLS verification requirements.
+- Required roles and privilege assumptions.
+- Database cleanup and isolation requirements.
+- How the test proves that RLS policies are actually effective.
+- How test evidence is captured.
+
+The verification must be repeatable in a Docker-enabled Cloud Build environment.
+
+Do not create a production database or connect to Supabase.
+
+Do not claim that a static migration test proves live PostgreSQL compatibility.
+
+D5. Correct the readiness matrix
+
+Update:
+
+"docs/stage-4/STAGE_4_PRODUCTION_READINESS_MATRIX.md"
+
+Ensure the matrix distinguishes repository acceptance from live acceptance.
+
+Each category must have:
+
+- Requirement.
+- Owning component.
+- Evidence.
+- Status.
+- Outstanding dependency.
+- Next action.
+
+Use only these statuses:
+
+- "PASS_REPOSITORY_VERIFIED"
+- "PASS_LIVE_VERIFIED"
+- "FAIL"
+- "BLOCKED_LIVE_AUTHORIZATION"
+- "BLOCKED_PREREQUISITE"
+- "BLOCKED_TOOLING"
+- "BLOCKED_ARCHITECTURE_DECISION"
+- "PENDING"
+- "NOT_APPLICABLE"
+
+Do not upgrade any live category to PASS without actual live evidence.
+
+D6. Stage 4.1 exit criteria
+
+Stage 4.1 is complete only when:
+
+- The repository baseline has been re-inspected.
+- The SCME database policy discrepancy has been resolved or formally isolated as an architecture decision.
+- The stale migration-count test defect has been corrected and verified, if confirmed.
+- PG17 live replay requirements are documented and executable in the appropriate future environment.
+- The Stage 4 readiness matrix accurately reflects current evidence.
+- All outstanding blockers have owners and actionable closure criteria.
+
+---
+
+PART E — STAGE 4.2: CS-IIME DISCOVERY, INFRASTRUCTURE PLANNING AND PREREQUISITE IMPLEMENTATION
+
+Objective
+
+Ensure CS-IIME can reliably discover the infrastructure requirements, determine the intended implementation, identify missing prerequisites, and produce safe execution plans without performing live infrastructure mutations.
+
+E1. Audit the CS-IIME lifecycle
+
+Inspect the existing "server/csiime/" modules and trace the actual lifecycle:
+
+1. Discovery.
+2. Inventory normalization.
+3. Desired-state definition.
+4. Existing-resource adoption assessment.
+5. Dependency resolution.
+6. Infrastructure planning.
+7. Risk classification.
+8. Authorization requirement identification.
+9. Execution eligibility.
+10. Cloud Build execution contract preparation.
+11. Post-execution verification.
+12. Reconciliation and audit.
+
+For each lifecycle stage, identify:
+
+- Implemented functionality.
+- Inputs and outputs.
+- Validation rules.
+- Failure behaviour.
+- Tests.
+- Missing functionality.
+- Security boundaries.
+
+Do not rewrite modules that already satisfy the requirement.
+
+E2. Establish reliable infrastructure discovery
+
+Ensure the discovery system can distinguish:
+
+- A resource that exists and is healthy.
+- A resource that exists but is misconfigured.
+- A resource that exists but is not adopted into the desired-state model.
+- A resource that is missing.
+- A resource that cannot be inspected because of missing permissions.
+- A resource whose state is unknown.
+
+The system must never classify a resource as absent merely because an inspection operation was denied or unavailable.
+
+Every discovery result must carry provenance and an appropriate confidence/status classification.
+
+E3. Enforce adopt-before-create
+
+Ensure the planning system checks for an existing compatible resource before proposing creation.
+
+Plans must distinguish:
+
+- "ADOPT_EXISTING"
+- "RECONCILE_EXISTING"
+- "CREATE_NEW"
+- "REPLACE_EXISTING"
+- "DELETE_EXISTING"
+- "NO_ACTION"
+- "BLOCKED"
+
+Destructive or replacement operations must require explicit authorization and independent approval.
+
+No automatic recreation of existing infrastructure merely because a deployment manifest differs from live state.
+
+E4. Establish desired-state and execution-plan contracts
+
+Review and, where necessary, implement typed contracts for:
+
+- Infrastructure discovery results.
+- Desired-state specifications.
+- Resource dependency graphs.
+- Infrastructure plans.
+- Plan validation.
+- Risk classification.
+- Authorization requirements.
+- Execution eligibility.
+- Precondition checks.
+- Execution evidence.
+- Post-execution verification.
+- Reconciliation results.
+
+Contracts must be validated at boundaries.
+
+Reject unknown or unsupported operations.
+
+Ensure plans are deterministic, auditable and reproducible.
+
+E5. Provisioning architecture prerequisite inventory
+
+The Stage 4 report identified missing standalone runtime artifacts for four provisioning components:
+
+1. "curriculum-provisioning-agent"
+2. "curriculum-project-factory"
+3. "curriculum-infrastructure-deployer"
+4. "curriculum-domain-manager"
+
+The three existing Cloud Run Jobs are:
+
+- "curriculum-project-factory"
+- "curriculum-infrastructure-deployer"
+- "curriculum-domain-manager"
+
+Inspect the actual source for each component.
+
+For each one, determine:
+
+- Whether a dedicated application/service implementation exists.
+- Whether a verified entrypoint exists.
+- Whether a dedicated Dockerfile exists.
+- Whether the build configuration exists.
+- Whether a Cloud Run Job manifest exists.
+- Whether the execution contract is defined.
+- Whether inputs and outputs are validated.
+- Whether authentication and authorization are integrated.
+- Whether retry and idempotency behaviour is defined.
+- Whether audit and execution evidence are persisted.
+- Whether failure and compensation behaviour are defined.
+- Whether tests exist.
+- Whether the existing live component uses an appropriate image.
+
+Do not assume that a frontend or backend image is a suitable provisioning runtime.
+
+Do not invent missing application functionality merely to create a Dockerfile.
+
+E6. Design the missing provisioning artifacts
+
+Where a component is genuinely incomplete, prepare the minimal implementation needed to establish a safe, testable runtime contract.
+
+The design must address:
+
+Provisioning Agent
+
+- Dedicated executable service contract.
+- Authentication and authorization.
+- PIAM approval integration.
+- CS-IIME governance integration.
+- Workflow coordination.
+- Execution evidence.
+- Fail-closed handling.
+
+Project Factory
+
+- Project creation/adoption contract.
+- Existing-project inspection.
+- Organization and folder constraints.
+- Required API and IAM prerequisites.
+- Idempotency.
+- Failure recovery.
+- Evidence capture.
+
+Infrastructure Deployer
+
+- Approved infrastructure-plan input.
+- Plan integrity verification.
+- PIAM approval verification.
+- CS-IIME execution eligibility.
+- Controlled Cloud Build handoff.
+- Post-execution verification.
+- Reconciliation.
+
+Domain Manager
+
+- Domain ownership and authorization verification.
+- DNS change planning.
+- Certificate lifecycle requirements.
+- Safe retry and reconciliation.
+- Explicit approval for externally visible changes.
+
+Where the source architecture does not define a necessary contract, produce a documented proposal and mark it for engineering approval rather than inventing production behaviour.
+
+E7. Cloud Workflows prerequisite assessment
+
+Inspect the existing provisioning workflow architecture.
+
+Determine whether the required Cloud Workflows definitions actually exist and whether they correctly coordinate the three Jobs.
+
+If missing, prepare the workflow definitions only after verifying the component contracts.
+
+The workflow must:
+
+- Verify request identity.
+- Verify PIAM authorization.
+- Bind the request to the approved infrastructure plan.
+- Execute only the authorized operation.
+- Prevent duplicate provisioning.
+- Preserve execution state.
+- Handle retries safely.
+- Record failures.
+- Support reconciliation.
+- Stop when prerequisites are missing.
+- Never bypass CS-IIME or PIAM.
+
+Do not submit or deploy the Workflows definitions to GCP.
+
+E8. Private connectivity prerequisite design
+
+The existing "unified-backend" must retain internal ingress.
+
+Inspect:
+
+- "deploy/cloud-run/unified-backend-service.yaml"
+- Existing VPC and networking configuration.
+- Cloud Build execution architecture.
+- Existing runtime identities.
+- Private service access requirements.
+- Available network inspection and probe scripts.
+
+Produce a technically grounded private connectivity design for authenticated Cloud Build or an approved private execution environment to probe the internal backend.
+
+Evaluate applicable options, including:
+
+- Serverless VPC Access connector.
+- Direct VPC egress.
+- Private Cloud Build worker pool.
+- An appropriately authorized private probe service.
+
+Do not assume all options are required.
+
+Identify the smallest suitable architecture based on the actual deployment configuration.
+
+Document:
+
+- Network path.
+- Required resource dependencies.
+- Required service identities.
+- Minimum IAM permissions.
+- DNS and routing requirements.
+- Authentication requirements.
+- Health and readiness probe design.
+- Failure modes.
+- Cost and operational implications.
+- Approval requirements.
+
+Do not create networking infrastructure or change ingress.
+
+E9. Stage 4.2 exit criteria
+
+Stage 4.2 is complete only when:
+
+- CS-IIME discovery and planning contracts are verified.
+- Existing resources cannot be mistaken for missing resources because of access failures.
+- Adopt-before-create is enforced.
+- Infrastructure plans are validated and auditable.
+- Provisioning component implementation gaps are documented and appropriately addressed.
+- Missing runtime contracts are defined or explicitly blocked for architecture approval.
+- Workflows dependencies are mapped and their definitions are prepared where justified.
+- Private backend connectivity has an implementable, least-privilege design.
+- Tests demonstrate the expected safe and fail-closed behaviour.
+
+---
+
+PART F — STAGE 4.3: PIAM AND SHELL SCRIPT GOVERNANCE ACCEPTANCE CLOSURE
+
+Objective
+
+Verify and strengthen the independent authorization boundary between PIAM, CS-IIME, Shell Script Governance and Cloud Build.
+
+F1. PIAM independence verification
+
+Inspect:
+
+- PIAM governance implementation.
+- CS-IIME PIAM bridge.
+- Authorization governance modules.
+- Shell Script Governance Service.
+- Cloud Build execution adapters.
+- Relevant tests and audit models.
+
+Verify that PIAM independently controls privileged authorization.
+
+A CS-IIME plan, a valid script hash, a Cloud Build trigger or a user request must never independently constitute authorization.
+
+F2. Authorization binding
+
+Ensure every privileged execution request is bound to all required authorization and execution attributes.
+
+At minimum, verify the use of:
+
+- PIAM approval reference.
+- Approval decision and status.
+- Approving principal.
+- Approved operation.
+- Target project and resource scope.
+- Exact execution plan identity or digest.
+- Exact script SHA-256 where scripts are involved.
+- CS-IIME decision or execution-plan ID.
+- Cloud Build execution contract.
+- Required approval expiry or validity conditions.
+- Execution identity.
+- Audit correlation ID.
+
+The system must reject:
+
+- Missing approval.
+- Expired approval.
+- Revoked approval.
+- Approval for a different operation.
+- Approval for a different target resource.
+- Approval for a different script digest.
+- Approval for a modified execution plan.
+- Approval issued by an unauthorized principal.
+- Reused approval where reuse is prohibited.
+- Ambiguous approval status.
+
+Do not fabricate PIAM responses or approval records.
+
+F3. Shell Script Governance integrity
+
+Verify all 18 repository shell scripts against:
+
+"scripts/governance/reviewed-script-baseline.json"
+
+Confirm:
+
+- All scripts are classified.
+- All expected hashes match.
+- Unreviewed scripts cannot be executed.
+- Modified scripts are rejected.
+- New scripts require classification and review.
+- Script paths cannot be substituted or manipulated.
+- A valid hash alone cannot authorize execution.
+- Approval is bound to the exact script digest and operation.
+- The execution request cannot broaden the approved scope.
+
+Do not modify the reviewed baseline to conceal drift.
+
+If a script has genuinely changed and requires approval, identify it and request a separate review rather than silently updating its hash.
+
+F4. Execution eligibility
+
+Inspect and verify the actual behaviour of:
+
+- "inspectInventory()"
+- "registerReviewedApproval()"
+- "evaluateExecutionEligibility()"
+- "submitControlledCloudBuildExecution()"
+
+Use the real method names and implementation found in the repository. If the names have changed, document the actual interfaces.
+
+Execution eligibility must be determined before Cloud Build submission.
+
+The eligibility decision must consider:
+
+1. Script or plan integrity.
+2. PIAM authorization.
+3. Scope binding.
+4. Target resource validation.
+5. Risk classification.
+6. Approval validity.
+7. Required human approval.
+8. Execution identity.
+9. Environment restrictions.
+10. Explicit live-execution authorization.
+
+F5. Cloud Build contract integrity
+
+Verify that the Cloud Build execution request cannot be altered between approval and submission.
+
+Ensure the authorization decision is bound to the exact execution contract.
+
+Verify fail-closed behaviour for:
+
+- Missing contract fields.
+- Invalid project identifiers.
+- Unexpected build substitutions.
+- Changed script hashes.
+- Unauthorized targets.
+- Missing approval references.
+- Invalid execution flags.
+- Attempted deployment through an unapproved trigger.
+- Unexpected execution identity.
+
+The repository must preserve the established requirement that privileged operations require human approval.
+
+Do not modify live Cloud Build triggers or run privileged builds.
+
+F6. Adversarial and negative tests
+
+Add or strengthen targeted tests covering:
+
+- Approval missing.
+- Approval expired.
+- Approval revoked.
+- Approval scope mismatch.
+- Wrong approving principal.
+- Script hash mismatch.
+- Script path substitution.
+- Modified execution plan.
+- Changed target project.
+- Unauthorized service identity.
+- Duplicate execution request.
+- Replay of an old approval.
+- Unexpected Cloud Build substitutions.
+- Attempted public-ingress modification.
+- Attempted execution without explicit live authorization.
+- Discovery failure misrepresented as resource absence.
+- Approval validation failure followed by attempted execution.
+
+All negative tests must demonstrate that execution is blocked.
+
+Avoid adding tests that only check mocked return values without testing the actual policy enforcement boundary.
+
+F7. Stage 4.3 exit criteria
+
+Stage 4.3 is complete only when:
+
+- PIAM remains independently authoritative.
+- CS-IIME cannot manufacture or bypass approvals.
+- Approval is bound to the exact operation, resource, plan and script where applicable.
+- Shell Script Governance verifies all 18 reviewed scripts.
+- Integrity drift causes fail-closed behaviour.
+- Cloud Build execution contracts are protected against substitution and scope manipulation.
+- Privileged execution cannot proceed without valid approval.
+- Adversarial tests demonstrate rejection of invalid requests.
+- Existing governance and security tests continue to pass.
+
+---
+
+PART G — REQUIRED TESTING
+
+Run the tests that the current environment supports.
+
+At minimum, attempt:
+
+1. TypeScript compilation.
+2. ESLint.
+3. Production build.
+4. "npm run verify:cicd-authority".
+5. Shell Script Governance check against the existing reviewed baseline.
+6. "npm run test:migrations:static".
+7. PIAM governance tests.
+8. CS-IIME tests.
+9. SCME tests where relevant.
+10. Provisioning tests.
+11. Stage 4 operational acceptance tests.
+12. Security and separation tests.
+13. Newly added Stage 4.1–4.3 regression tests.
+
+Use the repository's actual package scripts and test commands. Do not invent script names.
+
+For PostgreSQL 17 replay, report the result as blocked if the required Docker/database tooling is unavailable.
+
+For live GCP operations, do not attempt execution. Report them as blocked by the explicit scope of this assignment.
+
+For every test, report:
+
+- Exact command.
+- PASS, FAIL, BLOCKED or NOT EXECUTED.
+- Actual result.
+- Relevant failure output.
+- Whether the failure is newly introduced or pre-existing.
+
+Do not suppress failing tests or weaken assertions to obtain a green result.
+
+---
+
+PART H — REQUIRED DOCUMENTATION UPDATES
+
+Update the existing documentation under "docs/stage-4/".
+
+At minimum:
+
+H1. Readiness assessment
+
+"STAGE_4_READINESS_ASSESSMENT.md"
+
+Record the corrected baseline, Stage 4.1 remediation, verified defects, resolved discrepancies and remaining blockers.
+
+H2. CS-IIME acceptance
+
+"CS_IIME_DISCOVERY_AND_PLANNING_ACCEPTANCE.md"
+
+Record discovery, adoption, desired-state, planning, provisioning architecture and private connectivity readiness.
+
+H3. PIAM and Shell Governance acceptance
+
+"PIAM_AND_SHELL_GOVERNANCE_ACCEPTANCE.md"
+
+Record authorization binding, independent approval, script integrity, negative tests and remaining live dependencies.
+
+H4. Provisioning component acceptance
+
+"PROVISIONING_COMPONENT_ACCEPTANCE.md"
+
+Provide a separate readiness assessment for each of the four provisioning components.
+
+Clearly distinguish implemented source, verified runtime artifacts, tests, and live deployment state.
+
+H5. Security, recovery and reconciliation
+
+"SECURITY_RECOVERY_AND_RECONCILIATION.md"
+
+Record fail-closed controls, idempotency, duplicate-request handling, recovery and reconciliation behaviour.
+
+H6. Production readiness matrix
+
+"STAGE_4_PRODUCTION_READINESS_MATRIX.md"
+
+Update each affected category using the approved status vocabulary.
+
+H7. Final remediation report
+
+Create:
+
+"docs/stage-4/STAGE_4_1_TO_4_3_REMEDIATION_REPORT.md"
+
+Include:
+
+- Initial baseline.
+- Files inspected.
+- Files modified.
+- Files created.
+- Architecture decisions resolved.
+- Architecture decisions pending.
+- Defects corrected.
+- Tests executed and exact results.
+- Remaining blockers.
+- Component owners.
+- Required next actions.
+- Explicit statement that no live GCP mutation was performed.
+
+---
+
+PART I — CHANGE CONTROL AND IMPLEMENTATION RULES
+
+Use this sequence:
+
+Step 1 — Inspect.
+Read the actual repository implementation and identify the exact outstanding gaps.
+
+Step 2 — Report the proposed changes.
+Before making changes, produce a concise implementation plan with:
+
+- File path.
+- Existing problem.
+- Proposed correction.
+- Reason.
+- Test required.
+- Whether the change affects a security boundary or production execution contract.
+
+Step 3 — Implement targeted corrections.
+Make only changes necessary for Stage 4.1–4.3.
+
+Step 4 — Test.
+Run the relevant targeted tests first, then the broader regression suites.
+
+Step 5 — Reconcile documentation.
+Update the Stage 4 documents to reflect actual implementation and test evidence.
+
+Step 6 — Produce the final report.
+List exact changes and unresolved issues.
+
+Do not undertake unrelated refactoring, dependency upgrades, formatting sweeps or architectural redesigns.
+
+Do not modify SQL migrations 001–090.
+
+Do not weaken security, approval, tenant-isolation, ingress or integrity controls.
+
+If a required change would alter an established security or production execution boundary, document the proposed change and mark it for explicit architecture approval rather than implementing it silently.
+
+---
+
+PART J — FINAL ACCEPTANCE REQUIREMENTS
+
+At completion, provide a table with these columns:
+
+Workstream| Required outcome| Status| Evidence| Outstanding dependency
+
+Include at least:
+
+1. Repository baseline reconciliation.
+2. SCME database architecture reconciliation.
+3. Migration-count test defect.
+4. PG17 replay readiness.
+5. CS-IIME discovery.
+6. Adopt-before-create.
+7. Desired-state and planning contracts.
+8. Provisioning Agent readiness.
+9. Project Factory readiness.
+10. Infrastructure Deployer readiness.
+11. Domain Manager readiness.
+12. Cloud Workflows readiness.
+13. Private backend connectivity design.
+14. PIAM independence.
+15. Approval binding.
+16. Shell Script Governance integrity.
+17. Cloud Build execution contract.
+18. Adversarial tests.
+19. Regression tests.
+20. Documentation completeness.
+
+Use only evidence-backed statuses.
+
+Overall completion decision
+
+Return one of the following:
+
+- "STAGE_4_1_TO_4_3_ACCEPTED"
+- "STAGE_4_1_TO_4_3_PARTIALLY_ACCEPTED"
+- "STAGE_4_1_TO_4_3_BLOCKED"
+- "STAGE_4_1_TO_4_3_FAILED"
+
+Do not use "STAGE_4_1_TO_4_3_ACCEPTED" if mandatory implementation work, security tests or architecture decisions remain unresolved.
+
+Even if Stages 4.1–4.3 are accepted, the overall Curriculum Server production-readiness verdict must remain "NOT_READY" until the outstanding live GCP execution, provisioning, private connectivity, SCME commissioning, live database verification and 72-hour soak requirements have been independently completed.
+
+---
+
+PART K — FINAL DIRECTIVE
+
+Begin with repository inspection. Do not immediately edit files.
+
+First produce the Stage 4.1–4.3 remediation plan based on actual source evidence.
+
+Then implement the approved, narrowly scoped repository changes, test them, update the documentation and produce the final acceptance report.
+
+Your responsibility is to make the existing Curriculum Server infrastructure governance and provisioning architecture genuinely implementation-ready—not to simulate live success, bypass PIAM, create unapproved infrastructure or declare production readiness prematurely.
+
+Preserve what already works. Correct what is demonstrably wrong. Build only what is genuinely missing. Fail closed wherever authorization or evidence is absent.

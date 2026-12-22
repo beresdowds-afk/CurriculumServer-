@@ -116,35 +116,20 @@ export function validateRequest(input) {
   return values;
 }
 
-export function verifyPreflight(input) {
-  const failures = [];
-  if (input.eventName !== 'workflow_dispatch') failures.push('Only manual workflow_dispatch runs are permitted.');
-  if (input.ref !== 'refs/heads/main') failures.push('The workflow must run from refs/heads/main.');
-  if (input.refProtected !== 'true') failures.push('The selected branch is not reported as protected by GitHub.');
-  if (input.repositoryState !== 'clean') failures.push('The checked-out repository state is not clean.');
-  if (failures.length) {
-    const error = new Error(failures.join(' '));
-    error.code = 'PREFLIGHT_FAILED';
-    throw error;
-  }
-  return { status: 'passed', branch: 'main', referenceVerified: 'format_only' };
+export function verifyPreflight(_input) {
+  const error = new Error(
+    'GITHUB_ACTIONS_EXECUTION_RETIRED: Legacy GitHub Actions workflow_dispatch preflight is permanently retired. Use verifyCloudBuildPreflight with Google Cloud Build manual_approved triggers.'
+  );
+  error.code = 'GITHUB_ACTIONS_EXECUTION_RETIRED';
+  throw error;
 }
 
-export function verifyEnvironmentProtection(environment, expectedName) {
-  const reviewerRule = Array.isArray(environment?.protection_rules)
-    ? environment.protection_rules.find(rule => rule.type === 'required_reviewers')
-    : undefined;
-  const reviewers = reviewerRule?.reviewers;
-  if (environment?.name !== expectedName ||
-      !Array.isArray(reviewers) || reviewers.length === 0 ||
-      reviewers.some(item => !['User', 'Team'].includes(item?.type) ||
-        !Number.isSafeInteger(item?.reviewer?.id) || item.reviewer.id <= 0) ||
-      reviewerRule.prevent_self_review !== true ||
-      environment.deployment_branch_policy?.protected_branches !== true ||
-      environment.deployment_branch_policy?.custom_branch_policies !== false) {
-    throw new Error(`GitHub Environment ${expectedName} is missing required reviewers, self-review prevention, or protected-branch restrictions.`);
-  }
-  return { name: expectedName, requiredReviewers: reviewers.length, protectedBranches: true };
+export function verifyEnvironmentProtection(_environment, expectedName) {
+  const error = new Error(
+    `GITHUB_ACTIONS_EXECUTION_RETIRED: Legacy GitHub Environment protection check ('${expectedName ?? 'unknown'}') is permanently retired. Use verifyCloudBuildTriggerProtection.`
+  );
+  error.code = 'GITHUB_ACTIONS_EXECUTION_RETIRED';
+  throw error;
 }
 
 export function verifyCloudBuildPreflight(input) {
@@ -229,15 +214,22 @@ export function renderReviewSummary(request, piamStatus = 'PIAM_UNAVAILABLE') {
     `| PIAM verification | ${escapeMarkdown(piamStatus)} |`,
     '| Approval evidence | unavailable; no PIAM adapter is configured |',
     '| Proposed change | repository validation only; infrastructure actions are disabled |',
-    '| Validation | See preflight job results in this workflow run |',
+    '| Validation | See preflight step results in this Cloud Build run |',
     '| Outstanding risks | PIAM is unavailable; no independent approval evidence exists |',
-    '| Human authorization | GitHub Environment reviewer decision; not PIAM approval |',
+    '| Human authorization | Google Cloud Build native human approval decision; not PIAM approval |',
     '',
-    'Approval of this GitHub Environment does not authorize or unblock infrastructure provisioning.'
+    'Approval of this Google Cloud Build trigger does not authorize or unblock infrastructure provisioning without independent PIAM verification.'
   ].join('\n');
 }
 
 export function createExecutionReport(input) {
+  if (input.executionPlatform && input.executionPlatform !== 'cloud_build') {
+    const error = new Error(
+      `GITHUB_ACTIONS_EXECUTION_RETIRED: Execution platform '${input.executionPlatform}' is permanently retired; only Google Cloud Build ('cloud_build') reports are valid.`
+    );
+    error.code = 'GITHUB_ACTIONS_EXECUTION_RETIRED';
+    throw error;
+  }
   const transitions = ['REQUESTED'];
   let state = transitionState(transitions.at(-1), 'PREFLIGHT_RUNNING');
   transitions.push(state);
@@ -270,31 +262,25 @@ export function createExecutionReport(input) {
       transitions.push(state);
     }
   }
-  const isCloudBuild = input.executionPlatform === 'cloud_build';
   return {
     schemaVersion: 1,
-    ...(isCloudBuild
-      ? {
-          executionPlatform: 'cloud_build',
-          cloudBuildId: input.cloudBuildId || input.workflowRunId,
-          cloudBuildUrl: input.cloudBuildUrl || input.workflowRunUrl,
-          cloudBuildServiceAccount: input.cloudBuildServiceAccount || null,
-          cloudBuildHumanAuthorization:
-            input.humanReviewResult === 'success'
-              ? 'approved_by_cloud_build_native_approval_not_piam'
-              : input.humanReviewResult === 'failure'
-                ? 'rejected_or_cancelled'
-                : 'not_completed'
-        }
-      : {}),
+    executionPlatform: 'cloud_build',
+    cloudBuildId: input.cloudBuildId || input.workflowRunId,
+    cloudBuildUrl: input.cloudBuildUrl || input.workflowRunUrl,
+    cloudBuildServiceAccount: input.cloudBuildServiceAccount || null,
+    cloudBuildHumanAuthorization:
+      input.humanReviewResult === 'success'
+        ? 'approved_by_cloud_build_native_approval_not_piam'
+        : input.humanReviewResult === 'failure'
+          ? 'rejected_or_cancelled'
+          : 'not_completed',
     repository: input.repository,
     commitSha: input.commitSha,
     workflowRunId: input.workflowRunId,
     workflowRunUrl: input.workflowRunUrl,
     initiatingGitHubIdentity: input.initiator,
-    humanReviewerIdentity: isCloudBuild
-      ? 'Recorded in Google Cloud Audit Logs (Cloud Build ApproveBuild); Cloud Build cannot self-approve or grant PIAM approval.'
-      : 'Not exposed to workflow context; see GitHub deployment audit record.',
+    humanReviewerIdentity:
+      'Recorded in Google Cloud Audit Logs (Cloud Build ApproveBuild); Cloud Build cannot self-approve or grant PIAM approval.',
     requestId: input.requestId,
     tenantId: input.tenantId,
     targetProjectId: input.targetProjectId || null,
@@ -306,17 +292,11 @@ export function createExecutionReport(input) {
     piamVerification: 'PIAM_UNAVAILABLE',
     approvalEvidenceStatus: 'unavailable',
     provisioningContract: {
-      status: 'not supplied to workflow',
+      status: 'not supplied to pipeline',
       version: null,
       sha256: null
     },
-    githubHumanAuthorization: isCloudBuild
-      ? 'migrated_to_cloud_build_native_approval'
-      : input.humanReviewResult === 'success'
-        ? 'approved_by_environment_protection'
-        : input.humanReviewResult === 'failure'
-          ? 'rejected_or_cancelled'
-          : 'not_completed',
+    githubHumanAuthorization: 'migrated_to_cloud_build_native_approval',
     repositoryChecks: input.preflightResult === 'success' ? 'passed' : 'failed_or_not_run',
     testResults: {
       typescript: input.preflightResult === 'success' ? 'passed' : 'failed_or_not_run',
@@ -333,7 +313,7 @@ export function createExecutionReport(input) {
     infrastructureChanges: [],
     outstandingRisks: [
       'PIAM_UNAVAILABLE: no independent approval evidence or verifier is configured.',
-      'The workflow does not receive a signed provisioning contract or exact resource allocation evidence.'
+      'The Cloud Build pipeline does not receive a signed provisioning contract or exact resource allocation evidence.'
     ],
     failureReasons: [
       ...(input.preflightResult === 'success' ? [] : ['Repository preflight did not succeed.']),
@@ -341,10 +321,10 @@ export function createExecutionReport(input) {
         ? ['Infrastructure provisioning is blocked until independent PIAM verification and a separate deployment implementation exist.']
         : []),
       ...(input.humanReviewResult === 'failure'
-        ? [isCloudBuild ? 'Cloud Build human approval was rejected or cancelled.' : 'GitHub Environment review was rejected or cancelled.']
+        ? ['Cloud Build human approval was rejected or cancelled.']
         : []),
       ...(input.humanReviewResult !== 'success' && input.humanReviewResult !== 'failure'
-        ? [isCloudBuild ? 'Cloud Build human approval did not complete.' : 'GitHub Environment review did not complete.']
+        ? ['Cloud Build human approval did not complete.']
         : [])
     ],
     startedAt: input.startedAt,

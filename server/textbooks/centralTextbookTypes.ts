@@ -29,6 +29,7 @@ export type GenerationJobType =
   | 'outline'
   | 'chapter_content'
   | 'full_textbook'
+  | 'remediation'
   | 'curriculum_realignment';
 
 export type GenerationJobStatus =
@@ -37,6 +38,15 @@ export type GenerationJobStatus =
   | 'paused_for_recovery'
   | 'completed'
   | 'failed'
+  | 'cancelled'
+  | 'dead_lettered';
+
+export type GenerationFailureClass =
+  | 'transient'
+  | 'rate_limit'
+  | 'timeout'
+  | 'validation'
+  | 'permanent'
   | 'cancelled';
 
 export interface CentralPublisherRecord {
@@ -197,6 +207,8 @@ export interface CentralTextbookValidationReport {
   qaDecision?: 'reject' | 'correction_required' | 'eligible_for_academic_review' | 'eligible_for_review_and_approval';
   dimensionScores?: unknown[];
   criticalFailures?: unknown[];
+  evaluationMode?: 'chapter' | 'whole_textbook';
+  targetChapterId?: string | null;
   curriculumCoverage?: Record<string, unknown>;
   requiresHumanApproval?: boolean;
   findings: CentralTextbookValidationFinding[];
@@ -271,6 +283,9 @@ export interface CentralTextbookVersionRecord {
   publicationStatus: TextbookPublicationStatus;
   changelog: string;
   snapshotChecksum?: string | null;
+  snapshotPayload?: Record<string, unknown> | null;
+  immutabilityLocked?: boolean;
+  supersedesVersionId?: string | null;
   createdBy: string;
   createdAt: string;
   publishedAt?: string | null;
@@ -301,6 +316,25 @@ export interface CentralTextbookEditorialReviewRecord {
   createdAt: string;
 }
 
+export interface CentralTextbookCoverageBreakdown {
+  outlineTopicIds: string[];
+  contentCoveredTopicIds: string[];
+  missingTopicIds: string[];
+  assignedObjectiveIds: string[];
+  sectionAddressedObjectiveIds: string[];
+  verifiedObjectiveIds: string[];
+  partiallyAddressedObjectiveIds: string[];
+  missingObjectiveIds: string[];
+  fabricatedObjectiveIds: string[];
+  fabricatedTopicIds: string[];
+  wrongChapterObjectiveMappings: Array<{
+    chapterId: string;
+    objectiveId: string;
+    expectedTopicId: string;
+    chapterTopicIds: string[];
+  }>;
+}
+
 export interface CentralTextbookCoverageManifest {
   textbookId: string;
   curriculumVersionId: string;
@@ -311,8 +345,14 @@ export interface CentralTextbookCoverageManifest {
   topicsCoveredBySections: number;
   totalLearningObjectives: number;
   objectivesMappedToContent: number;
+  objectivesAssignedToChapters?: number;
+  objectivesAddressedBySections?: number;
+  objectivesVerified?: number;
+  objectivesPartiallyAddressed?: number;
+  objectivesMissing?: number;
   coveragePercentage: number;
   missingRequirements: string[];
+  coverageBreakdown?: CentralTextbookCoverageBreakdown;
   sectionsAwaitingReview: number;
   approvedContentCount: number;
   rejectedContentCount: number;
@@ -390,10 +430,21 @@ export interface CentralTextbookGenerationJob {
   attemptCount: number;
   maxAttempts: number;
   lastError?: string | null;
+  failureClass?: GenerationFailureClass | null;
+  workerId?: string | null;
+  leaseExpiresAt?: string | null;
+  heartbeatAt?: string | null;
+  nextRetryAt?: string | null;
+  deadLetteredAt?: string | null;
+  cancellationRequested?: boolean;
+  correlationId?: string | null;
   idempotencyKey?: string | null;
   geminiModel?: string | null;
   promptVersion?: string | null;
   generationConfig?: Record<string, unknown>;
+  provenanceMetadata?: Record<string, unknown>;
+  tokenUsage?: Record<string, unknown>;
+  telemetryMetrics?: Record<string, unknown>;
   validationReportId?: string | null;
   isTestGeneration?: boolean;
   resolvedContextId?: string | null;
@@ -413,6 +464,7 @@ export interface CentralTextbookFilterParams {
   subjectId?: string;
   classGrade?: string;
   publicationStatus?: TextbookPublicationStatus;
+  editionVersion?: string;
   search?: string;
   page?: number;
   limit?: number;
