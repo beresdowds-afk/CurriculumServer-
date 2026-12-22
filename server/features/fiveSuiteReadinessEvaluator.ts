@@ -344,7 +344,7 @@ export async function evaluateSingleSuiteReadiness(
       ...(missingMigrations.length > 0 ? { blockerCode: 'MISSING_MIGRATION' } : {}),
       detail:
         missingMigrations.length === 0
-          ? `All ${cfipre.migrationPlanSummary?.orderedMigrations.length ?? 0} canonical baseline + suite migrations verified on disk (001–089).`
+          ? `All ${cfipre.migrationPlanSummary?.orderedMigrations.length ?? 0} canonical baseline + suite migrations verified on disk (001–090).`
           : `Missing migrations on disk: [${missingMigrations.join(', ')}].`
     },
     {

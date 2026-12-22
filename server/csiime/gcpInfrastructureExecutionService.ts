@@ -951,6 +951,8 @@ export class GcpInfrastructureExecutionService {
           targetEnvironment: input.targetEnvironment,
           targetResourceScope: input.targetResource,
           operation: String(input.operation),
+          infrastructurePlanHash: planIntegrityHash,
+          capabilityId: capability.capabilityId,
           substitutions: {
             _INFRASTRUCTURE_PLAN_SHA256: planIntegrityHash,
             _CAPABILITY_ID: capability.capabilityId

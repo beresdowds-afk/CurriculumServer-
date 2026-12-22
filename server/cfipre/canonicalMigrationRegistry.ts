@@ -1,7 +1,7 @@
 /**
  * Server-side Canonical Migration Registry Verification & Coverage Report Generator
  *
- * Bridges the pure shared Canonical Migration Registry (001–089) with actual disk
+ * Bridges the pure shared Canonical Migration Registry (001–090) with actual disk
  * verification against src/db/migrations/, SHA-256 checksum computation, PostgreSQL 17
  * static compatibility verification, and full F0–F15 + F15-child coverage reporting.
  *

@@ -3,7 +3,7 @@
  *
  * Covers ALL required Verification Groups A–J:
  *   Group A: Single authoritative readiness decision-maker (CFIPRE) & F0–F15 canonical inventory
- *   Group B: 100% Canonical Migration Dependency Registry reconciliation (001–089) & PG17 checks
+ *   Group B: 100% Canonical Migration Dependency Registry reconciliation (001–090) & PG17 checks
  *   Group C: 9-State Shared-Service Readiness Verifier across all 10 central services
  *   Group D: Real API Capability Registration & Express Route Verifier (39/39 prefixes)
  *   Group E: Genuine CI Acceptance Evidence Verifier (SHA-256, commit SHA, expiry, fail-closed)
@@ -202,7 +202,7 @@ test('Group A2: provisioningReadinessEngine delegates authoritative F0–F15 dry
 });
 
 // ============================================================================
-// GROUP B: 100% CANONICAL MIGRATION DEPENDENCY REGISTRY RECONCILIATION (001–089)
+// GROUP B: 100% CANONICAL MIGRATION DEPENDENCY REGISTRY RECONCILIATION (001–090)
 // ============================================================================
 
 test('Group B1: All 16 F0–F15 features have IDENTICAL migration arrays across catalog, manifest, and canonical registry', () => {

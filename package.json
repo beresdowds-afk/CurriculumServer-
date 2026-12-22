@@ -28,6 +28,8 @@
     "test:separation": "tsx --test src/services/domainRouter.test.ts server/independentDeployment.test.ts src/components/BidirectionalProductNavigation.test.tsx src/components/SharedSchoolInstanceAccess.test.tsx",
     "test:migrations:static": "tsx scripts/verify-migrations-static.ts",
     "verify:cicd-authority": "tsx scripts/governance/verify-cicd-authority.ts",
+    "verify:production-gate": "tsx scripts/governance/evaluate-production-readiness-gate.ts",
+    "verify:gcp:readonly": "tsx scripts/gcp-acceptance/verify-live-gcp-readonly.ts",
     "test:cloudbuild:connectivity": "tsx scripts/cloudbuild/test-cloud-build-connectivity.ts",
     "dry-run:school-provisioning": "tsx server/provisioning/schoolProvisioningDryRun.ts",
     "test:scme": "tsx --test server/scme/*.test.ts",

@@ -62,7 +62,7 @@ export const LEVEL3_LIVE_GCP_ACCEPTANCE_GATES: readonly LiveGcpAcceptanceGate[] 
   {
     gateId: 'L3-GATE-03',
     blockerId: 'CS-PROD-05',
-    title: 'PostgreSQL 17 Clean Migration Acceptance (001–087) & Restricted Runtime Role RLS',
+    title: 'PostgreSQL 17 Clean Migration Acceptance (001–090) & Restricted Runtime Role RLS',
     status: 'NOT_EXECUTED',
     requiresHumanPiam: false,
     liveCommands: [
@@ -71,7 +71,7 @@ export const LEVEL3_LIVE_GCP_ACCEPTANCE_GATES: readonly LiveGcpAcceptanceGate[] 
       'npm run test:postgres:acceptance'
     ],
     independentVerificationCriteria: [
-      'All 64 migrations applied cleanly with zero checksum mismatches',
+      'All 90 migrations (001–090) applied cleanly with zero checksum mismatches',
       'Restricted runtime role cannot bypass FORCE RLS on tenant or application-instance tables',
       'Forged unsigned app.authorization_context GUCs rejected'
     ]

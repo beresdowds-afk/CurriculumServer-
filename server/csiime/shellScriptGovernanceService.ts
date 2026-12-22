@@ -976,9 +976,9 @@ export class ShellScriptGovernanceService {
               `separation-of-duties violation: requester '${request.requestedBy}' cannot self-approve execution`
             );
           }
-          if (/(?:^|[-_.@])(?:gemini|ai|llm|csiime|assistant|auto[-_]?approv)/i.test(approverNorm)) {
+          if (/(?:^|[-_.@])(?:gemini|ai|llm|csiime|assistant|auto[-_]?approv|bot|script|workflow|gserviceaccount\.com)/i.test(approverNorm)) {
             approvalFailures.push(
-              `unauthorized approving principal '${approvalRecord.approvedBy}': AI/automated self-approval is prohibited`
+              `unauthorized approving principal '${approvalRecord.approvedBy}': AI, automated, script, or service-account self-approval is prohibited`
             );
           }
           if (requiresAdopt && !approvalRecord.adoptBeforeCreateVerified) {
@@ -1082,16 +1082,26 @@ export class ShellScriptGovernanceService {
       submittedAt
     };
 
-    const submission = await this.dispatcher.submit(cbRequest);
-
-    // Enforce single-use replay protection for mutating reviewed approvals upon accepted submission
-    if (submission.accepted && isMutatingOperation(request.operation) && request.approvalRef?.trim()) {
-      const ref = request.approvalRef.trim();
-      const existingApproval = this.approvals.get(ref);
-      if (existingApproval && existingApproval.status === 'ACTIVE') {
-        this.approvals.set(ref, { ...existingApproval, status: 'CONSUMED' });
+    // Atomically claim and mark single-use mutating approval CONSUMED synchronously BEFORE awaiting
+    // dispatch so concurrent requests sharing the same approvalRef cannot race or double-dispatch.
+    const mutatingApprovalRef =
+      isMutatingOperation(request.operation) && request.approvalRef?.trim()
+        ? request.approvalRef.trim()
+        : null;
+    if (mutatingApprovalRef) {
+      const existingApproval = this.approvals.get(mutatingApprovalRef);
+      if (!existingApproval || existingApproval.status !== 'ACTIVE') {
+        throw new ShellScriptGovernanceError(
+          'APPROVAL_ENFORCEMENT_FAILED',
+          `Single-use approval '${mutatingApprovalRef}' is already consumed, revoked, or inactive (concurrent replay blocked).`,
+          409,
+          { decision }
+        );
       }
+      this.approvals.set(mutatingApprovalRef, { ...existingApproval, status: 'CONSUMED' });
     }
+
+    const submission = await this.dispatcher.submit(cbRequest);
 
     const evidence = await this.recordEvidence(
       {

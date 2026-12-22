@@ -65,11 +65,27 @@ const SAFE_PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,29}$/;
 const SAFE_REGION_RE = /^[a-z]+-[a-z]+[0-9]+$/;
 const SAFE_SHA256_RE = /^[a-f0-9]{64}$/i;
 const SAFE_COMMIT_SHA_RE = /^(?:[a-f0-9]{7,40}|UNSPECIFIED_COMMIT)$/i;
+const SAFE_CAPABILITY_ID_RE = /^[a-z][a-z0-9._-]{2,127}$/;
 const UNSAFE_SUBSTITUTION_VALUE_RE = /[;&|`$<>\n\r]/;
+
+const ALLOWED_DATABASE_PROVIDERS = new Set<string>([
+  'supabase_postgres',
+  'gcp_cloudsql_dedicated',
+  'cloud_sql_postgres',
+  'direct_postgres',
+  'none'
+]);
+
+const VALIDATION_ONLY_APPROVAL_SENTINELS = new Set<string>([
+  'VALIDATION_NO_MUTATION_APPROVAL',
+  'READ_ONLY_OR_DRY_RUN_NO_APPLY_APPROVAL'
+]);
 
 /**
  * Strict allowlist of substitution keys permitted on governed Cloud Build submissions.
- * Any unexpected substitution key fails closed with `UNEXPECTED_BUILD_SUBSTITUTION`.
+ * Every single key is cryptographically or semantically bound to an authoritative
+ * execution-contract field; any unexpected, unauthorized, or mismatched value fails closed
+ * with `UNEXPECTED_BUILD_SUBSTITUTION` before contacting Google Cloud Build.
  */
 export const ALLOWED_GOVERNED_SUBSTITUTION_KEYS: ReadonlySet<string> = new Set([
   '_PROJECT_ID',
@@ -93,6 +109,24 @@ export const ALLOWED_GOVERNED_SUBSTITUTION_KEYS: ReadonlySet<string> = new Set([
   '_ADOPT_BEFORE_CREATE_VERIFIED',
   '_INFRASTRUCTURE_PLAN_SHA256',
   '_CAPABILITY_ID'
+]);
+
+export const MANDATORY_GOVERNED_SUBSTITUTION_KEYS: readonly string[] = Object.freeze([
+  '_PROJECT_ID',
+  '_REGION',
+  '_EXECUTION_ID',
+  '_CSIIME_DECISION_ID',
+  '_PIAM_AUTHORIZATION_ID',
+  '_APPROVAL_REF',
+  '_REPOSITORY',
+  '_EXPECTED_COMMIT_SHA',
+  '_EXECUTION_CONTRACT_SHA256',
+  '_EXECUTION_MODE',
+  '_TARGET_ENV',
+  '_TARGET_SCOPE',
+  '_EXECUTION_IDENTITY',
+  '_EXECUTE_LIVE',
+  '_OPERATION'
 ]);
 
 export type CloudBuildStageMilestone =
@@ -128,6 +162,11 @@ export interface GovernedCloudBuildSubmissionInput {
   readonly targetEnvironment: 'ci' | 'staging' | 'production';
   readonly targetResourceScope: string;
   readonly operation: string;
+  readonly databaseProvider?: string | null;
+  readonly adoptBeforeCreateVerified?: boolean | null;
+  readonly infrastructurePlanHash?: string | null;
+  readonly capabilityId?: string | null;
+  readonly requireExplicitMandatorySubstitutions?: boolean;
   readonly substitutions?: Readonly<Record<string, string>>;
   readonly requestedBy: string;
   readonly nowMs?: number;
@@ -154,6 +193,9 @@ export interface CloudBuildMonitoringOutcome {
   readonly buildSucceeded: boolean;
   readonly infrastructureVerified: false; // Build success NEVER automatically equals infrastructure verification
   readonly terminal: boolean;
+  readonly retryable: boolean;
+  readonly timedOut: boolean;
+  readonly cancelled: boolean;
   readonly logUrl: string | null;
   readonly startTime: string | null;
   readonly finishTime: string | null;
@@ -217,9 +259,213 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
   }
 
   /**
-   * Validates all Section 9 submission preconditions fail-closed before calling Cloud Build.
+   * Derives the authoritative 21-key bound Cloud Build substitution map directly from
+   * the verified execution contract and rejects any caller-supplied key that is
+   * unexpected, missing when mandatory, unauthorized by the contract, or semantically
+   * mismatched — strictly BEFORE contacting Google Cloud Build.
    */
-  validateSubmissionPreconditions(input: GovernedCloudBuildSubmissionInput): void {
+  private buildAndValidateBoundSubstitutions(input: GovernedCloudBuildSubmissionInput): Record<string, string> {
+    const projectId = (input.targetProjectId || '').trim();
+    const region = (input.targetRegion || '').trim();
+    const executionId = (input.executionId || '').trim();
+    const csiimeDecisionId = (input.csiimeDecisionId || '').trim();
+    const piamAuthorizationId = (input.piamAuthorizationId || '').trim();
+    const repository = (input.repository || '').trim();
+    const commitSha = (input.commitSha || '').trim();
+    const contractHash = (input.executionContractHash || '').trim();
+    const targetScope = (input.targetResourceScope || '').trim();
+    const buildServiceAccount = (input.buildServiceAccount || '').trim();
+    const operation = (input.operation || '').trim();
+    const executeLive = input.operatingMode === 'LIVE_EXECUTION' ? 'true' : 'false';
+
+    if (!executionId || UNSAFE_SUBSTITUTION_VALUE_RE.test(executionId)) {
+      throw new CloudBuildSubmissionError(
+        'INVALID_EXECUTION_CONTRACT',
+        'A valid executionId is required for Cloud Build substitution binding.',
+        400
+      );
+    }
+    if (!targetScope || UNSAFE_SUBSTITUTION_VALUE_RE.test(targetScope)) {
+      throw new CloudBuildSubmissionError(
+        'INVALID_EXECUTION_CONTRACT',
+        'A valid targetResourceScope is required for Cloud Build substitution binding.',
+        400
+      );
+    }
+
+    const normalizedApprovalRef = (input.approvalRef || '').trim();
+    const resolvedApprovalRef = input.approvalRequired
+      ? normalizedApprovalRef
+      : normalizedApprovalRef || 'VALIDATION_NO_MUTATION_APPROVAL';
+
+    const scriptPath = input.scriptPath ? input.scriptPath.trim() : null;
+    const scriptSha256 = input.scriptSha256 ? input.scriptSha256.trim().toLowerCase() : null;
+    if ((scriptPath && !scriptSha256) || (!scriptPath && scriptSha256)) {
+      throw new CloudBuildSubmissionError(
+        'INVALID_SCRIPT_HASH',
+        'scriptPath and scriptSha256 must either both be bound by the contract or both omitted.',
+        400
+      );
+    }
+
+    const dbProvider = input.databaseProvider ? input.databaseProvider.trim() : null;
+    if (dbProvider !== null && !ALLOWED_DATABASE_PROVIDERS.has(dbProvider)) {
+      throw new CloudBuildSubmissionError(
+        'UNEXPECTED_BUILD_SUBSTITUTION',
+        `Unauthorized database provider '${redactSensitiveOutput(dbProvider)}' in execution contract.`,
+        403
+      );
+    }
+
+    const adoptVerified =
+      typeof input.adoptBeforeCreateVerified === 'boolean'
+        ? input.adoptBeforeCreateVerified
+          ? 'true'
+          : 'false'
+        : null;
+
+    const planHash = input.infrastructurePlanHash ? input.infrastructurePlanHash.trim().toLowerCase() : null;
+    if (planHash !== null && !SAFE_SHA256_RE.test(planHash)) {
+      throw new CloudBuildSubmissionError(
+        'INVALID_EXECUTION_CONTRACT',
+        'infrastructurePlanHash must be a valid 64-character SHA-256 hex digest.',
+        400
+      );
+    }
+
+    const capabilityId = input.capabilityId ? input.capabilityId.trim() : null;
+    if (capabilityId !== null && !SAFE_CAPABILITY_ID_RE.test(capabilityId)) {
+      throw new CloudBuildSubmissionError(
+        'UNEXPECTED_BUILD_SUBSTITUTION',
+        `Invalid capabilityId '${redactSensitiveOutput(capabilityId)}' in execution contract.`,
+        400
+      );
+    }
+
+    // Complete 21-key authoritative binding table (null = not authorized on this execution contract)
+    const authoritativeBindings: Readonly<Record<string, string | null>> = {
+      _PROJECT_ID: projectId,
+      _REGION: region,
+      _EXECUTION_ID: executionId,
+      _CSIIME_DECISION_ID: csiimeDecisionId,
+      _PIAM_AUTHORIZATION_ID: piamAuthorizationId,
+      _APPROVAL_REF: resolvedApprovalRef,
+      _REPOSITORY: repository,
+      _EXPECTED_COMMIT_SHA: commitSha,
+      _EXECUTION_CONTRACT_SHA256: contractHash,
+      _EXECUTION_MODE: input.operatingMode,
+      _TARGET_ENV: input.targetEnvironment,
+      _TARGET_SCOPE: targetScope,
+      _EXECUTION_IDENTITY: buildServiceAccount,
+      _EXECUTE_LIVE: executeLive,
+      _OPERATION: operation,
+      _SCRIPT_PATH: scriptPath,
+      _SCRIPT_SHA256: scriptSha256,
+      _DB_PROVIDER: dbProvider,
+      _ADOPT_BEFORE_CREATE_VERIFIED: adoptVerified,
+      _INFRASTRUCTURE_PLAN_SHA256: planHash,
+      _CAPABILITY_ID: capabilityId
+    };
+
+    if (input.substitutions) {
+      if (input.requireExplicitMandatorySubstitutions) {
+        for (const requiredKey of MANDATORY_GOVERNED_SUBSTITUTION_KEYS) {
+          const val = input.substitutions[requiredKey];
+          if (typeof val !== 'string' || !val.trim()) {
+            throw new CloudBuildSubmissionError(
+              'UNEXPECTED_BUILD_SUBSTITUTION',
+              `Mandatory Cloud Build substitution '${requiredKey}' is missing from governed submission.`,
+              403
+            );
+          }
+        }
+      }
+
+      for (const [subKey, subVal] of Object.entries(input.substitutions)) {
+        if (!ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has(subKey)) {
+          throw new CloudBuildSubmissionError(
+            'UNEXPECTED_BUILD_SUBSTITUTION',
+            `Unexpected Cloud Build substitution key '${redactSensitiveOutput(subKey)}' is prohibited by the governed execution contract.`,
+            403
+          );
+        }
+        if (typeof subVal !== 'string' || !subVal.trim() || UNSAFE_SUBSTITUTION_VALUE_RE.test(subVal)) {
+          throw new CloudBuildSubmissionError(
+            'UNEXPECTED_BUILD_SUBSTITUTION',
+            `Missing or unsafe value detected in Cloud Build substitution '${subKey}'.`,
+            400
+          );
+        }
+
+        const expected = authoritativeBindings[subKey];
+        if (expected === null || expected === undefined) {
+          throw new CloudBuildSubmissionError(
+            'UNEXPECTED_BUILD_SUBSTITUTION',
+            `Caller supplied substitution '${subKey}' which is not authorized by the approved execution contract.`,
+            403
+          );
+        }
+
+        // Allow benign validation-only approval sentinels when approvalRequired === false and input.approvalRef is unset
+        if (
+          subKey === '_APPROVAL_REF' &&
+          !input.approvalRequired &&
+          !normalizedApprovalRef &&
+          VALIDATION_ONLY_APPROVAL_SENTINELS.has(subVal)
+        ) {
+          continue;
+        }
+
+        const normalizedSubVal =
+          subKey === '_SCRIPT_SHA256' || subKey === '_INFRASTRUCTURE_PLAN_SHA256'
+            ? subVal.trim().toLowerCase()
+            : subVal;
+
+        if (normalizedSubVal !== expected) {
+          throw new CloudBuildSubmissionError(
+            'UNEXPECTED_BUILD_SUBSTITUTION',
+            `Caller substitution '${subKey}' does not match the authoritative governed execution contract.`,
+            403
+          );
+        }
+      }
+    }
+
+    // Construct outgoing Cloud Build substitutions strictly from authoritative contract bindings
+    // (never spreading raw caller substitutions).
+    const boundSubstitutions: Record<string, string> = {};
+    for (const [key, value] of Object.entries(authoritativeBindings)) {
+      if (value !== null) {
+        if (UNSAFE_SUBSTITUTION_VALUE_RE.test(value)) {
+          throw new CloudBuildSubmissionError(
+            'UNEXPECTED_BUILD_SUBSTITUTION',
+            `Unsafe characters detected in bound Cloud Build substitution '${key}'.`,
+            400
+          );
+        }
+        boundSubstitutions[key] = value;
+      }
+    }
+
+    // Verify every mandatory substitution key is present and non-empty
+    for (const mandatoryKey of MANDATORY_GOVERNED_SUBSTITUTION_KEYS) {
+      if (!boundSubstitutions[mandatoryKey]?.trim()) {
+        throw new CloudBuildSubmissionError(
+          'UNEXPECTED_BUILD_SUBSTITUTION',
+          `Mandatory bound substitution '${mandatoryKey}' could not be derived from the execution contract.`,
+          403
+        );
+      }
+    }
+
+    return boundSubstitutions;
+  }
+
+  /**
+   * Validates all Section 9 submission preconditions and 21-key substitution bindings
+   * fail-closed before calling Google Cloud Build.
+   */
+  validateSubmissionPreconditions(input: GovernedCloudBuildSubmissionInput): Record<string, string> {
     const nowMs = input.nowMs ?? Date.now();
 
     if (input.operatingMode === 'SIMULATION') {
@@ -334,7 +580,7 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
 
     if (input.approvalRequired) {
       const ref = (input.approvalRef || '').trim();
-      if (!ref || ref === 'UNSET' || ref === 'READ_ONLY_OR_DRY_RUN_NO_APPLY_APPROVAL') {
+      if (!ref || ref === 'UNSET' || VALIDATION_ONLY_APPROVAL_SENTINELS.has(ref)) {
         throw new CloudBuildSubmissionError(
           'MISSING_HUMAN_APPROVAL',
           `Human approval reference is mandatory for operation '${input.operation}' in ${input.operatingMode}.`,
@@ -352,7 +598,7 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
     }
 
     const op = (input.operation || '').trim().toLowerCase();
-    if (!op || /[;&|`$<>]/.test(op)) {
+    if (!op || UNSAFE_SUBSTITUTION_VALUE_RE.test(op)) {
       throw new CloudBuildSubmissionError(
         'UNSUPPORTED_OPERATION',
         `Unsupported or unsafe operation '${redactSensitiveOutput(input.operation)}'.`,
@@ -368,62 +614,18 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
       );
     }
 
-    if (input.substitutions) {
-      const expectedProtected: Readonly<Record<string, string | undefined>> = {
-        _PROJECT_ID: projectId,
-        _REGION: region,
-        _EXECUTION_ID: input.executionId,
-        _CSIIME_DECISION_ID: input.csiimeDecisionId,
-        _PIAM_AUTHORIZATION_ID: input.piamAuthorizationId,
-        _APPROVAL_REF: input.approvalRef ?? undefined,
-        _REPOSITORY: input.repository,
-        _EXPECTED_COMMIT_SHA: input.commitSha,
-        _EXECUTION_CONTRACT_SHA256: input.executionContractHash,
-        _EXECUTION_MODE: input.operatingMode,
-        _TARGET_ENV: input.targetEnvironment,
-        _TARGET_SCOPE: input.targetResourceScope,
-        _EXECUTION_IDENTITY: input.buildServiceAccount,
-        _EXECUTE_LIVE: input.operatingMode === 'LIVE_EXECUTION' ? 'true' : 'false',
-        _SCRIPT_PATH: input.scriptPath ?? undefined,
-        _SCRIPT_SHA256: input.scriptSha256 ?? undefined
-      };
-
-      for (const [subKey, subVal] of Object.entries(input.substitutions)) {
-        if (!ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has(subKey)) {
-          throw new CloudBuildSubmissionError(
-            'UNEXPECTED_BUILD_SUBSTITUTION',
-            `Unexpected Cloud Build substitution key '${redactSensitiveOutput(subKey)}' is prohibited by the governed execution contract.`,
-            403
-          );
-        }
-        if (typeof subVal !== 'string' || UNSAFE_SUBSTITUTION_VALUE_RE.test(subVal)) {
-          throw new CloudBuildSubmissionError(
-            'UNEXPECTED_BUILD_SUBSTITUTION',
-            `Unsafe characters detected in Cloud Build substitution '${subKey}'.`,
-            400
-          );
-        }
-        const protectedExpected = expectedProtected[subKey];
-        if (protectedExpected !== undefined && subVal !== protectedExpected) {
-          throw new CloudBuildSubmissionError(
-            'UNEXPECTED_BUILD_SUBSTITUTION',
-            `Caller substitution '${subKey}' attempts to override governed contract value.`,
-            403
-          );
-        }
-      }
-    }
+    return this.buildAndValidateBoundSubstitutions(input);
   }
 
   /**
    * Submits a governed execution to Google Cloud Build via trigger API after verifying
-   * trigger configuration and all 16 governance/authorization preconditions.
+   * trigger configuration and all 16 governance/authorization + 21-key substitution preconditions.
    */
   async submitGovernedBuild(
     input: GovernedCloudBuildSubmissionInput,
     principal?: VerifiedTenantPrincipal
   ): Promise<GovernedCloudBuildSubmissionOutcome> {
-    this.validateSubmissionPreconditions(input);
+    const substitutions = this.validateSubmissionPreconditions(input);
 
     const submittedAt = new Date(input.nowMs ?? Date.now()).toISOString();
 
@@ -454,31 +656,6 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
         `LIVE_EXECUTION trigger '${input.triggerName}' must enforce approvalConfig.approvalRequired=true.`,
         403
       );
-    }
-
-    const substitutions: Record<string, string> = {
-      ...(input.substitutions ?? {}),
-      _PROJECT_ID: input.targetProjectId,
-      _REGION: input.targetRegion,
-      _EXECUTION_ID: input.executionId,
-      _CSIIME_DECISION_ID: input.csiimeDecisionId,
-      _PIAM_AUTHORIZATION_ID: input.piamAuthorizationId,
-      _APPROVAL_REF: input.approvalRef ?? 'VALIDATION_NO_MUTATION_APPROVAL',
-      _REPOSITORY: input.repository,
-      _EXPECTED_COMMIT_SHA: input.commitSha,
-      _EXECUTION_CONTRACT_SHA256: input.executionContractHash,
-      _EXECUTION_MODE: input.operatingMode,
-      _TARGET_ENV: input.targetEnvironment,
-      _TARGET_SCOPE: input.targetResourceScope,
-      _EXECUTION_IDENTITY: input.buildServiceAccount,
-      _EXECUTE_LIVE: input.operatingMode === 'LIVE_EXECUTION' ? 'true' : 'false'
-    };
-
-    if (input.scriptPath) {
-      substitutions._SCRIPT_PATH = input.scriptPath;
-    }
-    if (input.scriptSha256) {
-      substitutions._SCRIPT_SHA256 = input.scriptSha256;
     }
 
     let runRes;
@@ -523,6 +700,7 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
             buildConfigPath: input.buildConfigPath,
             operatingMode: input.operatingMode,
             executionContractHash: input.executionContractHash,
+            boundSubstitutionKeys: Object.keys(substitutions).sort(),
             logUrl: runRes.cloudBuildLogUrl
           }
         },
@@ -548,6 +726,7 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
   /**
    * Monitors an already-submitted Cloud Build execution and maps its native status
    * without ever promoting BUILD_SUCCEEDED into INFRASTRUCTURE_VERIFIED.
+   * Handles missing, delayed, timed-out, or cancelled responses fail-closed.
    */
   async monitorBuild(
     input: {
@@ -567,30 +746,47 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
       );
     }
 
-    const snap = await this.apiClient.getBuild({
-      projectId: input.projectId,
-      region: input.region,
-      buildId: input.cloudBuildId
-    });
+    let snap: CloudBuildExecutionStatusSnapshot;
+    try {
+      snap = await this.apiClient.getBuild({
+        projectId: input.projectId,
+        region: input.region,
+        buildId: input.cloudBuildId
+      });
+    } catch (err: unknown) {
+      throw new CloudBuildSubmissionError(
+        'CLOUD_BUILD_MONITORING_UNAVAILABLE',
+        redactSensitiveOutput(
+          err instanceof Error ? err.message : 'Google Cloud Build status query failed or timed out.'
+        ),
+        503
+      );
+    }
 
+    const nativeStatus = snap?.status ?? 'STATUS_UNKNOWN';
     const milestone: CloudBuildStageMilestone =
-      snap.status === 'SUCCESS'
+      nativeStatus === 'SUCCESS'
         ? 'BUILD_SUCCEEDED'
-        : snap.status === 'WORKING'
+        : nativeStatus === 'WORKING'
           ? 'BUILD_EXECUTING'
-          : snap.status === 'QUEUED' || snap.status === 'PENDING'
+          : nativeStatus === 'QUEUED' || nativeStatus === 'PENDING' || nativeStatus === 'STATUS_UNKNOWN'
             ? 'BUILD_QUEUED'
-            : snap.status === 'CANCELLED'
+            : nativeStatus === 'CANCELLED'
               ? 'BUILD_CANCELLED'
               : 'BUILD_FAILED';
 
+    const timedOut = nativeStatus === 'TIMEOUT' || nativeStatus === 'EXPIRED';
+    const cancelled = nativeStatus === 'CANCELLED';
     const terminal =
-      snap.status === 'SUCCESS' ||
-      snap.status === 'FAILURE' ||
-      snap.status === 'INTERNAL_ERROR' ||
-      snap.status === 'TIMEOUT' ||
-      snap.status === 'CANCELLED' ||
-      snap.status === 'EXPIRED';
+      nativeStatus === 'SUCCESS' ||
+      nativeStatus === 'FAILURE' ||
+      nativeStatus === 'INTERNAL_ERROR' ||
+      timedOut ||
+      cancelled;
+    const retryable =
+      !terminal ||
+      nativeStatus === 'INTERNAL_ERROR' ||
+      nativeStatus === 'TIMEOUT';
 
     const checkedAt = new Date().toISOString();
 
@@ -603,15 +799,23 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
           requestedBy: input.requestedBy ?? 'csiime-monitor',
           authorizedBy: null,
           executionIdentity: snap.serviceAccount ?? 'curriculum-ci-deployer',
-          action: snap.status === 'SUCCESS' ? 'CLOUD_BUILD_SUCCEEDED' : 'CLOUD_BUILD_FAILED',
-          resourceIdentifier: snap.buildId,
+          action:
+            nativeStatus === 'SUCCESS'
+              ? 'CLOUD_BUILD_SUCCEEDED'
+              : cancelled
+                ? 'CLOUD_BUILD_CANCELLED'
+                : 'CLOUD_BUILD_FAILED',
+          resourceIdentifier: snap.buildId ?? input.cloudBuildId,
           verificationOutcome: 'not_applicable',
-          outcome: snap.status === 'SUCCESS' ? 'succeeded' : 'failed',
+          outcome: nativeStatus === 'SUCCESS' ? 'succeeded' : 'failed',
           details: {
             milestone,
-            nativeStatus: snap.status,
+            nativeStatus,
             infrastructureVerified: false,
-            logUrl: snap.logUrl,
+            timedOut,
+            cancelled,
+            retryable,
+            logUrl: snap.logUrl ?? null,
             statusDetail: snap.statusDetail ? redactSensitiveOutput(snap.statusDetail) : null
           }
         },
@@ -620,13 +824,16 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
     }
 
     return {
-      cloudBuildId: snap.buildId,
-      nativeStatus: snap.status,
+      cloudBuildId: snap.buildId ?? input.cloudBuildId,
+      nativeStatus,
       milestone,
-      buildSucceeded: snap.status === 'SUCCESS',
+      buildSucceeded: nativeStatus === 'SUCCESS',
       infrastructureVerified: false,
       terminal,
-      logUrl: snap.logUrl,
+      retryable,
+      timedOut,
+      cancelled,
+      logUrl: snap.logUrl ?? null,
       startTime: snap.startTime ?? null,
       finishTime: snap.finishTime ?? null,
       statusDetail: snap.statusDetail ? redactSensitiveOutput(snap.statusDetail) : null,
@@ -648,8 +855,13 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
       scriptSha256: request.scriptSha256,
       operation: request.operation,
       targetProjectId: request.targetProjectId,
-      targetResourceScope: request.targetResourceScope
+      targetResourceScope: request.targetResourceScope,
+      databaseProvider: request.databaseProvider
     });
+
+    const adoptFlagRaw = request.substitutions?._ADOPT_BEFORE_CREATE_VERIFIED;
+    const adoptBeforeCreateVerified =
+      adoptFlagRaw === 'true' ? true : adoptFlagRaw === 'false' ? false : null;
 
     const outcome = await this.submitGovernedBuild({
       executionId: request.requestId,
@@ -671,6 +883,8 @@ export class GoogleCloudBuildSubmissionAdapter implements CloudBuildScriptDispat
       targetEnvironment: request.targetEnvironment,
       targetResourceScope: request.targetResourceScope,
       operation: request.operation,
+      databaseProvider: request.databaseProvider,
+      adoptBeforeCreateVerified,
       substitutions: request.substitutions,
       requestedBy: 'shell-script-governance-service'
     });

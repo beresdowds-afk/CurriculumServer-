@@ -237,7 +237,7 @@ export function resolveMigrationDatabaseTarget(
 
 /**
  * Builds the Feature -> Migration dependency map from the single authoritative
- * Canonical Migration Dependency Registry (001–089) with transitive dependencies
+ * Canonical Migration Dependency Registry (001–090) with transitive dependencies
  * and zero duplication.
  */
 export function computeRequiredMigrationsForFeatures(

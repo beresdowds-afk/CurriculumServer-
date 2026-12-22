@@ -39,6 +39,12 @@ export interface ConnectivityTestStepResult {
   readonly evidence?: Readonly<Record<string, unknown>>;
 }
 
+export type ConnectivityReadinessClassification =
+  | 'PASS_REPOSITORY_MOCKED'
+  | 'PASS_LIVE_VERIFIED'
+  | 'BLOCKED_LIVE_AUTHORIZATION'
+  | 'FAIL';
+
 export interface CloudBuildConnectivityReport {
   readonly mode: 'live' | 'mocked_contract';
   readonly projectId: string;
@@ -48,6 +54,7 @@ export interface CloudBuildConnectivityReport {
   readonly validationOnly: true;
   readonly liveConnectivityVerified: boolean;
   readonly overallStatus: 'PASS' | 'FAIL' | 'NOT_TESTED';
+  readonly readinessClassification: ConnectivityReadinessClassification;
   readonly executedAt: string;
   readonly requiredIamRoles: readonly string[];
   readonly tests: readonly ConnectivityTestStepResult[];
@@ -168,7 +175,12 @@ export async function runCloudBuildConnectivitySuite(
   const buildServiceAccount = (
     options.buildServiceAccount || `scme-build-validator@${projectId}.iam.gserviceaccount.com`
   ).trim();
-  const commitSha = (options.commitSha || '0123456789abcdef0123456789abcdef01234567').trim();
+  const commitSha = (
+    options.commitSha ||
+    (options.mode === 'mocked_contract'
+      ? '0123456789abcdef0123456789abcdef01234567'
+      : process.env.BUILD_COMMIT_SHA || 'UNSPECIFIED_COMMIT')
+  ).trim();
   const ledger = options.ledger ?? new InMemoryCsIimeLedgerStore();
 
   const tests: ConnectivityTestStepResult[] = [];
@@ -520,6 +532,14 @@ function buildReport(
   const skipped = tests.filter((t) => t.status === 'SKIPPED').length;
   const overallStatus: 'PASS' | 'FAIL' | 'NOT_TESTED' =
     failed > 0 ? 'FAIL' : notTested > 0 ? 'NOT_TESTED' : 'PASS';
+  const readinessClassification: ConnectivityReadinessClassification =
+    failed > 0
+      ? 'FAIL'
+      : mode === 'live'
+        ? liveConnectivityVerified
+          ? 'PASS_LIVE_VERIFIED'
+          : 'BLOCKED_LIVE_AUTHORIZATION'
+        : 'PASS_REPOSITORY_MOCKED';
 
   return {
     mode,
@@ -530,6 +550,7 @@ function buildReport(
     validationOnly: true,
     liveConnectivityVerified,
     overallStatus,
+    readinessClassification,
     executedAt,
     requiredIamRoles: REQUIRED_CLOUD_BUILD_CONNECTIVITY_IAM_ROLES,
     tests,

@@ -1,8 +1,8 @@
 /**
- * Authoritative Canonical Migration Dependency Registry (001–089)
+ * Authoritative Canonical Migration Dependency Registry (001–090)
  *
  * Single source of truth for:
- *  - Every historical SQL migration in src/db/migrations/ (001 through 089)
+ *  - Every historical SQL migration in src/db/migrations/ (001 through 090)
  *  - Exact ownership across Platform Foundation, F0–F15 canonical features,
  *    F15 Campus Logistics child capabilities, Central Shared Services, and Control Plane engines
  *  - Baseline vs feature-specific classification
@@ -12,7 +12,7 @@
  * INVARIANT:
  *  Both src/data/canonicalSchoolFeatureCatalog.ts and server/cfipre/canonical15FeatureManifest.ts
  *  MUST derive their feature/child-capability migration arrays from this registry so zero divergence
- *  is structurally possible. Historical migration files 001–089 are NEVER edited.
+ *  is structurally possible. Historical migration files 001–090 are NEVER edited.
  */
 
 import type {
@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.20-m089';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.20-m090';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1427,7 +1427,7 @@ export const CANONICAL_BASELINE_MIGRATION_VERSIONS: readonly number[] = CANONICA
 
 /**
  * Authoritative feature-specific migration lists (F0–F15) derived solely from the
- * single Canonical Migration Registry (001–089).
+ * single Canonical Migration Registry (001–090).
  */
 export function getCanonicalMigrationsForFeature(
   featureId: CanonicalFeatureOrFoundationId
@@ -1440,7 +1440,7 @@ export function getCanonicalMigrationsForFeature(
 
 /**
  * Authoritative F15 Campus Logistics child-capability migration lists derived solely from
- * the single Canonical Migration Registry (001–089).
+ * the single Canonical Migration Registry (001–090).
  */
 export function getCanonicalMigrationsForChildCapability(
   capabilityId: CampusLogisticsCapabilityId
