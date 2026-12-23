@@ -59,7 +59,7 @@
     },
     {
       "path": "deploy/provision-curriculum-gcp-foundation.sh",
-      "sha256": "c951e30e2f07fd039afc084c2eb3a89eee0eb2552246ec62a6595e2d8d22c61a",
+      "sha256": "d1a029e92f25b99de93ccea4d76bcf669ce80e537d528cef4d910d16cd3d9db5",
       "baselineSha256": null,
       "category": "GCP_FOUNDATION_PROVISIONING",
       "risk": "CRITICAL",
@@ -70,11 +70,11 @@
       "databaseProviderRule": "NONE",
       "adoptBeforeCreate": "REQUIRED_EXISTING_GUARDED",
       "driftStatus": "NO_BASELINE",
-      "remediationStatus": "REMEDIATION_RECOMMENDED",
+      "remediationStatus": "COMPLIANT_WITH_SAFEGUARDS",
       "conflictStatus": "NONE",
       "executionApprovalStatus": "ASSESSMENT_ONLY_NOT_EXECUTION_ALLOWLIST",
-      "controls": "Adopt-before-create required; dry-run mandatory before apply; Cloud Build controlled single-script execution only; protect existing GCP APIs, WIF, Artifact Registry, Pub/Sub, Cloud Tasks, and Secret Manager containers.",
-      "notes": "Mutates GCP project foundation and IAM/WIF/Secret Manager. Interactive read prompt on --apply must remain gated behind human+CS-IIME approval."
+      "controls": "Adopt-before-create required; dry-run default mandatory before apply; --apply strictly blocked outside governed Google Cloud Build controlled single-script execution (rejects TTYs, requires BUILD_ID, governed metadata JSON, live SHA-256 baseline match, and verified curriculum-infra-provisioner GCE metadata identity); Developer Connect (curriculumserver-github/curriculumserver-repo) inspected read-only; retired GitHub Actions WIF audited read-only with zero creation or binding.",
+      "notes": "Reconciled GCP foundation script. Mutates GCP project foundation, APIs, Artifact Registry, Pub/Sub, Cloud Tasks, and Secret Manager containers exclusively through CS-IIME + PIAM + Cloud Build controlled execution; never creates or binds retired GitHub Actions WIF."
     },
     {
       "path": "deploy/provision-postgresql-databases.sh",
@@ -97,7 +97,7 @@
     },
     {
       "path": "scripts/governance/shell-script-governance.sh",
-      "sha256": "f86e2da2675d3f9c1b148f505948324bbf488992a4ec918d01764d0711e15af3",
+      "sha256": "34451d55b4f22234e80605fd8b29425bc610deb5136c2da2992fc5ee6b10a108",
       "baselineSha256": null,
       "category": "GOVERNANCE_UTILITY",
       "risk": "LOW",

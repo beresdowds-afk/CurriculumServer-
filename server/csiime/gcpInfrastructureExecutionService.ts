@@ -99,7 +99,7 @@ export const ALLOWED_GCP_EXECUTION_TRANSITIONS: Readonly<
   RUNNING: ['RUNNING', 'EXECUTED', 'FAILED', 'ROLLBACK_REQUIRED'],
   EXECUTED: ['VERIFIED', 'VERIFICATION_FAILED', 'ROLLBACK_REQUIRED'],
   VERIFIED: ['COMPLETED'],
-  COMPLETED: [],
+  COMPLETED: ['ROLLBACK_REQUIRED'],
   REJECTED: [],
   EXPIRED: [],
   BLOCKED: [],
@@ -124,6 +124,7 @@ export class GcpInfrastructureExecutionError extends Error {
       | 'UNAUTHORIZED_EXECUTION_IDENTITY'
       | 'ROLLBACK_NOT_ELIGIBLE'
       | 'ROLLBACK_APPROVAL_REQUIRED'
+      | 'ROLLBACK_VERIFICATION_FAILED'
       | 'RECONCILIATION_PRECONDITION_FAILED',
     message: string,
     public readonly httpStatus = 400
@@ -1278,6 +1279,7 @@ export class GcpInfrastructureExecutionService {
       readonly approverIdentity: string;
       readonly approvalExpiresAt: string;
       readonly reason: string;
+      readonly verifyResourceAbsence?: boolean;
       readonly nowMs?: number;
     },
     verifiedPrincipal?: VerifiedTenantPrincipal
@@ -1286,7 +1288,7 @@ export class GcpInfrastructureExecutionService {
     if (!record) {
       throw new GcpInfrastructureExecutionError('EXECUTION_NOT_FOUND', `Execution '${executionId}' not found.`, 404);
     }
-    if (!['ROLLBACK_REQUIRED', 'VERIFICATION_FAILED', 'FAILED'].includes(record.executionStatus)) {
+    if (!['ROLLBACK_REQUIRED', 'VERIFICATION_FAILED', 'FAILED', 'COMPLETED'].includes(record.executionStatus)) {
       throw new GcpInfrastructureExecutionError(
         'ROLLBACK_NOT_ELIGIBLE',
         `Execution '${executionId}' in state '${record.executionStatus}' is not eligible for rollback.`,
@@ -1345,6 +1347,67 @@ export class GcpInfrastructureExecutionService {
       );
     }
 
+    // Independent resource-absence verification (mandatory for rollback of completed resources
+    // or whenever verifyResourceAbsence=true). Refuses to mark ROLLED_BACK if resource still exists
+    // or if the target GCP API cannot be reached.
+    const shouldVerifyAbsence =
+      input.verifyResourceAbsence ?? record.executionStatus === 'COMPLETED';
+    let absenceVerificationEvidence: Record<string, unknown> | null = null;
+    if (shouldVerifyAbsence) {
+      const capability = this.capabilities.require(record.capabilityId);
+      const domainAdapter = this.domainAdapters.require(capability.executionAdapterId);
+      const inspect = await domainAdapter.preExecutionInspect({
+        projectId: record.targetProjectId,
+        region: record.targetRegion,
+        operation: 'inspect',
+        targetResource: record.targetResource
+      });
+      if (!inspect.reachable || Boolean(inspect.errorCode)) {
+        await this.recordAudit(
+          record,
+          'GCP_INFRA_ROLLBACK_VERIFICATION_FAILED',
+          'failed',
+          'failed',
+          {
+            rollbackApprovalId: input.piamApprovalId,
+            reason: 'Target GCP API unreachable during rollback absence verification.',
+            endpointCalled: inspect.endpointCalled,
+            errorMessage: inspect.errorMessage ?? null
+          },
+          verifiedPrincipal
+        );
+        throw new GcpInfrastructureExecutionError(
+          'ROLLBACK_VERIFICATION_FAILED',
+          `Cannot mark '${executionId}' ROLLED_BACK: independent absence check could not reach GCP API (${inspect.endpointCalled}).`,
+          503
+        );
+      }
+      if (inspect.exists) {
+        await this.recordAudit(
+          record,
+          'GCP_INFRA_ROLLBACK_VERIFICATION_FAILED',
+          'failed',
+          'failed',
+          {
+            rollbackApprovalId: input.piamApprovalId,
+            reason: `Target resource '${record.targetResource}' still exists in GCP.`,
+            endpointCalled: inspect.endpointCalled
+          },
+          verifiedPrincipal
+        );
+        throw new GcpInfrastructureExecutionError(
+          'ROLLBACK_VERIFICATION_FAILED',
+          `Cannot mark '${executionId}' ROLLED_BACK: independent GCP inspection confirmed '${record.targetResource}' still exists.`,
+          409
+        );
+      }
+      absenceVerificationEvidence = {
+        absenceVerified: true,
+        endpointCalled: inspect.endpointCalled,
+        checkedAt: inspect.checkedAt
+      };
+    }
+
     const nowIso = new Date(nowMs).toISOString();
     if (record.executionStatus !== 'ROLLBACK_REQUIRED') {
       record = this.transition(record, 'ROLLBACK_REQUIRED', `Escalated to ROLLBACK_REQUIRED: ${input.reason}`, {}, nowIso);
@@ -1366,7 +1429,8 @@ export class GcpInfrastructureExecutionService {
         rollbackApprovalId: input.piamApprovalId,
         rollbackApprover: input.approverIdentity,
         rollbackPlanHash,
-        reason: input.reason
+        reason: input.reason,
+        ...(absenceVerificationEvidence ? { absenceVerification: absenceVerificationEvidence } : {})
       },
       verifiedPrincipal
     );

@@ -12,6 +12,16 @@
 projectId: curious-subject-477114-e4
 region: europe-west1
 executionControlPlane: GOOGLE_CLOUD_BUILD
+repositoryIntegration:
+  provider: github
+  owner: beresdowds-afk
+  repository: CurriculumServer-
+  approvedBranch: main
+  connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
+  connectionRegion: europe-west1
+  developerConnectConnection: curriculumserver-github
+  developerConnectRepositoryLink: curriculumserver-repo
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo
 
 triggers:
   - name: shell-script-governance-pr-gate

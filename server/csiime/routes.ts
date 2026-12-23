@@ -226,10 +226,23 @@ export function createCsIimeRouter(options: CreateCsIimeRouterOptions = {}): Rou
   const sharedScriptEngine = options.scriptEngine ?? new CfipreScriptExecutionEngine();
   let fallbackShellGovernance: ShellScriptGovernanceService | null = null;
   const getShellScriptGovernance = (): ShellScriptGovernanceService => {
-    if (options.shellScriptGovernance) return options.shellScriptGovernance;
+    const requireLive =
+      process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_LIVE_CLOUD_BUILD === 'true';
+    if (options.shellScriptGovernance) {
+      if (requireLive && options.shellScriptGovernance.dispatcherMode === 'dry_run') {
+        throw new ShellScriptGovernanceError(
+          'LIVE_CLOUD_BUILD_DISPATCHER_REQUIRED',
+          'Dry-run shell script dispatcher is prohibited in production CS-IIME router composition.',
+          503
+        );
+      }
+      return options.shellScriptGovernance;
+    }
     if (!fallbackShellGovernance) {
+      const ledger = getEngine().ledger;
       fallbackShellGovernance = new ShellScriptGovernanceService({
-        ledger: getEngine().ledger
+        ledger,
+        requireLiveDispatcher: requireLive
       });
     }
     return fallbackShellGovernance;

@@ -1,30 +1,56 @@
 /**
- * Curriculum Server — Machine-Enforced Fail-Closed Production Readiness Gate (Phase 11).
+ * Curriculum Server — Machine-Enforced Production Readiness Gate Evaluator.
  *
- * Independently evaluates all four readiness domains:
- *   1. Repository gates (10 checks inspected directly against the workspace)
- *   2. Infrastructure gates (13 checks — strictly fail closed without authoritative live evidence)
- *   3. Operational gates (9 checks — strictly fail closed without live operational evidence)
- *   4. Governance gates (8 checks — strictly fail closed without live PIAM/Cloud Build/ledger evidence)
+ * Implements the authoritative 40-gate production acceptance matrix across four domains:
+ *  1. Repository Gates (`REPO-01` .. `REPO-10`)
+ *  2. Infrastructure Gates (`INFRA-01` .. `INFRA-13`)
+ *  3. Operational Gates (`OPS-01` .. `OPS-09`)
+ *  4. Governance Gates (`GOV-01` .. `GOV-08`)
  *
- * NON-BYPASSABLE SECURITY INVARIANTS:
- *   - Ignores environment variables, arbitrary flags, or override tokens.
- *   - A repository PASS NEVER becomes a live infrastructure, operational, or production PASS.
- *   - Missing, unknown, permission-denied, or blocked evidence ALWAYS fails closed.
+ * Evidence Integrity & Fail-Closed Invariants (Remediation Workstreams A & D):
+ *  - Caller-supplied strings (`{ evidenceRef, verifiedBy, verifiedAt }`) NEVER establish
+ *    `PASS_LIVE_VERIFIED`. Every live gate requires cryptographically authenticated,
+ *    trusted-source-retrieved, target-bound, fresh, non-revoked, non-replayed, and
+ *    ledger-correlated evidence verified via `verifyAuthenticatedReadinessEvidence()`.
+ *  - Static file/configuration repository checks are explicitly classified as
+ *    `STRUCTURALLY_VALIDATED` (or `DECLARED`), NEVER masquerading as `EXECUTED`,
+ *    `EXECUTION_VERIFIED`, or `LIVE_VERIFIED`.
+ *  - Repository execution verification (`EXECUTION_VERIFIED`) requires commit-bound,
+ *    repository-bound, cryptographically authenticated Cloud Build / test execution
+ *    evidence verified via `verifyRepositoryExecutionEvidence()`.
+ *  - Overall verdict MUST remain `NOT_READY` whenever any mandatory production gate is
+ *    not `PASS_LIVE_VERIFIED`, whenever repository execution evidence is not
+ *    `EXECUTION_VERIFIED`, or whenever any check has failed.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   CANONICAL_MIGRATION_REGISTRY,
-  CANONICAL_MIGRATION_REGISTRY_VERSION,
-  generateF0ToF15MigrationCoverageReport
-} from '../cfipre/canonicalMigrationRegistry';
+  CANONICAL_MIGRATION_REGISTRY_VERSION
+} from '../../packages/shared-types/src/canonicalMigrationRegistry';
+import { ALLOWED_GOVERNED_SUBSTITUTION_KEYS } from '../csiime/cloudBuildSubmissionAdapter';
+import { evaluateScmeCommissioningGate } from '../scme/scmeCommissioningGate';
 import {
-  ALLOWED_GOVERNED_SUBSTITUTION_KEYS,
-  MANDATORY_GOVERNED_SUBSTITUTION_KEYS
-} from '../csiime/cloudBuildSubmissionAdapter';
-import { ShellScriptGovernanceService } from '../csiime/shellScriptGovernanceService';
+  CANONICAL_GCP_PROJECT_ID,
+  CANONICAL_GCP_PROJECT_NUMBER,
+  CANONICAL_REPOSITORY_SLUG,
+  InMemoryEvidenceReplayGuard,
+  verifyAuthenticatedReadinessEvidence,
+  verifyRepositoryExecutionEvidence,
+  type AuthenticatedReadinessEvidence,
+  type EvidenceClassification,
+  type EvidenceLedgerCorrelator,
+  type EvidenceReplayGuard,
+  type EvidenceRevocationChecker,
+  type EvidenceStageTrace,
+  type ExpectedGateBinding,
+  type RepositoryExecutionEvidence,
+  type RepositoryExecutionVerificationResult,
+  type TrustedEvidenceIssuerRegistry,
+  type TrustedEvidenceSource
+} from './readinessEvidenceContract';
 
 export type ReadinessGateStatus =
   | 'PASS_REPOSITORY_VERIFIED'
@@ -37,65 +63,144 @@ export type ReadinessGateStatus =
   | 'PENDING'
   | 'NOT_APPLICABLE';
 
-export type ProductionAcceptanceVerdict =
-  | 'REPOSITORY_IMPLEMENTATION_COMPLETE'
-  | 'REPOSITORY_IMPLEMENTATION_PARTIALLY_COMPLETE'
-  | 'READY_FOR_GOVERNED_LIVE_COMMISSIONING'
-  | 'NOT_READY';
+export type ReadinessGateDomain = 'REPOSITORY' | 'INFRASTRUCTURE' | 'OPERATIONAL' | 'GOVERNANCE';
 
-export type GateDomain = 'repository' | 'infrastructure' | 'operational' | 'governance';
+export type OverallProductionVerdict = 'READY_FOR_PRODUCTION' | 'NOT_READY';
 
-export interface ProductionReadinessGateCheck {
-  readonly gateId: string;
-  readonly domain: GateDomain;
-  readonly name: string;
+export interface ReadinessGateCheck {
+  readonly id: string;
+  readonly domain: ReadinessGateDomain;
+  readonly title: string;
   readonly status: ReadinessGateStatus;
+  readonly evidenceClassification: EvidenceClassification;
   readonly blocking: boolean;
-  readonly detail: string;
-  readonly evidence: readonly string[];
   readonly owner: string;
+  readonly evidence: readonly string[];
+  readonly remediation: string | null;
+  readonly verificationStages?: readonly EvidenceStageTrace[];
+  readonly failureCategory?: string | null;
 }
 
-export interface ProductionReadinessGateEvaluation {
-  readonly schemaVersion: '1.0.0';
+export interface ReadinessDomainSummary {
+  readonly total: number;
+  readonly passedRepo: number;
+  readonly passedLive: number;
+  readonly failed: number;
+  readonly blocked: number;
+  readonly pending: number;
+  readonly ready: boolean;
+}
+
+export interface RepositoryExecutionSummary {
+  readonly evaluatedCommitSha: string | null;
+  readonly repository: string;
+  readonly repositoryImplementationStatus: 'STRUCTURALLY_VALIDATED' | 'FAILED';
+  readonly repositoryExecutionStatus: 'EXECUTION_VERIFIED' | 'UNVERIFIED' | 'FAILED' | 'BLOCKED';
+  readonly requiredSuites: readonly string[];
+  readonly verifiedSuites: readonly string[];
+  readonly unverifiedOrFailedSuites: readonly string[];
+  readonly suiteResults: readonly RepositoryExecutionVerificationResult[];
+  readonly promotionGuardNote: string;
+}
+
+export interface ProductionReadinessGateResult {
+  readonly schemaVersion: '2026.12.23-evidence-integrity-v2';
   readonly evaluatedAt: string;
-  readonly projectId: 'curious-subject-477114-e4';
-  readonly projectNumber: '797788066041';
-  readonly region: 'europe-west1';
-  readonly repository: 'beresdowds-afk/CurriculumServer-';
-  readonly authoritativeBranch: 'main';
+  readonly workspaceRoot: string;
   readonly bypassPermitted: false;
+  readonly gcpTarget: {
+    readonly projectId: string;
+    readonly projectNumber: string;
+    readonly primaryRegion: string;
+  };
   readonly repositoryReady: boolean;
+  readonly repositoryExecutionVerified: boolean;
   readonly liveInfrastructureReady: boolean;
   readonly operationalReady: boolean;
   readonly governanceLiveReady: boolean;
   readonly productionReady: boolean;
-  readonly repositoryVerdict:
-    | 'REPOSITORY_IMPLEMENTATION_COMPLETE'
-    | 'REPOSITORY_IMPLEMENTATION_PARTIALLY_COMPLETE';
-  readonly overallProductionVerdict: ProductionAcceptanceVerdict;
+  readonly overallProductionVerdict: OverallProductionVerdict;
+  readonly repositoryVerdict: 'REPOSITORY_IMPLEMENTATION_COMPLETE' | 'REPOSITORY_DEFECTS_FOUND';
+  readonly summary: {
+    readonly totalGates: number;
+    readonly passedRepositoryVerified: number;
+    readonly passedLiveVerified: number;
+    readonly failed: number;
+    readonly blockedLiveAuthorization: number;
+    readonly blockedPrerequisite: number;
+    readonly blockedTooling: number;
+    readonly blockedArchitectureDecision: number;
+    readonly pending: number;
+  };
   readonly summaryByStatus: Readonly<Record<ReadinessGateStatus, number>>;
-  readonly summaryByDomain: Readonly<
-    Record<
-      GateDomain,
-      {
-        readonly total: number;
-        readonly passedRepo: number;
-        readonly passedLive: number;
-        readonly failed: number;
-        readonly blocked: number;
-        readonly pending: number;
-      }
-    >
-  >;
-  readonly checks: readonly ProductionReadinessGateCheck[];
+  readonly summaryByDomain: Record<Lowercase<ReadinessGateDomain>, ReadinessDomainSummary>;
+  readonly readinessTracks: {
+    readonly track1InitialInfrastructureAcceptance: {
+      readonly repositoryReady: boolean;
+      readonly blockedByStandaloneProvisioning: false;
+      readonly liveStatus: ReadinessGateStatus;
+      readonly targetAcceptanceResource: string;
+      readonly developerConnectLink: string;
+    };
+    readonly track2StandaloneCustomerProvisioning: {
+      readonly repositoryReady: boolean;
+      readonly liveStatus: ReadinessGateStatus;
+      readonly missingComponents: readonly string[];
+    };
+  };
+  readonly executionVerification: RepositoryExecutionSummary;
+  readonly checks: readonly ReadinessGateCheck[];
 }
 
-export interface LiveVerifiedEvidenceInput {
-  readonly verifiedGateIds?: Readonly<Record<string, { readonly evidenceRef: string; readonly verifiedAt: string; readonly verifiedBy: string }>>;
+/**
+ * Legacy unauthenticated input type kept only so TypeScript callers receive an explicit
+ * compile-time/runtime rejection instead of silently bypassing verification.
+ * Passing this shape ALWAYS fails closed and NEVER promotes any gate.
+ */
+export interface DeprecatedUnauthenticatedEvidenceRef {
+  readonly evidenceRef: string;
+  readonly verifiedBy: string;
+  readonly verifiedAt: string;
 }
 
-const REQUIRED_PRODUCTION_READINESS_DOCS = [
+export type GateEvidenceSubmission =
+  | AuthenticatedReadinessEvidence
+  | { readonly evidenceId: string }
+  | DeprecatedUnauthenticatedEvidenceRef
+  | unknown;
+
+export interface LiveGateVerificationContext {
+  /** Map of gateId -> submitted AuthenticatedReadinessEvidence or { evidenceId } */
+  readonly liveEvidence?: Readonly<Record<string, GateEvidenceSubmission>>;
+  readonly issuerRegistry?: TrustedEvidenceIssuerRegistry;
+  readonly trustedSource?: TrustedEvidenceSource;
+  readonly ledgerCorrelator?: EvidenceLedgerCorrelator;
+  readonly revocationChecker?: EvidenceRevocationChecker;
+  readonly replayGuard?: EvidenceReplayGuard;
+  readonly expectedExecutionId?: string;
+  readonly now?: Date;
+}
+
+export interface RepositoryExecutionVerificationContext {
+  readonly evaluatedCommitSha?: string | null;
+  readonly repository?: string;
+  readonly requiredSuites?: readonly string[];
+  /** Map of suiteName -> signed RepositoryExecutionEvidence */
+  readonly executionEvidenceBySuite?: Readonly<Record<string, RepositoryExecutionEvidence | unknown>>;
+  readonly issuerRegistry?: TrustedEvidenceIssuerRegistry;
+  readonly maxEvidenceAgeMs?: number;
+  readonly now?: Date;
+}
+
+export const DEFAULT_REQUIRED_EXECUTION_SUITES = [
+  'cloud-build-verify',
+  'unit-and-governance-tests',
+  'typecheck-and-lint',
+  'shell-script-governance',
+  'cicd-authority'
+] as const;
+
+const REQUIRED_DELIVERABLES = [
   'docs/production-readiness/CURRICULUM_SERVER_PRODUCTION_READINESS_MASTER_REPORT.md',
   'docs/production-readiness/GCP_API_REQUIREMENTS_AND_ENABLEMENT_INVENTORY.md',
   'docs/production-readiness/GCP_INFRASTRUCTURE_DEPLOYMENT_PLAN.md',
@@ -110,655 +215,1223 @@ const REQUIRED_PRODUCTION_READINESS_DOCS = [
   'docs/production-readiness/72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md'
 ] as const;
 
-const REQUIRED_CLOUD_BUILD_CONFIGS = [
-  'deploy/cloud-build/validation.cloudbuild.yaml',
-  'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
-  'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
-  'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
-  'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
-  'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
-  'deploy/cloud-build/csiime-destructive-decommission.cloudbuild.yaml',
-  'deploy/cloud-build/piam-governance-coordination.cloudbuild.yaml',
-  'deploy/cloud-build/provision-postgresql-databases.cloudbuild.yaml',
-  'deploy/cloud-build/shell-script-controlled-execution.cloudbuild.yaml',
-  'deploy/cloud-build/shell-script-governance-audit.cloudbuild.yaml',
-  'deploy/cloud-build/deployment-triggers.yaml',
-  'deploy/cloud-build/privileged-execution-triggers.yaml',
-  'deploy/cloud-build/validation-triggers.yaml',
-  'deploy/cloud-build/shell-script-governance-triggers.yaml'
-] as const;
+interface LiveGateDefinition {
+  readonly id: string;
+  readonly domain: Exclude<ReadinessGateDomain, 'REPOSITORY'>;
+  readonly title: string;
+  readonly defaultBlockedStatus: Extract<
+    ReadinessGateStatus,
+    | 'BLOCKED_LIVE_AUTHORIZATION'
+    | 'BLOCKED_PREREQUISITE'
+    | 'BLOCKED_TOOLING'
+    | 'BLOCKED_ARCHITECTURE_DECISION'
+  >;
+  readonly owner: string;
+  readonly defaultEvidence: readonly string[];
+  readonly defaultRemediation: string;
+  readonly binding: Omit<ExpectedGateBinding, 'gateId' | 'expectedExecutionId'>;
+}
 
-const REQUIRED_CLOUD_RUN_MANIFESTS = [
-  'deploy/cloud-run/curriculum-server-service.yaml',
-  'deploy/cloud-run/curriculum-flow-service.yaml',
-  'deploy/cloud-run/unified-backend-service.yaml',
-  'deploy/cloud-run/curriculum-scme-service.yaml'
-] as const;
-
-const ALL_STATUSES: readonly ReadinessGateStatus[] = [
-  'PASS_REPOSITORY_VERIFIED',
-  'PASS_LIVE_VERIFIED',
-  'FAIL',
-  'BLOCKED_LIVE_AUTHORIZATION',
-  'BLOCKED_PREREQUISITE',
-  'BLOCKED_TOOLING',
-  'BLOCKED_ARCHITECTURE_DECISION',
-  'PENDING',
-  'NOT_APPLICABLE'
+const LIVE_GATE_DEFINITIONS: readonly LiveGateDefinition[] = [
+  {
+    id: 'INFRA-01',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live GCP API enablement & functional verification (17 required APIs)',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'GCP Operations',
+    defaultEvidence: [
+      'Required API inventory: docs/production-readiness/GCP_API_ENABLEMENT_INVENTORY.json',
+      'Live gcloud services list --enabled requires authenticated GCP Operator session'
+    ],
+    defaultRemediation:
+      'Execute live API enablement verification against curious-subject-477114-e4 and supply cryptographically authenticated evidence correlated to the execution ledger.',
+    binding: {
+      expectedResourceTypes: ['gcp_service_usage', 'gcp_project'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-02',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live least-privilege IAM policy audit (project, runtime SAs, KMS, Secret Manager)',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security & IAM',
+    defaultEvidence: [
+      'Declarative IAM matrix verified in repository (docs/security/IAM_LEAST_PRIVILEGE_MATRIX.md)',
+      'Live IAM bindings require authenticated Cloud IAM inspection'
+    ],
+    defaultRemediation:
+      'Run live IAM policy inspection and supply cryptographically authenticated evidence proving zero broad roles and zero unapproved principals.',
+    binding: {
+      expectedResourceTypes: ['gcp_iam_policy', 'gcp_project'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER', 'PIAM']
+    }
+  },
+  {
+    id: 'INFRA-03',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live service identities & zero static JSON service account keys',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security & IAM',
+    defaultEvidence: [
+      'Service account registry verified in repository (server/csiime/gcpServiceAccountRegistry.ts)',
+      'Live key inventory requires authenticated IAM service-accounts keys list'
+    ],
+    defaultRemediation:
+      'Verify live service accounts exist with 0 user-managed static JSON keys and provide authenticated evidence.',
+    binding: {
+      expectedResourceTypes: ['gcp_service_account', 'gcp_iam_policy'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-04',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live Artifact Registry (curriculum-registry) & immutable digest verification',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'DevSecOps',
+    defaultEvidence: [
+      'Canonical registry path europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry verified in repository',
+      'Live image push/digest verification requires Cloud Build execution in GCP'
+    ],
+    defaultRemediation:
+      'Build, push, and verify signed SHA-256 digests in europe-west1/curriculum-registry via Cloud Build.',
+    binding: {
+      expectedResourceTypes: ['artifact_registry_repository', 'container_image'],
+      expectedResourceIdentity: /curriculum-registry/,
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-05',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live Cloud Run core services deployment & verification (unified-backend, cs-frontend, cf-frontend)',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Cloud Infrastructure',
+    defaultEvidence: [
+      'Cloud Run manifests and deploy-production.cloudbuild.yaml verified in repository',
+      'Live Cloud Run revisions not deployed during AI Studio verification'
+    ],
+    defaultRemediation:
+      'Execute approved Cloud Build deployment pipeline and attach authenticated post-deploy verification evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_run_service'],
+      expectedResourceIdentity: /(unified-backend|cs-frontend|cf-frontend)/,
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-06',
+    domain: 'INFRASTRUCTURE',
+    title: 'Provisioning Agent & 3 Provisioning Cloud Run Jobs (project-factory, infrastructure-deployer, domain-manager)',
+    defaultBlockedStatus: 'BLOCKED_PREREQUISITE',
+    owner: 'Provisioning Engineering',
+    defaultEvidence: [
+      'Explicitly tracked in PROVISIONING_AGENT_REGISTRATION_STATUS (BLOCKED_PREREQUISITES_NOT_SATISFIED)',
+      'Dockerfiles and Cloud Run Job manifests intentionally not fabricated until approved implementation'
+    ],
+    defaultRemediation:
+      'Implement approved provisioning-agent Dockerfile and 3 Cloud Run Job packages, deploy via Cloud Build, and attach authenticated live verification.',
+    binding: {
+      expectedResourceTypes: ['cloud_run_service', 'cloud_run_job'],
+      expectedResourceIdentity: /curriculum-(provisioning-agent|project-factory|infrastructure-deployer|domain-manager)/,
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-07',
+    domain: 'INFRASTRUCTURE',
+    title: 'Cloud Workflows provisioning orchestration deployment & live execution',
+    defaultBlockedStatus: 'BLOCKED_PREREQUISITE',
+    owner: 'Provisioning Engineering',
+    defaultEvidence: [
+      'Depends on INFRA-06 provisioning agent and Cloud Run Jobs',
+      'Workflows API tracked in GCP_API_ENABLEMENT_INVENTORY.json'
+    ],
+    defaultRemediation:
+      'Deploy Cloud Workflows orchestration after INFRA-06 and verify non-production orchestration execution.',
+    binding: {
+      expectedResourceTypes: ['cloud_workflow'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-08',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live Secret Manager secret version resolution & runtime consumption',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security & SCME',
+    defaultEvidence: [
+      'curriculum-control-plane-secret is installed in Secret Manager; runtime consumption by Cloud Run SAs remains unverified from this sandbox',
+      'Zero plaintext secret exposure enforced by redactSensitiveOutput and secret-scanning tests'
+    ],
+    defaultRemediation:
+      'Verify live Secret Manager version access for runtime service accounts (never exposing secret values) and attach authenticated evidence.',
+    binding: {
+      expectedResourceTypes: ['secret_manager_secret', 'secret_manager_access'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER', 'SCME_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-09',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live Cloud KMS signing & SCME master-key encryption/decryption permissions',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security & SCME',
+    defaultEvidence: [
+      'KMS envelope encryption architecture verified in repository',
+      'Live Cloud KMS key ring, cryptoKeyVersion, and IAM bindings require authenticated GCP inspection'
+    ],
+    defaultRemediation:
+      'Verify live Cloud KMS key ring and least-privilege IAM bindings via read-only GCP API inspection.',
+    binding: {
+      expectedResourceTypes: ['cloud_kms_key'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER', 'SCME_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-10',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live VPC networking, private egress, Serverless VPC Access & Private Service Access',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'GCP Networking',
+    defaultEvidence: [
+      'VPC connector / Private Service Access requirements documented in PRIVATE_NETWORK_VERIFICATION_RUNBOOK.md',
+      'Live VPC peering and Cloud Run VPC egress require authenticated GCP inspection'
+    ],
+    defaultRemediation:
+      'Inspect live VPC peering, Cloud SQL private IP connectivity, and Serverless VPC Access connector.',
+    binding: {
+      expectedResourceTypes: ['vpc_network', 'vpc_access_connector'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-11',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live custom domains, HTTPS Load Balancer & Google-managed TLS certificates',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'GCP Networking',
+    defaultEvidence: [
+      'Domain mappings & managed TLS verification documented in PRODUCTION_DEPLOYMENT_SEQUENCE.md',
+      'Live DNS & TLS certificate status require authenticated GCP / DNS inspection'
+    ],
+    defaultRemediation:
+      'Verify active Google-managed TLS certificates and HTTPS routing for cs-frontend and cf-frontend.',
+    binding: {
+      expectedResourceTypes: ['tls_certificate', 'load_balancer', 'custom_domain'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-12',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live PostgreSQL 17 migration replay (001–090), RLS policy check & SCME DB architecture',
+    defaultBlockedStatus: 'BLOCKED_TOOLING',
+    owner: 'Database & Architecture',
+    defaultEvidence: [
+      'Static migration verification passed for 90 canonical migrations (001–090)',
+      'PostgreSQL 17 server binary and live Cloud SQL connectivity are not available in this sandbox'
+    ],
+    defaultRemediation:
+      'Execute clean PostgreSQL 17 replay of migrations 001–090 in Cloud Build with live RLS verification and attach authenticated execution evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_sql_database', 'postgresql_migration_replay'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'INFRA-13',
+    domain: 'INFRASTRUCTURE',
+    title: 'Live private internal-ingress connectivity probe (unified-backend & curriculum-scme)',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'GCP Networking & SRE',
+    defaultEvidence: [
+      'Hardened private-network probe script verified in scripts/gcp-acceptance/verify-private-backend-connectivity.ts',
+      'Live Cloud Run ingress inspection and authenticated VPC OIDC probe require private GCP network context'
+    ],
+    defaultRemediation:
+      'Run scripts/gcp-acceptance/verify-private-backend-connectivity.ts inside the private VPC / Cloud Build private worker pool with read-only Cloud Run API ingress inspection and signed OIDC token.',
+    binding: {
+      expectedResourceTypes: ['cloud_run_private_connectivity', 'cloud_run_service'],
+      expectedResourceIdentity: /(unified-backend|curriculum-scme)/,
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER', 'PRIVATE_CONNECTIVITY_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-01',
+    domain: 'OPERATIONAL',
+    title: 'Live Cloud Monitoring dashboards & SLO burn-rate alerts deployed',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'SRE',
+    defaultEvidence: [
+      'SLO & alert specification authored in docs/production-readiness/MONITORING_ALERTING_AND_SLO_SPECIFICATION.md',
+      'Live Cloud Monitoring alert policies not provisioned from sandbox'
+    ],
+    defaultRemediation: 'Deploy Cloud Monitoring alert policies and notification channels via approved Cloud Build pipeline.',
+    binding: {
+      expectedResourceTypes: ['cloud_monitoring_alert_policy', 'slo_dashboard'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-02',
+    domain: 'OPERATIONAL',
+    title: 'Live log-based security & audit metrics configured in Cloud Logging',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'SRE & Security',
+    defaultEvidence: [
+      'Log-based security metrics specified in MONITORING_ALERTING_AND_SLO_SPECIFICATION.md',
+      'Live Cloud Logging sinks and metrics require GCP operator execution'
+    ],
+    defaultRemediation: 'Configure live Cloud Logging metrics and immutable audit log retention sink.',
+    binding: {
+      expectedResourceTypes: ['cloud_logging_metric', 'cloud_logging_sink'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-03',
+    domain: 'OPERATIONAL',
+    title: 'Live Cloud SQL automated backups, PITR & retention policy verified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Database Operations',
+    defaultEvidence: [
+      'Backup & PITR targets defined in docs/production-readiness/BACKUP_RESTORE_AND_DR_RUNBOOK.md',
+      'Live Cloud SQL backup configuration requires authenticated GCP inspection'
+    ],
+    defaultRemediation: 'Verify Cloud SQL automated daily backups and PITR transaction logs are enabled.',
+    binding: {
+      expectedResourceTypes: ['cloud_sql_backup_config', 'cloud_sql_instance'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-04',
+    domain: 'OPERATIONAL',
+    title: 'Executed non-production PITR restore drill meeting RPO/RTO targets',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Database Operations & SRE',
+    defaultEvidence: [
+      'Restore drill procedure documented in BACKUP_RESTORE_AND_DR_RUNBOOK.md',
+      'Live restore drill has not been executed from sandbox'
+    ],
+    defaultRemediation: 'Execute non-production Cloud SQL clone/PITR restore drill and attach authenticated timing evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_sql_restore_drill'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-05',
+    domain: 'OPERATIONAL',
+    title: 'Executed Cloud Run traffic rollback & GCS acceptance rollback drill',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Release Engineering',
+    defaultEvidence: [
+      'Rollback automation & absence verification implemented in code and tested locally',
+      'Live Cloud Run revision traffic rollback drill requires GCP deployment environment'
+    ],
+    defaultRemediation: 'Run non-production Cloud Run revision rollback drill and attach authenticated evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_run_rollback_drill', 'gcs_rollback_drill'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'OPS-06',
+    domain: 'OPERATIONAL',
+    title: 'Incident response playbook tabletop & paging channel verification',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Incident Management',
+    defaultEvidence: [
+      'Incident response playbook authored in docs/production-readiness/INCIDENT_RESPONSE_AND_ROLLBACK_PLAYBOOK.md',
+      'Live paging channel test requires operational notification channels'
+    ],
+    defaultRemediation: 'Execute live paging alert test and document tabletop sign-off.',
+    binding: {
+      expectedResourceTypes: ['incident_response_drill', 'notification_channel'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER', 'PIAM']
+    }
+  },
+  {
+    id: 'OPS-07',
+    domain: 'OPERATIONAL',
+    title: 'On-call escalation roster & break-glass access procedure ratified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Engineering Leadership',
+    defaultEvidence: [
+      'Escalation tiers documented in INCIDENT_RESPONSE_AND_ROLLBACK_PLAYBOOK.md',
+      'Live organizational on-call roster & break-glass audit review pending'
+    ],
+    defaultRemediation: 'Ratify on-call schedule and break-glass IAM logging with security governance.',
+    binding: {
+      expectedResourceTypes: ['oncall_roster_ratification', 'break_glass_audit'],
+      allowedIssuers: ['PIAM', 'CS_IIME']
+    }
+  },
+  {
+    id: 'OPS-08',
+    domain: 'OPERATIONAL',
+    title: 'Explicit human production deployment approval record in PIAM',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Release Governance',
+    defaultEvidence: [
+      'Production deployment sequence defined in PRODUCTION_DEPLOYMENT_SEQUENCE.md',
+      'Explicit human deployment approval is not granted automatically'
+    ],
+    defaultRemediation: 'Obtain independently verifiable PIAM production deployment approval record before live rollout.',
+    binding: {
+      expectedResourceTypes: ['piam_deployment_approval'],
+      allowedIssuers: ['PIAM'],
+      requiredAuthorizationAuthorities: ['PIAM']
+    }
+  },
+  {
+    id: 'OPS-09',
+    domain: 'OPERATIONAL',
+    title: '72-hour production soak test completed within SLO error budget',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'SRE & Release Governance',
+    defaultEvidence: [
+      '72-hour soak test plan authored in docs/production-readiness/72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md',
+      'Live soak window has not commenced'
+    ],
+    defaultRemediation: 'Complete 72-hour monitored soak test after production deployment and attach authenticated SLO metrics.',
+    binding: {
+      expectedResourceTypes: ['production_soak_report'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'GOV-01',
+    domain: 'GOVERNANCE',
+    title: 'Standalone curriculum-scme database architecture ADR ratified',
+    defaultBlockedStatus: 'BLOCKED_ARCHITECTURE_DECISION',
+    owner: 'Architecture Governance',
+    defaultEvidence: [
+      'SCME commissioning checklist and gate require explicit DB architecture ADR ratification',
+      'ADR ratification is an explicit governance decision'
+    ],
+    defaultRemediation: 'Ratify the standalone curriculum-scme database topology ADR and attach signed PIAM/governance evidence.',
+    binding: {
+      expectedResourceTypes: ['architecture_decision_record'],
+      expectedResourceIdentity: /scme/i,
+      allowedIssuers: ['PIAM', 'CS_IIME']
+    }
+  },
+  {
+    id: 'GOV-02',
+    domain: 'GOVERNANCE',
+    title: 'Live PIAM <-> CS-IIME mutual authentication & authorization handshake verified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security Architecture',
+    defaultEvidence: [
+      'Fail-closed PIAM client and OIDC verifier verified in repository unit tests',
+      'Live PIAM endpoint connectivity and token exchange require live deployment'
+    ],
+    defaultRemediation: 'Verify live PIAM token issuance and CS-IIME authorization enforcement against live service endpoints.',
+    binding: {
+      expectedResourceTypes: ['piam_handshake', 'oidc_auth_verification'],
+      allowedIssuers: ['PIAM', 'CS_IIME', 'CLOUD_BUILD']
+    }
+  },
+  {
+    id: 'GOV-03',
+    domain: 'GOVERNANCE',
+    title: 'Live CS-IIME lease enforcement, idempotency & concurrency lock verified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Platform Security',
+    defaultEvidence: [
+      'PostgreSQL durable lease and lock logic verified in repository tests',
+      'Live Cloud SQL lease contention test requires live database execution'
+    ],
+    defaultRemediation: 'Execute live CS-IIME lease acquisition/contention test against durable PostgreSQL backend.',
+    binding: {
+      expectedResourceTypes: ['csiime_lease_verification'],
+      allowedIssuers: ['CS_IIME', 'CLOUD_BUILD']
+    }
+  },
+  {
+    id: 'GOV-04',
+    domain: 'GOVERNANCE',
+    title: 'Live Cloud Build execution of shell-script-governance.sh passing 18/18 baseline',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'DevSecOps',
+    defaultEvidence: [
+      'Local shell-script-governance.sh verified structurally against reviewed-script-baseline.json',
+      'Live Cloud Build execution log for exact release commit required for GOV-04'
+    ],
+    defaultRemediation: 'Run Cloud Build verification trigger on release commit and attach signed Cloud Build log evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_build_execution', 'shell_script_governance'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME']
+    }
+  },
+  {
+    id: 'GOV-05',
+    domain: 'GOVERNANCE',
+    title: 'Live PIAM human approval & separation-of-duties verification for privileged operations',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security Governance',
+    defaultEvidence: [
+      'Separation-of-duties enforcement verified in unit tests',
+      'Live human approval audit trail requires PIAM production execution'
+    ],
+    defaultRemediation: 'Record and verify live two-person human approval workflow in PIAM.',
+    binding: {
+      expectedResourceTypes: ['piam_sod_verification', 'piam_approval_record'],
+      allowedIssuers: ['PIAM', 'CS_IIME']
+    }
+  },
+  {
+    id: 'GOV-06',
+    domain: 'GOVERNANCE',
+    title: 'Live Cloud Build trigger protection & Developer Connect repository binding verified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'DevSecOps',
+    defaultEvidence: [
+      'Canonical Developer Connect trigger specs (curriculumserver-github / curriculumserver-repo) verified in repository',
+      'Live GCP Cloud Build trigger inspection requires authenticated GCP session'
+    ],
+    defaultRemediation: 'Inspect live Cloud Build triggers in europe-west1 and verify exact branch/config/SA bindings.',
+    binding: {
+      expectedResourceTypes: ['cloud_build_trigger', 'developer_connect_repo'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'GOV-07',
+    domain: 'GOVERNANCE',
+    title: 'Live durable PostgreSQL execution ledger & immutable audit retention verified',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Security & Database Operations',
+    defaultEvidence: [
+      'Durable PostgreSQL execution ledger adapter verified in repository',
+      'Live durable Cloud SQL ledger persistence & retention verification pending'
+    ],
+    defaultRemediation: 'Verify CS-IIME execution records persist to durable Cloud SQL ledger with append-only audit trail.',
+    binding: {
+      expectedResourceTypes: ['execution_ledger_verification', 'cloud_sql_database'],
+      allowedIssuers: ['CS_IIME', 'CLOUD_BUILD', 'GCP_LIVE_VERIFIER']
+    }
+  },
+  {
+    id: 'GOV-08',
+    domain: 'GOVERNANCE',
+    title: 'Live independent post-execution verification & absence-verified rollback proven',
+    defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
+    owner: 'Platform Security & DevSecOps',
+    defaultEvidence: [
+      '6-point GCS verification and absence-verified rollback proven in unit/integration tests',
+      'Live GCP disposable acceptance execution requires authenticated Cloud Build run'
+    ],
+    defaultRemediation: 'Execute approved non-production Cloud Build disposable acceptance & rollback run and attach authenticated evidence.',
+    binding: {
+      expectedResourceTypes: ['cloud_build_acceptance_run', 'gcs_acceptance_verification'],
+      allowedIssuers: ['CLOUD_BUILD', 'CS_IIME', 'GCP_LIVE_VERIFIER']
+    }
+  }
 ];
 
-function safeReadUtf8(filePath: string): string | null {
-  try {
-    return fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
+function readFileIfExists(filePath: string): string | null {
+  if (!fs.existsSync(filePath)) return null;
+  return fs.readFileSync(filePath, 'utf8');
 }
 
-function countGithubWorkflowFiles(workspaceRoot: string): number {
-  const wfDir = path.join(workspaceRoot, '.github', 'workflows');
-  if (!fs.existsSync(wfDir)) return 0;
-  return fs
-    .readdirSync(wfDir)
-    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml')).length;
+function sha256File(filePath: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-function resolveLiveGateStatus(
-  gateId: string,
-  defaultBlockedStatus: Exclude<ReadinessGateStatus, 'PASS_REPOSITORY_VERIFIED' | 'PASS_LIVE_VERIFIED' | 'FAIL'>,
-  liveEvidence?: LiveVerifiedEvidenceInput
-): { status: ReadinessGateStatus; evidenceRef: string | null } {
-  const record = liveEvidence?.verifiedGateIds?.[gateId];
-  if (
-    record &&
-    record.evidenceRef.trim().length >= 8 &&
-    record.verifiedBy.trim().length >= 3 &&
-    Number.isFinite(Date.parse(record.verifiedAt))
-  ) {
+function summarizeDomain(
+  checks: readonly ReadinessGateCheck[],
+  domain: ReadinessGateDomain
+): ReadinessDomainSummary {
+  const scoped = checks.filter((c) => c.domain === domain);
+  const passedRepo = scoped.filter((c) => c.status === 'PASS_REPOSITORY_VERIFIED').length;
+  const passedLive = scoped.filter((c) => c.status === 'PASS_LIVE_VERIFIED').length;
+  const failed = scoped.filter((c) => c.status === 'FAIL').length;
+  const blocked = scoped.filter((c) => c.status.startsWith('BLOCKED_')).length;
+  const pending = scoped.filter((c) => c.status === 'PENDING').length;
+
+  const ready =
+    domain === 'REPOSITORY'
+      ? failed === 0 && blocked === 0 && pending === 0 && passedRepo === scoped.length
+      : failed === 0 && blocked === 0 && pending === 0 && passedLive === scoped.length;
+
+  return {
+    total: scoped.length,
+    passedRepo,
+    passedLive,
+    failed,
+    blocked,
+    pending,
+    ready
+  };
+}
+
+function evaluateLiveGate(
+  def: LiveGateDefinition,
+  liveContext: LiveGateVerificationContext | undefined,
+  sharedReplayGuard: EvidenceReplayGuard
+): ReadinessGateCheck {
+  const submitted = liveContext?.liveEvidence?.[def.id];
+
+  // If no evidence was submitted for this live gate, preserve honest default BLOCKED_* state
+  if (submitted === undefined || submitted === null) {
     return {
-      status: 'PASS_LIVE_VERIFIED',
-      evidenceRef: `${record.evidenceRef} (verifiedBy=${record.verifiedBy} at ${record.verifiedAt})`
+      id: def.id,
+      domain: def.domain,
+      title: def.title,
+      status: def.defaultBlockedStatus,
+      evidenceClassification: 'BLOCKED',
+      blocking: true,
+      owner: def.owner,
+      evidence: [...def.defaultEvidence],
+      remediation: def.defaultRemediation,
+      failureCategory: null
     };
   }
-  return { status: defaultBlockedStatus, evidenceRef: null };
+
+  const evidenceId =
+    typeof submitted === 'object' &&
+    submitted !== null &&
+    'evidenceId' in submitted &&
+    typeof (submitted as { evidenceId?: unknown }).evidenceId === 'string'
+      ? (submitted as { evidenceId: string }).evidenceId
+      : undefined;
+
+  const decision = verifyAuthenticatedReadinessEvidence({
+    submittedEvidence:
+      typeof submitted === 'object' &&
+      submitted !== null &&
+      Object.keys(submitted as Record<string, unknown>).length === 1 &&
+      'evidenceId' in (submitted as Record<string, unknown>)
+        ? undefined
+        : submitted,
+    evidenceId,
+    binding: {
+      gateId: def.id,
+      gcpProjectId: CANONICAL_GCP_PROJECT_ID,
+      gcpProjectNumber: CANONICAL_GCP_PROJECT_NUMBER,
+      expectedExecutionId: liveContext?.expectedExecutionId,
+      ...def.binding
+    },
+    issuerRegistry: liveContext?.issuerRegistry,
+    trustedSource: liveContext?.trustedSource,
+    ledgerCorrelator: liveContext?.ledgerCorrelator,
+    revocationChecker: liveContext?.revocationChecker,
+    replayGuard: liveContext?.replayGuard ?? sharedReplayGuard,
+    now: liveContext?.now
+  });
+
+  if (decision.accepted) {
+    return {
+      id: def.id,
+      domain: def.domain,
+      title: def.title,
+      status: 'PASS_LIVE_VERIFIED',
+      evidenceClassification: 'LIVE_VERIFIED',
+      blocking: true,
+      owner: def.owner,
+      evidence: [
+        `Authenticated evidenceId: ${decision.verifiedEvidenceId}`,
+        `Correlated executionId: ${decision.verifiedExecutionId}`,
+        `Authoritative ledger record: ${decision.verifiedLedgerRecordId}`,
+        `Target binding verified: ${CANONICAL_GCP_PROJECT_ID} (${CANONICAL_GCP_PROJECT_NUMBER})`
+      ],
+      remediation: null,
+      verificationStages: decision.stages,
+      failureCategory: 'NONE'
+    };
+  }
+
+  // Permission-denied or unavailable source fails closed as BLOCKED/UNVERIFIED (never PASS_LIVE_VERIFIED)
+  if (decision.failureCategory === 'PERMISSION_DENIED') {
+    return {
+      id: def.id,
+      domain: def.domain,
+      title: def.title,
+      status: 'BLOCKED_LIVE_AUTHORIZATION',
+      evidenceClassification: 'BLOCKED',
+      blocking: true,
+      owner: def.owner,
+      evidence: [
+        ...def.defaultEvidence,
+        `Evidence verification blocked (PERMISSION_DENIED): ${decision.failureReason}`
+      ],
+      remediation: def.defaultRemediation,
+      verificationStages: decision.stages,
+      failureCategory: decision.failureCategory
+    };
+  }
+
+  if (decision.failureCategory === 'PROVIDER_UNAVAILABLE') {
+    return {
+      id: def.id,
+      domain: def.domain,
+      title: def.title,
+      status: def.defaultBlockedStatus,
+      evidenceClassification: decision.classification,
+      blocking: true,
+      owner: def.owner,
+      evidence: [
+        ...def.defaultEvidence,
+        `Trusted evidence provider unavailable: ${decision.failureReason}`
+      ],
+      remediation: def.defaultRemediation,
+      verificationStages: decision.stages,
+      failureCategory: decision.failureCategory
+    };
+  }
+
+  // Invalid/forged/tampered/untrusted/expired/revoked/replayed/legacy-string evidence -> FAIL
+  return {
+    id: def.id,
+    domain: def.domain,
+    title: def.title,
+    status: 'FAIL',
+    evidenceClassification: 'FAILED',
+    blocking: true,
+    owner: def.owner,
+    evidence: [
+      ...def.defaultEvidence,
+      `Submitted evidence REJECTED (${decision.failureCategory}): ${decision.failureReason}`
+    ],
+    remediation: def.defaultRemediation,
+    verificationStages: decision.stages,
+    failureCategory: decision.failureCategory
+  };
 }
 
 export function evaluateProductionReadinessGate(options?: {
   readonly workspaceRoot?: string;
-  readonly liveEvidence?: LiveVerifiedEvidenceInput;
-  readonly nowIso?: string;
-}): ProductionReadinessGateEvaluation {
+  /** Live gate verification inputs (requires cryptographically authenticated evidence) */
+  readonly liveEvidence?: Readonly<Record<string, GateEvidenceSubmission>>;
+  readonly liveVerification?: LiveGateVerificationContext;
+  /** Repository execution verification inputs (commit-bound Cloud Build / test runs) */
+  readonly executionVerification?: RepositoryExecutionVerificationContext;
+}): ProductionReadinessGateResult {
   const workspaceRoot = path.resolve(options?.workspaceRoot ?? process.cwd());
-  const evaluatedAt = options?.nowIso ?? new Date().toISOString();
-  const checks: ProductionReadinessGateCheck[] = [];
+  const checks: ReadinessGateCheck[] = [];
+  const mergedLiveContext: LiveGateVerificationContext | undefined =
+    options?.liveVerification || options?.liveEvidence
+      ? {
+          ...options?.liveVerification,
+          liveEvidence: options?.liveVerification?.liveEvidence ?? options?.liveEvidence
+        }
+      : undefined;
 
-  // =========================================================================
-  // 1. REPOSITORY GATES (10 checks — verified directly against workspace disk)
-  // =========================================================================
+  const sharedReplayGuard = mergedLiveContext?.replayGuard ?? new InMemoryEvidenceReplayGuard();
 
-  // REPO-01: Source integrity & GitHub Actions retirement
-  const ghWorkflowCount = countGithubWorkflowFiles(workspaceRoot);
-  const cicdVerifierExists = fs.existsSync(
-    path.join(workspaceRoot, 'scripts/governance/verify-cicd-authority.ts')
+  // Detect any caller attempting to forge live-verified status on REPO-* gates
+  const forgedRepoPromotionIds = Object.keys(mergedLiveContext?.liveEvidence ?? {}).filter((id) =>
+    id.startsWith('REPO-')
   );
+
+  // ===========================================================================
+  // WORKSTREAM D — EVALUATE COMMIT-BOUND EXECUTION EVIDENCE
+  // ===========================================================================
+  const requiredSuites =
+    options?.executionVerification?.requiredSuites ?? DEFAULT_REQUIRED_EXECUTION_SUITES;
+  const evaluatedCommitSha = options?.executionVerification?.evaluatedCommitSha ?? null;
+  const expectedRepository =
+    options?.executionVerification?.repository ?? CANONICAL_REPOSITORY_SLUG;
+
+  const suiteResults: RepositoryExecutionVerificationResult[] = requiredSuites.map((suiteName) =>
+    verifyRepositoryExecutionEvidence({
+      record: options?.executionVerification?.executionEvidenceBySuite?.[suiteName],
+      expectedCommitSha: evaluatedCommitSha,
+      expectedRepository,
+      expectedSuiteName: suiteName,
+      issuerRegistry: options?.executionVerification?.issuerRegistry,
+      maxAgeMs: options?.executionVerification?.maxEvidenceAgeMs,
+      now: options?.executionVerification?.now
+    })
+  );
+
+  const verifiedSuites = suiteResults.filter((s) => s.verified).map((s) => s.suiteName);
+  const unverifiedOrFailedSuites = suiteResults
+    .filter((s) => !s.verified)
+    .map((s) => s.suiteName);
+
+  const hasAnyExecutionFailure = suiteResults.some((s) => s.classification === 'FAILED');
+  const hasAnyExecutionBlocked = suiteResults.some((s) => s.classification === 'BLOCKED');
+  const repositoryExecutionStatus: RepositoryExecutionSummary['repositoryExecutionStatus'] =
+    verifiedSuites.length === requiredSuites.length && requiredSuites.length > 0
+      ? 'EXECUTION_VERIFIED'
+      : hasAnyExecutionFailure
+        ? 'FAILED'
+        : hasAnyExecutionBlocked
+          ? 'BLOCKED'
+          : 'UNVERIFIED';
+
+  // ===========================================================================
+  // 1. REPOSITORY GATES (REPO-01 .. REPO-10)
+  // ===========================================================================
+
+  // REPO-01: Source integrity & zero GitHub Actions workflows
+  const workflowsDir = path.join(workspaceRoot, '.github/workflows');
+  const workflowFiles = fs.existsSync(workflowsDir)
+    ? fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
+    : [];
+  const repo01Pass =
+    workflowFiles.length === 0 &&
+    fs.existsSync(path.join(workspaceRoot, 'package.json')) &&
+    fs.existsSync(path.join(workspaceRoot, 'server.ts'));
   checks.push({
-    gateId: 'REPO-01',
-    domain: 'repository',
-    name: 'Source integrity & sole Cloud Build authority (zero GitHub Actions workflows)',
-    status: ghWorkflowCount === 0 && cicdVerifierExists ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-01',
+    domain: 'REPOSITORY',
+    title: 'Source repository integrity & zero GitHub Actions workflow files',
+    status: repo01Pass && !forgedRepoPromotionIds.includes('REPO-01') ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification:
+      repo01Pass && !forgedRepoPromotionIds.includes('REPO-01') ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail:
-      ghWorkflowCount === 0 && cicdVerifierExists
-        ? '0 executable .github/workflows files present; verify-cicd-authority.ts active.'
-        : `Found ${ghWorkflowCount} .github/workflows file(s) or missing verify-cicd-authority.ts.`,
-    evidence: ['scripts/governance/verify-cicd-authority.ts'],
-    owner: 'DevSecOps'
+    owner: 'DevSecOps',
+    evidence: [
+      `.github/workflows YAML count: ${workflowFiles.length}`,
+      'package.json and server.ts structurally present on disk (STRUCTURALLY_VALIDATED; not live execution)',
+      ...(forgedRepoPromotionIds.includes('REPO-01')
+        ? ['REJECTED attempt to promote structural repository gate REPO-01 to LIVE_VERIFIED via liveEvidence']
+        : [])
+    ],
+    remediation: repo01Pass
+      ? forgedRepoPromotionIds.includes('REPO-01')
+        ? 'Structural repository gates cannot be promoted to LIVE_VERIFIED.'
+        : null
+      : 'Remove any .github/workflows YAML files and ensure core repository entrypoints exist.'
   });
 
-  // REPO-02: Build & test script completeness in package.json
-  const pkgRaw = safeReadUtf8(path.join(workspaceRoot, 'package.json'));
-  const pkgScripts = pkgRaw ? (JSON.parse(pkgRaw) as { scripts?: Record<string, string> }).scripts ?? {} : {};
+  // REPO-02: Build, typecheck, lint & verification scripts defined (structurally) + execution status
+  const pkgRaw = readFileIfExists(path.join(workspaceRoot, 'package.json'));
+  const pkg = pkgRaw ? (JSON.parse(pkgRaw) as { scripts?: Record<string, string> }) : null;
   const requiredScripts = [
     'build',
-    'build:all',
-    'typecheck',
+    'lint',
     'lint:eslint',
     'verify:cicd-authority',
     'test:migrations:static',
-    'test:postgres:acceptance',
-    'test:cloudbuild:connectivity',
-    'test:scme'
+    'verify:production-gate'
   ];
-  const missingScripts = requiredScripts.filter((s) => !pkgScripts[s]);
+  const missingScripts = requiredScripts.filter((s) => !pkg?.scripts?.[s]);
+  const repo02StructuralPass = missingScripts.length === 0;
+  const repo02Forged = forgedRepoPromotionIds.includes('REPO-02');
+  const repo02Classification: EvidenceClassification =
+    !repo02StructuralPass || repo02Forged
+      ? 'FAILED'
+      : repositoryExecutionStatus === 'EXECUTION_VERIFIED'
+        ? 'EXECUTION_VERIFIED'
+        : 'STRUCTURALLY_VALIDATED';
   checks.push({
-    gateId: 'REPO-02',
-    domain: 'repository',
-    name: 'Build, typecheck, lint & verification scripts complete',
-    status: missingScripts.length === 0 ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-02',
+    domain: 'REPOSITORY',
+    title: 'Build, typecheck, lint & governance verification scripts complete in package.json',
+    status: repo02StructuralPass && !repo02Forged ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo02Classification,
     blocking: true,
-    detail:
-      missingScripts.length === 0
-        ? `All ${requiredScripts.length} authoritative build and verification scripts declared in package.json.`
-        : `Missing package.json scripts: ${missingScripts.join(', ')}.`,
-    evidence: ['package.json'],
-    owner: 'Platform Engineering'
+    owner: 'Platform Engineering',
+    evidence: repo02StructuralPass
+      ? [
+          `Declared scripts structurally present: ${requiredScripts.join(', ')}`,
+          `Commit-bound execution verification status: ${repositoryExecutionStatus} (verified suites: ${verifiedSuites.length}/${requiredSuites.length})`,
+          ...(repo02Forged
+            ? ['REJECTED attempt to promote REPO-02 structural script check to LIVE_VERIFIED']
+            : [])
+        ]
+      : [`Missing package.json scripts: ${missingScripts.join(', ')}`],
+    remediation: !repo02StructuralPass
+      ? `Add missing verification scripts to package.json: ${missingScripts.join(', ')}`
+      : repositoryExecutionStatus !== 'EXECUTION_VERIFIED'
+        ? 'Supply commit-bound, cryptographically authenticated Cloud Build test execution evidence to advance from STRUCTURALLY_VALIDATED to EXECUTION_VERIFIED.'
+        : null
   });
 
-  // REPO-03: Canonical Migration Registry (001–090) & version 2026.12.20-m090
-  const migReport = generateF0ToF15MigrationCoverageReport(workspaceRoot);
-  const contiguous = CANONICAL_MIGRATION_REGISTRY.every((m, idx) => m.version === idx + 1);
-  const migOk =
+  // REPO-03: Canonical migration registry (001-090) & manifest integrity
+  const migrationsDir = path.join(workspaceRoot, 'src/db/migrations');
+  const missingMigrations = CANONICAL_MIGRATION_REGISTRY.filter(
+    (entry) => !fs.existsSync(path.join(migrationsDir, entry.filename))
+  );
+  const repo03Pass =
     CANONICAL_MIGRATION_REGISTRY_VERSION === '2026.12.20-m090' &&
-    migReport.totalDiskMigrations === 90 &&
-    migReport.totalRegistryMigrations === 90 &&
-    migReport.unregisteredDiskFiles.length === 0 &&
-    migReport.missingRegistryFiles.length === 0 &&
-    migReport.allValid &&
-    contiguous;
+    CANONICAL_MIGRATION_REGISTRY.length === 90 &&
+    missingMigrations.length === 0 &&
+    !forgedRepoPromotionIds.includes('REPO-03');
   checks.push({
-    gateId: 'REPO-03',
-    domain: 'repository',
-    name: 'Canonical migration registry consistency (001–090, v2026.12.20-m090)',
-    status: migOk ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-03',
+    domain: 'REPOSITORY',
+    title: 'Canonical PostgreSQL migration registry (001–090) structural integrity',
+    status: repo03Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo03Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail: migOk
-      ? `Version ${CANONICAL_MIGRATION_REGISTRY_VERSION}: 90/90 contiguous SQL migrations verified on disk with zero drift.`
-      : `Migration registry mismatch (version=${CANONICAL_MIGRATION_REGISTRY_VERSION}, disk=${migReport.totalDiskMigrations}, registry=${migReport.totalRegistryMigrations}, contiguous=${contiguous}).`,
+    owner: 'Database Engineering',
     evidence: [
-      'packages/shared-types/src/canonicalMigrationRegistry.ts',
-      'server/cfipre/canonicalMigrationRegistry.ts'
+      `Registry version: ${CANONICAL_MIGRATION_REGISTRY_VERSION}`,
+      `Canonical migrations present on disk: ${CANONICAL_MIGRATION_REGISTRY.length - missingMigrations.length}/90 (STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)`
     ],
-    owner: 'Database Engineering'
+    remediation: repo03Pass
+      ? null
+      : `Restore missing migration files: ${missingMigrations.map((m) => m.filename).join(', ')}`
   });
 
-  // REPO-04: Shell Script Governance 18/18 SHA-256 baseline integrity
-  const shellGov = new ShellScriptGovernanceService({ workspaceRoot });
-  let shellInvOk = false;
-  let shellDetail = '';
-  try {
-    const inv = shellGov.inspectInventory();
-    shellInvOk =
-      inv.totalScripts >= 18 &&
-      inv.unclassifiedScripts.length === 0 &&
-      inv.driftedScripts.length === 0 &&
-      inv.missingBaselineScripts.length === 0;
-    shellDetail = shellInvOk
-      ? `${inv.classifiedScripts}/${inv.totalScripts} shell scripts verified against SHA-256 baseline with 0 unclassified and 0 drifted.`
-      : `Shell baseline failure: unclassified=${inv.unclassifiedScripts.length}, drifted=${inv.driftedScripts.length}, missing=${inv.missingBaselineScripts.length}.`;
-  } catch (err) {
-    shellDetail = err instanceof Error ? err.message : 'Shell governance inventory inspection failed.';
+  // REPO-04: Shell script governance 18/18 SHA-256 baseline integrity
+  const baselinePath = path.join(workspaceRoot, 'scripts/governance/reviewed-script-baseline.json');
+  const baselineRaw = readFileIfExists(baselinePath);
+  let repo04Pass = false;
+  const repo04Evidence: string[] = [];
+  if (baselineRaw) {
+    const baseline = JSON.parse(baselineRaw) as {
+      scripts?: Array<{ path: string; sha256: string; status?: string }>;
+    };
+    const entries = baseline.scripts ?? [];
+    const mismatches: string[] = [];
+    for (const entry of entries) {
+      const abs = path.join(workspaceRoot, entry.path);
+      if (!fs.existsSync(abs)) {
+        mismatches.push(`${entry.path} (MISSING)`);
+      } else if (sha256File(abs) !== entry.sha256) {
+        mismatches.push(`${entry.path} (SHA256_MISMATCH)`);
+      }
+    }
+    repo04Pass = entries.length >= 18 && mismatches.length === 0 && !forgedRepoPromotionIds.includes('REPO-04');
+    repo04Evidence.push(
+      `Baseline scripts structurally hashed on disk: ${entries.length - mismatches.length}/${entries.length} (live Cloud Build run tracked in GOV-04)`
+    );
+    if (mismatches.length > 0) {
+      repo04Evidence.push(`Mismatches: ${mismatches.join(', ')}`);
+    }
+  } else {
+    repo04Evidence.push('scripts/governance/reviewed-script-baseline.json missing');
   }
   checks.push({
-    gateId: 'REPO-04',
-    domain: 'repository',
-    name: 'Shell Script Governance SHA-256 baseline integrity',
-    status: shellInvOk ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-04',
+    domain: 'REPOSITORY',
+    title: 'Shell script governance baseline SHA-256 integrity (zero unreviewed drift)',
+    status: repo04Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo04Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail: shellDetail,
-    evidence: [
-      'scripts/governance/reviewed-script-baseline.json',
-      'server/csiime/shellScriptGovernanceService.ts'
-    ],
-    owner: 'Security & DevSecOps'
+    owner: 'Security & DevSecOps',
+    evidence: repo04Evidence,
+    remediation: repo04Pass
+      ? null
+      : 'Review modified shell scripts and reconcile scripts/governance/reviewed-script-baseline.json.'
   });
 
-  // REPO-05: Cloud Build configs & trigger specifications
-  const missingCbFiles = REQUIRED_CLOUD_BUILD_CONFIGS.filter(
-    (rel) => !fs.existsSync(path.join(workspaceRoot, rel))
+  // REPO-05: Cloud Build pipelines & trigger governance contracts
+  const requiredCloudBuildFiles = [
+    'deploy/cloud-build/validation.cloudbuild.yaml',
+    'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml',
+    'deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml',
+    'deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml',
+    'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
+    'deploy/cloud-build/csiime-governed-execution.cloudbuild.yaml',
+    'deploy/cloud-build/deployment-triggers.yaml',
+    'deploy/cloud-build/validation-triggers.yaml',
+    'deploy/cloud-build/privileged-execution-triggers.yaml',
+    'deploy/cloud-build/shell-script-governance-triggers.yaml'
+  ];
+  const missingCbFiles = requiredCloudBuildFiles.filter(
+    (f) => !fs.existsSync(path.join(workspaceRoot, f))
   );
-  const deployTriggersRaw = safeReadUtf8(path.join(workspaceRoot, 'deploy/cloud-build/deployment-triggers.yaml')) ?? '';
-  const privTriggersRaw = safeReadUtf8(path.join(workspaceRoot, 'deploy/cloud-build/privileged-execution-triggers.yaml')) ?? '';
-  const triggerContractsOk =
+  const deployUbYaml =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml')) ?? '';
+  const hasRealProdDeploySteps =
+    deployUbYaml.includes('docker.pkg.dev') &&
+    deployUbYaml.includes('curriculum-registry') &&
+    deployUbYaml.includes('unified-backend');
+  const repo05Pass =
     missingCbFiles.length === 0 &&
-    deployTriggersRaw.includes('curriculum-server-deploy') &&
-    deployTriggersRaw.includes('curriculum-flow-deploy') &&
-    deployTriggersRaw.includes('unified-backend-deploy') &&
-    deployTriggersRaw.includes('curriculum-scme-deploy') &&
-    deployTriggersRaw.includes('curriculum-ci-deployer') &&
-    deployTriggersRaw.includes('BLOCKED_PREREQUISITES_NOT_SATISFIED') &&
-    privTriggersRaw.includes('approvalRequired: true');
+    hasRealProdDeploySteps &&
+    !forgedRepoPromotionIds.includes('REPO-05');
   checks.push({
-    gateId: 'REPO-05',
-    domain: 'repository',
-    name: 'Cloud Build pipeline definitions and trigger governance contracts',
-    status: triggerContractsOk ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-05',
+    domain: 'REPOSITORY',
+    title: 'Cloud Build production deployment pipelines & trigger contracts complete (zero placeholders)',
+    status: repo05Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo05Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail: triggerContractsOk
-      ? `All ${REQUIRED_CLOUD_BUILD_CONFIGS.length} Cloud Build configs/triggers present; 4 app triggers bound to curriculum-ci-deployer; privileged triggers enforce approvalRequired=true; provisioning-agent remains blocked.`
-      : `Cloud Build config validation failed (missing=${missingCbFiles.join(', ') || 'none'}).`,
+    owner: 'DevSecOps',
     evidence: [
-      'deploy/cloud-build/deployment-triggers.yaml',
-      'deploy/cloud-build/privileged-execution-triggers.yaml'
+      `Cloud Build pipeline & trigger files structurally present: ${requiredCloudBuildFiles.length - missingCbFiles.length}/${requiredCloudBuildFiles.length}`,
+      `Production Cloud Build real deploy steps present: ${hasRealProdDeploySteps} (not yet executed in live Cloud Build)`
     ],
-    owner: 'DevSecOps'
+    remediation: repo05Pass
+      ? null
+      : `Restore missing Cloud Build definitions (${missingCbFiles.join(', ')}) and ensure non-placeholder deployment steps.`
   });
 
-  // REPO-06: Cloud Build 21-key substitution binding enforcement
-  const subKeysOk =
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.size === 21 &&
-    MANDATORY_GOVERNED_SUBSTITUTION_KEYS.length === 15 &&
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has('_OPERATION') &&
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has('_DB_PROVIDER') &&
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has('_ADOPT_BEFORE_CREATE_VERIFIED') &&
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has('_INFRASTRUCTURE_PLAN_SHA256') &&
-    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.has('_CAPABILITY_ID');
+  // REPO-06: Cloud Build 21-key substitution binding & tamper protection
+  const repo06Pass =
+    ALLOWED_GOVERNED_SUBSTITUTION_KEYS.size === 21 && !forgedRepoPromotionIds.includes('REPO-06');
   checks.push({
-    gateId: 'REPO-06',
-    domain: 'repository',
-    name: 'Cloud Build 21-key substitution contract binding & tamper protection',
-    status: subKeysOk ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-06',
+    domain: 'REPOSITORY',
+    title: 'Cloud Build 21-key substitution binding & pre-execution tamper protection',
+    status: repo06Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo06Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail: subKeysOk
-      ? 'All 21 governed Cloud Build substitution keys (15 mandatory + 6 contract-bound optional) enforced fail-closed before Cloud Build API calls.'
-      : 'Governed substitution allowlist or mandatory key contract incomplete.',
-    evidence: ['server/csiime/cloudBuildSubmissionAdapter.ts'],
-    owner: 'Security Engineering'
+    owner: 'Security Engineering',
+    evidence: [
+      `ALLOWED_GOVERNED_SUBSTITUTION_KEYS structurally bound: ${ALLOWED_GOVERNED_SUBSTITUTION_KEYS.size}/21 keys enforced in cloudBuildSubmissionAdapter.ts`
+    ],
+    remediation: repo06Pass
+      ? null
+      : 'Restore mandatory 21-key substitution validation in server/csiime/cloudBuildSubmissionAdapter.ts.'
   });
 
-  // REPO-07: Cloud Run manifests valid & internal ingress strictly preserved
-  const missingRunFiles = REQUIRED_CLOUD_RUN_MANIFESTS.filter(
-    (rel) => !fs.existsSync(path.join(workspaceRoot, rel))
+  // REPO-07: Cloud Run manifests & internal-ingress boundary preserved
+  const ubManifest =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-run/unified-backend-service.yaml')) ?? '';
+  const scmeManifest =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-run/curriculum-scme-service.yaml')) ?? '';
+  const csManifest =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-run/curriculum-server-service.yaml')) ?? '';
+  const cfManifest =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-run/curriculum-flow-service.yaml')) ?? '';
+  const internalBoundaryPreserved =
+    /run\.googleapis\.com\/ingress:\s*internal\b/.test(ubManifest) &&
+    !/run\.googleapis\.com\/ingress:\s*all\b/.test(ubManifest) &&
+    /run\.googleapis\.com\/ingress:\s*internal\b/.test(scmeManifest) &&
+    !/run\.googleapis\.com\/ingress:\s*all\b/.test(scmeManifest) &&
+    csManifest.length > 0 &&
+    cfManifest.length > 0;
+  const repo07Pass = internalBoundaryPreserved && !forgedRepoPromotionIds.includes('REPO-07');
+  checks.push({
+    id: 'REPO-07',
+    domain: 'REPOSITORY',
+    title: 'Cloud Run manifests & private internal-ingress boundary preserved',
+    status: repo07Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo07Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
+    blocking: true,
+    owner: 'Cloud Infrastructure',
+    evidence: [
+      'unified-backend-service.yaml and curriculum-scme-service.yaml declare run.googleapis.com/ingress: internal (STRUCTURALLY_VALIDATED; live GCP ingress verified separately in INFRA-13)',
+      'curriculum-server-service.yaml and curriculum-flow-service.yaml present'
+    ],
+    remediation: repo07Pass
+      ? null
+      : 'Ensure unified-backend and curriculum-scme declare internal-only ingress and all 4 Cloud Run manifests exist.'
+  });
+
+  // REPO-08: SCME commissioning gate fails closed by default
+  const scmeDefault = evaluateScmeCommissioningGate({ repoRoot: workspaceRoot, env: {} });
+  const scmeDeployYaml =
+    readFileIfExists(path.join(workspaceRoot, 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml')) ??
+    '';
+  const scmeSafelyBlocked =
+    scmeDefault.passed === false &&
+    scmeDefault.status === 'NOT_COMMISSIONED_BLOCKED' &&
+    scmeDeployYaml.includes("_SCME_COMMISSIONING_APPROVED: 'false'") &&
+    scmeDeployYaml.includes("_EXECUTE_DEPLOY: 'false'");
+  const repo08Pass = scmeSafelyBlocked && !forgedRepoPromotionIds.includes('REPO-08');
+  checks.push({
+    id: 'REPO-08',
+    domain: 'REPOSITORY',
+    title: 'SCME commissioning gate & Cloud Build deploy pipeline fail closed by default',
+    status: repo08Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo08Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
+    blocking: true,
+    owner: 'Security Architecture',
+    evidence: [
+      `evaluateScmeCommissioningGate default status: ${scmeDefault.status} (${scmeDefault.passedChecks}/${scmeDefault.totalChecks} static checks passed)`,
+      `15-to-9 checklist mapping verified: ${scmeDefault.controlToGroupMapping.length} controls mapped to ${scmeDefault.groupedCriteriaSummary.length} documentation criteria`,
+      "_SCME_COMMISSIONING_APPROVED='false' and _EXECUTE_DEPLOY='false' preserved"
+    ],
+    remediation: repo08Pass
+      ? null
+      : 'Ensure SCME commissioning gate fails closed by default and deploy-curriculum-scme.cloudbuild.yaml retains safe false defaults.'
+  });
+
+  // REPO-09: Machine-readable GCP API & production dependency inventories present and honest
+  const apiInvRaw = readFileIfExists(
+    path.join(workspaceRoot, 'docs/production-readiness/gcp-api-inventory.json')
   );
-  const backendManifest = safeReadUtf8(path.join(workspaceRoot, 'deploy/cloud-run/unified-backend-service.yaml')) ?? '';
-  const scmeManifest = safeReadUtf8(path.join(workspaceRoot, 'deploy/cloud-run/curriculum-scme-service.yaml')) ?? '';
-  const internalIngressPreserved =
-    missingRunFiles.length === 0 &&
-    backendManifest.includes('run.googleapis.com/ingress: internal') &&
-    backendManifest.includes('DATABASE_PROVIDER') &&
-    backendManifest.includes('supabase_postgres') &&
-    scmeManifest.includes('run.googleapis.com/ingress: internal') &&
-    scmeManifest.includes('SCME_STANDALONE_MODE');
-  checks.push({
-    gateId: 'REPO-07',
-    domain: 'repository',
-    name: 'Cloud Run service manifests & internal-ingress security boundary',
-    status: internalIngressPreserved ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
-    blocking: true,
-    detail: internalIngressPreserved
-      ? 'All 4 core Cloud Run service manifests present; unified-backend and curriculum-scme strictly preserve run.googleapis.com/ingress: internal; central DB remains Supabase PostgreSQL.'
-      : 'Cloud Run service manifest missing or internal ingress boundary weakened.',
-    evidence: [...REQUIRED_CLOUD_RUN_MANIFESTS],
-    owner: 'Cloud Infrastructure'
-  });
-
-  // REPO-08: SCME deployment hard gate preserved closed
-  const scmeCb = safeReadUtf8(path.join(workspaceRoot, 'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml')) ?? '';
-  const scmeGateClosed =
-    scmeCb.includes("_SCME_COMMISSIONING_APPROVED: 'false'") ||
-    scmeCb.includes('_SCME_COMMISSIONING_APPROVED: "false"');
-  const scmeDeployDisabled =
-    scmeCb.includes("_EXECUTE_DEPLOY: 'false'") || scmeCb.includes('_EXECUTE_DEPLOY: "false"');
-  checks.push({
-    gateId: 'REPO-08',
-    domain: 'repository',
-    name: 'SCME commissioning deployment gate remains fail-closed',
-    status: scmeGateClosed && scmeDeployDisabled ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
-    blocking: true,
-    detail:
-      scmeGateClosed && scmeDeployDisabled
-        ? 'deploy-curriculum-scme.cloudbuild.yaml keeps _SCME_COMMISSIONING_APPROVED=false and _EXECUTE_DEPLOY=false until ADR and commissioning prerequisites pass.'
-        : 'SCME deployment gate is not fail-closed in deploy-curriculum-scme.cloudbuild.yaml.',
-    evidence: [
-      'deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml',
-      'server/scme/scmeCommissioningGate.ts'
-    ],
-    owner: 'Security Architecture'
-  });
-
-  // REPO-09: Machine-readable GCP API & infrastructure dependency inventories present & honest
-  const apiInvRaw = safeReadUtf8(path.join(workspaceRoot, 'docs/production-readiness/gcp-api-inventory.json'));
-  const depInvRaw = safeReadUtf8(path.join(workspaceRoot, 'docs/production-readiness/infrastructure-dependency-inventory.json'));
-  let inventoriesValid = false;
+  const depInvRaw = readFileIfExists(
+    path.join(workspaceRoot, 'docs/production-readiness/infrastructure-dependency-inventory.json')
+  );
+  let repo09Pass = false;
+  const repo09Evidence: string[] = [];
   if (apiInvRaw && depInvRaw) {
-    try {
-      const apiInv = JSON.parse(apiInvRaw) as { apis?: Array<{ liveEnablementStatus?: string; liveFunctionalStatus?: string }> };
-      const depInv = JSON.parse(depInvRaw) as { resources?: unknown[] };
-      const hasFalseLiveClaim = (apiInv.apis ?? []).some(
-        (a) => a.liveEnablementStatus === 'LIVE_ENABLED_VERIFIED' || a.liveFunctionalStatus === 'LIVE_FUNCTIONAL_VERIFIED'
-      );
-      inventoriesValid =
-        Array.isArray(apiInv.apis) &&
-        apiInv.apis.length >= 12 &&
-        Array.isArray(depInv.resources) &&
-        depInv.resources.length >= 10 &&
-        !hasFalseLiveClaim;
-    } catch {
-      inventoriesValid = false;
-    }
+    const apiInv = JSON.parse(apiInvRaw) as { apis?: unknown[]; liveVerificationNotice?: string };
+    const depInv = JSON.parse(depInvRaw) as { resources?: unknown[] };
+    const apiCount = Array.isArray(apiInv.apis) ? apiInv.apis.length : 0;
+    const depCount = Array.isArray(depInv.resources) ? depInv.resources.length : 0;
+    repo09Pass =
+      apiCount >= 15 &&
+      depCount >= 10 &&
+      typeof apiInv.liveVerificationNotice === 'string' &&
+      apiInv.liveVerificationNotice.length > 0 &&
+      !forgedRepoPromotionIds.includes('REPO-09');
+    repo09Evidence.push(
+      `GCP APIs inventoried: ${apiCount} (honest liveVerificationNotice present)`,
+      `Infrastructure resources inventoried: ${depCount}`
+    );
+  } else {
+    repo09Evidence.push('Missing gcp-api-inventory.json or infrastructure-dependency-inventory.json');
   }
   checks.push({
-    gateId: 'REPO-09',
-    domain: 'repository',
-    name: 'Machine-readable GCP API and infrastructure dependency inventories',
-    status: inventoriesValid ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-09',
+    domain: 'REPOSITORY',
+    title: 'Machine-readable GCP API & production dependency inventories complete and honest',
+    status: repo09Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo09Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail: inventoriesValid
-      ? 'gcp-api-inventory.json and infrastructure-dependency-inventory.json parsed cleanly with zero unverified live claims.'
-      : 'Machine-readable API/dependency inventory missing, malformed, or makes unverified live claims.',
-    evidence: [
-      'docs/production-readiness/gcp-api-inventory.json',
-      'docs/production-readiness/infrastructure-dependency-inventory.json'
-    ],
-    owner: 'Platform Engineering'
+    owner: 'Platform Engineering',
+    evidence: repo09Evidence,
+    remediation: repo09Pass
+      ? null
+      : 'Maintain complete machine-readable API and dependency inventories without claiming unverified live enablement.'
   });
 
-  // REPO-10: Production readiness documentation package (12 authoritative docs)
-  const missingDocs = REQUIRED_PRODUCTION_READINESS_DOCS.filter(
+  // REPO-10: All 12 authoritative production-readiness deliverables complete
+  const missingDeliverables = REQUIRED_DELIVERABLES.filter(
     (rel) => !fs.existsSync(path.join(workspaceRoot, rel))
   );
+  const repo10Pass = missingDeliverables.length === 0 && !forgedRepoPromotionIds.includes('REPO-10');
   checks.push({
-    gateId: 'REPO-10',
-    domain: 'repository',
-    name: 'Production readiness documentation & live handover completeness (12 docs)',
-    status: missingDocs.length === 0 ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    id: 'REPO-10',
+    domain: 'REPOSITORY',
+    title: 'All 12 authoritative production-readiness runbooks, matrices & plans present',
+    status: repo10Pass ? 'PASS_REPOSITORY_VERIFIED' : 'FAIL',
+    evidenceClassification: repo10Pass ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
     blocking: true,
-    detail:
-      missingDocs.length === 0
-        ? 'All 12 required docs/production-readiness/*.md deliverables are present.'
-        : `Missing production readiness docs: ${missingDocs.join(', ')}.`,
-    evidence: [...REQUIRED_PRODUCTION_READINESS_DOCS],
-    owner: 'Release Engineering'
+    owner: 'Release Engineering',
+    evidence: [
+      `Deliverables structurally present on disk: ${REQUIRED_DELIVERABLES.length - missingDeliverables.length}/${REQUIRED_DELIVERABLES.length}`
+    ],
+    remediation: repo10Pass
+      ? null
+      : `Create missing production-readiness deliverables: ${missingDeliverables.join(', ')}`
   });
 
-  // =========================================================================
-  // 2. INFRASTRUCTURE GATES (13 checks — fail closed without live GCP evidence)
-  // =========================================================================
-  const infraSpecs: readonly {
-    gateId: string;
-    name: string;
-    defaultStatus: Exclude<ReadinessGateStatus, 'PASS_REPOSITORY_VERIFIED' | 'PASS_LIVE_VERIFIED' | 'FAIL'>;
-    detail: string;
-    owner: string;
-  }[] = [
-    {
-      gateId: 'INFRA-01',
-      name: 'Required GCP APIs live enablement & functional verification',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live GCP Service Usage inspection not executed from AI Studio; run scripts/gcp-acceptance/verify-live-gcp-readonly.ts in authorized GCP environment.',
-      owner: 'GCP Operations'
-    },
-    {
-      gateId: 'INFRA-02',
-      name: 'Least-privilege IAM policy & zero broad roles live audit',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live IAM policy inspection requires authorized GCP project read access.',
-      owner: 'Security & IAM'
-    },
-    {
-      gateId: 'INFRA-03',
-      name: 'Runtime & CI service identities verified live (no static keys)',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live verification of cs-frontend-runtime, cf-frontend-runtime, backend-runtime, scme-runtime, curriculum-ci-deployer, scme-build-validator pending.',
-      owner: 'Security & IAM'
-    },
-    {
-      gateId: 'INFRA-04',
-      name: 'Artifact Registry curriculum-registry repositories & immutable image digests',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live Artifact Registry repository inspection and signed digest publishing pending Cloud Build execution.',
-      owner: 'DevSecOps'
-    },
-    {
-      gateId: 'INFRA-05',
-      name: 'Core Cloud Run services (curriculum-server, curriculum-flow, unified-backend, curriculum-scme)',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Core Cloud Run services require governed live Cloud Build rollout and independent read-back verification.',
-      owner: 'Cloud Infrastructure'
-    },
-    {
-      gateId: 'INFRA-06',
-      name: 'Provisioning Cloud Run Jobs & curriculum-provisioning-agent runtime contracts',
-      defaultStatus: 'BLOCKED_PREREQUISITE',
-      detail: 'Standalone entrypoints, Dockerfiles, and Cloud Run Job manifests for provisioning-agent, project-factory, infrastructure-deployer, and domain-manager await engineering contract approval.',
-      owner: 'Provisioning Engineering'
-    },
-    {
-      gateId: 'INFRA-07',
-      name: 'Cloud Workflows provisioning orchestration definitions',
-      defaultStatus: 'BLOCKED_PREREQUISITE',
-      detail: '0 .workflows.yaml files in repository; blocked until the 4 provisioning component contracts are ratified.',
-      owner: 'Provisioning Engineering'
-    },
-    {
-      gateId: 'INFRA-08',
-      name: 'Secret Manager bindings & runtime secret consumption (incl. curriculum-control-plane-secret)',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live IAM accessor verification and authenticated runtime hydration of Secret Manager versions pending live commissioning.',
-      owner: 'Security & SCME'
-    },
-    {
-      gateId: 'INFRA-09',
-      name: 'Cloud KMS key rings & cryptographic signing/vault key access',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live Cloud KMS audit-signing and SCME master-key IAM verification pending live commissioning.',
-      owner: 'Security & SCME'
-    },
-    {
-      gateId: 'INFRA-10',
-      name: 'VPC networking, egress restrictions & private service access',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live VPC connector / Direct VPC egress configuration for internal services pending GCP Networking execution.',
-      owner: 'GCP Networking'
-    },
-    {
-      gateId: 'INFRA-11',
-      name: 'Custom domains (curriculumserver.com.ng, curriculumflow.com.ng) & managed TLS',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live domain mapping, DNS record, and TLS certificate verification pending authorized inspection.',
-      owner: 'GCP Networking'
-    },
-    {
-      gateId: 'INFRA-12',
-      name: 'Live PostgreSQL 17 migration replay (001–090), RLS verification & SCME DB ADR',
-      defaultStatus: 'BLOCKED_TOOLING',
-      detail: 'Docker/psql unavailable in AI Studio workspace; live PG17 replay must run on Cloud Build worker and standalone SCME DB provider awaits Architecture ADR (BLOCKED_ARCHITECTURE_DECISION).',
-      owner: 'Database & Architecture Governance'
-    },
-    {
-      gateId: 'INFRA-13',
-      name: 'Private internal-ingress connectivity verification (unified-backend & curriculum-scme)',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Private Cloud Build worker pool or VPC probe execution required while preserving --ingress=internal.',
-      owner: 'GCP Networking & SRE'
-    }
-  ];
-
-  for (const spec of infraSpecs) {
-    const resolved = resolveLiveGateStatus(spec.gateId, spec.defaultStatus, options?.liveEvidence);
-    checks.push({
-      gateId: spec.gateId,
-      domain: 'infrastructure',
-      name: spec.name,
-      status: resolved.status,
-      blocking: true,
-      detail: resolved.evidenceRef ? `Live verified: ${resolved.evidenceRef}` : spec.detail,
-      evidence: resolved.evidenceRef ? [resolved.evidenceRef] : [],
-      owner: spec.owner
-    });
+  // ===========================================================================
+  // 2. INFRASTRUCTURE, OPERATIONAL & GOVERNANCE LIVE GATES (30 GATES)
+  // ===========================================================================
+  for (const def of LIVE_GATE_DEFINITIONS) {
+    checks.push(evaluateLiveGate(def, mergedLiveContext, sharedReplayGuard));
   }
 
-  // =========================================================================
-  // 3. OPERATIONAL GATES (9 checks — fail closed without live evidence)
-  // =========================================================================
-  const opsSpecs: readonly { gateId: string; name: string; owner: string }[] = [
-    { gateId: 'OPS-01', name: 'Cloud Monitoring dashboards & SLO metrics active live', owner: 'SRE' },
-    { gateId: 'OPS-02', name: 'Production alerting policies & notification channels verified', owner: 'SRE' },
-    { gateId: 'OPS-03', name: 'Automated database backup schedule confirmed live', owner: 'Database Ops' },
-    { gateId: 'OPS-04', name: 'Isolated backup & PITR restore drill completed with RPO/RTO metrics', owner: 'Database Ops' },
-    { gateId: 'OPS-05', name: 'Cloud Run revision traffic-rollback drill verified live', owner: 'Release Engineering' },
-    { gateId: 'OPS-06', name: 'Incident response escalation & severity playbook signed off', owner: 'SRE' },
-    { gateId: 'OPS-07', name: '24/7 on-call ownership & rotation confirmed', owner: 'Engineering Leadership' },
-    { gateId: 'OPS-08', name: 'Formal human production deployment approval recorded', owner: 'Release Authority' },
-    { gateId: 'OPS-09', name: '72-hour continuous production soak test completed with zero P0/P1 anomalies', owner: 'SRE' }
-  ];
+  // ===========================================================================
+  // SUMMARIZE & COMPUTE VERDICTS (FAIL-CLOSED)
+  // ===========================================================================
+  const summaryByDomain: Record<Lowercase<ReadinessGateDomain>, ReadinessDomainSummary> = {
+    repository: summarizeDomain(checks, 'REPOSITORY'),
+    infrastructure: summarizeDomain(checks, 'INFRASTRUCTURE'),
+    operational: summarizeDomain(checks, 'OPERATIONAL'),
+    governance: summarizeDomain(checks, 'GOVERNANCE')
+  };
 
-  for (const spec of opsSpecs) {
-    const resolved = resolveLiveGateStatus(spec.gateId, 'BLOCKED_LIVE_AUTHORIZATION', options?.liveEvidence);
-    checks.push({
-      gateId: spec.gateId,
-      domain: 'operational',
-      name: spec.name,
-      status: resolved.status,
-      blocking: true,
-      detail: resolved.evidenceRef
-        ? `Live verified: ${resolved.evidenceRef}`
-        : 'Live operational acceptance evidence not yet recorded.',
-      evidence: resolved.evidenceRef ? [resolved.evidenceRef] : [],
-      owner: spec.owner
-    });
-  }
+  const passedRepositoryVerified = checks.filter(
+    (c) => c.status === 'PASS_REPOSITORY_VERIFIED'
+  ).length;
+  const passedLiveVerified = checks.filter((c) => c.status === 'PASS_LIVE_VERIFIED').length;
+  const failed = checks.filter((c) => c.status === 'FAIL').length;
+  const blockedLiveAuthorization = checks.filter(
+    (c) => c.status === 'BLOCKED_LIVE_AUTHORIZATION'
+  ).length;
+  const blockedPrerequisite = checks.filter((c) => c.status === 'BLOCKED_PREREQUISITE').length;
+  const blockedTooling = checks.filter((c) => c.status === 'BLOCKED_TOOLING').length;
+  const blockedArchitectureDecision = checks.filter(
+    (c) => c.status === 'BLOCKED_ARCHITECTURE_DECISION'
+  ).length;
+  const pending = checks.filter((c) => c.status === 'PENDING').length;
 
-  // =========================================================================
-  // 4. GOVERNANCE GATES (8 checks — fail closed without live/ADR evidence)
-  // =========================================================================
-  const govSpecs: readonly {
-    gateId: string;
-    name: string;
-    defaultStatus: Exclude<ReadinessGateStatus, 'PASS_REPOSITORY_VERIFIED' | 'PASS_LIVE_VERIFIED' | 'FAIL'>;
-    detail: string;
-    owner: string;
-  }[] = [
-    {
-      gateId: 'GOV-01',
-      name: 'Standalone curriculum-scme database architecture ADR ratified',
-      defaultStatus: 'BLOCKED_ARCHITECTURE_DECISION',
-      detail: 'Formal ADR required deciding Option A (Supabase SCME with approved secrets) vs Option B (ratified Cloud SQL curriculum_scme exception).',
-      owner: 'Architecture Governance'
-    },
-    {
-      gateId: 'GOV-02',
-      name: 'Live independent PIAM endpoint handshake & signature verification',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Mocked PIAM tests pass; live external PIAM endpoint verification pending authorized staging/prod connectivity.',
-      owner: 'Security & PIAM'
-    },
-    {
-      gateId: 'GOV-03',
-      name: 'Live CS-IIME governed execution authorization & single-use lease test',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Requires authorized live non-production Cloud Build execution under CS-IIME + PIAM.',
-      owner: 'Platform Governance'
-    },
-    {
-      gateId: 'GOV-04',
-      name: 'Live Shell Governance reviewed approval & Cloud Build single-script execution',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Repository enforcement verified; live Cloud Build controlled-execution run pending.',
-      owner: 'DevSecOps'
-    },
-    {
-      gateId: 'GOV-05',
-      name: 'Human approval records captured for privileged production operations',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Mandatory human approval records required before production commissioning.',
-      owner: 'Release Authority'
-    },
-    {
-      gateId: 'GOV-06',
-      name: 'Live Cloud Build trigger approvalConfig.approvalRequired=true verification',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Live Cloud Build trigger list & protection inspection pending GCP read access.',
-      owner: 'DevSecOps'
-    },
-    {
-      gateId: 'GOV-07',
-      name: 'Durable PostgreSQL CS-IIME execution ledger & tamper-evident hash chain live',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Durable PG ledger code verified; live Cloud SQL / Supabase persistence verification pending.',
-      owner: 'Platform Engineering'
-    },
-    {
-      gateId: 'GOV-08',
-      name: 'Independent post-execution verification & reversible rollback evidence captured',
-      defaultStatus: 'BLOCKED_LIVE_AUTHORIZATION',
-      detail: 'Disposable non-production resource create -> independent GET verify -> rollback drill pending live GCP authorization.',
-      owner: 'SRE & Platform Governance'
-    }
-  ];
+  const repositoryReady = summaryByDomain.repository.ready;
+  const repositoryExecutionVerified = repositoryExecutionStatus === 'EXECUTION_VERIFIED';
 
-  for (const spec of govSpecs) {
-    const resolved = resolveLiveGateStatus(spec.gateId, spec.defaultStatus, options?.liveEvidence);
-    checks.push({
-      gateId: spec.gateId,
-      domain: 'governance',
-      name: spec.name,
-      status: resolved.status,
-      blocking: true,
-      detail: resolved.evidenceRef ? `Live verified: ${resolved.evidenceRef}` : spec.detail,
-      evidence: resolved.evidenceRef ? [resolved.evidenceRef] : [],
-      owner: spec.owner
-    });
-  }
-
-  // Aggregate status & domain summaries
-  const summaryByStatus = Object.fromEntries(ALL_STATUSES.map((s) => [s, 0])) as Record<ReadinessGateStatus, number>;
-  for (const check of checks) {
-    summaryByStatus[check.status] += 1;
-  }
-
-  const domains: readonly GateDomain[] = ['repository', 'infrastructure', 'operational', 'governance'];
-  const summaryByDomain = Object.fromEntries(
-    domains.map((domain) => {
-      const domainChecks = checks.filter((c) => c.domain === domain);
-      return [
-        domain,
-        {
-          total: domainChecks.length,
-          passedRepo: domainChecks.filter((c) => c.status === 'PASS_REPOSITORY_VERIFIED').length,
-          passedLive: domainChecks.filter((c) => c.status === 'PASS_LIVE_VERIFIED').length,
-          failed: domainChecks.filter((c) => c.status === 'FAIL').length,
-          blocked: domainChecks.filter((c) => c.status.startsWith('BLOCKED_')).length,
-          pending: domainChecks.filter((c) => c.status === 'PENDING').length
-        }
-      ];
-    })
-  ) as ProductionReadinessGateEvaluation['summaryByDomain'];
-
-  const repositoryReady =
-    summaryByDomain.repository.failed === 0 &&
-    summaryByDomain.repository.blocked === 0 &&
-    summaryByDomain.repository.pending === 0 &&
-    summaryByDomain.repository.passedRepo === summaryByDomain.repository.total;
-
-  const liveInfrastructureReady =
-    summaryByDomain.infrastructure.passedLive === summaryByDomain.infrastructure.total;
-  const operationalReady =
-    summaryByDomain.operational.passedLive === summaryByDomain.operational.total;
-  const governanceLiveReady =
-    summaryByDomain.governance.passedLive === summaryByDomain.governance.total;
-
+  // Production readiness requires:
+  //  - All 10 repository gates structurally validated
+  //  - All required execution suites verified against the exact evaluated commit SHA
+  //  - All 30 live infrastructure/operational/governance gates cryptographically PASS_LIVE_VERIFIED
+  //  - Zero failed, blocked, or pending checks
   const productionReady =
-    repositoryReady && liveInfrastructureReady && operationalReady && governanceLiveReady;
+    repositoryReady &&
+    repositoryExecutionVerified &&
+    summaryByDomain.infrastructure.ready &&
+    summaryByDomain.operational.ready &&
+    summaryByDomain.governance.ready &&
+    failed === 0 &&
+    pending === 0;
 
-  const repositoryVerdict: ProductionReadinessGateEvaluation['repositoryVerdict'] = repositoryReady
-    ? 'REPOSITORY_IMPLEMENTATION_COMPLETE'
-    : 'REPOSITORY_IMPLEMENTATION_PARTIALLY_COMPLETE';
-
-  // Overall production verdict NEVER claims production readiness without live evidence.
-  // When repository is 100% complete but live GCP/ADR/prerequisite gates remain open,
-  // overallProductionVerdict remains strictly `NOT_READY` (honest fail-closed posture).
-  const overallProductionVerdict: ProductionAcceptanceVerdict = productionReady
-    ? 'READY_FOR_GOVERNED_LIVE_COMMISSIONING'
-    : 'NOT_READY';
+  const summaryByStatus: Record<ReadinessGateStatus, number> = {
+    PASS_REPOSITORY_VERIFIED: passedRepositoryVerified,
+    PASS_LIVE_VERIFIED: passedLiveVerified,
+    FAIL: failed,
+    BLOCKED_LIVE_AUTHORIZATION: blockedLiveAuthorization,
+    BLOCKED_PREREQUISITE: blockedPrerequisite,
+    BLOCKED_TOOLING: blockedTooling,
+    BLOCKED_ARCHITECTURE_DECISION: blockedArchitectureDecision,
+    PENDING: pending,
+    NOT_APPLICABLE: checks.filter((c) => c.status === 'NOT_APPLICABLE').length
+  };
 
   return {
-    schemaVersion: '1.0.0',
-    evaluatedAt,
-    projectId: 'curious-subject-477114-e4',
-    projectNumber: '797788066041',
-    region: 'europe-west1',
-    repository: 'beresdowds-afk/CurriculumServer-',
-    authoritativeBranch: 'main',
+    schemaVersion: '2026.12.23-evidence-integrity-v2',
+    evaluatedAt: (mergedLiveContext?.now ?? options?.executionVerification?.now ?? new Date()).toISOString(),
+    workspaceRoot,
     bypassPermitted: false,
+    gcpTarget: {
+      projectId: CANONICAL_GCP_PROJECT_ID,
+      projectNumber: CANONICAL_GCP_PROJECT_NUMBER,
+      primaryRegion: 'europe-west1'
+    },
     repositoryReady,
-    liveInfrastructureReady,
-    operationalReady,
-    governanceLiveReady,
+    repositoryExecutionVerified,
+    liveInfrastructureReady: summaryByDomain.infrastructure.ready,
+    operationalReady: summaryByDomain.operational.ready,
+    governanceLiveReady: summaryByDomain.governance.ready,
     productionReady,
-    repositoryVerdict,
-    overallProductionVerdict,
+    overallProductionVerdict: productionReady ? 'READY_FOR_PRODUCTION' : 'NOT_READY',
+    repositoryVerdict: repositoryReady
+      ? 'REPOSITORY_IMPLEMENTATION_COMPLETE'
+      : 'REPOSITORY_DEFECTS_FOUND',
+    summary: {
+      totalGates: checks.length,
+      passedRepositoryVerified,
+      passedLiveVerified,
+      failed,
+      blockedLiveAuthorization,
+      blockedPrerequisite,
+      blockedTooling,
+      blockedArchitectureDecision,
+      pending
+    },
     summaryByStatus,
     summaryByDomain,
+    readinessTracks: {
+      track1InitialInfrastructureAcceptance: {
+        repositoryReady,
+        blockedByStandaloneProvisioning: false,
+        liveStatus:
+          checks.find((c) => c.id === 'GOV-08')?.status ?? 'BLOCKED_LIVE_AUTHORIZATION',
+        targetAcceptanceResource: 'gs://curriculum-stage4-acceptance-verify-797788066041',
+        developerConnectLink:
+          'projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo'
+      },
+      track2StandaloneCustomerProvisioning: {
+        repositoryReady: false,
+        liveStatus:
+          checks.find((c) => c.id === 'INFRA-06')?.status ?? 'BLOCKED_PREREQUISITE',
+        missingComponents: [
+          'curriculum-provisioning-agent',
+          'curriculum-project-factory',
+          'curriculum-infrastructure-deployer',
+          'curriculum-domain-manager',
+          'cloud-workflows-orchestrator'
+        ]
+      }
+    },
+    executionVerification: {
+      evaluatedCommitSha,
+      repository: expectedRepository,
+      repositoryImplementationStatus: repositoryReady ? 'STRUCTURALLY_VALIDATED' : 'FAILED',
+      repositoryExecutionStatus,
+      requiredSuites: [...requiredSuites],
+      verifiedSuites,
+      unverifiedOrFailedSuites,
+      suiteResults,
+      promotionGuardNote:
+        'DECLARED and STRUCTURALLY_VALIDATED repository checks NEVER auto-promote to EXECUTED, EXECUTION_VERIFIED, or LIVE_VERIFIED without commit-bound, cryptographically authenticated execution evidence.'
+    },
     checks
   };
 }

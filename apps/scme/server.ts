@@ -328,11 +328,16 @@ export async function createStandaloneScmeRuntime(
     next();
   });
 
-  // Minimal unauthenticated liveness probes
+  // Minimal unauthenticated liveness probes (non-secret deployment identity only)
   const livenessHandler = (_req: Request, res: Response) => {
     res.status(200).json({
       success: true,
       service: SCME_SERVICE_NAME,
+      runtime: SCME_SERVICE_NAME,
+      projectId: process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4',
+      region: process.env.GCP_REGION || 'europe-west1',
+      revision: process.env.K_REVISION || 'local-dev',
+      commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
       status: 'alive',
       timestamp: new Date().toISOString()
     });
@@ -340,7 +345,7 @@ export async function createStandaloneScmeRuntime(
   app.get('/healthz', livenessHandler);
   app.get(`${SCME_API_PREFIX}/health`, livenessHandler);
 
-  // Safe unauthenticated Cloud Run readiness probe (zero sensitive diagnostics or secrets)
+  // Safe unauthenticated Cloud Run readiness probe (zero sensitive diagnostics, project IDs, or secrets)
   app.get('/readyz', async (_req: Request, res: Response) => {
     try {
       const ready = await isReady();

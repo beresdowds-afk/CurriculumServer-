@@ -75,6 +75,10 @@ export const CSIIME_ALLOWED_CLOUD_BUILD_CONFIGS: readonly string[] = Object.free
 export const CSIIME_DEFAULT_GITHUB_REPO = 'beresdowds-afk/CurriculumServer-';
 export const CSIIME_ALLOWED_REF = 'refs/heads/main';
 export const CSIIME_ALLOWED_BRANCH = 'main';
+export const CSIIME_DEVELOPER_CONNECT_CONNECTION = 'curriculumserver-github';
+export const CSIIME_DEVELOPER_CONNECT_REPO_LINK = 'curriculumserver-repo';
+export const CSIIME_DEVELOPER_CONNECT_GIT_REPO_LINK =
+  `projects/${CSIIME_CLOUD_BUILD_PROJECT_ID}/locations/${CSIIME_CLOUD_BUILD_REGION}/connections/${CSIIME_DEVELOPER_CONNECT_CONNECTION}/gitRepositoryLinks/${CSIIME_DEVELOPER_CONNECT_REPO_LINK}`;
 
 const SAFE_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_GCP_PROJECT_PATTERN = /^[a-z][a-z0-9-]{4,29}$/;

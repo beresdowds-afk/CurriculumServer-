@@ -52,6 +52,9 @@ repositoryIntegration:
   approvedBranch: main
   connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
   connectionRegion: europe-west1
+  developerConnectConnection: curriculumserver-github
+  developerConnectRepositoryLink: curriculumserver-repo
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo
   githubRoleAfterRetirement: SOURCE_CODE_AND_VERSION_HISTORY_ONLY
 
 executionTierModel:

@@ -2808,6 +2808,7 @@ export class GcpStorageBucketResourceAdapter implements CsIimeGcpResourceAdapter
         observedState: null
       });
     }
+    const expectedCfg = input.expectedConfiguration ?? {};
     const iamCfg = (state.state.iamConfiguration as {
       uniformBucketLevelAccess?: { enabled?: boolean };
       publicAccessPrevention?: string;
@@ -2815,8 +2816,138 @@ export class GcpStorageBucketResourceAdapter implements CsIimeGcpResourceAdapter
     const ubla = Boolean(iamCfg.uniformBucketLevelAccess?.enabled);
     const pap = iamCfg.publicAccessPrevention === 'enforced';
     const drift: CsIimeOperationDriftItem[] = [];
-    if (!ubla) drift.push({ field: 'iamConfiguration.uniformBucketLevelAccess.enabled', expected: true, observed: ubla, severity: 'high' });
-    if (!pap) drift.push({ field: 'iamConfiguration.publicAccessPrevention', expected: 'enforced', observed: iamCfg.publicAccessPrevention ?? null, severity: 'critical' });
+    const checks: Array<{ check: string; passed: boolean; detail: string }> = [
+      { check: 'bucket_exists', passed: true, detail: `Bucket '${input.resourceIdentifier}' verified.` }
+    ];
+
+    // 1. Project check (when projectNumber is expected or returned)
+    const expectedProjectNumber =
+      expectedCfg.projectNumber !== undefined && expectedCfg.projectNumber !== null
+        ? String(expectedCfg.projectNumber).trim()
+        : '';
+    if (expectedProjectNumber) {
+      const observedProjectNumber =
+        state.state.projectNumber !== undefined && state.state.projectNumber !== null
+          ? String(state.state.projectNumber).trim()
+          : '';
+      const projectOk = observedProjectNumber === expectedProjectNumber;
+      checks.push({
+        check: 'bucket_project',
+        passed: projectOk,
+        detail: projectOk
+          ? `Bucket belongs to expected projectNumber '${expectedProjectNumber}'.`
+          : `Expected projectNumber '${expectedProjectNumber}', observed '${observedProjectNumber || 'unset'}'.`
+      });
+      if (!projectOk) {
+        drift.push({
+          field: 'projectNumber',
+          expected: expectedProjectNumber,
+          observed: observedProjectNumber || null,
+          severity: 'critical'
+        });
+      }
+    }
+
+    // 2. Bucket location check
+    const expectedLocation =
+      typeof expectedCfg.location === 'string' && expectedCfg.location.trim()
+        ? expectedCfg.location.trim()
+        : (input.region || '').trim();
+    const observedLocation =
+      typeof state.state.location === 'string' ? state.state.location.trim() : '';
+    if (expectedLocation && (observedLocation || typeof expectedCfg.location === 'string')) {
+      const locationOk = observedLocation.toLowerCase() === expectedLocation.toLowerCase();
+      checks.push({
+        check: 'bucket_location',
+        passed: locationOk,
+        detail: locationOk
+          ? `Bucket location '${observedLocation}' matches expected '${expectedLocation}'.`
+          : `Expected location '${expectedLocation}', observed '${observedLocation || 'unset'}'.`
+      });
+      if (!locationOk) {
+        drift.push({
+          field: 'location',
+          expected: expectedLocation,
+          observed: observedLocation || null,
+          severity: 'high'
+        });
+      }
+    }
+
+    // 3. Uniform bucket-level access
+    checks.push({
+      check: 'uniform_bucket_level_access',
+      passed: ubla,
+      detail: ubla ? 'UBLA enabled.' : 'UBLA NOT enabled.'
+    });
+    if (!ubla) {
+      drift.push({ field: 'iamConfiguration.uniformBucketLevelAccess.enabled', expected: true, observed: ubla, severity: 'high' });
+    }
+
+    // 4. Public access prevention
+    checks.push({
+      check: 'public_access_prevention_enforced',
+      passed: pap,
+      detail: pap ? 'PAP enforced.' : 'PAP NOT enforced.'
+    });
+    if (!pap) {
+      drift.push({ field: 'iamConfiguration.publicAccessPrevention', expected: 'enforced', observed: iamCfg.publicAccessPrevention ?? null, severity: 'critical' });
+    }
+
+    // 5. Object versioning
+    const expectVersioning =
+      expectedCfg.versioningEnabled === true || expectedCfg.versioning === true;
+    const versioningObj = state.state.versioning as { enabled?: boolean } | undefined;
+    if (expectVersioning || versioningObj !== undefined) {
+      const versioningEnabled = Boolean(versioningObj?.enabled);
+      checks.push({
+        check: 'object_versioning_enabled',
+        passed: versioningEnabled,
+        detail: versioningEnabled ? 'Object versioning enabled.' : 'Object versioning NOT enabled.'
+      });
+      if (!versioningEnabled) {
+        drift.push({
+          field: 'versioning.enabled',
+          expected: true,
+          observed: versioningEnabled,
+          severity: 'high'
+        });
+      }
+    }
+
+    // 6. Required acceptance labels
+    const expectedLabels =
+      expectedCfg.labels && typeof expectedCfg.labels === 'object' && !Array.isArray(expectedCfg.labels)
+        ? (expectedCfg.labels as Record<string, unknown>)
+        : null;
+    if (expectedLabels && Object.keys(expectedLabels).length > 0) {
+      const observedLabels =
+        state.state.labels && typeof state.state.labels === 'object' && !Array.isArray(state.state.labels)
+          ? (state.state.labels as Record<string, unknown>)
+          : {};
+      const missingOrMismatched: string[] = [];
+      for (const [labelKey, expectedVal] of Object.entries(expectedLabels)) {
+        const observedVal = observedLabels[labelKey];
+        if (String(observedVal ?? '') !== String(expectedVal)) {
+          missingOrMismatched.push(`${labelKey} (expected='${String(expectedVal)}', observed='${String(observedVal ?? 'unset')}')`);
+          drift.push({
+            field: `labels.${labelKey}`,
+            expected: String(expectedVal),
+            observed: observedVal ?? null,
+            severity: 'high'
+          });
+        }
+      }
+      checks.push({
+        check: 'required_acceptance_labels',
+        passed: missingOrMismatched.length === 0,
+        detail:
+          missingOrMismatched.length === 0
+            ? `All ${Object.keys(expectedLabels).length} required bucket labels verified.`
+            : `Bucket label mismatch: ${missingOrMismatched.join('; ')}`
+      });
+    }
+
     return makeVerificationReport({
       verifier: this.adapterVersion,
       resourceType: this.resourceType,
@@ -2824,11 +2955,7 @@ export class GcpStorageBucketResourceAdapter implements CsIimeGcpResourceAdapter
       providerResourceId: state.providerResourceId,
       endpointCalled: state.endpointCalled,
       status: drift.length > 0 ? 'DRIFT_DETECTED' : 'VERIFIED',
-      checks: [
-        { check: 'bucket_exists', passed: true, detail: `Bucket '${input.resourceIdentifier}' verified.` },
-        { check: 'uniform_bucket_level_access', passed: ubla, detail: ubla ? 'UBLA enabled.' : 'UBLA NOT enabled.' },
-        { check: 'public_access_prevention_enforced', passed: pap, detail: pap ? 'PAP enforced.' : 'PAP NOT enforced.' }
-      ],
+      checks,
       drift,
       observedState: state.state
     });

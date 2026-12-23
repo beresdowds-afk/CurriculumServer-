@@ -378,6 +378,9 @@ app.get('/healthz', (_req: Request, res: Response) => {
     probe: 'liveness',
     service: process.env.K_SERVICE || 'unified-backend',
     runtime: 'unified-backend',
+    projectId: process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4',
+    region: process.env.GCP_REGION || 'europe-west1',
+    revision: process.env.K_REVISION || 'local-dev',
     commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
     postgresConfigured: postgresRuntime.configured,
     aiGateway: {
@@ -1132,6 +1135,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
     status: 'alive',
     service: process.env.K_SERVICE || 'unified-backend',
     runtime: 'unified-backend',
+    projectId: process.env.GCP_PROJECT_ID || 'curious-subject-477114-e4',
+    region: process.env.GCP_REGION || 'europe-west1',
+    revision: process.env.K_REVISION || 'local-dev',
     commitSha: process.env.BUILD_COMMIT_SHA || 'dev',
     platform: 'CurriculumFlow',
     postgresConfigured: postgresRuntime.configured,
@@ -9027,9 +9033,13 @@ app.use('/api/v1', createHomepageRouter({ manager: homepageEngineManager }));
 // REUSABLE SCHOOL FEATURES (5 INDEPENDENT PRODUCTION MODULES)
 // -------------------------------------------------------------
 const getOptionalPool = () => (postgresRuntime.configured ? postgresRuntime.getPool() : undefined);
-const sharedShellScriptGovernance = new ShellScriptGovernanceService();
 const getSharedCsIimeEngine = createSharedCsIimeEngineResolver({
   getPool: getOptionalPool
+});
+const sharedShellScriptGovernance = new ShellScriptGovernanceService({
+  ledger: getSharedCsIimeEngine()?.ledger ?? null,
+  requireLiveDispatcher:
+    process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_LIVE_CLOUD_BUILD === 'true'
 });
 app.use('/api/v1/customer/auth', authLoginRateLimiter);
 app.use(

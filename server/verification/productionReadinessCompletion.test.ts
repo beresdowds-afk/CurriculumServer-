@@ -493,7 +493,7 @@ test('Phase 4.2: Cloud Build connectivity suite separates mocked contract runs f
 test('Phase 11–13: Machine-enforced Production Readiness Gate fails closed on live gates, validates all 10 repo gates, and read-only/private scripts default to BLOCKED_LIVE_AUTHORIZATION', async () => {
   const gate = evaluateProductionReadinessGate({ workspaceRoot: REPO_ROOT });
   assert.equal(gate.bypassPermitted, false);
-  assert.equal(gate.repositoryReady, true, JSON.stringify(gate.checks.filter((c) => c.domain === 'repository' && c.status !== 'PASS_REPOSITORY_VERIFIED')));
+  assert.equal(gate.repositoryReady, true, JSON.stringify(gate.checks.filter((c) => c.domain === 'REPOSITORY' && c.status !== 'PASS_REPOSITORY_VERIFIED')));
   assert.equal(gate.repositoryVerdict, 'REPOSITORY_IMPLEMENTATION_COMPLETE');
   assert.equal(gate.liveInfrastructureReady, false);
   assert.equal(gate.operationalReady, false);
@@ -522,14 +522,24 @@ test('Phase 11–13: Machine-enforced Production Readiness Gate fails closed on 
   assert.equal(readOnlyRes.status, 'BLOCKED_LIVE_AUTHORIZATION');
   assert.equal(readOnlyRes.readOnly, true);
 
-  // Private internal-ingress connectivity probe defaults to BLOCKED_LIVE_AUTHORIZATION and rejects non-internal targets
+  // Private internal-ingress connectivity probe defaults to BLOCKED_LIVE_AUTHORIZATION
+  // and NEVER assumes internalIngressPreserved=true without independent live GCP inspection
   const privateProbe = await runPrivateBackendConnectivityProbe({ service: 'unified-backend' }, {});
   assert.equal(privateProbe.executed, false);
   assert.equal(privateProbe.status, 'BLOCKED_LIVE_AUTHORIZATION');
-  assert.equal(privateProbe.internalIngressPreserved, true);
+  assert.equal(privateProbe.internalIngressPreserved, false);
+  assert.equal(privateProbe.ingressVerificationStatus, 'UNVERIFIED');
 
-  assert.throws(() => validateInternalServiceProbeTarget('curriculum-server', 'https://curriculum-server.run.app'));
+  assert.throws(() =>
+    validateInternalServiceProbeTarget(
+      'curriculum-server' as unknown as 'unified-backend',
+      'https://curriculum-server.run.app'
+    )
+  );
   assert.throws(() => validateInternalServiceProbeTarget('unified-backend', 'http://unified-backend.run.app'));
+  assert.throws(() =>
+    validateInternalServiceProbeTarget('unified-backend', 'https://arbitrary-other.run.app')
+  );
   assert.doesNotThrow(() =>
     validateInternalServiceProbeTarget('unified-backend', 'https://unified-backend-797788066041.europe-west1.run.app')
   );

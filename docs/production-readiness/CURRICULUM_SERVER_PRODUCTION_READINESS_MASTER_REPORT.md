@@ -38,8 +38,8 @@ Direct inspection of the workspace established the following ground-truth baseli
 1. **Cloud Build 21-Key Substitution Contract Binding (`server/csiime/cloudBuildSubmissionAdapter.ts`):** Bound all 21 keys in `ALLOWED_GOVERNED_SUBSTITUTION_KEYS` (15 mandatory + 6 optional contract-bound) directly to authoritative `GovernedCloudBuildSubmissionInput` fields, rejecting unexpected keys, missing mandatory keys, unauthorized optional keys, unsafe syntax, and syntactically safe but semantically unauthorized overrides *before* any Cloud Build API call. Hardened `monitorBuild()` for `TIMEOUT`, `EXPIRED`, `CANCELLED`, `STATUS_UNKNOWN`, and transient API failures while guaranteeing `infrastructureVerified: false`.
 2. **Migration Registry Reconciliation (`packages/shared-types/src/canonicalMigrationRegistry.ts` + dependent comments/harness):** Updated `CANONICAL_MIGRATION_REGISTRY_VERSION` to `2026.12.20-m090`, reconciled stale `001–089` / `001–087` references across `cfipre`, `fiveSuiteReadinessEvaluator`, and `live-gcp-acceptance-harness.ts` while leaving historical SQL migrations `001–090` (including checksum-sensitive `081`) completely unmodified.
 3. **Atomic Single-Use Approval Consumption (`server/csiime/shellScriptGovernanceService.ts`):** Synchronously claims and transitions single-use mutating `approvalRef` records to `CONSUMED` before awaiting Cloud Build dispatch, preventing concurrent `Promise.all` replay races, and extended automated/service-account approver blocking.
-4. **Connectivity Suite & Read-Only Operator Tooling:** Updated `cloudBuildConnectivitySuite.ts` (`readinessClassification: BLOCKED_LIVE_AUTHORIZATION` when unauthenticated), added `scripts/gcp-acceptance/verify-live-gcp-readonly.ts`, `scripts/gcp-acceptance/verify-private-backend-connectivity.ts`, and `scripts/governance/evaluate-production-readiness-gate.ts`.
-5. **Machine-Enforced Production Readiness Gate & Inventories:** Implemented `server/verification/productionReadinessGate.ts`, `gcp-api-inventory.json`, `infrastructure-dependency-inventory.json`, and `production-readiness-gate-result.json`.
+4. **Connectivity Suite & Read-Only Operator Tooling:** Updated `cloudBuildConnectivitySuite.ts` (`readinessClassification: BLOCKED_LIVE_AUTHORIZATION` when unauthenticated), added `scripts/gcp-acceptance/verify-live-gcp-readonly.ts`, hardened `scripts/gcp-acceptance/verify-private-backend-connectivity.ts` (strict project/service/region binding, independent Cloud Run v2 API ingress inspection, OIDC claims/caller validation, `redirect: 'manual'`, strict service health identity), and updated `scripts/governance/evaluate-production-readiness-gate.ts`.
+5. **Machine-Enforced Production Readiness Gate & Evidence Integrity Remediation:** Implemented `server/verification/readinessEvidenceContract.ts` and hardened `server/verification/productionReadinessGate.ts` and `server/scme/scmeCommissioningGate.ts` to eliminate caller-supplied string/boolean evidence bypasses, enforce a 5-stage cryptographically authenticated evidence pipeline with ledger correlation, separate `STRUCTURALLY_VALIDATED` checks from commit-bound `EXECUTION_VERIFIED` runs, enforce independently verifiable PIAM approval records with separation of duties, and map all 15 SCME controls explicitly to the 9 grouped documentation criteria. See `PRODUCTION_READINESS_EVIDENCE_INTEGRITY_REMEDIATION_REPORT.md`.
 
 ---
 
@@ -56,7 +56,7 @@ Direct inspection of the workspace established the following ground-truth baseli
 | Cloud Run Jobs (`project-factory`, `infrastructure-deployer`, `domain-manager`) | Partial (lib only) | No | No | No | `BLOCKED_PREREQUISITE` |
 | Cloud Workflows (`school-provisioning-orchestrator`) | No (0 YAML) | No | No | No | `BLOCKED_PREREQUISITE` |
 | Central Supabase PostgreSQL 17 (`001–090`) | Yes | Yes (static) | No | No | `BLOCKED_TOOLING` / `BLOCKED_LIVE_AUTHORIZATION` |
-| Secret Manager & Cloud KMS (`curriculum-control-plane-secret`, vault, audit signer) | Yes | Yes | No | No | `BLOCKED_LIVE_AUTHORIZATION` |
+| Secret Manager & Cloud KMS (`curriculum-control-plane-secret` installed, vault, audit signer) | Yes | Yes | No | No | `BLOCKED_LIVE_AUTHORIZATION` |
 | Custom Domains (`curriculumserver.com.ng`, `curriculumflow.com.ng`) | Yes | Yes | No | No | `BLOCKED_LIVE_AUTHORIZATION` |
 
 ---
@@ -64,14 +64,15 @@ Direct inspection of the workspace established the following ground-truth baseli
 ## 4. Authoritative Production Readiness Documentation Index
 
 1. `CURRICULUM_SERVER_PRODUCTION_READINESS_MASTER_REPORT.md` (this report)
-2. `GCP_API_REQUIREMENTS_AND_ENABLEMENT_INVENTORY.md` + `gcp-api-inventory.json`
-3. `GCP_INFRASTRUCTURE_DEPLOYMENT_PLAN.md` + `infrastructure-dependency-inventory.json`
-4. `PRODUCTION_DEPLOYMENT_SEQUENCE.md`
-5. `PRODUCTION_ACCEPTANCE_MATRIX.md` + `production-readiness-gate-result.json`
-6. `LIVE_GCP_OPERATOR_HANDOVER.md`
-7. `PRODUCTION_ROLLBACK_AND_RECOVERY_RUNBOOK.md`
-8. `PRODUCTION_SECURITY_AND_IAM_MATRIX.md`
-9. `POSTGRESQL_17_MIGRATION_ACCEPTANCE.md`
-10. `SCME_PRODUCTION_COMMISSIONING_CHECKLIST.md`
-11. `UNRESOLVED_ARCHITECTURE_DECISIONS.md`
-12. `72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md`
+2. `PRODUCTION_READINESS_EVIDENCE_INTEGRITY_REMEDIATION_REPORT.md` (18-section evidence integrity remediation report)
+3. `GCP_API_REQUIREMENTS_AND_ENABLEMENT_INVENTORY.md` + `gcp-api-inventory.json`
+4. `GCP_INFRASTRUCTURE_DEPLOYMENT_PLAN.md` + `infrastructure-dependency-inventory.json`
+5. `PRODUCTION_DEPLOYMENT_SEQUENCE.md`
+6. `PRODUCTION_ACCEPTANCE_MATRIX.md` + `production-readiness-gate-result.json`
+7. `LIVE_GCP_OPERATOR_HANDOVER.md`
+8. `PRODUCTION_ROLLBACK_AND_RECOVERY_RUNBOOK.md`
+9. `PRODUCTION_SECURITY_AND_IAM_MATRIX.md`
+10. `POSTGRESQL_17_MIGRATION_ACCEPTANCE.md`
+11. `SCME_PRODUCTION_COMMISSIONING_CHECKLIST.md`
+12. `UNRESOLVED_ARCHITECTURE_DECISIONS.md`
+13. `72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md`

@@ -4,8 +4,8 @@
 **GCP Project ID:** `curious-subject-477114-e4` (Project Number: `797788066041`)  
 **Primary Region:** `europe-west1`  
 **Repository:** `beresdowds-afk/CurriculumServer-`  
-**Authoritative Developer Connect Link (Reused):**  
-`projects/curious-subject-477114-e4/locations/europe-west1/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-`
+**Authoritative Developer Connect Link (Canonical — Reuse Without Duplicating):**  
+`projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo`
 
 > **Honest Live-State Disclosure:** This implementation workspace does not have live `gcloud` credentials or network access to GCP APIs. All repository trigger specifications and YAML pipeline files below are verified directly against disk; live GCP trigger presence, activation status, and legacy trigger deletion remain **NOT VERIFIED / OPERATOR ACTION REQUIRED** until executed with operator credentials.
 
@@ -66,9 +66,9 @@ Zero duplicate triggers were created. All 14 active declarative triggers are rec
 gcloud builds triggers list --project=curious-subject-477114-e4 --region=global --format="table(name,id,disabled,filename,serviceAccount)"
 gcloud builds triggers list --project=curious-subject-477114-e4 --region=europe-west1 --format="table(name,id,disabled,filename,serviceAccount)"
 
-# 2. Verify existing Developer Connect GitHub link (reuse; do NOT create duplicates)
-gcloud developer-connect connections git-repository-links describe beresdowds-afk-CurriculumServer- \
-  --connection=connection-bvijrxk \
+# 2. Verify canonical Developer Connect GitHub link (reuse; do NOT create duplicates)
+gcloud developer-connect connections git-repository-links describe curriculumserver-repo \
+  --connection=curriculumserver-github \
   --location=europe-west1 \
   --project=curious-subject-477114-e4
 

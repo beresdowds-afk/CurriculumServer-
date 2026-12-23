@@ -14,6 +14,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -31,7 +32,20 @@ import {
   SCME_ALLOWED_SECRET_MANAGER_OPERATIONS
 } from './secretManagerAdapter';
 import { validateScmeDatabaseEnvironment } from './scmeDatabaseRuntime';
-import { evaluateScmeCommissioningGate } from './scmeCommissioningGate';
+import {
+  buildScmePiamApprovalSigningEnvelope,
+  computeScmeEvidenceBundleHash,
+  evaluateScmeCommissioningGate,
+  type ScmePiamApprovalRecord
+} from './scmeCommissioningGate';
+import {
+  CANONICAL_GCP_PROJECT_ID,
+  CANONICAL_GCP_PROJECT_NUMBER,
+  StaticTrustedEvidenceIssuerRegistry,
+  buildEvidenceSigningEnvelope,
+  computeEvidencePayloadHash,
+  type AuthenticatedReadinessEvidence
+} from '../verification/readinessEvidenceContract';
 import { assertNotReservedScmeDatabaseResource } from '../tenantDatabaseProvisioner';
 import {
   GoogleOidcIdentityTokenClient,
@@ -983,16 +997,18 @@ test('Option A Deployment Artifacts: Dockerfile, Cloud Run manifest, Cloud Build
   assert.equal(iamRegistry.includes('curriculum-registry'), true);
 });
 
-test('15-Point Fail-Closed SCME Commissioning Gate: blocks by default until all 15 checks and explicit human approval are verified', () => {
+test('15-Point Fail-Closed SCME Commissioning Gate: rejects untrusted booleans and passes only with cryptographically authenticated evidence + verified PIAM approval', () => {
   // Default unapproved environment MUST fail closed
   const blocked = evaluateScmeCommissioningGate({ env: {} });
   assert.equal(blocked.totalChecks, 15);
   assert.equal(blocked.passed, false);
   assert.equal(blocked.status, 'NOT_COMMISSIONED_BLOCKED');
-  assert.ok(blocked.blockedReasons.some(r => r.includes('GATE_15_EXPLICIT_HUMAN_COMMISSIONING_APPROVAL')));
-  assert.ok(blocked.blockedReasons.some(r => r.includes('GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE')));
+  assert.equal(blocked.controlToGroupMapping.length, 15);
+  assert.equal(blocked.groupedCriteriaSummary.length, 9);
+  assert.ok(blocked.blockedReasons.some((r) => r.includes('GATE_15_EXPLICIT_HUMAN_COMMISSIONING_APPROVAL')));
+  assert.ok(blocked.blockedReasons.some((r) => r.includes('GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE')));
 
-  // Static repository checks (Gates 3, 4, 11, 12, 14) MUST already pass against the hardened repo
+  // Static repository checks (Gates 3, 4, 11, 12, 14) MUST already pass structurally against the hardened repo
   for (const staticGateId of [
     'GATE_03_ZERO_SUPABASE_FALLBACK',
     'GATE_04_STANDALONE_SCHOOL_DB_SEPARATION_GUARD',
@@ -1000,33 +1016,14 @@ test('15-Point Fail-Closed SCME Commissioning Gate: blocks by default until all 
     'GATE_12_SHARED_CORE_CONNECTION_POOL_BUDGET',
     'GATE_14_SAFE_READYZ_AND_GRACEFUL_SHUTDOWN'
   ]) {
-    const check = blocked.checks.find(c => c.id === staticGateId);
-    assert.equal(check?.passed, true, `${staticGateId} must pass against the hardened repository`);
+    const check = blocked.checks.find((c) => c.id === staticGateId);
+    assert.equal(check?.passed, true, `${staticGateId} must pass structurally against the hardened repository`);
+    assert.equal(check?.evidenceClassification, 'STRUCTURALLY_VALIDATED');
   }
 
-  // Passing all live prerequisites WITHOUT human approval MUST still fail closed
-  const noApproval = evaluateScmeCommissioningGate({
-    env: {},
-    liveEvidence: {
-      dedicatedCloudSqlDbProvisionedOnExistingSharedCore: true,
-      dedicatedNonOwnerScmeRoleVerified: true,
-      dedicatedSecretManagerDbSecretsBound: true,
-      vaultAndControlPlaneSecretsBound: true,
-      kmsKeyAndRuntimeIamVerified: true,
-      scmeSchemaMigrationsApplied: true,
-      liveInternalIngressAndZeroPublicIamVerified: true,
-      oidcInvokerBindingVerified: true,
-      tenantCredentialIsolationTestsPassed: true,
-      humanCommissioningApproved: false,
-      humanApprovalRef: 'UNSET'
-    }
-  });
-  assert.equal(noApproval.passed, false);
-  assert.equal(noApproval.failedChecks, 1);
-
-  // Passing all 15 checks WITH explicit human approval passes
-  const approved = evaluateScmeCommissioningGate({
-    env: {},
+  // Legacy caller booleans & bare approval string MUST fail closed (never trusted!)
+  const forgedBooleans = evaluateScmeCommissioningGate({
+    env: { SCME_COMMISSIONING_APPROVED: 'true' },
     liveEvidence: {
       dedicatedCloudSqlDbProvisionedOnExistingSharedCore: true,
       dedicatedNonOwnerScmeRoleVerified: true,
@@ -1041,10 +1038,182 @@ test('15-Point Fail-Closed SCME Commissioning Gate: blocks by default until all 
       humanApprovalRef: 'CAB-SCME-2026-001'
     }
   });
+  assert.equal(forgedBooleans.passed, false);
+  assert.equal(forgedBooleans.status, 'NOT_COMMISSIONED_BLOCKED');
+  assert.ok(forgedBooleans.securityViolations.length >= 2);
+
+  // Ephemeral Ed25519 keys generated strictly inside test to verify genuine cryptographic flow
+  const verifierKeys = crypto.generateKeyPairSync('ed25519');
+  const piamKeys = crypto.generateKeyPairSync('ed25519');
+  const now = new Date('2026-12-23T12:00:00.000Z');
+  const executionId = 'exec-scme-commissioning-001';
+
+  const registry = new StaticTrustedEvidenceIssuerRegistry([
+    {
+      keyId: 'scme-verifier-key-1',
+      issuer: 'SCME_VERIFIER',
+      authenticatedIssuerId: 'scme-verifier@curious-subject-477114-e4.iam.gserviceaccount.com',
+      algorithm: 'ed25519',
+      verificationKey: verifierKeys.publicKey,
+      active: true
+    },
+    {
+      keyId: 'piam-signing-key-1',
+      issuer: 'PIAM',
+      authenticatedIssuerId: 'piam-authority@curious-subject-477114-e4.iam.gserviceaccount.com',
+      algorithm: 'ed25519',
+      verificationKey: piamKeys.publicKey,
+      active: true
+    }
+  ]);
+
+  const liveSpecs: Array<[string, string, string]> = [
+    ['GATE_01_DEDICATED_CLOUD_SQL_DB_ON_EXISTING_SHARED_CORE', 'cloud_sql_database', 'projects/curious-subject-477114-e4/instances/curriculum-core/databases/curriculum_scme'],
+    ['GATE_02_DEDICATED_NON_OWNER_SCME_ROLE', 'cloud_sql_role', 'scme_runtime_user'],
+    ['GATE_05_DEDICATED_SECRET_MANAGER_DB_SECRETS', 'secret_manager_access', 'projects/curious-subject-477114-e4/secrets/curriculum-scme-postgres-runtime-url'],
+    ['GATE_06_SCME_VAULT_AND_CONTROL_PLANE_SECRETS', 'secret_manager_access', 'projects/curious-subject-477114-e4/secrets/curriculum-control-plane-secret'],
+    ['GATE_07_CLOUD_KMS_KEY_AND_RUNTIME_IAM', 'cloud_kms_key', 'projects/curious-subject-477114-e4/locations/europe-west1/keyRings/curriculum-scme/cryptoKeys/scme-master'],
+    ['GATE_08_SCME_SCHEMA_MIGRATIONS_APPLIED', 'scme_schema_migration', 'curriculum_scme'],
+    ['GATE_09_INTERNAL_INGRESS_AND_ZERO_PUBLIC_IAM', 'cloud_run_service', 'projects/curious-subject-477114-e4/locations/europe-west1/services/curriculum-scme'],
+    ['GATE_10_OIDC_INVOKER_BINDING_BACKEND_ONLY', 'cloud_run_iam_policy', 'projects/curious-subject-477114-e4/locations/europe-west1/services/curriculum-scme'],
+    ['GATE_13_TENANT_CREDENTIAL_ISOLATION_TESTS_PASSED', 'scme_tenant_isolation_test', 'curriculum-scme']
+  ];
+
+  const store = new Map<string, AuthenticatedReadinessEvidence>();
+  const evidenceByGate: Record<string, { evidenceId: string }> = {};
+  const verifiedIds: string[] = [];
+
+  for (const [gateId, resourceType, resourceIdentity] of liveSpecs) {
+    const evidenceId = `ev-${gateId.toLowerCase()}`;
+    const payload = { gateId, resourceIdentity, verifiedLive: true };
+    const base: Omit<AuthenticatedReadinessEvidence, 'signature'> = {
+      schemaVersion: '1.0',
+      evidenceId,
+      issuer: 'SCME_VERIFIER',
+      authenticatedIssuerId: 'scme-verifier@curious-subject-477114-e4.iam.gserviceaccount.com',
+      authorizedVerifierId: 'cloud-build-deployer@curious-subject-477114-e4.iam.gserviceaccount.com',
+      gcpProjectId: CANONICAL_GCP_PROJECT_ID,
+      gcpProjectNumber: CANONICAL_GCP_PROJECT_NUMBER,
+      region: 'europe-west1',
+      resourceIdentity,
+      resourceType,
+      gateId,
+      collectedAt: '2026-12-23T11:55:00.000Z',
+      validFrom: '2026-12-23T11:50:00.000Z',
+      expiresAt: '2026-12-24T12:00:00.000Z',
+      authorizationContext: {
+        authorizationRef: 'PIAM-AUTH-2026-SCME-01',
+        authority: 'PIAM',
+        executionMode: 'COMMISSIONING_VERIFICATION',
+        scope: 'curriculum-scme:commissioning'
+      },
+      executionId,
+      evidenceSource: {
+        sourceType: 'TRUSTED_EVIDENCE_STORE',
+        sourceUri: `gs://curious-subject-477114-e4-evidence/${evidenceId}.json`,
+        retrievedAt: '2026-12-23T11:56:00.000Z'
+      },
+      payload,
+      payloadSha256: computeEvidencePayloadHash(payload),
+      verificationStatus: 'VERIFIED',
+      revocationStatus: 'ACTIVE',
+      ledgerCorrelationRef: `ledger-${evidenceId}`
+    };
+    const sig = crypto.sign(null, Buffer.from(buildEvidenceSigningEnvelope(base), 'utf8'), verifierKeys.privateKey).toString('base64');
+    store.set(evidenceId, { ...base, signature: { algorithm: 'ed25519', keyId: 'scme-verifier-key-1', value: sig } });
+    evidenceByGate[gateId] = { evidenceId };
+    verifiedIds.push(evidenceId);
+  }
+
+  const bundleHash = computeScmeEvidenceBundleHash(verifiedIds);
+  const approvalBase: Omit<ScmePiamApprovalRecord, 'signature'> = {
+    schemaVersion: '1.0',
+    approvalId: 'PIAM-SCME-APP-2026-001',
+    issuer: 'PIAM',
+    authenticatedIssuerId: 'piam-authority@curious-subject-477114-e4.iam.gserviceaccount.com',
+    operation: 'scme.commissioning.approve',
+    targetService: 'curriculum-scme',
+    gcpProjectId: CANONICAL_GCP_PROJECT_ID,
+    gcpProjectNumber: CANONICAL_GCP_PROJECT_NUMBER,
+    requesterIdentity: 'platform-engineer@curriculum.example',
+    approverIdentity: 'security-architect@curriculum.example',
+    approverAuthorityRole: 'PRINCIPAL_SECURITY_ARCHITECT',
+    status: 'ACTIVE',
+    approvedAt: '2026-12-23T11:58:00.000Z',
+    validFrom: '2026-12-23T11:58:00.000Z',
+    expiresAt: '2026-12-24T12:00:00.000Z',
+    executionId,
+    evidenceBundleSha256: bundleHash
+  };
+  const piamSig = crypto
+    .sign(null, Buffer.from(buildScmePiamApprovalSigningEnvelope(approvalBase), 'utf8'), piamKeys.privateKey)
+    .toString('base64');
+  const signedApproval: ScmePiamApprovalRecord = {
+    ...approvalBase,
+    signature: { algorithm: 'ed25519', keyId: 'piam-signing-key-1', value: piamSig }
+  };
+
+  // Passing all 9 live authenticated evidences WITHOUT PIAM approval MUST still fail closed (1 check failing: GATE_15)
+  const noApproval = evaluateScmeCommissioningGate({
+    env: {},
+    authenticatedEvidenceByGate: evidenceByGate,
+    issuerRegistry: registry,
+    trustedSource: {
+      retrieveByEvidenceId: (id) => {
+        const rec = store.get(id);
+        return rec ? { status: 'FOUND', record: rec } : { status: 'NOT_FOUND' };
+      }
+    },
+    ledgerCorrelator: {
+      verifyCorrelation: (rec) => ({
+        status: 'CORRELATED',
+        ledgerRecordId: rec.ledgerCorrelationRef,
+        executionId: rec.executionId,
+        gateId: rec.gateId
+      })
+    },
+    expectedExecutionId: executionId,
+    now
+  });
+  assert.equal(noApproval.passed, false);
+  assert.equal(noApproval.failedChecks, 1);
+
+  // Passing all 15 checks WITH cryptographically authenticated evidence AND verified PIAM approval succeeds
+  const approved = evaluateScmeCommissioningGate({
+    env: {},
+    authenticatedEvidenceByGate: evidenceByGate,
+    piamApprovalId: signedApproval.approvalId,
+    piamApprovalSource: {
+      retrieveApprovalById: (id) =>
+        id === signedApproval.approvalId
+          ? { status: 'FOUND', record: signedApproval }
+          : { status: 'NOT_FOUND' }
+    },
+    issuerRegistry: registry,
+    trustedSource: {
+      retrieveByEvidenceId: (id) => {
+        const rec = store.get(id);
+        return rec ? { status: 'FOUND', record: rec } : { status: 'NOT_FOUND' };
+      }
+    },
+    ledgerCorrelator: {
+      verifyCorrelation: (rec) => ({
+        status: 'CORRELATED',
+        ledgerRecordId: rec.ledgerCorrelationRef,
+        executionId: rec.executionId,
+        gateId: rec.gateId
+      })
+    },
+    expectedExecutionId: executionId,
+    now
+  });
   assert.equal(approved.passed, true);
   assert.equal(approved.status, 'COMMISSIONING_APPROVED_AND_VERIFIED');
+  assert.equal(approved.currentMaturityStage, 'COMMISSIONING_APPROVED');
+  assert.equal(approved.deploymentSeparatelyAuthorized, false);
   assert.equal(approved.passedChecks, 15);
   assert.equal(approved.failedChecks, 0);
+  assert.equal(approved.groupedCriteriaSummary.every((g) => g.passed), true);
 });
 
 test('Standalone school-instance DB separation guard blocks collision with curriculum_scme, SCME roles, and SCME secrets', () => {

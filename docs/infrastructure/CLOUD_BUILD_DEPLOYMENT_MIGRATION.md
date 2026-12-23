@@ -28,7 +28,7 @@
 | Deliverable | File(s) | Responsibility |
 | --- | --- | --- |
 | **1. Four Application Cloud Build Configurations** | `deploy/cloud-build/deploy-curriculum-server.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-curriculum-flow.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-unified-backend.cloudbuild.yaml`<br>`deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml` | Full 7-stage build, Assignment 1 validation, pre-deploy snapshot, immutable `@sha256:` Artifact Registry publishing, Cloud Run deployment preserving runtime SA/env/secrets, health & cross-service isolation verification, and JSON audit emission. Root `cloudbuild.yaml` also updated for `curriculum-scme` parity. |
-| **2. Build & Deployment Trigger Spec** | `deploy/cloud-build/deployment-triggers.yaml` | Declarative routine trigger definitions (`curriculum-server-deploy`, `curriculum-flow-deploy`, `unified-backend-deploy`, `curriculum-scme-deploy`) on `main` (automatic after validation per Decision 2; zero PR access), path scoping, reused live Developer Connect link (`connection-bvijrxk`), and reused `curriculum-ci-deployer`. |
+| **2. Build & Deployment Trigger Spec** | `deploy/cloud-build/deployment-triggers.yaml` | Declarative routine trigger definitions (`curriculum-server-deploy`, `curriculum-flow-deploy`, `unified-backend-deploy`, `curriculum-scme-deploy`) on `main` (automatic after validation per Decision 2; zero PR access), path scoping, canonical Developer Connect link (`curriculumserver-github`/`curriculumserver-repo`), and reused `curriculum-ci-deployer`. |
 | **3–6. Governance, Verification & Audit Helper** | `scripts/cloudbuild/deploymentHelpers.ts` | Strictly typed TypeScript library & CLI enforcing deployer-vs-runtime SA separation, PR/branch gates, `@sha256:` digest immutability, env/Secret Manager preservation diffs, `unified-backend` & `curriculum-scme` internal ingress enforcement, sibling isolation, SCME zero-`allUsers` IAM verification, and `CLOUD_BUILD_DEPLOYMENT_AUDIT_RECORD` JSON logging. |
 | **7. Automated Governance & Unit Tests** | `server/verification/cloudBuildDeploymentPipeline.test.ts` | Independently validates all 4 pipelines, triggers, boundary enforcement, config preservation, isolation, SCME IAM restrictions, CLI audit emission, and permanent retirement of legacy GitHub Actions workflows. |
 | **8–9. Authoritative Catalogue & Runbook** | `docs/infrastructure/AUTHORITATIVE_DEPLOYMENT_CATALOGUE.md`, `docs/infrastructure/CLOUD_BUILD_DEPLOYMENT_MIGRATION.md` | Single authoritative deployment catalogue (with live GCP reconciliation & Stage 5 prerequisites) plus this migration runbook. |
@@ -89,13 +89,13 @@ gcloud builds triggers list --project="${PROJECT_ID}" --region="${REGION}" \
 *(If `curriculum-ci-deployer` does not yet hold `roles/logging.logWriter`, grant ONLY `roles/logging.logWriter` — do not grant any broad project role.)*
 
 ### 5.2 Register the Four Routine Production Deployment Triggers (Stage C)
-Reuse the existing live Developer Connect repository link (`connection-bvijrxk`) in `europe-west1`:
+Reuse the canonical Developer Connect repository link (`curriculumserver-github` / `curriculumserver-repo`) in `europe-west1`:
 
 ```bash
 PROJECT_ID="curious-subject-477114-e4"
 REGION="europe-west1"
 DEPLOYER_SA="projects/${PROJECT_ID}/serviceAccounts/curriculum-ci-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
-REPO_LINK="projects/${PROJECT_ID}/locations/${REGION}/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-"
+REPO_LINK="projects/${PROJECT_ID}/locations/${REGION}/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo"
 
 # 1. curriculum-server
 gcloud builds triggers create github \

@@ -1,0 +1,754 @@
+CURRICULUM SERVER — PRODUCTION READINESS EVIDENCE INTEGRITY REMEDIATION
+
+AI STUDIO MASTER IMPLEMENTATION DIRECTIVE
+
+1. MISSION AND OBJECTIVE
+
+Perform a focused engineering remediation of the Curriculum Server production-readiness implementation, addressing the four material governance and verification weaknesses identified during the repository inspection of "main".
+
+The objective is to make the production-readiness gate tamper-resistant, evidence-backed, independently verifiable, and operationally meaningful.
+
+This is an extension and hardening of the existing implementation. It is not authorization to redesign the platform, replace existing governance systems, deploy services, change production infrastructure, or perform database migrations.
+
+The remediation must preserve the existing architecture and ensure that no caller can manufacture evidence, fabricate an approval, misidentify a service, or falsely promote an unverified production-readiness condition to PASS.
+
+2. AUTHORITATIVE BASELINE
+
+Begin by inspecting the actual current repository state.
+
+Previously inspected baseline:
+
+- Repository: "beresdowds-afk/CurriculumServer-"
+- Previous inspected branch: "main"
+- Previous inspected commit: "5d9bdc4f66d3438ba8385ee58950cdbb1bf8ee91"
+- Previous revision: "9e9f162e6397f5389fa4c697dce21dc3c36c1e05"
+
+The previous inspection confirmed the following relevant implementation:
+
+- "server/verification/productionReadinessGate.ts"
+- "server/verification/productionReadinessCompletion.test.ts"
+- "server/scme/scmeCommissioningGate.ts"
+- "server/csiime/cloudBuildSubmissionAdapter.ts"
+- "server/csiime/cloudBuildConnectivitySuite.ts"
+- "scripts/gcp-acceptance/verify-live-gcp-readonly.ts"
+- "scripts/gcp-acceptance/verify-private-backend-connectivity.ts"
+- "scripts/governance/evaluate-production-readiness-gate.ts"
+- "docs/production-readiness/"
+- "docs/production-readiness/production-readiness-gate-result.json"
+
+The migration registry contains migrations 001–090, with migration 090 registered.
+
+These are reference points, not assumptions about the current working tree. Reinspect the current branch, commit, source files, tests, configuration and documentation before modifying anything.
+
+If the current repository has advanced beyond the reference commit, preserve and build upon the newer implementation.
+
+3. NON-NEGOTIABLE GOVERNANCE CONSTRAINTS
+
+The following restrictions apply throughout this task:
+
+1. Cloud Build remains the sole authoritative CI/CD and infrastructure execution platform.
+2. GitHub remains a source-control and publication platform, not an independent infrastructure execution authority.
+3. Do not recreate GitHub Actions workflows or GitHub Actions execution adapters.
+4. Do not bypass CS-IIME, Shell Governance, PIAM, execution adapters, execution ledger or audit controls.
+5. Do not introduce an alternative approval mechanism that bypasses PIAM.
+6. Do not accept caller-supplied evidence metadata as proof of live infrastructure state.
+7. Do not accept a non-empty approval reference as proof that human approval occurred.
+8. Do not weaken fail-closed behavior to make tests pass.
+9. Do not change production IAM, service accounts, secrets, KMS, networking, Cloud Run services, Cloud Build triggers or other live GCP resources.
+10. Do not execute production deployments, infrastructure provisioning, migrations or destructive operations.
+11. Do not deploy SCME.
+12. Do not change the central Curriculum Server database architecture: it remains on Supabase PostgreSQL.
+13. Do not silently resolve the outstanding SCME database architecture decision. Preserve it as a blocked architecture decision until formally ratified.
+14. Do not alter migrations 001–090 or introduce a production migration as part of this remediation.
+15. Preserve existing working implementations and unrelated untracked files.
+16. Do not introduce new service identities, broad IAM roles, static credentials or unnecessary dependencies.
+17. Do not claim a test, build, GCP verification or PIAM approval succeeded unless it was actually executed and independently evidenced.
+
+All changes must be minimal, traceable, testable and documented.
+
+---
+
+4. REMEDIATION WORKSTREAM A — AUTHENTICATED PRODUCTION-READINESS EVIDENCE
+
+Finding being addressed
+
+The current "productionReadinessGate.ts" implementation reportedly accepts evidence when a reference, verifier identity and parseable timestamp are supplied.
+
+That is insufficient.
+
+A caller may be able to supply fabricated evidence metadata and cause a live production-readiness check to be promoted to PASS without independently verified proof.
+
+Required implementation
+
+Inspect:
+
+"server/verification/productionReadinessGate.ts"
+
+Identify every path through which repository, infrastructure, operations and governance evidence can influence the final readiness result.
+
+Replace or harden the existing evidence resolution mechanism so that live PASS decisions depend on independently authenticated evidence.
+
+Implement a formal evidence verification contract.
+
+At minimum, evidence must establish:
+
+- Unique evidence identifier.
+- Evidence issuer and authenticated issuer identity.
+- Authorized verifier identity.
+- Exact GCP project identifier and project number where applicable.
+- Exact resource identity.
+- Resource type.
+- Exact readiness gate/check identifier.
+- Evidence collection timestamp.
+- Evidence validity period or expiry.
+- Authorization context for the verification.
+- Execution or operation identifier.
+- Evidence source.
+- Cryptographic integrity/signature information.
+- Verification status.
+- Revocation or invalidation status where supported.
+- Correlation with the authoritative execution ledger or trusted evidence source.
+
+Trust requirements
+
+The system must not trust:
+
+- Caller-provided strings.
+- Arbitrary evidence references.
+- Unsigned JSON objects.
+- Self-declared verifier identities.
+- Caller-supplied timestamps alone.
+- Boolean assertions that an external check succeeded.
+- Evidence belonging to another GCP project or resource.
+- Evidence generated for a different readiness gate.
+- Evidence that has expired or been revoked.
+
+The verifier must independently validate the evidence against the authoritative trusted source.
+
+Use existing CS-IIME execution ledger, PIAM and Cloud Build evidence mechanisms where appropriate. Do not create a parallel governance or evidence authority.
+
+If the repository does not yet contain an authenticated evidence retrieval or verification capability, implement a clear fail-closed interface and mark the corresponding live checks BLOCKED or UNVERIFIED. Do not simulate the missing integration.
+
+Cryptographic and integrity requirements
+
+Where signed evidence is used:
+
+- Verify signatures using a trusted and explicitly configured verification key or trusted issuer mechanism.
+- Reject unsigned and invalidly signed evidence.
+- Prevent replay of evidence where the operation requires fresh evidence.
+- Bind the signed payload to the exact project, resource, gate and execution.
+- Reject payload substitution and cross-resource evidence reuse.
+- Validate expiry and revocation where the trusted system supports them.
+- Never accept a verification result merely because a signature field exists.
+
+Do not introduce private signing keys or static credentials into repository source code.
+
+Architecture requirement
+
+Implement clear separation between:
+
+1. Evidence submitted for evaluation.
+2. Evidence retrieved from a trusted source.
+3. Evidence cryptographically authenticated.
+4. Evidence authorized for the exact readiness gate.
+5. Evidence accepted for a readiness decision.
+
+The readiness evaluator must only promote a live check to PASS after all applicable verification stages succeed.
+
+---
+
+5. REMEDIATION WORKSTREAM B — PRIVATE BACKEND CONNECTIVITY VERIFICATION
+
+Finding being addressed
+
+The existing:
+
+"scripts/gcp-acceptance/verify-private-backend-connectivity.ts"
+
+reportedly accepts a generic "*.run.app" host and treats a successful HTTP response as evidence of successful private backend connectivity.
+
+It does not adequately establish that the response came from the intended service, project and region, or independently prove that internal ingress remains enforced.
+
+Required implementation
+
+Harden the private backend connectivity verifier.
+
+It must identify the exact expected service using trusted configuration, not arbitrary caller input.
+
+At minimum, bind the verification to:
+
+- Expected GCP project ID.
+- Expected project number where available.
+- Expected service name.
+- Expected region.
+- Expected service URL or independently resolved service identity.
+- Expected internal ingress configuration.
+- Expected authenticated calling service identity.
+- Expected OIDC audience.
+- Expected service-specific health identity.
+
+For the existing architecture, distinguish the intended internal backend and SCME services. Do not treat any arbitrary Cloud Run URL as an acceptable substitute.
+
+Independent ingress verification
+
+Before reporting internal ingress as preserved, independently inspect the actual deployed Cloud Run service configuration through an authorized read-only GCP verification path.
+
+The verifier must:
+
+- Read the actual service ingress configuration.
+- Compare it with the approved expected configuration.
+- Verify the service identity and region.
+- Reject unexpected or public ingress configurations.
+- Report permission-denied and unavailable responses as UNVERIFIED or BLOCKED.
+- Never report "internalIngressPreserved: true" merely because the expected configuration exists in a local file.
+
+OIDC verification
+
+Validate the authentication context:
+
+- Expected calling principal.
+- Token audience.
+- Token validity.
+- Intended receiving service.
+- Service identity and authorization context.
+
+Reject missing, invalid or mismatched tokens.
+
+Do not create or distribute service-account keys.
+
+Service-specific health verification
+
+A successful HTTP response is not sufficient.
+
+Require a service-specific health response that establishes the identity of the responding service and, where safely available, the expected project and deployment identity.
+
+Reject:
+
+- Unexpected service identity.
+- Wrong project identity.
+- Wrong service identity.
+- Unexpected response schema.
+- Redirects to unrelated hosts.
+- Generic success pages.
+- Responses that cannot be authenticated or correlated with the expected service.
+
+Avoid leaking internal secrets, environment variables, tokens or sensitive service configuration in health responses.
+
+Evidence output
+
+Produce machine-readable evidence that can be consumed by the production-readiness gate.
+
+The evidence must be bound to the exact infrastructure gate, service, project and verification execution.
+
+A successful probe must not automatically establish that the entire production infrastructure is ready.
+
+---
+
+6. REMEDIATION WORKSTREAM C — SCME COMMISSIONING EVIDENCE INTEGRITY
+
+Finding being addressed
+
+"server/scme/scmeCommissioningGate.ts" reportedly relies on boolean inputs and approval reference strings for some commissioning decisions.
+
+These inputs are not sufficient proof of independently verified production readiness.
+
+Architectural constraints
+
+SCME remains the sole authoritative secrets-management and cryptographic key-access engine.
+
+SCME must not be deployed until its production commissioning requirements have been configured, tested and independently verified.
+
+The existing fail-closed deployment defaults must remain unchanged:
+
+- "_SCME_COMMISSIONING_APPROVED=false"
+- "_EXECUTE_DEPLOY=false"
+
+The existing SCME commissioning gate must remain in force.
+
+Required implementation
+
+Inspect:
+
+- "server/scme/scmeCommissioningGate.ts"
+- "server/scme/scmeDatabaseRuntime.ts"
+- "deploy/cloud-run/curriculum-scme-service.yaml"
+- "docs/production-readiness/SCME_PRODUCTION_COMMISSIONING_CHECKLIST.md"
+- Relevant PIAM, CS-IIME, Cloud Build and Secret Manager integration code.
+
+Replace untrusted boolean and reference-string assertions with independently verified commissioning evidence.
+
+The gate must distinguish:
+
+1. Requirement declared.
+2. Configuration present.
+3. Configuration independently inspected.
+4. Authentication and authorization tested.
+5. Operational behavior tested.
+6. Evidence authenticated.
+7. PIAM approval independently verified.
+8. Commissioning approved.
+9. Deployment separately authorized.
+
+PIAM approval verification
+
+A human approval must be backed by an independently retrievable and verifiable PIAM approval record.
+
+Validate, where applicable:
+
+- Authenticated approver identity.
+- Approval authority.
+- Required separation of duties.
+- Exact operation and target service.
+- Approval timestamp.
+- Approval status.
+- Approval expiry.
+- Revocation or superseding decision.
+- Link to the corresponding execution and evidence record.
+
+A boolean such as "approved=true" or a non-empty approval reference must never independently authorize SCME deployment.
+
+Google Cloud evidence
+
+Where commissioning requires GCP evidence, independently verify the relevant configuration and behavior through authorized read-only checks.
+
+Relevant evidence includes:
+
+- Secret Manager configuration and actual authorized consumption.
+- The installed "curriculum-control-plane-secret" and its intended consumer binding.
+- Backend-to-SCME authenticated OIDC integration and tested caller identity.
+- KMS configuration and access controls.
+- Runtime service account permissions.
+- Internal-only ingress.
+- Required database connectivity and isolation.
+- Tenant and resource binding.
+- Audit and execution evidence.
+
+Important: "curriculum-control-plane-secret" has already been installed in Google Secret Manager. Do not incorrectly report the secret itself as absent.
+
+The remaining known integration gaps include production Secret Manager consumption/integration testing and backend-to-SCME authenticated OIDC integration/testing. Reinspect before reporting their current status.
+
+Permission-denied results must be recorded as access limitations, not proof that a resource is absent or misconfigured.
+
+Map 15 controls to 9 grouped criteria
+
+The source commissioning gate contains 15 individual controls, while the documentation uses 9 grouped criteria.
+
+Resolve this inconsistency.
+
+Create an explicit authoritative mapping showing:
+
+- Each of the 15 individual controls.
+- The corresponding one of the 9 grouped criteria.
+- The evidence required.
+- The trusted verification source.
+- The applicable PIAM authorization requirement.
+- The final acceptance condition.
+- The reason for any BLOCKED or UNVERIFIED state.
+
+Ensure that every control is represented exactly once or explicitly explain legitimate shared evidence dependencies.
+
+Keep source code, machine-readable results and documentation synchronized.
+
+Mandatory outcome
+
+Do not approve or deploy SCME as part of this task.
+
+If any required production commissioning evidence is missing, unauthenticated, inaccessible or untested, SCME remains BLOCKED.
+
+---
+
+7. REMEDIATION WORKSTREAM D — REPOSITORY GATE AND EXECUTED TEST EVIDENCE
+
+Finding being addressed
+
+Some repository readiness checks reportedly verify the existence of files, scripts, documentation and configuration rather than establishing that the corresponding tests, builds or validations were actually executed successfully.
+
+The committed production-readiness result therefore needs to distinguish implementation presence from executed verification.
+
+Required implementation
+
+Inspect:
+
+- "server/verification/productionReadinessGate.ts"
+- "server/verification/productionReadinessCompletion.test.ts"
+- "server/verification/productionReadinessGate.ts" and its callers.
+- "scripts/governance/evaluate-production-readiness-gate.ts"
+- "docs/production-readiness/production-readiness-gate-result.json"
+- Existing Cloud Build configuration and execution evidence contracts.
+
+Introduce explicit evidence classifications, at minimum:
+
+- "DECLARED": implementation or configuration is present.
+- "STRUCTURALLY_VALIDATED": static or structural checks passed.
+- "EXECUTED": a test, build or verification command actually ran.
+- "EXECUTION_VERIFIED": an authoritative execution record confirms the result.
+- "LIVE_VERIFIED": a trusted live-system inspection confirms the state.
+- "BLOCKED": a required operation could not proceed.
+- "UNVERIFIED": sufficient trusted evidence is unavailable.
+- "FAILED": an executed check failed.
+- "NOT_APPLICABLE": a documented and justified exclusion.
+
+Do not allow "DECLARED" or "STRUCTURALLY_VALIDATED" to become "EXECUTED", "EXECUTION_VERIFIED" or "LIVE_VERIFIED" without corresponding evidence.
+
+Execution evidence requirements
+
+For test and build results, require evidence that establishes:
+
+- Exact commit SHA.
+- Repository identity.
+- Branch or release context.
+- Cloud Build build ID or other approved execution identifier.
+- Build configuration identity.
+- Execution start and completion timestamps.
+- Actual command or test-suite identity.
+- Exit status.
+- Test counts and results, where applicable.
+- Artifact or log evidence reference.
+- Authenticated evidence issuer.
+
+Cloud Build is the authoritative CI/CD execution platform.
+
+Where the current environment cannot access Cloud Build or execute tests, explicitly report that execution verification is blocked. Do not manufacture or infer a successful result from the presence of test files.
+
+Commit-bound verification
+
+A successful test on a different commit must not establish that the current commit passed.
+
+The evidence must match the exact source revision being evaluated.
+
+Reject stale, mismatched, expired or unverifiable execution evidence.
+
+Readiness evaluator
+
+Update the readiness evaluator so that it reports both:
+
+- What the repository implements.
+- What has actually been executed and independently verified.
+
+Preserve the distinction between repository readiness and live production readiness.
+
+The final overall result must remain NOT_READY whenever any mandatory production gate is BLOCKED, FAILED or UNVERIFIED.
+
+---
+
+8. REQUIRED ADVERSARIAL AND NEGATIVE TESTS
+
+Add focused automated tests for all four workstreams.
+
+Do not merely add tests that exercise successful paths. Test deliberate attempts to bypass the governance controls.
+
+Evidence integrity tests
+
+At minimum, test:
+
+1. Fabricated evidence reference.
+2. Missing signature.
+3. Invalid signature.
+4. Untrusted issuer.
+5. Wrong verifier identity.
+6. Wrong GCP project.
+7. Wrong project number.
+8. Wrong resource.
+9. Wrong readiness gate.
+10. Expired evidence.
+11. Revoked evidence.
+12. Replayed evidence.
+13. Evidence belonging to a different execution.
+14. Evidence with altered payload.
+15. Evidence with a valid signature but incorrect resource binding.
+16. Evidence with a valid signature but incorrect project binding.
+17. Missing authoritative ledger record.
+18. Permission-denied evidence lookup.
+19. Unavailable evidence provider.
+20. Missing or invalid authorization context.
+
+Every rejected case must fail closed.
+
+Private connectivity tests
+
+At minimum, test:
+
+1. Generic unrelated "run.app" URL.
+2. Wrong Cloud Run service.
+3. Wrong project.
+4. Wrong region.
+5. Public or unexpected ingress.
+6. Inability to inspect actual ingress.
+7. Missing OIDC token.
+8. Invalid token.
+9. Wrong audience.
+10. Wrong caller identity.
+11. Redirect to another host.
+12. Generic HTTP 200 response.
+13. Wrong health-response identity.
+14. Wrong project identity in health response.
+15. Unexpected health-response schema.
+16. Stale or mismatched deployment identity.
+
+SCME tests
+
+At minimum, test:
+
+1. Caller-supplied "approved=true".
+2. Fake approval reference.
+3. Approval record not found.
+4. Approval record not issued by PIAM.
+5. Unauthorized approver.
+6. Expired approval.
+7. Revoked approval.
+8. Incorrect operation or target binding.
+9. Missing separation of duties.
+10. Missing Secret Manager consumption evidence.
+11. Missing backend-to-SCME OIDC evidence.
+12. Missing KMS evidence.
+13. Permission-denied evidence retrieval.
+14. Mismatch between the 15 source controls and 9 grouped documentation criteria.
+15. Attempt to override "_SCME_COMMISSIONING_APPROVED=false".
+16. Attempt to override "_EXECUTE_DEPLOY=false".
+
+Repository execution tests
+
+At minimum, test:
+
+1. Test file exists but no execution evidence exists.
+2. Build configuration exists but no build record exists.
+3. Evidence references a different commit.
+4. Evidence references a different repository.
+5. Evidence reports a failed exit status.
+6. Evidence is stale.
+7. Evidence is unsigned or unauthenticated.
+8. Build execution exists but required test suite was not run.
+9. Test suite ran but results cannot be retrieved.
+10. Caller attempts to promote a structural check to live verified.
+
+Regression requirements
+
+Preserve and rerun all existing relevant test suites where the environment supports them.
+
+Do not weaken, delete or bypass previous tests to achieve a passing result.
+
+Document any test that cannot run and the exact environmental reason.
+
+---
+
+9. DOCUMENTATION AND MACHINE-READABLE OUTPUTS
+
+Update the existing documentation rather than creating a parallel documentation hierarchy.
+
+At minimum, update relevant documents under:
+
+"docs/production-readiness/"
+
+Produce a focused remediation report:
+
+"docs/production-readiness/PRODUCTION_READINESS_EVIDENCE_INTEGRITY_REMEDIATION_REPORT.md"
+
+The report must include:
+
+1. Executive summary.
+2. Original findings.
+3. Root-cause analysis.
+4. Source files inspected.
+5. Source files changed.
+6. Evidence trust architecture.
+7. Evidence verification contract.
+8. Private connectivity verification design.
+9. SCME commissioning evidence design.
+10. Mapping of 15 controls to 9 grouped criteria.
+11. Repository execution-evidence classification.
+12. Adversarial test inventory.
+13. Test execution results.
+14. Remaining blockers.
+15. Security and governance impact.
+16. Rollback considerations.
+17. Explicit production deployment prohibition.
+18. Final acceptance assessment.
+
+Update:
+
+"docs/production-readiness/production-readiness-gate-result.json"
+
+Only if the generated result can be truthfully supported by the implemented evaluator and available evidence.
+
+Do not manually change the overall status to READY.
+
+Add a machine-readable evidence schema or contract if needed, using the repository's existing conventions.
+
+Keep the documentation, source evaluator, SCME gate and machine-readable output consistent.
+
+---
+
+10. ACCEPTANCE CRITERIA
+
+The remediation can be accepted as repository implementation only when all applicable conditions below are met.
+
+ID| Acceptance requirement| Expected outcome
+ER-01| Live evidence authenticity| Caller-supplied metadata cannot establish PASS
+ER-02| Trusted issuer verification| Evidence issuer and signature are independently validated
+ER-03| Evidence binding| Evidence is bound to exact project, resource, gate and execution
+ER-04| Evidence freshness| Expired, revoked and replayed evidence is rejected
+ER-05| Ledger correlation| Accepted execution evidence is independently correlated
+ER-06| Private service identity| Connectivity probe identifies the exact intended service
+ER-07| Ingress verification| Internal ingress is independently inspected
+ER-08| OIDC verification| Audience and caller identity are validated
+ER-09| Health verification| Service-specific health identity is validated
+ER-10| SCME approval integrity| PIAM approval is independently verified
+ER-11| SCME evidence integrity| Required GCP and runtime evidence is independently verified
+ER-12| SCME control mapping| All 15 controls map explicitly to the 9 grouped criteria
+ER-13| Repository execution integrity| Structural presence cannot masquerade as executed tests
+ER-14| Commit binding| Execution evidence matches the exact evaluated commit
+ER-15| Adversarial coverage| Required negative tests are implemented and executed where possible
+ER-16| Existing governance preservation| CS-IIME, Shell Governance, PIAM and Cloud Build authority remain intact
+ER-17| SCME fail-closed behavior| No deployment approval or execution is introduced
+ER-18| Documentation consistency| Source, documentation and generated gate results agree
+ER-19| Regression preservation| Existing relevant tests and protections remain intact
+ER-20| No unauthorized live changes| No production GCP or database mutations occur
+
+Report each acceptance criterion individually as:
+
+- PASS — implemented and supported by actual evidence.
+- PARTIAL — implementation exists but verification is incomplete.
+- BLOCKED — cannot be completed without external authorization, access or an unresolved dependency.
+- FAIL — requirement is not satisfied.
+
+Do not use PASS for a merely documented or declared capability.
+
+---
+
+11. IMPLEMENTATION SEQUENCE
+
+Execute the work in this order:
+
+Stage 1 — Baseline inspection
+
+- Inspect current branch and commit.
+- Inspect all relevant source files, tests and documentation.
+- Identify current evidence providers, ledger contracts and PIAM interfaces.
+- Identify existing authentication and cryptographic primitives.
+- Map current call paths and trust boundaries.
+- Produce a minimal-diff implementation plan.
+
+Stage 2 — Evidence trust architecture
+
+- Define and implement the trusted evidence contract.
+- Harden evidence verification.
+- Add project, resource, gate and execution binding.
+- Add signature and freshness verification where supported.
+- Ensure missing integrations fail closed.
+
+Stage 3 — Private connectivity verification
+
+- Bind the probe to exact service identity.
+- Add independently verified ingress inspection.
+- Harden OIDC verification.
+- Validate service-specific health responses.
+- Add correlated evidence output.
+
+Stage 4 — SCME commissioning
+
+- Harden PIAM approval verification.
+- Harden GCP and runtime commissioning evidence.
+- Map 15 controls to 9 grouped criteria.
+- Keep deployment disabled and commissioning fail-closed.
+
+Stage 5 — Repository execution evidence
+
+- Introduce explicit evidence classification.
+- Bind test/build evidence to exact commits.
+- Integrate authoritative Cloud Build evidence where the existing architecture supports it.
+- Ensure missing execution records remain unverified.
+
+Stage 6 — Adversarial testing
+
+- Add all applicable negative tests.
+- Run existing regression suites.
+- Record exact test commands, exit codes and actual results.
+- Do not claim unexecuted tests passed.
+
+Stage 7 — Documentation and acceptance
+
+- Update relevant production-readiness documents.
+- Regenerate machine-readable gate output where supported.
+- Produce the remediation report.
+- Evaluate all 20 acceptance criteria.
+- Record all outstanding blockers.
+
+Stage 8 — Publication and handover
+
+- Publish changes on a dedicated review branch.
+- Provide the exact commit SHA and changed-file list.
+- Include test/build evidence and a concise diff summary.
+- Do not merge to main or initiate production execution without explicit authorization.
+
+---
+
+12. REQUIRED FINAL RESPONSE FROM AI STUDIO
+
+Return a structured completion report containing:
+
+A. Baseline
+
+- Current branch.
+- Starting commit SHA.
+- Repository inspection findings.
+
+B. Implementation
+
+- Exact files changed.
+- What changed in each file.
+- New interfaces, schemas and evidence contracts.
+- Security and governance controls introduced.
+
+C. Verification
+
+- Tests actually executed.
+- Exact commands.
+- Test counts and outcomes.
+- Build results.
+- Cloud Build evidence, if actually available.
+- Tests blocked by missing dependencies or authorization.
+
+D. Acceptance matrix
+
+Provide all 20 acceptance criteria and their individual statuses.
+
+E. Outstanding blockers
+
+Clearly distinguish:
+
+- Repository implementation blockers.
+- External integration blockers.
+- PIAM authorization blockers.
+- Live GCP access blockers.
+- SCME commissioning blockers.
+- Architecture decisions.
+
+F. Production status
+
+State explicitly whether the repository remediation is complete and whether live production readiness has been established.
+
+The overall production status must remain NOT_READY unless every mandatory production-readiness condition has been independently verified.
+
+G. Change governance
+
+- Confirm no production GCP mutations.
+- Confirm no production deployments.
+- Confirm no database migrations.
+- Confirm no SCME deployment.
+- Confirm no GitHub Actions reintroduction.
+- Confirm no unauthorized merge to main.
+- Identify the review branch and commit SHA.
+
+---
+
+FINAL DIRECTIVE
+
+Implement the smallest complete and defensible remediation that closes the four identified weaknesses.
+
+Do not replace a missing trusted integration with a mock, caller-supplied boolean, hardcoded success result, fabricated approval, placeholder evidence or documentation-only claim.
+
+Where an external system is unavailable, establish the correct integration boundary, fail closed, document the exact missing dependency and retain the corresponding readiness status as BLOCKED or UNVERIFIED.
+
+Preserve all previously implemented governance and production-readiness work.
+
+The desired outcome is not a report that claims production readiness. The desired outcome is a production-readiness system that cannot falsely claim production readiness.

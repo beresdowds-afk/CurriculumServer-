@@ -46,6 +46,11 @@ import {
   redactSensitiveOutput
 } from '../cfipre/scriptExecutionRegistry';
 import type { VerifiedTenantPrincipal } from '../db/tenantContext';
+import { CSIIME_DEVELOPER_CONNECT_GIT_REPO_LINK } from './cloudBuildExecutionAdapter';
+import {
+  GoogleCloudBuildSubmissionAdapter,
+  type CloudBuildMonitoringOutcome
+} from './cloudBuildSubmissionAdapter';
 import type { CsIimeLedgerStore } from './ledgerRepository';
 
 export class ShellScriptGovernanceError extends Error {
@@ -106,15 +111,35 @@ export interface ShellScriptInventoryInspection {
   readonly records: readonly ShellScriptControlRecord[];
 }
 
+export type ShellScriptDispatcherMode = 'live_cloud_build' | 'dry_run' | 'custom';
+
+export function isProductionCloudBuildDispatcherRequired(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.CSIIME_REQUIRE_LIVE_CLOUD_BUILD === 'true';
+}
+
 export interface ShellScriptGovernanceServiceOptions {
   readonly workspaceRoot?: string;
   readonly baselinePath?: string;
   readonly ledger?: CsIimeLedgerStore | null;
-  readonly dispatcher?: CloudBuildScriptDispatcher;
+  readonly dispatcher?: CloudBuildScriptDispatcher | null;
+  readonly liveDispatcherFactory?: () => CloudBuildScriptDispatcher | null | undefined;
+  readonly requireLiveDispatcher?: boolean;
+  readonly allowDryRunDispatcher?: boolean;
   readonly now?: () => number;
   readonly emitStructuredLogs?: boolean;
   readonly projectId?: string;
   readonly region?: string;
+}
+
+export interface ShellScriptExecutionWiringSummary {
+  readonly dispatcherMode: ShellScriptDispatcherMode;
+  readonly productionLiveRequired: boolean;
+  readonly projectId: string;
+  readonly region: string;
+  readonly triggerName: 'shell-script-controlled-execution';
+  readonly configPath: 'deploy/cloud-build/shell-script-controlled-execution.cloudbuild.yaml';
+  readonly developerConnectGitRepositoryLink: string;
+  readonly supportsLiveBuildMonitoring: boolean;
 }
 
 const DEFAULT_PROJECT_ID = 'curious-subject-477114-e4';
@@ -287,6 +312,8 @@ function discoverShellScriptsRecursive(rootDir: string, currentDir = rootDir, ac
 export class ShellScriptGovernanceService {
   readonly workspaceRoot: string;
   readonly baselinePath: string;
+  readonly dispatcherMode: ShellScriptDispatcherMode;
+  readonly productionLiveRequired: boolean;
   private readonly ledger: CsIimeLedgerStore | null;
   private readonly dispatcher: CloudBuildScriptDispatcher;
   private readonly now: () => number;
@@ -304,11 +331,103 @@ export class ShellScriptGovernanceService {
       options.baselinePath ?? DEFAULT_BASELINE_REL_PATH
     );
     this.ledger = options.ledger ?? null;
-    this.dispatcher = options.dispatcher ?? new DryRunCloudBuildScriptDispatcher();
     this.now = options.now ?? (() => Date.now());
     this.emitStructuredLogs = options.emitStructuredLogs ?? process.env.NODE_ENV === 'production';
     this.defaultProjectId = options.projectId ?? process.env.GCP_PROJECT_ID ?? DEFAULT_PROJECT_ID;
     this.defaultRegion = options.region ?? process.env.GCP_REGION ?? DEFAULT_REGION;
+    this.productionLiveRequired =
+      options.requireLiveDispatcher ?? isProductionCloudBuildDispatcherRequired();
+
+    if (options.dispatcher === null && this.productionLiveRequired) {
+      throw new ShellScriptGovernanceError(
+        'LIVE_CLOUD_BUILD_DISPATCHER_REQUIRED',
+        'Production CS-IIME shell-script governance requires an authenticated Google Cloud Build dispatcher; refusing to initialize with a null dispatcher.',
+        503
+      );
+    }
+
+    if (options.dispatcher) {
+      if (
+        this.productionLiveRequired &&
+        options.dispatcher instanceof DryRunCloudBuildScriptDispatcher &&
+        options.allowDryRunDispatcher !== true
+      ) {
+        throw new ShellScriptGovernanceError(
+          'LIVE_CLOUD_BUILD_DISPATCHER_REQUIRED',
+          'DryRunCloudBuildScriptDispatcher is prohibited when live Cloud Build execution is required. Wire GoogleCloudBuildSubmissionAdapter in production.',
+          503
+        );
+      }
+      this.dispatcher = options.dispatcher;
+      this.dispatcherMode =
+        options.dispatcher instanceof DryRunCloudBuildScriptDispatcher
+          ? 'dry_run'
+          : options.dispatcher instanceof GoogleCloudBuildSubmissionAdapter
+            ? 'live_cloud_build'
+            : 'custom';
+    } else if (this.productionLiveRequired) {
+      const liveDispatcher = options.liveDispatcherFactory
+        ? options.liveDispatcherFactory()
+        : new GoogleCloudBuildSubmissionAdapter({
+            ledger: this.ledger,
+            allowedProjects: [this.defaultProjectId]
+          });
+      if (!liveDispatcher || liveDispatcher instanceof DryRunCloudBuildScriptDispatcher) {
+        throw new ShellScriptGovernanceError(
+          'LIVE_CLOUD_BUILD_DISPATCHER_REQUIRED',
+          'Live Google Cloud Build dispatcher could not be constructed in production mode; failing closed.',
+          503
+        );
+      }
+      this.dispatcher = liveDispatcher;
+      this.dispatcherMode =
+        liveDispatcher instanceof GoogleCloudBuildSubmissionAdapter ? 'live_cloud_build' : 'custom';
+    } else {
+      this.dispatcher = new DryRunCloudBuildScriptDispatcher();
+      this.dispatcherMode = 'dry_run';
+    }
+  }
+
+  getExecutionWiringSummary(): ShellScriptExecutionWiringSummary {
+    return {
+      dispatcherMode: this.dispatcherMode,
+      productionLiveRequired: this.productionLiveRequired,
+      projectId: this.defaultProjectId,
+      region: this.defaultRegion,
+      triggerName: 'shell-script-controlled-execution',
+      configPath: 'deploy/cloud-build/shell-script-controlled-execution.cloudbuild.yaml',
+      developerConnectGitRepositoryLink: CSIIME_DEVELOPER_CONNECT_GIT_REPO_LINK,
+      supportsLiveBuildMonitoring: this.dispatcher instanceof GoogleCloudBuildSubmissionAdapter
+    };
+  }
+
+  async monitorControlledCloudBuildExecution(
+    input: {
+      readonly executionId: string;
+      readonly cloudBuildId: string;
+      readonly projectId?: string;
+      readonly region?: string;
+      readonly requestedBy?: string;
+    },
+    principal?: VerifiedTenantPrincipal
+  ): Promise<CloudBuildMonitoringOutcome> {
+    if (!(this.dispatcher instanceof GoogleCloudBuildSubmissionAdapter)) {
+      throw new ShellScriptGovernanceError(
+        'LIVE_CLOUD_BUILD_MONITORING_UNAVAILABLE',
+        `Build status polling requires an active GoogleCloudBuildSubmissionAdapter (current dispatcher mode: '${this.dispatcherMode}').`,
+        503
+      );
+    }
+    return this.dispatcher.monitorBuild(
+      {
+        executionId: input.executionId,
+        projectId: input.projectId || this.defaultProjectId,
+        region: input.region || this.defaultRegion,
+        cloudBuildId: input.cloudBuildId,
+        requestedBy: input.requestedBy
+      },
+      principal
+    );
   }
 
   loadBaselineManifest(): ShellScriptBaselineManifest {

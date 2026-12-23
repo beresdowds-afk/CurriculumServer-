@@ -1,19 +1,32 @@
 {
-  "schemaVersion": "1.0.0",
-  "evaluatedAt": "2026-12-22T11:20:32.440Z",
-  "projectId": "curious-subject-477114-e4",
-  "projectNumber": "797788066041",
-  "region": "europe-west1",
-  "repository": "beresdowds-afk/CurriculumServer-",
-  "authoritativeBranch": "main",
+  "schemaVersion": "2026.12.23-evidence-integrity-v2",
+  "evaluatedAt": "2026-12-23T11:13:50.376Z",
+  "workspaceRoot": "/app/applet",
   "bypassPermitted": false,
+  "gcpTarget": {
+    "projectId": "curious-subject-477114-e4",
+    "projectNumber": "797788066041",
+    "primaryRegion": "europe-west1"
+  },
   "repositoryReady": true,
+  "repositoryExecutionVerified": false,
   "liveInfrastructureReady": false,
   "operationalReady": false,
   "governanceLiveReady": false,
   "productionReady": false,
-  "repositoryVerdict": "REPOSITORY_IMPLEMENTATION_COMPLETE",
   "overallProductionVerdict": "NOT_READY",
+  "repositoryVerdict": "REPOSITORY_IMPLEMENTATION_COMPLETE",
+  "summary": {
+    "totalGates": 40,
+    "passedRepositoryVerified": 10,
+    "passedLiveVerified": 0,
+    "failed": 0,
+    "blockedLiveAuthorization": 26,
+    "blockedPrerequisite": 2,
+    "blockedTooling": 1,
+    "blockedArchitectureDecision": 1,
+    "pending": 0
+  },
   "summaryByStatus": {
     "PASS_REPOSITORY_VERIFIED": 10,
     "PASS_LIVE_VERIFIED": 0,
@@ -32,7 +45,8 @@
       "passedLive": 0,
       "failed": 0,
       "blocked": 0,
-      "pending": 0
+      "pending": 0,
+      "ready": true
     },
     "infrastructure": {
       "total": 13,
@@ -40,7 +54,8 @@
       "passedLive": 0,
       "failed": 0,
       "blocked": 13,
-      "pending": 0
+      "pending": 0,
+      "ready": false
     },
     "operational": {
       "total": 9,
@@ -48,7 +63,8 @@
       "passedLive": 0,
       "failed": 0,
       "blocked": 9,
-      "pending": 0
+      "pending": 0,
+      "ready": false
     },
     "governance": {
       "total": 8,
@@ -56,448 +72,687 @@
       "passedLive": 0,
       "failed": 0,
       "blocked": 8,
-      "pending": 0
+      "pending": 0,
+      "ready": false
     }
+  },
+  "readinessTracks": {
+    "track1InitialInfrastructureAcceptance": {
+      "repositoryReady": true,
+      "blockedByStandaloneProvisioning": false,
+      "liveStatus": "BLOCKED_LIVE_AUTHORIZATION",
+      "targetAcceptanceResource": "gs://curriculum-stage4-acceptance-verify-797788066041",
+      "developerConnectLink": "projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo"
+    },
+    "track2StandaloneCustomerProvisioning": {
+      "repositoryReady": false,
+      "liveStatus": "BLOCKED_PREREQUISITE",
+      "missingComponents": [
+        "curriculum-provisioning-agent",
+        "curriculum-project-factory",
+        "curriculum-infrastructure-deployer",
+        "curriculum-domain-manager",
+        "cloud-workflows-orchestrator"
+      ]
+    }
+  },
+  "executionVerification": {
+    "evaluatedCommitSha": null,
+    "repository": "beresdowds-afk/CurriculumServer-",
+    "repositoryImplementationStatus": "STRUCTURALLY_VALIDATED",
+    "repositoryExecutionStatus": "UNVERIFIED",
+    "requiredSuites": [
+      "cloud-build-verify",
+      "unit-and-governance-tests",
+      "typecheck-and-lint",
+      "shell-script-governance",
+      "cicd-authority"
+    ],
+    "verifiedSuites": [],
+    "unverifiedOrFailedSuites": [
+      "cloud-build-verify",
+      "unit-and-governance-tests",
+      "typecheck-and-lint",
+      "shell-script-governance",
+      "cicd-authority"
+    ],
+    "suiteResults": [
+      {
+        "verified": false,
+        "classification": "UNVERIFIED",
+        "failureReason": "Evaluated commit SHA is unavailable or invalid; cannot bind execution evidence to an authoritative commit.",
+        "suiteName": "cloud-build-verify",
+        "commitSha": null,
+        "buildId": null,
+        "logReference": null
+      },
+      {
+        "verified": false,
+        "classification": "UNVERIFIED",
+        "failureReason": "Evaluated commit SHA is unavailable or invalid; cannot bind execution evidence to an authoritative commit.",
+        "suiteName": "unit-and-governance-tests",
+        "commitSha": null,
+        "buildId": null,
+        "logReference": null
+      },
+      {
+        "verified": false,
+        "classification": "UNVERIFIED",
+        "failureReason": "Evaluated commit SHA is unavailable or invalid; cannot bind execution evidence to an authoritative commit.",
+        "suiteName": "typecheck-and-lint",
+        "commitSha": null,
+        "buildId": null,
+        "logReference": null
+      },
+      {
+        "verified": false,
+        "classification": "UNVERIFIED",
+        "failureReason": "Evaluated commit SHA is unavailable or invalid; cannot bind execution evidence to an authoritative commit.",
+        "suiteName": "shell-script-governance",
+        "commitSha": null,
+        "buildId": null,
+        "logReference": null
+      },
+      {
+        "verified": false,
+        "classification": "UNVERIFIED",
+        "failureReason": "Evaluated commit SHA is unavailable or invalid; cannot bind execution evidence to an authoritative commit.",
+        "suiteName": "cicd-authority",
+        "commitSha": null,
+        "buildId": null,
+        "logReference": null
+      }
+    ],
+    "promotionGuardNote": "DECLARED and STRUCTURALLY_VALIDATED repository checks NEVER auto-promote to EXECUTED, EXECUTION_VERIFIED, or LIVE_VERIFIED without commit-bound, cryptographically authenticated execution evidence."
   },
   "checks": [
     {
-      "gateId": "REPO-01",
-      "domain": "repository",
-      "name": "Source integrity & sole Cloud Build authority (zero GitHub Actions workflows)",
+      "id": "REPO-01",
+      "domain": "REPOSITORY",
+      "title": "Source repository integrity & zero GitHub Actions workflow files",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "0 executable .github/workflows files present; verify-cicd-authority.ts active.",
+      "owner": "DevSecOps",
       "evidence": [
-        "scripts/governance/verify-cicd-authority.ts"
+        ".github/workflows YAML count: 0",
+        "package.json and server.ts structurally present on disk (STRUCTURALLY_VALIDATED; not live execution)"
       ],
-      "owner": "DevSecOps"
+      "remediation": null
     },
     {
-      "gateId": "REPO-02",
-      "domain": "repository",
-      "name": "Build, typecheck, lint & verification scripts complete",
+      "id": "REPO-02",
+      "domain": "REPOSITORY",
+      "title": "Build, typecheck, lint & governance verification scripts complete in package.json",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "All 9 authoritative build and verification scripts declared in package.json.",
+      "owner": "Platform Engineering",
       "evidence": [
-        "package.json"
+        "Declared scripts structurally present: build, lint, lint:eslint, verify:cicd-authority, test:migrations:static, verify:production-gate",
+        "Commit-bound execution verification status: UNVERIFIED (verified suites: 0/5)"
       ],
-      "owner": "Platform Engineering"
+      "remediation": "Supply commit-bound, cryptographically authenticated Cloud Build test execution evidence to advance from STRUCTURALLY_VALIDATED to EXECUTION_VERIFIED."
     },
     {
-      "gateId": "REPO-03",
-      "domain": "repository",
-      "name": "Canonical migration registry consistency (001–090, v2026.12.20-m090)",
+      "id": "REPO-03",
+      "domain": "REPOSITORY",
+      "title": "Canonical PostgreSQL migration registry (001–090) structural integrity",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "Version 2026.12.20-m090: 90/90 contiguous SQL migrations verified on disk with zero drift.",
+      "owner": "Database Engineering",
       "evidence": [
-        "packages/shared-types/src/canonicalMigrationRegistry.ts",
-        "server/cfipre/canonicalMigrationRegistry.ts"
+        "Registry version: 2026.12.20-m090",
+        "Canonical migrations present on disk: 90/90 (STRUCTURALLY_VALIDATED; live PostgreSQL 17 replay tracked separately in INFRA-12)"
       ],
-      "owner": "Database Engineering"
+      "remediation": null
     },
     {
-      "gateId": "REPO-04",
-      "domain": "repository",
-      "name": "Shell Script Governance SHA-256 baseline integrity",
+      "id": "REPO-04",
+      "domain": "REPOSITORY",
+      "title": "Shell script governance baseline SHA-256 integrity (zero unreviewed drift)",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "18/18 shell scripts verified against SHA-256 baseline with 0 unclassified and 0 drifted.",
+      "owner": "Security & DevSecOps",
       "evidence": [
-        "scripts/governance/reviewed-script-baseline.json",
-        "server/csiime/shellScriptGovernanceService.ts"
+        "Baseline scripts structurally hashed on disk: 18/18 (live Cloud Build run tracked in GOV-04)"
       ],
-      "owner": "Security & DevSecOps"
+      "remediation": null
     },
     {
-      "gateId": "REPO-05",
-      "domain": "repository",
-      "name": "Cloud Build pipeline definitions and trigger governance contracts",
+      "id": "REPO-05",
+      "domain": "REPOSITORY",
+      "title": "Cloud Build production deployment pipelines & trigger contracts complete (zero placeholders)",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "All 15 Cloud Build configs/triggers present; 4 app triggers bound to curriculum-ci-deployer; privileged triggers enforce approvalRequired=true; provisioning-agent remains blocked.",
+      "owner": "DevSecOps",
       "evidence": [
-        "deploy/cloud-build/deployment-triggers.yaml",
-        "deploy/cloud-build/privileged-execution-triggers.yaml"
+        "Cloud Build pipeline & trigger files structurally present: 10/10",
+        "Production Cloud Build real deploy steps present: true (not yet executed in live Cloud Build)"
       ],
-      "owner": "DevSecOps"
+      "remediation": null
     },
     {
-      "gateId": "REPO-06",
-      "domain": "repository",
-      "name": "Cloud Build 21-key substitution contract binding & tamper protection",
+      "id": "REPO-06",
+      "domain": "REPOSITORY",
+      "title": "Cloud Build 21-key substitution binding & pre-execution tamper protection",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "All 21 governed Cloud Build substitution keys (15 mandatory + 6 contract-bound optional) enforced fail-closed before Cloud Build API calls.",
+      "owner": "Security Engineering",
       "evidence": [
-        "server/csiime/cloudBuildSubmissionAdapter.ts"
+        "ALLOWED_GOVERNED_SUBSTITUTION_KEYS structurally bound: 21/21 keys enforced in cloudBuildSubmissionAdapter.ts"
       ],
-      "owner": "Security Engineering"
+      "remediation": null
     },
     {
-      "gateId": "REPO-07",
-      "domain": "repository",
-      "name": "Cloud Run service manifests & internal-ingress security boundary",
+      "id": "REPO-07",
+      "domain": "REPOSITORY",
+      "title": "Cloud Run manifests & private internal-ingress boundary preserved",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "All 4 core Cloud Run service manifests present; unified-backend and curriculum-scme strictly preserve run.googleapis.com/ingress: internal; central DB remains Supabase PostgreSQL.",
+      "owner": "Cloud Infrastructure",
       "evidence": [
-        "deploy/cloud-run/curriculum-server-service.yaml",
-        "deploy/cloud-run/curriculum-flow-service.yaml",
-        "deploy/cloud-run/unified-backend-service.yaml",
-        "deploy/cloud-run/curriculum-scme-service.yaml"
+        "unified-backend-service.yaml and curriculum-scme-service.yaml declare run.googleapis.com/ingress: internal (STRUCTURALLY_VALIDATED; live GCP ingress verified separately in INFRA-13)",
+        "curriculum-server-service.yaml and curriculum-flow-service.yaml present"
       ],
-      "owner": "Cloud Infrastructure"
+      "remediation": null
     },
     {
-      "gateId": "REPO-08",
-      "domain": "repository",
-      "name": "SCME commissioning deployment gate remains fail-closed",
+      "id": "REPO-08",
+      "domain": "REPOSITORY",
+      "title": "SCME commissioning gate & Cloud Build deploy pipeline fail closed by default",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "deploy-curriculum-scme.cloudbuild.yaml keeps _SCME_COMMISSIONING_APPROVED=false and _EXECUTE_DEPLOY=false until ADR and commissioning prerequisites pass.",
+      "owner": "Security Architecture",
       "evidence": [
-        "deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml",
-        "server/scme/scmeCommissioningGate.ts"
+        "evaluateScmeCommissioningGate default status: NOT_COMMISSIONED_BLOCKED (5/15 static checks passed)",
+        "15-to-9 checklist mapping verified: 15 controls mapped to 9 documentation criteria",
+        "_SCME_COMMISSIONING_APPROVED='false' and _EXECUTE_DEPLOY='false' preserved"
       ],
-      "owner": "Security Architecture"
+      "remediation": null
     },
     {
-      "gateId": "REPO-09",
-      "domain": "repository",
-      "name": "Machine-readable GCP API and infrastructure dependency inventories",
+      "id": "REPO-09",
+      "domain": "REPOSITORY",
+      "title": "Machine-readable GCP API & production dependency inventories complete and honest",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "gcp-api-inventory.json and infrastructure-dependency-inventory.json parsed cleanly with zero unverified live claims.",
+      "owner": "Platform Engineering",
       "evidence": [
-        "docs/production-readiness/gcp-api-inventory.json",
-        "docs/production-readiness/infrastructure-dependency-inventory.json"
+        "GCP APIs inventoried: 18 (honest liveVerificationNotice present)",
+        "Infrastructure resources inventoried: 17"
       ],
-      "owner": "Platform Engineering"
+      "remediation": null
     },
     {
-      "gateId": "REPO-10",
-      "domain": "repository",
-      "name": "Production readiness documentation & live handover completeness (12 docs)",
+      "id": "REPO-10",
+      "domain": "REPOSITORY",
+      "title": "All 12 authoritative production-readiness runbooks, matrices & plans present",
       "status": "PASS_REPOSITORY_VERIFIED",
+      "evidenceClassification": "STRUCTURALLY_VALIDATED",
       "blocking": true,
-      "detail": "All 12 required docs/production-readiness/*.md deliverables are present.",
+      "owner": "Release Engineering",
       "evidence": [
-        "docs/production-readiness/CURRICULUM_SERVER_PRODUCTION_READINESS_MASTER_REPORT.md",
-        "docs/production-readiness/GCP_API_REQUIREMENTS_AND_ENABLEMENT_INVENTORY.md",
-        "docs/production-readiness/GCP_INFRASTRUCTURE_DEPLOYMENT_PLAN.md",
-        "docs/production-readiness/PRODUCTION_DEPLOYMENT_SEQUENCE.md",
-        "docs/production-readiness/PRODUCTION_ACCEPTANCE_MATRIX.md",
-        "docs/production-readiness/LIVE_GCP_OPERATOR_HANDOVER.md",
-        "docs/production-readiness/PRODUCTION_ROLLBACK_AND_RECOVERY_RUNBOOK.md",
-        "docs/production-readiness/PRODUCTION_SECURITY_AND_IAM_MATRIX.md",
-        "docs/production-readiness/POSTGRESQL_17_MIGRATION_ACCEPTANCE.md",
-        "docs/production-readiness/SCME_PRODUCTION_COMMISSIONING_CHECKLIST.md",
-        "docs/production-readiness/UNRESOLVED_ARCHITECTURE_DECISIONS.md",
-        "docs/production-readiness/72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md"
+        "Deliverables structurally present on disk: 12/12"
       ],
-      "owner": "Release Engineering"
+      "remediation": null
     },
     {
-      "gateId": "INFRA-01",
-      "domain": "infrastructure",
-      "name": "Required GCP APIs live enablement & functional verification",
+      "id": "INFRA-01",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live GCP API enablement & functional verification (17 required APIs)",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live GCP Service Usage inspection not executed from AI Studio; run scripts/gcp-acceptance/verify-live-gcp-readonly.ts in authorized GCP environment.",
-      "evidence": [],
-      "owner": "GCP Operations"
+      "owner": "GCP Operations",
+      "evidence": [
+        "Required API inventory: docs/production-readiness/GCP_API_ENABLEMENT_INVENTORY.json",
+        "Live gcloud services list --enabled requires authenticated GCP Operator session"
+      ],
+      "remediation": "Execute live API enablement verification against curious-subject-477114-e4 and supply cryptographically authenticated evidence correlated to the execution ledger.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-02",
-      "domain": "infrastructure",
-      "name": "Least-privilege IAM policy & zero broad roles live audit",
+      "id": "INFRA-02",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live least-privilege IAM policy audit (project, runtime SAs, KMS, Secret Manager)",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live IAM policy inspection requires authorized GCP project read access.",
-      "evidence": [],
-      "owner": "Security & IAM"
+      "owner": "Security & IAM",
+      "evidence": [
+        "Declarative IAM matrix verified in repository (docs/security/IAM_LEAST_PRIVILEGE_MATRIX.md)",
+        "Live IAM bindings require authenticated Cloud IAM inspection"
+      ],
+      "remediation": "Run live IAM policy inspection and supply cryptographically authenticated evidence proving zero broad roles and zero unapproved principals.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-03",
-      "domain": "infrastructure",
-      "name": "Runtime & CI service identities verified live (no static keys)",
+      "id": "INFRA-03",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live service identities & zero static JSON service account keys",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live verification of cs-frontend-runtime, cf-frontend-runtime, backend-runtime, scme-runtime, curriculum-ci-deployer, scme-build-validator pending.",
-      "evidence": [],
-      "owner": "Security & IAM"
+      "owner": "Security & IAM",
+      "evidence": [
+        "Service account registry verified in repository (server/csiime/gcpServiceAccountRegistry.ts)",
+        "Live key inventory requires authenticated IAM service-accounts keys list"
+      ],
+      "remediation": "Verify live service accounts exist with 0 user-managed static JSON keys and provide authenticated evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-04",
-      "domain": "infrastructure",
-      "name": "Artifact Registry curriculum-registry repositories & immutable image digests",
+      "id": "INFRA-04",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live Artifact Registry (curriculum-registry) & immutable digest verification",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live Artifact Registry repository inspection and signed digest publishing pending Cloud Build execution.",
-      "evidence": [],
-      "owner": "DevSecOps"
+      "owner": "DevSecOps",
+      "evidence": [
+        "Canonical registry path europe-west1-docker.pkg.dev/curious-subject-477114-e4/curriculum-registry verified in repository",
+        "Live image push/digest verification requires Cloud Build execution in GCP"
+      ],
+      "remediation": "Build, push, and verify signed SHA-256 digests in europe-west1/curriculum-registry via Cloud Build.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-05",
-      "domain": "infrastructure",
-      "name": "Core Cloud Run services (curriculum-server, curriculum-flow, unified-backend, curriculum-scme)",
+      "id": "INFRA-05",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live Cloud Run core services deployment & verification (unified-backend, cs-frontend, cf-frontend)",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Core Cloud Run services require governed live Cloud Build rollout and independent read-back verification.",
-      "evidence": [],
-      "owner": "Cloud Infrastructure"
+      "owner": "Cloud Infrastructure",
+      "evidence": [
+        "Cloud Run manifests and deploy-production.cloudbuild.yaml verified in repository",
+        "Live Cloud Run revisions not deployed during AI Studio verification"
+      ],
+      "remediation": "Execute approved Cloud Build deployment pipeline and attach authenticated post-deploy verification evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-06",
-      "domain": "infrastructure",
-      "name": "Provisioning Cloud Run Jobs & curriculum-provisioning-agent runtime contracts",
+      "id": "INFRA-06",
+      "domain": "INFRASTRUCTURE",
+      "title": "Provisioning Agent & 3 Provisioning Cloud Run Jobs (project-factory, infrastructure-deployer, domain-manager)",
       "status": "BLOCKED_PREREQUISITE",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Standalone entrypoints, Dockerfiles, and Cloud Run Job manifests for provisioning-agent, project-factory, infrastructure-deployer, and domain-manager await engineering contract approval.",
-      "evidence": [],
-      "owner": "Provisioning Engineering"
+      "owner": "Provisioning Engineering",
+      "evidence": [
+        "Explicitly tracked in PROVISIONING_AGENT_REGISTRATION_STATUS (BLOCKED_PREREQUISITES_NOT_SATISFIED)",
+        "Dockerfiles and Cloud Run Job manifests intentionally not fabricated until approved implementation"
+      ],
+      "remediation": "Implement approved provisioning-agent Dockerfile and 3 Cloud Run Job packages, deploy via Cloud Build, and attach authenticated live verification.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-07",
-      "domain": "infrastructure",
-      "name": "Cloud Workflows provisioning orchestration definitions",
+      "id": "INFRA-07",
+      "domain": "INFRASTRUCTURE",
+      "title": "Cloud Workflows provisioning orchestration deployment & live execution",
       "status": "BLOCKED_PREREQUISITE",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "0 .workflows.yaml files in repository; blocked until the 4 provisioning component contracts are ratified.",
-      "evidence": [],
-      "owner": "Provisioning Engineering"
+      "owner": "Provisioning Engineering",
+      "evidence": [
+        "Depends on INFRA-06 provisioning agent and Cloud Run Jobs",
+        "Workflows API tracked in GCP_API_ENABLEMENT_INVENTORY.json"
+      ],
+      "remediation": "Deploy Cloud Workflows orchestration after INFRA-06 and verify non-production orchestration execution.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-08",
-      "domain": "infrastructure",
-      "name": "Secret Manager bindings & runtime secret consumption (incl. curriculum-control-plane-secret)",
+      "id": "INFRA-08",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live Secret Manager secret version resolution & runtime consumption",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live IAM accessor verification and authenticated runtime hydration of Secret Manager versions pending live commissioning.",
-      "evidence": [],
-      "owner": "Security & SCME"
+      "owner": "Security & SCME",
+      "evidence": [
+        "curriculum-control-plane-secret is installed in Secret Manager; runtime consumption by Cloud Run SAs remains unverified from this sandbox",
+        "Zero plaintext secret exposure enforced by redactSensitiveOutput and secret-scanning tests"
+      ],
+      "remediation": "Verify live Secret Manager version access for runtime service accounts (never exposing secret values) and attach authenticated evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-09",
-      "domain": "infrastructure",
-      "name": "Cloud KMS key rings & cryptographic signing/vault key access",
+      "id": "INFRA-09",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live Cloud KMS signing & SCME master-key encryption/decryption permissions",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live Cloud KMS audit-signing and SCME master-key IAM verification pending live commissioning.",
-      "evidence": [],
-      "owner": "Security & SCME"
+      "owner": "Security & SCME",
+      "evidence": [
+        "KMS envelope encryption architecture verified in repository",
+        "Live Cloud KMS key ring, cryptoKeyVersion, and IAM bindings require authenticated GCP inspection"
+      ],
+      "remediation": "Verify live Cloud KMS key ring and least-privilege IAM bindings via read-only GCP API inspection.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-10",
-      "domain": "infrastructure",
-      "name": "VPC networking, egress restrictions & private service access",
+      "id": "INFRA-10",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live VPC networking, private egress, Serverless VPC Access & Private Service Access",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live VPC connector / Direct VPC egress configuration for internal services pending GCP Networking execution.",
-      "evidence": [],
-      "owner": "GCP Networking"
+      "owner": "GCP Networking",
+      "evidence": [
+        "VPC connector / Private Service Access requirements documented in PRIVATE_NETWORK_VERIFICATION_RUNBOOK.md",
+        "Live VPC peering and Cloud Run VPC egress require authenticated GCP inspection"
+      ],
+      "remediation": "Inspect live VPC peering, Cloud SQL private IP connectivity, and Serverless VPC Access connector.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-11",
-      "domain": "infrastructure",
-      "name": "Custom domains (curriculumserver.com.ng, curriculumflow.com.ng) & managed TLS",
+      "id": "INFRA-11",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live custom domains, HTTPS Load Balancer & Google-managed TLS certificates",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live domain mapping, DNS record, and TLS certificate verification pending authorized inspection.",
-      "evidence": [],
-      "owner": "GCP Networking"
+      "owner": "GCP Networking",
+      "evidence": [
+        "Domain mappings & managed TLS verification documented in PRODUCTION_DEPLOYMENT_SEQUENCE.md",
+        "Live DNS & TLS certificate status require authenticated GCP / DNS inspection"
+      ],
+      "remediation": "Verify active Google-managed TLS certificates and HTTPS routing for cs-frontend and cf-frontend.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-12",
-      "domain": "infrastructure",
-      "name": "Live PostgreSQL 17 migration replay (001–090), RLS verification & SCME DB ADR",
+      "id": "INFRA-12",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live PostgreSQL 17 migration replay (001–090), RLS policy check & SCME DB architecture",
       "status": "BLOCKED_TOOLING",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Docker/psql unavailable in AI Studio workspace; live PG17 replay must run on Cloud Build worker and standalone SCME DB provider awaits Architecture ADR (BLOCKED_ARCHITECTURE_DECISION).",
-      "evidence": [],
-      "owner": "Database & Architecture Governance"
+      "owner": "Database & Architecture",
+      "evidence": [
+        "Static migration verification passed for 90 canonical migrations (001–090)",
+        "PostgreSQL 17 server binary and live Cloud SQL connectivity are not available in this sandbox"
+      ],
+      "remediation": "Execute clean PostgreSQL 17 replay of migrations 001–090 in Cloud Build with live RLS verification and attach authenticated execution evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "INFRA-13",
-      "domain": "infrastructure",
-      "name": "Private internal-ingress connectivity verification (unified-backend & curriculum-scme)",
+      "id": "INFRA-13",
+      "domain": "INFRASTRUCTURE",
+      "title": "Live private internal-ingress connectivity probe (unified-backend & curriculum-scme)",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Private Cloud Build worker pool or VPC probe execution required while preserving --ingress=internal.",
-      "evidence": [],
-      "owner": "GCP Networking & SRE"
+      "owner": "GCP Networking & SRE",
+      "evidence": [
+        "Hardened private-network probe script verified in scripts/gcp-acceptance/verify-private-backend-connectivity.ts",
+        "Live Cloud Run ingress inspection and authenticated VPC OIDC probe require private GCP network context"
+      ],
+      "remediation": "Run scripts/gcp-acceptance/verify-private-backend-connectivity.ts inside the private VPC / Cloud Build private worker pool with read-only Cloud Run API ingress inspection and signed OIDC token.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-01",
-      "domain": "operational",
-      "name": "Cloud Monitoring dashboards & SLO metrics active live",
+      "id": "OPS-01",
+      "domain": "OPERATIONAL",
+      "title": "Live Cloud Monitoring dashboards & SLO burn-rate alerts deployed",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "SRE"
+      "owner": "SRE",
+      "evidence": [
+        "SLO & alert specification authored in docs/production-readiness/MONITORING_ALERTING_AND_SLO_SPECIFICATION.md",
+        "Live Cloud Monitoring alert policies not provisioned from sandbox"
+      ],
+      "remediation": "Deploy Cloud Monitoring alert policies and notification channels via approved Cloud Build pipeline.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-02",
-      "domain": "operational",
-      "name": "Production alerting policies & notification channels verified",
+      "id": "OPS-02",
+      "domain": "OPERATIONAL",
+      "title": "Live log-based security & audit metrics configured in Cloud Logging",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "SRE"
+      "owner": "SRE & Security",
+      "evidence": [
+        "Log-based security metrics specified in MONITORING_ALERTING_AND_SLO_SPECIFICATION.md",
+        "Live Cloud Logging sinks and metrics require GCP operator execution"
+      ],
+      "remediation": "Configure live Cloud Logging metrics and immutable audit log retention sink.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-03",
-      "domain": "operational",
-      "name": "Automated database backup schedule confirmed live",
+      "id": "OPS-03",
+      "domain": "OPERATIONAL",
+      "title": "Live Cloud SQL automated backups, PITR & retention policy verified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "Database Ops"
+      "owner": "Database Operations",
+      "evidence": [
+        "Backup & PITR targets defined in docs/production-readiness/BACKUP_RESTORE_AND_DR_RUNBOOK.md",
+        "Live Cloud SQL backup configuration requires authenticated GCP inspection"
+      ],
+      "remediation": "Verify Cloud SQL automated daily backups and PITR transaction logs are enabled.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-04",
-      "domain": "operational",
-      "name": "Isolated backup & PITR restore drill completed with RPO/RTO metrics",
+      "id": "OPS-04",
+      "domain": "OPERATIONAL",
+      "title": "Executed non-production PITR restore drill meeting RPO/RTO targets",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "Database Ops"
+      "owner": "Database Operations & SRE",
+      "evidence": [
+        "Restore drill procedure documented in BACKUP_RESTORE_AND_DR_RUNBOOK.md",
+        "Live restore drill has not been executed from sandbox"
+      ],
+      "remediation": "Execute non-production Cloud SQL clone/PITR restore drill and attach authenticated timing evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-05",
-      "domain": "operational",
-      "name": "Cloud Run revision traffic-rollback drill verified live",
+      "id": "OPS-05",
+      "domain": "OPERATIONAL",
+      "title": "Executed Cloud Run traffic rollback & GCS acceptance rollback drill",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "Release Engineering"
+      "owner": "Release Engineering",
+      "evidence": [
+        "Rollback automation & absence verification implemented in code and tested locally",
+        "Live Cloud Run revision traffic rollback drill requires GCP deployment environment"
+      ],
+      "remediation": "Run non-production Cloud Run revision rollback drill and attach authenticated evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-06",
-      "domain": "operational",
-      "name": "Incident response escalation & severity playbook signed off",
+      "id": "OPS-06",
+      "domain": "OPERATIONAL",
+      "title": "Incident response playbook tabletop & paging channel verification",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "SRE"
+      "owner": "Incident Management",
+      "evidence": [
+        "Incident response playbook authored in docs/production-readiness/INCIDENT_RESPONSE_AND_ROLLBACK_PLAYBOOK.md",
+        "Live paging channel test requires operational notification channels"
+      ],
+      "remediation": "Execute live paging alert test and document tabletop sign-off.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-07",
-      "domain": "operational",
-      "name": "24/7 on-call ownership & rotation confirmed",
+      "id": "OPS-07",
+      "domain": "OPERATIONAL",
+      "title": "On-call escalation roster & break-glass access procedure ratified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "Engineering Leadership"
+      "owner": "Engineering Leadership",
+      "evidence": [
+        "Escalation tiers documented in INCIDENT_RESPONSE_AND_ROLLBACK_PLAYBOOK.md",
+        "Live organizational on-call roster & break-glass audit review pending"
+      ],
+      "remediation": "Ratify on-call schedule and break-glass IAM logging with security governance.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-08",
-      "domain": "operational",
-      "name": "Formal human production deployment approval recorded",
+      "id": "OPS-08",
+      "domain": "OPERATIONAL",
+      "title": "Explicit human production deployment approval record in PIAM",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "Release Authority"
+      "owner": "Release Governance",
+      "evidence": [
+        "Production deployment sequence defined in PRODUCTION_DEPLOYMENT_SEQUENCE.md",
+        "Explicit human deployment approval is not granted automatically"
+      ],
+      "remediation": "Obtain independently verifiable PIAM production deployment approval record before live rollout.",
+      "failureCategory": null
     },
     {
-      "gateId": "OPS-09",
-      "domain": "operational",
-      "name": "72-hour continuous production soak test completed with zero P0/P1 anomalies",
+      "id": "OPS-09",
+      "domain": "OPERATIONAL",
+      "title": "72-hour production soak test completed within SLO error budget",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live operational acceptance evidence not yet recorded.",
-      "evidence": [],
-      "owner": "SRE"
+      "owner": "SRE & Release Governance",
+      "evidence": [
+        "72-hour soak test plan authored in docs/production-readiness/72_HOUR_PRODUCTION_SOAK_TEST_PLAN.md",
+        "Live soak window has not commenced"
+      ],
+      "remediation": "Complete 72-hour monitored soak test after production deployment and attach authenticated SLO metrics.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-01",
-      "domain": "governance",
-      "name": "Standalone curriculum-scme database architecture ADR ratified",
+      "id": "GOV-01",
+      "domain": "GOVERNANCE",
+      "title": "Standalone curriculum-scme database architecture ADR ratified",
       "status": "BLOCKED_ARCHITECTURE_DECISION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Formal ADR required deciding Option A (Supabase SCME with approved secrets) vs Option B (ratified Cloud SQL curriculum_scme exception).",
-      "evidence": [],
-      "owner": "Architecture Governance"
+      "owner": "Architecture Governance",
+      "evidence": [
+        "SCME commissioning checklist and gate require explicit DB architecture ADR ratification",
+        "ADR ratification is an explicit governance decision"
+      ],
+      "remediation": "Ratify the standalone curriculum-scme database topology ADR and attach signed PIAM/governance evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-02",
-      "domain": "governance",
-      "name": "Live independent PIAM endpoint handshake & signature verification",
+      "id": "GOV-02",
+      "domain": "GOVERNANCE",
+      "title": "Live PIAM <-> CS-IIME mutual authentication & authorization handshake verified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Mocked PIAM tests pass; live external PIAM endpoint verification pending authorized staging/prod connectivity.",
-      "evidence": [],
-      "owner": "Security & PIAM"
+      "owner": "Security Architecture",
+      "evidence": [
+        "Fail-closed PIAM client and OIDC verifier verified in repository unit tests",
+        "Live PIAM endpoint connectivity and token exchange require live deployment"
+      ],
+      "remediation": "Verify live PIAM token issuance and CS-IIME authorization enforcement against live service endpoints.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-03",
-      "domain": "governance",
-      "name": "Live CS-IIME governed execution authorization & single-use lease test",
+      "id": "GOV-03",
+      "domain": "GOVERNANCE",
+      "title": "Live CS-IIME lease enforcement, idempotency & concurrency lock verified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Requires authorized live non-production Cloud Build execution under CS-IIME + PIAM.",
-      "evidence": [],
-      "owner": "Platform Governance"
+      "owner": "Platform Security",
+      "evidence": [
+        "PostgreSQL durable lease and lock logic verified in repository tests",
+        "Live Cloud SQL lease contention test requires live database execution"
+      ],
+      "remediation": "Execute live CS-IIME lease acquisition/contention test against durable PostgreSQL backend.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-04",
-      "domain": "governance",
-      "name": "Live Shell Governance reviewed approval & Cloud Build single-script execution",
+      "id": "GOV-04",
+      "domain": "GOVERNANCE",
+      "title": "Live Cloud Build execution of shell-script-governance.sh passing 18/18 baseline",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Repository enforcement verified; live Cloud Build controlled-execution run pending.",
-      "evidence": [],
-      "owner": "DevSecOps"
+      "owner": "DevSecOps",
+      "evidence": [
+        "Local shell-script-governance.sh verified structurally against reviewed-script-baseline.json",
+        "Live Cloud Build execution log for exact release commit required for GOV-04"
+      ],
+      "remediation": "Run Cloud Build verification trigger on release commit and attach signed Cloud Build log evidence.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-05",
-      "domain": "governance",
-      "name": "Human approval records captured for privileged production operations",
+      "id": "GOV-05",
+      "domain": "GOVERNANCE",
+      "title": "Live PIAM human approval & separation-of-duties verification for privileged operations",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Mandatory human approval records required before production commissioning.",
-      "evidence": [],
-      "owner": "Release Authority"
+      "owner": "Security Governance",
+      "evidence": [
+        "Separation-of-duties enforcement verified in unit tests",
+        "Live human approval audit trail requires PIAM production execution"
+      ],
+      "remediation": "Record and verify live two-person human approval workflow in PIAM.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-06",
-      "domain": "governance",
-      "name": "Live Cloud Build trigger approvalConfig.approvalRequired=true verification",
+      "id": "GOV-06",
+      "domain": "GOVERNANCE",
+      "title": "Live Cloud Build trigger protection & Developer Connect repository binding verified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Live Cloud Build trigger list & protection inspection pending GCP read access.",
-      "evidence": [],
-      "owner": "DevSecOps"
+      "owner": "DevSecOps",
+      "evidence": [
+        "Canonical Developer Connect trigger specs (curriculumserver-github / curriculumserver-repo) verified in repository",
+        "Live GCP Cloud Build trigger inspection requires authenticated GCP session"
+      ],
+      "remediation": "Inspect live Cloud Build triggers in europe-west1 and verify exact branch/config/SA bindings.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-07",
-      "domain": "governance",
-      "name": "Durable PostgreSQL CS-IIME execution ledger & tamper-evident hash chain live",
+      "id": "GOV-07",
+      "domain": "GOVERNANCE",
+      "title": "Live durable PostgreSQL execution ledger & immutable audit retention verified",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Durable PG ledger code verified; live Cloud SQL / Supabase persistence verification pending.",
-      "evidence": [],
-      "owner": "Platform Engineering"
+      "owner": "Security & Database Operations",
+      "evidence": [
+        "Durable PostgreSQL execution ledger adapter verified in repository",
+        "Live durable Cloud SQL ledger persistence & retention verification pending"
+      ],
+      "remediation": "Verify CS-IIME execution records persist to durable Cloud SQL ledger with append-only audit trail.",
+      "failureCategory": null
     },
     {
-      "gateId": "GOV-08",
-      "domain": "governance",
-      "name": "Independent post-execution verification & reversible rollback evidence captured",
+      "id": "GOV-08",
+      "domain": "GOVERNANCE",
+      "title": "Live independent post-execution verification & absence-verified rollback proven",
       "status": "BLOCKED_LIVE_AUTHORIZATION",
+      "evidenceClassification": "BLOCKED",
       "blocking": true,
-      "detail": "Disposable non-production resource create -> independent GET verify -> rollback drill pending live GCP authorization.",
-      "evidence": [],
-      "owner": "SRE & Platform Governance"
+      "owner": "Platform Security & DevSecOps",
+      "evidence": [
+        "6-point GCS verification and absence-verified rollback proven in unit/integration tests",
+        "Live GCP disposable acceptance execution requires authenticated Cloud Build run"
+      ],
+      "remediation": "Execute approved non-production Cloud Build disposable acceptance & rollback run and attach authenticated evidence.",
+      "failureCategory": null
     }
   ]
 }

@@ -256,16 +256,17 @@ export class CsIimeGovernedOrchestrationService {
 
   constructor(options: CsIimeGovernedOrchestrationServiceOptions = {}) {
     this.ledger = options.ledger ?? new InMemoryCsIimeLedgerStore();
+    this.cloudBuildSubmissionAdapter =
+      options.cloudBuildSubmissionAdapter ??
+      new GoogleCloudBuildSubmissionAdapter({ ledger: this.ledger });
     this.shellGovernance =
       options.shellGovernance ??
       new ShellScriptGovernanceService({
         workspaceRoot: options.workspaceRoot,
-        ledger: this.ledger
+        ledger: this.ledger,
+        dispatcher: this.cloudBuildSubmissionAdapter
       });
     this.piamAdapter = options.piamAdapter ?? new CsIimePiamGovernanceAdapter();
-    this.cloudBuildSubmissionAdapter =
-      options.cloudBuildSubmissionAdapter ??
-      new GoogleCloudBuildSubmissionAdapter({ ledger: this.ledger });
     this.adapterRegistry =
       options.adapterRegistry ??
       createDefaultGovernedAdapterRegistry({

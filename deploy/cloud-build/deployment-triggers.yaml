@@ -52,7 +52,9 @@ repositoryIntegration:
   approvedBranch: main
   connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
   connectionRegion: europe-west1
-  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-
+  developerConnectConnection: curriculumserver-github
+  developerConnectRepositoryLink: curriculumserver-repo
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo
 
 serviceIdentityPolicy:
   reusedDeployerIdentity: projects/curious-subject-477114-e4/serviceAccounts/curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com

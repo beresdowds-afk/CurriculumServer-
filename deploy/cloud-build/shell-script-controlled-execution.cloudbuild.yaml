@@ -275,7 +275,10 @@ steps:
             echo "Blocked mutating execution because _EXECUTE_LIVE != true." >&2
             RC=1
           else
-            bash "${_SCRIPT_PATH}" --apply
+            BUILD_ID="${BUILD_ID}" \
+            CSIIME_GOVERNED_META_FILE="/workspace/.governed-script-meta.json" \
+            CSIIME_GOVERNANCE_BASELINE_FILE="/workspace/${_BASELINE_PATH}" \
+              bash "${_SCRIPT_PATH}" --apply
             RC=$?
           fi
         fi

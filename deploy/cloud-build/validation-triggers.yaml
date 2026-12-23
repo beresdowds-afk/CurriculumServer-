@@ -51,11 +51,14 @@ repositoryIntegration:
   defaultBranch: main
   connectionMode: REUSE_EXISTING_GITHUB_CONNECTION
   connectionRegion: europe-west1
-  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/connection-bvijrxk/gitRepositoryLinks/beresdowds-afk-CurriculumServer-
+  developerConnectConnection: curriculumserver-github
+  developerConnectRepositoryLink: curriculumserver-repo
+  developerConnectGitRepositoryLink: projects/curious-subject-477114-e4/locations/europe-west1/connections/curriculumserver-github/gitRepositoryLinks/curriculumserver-repo
   notes: >-
-    Reuse the existing GitHub App / Developer Connect 2nd-gen repository link
-    for beresdowds-afk/CurriculumServer- in europe-west1 already verified active
-    in GCP. GitHub remains source-code repository & VCS only.
+    Reuse the approved Developer Connect connection (curriculumserver-github)
+    and repository link (curriculumserver-repo) for beresdowds-afk/CurriculumServer-
+    in europe-west1. Do not create a duplicate connection or repository link.
+    GitHub remains source-code repository & VCS only.
 
 serviceIdentityPolicy:
   reusedIdentityCandidate: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com

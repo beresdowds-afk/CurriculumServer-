@@ -216,7 +216,7 @@ abstract class BaseResourceBackedDomainAdapter implements GcpDomainExecutionAdap
       gcpService: this.gcpService,
       targetResource: this.identifyResource(ctx),
       exists: state.exists,
-      reachable: !state.unavailable,
+      reachable: !state.unavailable && state.lifecycleState !== 'ERROR',
       endpointCalled: state.endpointCalled,
       observedState: state.state ? stripSensitiveGcpFields(state.state) : null,
       findings: state.errorMessage ? [state.errorMessage] : [],
