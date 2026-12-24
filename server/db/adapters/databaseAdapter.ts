@@ -73,6 +73,13 @@ export interface DatabasePool {
     text: string,
     values?: unknown[]
   ): Promise<QueryResult<R>>;
+  connect(
+    callback: (
+      err: Error | undefined,
+      client: PoolClient | undefined,
+      done: PoolClient['release']
+    ) => void
+  ): void;
   connect(): Promise<DatabaseClient>;
   end(): Promise<void>;
   on(event: 'error', listener: (error: Error) => void): this;
@@ -851,23 +858,51 @@ export abstract class SharedPostgresAdapterBase implements DatabaseProviderAdapt
     this.config = config;
     this.profile = profile;
     const rawPool = new PoolType(config);
-    const originalConnect = rawPool.connect.bind(rawPool);
+    type PoolConnectCallback = (
+      err: Error | undefined,
+      client: PoolClient | undefined,
+      done: PoolClient['release']
+    ) => void;
 
-    // Instrument pool.connect() transparently to measure acquisition wait times, timeouts & failures.
-    rawPool.connect = (async () => {
+    type PoolConnect = {
+      (): Promise<PoolClient>;
+      (callback: PoolConnectCallback): void;
+    };
+
+    const originalConnect = rawPool.connect.bind(rawPool) as PoolConnect;
+
+    // Preserve both pg-pool connect overloads while measuring acquisition.
+    const instrumentedConnect = ((callback?: PoolConnectCallback) => {
       const start = Date.now();
-      try {
-        const client = await originalConnect();
-        this.recordAcquisitionWait(Date.now() - start);
-        return client;
-      } catch (err) {
-        this.recordAcquisitionWait(Date.now() - start);
+
+      const recordFailure = (err: unknown): void => {
         const kind = classifyDatabaseError(err);
         if (kind === 'timeout') this.connectionTimeouts += 1;
         else this.connectionFailures += 1;
-        throw err;
+      };
+
+      if (callback) {
+        return originalConnect((err, client, done) => {
+          this.recordAcquisitionWait(Date.now() - start);
+          if (err) recordFailure(err);
+          callback(err, client, done);
+        });
       }
+
+      return originalConnect().then(
+        client => {
+          this.recordAcquisitionWait(Date.now() - start);
+          return client;
+        },
+        err => {
+          this.recordAcquisitionWait(Date.now() - start);
+          recordFailure(err);
+          throw err;
+        }
+      );
     }) as typeof rawPool.connect;
+
+    rawPool.connect = instrumentedConnect;
 
     rawPool.on('error', error => {
       const kind = classifyDatabaseError(error);

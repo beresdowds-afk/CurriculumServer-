@@ -135,36 +135,7 @@ export function resolveCloudSqlPostgresConfig(
   return { config, profile, rawUrl: parsedUrl };
 }
 
-export class CloudSqlPostgresAdapter extends SharedPostgresAdapterBase {
-  public readonly provider = 'cloud_sql_postgres' as const;
-
-  constructor(
-    resolved: ResolvedAdapterConfig,
-    PoolType: PoolConstructor = Pool
-  ) {
-    if (resolved.profile.provider !== 'cloud_sql_postgres') {
-      throw configError(
-        'configuration_malformed',
-        'CloudSqlPostgresAdapter requires a cloud_sql_postgres provider profile.'
-      );
-    }
-    super(resolved.config, resolved.profile, PoolType);
-  }
-
-  static fromEnv(
-    env: NodeJS.ProcessEnv = process.env,
-    PoolType: PoolConstructor = Pool
-  ): CloudSqlPostgresAdapter {
-    const parsed = parseBasePostgresEnvironment(env);
-    const resolved = resolveCloudSqlPostgresConfig(parsed);
-    return new CloudSqlPostgresAdapter(resolved, PoolType);
-  }
-
-  validateConnectionBudget(input: DatabaseConnectionBudgetInput): DatabaseConnectionBudgetResult {
-    return validateConnectionBudget(input);
-  }
-
-  validateMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
+export function validateCloudSqlPostgresMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
     const migrationUrl = env.MIGRATION_DATABASE_URL?.trim();
     const runtimeUrl = env.DATABASE_URL?.trim();
 
@@ -207,5 +178,39 @@ export class CloudSqlPostgresAdapter extends SharedPostgresAdapterBase {
       profile: resolved.profile,
       environment: migrationEnv
     };
+
+}
+
+export class CloudSqlPostgresAdapter extends SharedPostgresAdapterBase {
+  public readonly provider = 'cloud_sql_postgres' as const;
+
+  constructor(
+    resolved: ResolvedAdapterConfig,
+    PoolType: PoolConstructor = Pool
+  ) {
+    if (resolved.profile.provider !== 'cloud_sql_postgres') {
+      throw configError(
+        'configuration_malformed',
+        'CloudSqlPostgresAdapter requires a cloud_sql_postgres provider profile.'
+      );
+    }
+    super(resolved.config, resolved.profile, PoolType);
+  }
+
+  static fromEnv(
+    env: NodeJS.ProcessEnv = process.env,
+    PoolType: PoolConstructor = Pool
+  ): CloudSqlPostgresAdapter {
+    const parsed = parseBasePostgresEnvironment(env);
+    const resolved = resolveCloudSqlPostgresConfig(parsed);
+    return new CloudSqlPostgresAdapter(resolved, PoolType);
+  }
+
+  validateConnectionBudget(input: DatabaseConnectionBudgetInput): DatabaseConnectionBudgetResult {
+    return validateConnectionBudget(input);
+  }
+
+  validateMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
+    return validateCloudSqlPostgresMigrationEnvironment(env);
   }
 }

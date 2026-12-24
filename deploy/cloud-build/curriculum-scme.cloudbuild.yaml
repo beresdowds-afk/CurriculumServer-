@@ -1,0 +1,163 @@
+serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
+
+steps:
+  # Start an isolated PostgreSQL 17 test database.
+  - name: gcr.io/cloud-builders/docker
+    id: start-scme-test-postgres
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        docker run -d \
+          --name scme-postgres \
+          --network cloudbuild \
+          --network-alias scme-postgres \
+          --network-alias postgres \
+          -e POSTGRES_USER=scme_ci_migrator \
+          -e POSTGRES_PASSWORD=scme_ci_migrator_password \
+          -e POSTGRES_DB=scme_ci_db \
+          postgres:17-alpine
+
+        POSTGRES_IP="$$(docker inspect \
+          -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+          scme-postgres)"
+
+        test -n "$$POSTGRES_IP"
+        printf '%s' "$$POSTGRES_IP" > /workspace/.scme-postgres-ip
+
+        READY=false
+        for attempt in $$(seq 1 60); do
+          if docker exec scme-postgres \
+            pg_isready -U scme_ci_migrator -d scme_ci_db; then
+            READY=true
+            break
+          fi
+          sleep 2
+        done
+
+        if [ "$$READY" != true ]; then
+          echo "PostgreSQL did not become ready."
+          exit 1
+        fi
+
+        docker exec scme-postgres psql -v ON_ERROR_STOP=1 \
+          -U scme_ci_migrator -d scme_ci_db \
+          -c "CREATE ROLE scme_ci_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'scme_ci_password';" \
+          -c "GRANT CONNECT ON DATABASE scme_ci_db TO scme_ci_user;"
+
+  # Install dependencies and run SCME static, security and unit checks.
+  - name: node:22-bookworm-slim
+    id: validate-scme
+    entrypoint: bash
+    env:
+      - NODE_ENV=test
+      - CONTROL_PLANE_SECRET=test-only-control-plane-context-key-32-chars
+    args:
+      - -ceu
+      - |
+        npm ci
+        npm run typecheck
+        npx eslint apps/scme server/scme
+        npm run test:migrations:static
+
+        npx tsx --test \
+          server/scme/*.test.ts \
+          server/releasePipelineGovernance.test.ts \
+          server/p3SecurityIntegrity.test.ts \
+          server/db/databaseAdapters.test.ts \
+          server/db/supabaseCompatibility.test.ts
+
+        rm -rf dist/scme dist/server.cjs dist/server-app dist/flow-app
+        npm run build:scme
+
+        test -f dist/scme/server.cjs
+        test -f dist/scme/server.cjs.map
+        test ! -e dist/server.cjs
+        test ! -e dist/server-app
+        test ! -e dist/flow-app
+
+        MANIFEST="deploy/cloud-run/curriculum-scme-service.yaml"
+
+        grep -Fq 'run.googleapis.com/ingress: internal' "$$MANIFEST"
+        grep -Fq 'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com' "$$MANIFEST"
+        grep -Fq 'supabase_postgres' "$$MANIFEST"
+        grep -Fq 'supavisor_transaction' "$$MANIFEST"
+        grep -Fq 'verify-full' "$$MANIFEST"
+        grep -Fq 'curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key' "$$MANIFEST"
+
+        ! grep -Fq 'cloudsql-instances' "$$MANIFEST"
+        ! grep -Fq 'MIGRATION_DATABASE_URL' "$$MANIFEST"
+        ! grep -Fq 'AUDIT_SIGNING_KMS_KEY_VERSION' "$$MANIFEST"
+
+        echo "SCME validation checks passed."
+
+  # Apply migrations using the privileged CI migration role.
+  - name: node:22-bookworm-slim
+    id: migrate-scme-postgres
+    entrypoint: bash
+    env:
+      - MIGRATION_PGSSLMODE=disable
+      - NODE_ENV=test
+      - DATABASE_PROVIDER=standard_postgres
+      - PGSSLMODE=disable
+      - CONTROL_PLANE_SECRET=test-only-control-plane-context-key-32-chars
+    args:
+      - -ceu
+      - |
+        export DATABASE_URL="postgres://scme_ci_user:scme_ci_password@postgres:5432/scme_ci_db"
+        export MIGRATION_DATABASE_URL="postgres://scme_ci_migrator:scme_ci_migrator_password@postgres:5432/scme_ci_db"
+        npm run db:migrate
+
+  # Grant the runtime test role the bounded access used by repository CI.
+  - name: gcr.io/cloud-builders/docker
+    id: grant-scme-postgres-test-role
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        docker exec scme-postgres psql -v ON_ERROR_STOP=1 -U scme_ci_migrator -d scme_ci_db \
+          -c "GRANT USAGE ON SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO scme_ci_user;" \
+          -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO scme_ci_user;" \
+          -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing TO scme_ci_user;" \
+          -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO scme_ci_user;" \
+          -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public, production, control_plane, curriculum_flow, central_curriculum, central_textbooks, school_finance, attendance, billing, cloud_billing GRANT USAGE, SELECT ON SEQUENCES TO scme_ci_user;" \
+          -c "REVOKE ALL ON control_plane.authorization_context_keys FROM PUBLIC;" \
+          -c "REVOKE ALL ON control_plane.authorization_context_keys FROM scme_ci_user;"
+
+  # Execute mandatory PostgreSQL acceptance tests using the restricted runtime role.
+  - name: node:22-bookworm-slim
+    id: test-scme-postgres
+    entrypoint: bash
+    env:
+      - MIGRATION_PGSSLMODE=disable
+      - NODE_ENV=test
+      - DATABASE_PROVIDER=standard_postgres
+      - PGSSLMODE=disable
+      - TEST_DATABASE_SSLMODE=disable
+      - DATABASE_TEST_DISPOSABLE=1
+      - POSTGRES_ACCEPTANCE=1
+      - CONTROL_PLANE_SECRET=test-only-control-plane-context-key-32-chars
+    args:
+      - -ceu
+      - |
+        export TEST_DATABASE_URL="postgres://scme_ci_user:scme_ci_password@postgres:5432/scme_ci_db"
+        export MIGRATION_DATABASE_URL="postgres://scme_ci_migrator:scme_ci_migrator_password@postgres:5432/scme_ci_db"
+        npm run test:postgres:acceptance
+  # Build the image locally inside the Cloud Build worker.
+  # There is deliberately no push, images: declaration or deployment step.
+  - name: gcr.io/cloud-builders/docker
+    id: build-scme-docker-image
+    args:
+      - build
+      - --build-arg
+      - BUILD_COMMIT_SHA=$COMMIT_SHA
+      - --tag
+      - curriculum-scme-validation:$BUILD_ID
+      - --file
+      - apps/scme/Dockerfile
+      - .
+
+timeout: 2400s
+
+options:
+  logging: CLOUD_LOGGING_ONLY

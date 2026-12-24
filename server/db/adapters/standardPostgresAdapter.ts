@@ -97,32 +97,7 @@ export function resolveStandardPostgresConfig(
   return { config, profile, rawUrl: parsedUrl };
 }
 
-export class StandardPostgresAdapter extends SharedPostgresAdapterBase {
-  public readonly provider = 'standard_postgres' as const;
-
-  constructor(
-    resolved: ResolvedAdapterConfig,
-    PoolType: PoolConstructor = Pool
-  ) {
-    if (resolved.profile.provider !== 'standard_postgres') {
-      throw configError(
-        'configuration_malformed',
-        'StandardPostgresAdapter requires a standard_postgres provider profile.'
-      );
-    }
-    super(resolved.config, resolved.profile, PoolType);
-  }
-
-  static fromEnv(
-    env: NodeJS.ProcessEnv = process.env,
-    PoolType: PoolConstructor = Pool
-  ): StandardPostgresAdapter {
-    const parsed = parseBasePostgresEnvironment(env);
-    const resolved = resolveStandardPostgresConfig(parsed);
-    return new StandardPostgresAdapter(resolved, PoolType);
-  }
-
-  validateMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
+export function validateStandardPostgresMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
     const migrationUrl = env.MIGRATION_DATABASE_URL?.trim();
     const runtimeUrl = env.DATABASE_URL?.trim();
 
@@ -164,5 +139,35 @@ export class StandardPostgresAdapter extends SharedPostgresAdapterBase {
       profile: resolved.profile,
       environment: migrationEnv
     };
+
+}
+
+export class StandardPostgresAdapter extends SharedPostgresAdapterBase {
+  public readonly provider = 'standard_postgres' as const;
+
+  constructor(
+    resolved: ResolvedAdapterConfig,
+    PoolType: PoolConstructor = Pool
+  ) {
+    if (resolved.profile.provider !== 'standard_postgres') {
+      throw configError(
+        'configuration_malformed',
+        'StandardPostgresAdapter requires a standard_postgres provider profile.'
+      );
+    }
+    super(resolved.config, resolved.profile, PoolType);
+  }
+
+  static fromEnv(
+    env: NodeJS.ProcessEnv = process.env,
+    PoolType: PoolConstructor = Pool
+  ): StandardPostgresAdapter {
+    const parsed = parseBasePostgresEnvironment(env);
+    const resolved = resolveStandardPostgresConfig(parsed);
+    return new StandardPostgresAdapter(resolved, PoolType);
+  }
+
+  validateMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
+    return validateStandardPostgresMigrationEnvironment(env);
   }
 }

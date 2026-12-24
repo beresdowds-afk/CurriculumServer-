@@ -240,6 +240,24 @@ export function buildSupabaseMigrationEnvironment(
   return migrationEnv;
 }
 
+export function validateSupabasePostgresMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
+    const migrationEnv = buildSupabaseMigrationEnvironment(env);
+    const parsed = parseBasePostgresEnvironment(migrationEnv);
+    const resolved = resolveSupabasePostgresConfig(parsed);
+    if (!resolved.profile.supportsAdvisoryLocks || resolved.profile.poolMode === 'supavisor_transaction') {
+      throw configError(
+        'configuration_malformed',
+        'Migrations require a direct or Supavisor session-pooled PostgreSQL connection (port 5432); Supavisor transaction pooling (port 6543) does not support session advisory locks.'
+      );
+    }
+    return {
+      config: resolved.config,
+      profile: resolved.profile,
+      environment: migrationEnv
+    };
+
+}
+
 export class SupabasePostgresAdapter extends SharedPostgresAdapterBase {
   public readonly provider = 'supabase_postgres' as const;
 
@@ -284,19 +302,6 @@ export class SupabasePostgresAdapter extends SharedPostgresAdapterBase {
   }
 
   validateMigrationEnvironment(env: NodeJS.ProcessEnv = process.env): MigrationValidationResult {
-    const migrationEnv = buildSupabaseMigrationEnvironment(env);
-    const parsed = parseBasePostgresEnvironment(migrationEnv);
-    const resolved = resolveSupabasePostgresConfig(parsed);
-    if (!resolved.profile.supportsAdvisoryLocks || resolved.profile.poolMode === 'supavisor_transaction') {
-      throw configError(
-        'configuration_malformed',
-        'Migrations require a direct or Supavisor session-pooled PostgreSQL connection (port 5432); Supavisor transaction pooling (port 6543) does not support session advisory locks.'
-      );
-    }
-    return {
-      config: resolved.config,
-      profile: resolved.profile,
-      environment: migrationEnv
-    };
+    return validateSupabasePostgresMigrationEnvironment(env);
   }
 }

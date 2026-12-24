@@ -41,7 +41,7 @@ BEGIN
 END $$;
 
 CREATE TABLE IF NOT EXISTS production.school_admission_sequences (
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   school_id UUID NOT NULL,
   academic_year TEXT NOT NULL,
   prefix TEXT NOT NULL DEFAULT 'ADM',
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS production.school_admission_sequences (
 
 CREATE TABLE IF NOT EXISTS production.student_import_batches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   school_id UUID NOT NULL,
   uploaded_by UUID NOT NULL,
   total_rows INTEGER NOT NULL DEFAULT 0 CHECK (total_rows >= 0),
@@ -104,7 +104,7 @@ END $$;
 
 CREATE TABLE IF NOT EXISTS production.lesson_plan_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   lesson_plan_id UUID NOT NULL,
   version_number INTEGER NOT NULL CHECK (version_number >= 1),
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS production.lesson_plan_versions (
 
 CREATE TABLE IF NOT EXISTS production.lesson_plan_review_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   lesson_plan_id UUID NOT NULL,
   version_number INTEGER NOT NULL CHECK (version_number >= 1),
@@ -159,7 +159,7 @@ CREATE POLICY lesson_plan_review_events_tenant_isolation ON production.lesson_pl
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS production.question_bank_generation_runs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   school_variation_seed TEXT NOT NULL,
   subject_reference_id TEXT NOT NULL,
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS production.question_bank_generation_runs (
 
 CREATE TABLE IF NOT EXISTS production.question_bank_import_batches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   imported_by_user_id UUID NOT NULL,
   total_items INTEGER NOT NULL DEFAULT 0 CHECK (total_items >= 0),
@@ -209,7 +209,7 @@ CREATE POLICY qb_import_batches_tenant_isolation ON production.question_bank_imp
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS production.academic_analytics_snapshots (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   academic_session TEXT NOT NULL,
   term TEXT NOT NULL,
@@ -223,7 +223,7 @@ CREATE TABLE IF NOT EXISTS production.academic_analytics_snapshots (
 
 CREATE TABLE IF NOT EXISTS production.academic_analytics_exports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES control_plane.tenants(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES production.tenants(id) ON DELETE CASCADE,
   application_instance_id UUID NOT NULL,
   export_format TEXT NOT NULL CHECK (export_format IN ('json', 'csv')),
   report_type TEXT NOT NULL,

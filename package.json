@@ -50,7 +50,10 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "lint:eslint": "eslint ."
+    "lint:eslint": "eslint .",
+    "build:cipa": "esbuild apps/curriculum-provisioning-agent/server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/cipa/server.cjs",
+    "start:cipa": "node dist/cipa/server.cjs",
+    "test:cipa": "tsx --test server/cipaProvisioningAgentServer.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.4.0",

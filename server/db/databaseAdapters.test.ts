@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { PoolConfig, QueryResult, QueryResultRow } from 'pg';
+import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from 'pg';
 import {
+  buildMigrationEnvironment,
   CloudSqlPostgresAdapter,
   createDatabaseProviderAdapter,
   DatabaseFailure,
@@ -95,6 +96,130 @@ function poolFactory(capture: { pool?: MockAdapterPool }): PoolConstructor {
     }
   } as PoolConstructor;
 }
+
+class CallbackQueryPool implements DatabasePool {
+  ended = false;
+  released = 0;
+  queries: Array<{ text: string; values?: unknown[] }> = [];
+
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[]
+  ): Promise<QueryResult<R>> {
+    return new Promise((resolve, reject) => {
+      this.connect((err, client, done) => {
+        if (err || !client) {
+          reject(err ?? new Error('Callback connection returned no client.'));
+          return;
+        }
+
+        void client.query<R>(text, values).then(resolve, reject).finally(() => done());
+      });
+    });
+  }
+
+  connect(): Promise<DatabaseClient>;
+  connect(
+    callback: (
+      err: Error | undefined,
+      client: PoolClient | undefined,
+      done: PoolClient['release']
+    ) => void
+  ): void;
+  connect(
+    callback?: (
+      err: Error | undefined,
+      client: PoolClient | undefined,
+      done: PoolClient['release']
+    ) => void
+  ): Promise<DatabaseClient> | void {
+    const client: DatabaseClient = {
+      query: async <R extends QueryResultRow>(
+        text: string,
+        values?: unknown[]
+      ): Promise<QueryResult<R>> => {
+        this.queries.push({ text, values });
+        return fakeResult<R>();
+      },
+      release: () => {
+        this.released += 1;
+      }
+    };
+
+    if (callback) {
+      callback(undefined, client as PoolClient, () => {
+        this.released += 1;
+      });
+      return;
+    }
+
+    return Promise.resolve(client);
+  }
+
+  async end(): Promise<void> {
+    this.ended = true;
+  }
+
+  on(): this {
+    return this;
+  }
+}
+
+test('shared pool preserves callback and Promise connect overloads', async () => {
+  const capture: { pool?: CallbackQueryPool } = {};
+
+  const factory: PoolConstructor = class extends CallbackQueryPool {
+    constructor(_config: PoolConfig) {
+      super();
+      capture.pool = this;
+    }
+  };
+
+  const runtime = new PostgresRuntime(
+    {
+      NODE_ENV: 'development',
+      DATABASE_PROVIDER: 'standard_postgres',
+      DATABASE_URL:
+        'postgresql://curriculum_runtime:local-test@127.0.0.1:5432/curriculum_test?sslmode=disable'
+    },
+    factory
+  );
+
+  assert.equal(runtime.configured, true);
+
+  const result = await runtime.query('SELECT 1');
+  assert.equal(result.rowCount, 0);
+  assert.equal(capture.pool!.queries.length, 1);
+  assert.equal(capture.pool!.released, 1);
+
+  let callbackCount = 0;
+
+  await new Promise<void>((resolve, reject) => {
+    runtime.getPool().connect((err, client, done) => {
+      callbackCount += 1;
+
+      if (err || !client) {
+        reject(err ?? new Error('Callback connection returned no client.'));
+        return;
+      }
+
+      done();
+      resolve();
+    });
+  });
+
+  assert.equal(callbackCount, 1);
+  assert.equal(capture.pool!.released, 2);
+
+  const client = await runtime.getPool().connect();
+  client.release();
+
+  assert.equal(capture.pool!.released, 3);
+  assert.ok(runtime.getPoolMetrics().sampleCount >= 3);
+
+  await runtime.close();
+  assert.equal(capture.pool!.ended, true);
+});
 
 // ---------------------------------------------------------------------------
 // 1. Provider Selection Tests
@@ -623,6 +748,74 @@ test('CloudSqlPostgresAdapter supports Unix sockets (PGHOST, URL ?host=, CLOUD_S
 });
 
 // ---------------------------------------------------------------------------
+
+test('shared migration entry point validates the selected provider without mixing provider rules', () => {
+  const standardEnv: NodeJS.ProcessEnv = {
+    NODE_ENV: 'development',
+    DATABASE_PROVIDER: 'standard_postgres',
+    DATABASE_URL: 'postgresql://curriculum_runtime:RuntimePass!2026@127.0.0.1:5432/curriculum_dev?sslmode=disable',
+    MIGRATION_DATABASE_URL: 'postgresql://curriculum_migrator:MigratorPass!2026@127.0.0.1:5432/curriculum_dev?sslmode=disable',
+    PGHOST: 'legacy-host',
+    PGPORT: '5433',
+    PGDATABASE: 'legacy_db',
+    PGUSER: 'legacy_user',
+    PGPASSWORD: 'legacy_password'
+  };
+
+  const standardMigrationEnv = buildMigrationEnvironment(standardEnv);
+  assert.equal(standardMigrationEnv.DATABASE_URL, standardEnv.MIGRATION_DATABASE_URL);
+  assert.equal(standardMigrationEnv.DATABASE_POOL_MODE, 'direct');
+  for (const name of ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD']) {
+    assert.equal(standardMigrationEnv[name], undefined);
+  }
+  const standardConfig = readMigrationPostgresConfig(standardEnv);
+  assert.equal(standardConfig.profile.provider, 'standard_postgres');
+  assert.equal(standardConfig.profile.poolMode, 'direct');
+
+  assert.throws(
+    () => buildMigrationEnvironment({
+      ...standardEnv,
+      MIGRATION_DATABASE_URL: standardEnv.DATABASE_URL
+    }),
+    /separate privileged migration credentials/
+  );
+
+  const cloudSqlEnv: NodeJS.ProcessEnv = {
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'cloud_sql_postgres',
+    DATABASE_URL: 'postgresql://curriculum_runtime:RuntimePass!2026@10.42.0.12:5432/school_prod?sslmode=verify-full',
+    MIGRATION_DATABASE_URL: 'postgresql://curriculum_migrator:MigratorPass!2026@10.42.0.12:5432/school_prod?sslmode=verify-full',
+    PGHOST: 'legacy-host'
+  };
+  const cloudSqlMigrationEnv = buildMigrationEnvironment(cloudSqlEnv);
+  assert.equal(cloudSqlMigrationEnv.DATABASE_PROVIDER, 'cloud_sql_postgres');
+  assert.equal(cloudSqlMigrationEnv.DATABASE_URL, cloudSqlEnv.MIGRATION_DATABASE_URL);
+  assert.equal(cloudSqlMigrationEnv.PGHOST, undefined);
+  const cloudSqlConfig = readMigrationPostgresConfig(cloudSqlEnv);
+  assert.equal(cloudSqlConfig.profile.provider, 'cloud_sql_postgres');
+  assert.equal(cloudSqlConfig.profile.poolMode, 'direct');
+
+  const supabaseEnv: NodeJS.ProcessEnv = {
+    NODE_ENV: 'production',
+    DATABASE_PROVIDER: 'supabase_postgres',
+    DATABASE_URL: 'postgresql://runtime:RuntimePass!2026@aws-0-eu-west-1.pooler.supabase.com:6543/postgres',
+    MIGRATION_DATABASE_URL: 'postgresql://migrator:MigratorPass!2026@db.example.supabase.co:5432/postgres'
+  };
+  const supabaseMigrationEnv = buildMigrationEnvironment(supabaseEnv);
+  assert.equal(supabaseMigrationEnv.DATABASE_URL, supabaseEnv.MIGRATION_DATABASE_URL);
+  const supabaseConfig = readMigrationPostgresConfig(supabaseEnv);
+  assert.equal(supabaseConfig.profile.provider, 'supabase_postgres');
+  assert.equal(supabaseConfig.profile.supportsAdvisoryLocks, true);
+
+  assert.throws(
+    () => buildMigrationEnvironment({
+      ...supabaseEnv,
+      MIGRATION_DATABASE_URL: 'postgresql://migrator:MigratorPass!2026@aws-0-eu-west-1.pooler.supabase.com:6543/postgres'
+    }),
+    /transaction pooling|advisory locks/
+  );
+});
+
 // 4. Cross-Provider Compatibility Tests
 // ---------------------------------------------------------------------------
 

@@ -1,0 +1,52 @@
+# Curriculum Infrastructure Provisioning Agent
+# Dedicated non-deploying validation pipeline.
+# No Artifact Registry push, Cloud Run deployment or infrastructure mutation.
+
+serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
+
+steps:
+  - name: node:22-bookworm-slim
+    id: validate-cipa
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        npm ci
+
+        npm run test:cipa
+
+        npx tsc \
+          --noEmit \
+          --target ES2022 \
+          --module ESNext \
+          --lib ES2022,DOM \
+          --skipLibCheck \
+          --strictNullChecks \
+          --moduleResolution bundler \
+          --isolatedModules \
+          --moduleDetection force \
+          --types node \
+          apps/curriculum-provisioning-agent/server.ts \
+          server/cipaProvisioningAgentServer.test.ts
+
+        npm run build:cipa
+
+        test -s dist/cipa/server.cjs
+        test -s dist/cipa/server.cjs.map
+
+        echo "CIPA application validation passed."
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-cipa-docker-image
+    args:
+      - build
+      - --tag
+      - curriculum-provisioning-agent-validation:$BUILD_ID
+      - --file
+      - apps/curriculum-provisioning-agent/Dockerfile
+      - .
+
+timeout: 1800s
+
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -121,6 +121,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS production_user_external_identities_user_uq
   ON production.user_external_identities (tenant_id, application_instance_id, user_id, provider)
   WHERE link_status = 'active';
 
+-- Ensure the composite key required by the refresh-token foreign key exists.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'production.user_sessions'::regclass
+      AND conname = 'production_user_sessions_tenant_id_id_key'
+      AND contype = 'u'
+  ) THEN
+    ALTER TABLE production.user_sessions
+      ADD CONSTRAINT production_user_sessions_tenant_id_id_key
+      UNIQUE (tenant_id, id);
+  END IF;
+END $$;
+
 -- -----------------------------------------------------------------------------
 -- 3. Session Refresh Tokens (Rotation & Reuse Detection)
 -- -----------------------------------------------------------------------------

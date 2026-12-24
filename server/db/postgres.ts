@@ -4,7 +4,9 @@ import type { QueryResult, QueryResultRow } from 'pg';
 import type { VerifiedTenantPrincipal } from './tenantContext';
 import type { PlatformReadiness } from './readiness';
 import {
-  buildSupabaseMigrationEnvironment,
+  validateSupabasePostgresMigrationEnvironment,
+  validateCloudSqlPostgresMigrationEnvironment,
+  validateStandardPostgresMigrationEnvironment,
   classifyDatabaseError,
   configError,
   createDatabaseProviderAdapter,
@@ -103,36 +105,43 @@ export function resolveDatabaseProviderProfile(
  * credential separation and rejecting Supavisor transaction pooling (:6543)
  * because the migration runner requires session-level pg_advisory_lock.
  */
+function validateProviderMigrationEnvironment(
+  env: NodeJS.ProcessEnv = process.env
+): MigrationValidationResult {
+  const providerDiscoveryEnv: NodeJS.ProcessEnv = { ...env };
+  if (env.MIGRATION_DATABASE_URL?.trim()) {
+    providerDiscoveryEnv.DATABASE_URL = env.MIGRATION_DATABASE_URL.trim();
+  }
+
+  for (const name of ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD']) {
+    delete providerDiscoveryEnv[name];
+  }
+
+  const provider = resolveActiveDatabaseProvider(
+    parseBasePostgresEnvironment(providerDiscoveryEnv)
+  );
+
+  switch (provider) {
+    case 'supabase_postgres':
+      return validateSupabasePostgresMigrationEnvironment(env);
+    case 'cloud_sql_postgres':
+      return validateCloudSqlPostgresMigrationEnvironment(env);
+    case 'standard_postgres':
+      return validateStandardPostgresMigrationEnvironment(env);
+  }
+}
+
 export function buildMigrationEnvironment(
   env: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  return buildSupabaseMigrationEnvironment(env);
+  return validateProviderMigrationEnvironment(env).environment;
 }
 
 export function readMigrationPostgresConfig(
   env: NodeJS.ProcessEnv = process.env
 ): { config: PostgreSqlConfig; profile: DatabaseProviderProfile } {
-  const migrationEnv = buildMigrationEnvironment(env);
-  const parsed = parseBasePostgresEnvironment(migrationEnv);
-  const provider = resolveActiveDatabaseProvider(parsed);
-  const resolved = resolveAdapterConnection(migrationEnv);
-
-  if (
-    provider === 'supabase_postgres' &&
-    (!resolved.profile.supportsAdvisoryLocks || resolved.profile.poolMode === 'supavisor_transaction')
-  ) {
-    throw configError(
-      'configuration_malformed',
-      'Migrations require a direct or Supavisor session-pooled PostgreSQL connection (port 5432); Supavisor transaction pooling (port 6543) does not support session advisory locks.'
-    );
-  }
-  if (!resolved.profile.supportsAdvisoryLocks || resolved.profile.poolMode === 'supavisor_transaction') {
-    throw configError(
-      'configuration_malformed',
-      'Migrations require a direct or session-pooled PostgreSQL connection supporting session advisory locks.'
-    );
-  }
-  return { config: resolved.config, profile: resolved.profile };
+  const { config, profile } = validateProviderMigrationEnvironment(env);
+  return { config, profile };
 }
 
 export class PostgresRuntime {
