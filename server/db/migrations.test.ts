@@ -857,20 +857,43 @@ test('concurrent two-runner ambiguous COMMIT recovery reloads complete history u
   assert.equal(pool.activeConnections, 0);
 });
 
-test('local SQL invariants: frozen 051/052 checksums preserved, 092 exact 51-table logistics allowlist & context_kind enforcement, and forward 093 reconciliation', async () => {
+test('local SQL invariants: PG17-validated 051/052 checksums preserved, 092 exact 51-table logistics allowlist & context_kind enforcement, and forward 093 reconciliation', async () => {
   const discovered = await discoverMigrations(path.join(process.cwd(), 'src/db/migrations'));
   const byVersion = new Map(discovered.map(m => [m.version, m]));
 
-  // Frozen 051 and 052 bytes match GitHub main baseline 428b5854ac8904f6365646c4f1f2127c0ddf4789
+  // Preserved PG17-validated 051 and 052 bytes (synced from infra/scme-cloud-build-validation;
+  // supersedes earlier main 428b585 hashes 935cf9fb... / ad478ff1... which referenced nonexistent
+  // control_plane.tenants(id) [SQLSTATE 42P01] and lacked UNIQUE(tenant_id, id) on user_sessions
+  // [SQLSTATE 42830]). Live persistent-DB applied status remains UNVERIFIED until operators audit
+  // control_plane.schema_migrations; forward-only migration 093 stays idempotent for both paths.
+  const m051 = byVersion.get(51);
+  const m052 = byVersion.get(52);
+  assert.ok(m051 && m052, 'Migrations 051 and 052 must exist');
   assert.equal(
-    byVersion.get(51)?.checksum,
-    '935cf9fbf1259ece176b32b84d4afcb7dd279ded7fb6f7112a5e69a346ec2e79',
-    'Migration 051 must remain byte-for-byte frozen until persistent-env history audit'
+    m051.checksum,
+    '23787751f7773f07d39123c9054b8201c44cf1a85e2d9f326b14eb0f833250ee',
+    'Migration 051 PG17-validated checksum must remain immutable'
   );
   assert.equal(
-    byVersion.get(52)?.checksum,
-    'ad478ff1a23cc93dee46f4d9795afe65fd02921cdb6d3d3567d1754f21fbf8e4',
-    'Migration 052 must remain byte-for-byte frozen until persistent-env history audit'
+    m052.checksum,
+    '2cee29d61df73230082ab589f9a2b45f7e813372c222d68bbbd1377c28c47936',
+    'Migration 052 PG17-validated checksum must remain immutable'
+  );
+  assert.doesNotMatch(
+    m051.sql,
+    /REFERENCES\s+control_plane\.tenants\s*\(\s*id\s*\)/i,
+    'Migration 051 must not reference nonexistent control_plane.tenants(id)'
+  );
+  assert.equal(
+    (m051.sql.match(/REFERENCES\s+production\.tenants\s*\(\s*id\s*\)/gi) ?? []).length,
+    8,
+    'Migration 051 must enforce canonical production.tenants(id) FK on all 8 tables'
+  );
+  const uniquePos052 = m052.sql.indexOf('production_user_sessions_tenant_id_id_key');
+  const refreshTablePos052 = m052.sql.indexOf('CREATE TABLE IF NOT EXISTS production.session_refresh_tokens');
+  assert.ok(
+    uniquePos052 > 0 && refreshTablePos052 > uniquePos052,
+    'Migration 052 must create UNIQUE(tenant_id, id) on production.user_sessions before session_refresh_tokens composite FK'
   );
 
   // Extract the exact 51 logistics tables directly from 011, 013, 026, 028, 038

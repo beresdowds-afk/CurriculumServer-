@@ -54,6 +54,8 @@ substitutions:
   _CI_FORBIDDEN_RUNTIME_SA: curriculum-ci-deployer@curious-subject-477114-e4.iam.gserviceaccount.com
   _DEPLOY_TARGET: UNSET
   _COORDINATED_BOTH_APPROVAL: REQUIRED_FOR_BOTH
+  _SCME_COMMISSIONING_APPROVED: 'false'
+  _SCME_COMMISSIONING_APPROVAL_REF: UNSET
   _IMAGE_TAG_OVERRIDE: ''
 
 options:
@@ -169,6 +171,9 @@ steps:
             server/wp6DurablePersistence.test.ts
         elif [ "${_DEPLOY_TARGET}" = "curriculum-scme" ]; then
           npm run test:migrations:static
+          SCME_COMMISSIONING_APPROVED="${_SCME_COMMISSIONING_APPROVED}" \
+          SCME_COMMISSIONING_APPROVAL_REF="${_SCME_COMMISSIONING_APPROVAL_REF}" \
+            npx tsx server/scme/scmeCommissioningGate.ts
           CONTROL_PLANE_SECRET=cloud-build-validation-only-secret-32chars NODE_ENV=test npx tsx --test \
             server/scme/*.test.ts \
             server/releasePipelineGovernance.test.ts \

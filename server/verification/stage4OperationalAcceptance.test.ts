@@ -511,15 +511,15 @@ test('Stage 4.2: Discovery & Planning covers all 7 mandatory planning cases with
 // PHASE 4.3 — PIAM & SHELL SCRIPT GOVERNANCE ACCEPTANCE (18 SCRIPTS + NEGATIVE TESTS)
 // =============================================================================
 
-test('Stage 4.3: Shell Script Governance verifies all 18 repo scripts, enforces SHA-256 & approvals, and preserves PIAM independence', async () => {
+test('Stage 4.3: Shell Script Governance verifies all 24 repo scripts, enforces SHA-256 & approvals, and preserves PIAM independence', async () => {
   const ledger = new InMemoryCsIimeLedgerStore();
   const shellGov = new ShellScriptGovernanceService({ workspaceRoot: REPO_ROOT, ledger });
 
-  // 1. Complete 18-script static inventory & SHA-256 baseline match
+  // 1. Complete 24-script static inventory & SHA-256 baseline match
   const inventory = shellGov.inspectInventory();
   assert.equal(inventory.isExecutionAllowList, false);
-  assert.equal(inventory.totalScripts, 18);
-  assert.equal(inventory.classifiedScripts, 18);
+  assert.equal(inventory.totalScripts, 24);
+  assert.equal(inventory.classifiedScripts, 24);
   assert.deepEqual(inventory.unclassifiedScripts, []);
   assert.deepEqual(inventory.driftedScripts, []);
   assert.deepEqual(inventory.missingBaselineScripts, []);

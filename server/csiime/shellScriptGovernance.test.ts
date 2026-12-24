@@ -88,7 +88,7 @@ async function startTestServer(app: express.Express): Promise<{ baseUrl: string;
 // =============================================================================
 // Test 1 & 2: Inventory of all existing scripts + accurate classification/risk
 // =============================================================================
-test('Test 1 & 2: Governance script inventories all 18 repository .sh scripts with accurate classification, risk, and assessment-only metadata', () => {
+test('Test 1 & 2: Governance script inventories all 24 repository .sh scripts with accurate classification, risk, and assessment-only metadata', () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-shell-gov-audit-'));
   try {
     execFileSync('bash', ['-n', GOVERNANCE_SCRIPT], { stdio: 'pipe' });
@@ -99,7 +99,7 @@ test('Test 1 & 2: Governance script inventories all 18 repository .sh scripts wi
       { encoding: 'utf8' }
     );
     const discovered = listOutput.trim().split('\n').filter(Boolean);
-    assert.equal(discovered.length, 18, `Expected 18 repository .sh scripts, found ${discovered.length}`);
+    assert.equal(discovered.length, 24, `Expected 24 repository .sh scripts, found ${discovered.length}`);
 
     execFileSync(
       'bash',
@@ -131,20 +131,37 @@ test('Test 1 & 2: Governance script inventories all 18 repository .sh scripts wi
     assert.equal(jsonRegistry.executionAuthority, 'CS-IIME');
     assert.equal(jsonRegistry.readinessAuthority, 'CFIPRE');
     assert.equal(jsonRegistry.executionControlPlane, 'GOOGLE_CLOUD_BUILD');
-    assert.equal(jsonRegistry.summary.totalScripts, 18);
-    assert.equal(jsonRegistry.summary.classifiedScripts, 18);
+    assert.equal(jsonRegistry.summary.totalScripts, 24);
+    assert.equal(jsonRegistry.summary.classifiedScripts, 24);
     assert.equal(jsonRegistry.summary.unclassifiedBlocked, 0);
     assert.equal(jsonRegistry.summary.driftedOrChanged, 0);
-    assert.equal(jsonRegistry.summary.readOnlyAuditEligible, 5);
+    assert.equal(jsonRegistry.summary.readOnlyAuditEligible, 8);
     assert.equal(jsonRegistry.summary.unresolvedConflicts, 2);
 
     const byPath = new Map(jsonRegistry.scripts.map((s) => [s.path, s]));
 
-    // Verify source-audited classification accuracy
+    // Verify source-audited classification accuracy (18 core + 6 .scme-validation scripts)
     assert.equal(byPath.get('scripts/verify-cloud-run-jobs.sh')?.risk, 'LOW');
     assert.equal(byPath.get('scripts/verify-csiime-governed-readiness.sh')?.risk, 'LOW');
     assert.equal(byPath.get('scripts/verify-gcp-domain-separation.sh')?.risk, 'LOW');
     assert.equal(byPath.get('scripts/textbook-db/textbook-db-verify.sh')?.risk, 'LOW');
+    for (const checkedPath of [
+      '.scme-validation/step-1.checked.sh',
+      '.scme-validation/step-2.checked.sh',
+      '.scme-validation/step-3.checked.sh'
+    ]) {
+      assert.equal(byPath.get(checkedPath)?.risk, 'LOW');
+      assert.equal(byPath.get(checkedPath)?.autoExecPolicy, 'CLOUD_BUILD_READ_ONLY_AUDIT');
+    }
+    for (const stepPath of [
+      '.scme-validation/step-1.sh',
+      '.scme-validation/step-2.sh',
+      '.scme-validation/step-3.sh'
+    ]) {
+      assert.equal(byPath.get(stepPath)?.category, 'CI_SCME_VALIDATION');
+      assert.equal(byPath.get(stepPath)?.allowedEnv, 'MANUAL_REVIEW_ONLY');
+      assert.equal(byPath.get(stepPath)?.autoExecPolicy, 'CI_EPHEMERAL_VALIDATION_ONLY');
+    }
     assert.equal(byPath.get('scripts/provision-tenant-db.sh')?.risk, 'HIGH');
     assert.equal(
       byPath.get('scripts/provision-tenant-db.sh')?.autoExecPolicy,
@@ -632,7 +649,7 @@ test('Test 9: CS-IIME governance API enforces platform-admin auth, inspects inve
       inventory: { totalScripts: number; unclassifiedScripts: string[]; isExecutionAllowList: boolean };
     };
     assert.equal(invBody.success, true);
-    assert.equal(invBody.inventory.totalScripts, 18);
+    assert.equal(invBody.inventory.totalScripts, 24);
     assert.equal(invBody.inventory.unclassifiedScripts.length, 0);
     assert.equal(invBody.inventory.isExecutionAllowList, false);
 

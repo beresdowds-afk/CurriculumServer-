@@ -211,6 +211,24 @@ policy_for() {
     scripts/verify-gcp-domain-separation.sh)
       echo "READ_ONLY_VERIFICATION|LOW|CLOUD_BUILD_READ_ONLY_AUDIT|NO|CI_STAGING_PROD|cloudbuild-verification-sa|NONE|READ_ONLY|COMPLIANT|NONE|Confirmed strictly read-only Cloud Run/domain-mapping/Cloud Build trigger inspection and HTTPS GET probes.|Verifies domain & Cloud Run service separation."
       ;;
+    .scme-validation/step-1.sh)
+      echo "CI_SCME_VALIDATION|MEDIUM|CI_EPHEMERAL_VALIDATION_ONLY|YES_FOR_NON_CI_BLOCKED|MANUAL_REVIEW_ONLY|scme-build-validator|EPHEMERAL_CI_POSTGRES17_ONLY|EPHEMERAL_CI_ONLY|COMPLIANT_WITH_SAFEGUARDS|NONE|Fail-closed ephemeral CI PostgreSQL 17 test container setup; requires SCME_VALIDATION_EPHEMERAL_CI=1, blocks NODE_ENV=production/SCME_ENVIRONMENT=PRODUCTION/K_SERVICE, enforces NOBYPASSRLS CI role, umask 077, mktemp + EXIT cleanup trap, and zero production mutation commands.|Isolated CI validation step 1 for ephemeral SCME PostgreSQL 17 testing; strictly blocked from staging and production execution."
+      ;;
+    .scme-validation/step-1.checked.sh)
+      echo "READ_ONLY_VERIFICATION|LOW|CLOUD_BUILD_READ_ONLY_AUDIT|NO|CI_STAGING_PROD|cloudbuild-verification-sa|NONE|READ_ONLY|COMPLIANT|NONE|Confirmed strictly read-only validator for .scme-validation/step-1.sh (syntax, strict mode, fail-closed CI guard, NOBYPASSRLS role, zero Cloud Build double-dollar syntax, zero production mutation commands); executes zero Docker or DB mutations.|Read-only static verification gate for SCME validation step 1."
+      ;;
+    .scme-validation/step-2.sh)
+      echo "CI_SCME_VALIDATION|MEDIUM|CI_EPHEMERAL_VALIDATION_ONLY|YES_FOR_NON_CI_BLOCKED|MANUAL_REVIEW_ONLY|scme-build-validator|NONE|READ_ONLY|COMPLIANT_WITH_SAFEGUARDS|NONE|Fail-closed non-deploying SCME static/unit/build/manifest validation script; blocks NODE_ENV=production/SCME_ENVIRONMENT=PRODUCTION/K_SERVICE, verifies dedicated Cloud SQL PG17 SCME manifest invariants, and contains zero Docker push or Cloud Run deploy commands.|Isolated CI validation step 2 for SCME static, security, build, and manifest checks; strictly blocked from production execution."
+      ;;
+    .scme-validation/step-2.checked.sh)
+      echo "READ_ONLY_VERIFICATION|LOW|CLOUD_BUILD_READ_ONLY_AUDIT|NO|CI_STAGING_PROD|cloudbuild-verification-sa|NONE|READ_ONLY|COMPLIANT|NONE|Confirmed strictly read-only validator for .scme-validation/step-2.sh and deploy/cloud-run/curriculum-scme-service.yaml (syntax, strict mode, authoritative Cloud SQL PG17 manifest invariants, zero production mutation commands); executes zero installs or builds.|Read-only static verification gate for SCME validation step 2."
+      ;;
+    .scme-validation/step-3.sh)
+      echo "CI_SCME_VALIDATION|MEDIUM|CI_EPHEMERAL_VALIDATION_ONLY|YES_FOR_NON_CI_BLOCKED|MANUAL_REVIEW_ONLY|scme-build-validator|EPHEMERAL_CI_POSTGRES17_ONLY|EPHEMERAL_CI_ONLY|COMPLIANT_WITH_SAFEGUARDS|NONE|Fail-closed ephemeral CI PG17 migration and SCME test runner; requires SCME_VALIDATION_EPHEMERAL_CI=1, blocks NODE_ENV=production/SCME_ENVIRONMENT=PRODUCTION/K_SERVICE, enforces RFC1918/loopback-only IPv4 host validation, distinct MIGRATION_DATABASE_URL != DATABASE_URL, set +x secret safety, and zero production mutation commands.|Isolated CI validation step 3 for ephemeral SCME PG17 migrations and tests; strictly blocked from staging and production execution."
+      ;;
+    .scme-validation/step-3.checked.sh)
+      echo "READ_ONLY_VERIFICATION|LOW|CLOUD_BUILD_READ_ONLY_AUDIT|NO|CI_STAGING_PROD|cloudbuild-verification-sa|NONE|READ_ONLY|COMPLIANT|NONE|Confirmed strictly read-only validator for .scme-validation/step-3.sh (syntax, strict mode, fail-closed CI guard, private/loopback IPv4 DB restriction, distinct migration/runtime credentials, zero secret printing, zero production mutation commands); never connects to any database.|Read-only static verification gate for SCME validation step 3."
+      ;;
     *)
       echo "UNCLASSIFIED|CRITICAL|BLOCKED_UNCLASSIFIED|YES_REVIEW_REQUIRED|NONE|NONE|UNKNOWN|UNKNOWN|BLOCKED_UNCLASSIFIED|UNCLASSIFIED_SCRIPT|BLOCKED — UNCLASSIFIED. Script is absent from explicit governance policy and cannot be executed until reviewed, classified, hash-pinned, and approved.|New, renamed, or unknown shell script detected."
       ;;

@@ -3,6 +3,8 @@
 
 FROM node:22-alpine AS builder
 
+ARG BUILD_COMMIT_SHA=unknown
+
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -16,10 +18,13 @@ RUN npm run build:cipa \
 
 FROM node:22-alpine AS runner
 
+ARG BUILD_COMMIT_SHA=unknown
+
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV BUILD_COMMIT_SHA=${BUILD_COMMIT_SHA}
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev \

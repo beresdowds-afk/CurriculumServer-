@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { PLATFORM_PERMISSIONS, SCME_PLATFORM_PERMISSIONS } from '../authorization/permissions';
@@ -1255,4 +1256,31 @@ test('Standalone school-instance DB separation guard blocks collision with curri
       secretManagerReference: 'projects/curious-subject-477114-e4/secrets/tenant-greenfield-db-url'
     })
   );
+});
+
+test('SCME commissioning gate CLI fails closed with exit code 1 under default and forged override environment flags', () => {
+  const gateScript = path.resolve(process.cwd(), 'server/scme/scmeCommissioningGate.ts');
+  const tsxBin = path.resolve(process.cwd(), 'node_modules/.bin/tsx');
+
+  for (const extraEnv of [
+    { SCME_COMMISSIONING_APPROVED: 'false', _EXECUTE_DEPLOY: 'false' },
+    { SCME_COMMISSIONING_APPROVED: 'true', _EXECUTE_DEPLOY: 'true', SCME_COMMISSIONING_APPROVAL_REF: 'CAB-FORGED-001' }
+  ]) {
+    let failedWithNonZero = false;
+    let stderrOutput = '';
+    try {
+      execFileSync(tsxBin, [gateScript], {
+        cwd: process.cwd(),
+        env: { ...process.env, ...extraEnv },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8'
+      });
+    } catch (err) {
+      const e = err as { status?: number; stderr?: string };
+      failedWithNonZero = e.status === 1;
+      stderrOutput = String(e.stderr ?? '');
+    }
+    assert.equal(failedWithNonZero, true, `CLI gate must exit 1 for env ${JSON.stringify(extraEnv)}`);
+    assert.match(stderrOutput, /NOT_COMMISSIONED_BLOCKED/);
+  }
 });

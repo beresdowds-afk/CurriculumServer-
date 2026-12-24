@@ -1,3 +1,8 @@
+# Curriculum SCME — Dedicated Non-Deploying Validation Pipeline
+# Runs under read-only `scme-build-validator` with ZERO Artifact Registry push
+# and ZERO Cloud Run deployment. Canonical production deployment authority
+# remains `deploy/cloud-build/deploy-curriculum-scme.cloudbuild.yaml`
+# (`curriculum-scme-deploy` under `curriculum-ci-deployer`).
 serviceAccount: projects/curious-subject-477114-e4/serviceAccounts/scme-build-validator@curious-subject-477114-e4.iam.gserviceaccount.com
 
 steps:
@@ -80,12 +85,17 @@ steps:
 
         grep -Fq 'run.googleapis.com/ingress: internal' "$$MANIFEST"
         grep -Fq 'scme-runtime@curious-subject-477114-e4.iam.gserviceaccount.com' "$$MANIFEST"
-        grep -Fq 'supabase_postgres' "$$MANIFEST"
-        grep -Fq 'supavisor_transaction' "$$MANIFEST"
+        grep -Fq 'cloud_sql_postgres' "$$MANIFEST"
+        grep -Fq 'SCME_DATABASE_NAME' "$$MANIFEST"
+        grep -Fq 'curriculum_scme' "$$MANIFEST"
+        grep -Fq 'run.googleapis.com/cloudsql-instances' "$$MANIFEST"
+        grep -Fq 'curriculum-scme-postgres-runtime-url' "$$MANIFEST"
         grep -Fq 'verify-full' "$$MANIFEST"
         grep -Fq 'curriculum-scme-ring/cryptoKeys/curriculum-scme-master-key' "$$MANIFEST"
 
-        ! grep -Fq 'cloudsql-instances' "$$MANIFEST"
+        ! grep -Fq 'supabase_postgres' "$$MANIFEST"
+        ! grep -Fq 'supavisor_transaction' "$$MANIFEST"
+        ! grep -Fq 'curriculum-postgres-runtime-url' "$$MANIFEST"
         ! grep -Fq 'MIGRATION_DATABASE_URL' "$$MANIFEST"
         ! grep -Fq 'AUDIT_SIGNING_KMS_KEY_VERSION' "$$MANIFEST"
 

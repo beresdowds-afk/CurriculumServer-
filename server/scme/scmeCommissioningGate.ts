@@ -27,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CANONICAL_GCP_PROJECT_ID,
   CANONICAL_GCP_PROJECT_NUMBER,
@@ -1262,4 +1263,39 @@ export function evaluateScmeCommissioningGate(
     groupedCriteriaSummary,
     evaluatedAt: now.toISOString()
   };
+}
+
+const isDirectCliExecution = (() => {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectCliExecution) {
+  const result = evaluateScmeCommissioningGate({ env: process.env });
+  const summary = {
+    service: result.service,
+    status: result.status,
+    passed: result.passed,
+    currentMaturityStage: result.currentMaturityStage,
+    deploymentSeparatelyAuthorized: result.deploymentSeparatelyAuthorized,
+    passedChecks: result.passedChecks,
+    failedChecks: result.failedChecks,
+    totalChecks: result.totalChecks,
+    securityViolations: result.securityViolations,
+    blockedReasons: result.blockedReasons,
+    evaluatedAt: result.evaluatedAt
+  };
+  const output = JSON.stringify(summary, null, 2);
+  if (result.passed) {
+    process.stdout.write(`${output}\n`);
+    process.exit(0);
+  } else {
+    process.stderr.write(`${output}\n`);
+    process.exit(1);
+  }
 }

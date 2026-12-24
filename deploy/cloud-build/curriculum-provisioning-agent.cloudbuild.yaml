@@ -40,6 +40,8 @@ steps:
     id: build-cipa-docker-image
     args:
       - build
+      - --build-arg
+      - BUILD_COMMIT_SHA=$COMMIT_SHA
       - --tag
       - curriculum-provisioning-agent-validation:$BUILD_ID
       - --file

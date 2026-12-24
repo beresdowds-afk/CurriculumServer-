@@ -655,7 +655,7 @@ const LIVE_GATE_DEFINITIONS: readonly LiveGateDefinition[] = [
   {
     id: 'GOV-04',
     domain: 'GOVERNANCE',
-    title: 'Live Cloud Build execution of shell-script-governance.sh passing 18/18 baseline',
+    title: 'Live Cloud Build execution of shell-script-governance.sh passing 24/24 baseline',
     defaultBlockedStatus: 'BLOCKED_LIVE_AUTHORIZATION',
     owner: 'DevSecOps',
     defaultEvidence: [
@@ -1073,7 +1073,7 @@ export function evaluateProductionReadinessGate(options?: {
       : `Restore missing migration files: ${missingMigrations.map((m) => m.filename).join(', ')}`
   });
 
-  // REPO-04: Shell script governance 18/18 SHA-256 baseline integrity
+  // REPO-04: Shell script governance 24/24 SHA-256 baseline integrity
   const baselinePath = path.join(workspaceRoot, 'scripts/governance/reviewed-script-baseline.json');
   const baselineRaw = readFileIfExists(baselinePath);
   let repo04Pass = false;
@@ -1092,7 +1092,7 @@ export function evaluateProductionReadinessGate(options?: {
         mismatches.push(`${entry.path} (SHA256_MISMATCH)`);
       }
     }
-    repo04Pass = entries.length >= 18 && mismatches.length === 0 && !forgedRepoPromotionIds.includes('REPO-04');
+    repo04Pass = entries.length >= 24 && mismatches.length === 0 && !forgedRepoPromotionIds.includes('REPO-04');
     repo04Evidence.push(
       `Baseline scripts structurally hashed on disk: ${entries.length - mismatches.length}/${entries.length} (live Cloud Build run tracked in GOV-04)`
     );

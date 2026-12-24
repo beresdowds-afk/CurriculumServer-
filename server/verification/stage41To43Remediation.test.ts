@@ -109,10 +109,10 @@ function createMockCloudBuildClient(options?: {
 // =============================================================================
 // 1. Stage 4.1 — Canonical Migration Registry 001–090 Closure
 // =============================================================================
-test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 90 disk migrations (001–090) with zero unregistered files', () => {
+test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 93 disk migrations (001–093) with zero unregistered files', () => {
   const report = generateF0ToF15MigrationCoverageReport(REPO_ROOT);
-  assert.equal(report.totalDiskMigrations, 90);
-  assert.equal(report.totalRegistryMigrations, 90);
+  assert.equal(report.totalDiskMigrations, 93);
+  assert.equal(report.totalRegistryMigrations, 93);
   assert.equal(report.unregisteredDiskFiles.length, 0);
   assert.equal(report.missingRegistryFiles.length, 0);
   assert.equal(report.allValid, true);
@@ -122,6 +122,11 @@ test('Stage 4.1: CANONICAL_MIGRATION_REGISTRY covers all 90 disk migrations (001
   assert.equal(entry90.filename, '090_textbook_generator_production_readiness.sql');
   assert.equal(entry90.ownerDomain, 'central_textbooks');
   assert.equal(entry90.postgresql17Compatible, true);
+
+  const entry93 = CANONICAL_MIGRATION_REGISTRY.find(m => m.version === 93);
+  assert.ok(entry93);
+  assert.equal(entry93.filename, '093_reconcile_051_052_tenant_and_session_constraints.sql');
+  assert.equal(entry93.postgresql17Compatible, true);
 });
 
 // =============================================================================
@@ -392,8 +397,8 @@ test('Stage 4.3: Shell Script Governance rejects missing, expired, revoked, wron
   });
 
   const inspection = shellGov.inspectInventory();
-  assert.equal(inspection.totalScripts, 18);
-  assert.equal(inspection.classifiedScripts, 18);
+  assert.equal(inspection.totalScripts, 24);
+  assert.equal(inspection.classifiedScripts, 24);
   assert.equal(inspection.unclassifiedScripts.length, 0);
   assert.equal(inspection.driftedScripts.length, 0);
 
