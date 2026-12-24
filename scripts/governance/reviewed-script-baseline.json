@@ -78,7 +78,7 @@
     },
     {
       "path": "deploy/provision-postgresql-databases.sh",
-      "sha256": "bc4eb969020986c6abf8a0932c646cdc6a8a5c331c6d61d43e4518bb23a9828c",
+      "sha256": "9e347974b3dbdd07d4841298a84c0557435ad40db809212d7fa339c38a75783f",
       "baselineSha256": null,
       "category": "DATABASE_INFRASTRUCTURE_AND_MIGRATION",
       "risk": "CRITICAL",

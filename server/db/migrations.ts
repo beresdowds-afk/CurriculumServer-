@@ -428,7 +428,7 @@ export async function applyMigrations(
   try {
     await acquireSessionLock(lockClient);
     await ensureHistoryTable(lockClient);
-    const history = await readHistory(lockClient);
+    let history = await readHistory(lockClient);
     preflightMigrationHistory(ordered, history);
 
     for (let idx = 0; idx < ordered.length; idx += 1) {
@@ -469,53 +469,69 @@ export async function applyMigrations(
         const diag = formatSafePostgresDiagnostics(migrationError);
 
         if (phase === 'committing') {
-          // Ambiguous COMMIT outcome: destroy the uncertain socket first (freeing the
-          // connection slot even when PG_POOL_MAX=1 and letting PostgreSQL release any
-          // server-side lock on session disconnect), then probe schema_migrations.
+          // Ambiguous COMMIT outcome:
+          // 1. Destroy the uncertain socket immediately (freeing the connection slot even
+          //    when PG_POOL_MAX=1 and letting PostgreSQL release any server-side session lock).
+          // 2. Reconnect a fresh client AND reacquire the advisory lock BEFORE reading or
+          //    writing schema_migrations or selecting any remaining migration.
+          // 3. Under the reacquired lock, reload the COMPLETE migration history and re-run
+          //    preflight so any migrations applied by a concurrent runner during the gap are
+          //    observed and never replayed, and any checksum mismatch is caught immediately.
+          // 4. Fail closed if reconnect, lock reacquisition, or history reload fails.
           destroyClient = true;
           locked = false;
           releaseCurrentClient(true);
 
-          let probeStatus: { checksum: string; status: string } | undefined;
-          let probeSucceeded = false;
+          let recoveryClient: DatabaseClient | undefined;
+          let recoveryLocked = false;
+          let refreshedHistory: Map<number, { checksum: string; status: string }>;
+
           try {
-            const refreshedHistory = await readHistory(pool);
-            probeStatus = refreshedHistory.get(migration.version);
-            probeSucceeded = true;
-          } catch {
-            probeSucceeded = false;
+            recoveryClient = await pool.connect();
+            lockClient = recoveryClient;
+            released = false;
+            destroyClient = false;
+            await acquireSessionLock(lockClient);
+            recoveryLocked = true;
+            refreshedHistory = await readHistory(lockClient);
+          } catch (recoveryError: unknown) {
+            if (recoveryClient && !released) {
+              destroyClient = true;
+              locked = recoveryLocked;
+            }
+            const recoveryDiag = formatSafePostgresDiagnostics(recoveryError);
+            throw new DatabaseFailure(
+              'migration',
+              `Migration ${migration.name} failed with ambiguous COMMIT outcome${diag} and locked recovery could not verify history${recoveryDiag}; inspect control_plane.schema_migrations without exposing credentials before retrying.`
+            );
           }
 
-          if (probeSucceeded && probeStatus?.status === 'applied') {
-            if (probeStatus.checksum !== migration.checksum) {
+          // Replace in-memory snapshot with authoritative complete history loaded under lock
+          // and validate every recorded migration before proceeding.
+          history = refreshedHistory;
+          preflightMigrationHistory(ordered, history);
+
+          const recoveredRecord = history.get(migration.version);
+          if (recoveredRecord?.status === 'applied') {
+            if (recoveredRecord.checksum !== migration.checksum) {
               throw new DatabaseFailure(
                 'migration',
                 `Checksum mismatch for applied migration ${migration.name}.`
               );
             }
-            history.set(migration.version, { checksum: migration.checksum, status: 'applied' });
-            // Re-acquire a fresh session + advisory lock for remaining migrations or final inspection.
-            lockClient = await pool.connect();
-            released = false;
-            destroyClient = false;
-            await acquireSessionLock(lockClient);
             continue;
           }
 
-          if (probeSucceeded) {
-            const rolledBackMessage = `Migration ${migration.name} failed during COMMIT and did not persist${diag}; inspect PostgreSQL migration logs without exposing credentials.`;
-            try {
-              await recordFailedMigration(pool, migration, startedAt, rolledBackMessage);
-            } catch {
-              // Preserve the primary migration failure.
+          const rolledBackMessage = `Migration ${migration.name} failed during COMMIT and did not persist${diag}; inspect PostgreSQL migration logs without exposing credentials.`;
+          try {
+            await recordFailedMigration(lockClient, migration, startedAt, rolledBackMessage);
+          } catch (recordError: unknown) {
+            if (isConnectionClassFailure(recordError)) {
+              destroyClient = true;
             }
-            throw new DatabaseFailure('migration', rolledBackMessage);
+            // Preserve the primary migration failure.
           }
-
-          throw new DatabaseFailure(
-            'migration',
-            `Migration ${migration.name} failed with ambiguous COMMIT outcome${diag}; inspect control_plane.schema_migrations without exposing credentials before retrying.`
-          );
+          throw new DatabaseFailure('migration', rolledBackMessage);
         }
 
         const safeMessage = `Migration ${migration.name} failed${diag}; inspect PostgreSQL migration logs without exposing credentials.`;

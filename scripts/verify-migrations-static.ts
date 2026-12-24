@@ -7,6 +7,65 @@ function stripSqlComments(sql: string): string {
     .replace(/--[^\n]*/g, ' ');
 }
 
+const EXPECTED_51_LOGISTICS_TABLES: readonly string[] = [
+  // Migration 011 (31 tables)
+  'production.logistics_feature_configurations',
+  'production.logistics_guardians',
+  'production.logistics_guardian_students',
+  'production.logistics_pickup_authorizations',
+  'production.logistics_pickup_passes',
+  'production.logistics_gate_locations',
+  'production.logistics_gate_devices',
+  'production.logistics_gate_officer_assignments',
+  'production.logistics_gate_events',
+  'production.logistics_security_incidents',
+  'production.logistics_hostel_buildings',
+  'production.logistics_hostel_assignments',
+  'production.logistics_hostel_rooms',
+  'production.logistics_hostel_beds',
+  'production.logistics_bed_allocations',
+  'production.logistics_student_movements',
+  'production.logistics_exeats',
+  'production.logistics_exeat_approvals',
+  'production.logistics_roll_calls',
+  'production.logistics_dining_meals',
+  'production.logistics_dining_attendance',
+  'production.logistics_vehicles',
+  'production.logistics_drivers',
+  'production.logistics_routes',
+  'production.logistics_route_stops',
+  'production.logistics_student_routes',
+  'production.logistics_trips',
+  'production.logistics_trip_passengers',
+  'production.logistics_library_resources',
+  'production.logistics_library_resource_versions',
+  'production.logistics_audit_events',
+  // Migration 013 (8 tables)
+  'production.logistics_dining_entitlements',
+  'production.logistics_dining_exceptions',
+  'production.logistics_trip_staff_assignments',
+  'production.logistics_trip_passenger_events',
+  'production.logistics_library_catalog_items',
+  'production.logistics_library_copies',
+  'production.logistics_library_loans',
+  'production.logistics_library_loan_events',
+  // Migration 026 (5 tables)
+  'production.logistics_workflow_requests',
+  'production.logistics_night_curfew',
+  'production.logistics_dietary_restrictions',
+  'production.logistics_vehicle_maintenance',
+  'production.logistics_transport_incidents',
+  // Migration 028 (6 tables)
+  'production.logistics_gps_device_bindings',
+  'production.logistics_gps_telemetry',
+  'production.logistics_gps_events',
+  'production.logistics_library_storage_configurations',
+  'production.logistics_library_usage_events',
+  'production.logistics_library_resource_student_access',
+  // Migration 038 (1 table)
+  'production.logistics_notification_dispatches'
+];
+
 async function main() {
   const strictSynced = process.argv.includes('--strict-synced');
   const migrationsDir = path.join(process.cwd(), 'src', 'db', 'migrations');
@@ -19,7 +78,7 @@ async function main() {
   const migrations = await discoverMigrations(migrationsDir);
   const requiredVersions = [
     1, 25, 34, 51, 52, 53, 56, 57, 58, 60, 61, 62, 63, 64, 67, 72,
-    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92
+    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93
   ];
   const versionSet = new Set(migrations.map(m => m.version));
   const missing = requiredVersions.filter(v => !versionSet.has(v));
@@ -30,6 +89,8 @@ async function main() {
 
   const errors: string[] = [];
   const workspaceSyncAndFrozenWarnings: string[] = [];
+  let hasUserSessionsCompositeUniqueBefore052 = false;
+  let cleanPg17ReplayBlockedByFrozen051And052 = false;
 
   for (let i = 0; i < migrations.length; i += 1) {
     const m = migrations[i];
@@ -42,25 +103,54 @@ async function main() {
       errors.push(`invalid SQL or checksum on ${m.name}`);
     }
 
-    // Detect stale pre-fix workspace copies of 051/052 (deliberately untouched pending GitHub main sync)
-    if (m.version === 51) {
-      if (/app\.current_tenant_id/i.test(executableSql)) {
-        workspaceSyncAndFrozenWarnings.push(
-          `${m.name}: legacy raw GUC policy (remediated forward-only in 092; preserve GitHub main checksum)`
-        );
-      }
-      if (/REFERENCES\s+production\.students\s*\(\s*id\s*\)/i.test(executableSql)) {
-        const msg = `${m.name}: stale pre-fix workspace copy detected (unreconciled with GitHub main; do not overwrite locally — sync from GitHub main before push)`;
-        if (strictSynced) errors.push(msg);
-        else workspaceSyncAndFrozenWarnings.push(msg);
+    if (
+      m.version <= 52 &&
+      (
+        /CREATE\s+UNIQUE\s+INDEX[\s\S]*?ON\s+production\.user_sessions\s*\(\s*tenant_id\s*,\s*id\s*\)/i.test(executableSql) ||
+        /ALTER\s+TABLE\s+production\.user_sessions[\s\S]*?UNIQUE\s*\(\s*tenant_id\s*,\s*id\s*\)/i.test(executableSql)
+      )
+    ) {
+      hasUserSessionsCompositeUniqueBefore052 = true;
+    }
+
+    // Detect nonexistent control_plane.tenants FK target (051 frozen defect; hard error for >= 53 or --strict-synced)
+    const badControlPlaneTenantsFk = /REFERENCES\s+control_plane\.tenants\s*\(\s*id\s*\)/gi;
+    const cpTenantsMatches = executableSql.match(badControlPlaneTenantsFk);
+    if (cpTenantsMatches && cpTenantsMatches.length > 0) {
+      const msg =
+        `${m.name}: ${cpTenantsMatches.length} FK reference(s) target nonexistent control_plane.tenants(id) ` +
+        `(canonical table is production.tenants(id)); clean PG17 replay fails with SQLSTATE 42P01 ` +
+        `(byte-frozen pending persistent-env schema_migrations audit; forward-reconciled in 093)`;
+      if (m.version === 51 && !strictSynced) {
+        cleanPg17ReplayBlockedByFrozen051And052 = true;
+        workspaceSyncAndFrozenWarnings.push(msg);
+      } else {
+        errors.push(msg);
       }
     }
-    if (m.version === 52) {
-      if (/REFERENCES\s+production\.(?:students|staff|classes|academic_records)\s*\(\s*id\s*\)/i.test(executableSql) ||
-          /ON\s+CONFLICT\s*\(\s*tenant_id\s*,\s*email\s*\)/i.test(executableSql)) {
-        const msg = `${m.name}: stale pre-fix workspace copy detected (unreconciled with GitHub main; do not overwrite locally — sync from GitHub main before push)`;
-        if (strictSynced) errors.push(msg);
-        else workspaceSyncAndFrozenWarnings.push(msg);
+
+    // Detect legacy raw GUC in frozen 051
+    if (m.version === 51 && /app\.current_tenant_id/i.test(executableSql)) {
+      workspaceSyncAndFrozenWarnings.push(
+        `${m.name}: legacy raw GUC policy (remediated forward-only in 092; preserve GitHub main checksum)`
+      );
+    }
+
+    // Detect 052 composite FK referencing production.user_sessions (tenant_id, id) without preceding UNIQUE(tenant_id, id)
+    if (
+      m.version === 52 &&
+      /REFERENCES\s+production\.user_sessions\s*\(\s*tenant_id\s*,\s*id\s*\)/i.test(executableSql) &&
+      !hasUserSessionsCompositeUniqueBefore052
+    ) {
+      const msg =
+        `${m.name}: session_refresh_tokens composite FK references production.user_sessions(tenant_id, id) ` +
+        `which lacks a preceding UNIQUE(tenant_id, id) index/constraint; clean PG17 replay fails with SQLSTATE 42830 ` +
+        `(byte-frozen pending persistent-env schema_migrations audit; forward-reconciled in 093)`;
+      if (strictSynced) {
+        errors.push(msg);
+      } else {
+        cleanPg17ReplayBlockedByFrozen051And052 = true;
+        workspaceSyncAndFrozenWarnings.push(msg);
       }
     }
 
@@ -275,7 +365,7 @@ async function main() {
     }
   }
 
-  // Explicitly audit Migration 092 (Forward-Only RLS & Tenant Immutability Hardening)
+  // Explicitly audit Migration 092 (Forward-Only RLS, Context-Kind Hardening & Explicit 51-Table Allowlist)
   const migration092 = migrations.find(m => m.version === 92);
   const m092PartATables = [
     'control_plane.application_versions',
@@ -289,15 +379,15 @@ async function main() {
     'attendance.device_adapters',
     'billing.service_tariffs'
   ];
-  const m092PartBPolicies = [
-    'school_admission_sequences_tenant_isolation',
-    'student_import_batches_tenant_isolation',
-    'lesson_plan_versions_tenant_isolation',
-    'lesson_plan_review_events_tenant_isolation',
-    'qb_generation_runs_tenant_isolation',
-    'qb_import_batches_tenant_isolation',
-    'academic_analytics_snapshots_tenant_isolation',
-    'academic_analytics_exports_tenant_isolation'
+  const m092PartBTablePolicies: ReadonlyArray<readonly [string, string]> = [
+    ['production.school_admission_sequences', 'school_admission_sequences_tenant_isolation'],
+    ['production.student_import_batches', 'student_import_batches_tenant_isolation'],
+    ['production.lesson_plan_versions', 'lesson_plan_versions_tenant_isolation'],
+    ['production.lesson_plan_review_events', 'lesson_plan_review_events_tenant_isolation'],
+    ['production.question_bank_generation_runs', 'qb_generation_runs_tenant_isolation'],
+    ['production.question_bank_import_batches', 'qb_import_batches_tenant_isolation'],
+    ['production.academic_analytics_snapshots', 'academic_analytics_snapshots_tenant_isolation'],
+    ['production.academic_analytics_exports', 'academic_analytics_exports_tenant_isolation']
   ];
   const m092PartB2Tables = [
     'cfipre_application_definitions',
@@ -316,27 +406,89 @@ async function main() {
   if (!migration092) {
     errors.push('Migration 092 (Forward-Only RLS & Tenant Immutability Hardening) is missing.');
   } else {
+    const sql092 = stripSqlComments(migration092.sql);
+
     for (const tbl of m092PartATables) {
-      if (!migration092.sql.includes(tbl)) {
+      if (!sql092.includes(tbl)) {
         errors.push(`Migration 092 missing Part A RLS hardening for ${tbl}`);
       }
     }
-    for (const pol of m092PartBPolicies) {
-      if (!migration092.sql.includes(pol)) {
+    for (const [tbl, pol] of m092PartBTablePolicies) {
+      if (!sql092.includes(`'${tbl}'`)) {
+        errors.push(`Migration 092 missing Part B canonical table ${tbl}`);
+      }
+      if (!sql092.includes(`'${pol}'`)) {
         errors.push(`Migration 092 missing Part B obsolete policy replacement for ${pol}`);
       }
     }
+    if (sql092.includes("'production.qb_generation_runs'") || sql092.includes("'production.qb_import_batches'")) {
+      errors.push('Migration 092 references nonexistent production.qb_generation_runs/qb_import_batches instead of production.question_bank_*');
+    }
     for (const tbl of m092PartB2Tables) {
-      if (!migration092.sql.includes(`'${tbl}'`)) {
+      if (!sql092.includes(`'${tbl}'`)) {
         errors.push(`Migration 092 missing Part B2 CFIPRE policy replacement for ${tbl}`);
       }
     }
-    if (!migration092.sql.includes('scme_persistence_outbox_control_plane_or_tenant')) {
+    if (!sql092.includes('scme_persistence_outbox_control_plane_or_tenant')) {
       errors.push('Migration 092 missing Part B3 hardening for control_plane.scme_persistence_outbox');
     }
-    if (!/to_regprocedure\s*\(\s*'production\.prevent_tenant_id_change\(\)'\s*\)/i.test(migration092.sql) ||
-        !/production\.prevent_tenant_column_change\(\)/i.test(migration092.sql)) {
-      errors.push('Migration 092 missing Part C dynamic trigger rebinding from prevent_tenant_id_change() to prevent_tenant_column_change()');
+
+    // Verify exact 51-table logistics allowlist & inventory assertions (no unrestricted schema-wide rebind!)
+    if (/NOT\s*\(\s*n\.nspname\s*=\s*'production'\s+AND\s+c\.relname\s*=\s*'tenants'\s*\)/i.test(sql092)) {
+      errors.push('Migration 092 must NOT perform an unrestricted cross-schema pg_trigger scan excluding only production.tenants');
+    }
+    if (!/array_length\s*\(\s*logistics_allowlist\s*,\s*1\s*\)\s+IS\s+DISTINCT\s+FROM\s+51/i.test(sql092)) {
+      errors.push('Migration 092 must assert exact logistics_allowlist length of 51');
+    }
+    if (!/MIGRATION_092_MISSING_ALLOWLISTED_TABLE/i.test(sql092) || !/MIGRATION_092_MISSING_TENANT_ID_COLUMN/i.test(sql092)) {
+      errors.push('Migration 092 must fail loudly if any allowlisted logistics table or tenant_id column is missing');
+    }
+    for (const tbl of EXPECTED_51_LOGISTICS_TABLES) {
+      if (!sql092.includes(`'${tbl}'`)) {
+        errors.push(`Migration 092 missing allowlisted logistics table ${tbl}`);
+      }
+    }
+    for (const extraTbl of [
+      'production.logistics_hostel_curfew_roll_calls',
+      'production.logistics_transport_telemetry_nonces',
+      'production.qa_execution_runs',
+      'production.qa_check_results',
+      'production.school_custom_roles',
+      'central_curriculum.curriculum_source_registry',
+      'central_curriculum.curriculum_acquired_documents',
+      'central_curriculum.curriculum_extracted_artifacts',
+      'central_curriculum.curriculum_change_records'
+    ]) {
+      if (!sql092.includes(`'${extraTbl}'`)) {
+        errors.push(`Migration 092 missing Part B4 context-kind RLS hardening for ${extraTbl}`);
+      }
+    }
+
+    // Every CREATE POLICY in 092 that calls current_tenant_id() MUST also require verified_authorization_context_kind() = 'tenant'
+    const policyBlocks092 = [...sql092.matchAll(/CREATE POLICY[\s\S]*?(?=\n\s*(?:CREATE|DROP|EXECUTE|END|IF|FOREACH|$))/gi)].map(m => m[0]);
+    for (const block of policyBlocks092) {
+      if (block.includes('current_tenant_id') && !/verified_authorization_context_kind\s*\(\s*\)\s*=\s*''?tenant''?/i.test(block)) {
+        errors.push(`Migration 092 contains a policy using current_tenant_id() without verified_authorization_context_kind() = 'tenant': ${block.slice(0, 120)}`);
+      }
+    }
+  }
+
+  // Explicitly audit Migration 093 (Forward-Only Reconciliation for Frozen 051 & 052)
+  const migration093 = migrations.find(m => m.version === 93);
+  if (!migration093) {
+    errors.push('Migration 093 (Forward-Only 051 & 052 Reconciliation) is missing.');
+  } else {
+    const sql093 = stripSqlComments(migration093.sql);
+    for (const [tbl] of m092PartBTablePolicies) {
+      if (!sql093.includes(`'${tbl}'`)) {
+        errors.push(`Migration 093 missing 051 FK reconciliation for ${tbl}`);
+      }
+    }
+    if (!/CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+production_user_sessions_tenant_id_id_uq\s+ON\s+production\.user_sessions\s*\(\s*tenant_id\s*,\s*id\s*\)/i.test(sql093)) {
+      errors.push('Migration 093 missing composite UNIQUE index on production.user_sessions (tenant_id, id)');
+    }
+    if (!/REFERENCES\s+production\.user_sessions\s*\(\s*tenant_id\s*,\s*id\s*\)/i.test(sql093)) {
+      errors.push('Migration 093 missing composite FK reconciliation on production.session_refresh_tokens');
     }
   }
 
@@ -352,6 +504,7 @@ async function main() {
       {
         status: 'PASS',
         validationKind: 'static_only_not_live_postgres',
+        cleanPg17ReplayBlockedByFrozen051And052,
         migrationsDir: 'src/db/migrations',
         count: local.count,
         highestVersion: local.highestVersion,
@@ -364,7 +517,8 @@ async function main() {
           '072': migration072?.checksum,
           '086': migration086?.checksum,
           '091': migration091?.checksum,
-          '092': migration092?.checksum
+          '092': migration092?.checksum,
+          '093': migration093?.checksum
         },
         migration088Verified: {
           name: migration088!.name,
@@ -392,9 +546,16 @@ async function main() {
           name: migration092!.name,
           checksum: migration092!.checksum,
           partATablesCount: m092PartATables.length,
-          partBPoliciesReplaced: m092PartBPolicies.length,
+          partBPoliciesReplaced: m092PartBTablePolicies.length,
           partB2CfipreTablesHardened: m092PartB2Tables.length,
-          partCDynamicTriggerRebind: true
+          partCExplicitLogisticsAllowlistCount: EXPECTED_51_LOGISTICS_TABLES.length,
+          partCUnrestrictedScanRemoved: true
+        },
+        migration093Verified: {
+          name: migration093!.name,
+          checksum: migration093!.checksum,
+          reconcilesFrozen051TablesCount: m092PartBTablePolicies.length,
+          reconcilesFrozen052UserSessionsCompositeUnique: true
         },
         workspaceSyncAndFrozenWarnings,
         requiredVersionsVerified: requiredVersions,

@@ -7,13 +7,14 @@
 # has been retired in favour of this script.)
 #
 # Covers Stage 1 (Control Plane, Production Tenant Boundary, Verified HMAC Contexts,
-# Central Shared Services Entitlements 001–014) through Migration 092 (Central Curriculum DB,
+# Central Shared Services Entitlements 001–014) through Migration 093 (Central Curriculum DB,
 # Central Textbook DB, Usage Metering, Isolated Instance Question Bank, CS-IIME, CS-SCME,
-# Institutional Verification, Durable Engine State, NERDC Acquisition, and RLS Hardening).
+# Institutional Verification, Durable Engine State, NERDC Acquisition, RLS Hardening, and
+# Forward Reconciliation for 051/052 Constraints).
 #
 # Modes:
 #   --mode=supabase-postgres (Default) Reconcile non-owner runtime role, schemas,
-#                            pgcrypto/extensions compatibility, migrations 001–092,
+#                            pgcrypto/extensions compatibility, migrations 001–093,
 #                            HMAC context key, anon/authenticated isolation, and
 #                            Forced RLS verification against Supabase PostgreSQL 17+
 #                            ($MIGRATION_DATABASE_URL on port 5432).
@@ -598,7 +599,7 @@ SELECT
   (( institutional_verification_rls_count == 9 )) || die "Expected 9 Migration 082 institutional verification tables with Forced RLS, found ${institutional_verification_rls_count}"
   (( supabase_api_exposure_count == 0 )) || die "Expected 0 Supabase anon/authenticated internal schema USAGE grants, found ${supabase_api_exposure_count}"
   (( migrations_applied_count >= 82 )) || die "Expected >= 82 baseline applied migrations, found ${migrations_applied_count}"
-  (( migrations_applied_count >= 92 )) || die "Expected >= 92 applied migrations (001–092), found ${migrations_applied_count}"
+  (( migrations_applied_count >= 93 )) || die "Expected >= 93 applied migrations (001–093), found ${migrations_applied_count}"
 }
 
 ensure_gcp_secret_container() {

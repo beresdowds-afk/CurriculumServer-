@@ -49,7 +49,7 @@ export interface CanonicalMigrationEntry {
   readonly postgresql17Compatible: boolean;
 }
 
-export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m092';
+export const CANONICAL_MIGRATION_REGISTRY_VERSION = '2026.12.24-m093';
 
 export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = [
   {
@@ -1425,7 +1425,7 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
   {
     version: 92,
     filename: '092_rls_and_tenant_immutability_hardening.sql',
-    purpose: 'Forward-only RLS coverage for 10 unprotected tables, verified policy hardening for frozen migrations 051, 057, and 080, and rebinding misbound prevent_tenant_id_change triggers to prevent_tenant_column_change()',
+    purpose: 'Forward-only RLS coverage for 10 unprotected tables, verified context_kind=tenant policy hardening for 051, 057, 080, 51 logistics tables, 050, 052 custom roles, and 091 shared read policies, plus explicit 51-table allowlisted trigger rebinding',
     scope: 'platform_foundation_baseline',
     databaseTarget: 'both_control_plane_and_school_db',
     baselineRequired: true,
@@ -1434,7 +1434,22 @@ export const CANONICAL_MIGRATION_REGISTRY: readonly CanonicalMigrationEntry[] = 
     features: [],
     childCapabilities: [],
     centralServices: [],
-    dependsOnVersions: [5, 10, 34, 51, 57, 79, 80, 81],
+    dependsOnVersions: [5, 10, 11, 13, 26, 28, 34, 38, 50, 51, 52, 57, 79, 80, 81, 91],
+    postgresql17Compatible: true
+  },
+  {
+    version: 93,
+    filename: '093_reconcile_051_052_tenant_and_session_constraints.sql',
+    purpose: 'Forward-only reconciliation of frozen Migration 051 tenant_id foreign keys to production.tenants(id) and frozen Migration 052 composite unique key on production.user_sessions(tenant_id, id) and session_refresh_tokens composite FK',
+    scope: 'platform_foundation_baseline',
+    databaseTarget: 'both_control_plane_and_school_db',
+    baselineRequired: true,
+    standaloneSchoolSafe: true,
+    ownerDomain: 'security_governance',
+    features: [],
+    childCapabilities: [],
+    centralServices: [],
+    dependsOnVersions: [5, 8, 51, 52, 92],
     postgresql17Compatible: true
   }
 ];

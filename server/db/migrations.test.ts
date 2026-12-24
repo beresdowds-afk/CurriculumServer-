@@ -21,6 +21,7 @@ class MigrationMemoryPool implements DatabasePool {
   history = new Map<number, { name: string; checksum: string; status: string; errorMessage?: string }>();
   executionCount = 0;
   executedSql: string[] = [];
+  executedVersions: number[] = [];
   lockAcquisitions = 0;
   lockReleases = 0;
   activeLocks = 0;
@@ -29,23 +30,35 @@ class MigrationMemoryPool implements DatabasePool {
   activeConnections = 0;
   maxConcurrentConnections = 0;
   maxConnections = Infinity;
+  unlockedApplyBookkeepingCalls = 0;
   historyExists = false;
   failRollback = false;
   failUnlock = false;
-  failCommitMode: 'none' | 'committed_on_server' | 'rolled_back_on_server' | 'probe_unreachable' = 'none';
+  failCommitMode:
+    | 'none'
+    | 'committed_on_server'
+    | 'rolled_back_on_server'
+    | 'connect_fails_on_recovery'
+    | 'lock_fails_on_recovery'
+    | 'probe_unreachable'
+    | 'record_failed_conn_error'
+    | 'checksum_mutated_during_gap' = 'none';
+  onCommitDropBeforeRecovery?: () => Promise<void> | void;
   private commitFailureTriggered = false;
+  private recoveryFailureInjected = false;
   private lockTail: Promise<void> = Promise.resolve();
 
   async query<R extends QueryResultRow>(text: string, values: unknown[] = []): Promise<QueryResult<R>> {
     if (this.activeConnections >= this.maxConnections) {
       throw new Error('POOL_DEADLOCK_SIMULATED: pool.query requested while all connections are checked out');
     }
-    return this.executeBookkeepingQuery<R>(text, values);
+    return this.executeBookkeepingQuery<R>(text, values, false);
   }
 
   private async executeBookkeepingQuery<R extends QueryResultRow>(
     text: string,
-    values: unknown[] = []
+    values: unknown[] = [],
+    holdsLock = false
   ): Promise<QueryResult<R>> {
     const sql = text.trim();
     if (sql.startsWith('CREATE SCHEMA')) return result<R>();
@@ -57,7 +70,8 @@ class MigrationMemoryPool implements DatabasePool {
       return result([{ exists: this.historyExists } as unknown as R]);
     }
     if (sql.startsWith('SELECT version, checksum, status')) {
-      if (this.failCommitMode === 'probe_unreachable' && this.commitFailureTriggered) {
+      if (this.failCommitMode === 'probe_unreachable' && this.commitFailureTriggered && !this.recoveryFailureInjected) {
+        this.recoveryFailureInjected = true;
         throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
       }
       return result([...this.history.entries()].map(([version, row]) =>
@@ -65,6 +79,18 @@ class MigrationMemoryPool implements DatabasePool {
       ));
     }
     if (sql.startsWith('INSERT INTO control_plane.schema_migrations')) {
+      if (!holdsLock) {
+        this.unlockedApplyBookkeepingCalls += 1;
+      }
+      if (
+        this.failCommitMode === 'record_failed_conn_error' &&
+        this.commitFailureTriggered &&
+        sql.includes("'failed'") &&
+        !this.recoveryFailureInjected
+      ) {
+        this.recoveryFailureInjected = true;
+        throw Object.assign(new Error('connection terminated during failed status write'), { code: '08006' });
+      }
       const [version, name, checksum] = values as [number, string, string];
       const existing = this.history.get(version);
       if (sql.includes("status <> 'applied'") && existing?.status === 'applied') {
@@ -81,6 +107,9 @@ class MigrationMemoryPool implements DatabasePool {
       return result<R>();
     }
     if (sql.startsWith('UPDATE control_plane.schema_migrations')) {
+      if (!holdsLock) {
+        this.unlockedApplyBookkeepingCalls += 1;
+      }
       const [version] = values as [number];
       const migration = this.history.get(version);
       if (migration) migration.status = 'applied';
@@ -90,23 +119,34 @@ class MigrationMemoryPool implements DatabasePool {
   }
 
   async connect(): Promise<DatabaseClient> {
+    if (this.failCommitMode === 'connect_fails_on_recovery' && this.commitFailureTriggered && !this.recoveryFailureInjected) {
+      this.recoveryFailureInjected = true;
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+    }
     if (this.activeConnections >= this.maxConnections) {
       throw new Error('POOL_DEADLOCK_SIMULATED: pool.connect requested while all connections are checked out');
     }
     this.activeConnections += 1;
     this.maxConcurrentConnections = Math.max(this.maxConcurrentConnections, this.activeConnections);
     let unlock: (() => void) | undefined;
+    let clientHoldsLock = false;
     let released = false;
+    let currentVersionInTx: number | undefined;
     let transactionSnapshot: Map<number, { name: string; checksum: string; status: string; errorMessage?: string }> | undefined;
     return {
       query: async <R extends QueryResultRow>(text: string, values: unknown[] = []) => {
         const sql = text.trim();
         if (sql.startsWith('SELECT pg_advisory_lock')) {
+          if (this.failCommitMode === 'lock_fails_on_recovery' && this.commitFailureTriggered && !this.recoveryFailureInjected) {
+            this.recoveryFailureInjected = true;
+            throw Object.assign(new Error('lock acquisition connection drop'), { code: '08006' });
+          }
           const previous = this.lockTail;
           this.lockTail = new Promise<void>(resolve => { unlock = resolve; });
           await previous;
           this.lockAcquisitions += 1;
           this.activeLocks += 1;
+          clientHoldsLock = true;
           return result<R>();
         }
         if (sql.startsWith('SELECT pg_advisory_unlock')) {
@@ -115,6 +155,7 @@ class MigrationMemoryPool implements DatabasePool {
           }
           this.lockReleases += 1;
           this.activeLocks -= 1;
+          clientHoldsLock = false;
           unlock?.();
           unlock = undefined;
           return result<R>();
@@ -126,8 +167,19 @@ class MigrationMemoryPool implements DatabasePool {
         if (sql === 'COMMIT') {
           if (this.failCommitMode !== 'none' && !this.commitFailureTriggered) {
             this.commitFailureTriggered = true;
-            if (this.failCommitMode === 'rolled_back_on_server' || this.failCommitMode === 'probe_unreachable') {
+            if (
+              this.failCommitMode === 'rolled_back_on_server' ||
+              this.failCommitMode === 'connect_fails_on_recovery' ||
+              this.failCommitMode === 'lock_fails_on_recovery' ||
+              this.failCommitMode === 'probe_unreachable' ||
+              this.failCommitMode === 'record_failed_conn_error'
+            ) {
               if (transactionSnapshot) this.history = transactionSnapshot;
+            } else if (this.failCommitMode === 'checksum_mutated_during_gap' && currentVersionInTx !== undefined) {
+              const row = this.history.get(currentVersionInTx);
+              if (row) {
+                row.checksum = 'f'.repeat(64);
+              }
             }
             throw Object.assign(new Error('connection terminated unexpectedly'), { code: '08006' });
           }
@@ -148,7 +200,18 @@ class MigrationMemoryPool implements DatabasePool {
           sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
           sql.startsWith('UPDATE control_plane.schema_migrations')
         ) {
-          return this.executeBookkeepingQuery<R>(sql, values);
+          if (sql.startsWith('INSERT INTO control_plane.schema_migrations') && typeof values[0] === 'number') {
+            currentVersionInTx = values[0];
+          }
+          if (
+            (sql.startsWith('SELECT version, checksum, status') ||
+              sql.startsWith('INSERT INTO control_plane.schema_migrations') ||
+              sql.startsWith('UPDATE control_plane.schema_migrations')) &&
+            !clientHoldsLock
+          ) {
+            this.unlockedApplyBookkeepingCalls += 1;
+          }
+          return this.executeBookkeepingQuery<R>(sql, values, clientHoldsLock);
         }
         if (sql === 'FAIL') throw new Error('driver message must not escape');
         if (sql === 'FAIL_PG_DIAG') {
@@ -164,11 +227,13 @@ class MigrationMemoryPool implements DatabasePool {
         if (sql.startsWith('SELECT') && sql.includes('MIGRATION_MARKER')) {
           this.executionCount += 1;
           this.executedSql.push(sql);
+          if (currentVersionInTx !== undefined) this.executedVersions.push(currentVersionInTx);
           return result<R>();
         }
         this.executionCount += 1;
         this.executedSql.push(sql);
-        return this.executeBookkeepingQuery<R>(sql, values);
+        if (currentVersionInTx !== undefined) this.executedVersions.push(currentVersionInTx);
+        return this.executeBookkeepingQuery<R>(sql, values, clientHoldsLock);
       },
       release: (err?: Error | boolean) => {
         if (released) return;
@@ -179,8 +244,15 @@ class MigrationMemoryPool implements DatabasePool {
           this.destroyedClients += 1;
           if (unlock) {
             this.activeLocks = Math.max(0, this.activeLocks - 1);
-            unlock();
+            clientHoldsLock = false;
+            const releaseFn = unlock;
             unlock = undefined;
+            releaseFn();
+          }
+          if (this.onCommitDropBeforeRecovery && this.commitFailureTriggered) {
+            const hook = this.onCommitDropBeforeRecovery;
+            this.onCommitDropBeforeRecovery = undefined;
+            void hook();
           }
         }
       }
@@ -618,11 +690,11 @@ test('migration runner destroys client on unlock failure without masking primary
   assert.equal(unlockOnlyPool.activeConnections, 0);
 });
 
-test('migration runner handles ambiguous COMMIT outcomes safely under PG_POOL_MAX=1 (committed, rolled back, and unreachable probe)', async () => {
+test('migration runner handles all 7 ambiguous COMMIT failure modes strictly under advisory lock and PG_POOL_MAX=1', async () => {
   const m1 = migration(1, '001_commit_ambig.sql', 'SELECT MIGRATION_MARKER_1;');
   const m2 = migration(2, '002_after_recovery.sql', 'SELECT MIGRATION_MARKER_2;');
 
-  // Path A: Server actually committed before socket dropped -> runner destroys broken client, probes history, reconciles m1 as applied, re-acquires lock, and applies m2
+  // 1. COMMIT succeeded on server, ack lost -> destroys broken client, reconnects, reacquires lock FIRST, reloads complete history, applies m2
   const committedPool = new MigrationMemoryPool();
   committedPool.maxConnections = 1;
   committedPool.failCommitMode = 'committed_on_server';
@@ -632,11 +704,12 @@ test('migration runner handles ambiguous COMMIT outcomes safely under PG_POOL_MA
     [2, 'applied']
   ]);
   assert.equal(committedPool.destroyedClients, 1);
+  assert.equal(committedPool.unlockedApplyBookkeepingCalls, 0, 'Zero unlocked history reads/writes allowed during recovery');
   assert.equal(committedPool.maxConcurrentConnections, 1);
   assert.equal(committedPool.activeLocks, 0);
   assert.equal(committedPool.activeConnections, 0);
 
-  // Path B: Server rolled back before socket dropped -> runner destroys broken client, probes history, records 'failed', and throws
+  // 2. COMMIT rolled back on server -> destroys broken client, reconnects, reacquires lock FIRST, reloads history, writes 'failed' under lock, throws
   const rolledBackPool = new MigrationMemoryPool();
   rolledBackPool.maxConnections = 1;
   rolledBackPool.failCommitMode = 'rolled_back_on_server';
@@ -649,13 +722,48 @@ test('migration runner handles ambiguous COMMIT outcomes safely under PG_POOL_MA
       /SQLSTATE=08006/.test(err.message)
   );
   assert.equal(rolledBackPool.destroyedClients, 1);
+  assert.equal(rolledBackPool.unlockedApplyBookkeepingCalls, 0);
   assert.equal(rolledBackPool.history.get(1)?.status, 'failed');
   assert.equal(rolledBackPool.history.has(2), false);
   assert.equal(rolledBackPool.maxConcurrentConnections, 1);
   assert.equal(rolledBackPool.activeLocks, 0);
   assert.equal(rolledBackPool.activeConnections, 0);
 
-  // Path C: Probe unreachable after COMMIT error -> runner destroys broken client, does NOT clobber history with 'failed', and throws explicit ambiguous COMMIT error
+  // 3. Reconnect fails during recovery -> fails closed without clobbering history
+  const connectFailPool = new MigrationMemoryPool();
+  connectFailPool.maxConnections = 1;
+  connectFailPool.failCommitMode = 'connect_fails_on_recovery';
+  await assert.rejects(
+    () => applyMigrations(connectFailPool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /ambiguous COMMIT outcome/i.test(err.message)
+  );
+  assert.equal(connectFailPool.destroyedClients, 1);
+  assert.equal(connectFailPool.unlockedApplyBookkeepingCalls, 0);
+  assert.equal(connectFailPool.history.has(1), false);
+  assert.equal(connectFailPool.activeLocks, 0);
+  assert.equal(connectFailPool.activeConnections, 0);
+
+  // 4. Advisory lock reacquisition fails during recovery -> destroys recovery client, fails closed without clobbering history
+  const lockFailPool = new MigrationMemoryPool();
+  lockFailPool.maxConnections = 1;
+  lockFailPool.failCommitMode = 'lock_fails_on_recovery';
+  await assert.rejects(
+    () => applyMigrations(lockFailPool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /ambiguous COMMIT outcome/i.test(err.message)
+  );
+  assert.equal(lockFailPool.destroyedClients, 2);
+  assert.equal(lockFailPool.unlockedApplyBookkeepingCalls, 0);
+  assert.equal(lockFailPool.history.has(1), false);
+  assert.equal(lockFailPool.activeLocks, 0);
+  assert.equal(lockFailPool.activeConnections, 0);
+
+  // 5. History read fails during locked recovery -> destroys recovery client, does NOT clobber history, throws explicit ambiguous COMMIT error
   const unreachablePool = new MigrationMemoryPool();
   unreachablePool.maxConnections = 1;
   unreachablePool.failCommitMode = 'probe_unreachable';
@@ -666,11 +774,136 @@ test('migration runner handles ambiguous COMMIT outcomes safely under PG_POOL_MA
       err.kind === 'migration' &&
       /ambiguous COMMIT outcome/i.test(err.message)
   );
-  assert.equal(unreachablePool.destroyedClients, 1);
+  assert.equal(unreachablePool.destroyedClients, 2);
+  assert.equal(unreachablePool.unlockedApplyBookkeepingCalls, 0);
   assert.equal(unreachablePool.history.has(1), false);
   assert.equal(unreachablePool.history.has(2), false);
   assert.equal(unreachablePool.maxConcurrentConnections, 1);
   assert.equal(unreachablePool.activeLocks, 0);
   assert.equal(unreachablePool.activeConnections, 0);
+
+  // 6. Failure-history write encounters connection error during recovery -> destroys client, preserves primary migration error
+  const recordFailPool = new MigrationMemoryPool();
+  recordFailPool.maxConnections = 1;
+  recordFailPool.failCommitMode = 'record_failed_conn_error';
+  await assert.rejects(
+    () => applyMigrations(recordFailPool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /001_commit_ambig\.sql/.test(err.message) &&
+      /did not persist/i.test(err.message)
+  );
+  assert.equal(recordFailPool.destroyedClients, 2);
+  assert.equal(recordFailPool.unlockedApplyBookkeepingCalls, 0);
+  assert.equal(recordFailPool.activeLocks, 0);
+  assert.equal(recordFailPool.activeConnections, 0);
+
+  // 7. Checksum mismatch discovered during locked recovery -> fails closed before executing m2
+  const mismatchPool = new MigrationMemoryPool();
+  mismatchPool.maxConnections = 1;
+  mismatchPool.failCommitMode = 'checksum_mutated_during_gap';
+  await assert.rejects(
+    () => applyMigrations(mismatchPool, [m1, m2]),
+    (err: unknown) =>
+      err instanceof DatabaseFailure &&
+      err.kind === 'migration' &&
+      /Checksum mismatch for applied migration 001_commit_ambig\.sql/.test(err.message)
+  );
+  assert.equal(mismatchPool.unlockedApplyBookkeepingCalls, 0);
+  assert.equal(mismatchPool.history.has(2), false);
+  assert.equal(mismatchPool.executionCount, 1);
+  assert.equal(mismatchPool.activeLocks, 0);
+  assert.equal(mismatchPool.activeConnections, 0);
 });
+
+test('concurrent two-runner ambiguous COMMIT recovery reloads complete history under lock and never replays Runner B migrations', async () => {
+  const pool = new MigrationMemoryPool();
+  const m1 = migration(1, '001_concurrent_m1.sql', 'SELECT MIGRATION_MARKER_1;');
+  const m2 = migration(2, '002_concurrent_m2.sql', 'SELECT MIGRATION_MARKER_2;');
+  const m3 = migration(3, '003_concurrent_m3.sql', 'SELECT MIGRATION_MARKER_3;');
+
+  pool.failCommitMode = 'committed_on_server';
+  let runnerBPromise: Promise<unknown> | undefined;
+
+  // Immediately when Runner A's broken socket drops after m1 committed on server,
+  // Runner B steps in, acquires the advisory lock, sees m1 applied, and applies m2.
+  // Runner A must wait for the advisory lock, reload COMPLETE history under lock,
+  // observe BOTH m1 and m2 as applied, skip m2 (never replay it), and apply only m3.
+  pool.onCommitDropBeforeRecovery = () => {
+    runnerBPromise = applyMigrations(pool, [m1, m2]);
+  };
+
+  const runnerAResult = await applyMigrations(pool, [m1, m2, m3]);
+  assert.ok(runnerBPromise, 'Runner B must have been launched during the unlocked gap');
+  const runnerBResult = (await runnerBPromise) as Array<{ version: number; status: string }>;
+
+  assert.deepEqual(
+    runnerBResult.map(s => [s.version, s.status]),
+    [[1, 'applied'], [2, 'applied']]
+  );
+  assert.deepEqual(
+    runnerAResult.map(s => [s.version, s.status]),
+    [[1, 'applied'], [2, 'applied'], [3, 'applied']]
+  );
+  assert.deepEqual(
+    pool.executedVersions,
+    [1, 2, 3],
+    'Each migration (1, 2, 3) must execute strictly once across Runner A and Runner B'
+  );
+  assert.equal(pool.executionCount, 3);
+  assert.equal(pool.unlockedApplyBookkeepingCalls, 0);
+  assert.equal(pool.activeLocks, 0);
+  assert.equal(pool.activeConnections, 0);
+});
+
+test('local SQL invariants: frozen 051/052 checksums preserved, 092 exact 51-table logistics allowlist & context_kind enforcement, and forward 093 reconciliation', async () => {
+  const discovered = await discoverMigrations(path.join(process.cwd(), 'src/db/migrations'));
+  const byVersion = new Map(discovered.map(m => [m.version, m]));
+
+  // Frozen 051 and 052 bytes match GitHub main baseline 428b5854ac8904f6365646c4f1f2127c0ddf4789
+  assert.equal(
+    byVersion.get(51)?.checksum,
+    '935cf9fbf1259ece176b32b84d4afcb7dd279ded7fb6f7112a5e69a346ec2e79',
+    'Migration 051 must remain byte-for-byte frozen until persistent-env history audit'
+  );
+  assert.equal(
+    byVersion.get(52)?.checksum,
+    'ad478ff1a23cc93dee46f4d9795afe65fd02921cdb6d3d3567d1754f21fbf8e4',
+    'Migration 052 must remain byte-for-byte frozen until persistent-env history audit'
+  );
+
+  // Extract the exact 51 logistics tables directly from 011, 013, 026, 028, 038
+  const extractedLogisticsTables: string[] = [];
+  for (const v of [11, 13, 26, 28]) {
+    const sql = byVersion.get(v)?.sql ?? '';
+    const m = sql.match(/FOREACH\s+table_name\s+IN\s+ARRAY\s+ARRAY\[([\s\S]*?)\]/i);
+    assert.ok(m, `Expected FOREACH table_name array in migration ${v}`);
+    for (const hit of m[1].matchAll(/'(production\.[a-z0-9_]+)'/gi)) {
+      extractedLogisticsTables.push(hit[1]);
+    }
+  }
+  extractedLogisticsTables.push('production.logistics_notification_dispatches');
+  assert.equal(extractedLogisticsTables.length, 51, 'Source migrations 011/013/026/028/038 must yield exactly 51 logistics tables');
+
+  const sql092 = byVersion.get(92)?.sql ?? '';
+  assert.ok(sql092.length > 0, 'Migration 092 must exist');
+  for (const tbl of extractedLogisticsTables) {
+    assert.ok(sql092.includes(`'${tbl}'`), `Migration 092 allowlist must include ${tbl}`);
+  }
+  assert.doesNotMatch(
+    sql092,
+    /NOT\s*\(\s*n\.nspname\s*=\s*'production'\s+AND\s+c\.relname\s*=\s*'tenants'\s*\)/i,
+    'Migration 092 must not perform an unrestricted cross-schema pg_trigger scan'
+  );
+  assert.match(sql092, /production\.question_bank_generation_runs/);
+  assert.match(sql092, /production\.question_bank_import_batches/);
+
+  const sql093 = byVersion.get(93)?.sql ?? '';
+  assert.ok(sql093.length > 0, 'Migration 093 must exist');
+  assert.match(sql093, /production_user_sessions_tenant_id_id_uq/);
+  assert.match(sql093, /REFERENCES production\.tenants\(id\)/);
+  assert.match(sql093, /REFERENCES production\.user_sessions \(tenant_id, id\)/);
+});
+
 
